@@ -1,0 +1,11 @@
+[package]
+name = "regolith-markdown-index"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+description = "Metadata store, full-text index, quick-switch matcher, unlinked-mention finder"
+publish = false
+
+[dependencies]
+regolith-markdown-vault-core = { path = "../vault-core" }

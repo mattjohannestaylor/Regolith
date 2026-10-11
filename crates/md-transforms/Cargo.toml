@@ -1,0 +1,12 @@
+[package]
+name = "regolith-markdown-transforms"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+description = "Pure editing commands: format toggles, list operations, table operations, smart-paste conversions"
+publish = false
+
+[dependencies]
+regolith-markdown-text-buffer = { path = "../text-buffer" }
+regolith-markdown-syntax = { path = "../md-syntax" }

@@ -1,0 +1,13 @@
+[package]
+name = "regolith-markdown-editor-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+description = "Selection set, decoration model, reveal rules, display map, coordinate mapping, editor commands"
+publish = false
+
+[dependencies]
+regolith-markdown-text-buffer = { path = "../text-buffer" }
+regolith-markdown-syntax = { path = "../md-syntax" }
+regolith-markdown-transforms = { path = "../md-transforms" }

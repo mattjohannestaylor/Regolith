@@ -1,0 +1,6 @@
+[package]
+name = "snap-gix"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+gix = { version = "0.89", default-features = false, features = ["max-performance-safe", "sha1"] }

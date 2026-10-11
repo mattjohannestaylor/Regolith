@@ -1,0 +1,29 @@
+[package]
+name = "regolith-markdown-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+description = "Headless binary"
+publish = false
+
+[[bin]]
+name = "regolith-cli"
+path = "src/main.rs"
+
+[dependencies]
+regolith-markdown-text-buffer = { path = "../text-buffer" }
+regolith-markdown-syntax = { path = "../md-syntax" }
+regolith-markdown-transforms = { path = "../md-transforms" }
+regolith-markdown-editor-core = { path = "../editor-core" }
+regolith-markdown-vault-core = { path = "../vault-core" }
+regolith-markdown-index = { path = "../index" }
+regolith-markdown-extract = { path = "../extract" }
+regolith-markdown-vcs = { path = "../vcs" }
+regolith-markdown-tasks = { path = "../tasks" }
+regolith-markdown-graph = { path = "../graph" }
+regolith-markdown-workspace = { path = "../workspace" }
+regolith-markdown-media = { path = "../media" }
+regolith-markdown-render-diagrams = { path = "../render-diagrams" }
+regolith-markdown-pdf-core = { path = "../pdf-core" }
+regolith-markdown-app-model = { path = "../app-model" }
