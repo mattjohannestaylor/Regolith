@@ -6,3 +6,6 @@ rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "Mermaid and math to SVG and bitmap, with cache"
 publish = false
+
+[dev-dependencies]
+regolith-markdown-testkit = { path = "../testkit" }

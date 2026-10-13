@@ -10,3 +10,6 @@ publish = false
 [dependencies]
 regolith-markdown-syntax = { path = "../md-syntax" }
 regolith-markdown-index = { path = "../index" }
+
+[dev-dependencies]
+regolith-markdown-testkit = { path = "../testkit" }

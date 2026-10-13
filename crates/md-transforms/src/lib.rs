@@ -1,5 +1,14 @@
 //! `regolith-markdown-transforms`: Pure editing commands: format toggles, list operations, table operations, smart-paste conversions.
 //!
-//! Requirements: REQ-TBL, REQ-TOC, REQ-CMD. Allowed dependencies are defined in section 4.2 of
+//! Requirements: REQ-CMD, REQ-TBL, REQ-XLS. Allowed dependencies are defined in section 4.2 of
 //! `ARCHITECTURE_AND_DESIGN.md` and enforced by `scripts/check_arch.py`.
 //! Licence: MIT OR Apache-2.0 (D9).
+//!
+//! Status: interface contract only (task G0-5). See [`contract`] and
+//! `docs/contributor/interfaces/md-transforms.md`.
+
+#![forbid(unsafe_code)]
+
+pub mod contract;
+
+pub use contract::*;

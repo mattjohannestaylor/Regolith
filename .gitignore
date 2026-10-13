@@ -3,3 +3,4 @@
 .DS_Store
 /fixtures/vaults/generated/
 /docs/evidence/**/target/
+/fixtures/generated/

@@ -9,3 +9,6 @@ publish = false
 
 [dependencies]
 regolith-markdown-text-buffer = { path = "../text-buffer" }
+
+[dev-dependencies]
+regolith-markdown-testkit = { path = "../testkit" }

@@ -15,9 +15,9 @@ ARCHITECTURE_AND_DESIGN.md   the specification
 DECISIONS.md                 decision log (mirrors section 10)
 AGENTS.md                    context file for people and coding tools
 crates/                      20 crates (directory names are short; packages are regolith-markdown-<name>)
-fixtures/                    test inputs (commonmark, gfm, obsidian, pathological, clipboard, mermaid, pdf, vaults)
+fixtures/                    test inputs; f6-roundtrip/ is the committed corpus, the rest is generated (see fixtures/README.md)
 docs/                        bakeoff/ evidence/ user/ contributor/
-scripts/                     check_arch.py, check-licenses.sh
+scripts/                     check_arch.py, check_traceability.py, check-licenses.sh
 deny.toml, deny-strict.toml  license and advisory policy (untested)
 .github/workflows/ci.yml     CI (untested until first push)
 ```
@@ -26,9 +26,12 @@ deny.toml, deny-strict.toml  license and advisory policy (untested)
 Needs Rust 1.85 or newer (`rust-version` in `Cargo.toml`; developed with 1.91).
 ```
 cargo check --workspace
-cargo test --workspace
+cargo test --workspace --lib          # unit tests: should pass
 python3 scripts/check_arch.py
+python3 scripts/check_traceability.py
 ```
+The acceptance tests (`cargo test --workspace --tests --no-fail-fast`) **fail on purpose** at Gate 0: each names a requirement and fails until the code for it exists. `docs/contributor/traceability.md` lists them.
+Version 0.1.1 has never been compiled; expect a first round of compile errors.
 
 ## Licensing
 - `app`, `app-ui`, `editor-ui`: GPL-3.0-or-later (`LICENSE-GPL-3.0-or-later`).

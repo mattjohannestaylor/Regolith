@@ -1,0 +1,514 @@
+//! Acceptance tests for `vault-core` (task G0-6), written from the specification: REQ-VLT-1 to 7,
+//! 9 and 11, REQ-LNK-1, REQ-FOLD-1 and 3, REQ-DAILY-1, 2 and 4, REQ-TPL-2 and 4, and the criteria
+//! AC-VLT-1 (the vault tree is identical after opening, indexing and browsing) and INV-NOWRITE.
+//!
+//! `open_vault` and the pure helpers are `todo!()` until Gate 1 task B2 (and WS-B for daily notes,
+//! templates and folder pages). These tests fail until then and must pass unedited afterwards.
+//! They write only inside a temporary directory.
+//!
+//! Where the specification is silent, the expectation is an assumption marked `[A]` and recorded
+//! in `docs/contributor/interfaces/vault-core.md`.
+
+use std::time::{Duration, Instant};
+
+use regolith_markdown_syntax::{LinkKind, LinkRef};
+use regolith_markdown_testkit::tempdir::{tree_digest, TempDir};
+use regolith_markdown_vault_core::{
+    daily_note_path, expand_template, folder_page, merge_template_frontmatter, neighbour_daily_note, open_vault,
+    parse_daily_note_path, CivilDate, CivilDateTime, DailySettings, DayDirection, FileKind, RecoveryRelation,
+    Resolution, SaveOutcome, TemplateContext, Vault, VaultError, VaultEvent, VaultOptions, VaultPath,
+};
+
+fn vp(path: &str) -> VaultPath {
+    VaultPath::new(path).expect("a valid vault path")
+}
+
+fn vault_with(files: &[(&str, &str)]) -> (TempDir, Box<dyn Vault>) {
+    let dir = TempDir::new("vault").expect("temp dir");
+    for (path, content) in files {
+        dir.write(path, content.as_bytes()).expect("write a fixture file");
+    }
+    let vault = open_vault(dir.path(), &VaultOptions::default()).expect("open the vault");
+    (dir, vault)
+}
+
+fn wikilink(target: &str) -> LinkRef {
+    LinkRef { range: 0..0, kind: LinkKind::Wikilink, target: target.to_string(), fragment: None, alias: None, in_frontmatter: false }
+}
+
+fn paths(entries: &[regolith_markdown_vault_core::FileEntry]) -> Vec<String> {
+    let mut v: Vec<String> = entries.iter().map(|e| e.path.as_str().to_string()).collect();
+    v.sort();
+    v
+}
+
+fn date(year: i32, month: u8, day: u8) -> CivilDate {
+    CivilDate { year, month, day }
+}
+
+fn watch(vault: &mut dyn Vault, mut done: impl FnMut(&[VaultEvent]) -> bool) -> Vec<VaultEvent> {
+    let mut seen = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        seen.extend(vault.poll_events());
+        if done(&seen) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    seen
+}
+
+// ---- REQ-VLT-1, REQ-VLT-2, AC-VLT-1, INV-NOWRITE ----------------------------------------------------
+
+#[test]
+fn req_vlt_1_any_directory_is_a_vault_and_nothing_is_created() {
+    let empty = TempDir::new("empty").expect("temp dir");
+    let mut vault = open_vault(empty.path(), &VaultOptions::default()).expect("an empty directory is a vault");
+    assert!(vault.list().expect("list").is_empty());
+    assert!(vault.poll_events().is_empty());
+    drop(vault);
+    assert!(empty.list().expect("list").is_empty(), "opening an empty vault creates no file, not even .regolith/");
+
+    let (dir, vault) = vault_with(&[("note.md", "# hello\n")]);
+    vault.read(&vp("note.md")).expect("read");
+    vault.list().expect("list");
+    assert_eq!(dir.list().expect("list"), vec!["note.md".to_string()], ".regolith/ is created lazily, when something must be written there");
+}
+
+#[test]
+fn req_vlt_2_opening_indexing_and_browsing_never_modify_the_tree() {
+    // AC-VLT-1: hash the whole tree (names, sizes, mtimes, content) before and after.
+    let dir = TempDir::new("nowrite").expect("temp dir");
+    dir.write("a.md", b"# A\n[[B]]\n").expect("write");
+    dir.write("sub/b.md", b"---\naliases: [Bee]\n---\n#tag [[A]]\n").expect("write");
+    dir.write("sub/pic.png", &[0x89, b'P', b'N', b'G']).expect("write");
+    dir.write("crlf.md", b"one\r\ntwo\r\n").expect("write");
+    dir.write("bad.md", b"\xFF\xFE not utf-8\n").expect("write");
+    let before = tree_digest(dir.path()).expect("digest");
+    {
+        let mut vault = open_vault(dir.path(), &VaultOptions::default()).expect("open");
+        for entry in vault.list().expect("list") {
+            if entry.kind != FileKind::Folder {
+                vault.read(&entry.path).expect("read");
+            }
+        }
+        for note in ["a.md", "sub/b.md", "crlf.md"] {
+            vault.links_from(&vp(note)).expect("links from");
+            vault.links_to(&vp(note)).expect("links to");
+        }
+        vault.conflict_copies().expect("conflict copies");
+        vault.plan_rename(&vp("a.md"), &vp("renamed.md")).expect("planning is not doing");
+        let _ = vault.poll_events();
+    }
+    assert_eq!(tree_digest(dir.path()).expect("digest"), before, "INV-NOWRITE: nothing under the vault changed");
+}
+
+// ---- REQ-VLT-3: atomic saves ------------------------------------------------------------------------
+
+#[test]
+fn req_vlt_3_a_save_replaces_the_content_and_leaves_no_temporary_files() {
+    let (dir, mut vault) = vault_with(&[("n.md", "old\n"), ("other.md", "keep\n")]);
+    let note = vault.read(&vp("n.md")).expect("read");
+    let outcome = vault.save(&vp("n.md"), b"new\n", Some(&note.fingerprint)).expect("save");
+    let saved = match outcome {
+        SaveOutcome::Saved(f) => f,
+        other => panic!("expected Saved, got {other:?}"),
+    };
+    assert_eq!(dir.read("n.md").expect("read"), b"new\n");
+    assert_eq!(dir.read("other.md").expect("read"), b"keep\n");
+    assert_eq!(dir.list().expect("list"), vec!["n.md".to_string(), "other.md".to_string()], "no temp file is left behind");
+    assert_eq!(vault.read(&vp("n.md")).expect("read").fingerprint, saved, "the returned fingerprint is the file's new fingerprint");
+}
+
+#[test]
+fn req_vlt_3_creating_a_file_must_not_overwrite_one() {
+    let (dir, mut vault) = vault_with(&[("exists.md", "mine\n")]);
+    match vault.save(&vp("fresh/new.md"), b"hello\n", None).expect("create") {
+        SaveOutcome::Saved(_) => {}
+        other => panic!("expected Saved, got {other:?}"),
+    }
+    assert_eq!(dir.read("fresh/new.md").expect("read"), b"hello\n", "missing folders are created");
+    match vault.save(&vp("exists.md"), b"clobber\n", None) {
+        Err(VaultError::AlreadyExists(p)) => assert_eq!(p, vp("exists.md")),
+        other => panic!("creating over an existing file must fail, got {other:?}"),
+    }
+    assert_eq!(dir.read("exists.md").expect("read"), b"mine\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn req_vlt_3_the_file_mode_is_preserved() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, mut vault) = vault_with(&[("n.md", "old\n")]);
+    let full = dir.path().join("n.md");
+    std::fs::set_permissions(&full, std::fs::Permissions::from_mode(0o640)).expect("chmod");
+    let note = vault.read(&vp("n.md")).expect("read");
+    vault.save(&vp("n.md"), b"new\n", Some(&note.fingerprint)).expect("save");
+    let mode = std::fs::metadata(&full).expect("metadata").permissions().mode() & 0o777;
+    assert_eq!(mode, 0o640);
+}
+
+#[cfg(unix)]
+#[test]
+fn req_vlt_3_saving_writes_through_a_symlink() {
+    let (dir, mut vault) = vault_with(&[("real.md", "old\n")]);
+    std::os::unix::fs::symlink(dir.path().join("real.md"), dir.path().join("link.md")).expect("symlink");
+    let note = vault.read(&vp("link.md")).expect("read through the link");
+    vault.save(&vp("link.md"), b"new\n", Some(&note.fingerprint)).expect("save");
+    assert!(std::fs::symlink_metadata(dir.path().join("link.md")).expect("metadata").file_type().is_symlink(), "the link is still a link");
+    assert_eq!(dir.read("real.md").expect("read"), b"new\n", "the target was written");
+}
+
+// ---- REQ-VLT-4: watching ----------------------------------------------------------------------------
+
+#[test]
+fn req_vlt_4_external_changes_are_reported_and_ignored_paths_are_not() {
+    let (dir, mut vault) = vault_with(&[("a.md", "one\n"), ("gone.md", "bye\n")]);
+    dir.write("new.md", b"hello\n").expect("write");
+    let events = watch(vault.as_mut(), |e| e.contains(&VaultEvent::Created(vp("new.md"))));
+    assert!(events.contains(&VaultEvent::Created(vp("new.md"))), "{events:?}");
+    dir.write("a.md", b"two, longer\n").expect("write");
+    let events = watch(vault.as_mut(), |e| e.contains(&VaultEvent::Changed(vp("a.md"))));
+    assert!(events.contains(&VaultEvent::Changed(vp("a.md"))), "{events:?}");
+    std::fs::remove_file(dir.path().join("gone.md")).expect("remove");
+    let events = watch(vault.as_mut(), |e| e.contains(&VaultEvent::Removed(vp("gone.md"))));
+    assert!(events.contains(&VaultEvent::Removed(vp("gone.md"))), "{events:?}");
+    dir.write(".git/HEAD", b"ref\n").expect("write");
+    let events = watch(vault.as_mut(), |_| false);
+    assert!(!events.iter().any(|e| matches!(e, VaultEvent::Created(p) | VaultEvent::Changed(p) if p.as_str().starts_with(".git"))), "ignored paths produce no events: {events:?}");
+}
+
+#[test]
+fn req_vlt_4_the_applications_own_writes_do_not_come_back_as_events() {
+    let (_dir, mut vault) = vault_with(&[("mine.md", "one\n")]);
+    let note = vault.read(&vp("mine.md")).expect("read");
+    vault.save(&vp("mine.md"), b"two\n", Some(&note.fingerprint)).expect("save");
+    let events = watch(vault.as_mut(), |_| false); // listen for the full five seconds
+    assert!(!events.iter().any(|e| matches!(e, VaultEvent::Changed(p) | VaultEvent::Created(p) if p.as_str() == "mine.md")), "own write came back: {events:?}");
+}
+
+// ---- REQ-VLT-5: conflicts ---------------------------------------------------------------------------
+
+#[test]
+fn req_vlt_5_a_stale_fingerprint_stops_the_save() {
+    let (dir, mut vault) = vault_with(&[("n.md", "base\n")]);
+    let seen = vault.read(&vp("n.md")).expect("read");
+    dir.write("n.md", b"changed elsewhere, and longer\n").expect("an external change");
+    match vault.save(&vp("n.md"), b"my edit\n", Some(&seen.fingerprint)).expect("save") {
+        SaveOutcome::Conflict { on_disk } => assert_ne!(on_disk, seen.fingerprint),
+        other => panic!("expected Conflict, got {other:?}"),
+    }
+    assert_eq!(dir.read("n.md").expect("read"), b"changed elsewhere, and longer\n", "nothing was written");
+}
+
+#[test]
+fn req_vlt_5_a_fingerprint_that_matches_lets_the_save_through() {
+    let (dir, mut vault) = vault_with(&[("n.md", "base\n")]);
+    let seen = vault.read(&vp("n.md")).expect("read");
+    let again = vault.read(&vp("n.md")).expect("read");
+    assert_eq!(seen.fingerprint, again.fingerprint, "reading twice gives the same fingerprint");
+    assert!(matches!(vault.save(&vp("n.md"), b"mine\n", Some(&seen.fingerprint)).expect("save"), SaveOutcome::Saved(_)));
+    assert_eq!(dir.read("n.md").expect("read"), b"mine\n");
+}
+
+// ---- REQ-VLT-6: recovery -----------------------------------------------------------------------------
+
+#[test]
+fn req_vlt_6_recovery_snapshots_survive_a_restart_with_their_relation_to_disk() {
+    let dir = TempDir::new("recovery").expect("temp dir");
+    dir.write("n.md", b"saved\n").expect("write");
+    let base;
+    {
+        let mut vault = open_vault(dir.path(), &VaultOptions::default()).expect("open");
+        assert!(dir.list().expect("list").iter().all(|p| !p.starts_with(".regolith")), "nothing before the first snapshot");
+        base = vault.read(&vp("n.md")).expect("read").fingerprint;
+        vault.recovery().snapshot(&vp("n.md"), b"unsaved edits\n", Some(base)).expect("snapshot");
+    }
+    assert!(dir.list().expect("list").iter().any(|p| p.starts_with(".regolith/recovery")), "snapshots live under .regolith/recovery/");
+    let mut vault = open_vault(dir.path(), &VaultOptions::default()).expect("reopen");
+    let pending = vault.recovery().pending().expect("pending");
+    assert_eq!(pending.len(), 1);
+    assert_eq!((pending[0].path.clone(), pending[0].bytes.clone(), pending[0].relation), (vp("n.md"), b"unsaved edits\n".to_vec(), RecoveryRelation::DiskUnchanged));
+    dir.write("n.md", b"changed behind our back\n").expect("write");
+    assert_eq!(vault.recovery().pending().expect("pending")[0].relation, RecoveryRelation::DiskChanged);
+    std::fs::remove_file(dir.path().join("n.md")).expect("remove");
+    assert_eq!(vault.recovery().pending().expect("pending")[0].relation, RecoveryRelation::DiskMissing);
+    let id = vault.recovery().pending().expect("pending")[0].id;
+    vault.recovery().discard(id).expect("discard");
+    assert!(vault.recovery().pending().expect("pending").is_empty());
+}
+
+// ---- REQ-VLT-7: rename updates links, skips code, lists the ambiguous ---------------------------------
+
+const SOURCE: &str = "[[Target]] [[Target|alias]] [[Target#Head]] ![[Target]] [m](../a/Target.md) `[[Target]]`\n```\n[[Target]]\n```\n";
+
+#[test]
+fn req_vlt_7_rename_plans_every_link_form_and_skips_code() {
+    let (dir, mut vault) = vault_with(&[
+        ("a/Target.md", "# T\n"),
+        ("b/Source.md", SOURCE),
+        ("c/Front.md", "---\nrelated: \"[[Target]]\"\n---\nbody\n"),
+    ]);
+    let before = tree_digest(dir.path()).expect("digest");
+    let plan = vault.plan_rename(&vp("a/Target.md"), &vp("a/Renamed.md")).expect("plan");
+    assert_eq!(tree_digest(dir.path()).expect("digest"), before, "a plan writes nothing");
+    assert!(plan.ambiguous.is_empty());
+    assert!(plan.edits.iter().all(|e| e.old_text.contains("Target")), "every planned edit replaces text that names the old target");
+    let edited_paths: Vec<&str> = plan.edits.iter().map(|e| e.path.as_str()).collect();
+    assert!(edited_paths.contains(&"b/Source.md") && edited_paths.contains(&"c/Front.md"));
+
+    let report = vault.apply_rename(&plan).expect("apply");
+    let mut edited: Vec<String> = report.edited.iter().map(|p| p.as_str().to_string()).collect();
+    edited.sort();
+    assert_eq!(edited, ["b/Source.md", "c/Front.md"]);
+    assert_eq!(
+        String::from_utf8(dir.read("b/Source.md").expect("read")).expect("utf-8"),
+        "[[Renamed]] [[Renamed|alias]] [[Renamed#Head]] ![[Renamed]] [m](../a/Renamed.md) `[[Target]]`\n```\n[[Target]]\n```\n"
+    );
+    assert_eq!(String::from_utf8(dir.read("c/Front.md").expect("read")).expect("utf-8"), "---\nrelated: \"[[Renamed]]\"\n---\nbody\n", "a link in a property value is updated too");
+    assert!(dir.read("a/Target.md").is_err() && dir.read("a/Renamed.md").expect("read") == b"# T\n");
+}
+
+#[test]
+fn req_vlt_7_ambiguous_links_are_listed_and_left_alone() {
+    let (dir, mut vault) = vault_with(&[("a/Dup.md", "one\n"), ("b/Dup.md", "two\n"), ("Note.md", "see [[Dup]]\n")]);
+    let plan = vault.plan_rename(&vp("a/Dup.md"), &vp("a/New.md")).expect("plan");
+    assert_eq!(plan.ambiguous.len(), 1, "{:?}", plan.ambiguous);
+    assert_eq!(plan.ambiguous[0].source, vp("Note.md"));
+    assert_eq!(plan.ambiguous[0].candidates, vec![vp("a/Dup.md"), vp("b/Dup.md")]);
+    assert!(plan.edits.is_empty(), "an ambiguous link is never guessed");
+    vault.apply_rename(&plan).expect("apply");
+    assert_eq!(dir.read("Note.md").expect("read"), b"see [[Dup]]\n");
+}
+
+// ---- REQ-VLT-9 and REQ-VLT-11: ignoring and conflict copies ------------------------------------------
+
+#[test]
+fn req_vlt_9_default_ignores_and_user_globs() {
+    let dir = TempDir::new("ignore").expect("temp dir");
+    for path in [".git/config", ".obsidian/app.json", "node_modules/x/index.md", ".regolith/cache/index.db", ".DS_Store", "Thumbs.db", "a.md", "sub/b.md", "drafts/c.md"] {
+        dir.write(path, b"x\n").expect("write");
+    }
+    let vault = open_vault(dir.path(), &VaultOptions { ignore_globs: vec!["drafts/**".to_string()] }).expect("open");
+    let listed = paths(&vault.list().expect("list"));
+    for visible in ["a.md", "sub", "sub/b.md"] {
+        assert!(listed.contains(&visible.to_string()), "{visible} should be listed: {listed:?}");
+    }
+    for hidden in [".git/config", ".obsidian/app.json", "node_modules/x/index.md", ".regolith/cache/index.db", ".DS_Store", "Thumbs.db", "drafts/c.md"] {
+        assert!(!listed.contains(&hidden.to_string()), "{hidden} should be ignored: {listed:?}");
+        assert!(vault.is_ignored(&vp(hidden)), "{hidden}");
+    }
+    assert!(!vault.is_ignored(&vp("a.md")));
+}
+
+#[test]
+fn req_vlt_11_sync_conflict_copies_are_recognized_and_never_merged() {
+    let files = [
+        ("Note.md", "mine\n"),
+        ("Note.sync-conflict-20260101-120000-ABCDEFG.md", "theirs 1\n"),
+        ("Note (John's conflicted copy 2026-01-01).md", "theirs 2\n"),
+        ("My (draft) plan.md", "not a conflict\n"),
+    ];
+    let (dir, vault) = vault_with(&files);
+    let before = tree_digest(dir.path()).expect("digest");
+    let mut found = vault.conflict_copies().expect("conflict copies");
+    found.sort();
+    let mut expected = vec![vp("Note (John's conflicted copy 2026-01-01).md"), vp("Note.sync-conflict-20260101-120000-ABCDEFG.md")];
+    expected.sort();
+    assert_eq!(found, expected);
+    assert_eq!(tree_digest(dir.path()).expect("digest"), before, "recognizing a conflict copy never changes anything");
+}
+
+// ---- REQ-LNK-1, REQ-FOLD-3: resolution --------------------------------------------------------------
+
+fn link_vault() -> (TempDir, Box<dyn Vault>) {
+    vault_with(&[
+        ("x/Alpha.md", "x\n"),
+        ("y/Alpha.md", "y\n"),
+        ("y/z/Beta.md", "b\n"),
+        ("Gamma.md", "g\n"),
+        ("docs/Delta.md", "---\naliases: [Dee]\n---\nd\n"),
+        ("assets/pic.png", "png"),
+        ("Caf\u{e9}.md", "cafe\n"),
+        ("Projects/index.md", "folder page\n"),
+        ("Projects/Other.md", "o\n"),
+    ])
+}
+
+#[test]
+fn req_lnk_1_wikilinks_match_by_filename_ignoring_case() {
+    let (_dir, vault) = link_vault();
+    assert_eq!(vault.resolve_link(&vp("Gamma.md"), &wikilink("gamma")), Resolution::Resolved(vp("Gamma.md")));
+    assert_eq!(vault.resolve_link(&vp("Gamma.md"), &wikilink("GAMMA")), Resolution::Resolved(vp("Gamma.md")));
+    assert_eq!(vault.resolve_link(&vp("Gamma.md"), &wikilink("Nope")), Resolution::Unresolved);
+}
+
+#[test]
+fn req_lnk_1_ambiguity_prefers_the_nearest_folder_and_is_reported_when_equal() {
+    let (_dir, vault) = link_vault();
+    assert_eq!(vault.resolve_link(&vp("x/Other.md"), &wikilink("Alpha")), Resolution::Resolved(vp("x/Alpha.md")), "same folder wins");
+    assert_eq!(vault.resolve_link(&vp("y/Other.md"), &wikilink("Alpha")), Resolution::Resolved(vp("y/Alpha.md")));
+    assert_eq!(vault.resolve_link(&vp("y/z/Beta.md"), &wikilink("Alpha")), Resolution::Resolved(vp("y/Alpha.md")), "one folder up beats three");
+    assert_eq!(
+        vault.resolve_link(&vp("Gamma.md"), &wikilink("Alpha")),
+        Resolution::Ambiguous(vec![vp("x/Alpha.md"), vp("y/Alpha.md")]),
+        "equally near candidates are listed, never guessed"
+    );
+}
+
+#[test]
+fn req_lnk_1_path_qualified_links_match_by_path() {
+    let (_dir, vault) = link_vault();
+    assert_eq!(vault.resolve_link(&vp("Gamma.md"), &wikilink("x/Alpha")), Resolution::Resolved(vp("x/Alpha.md")));
+    assert_eq!(vault.resolve_link(&vp("Gamma.md"), &wikilink("z/Beta")), Resolution::Resolved(vp("y/z/Beta.md")), "a path suffix is enough");
+}
+
+#[test]
+fn req_lnk_1_frontmatter_aliases_participate() {
+    let (_dir, vault) = link_vault();
+    assert_eq!(vault.resolve_link(&vp("Gamma.md"), &wikilink("Dee")), Resolution::Resolved(vp("docs/Delta.md")));
+}
+
+#[test]
+fn req_lnk_1_attachments_match_by_full_file_name_and_unicode_is_normalized() {
+    let (_dir, vault) = link_vault();
+    assert_eq!(vault.resolve_link(&vp("Gamma.md"), &wikilink("pic.png")), Resolution::Resolved(vp("assets/pic.png")));
+    // REQ-VLT-8: the file is stored precomposed, the link is typed decomposed.
+    assert_eq!(vault.resolve_link(&vp("Gamma.md"), &wikilink("Cafe\u{301}")), Resolution::Resolved(vp("Caf\u{e9}.md")));
+}
+
+#[test]
+fn req_fold_3_a_link_to_a_folder_resolves_to_its_folder_page() {
+    let (_dir, vault) = link_vault();
+    assert_eq!(vault.resolve_link(&vp("Gamma.md"), &wikilink("Projects")), Resolution::Resolved(vp("Projects/index.md")));
+}
+
+#[test]
+fn req_lnk_2_links_from_and_to_agree_and_skip_code() {
+    let (_dir, vault) = vault_with(&[("a/Target.md", "# T\n"), ("b/Source.md", SOURCE)]);
+    let from = vault.links_from(&vp("b/Source.md")).expect("links from");
+    assert_eq!(from.len(), 5, "four wikilinks or embeds and one markdown link; the code ones are not links: {from:?}");
+    assert!(from.iter().all(|l| l.target == Resolution::Resolved(vp("a/Target.md")) && l.source == vp("b/Source.md")));
+    let to = vault.links_to(&vp("a/Target.md")).expect("links to");
+    assert_eq!(to.len(), 5);
+    assert_eq!(to.iter().map(|l| l.range.clone()).collect::<Vec<_>>(), from.iter().map(|l| l.range.clone()).collect::<Vec<_>>());
+}
+
+// ---- REQ-FOLD-1: folder pages ----------------------------------------------------------------------
+
+#[test]
+fn req_fold_1_a_folders_page_is_found_by_convention_in_order() {
+    let folder = vp("Projects");
+    let all: Vec<VaultPath> = ["Projects/README.md", "Projects/index.md", "Projects/Projects.md", "Projects/_index.md", "Other/Other.md"].iter().map(|p| vp(p)).collect();
+    let without = |skip: &[&str]| -> Vec<VaultPath> { all.iter().filter(|p| !skip.contains(&p.as_str())).cloned().collect() };
+    assert_eq!(folder_page(&all, &folder, &[]), Some(vp("Projects/index.md")), "[A] no conventions given means the defaults");
+    assert_eq!(folder_page(&without(&["Projects/index.md"]), &folder, &[]), Some(vp("Projects/README.md")));
+    assert_eq!(folder_page(&without(&["Projects/index.md", "Projects/README.md"]), &folder, &[]), Some(vp("Projects/_index.md")));
+    assert_eq!(folder_page(&without(&["Projects/index.md", "Projects/README.md", "Projects/_index.md"]), &folder, &[]), Some(vp("Projects/Projects.md")), "a note named like the folder comes last");
+    assert_eq!(folder_page(&without(&["Projects/index.md", "Projects/README.md", "Projects/_index.md", "Projects/Projects.md"]), &folder, &[]), None);
+    let custom = vec!["home.md".to_string()];
+    let with_home: Vec<VaultPath> = vec![vp("Projects/index.md"), vp("Projects/home.md")];
+    assert_eq!(folder_page(&with_home, &folder, &custom), Some(vp("Projects/home.md")), "the conventions are configurable");
+}
+
+// ---- REQ-DAILY-1, REQ-DAILY-2, REQ-DAILY-4: daily notes ----------------------------------------------
+
+#[test]
+fn req_daily_1_the_note_for_a_date_is_named_by_the_format() {
+    let default = DailySettings::default();
+    assert_eq!(daily_note_path(&default, date(2026, 10, 12)).expect("path"), vp("2026-10-12.md"));
+    let in_folder = DailySettings { folder: "Daily".to_string(), format: "YYYY-MM-DD".to_string() };
+    assert_eq!(daily_note_path(&in_folder, date(2026, 10, 12)).expect("path"), vp("Daily/2026-10-12.md"));
+    let nested = DailySettings { folder: String::new(), format: "YYYY/MM/YYYY-MM-DD".to_string() };
+    assert_eq!(daily_note_path(&nested, date(2026, 10, 12)).expect("path"), vp("2026/10/2026-10-12.md"), "a slash in the format makes subfolders");
+    let literal = DailySettings { folder: String::new(), format: "[Daily] YYYY-MM-DD".to_string() };
+    assert_eq!(daily_note_path(&literal, date(2026, 1, 5)).expect("path"), vp("Daily 2026-01-05.md"), "bracketed text is literal");
+    assert_eq!(daily_note_path(&default, date(2028, 2, 29)).expect("path"), vp("2028-02-29.md"), "leap day");
+    assert_eq!(daily_note_path(&default, date(2026, 12, 31)).expect("path"), vp("2026-12-31.md"), "year boundary");
+}
+
+#[test]
+fn req_daily_4_only_names_that_parse_are_daily_notes() {
+    let s = DailySettings { folder: "Daily".to_string(), format: "YYYY-MM-DD".to_string() };
+    assert_eq!(parse_daily_note_path(&s, &vp("Daily/2026-10-12.md")), Some(date(2026, 10, 12)));
+    for not_daily in ["Daily/Notes.md", "Other/2026-10-12.md", "Daily/2026-13-45.md", "Daily/2026-10-12 extra.md", "Daily/sub/2026-10-12.md"] {
+        assert_eq!(parse_daily_note_path(&s, &vp(not_daily)), None, "{not_daily}");
+    }
+    let nested = DailySettings { folder: String::new(), format: "YYYY/MM/YYYY-MM-DD".to_string() };
+    assert_eq!(parse_daily_note_path(&nested, &vp("2026/10/2026-10-12.md")), Some(date(2026, 10, 12)));
+}
+
+#[test]
+fn req_daily_2_neighbours_are_the_nearest_existing_notes_across_gaps() {
+    let s = DailySettings::default();
+    let existing: Vec<VaultPath> = ["2026-10-01.md", "2026-10-05.md", "2026-10-12.md", "Notes.md", "2026-99-99.md"].iter().map(|p| vp(p)).collect();
+    let near = |from: CivilDate, d: DayDirection| neighbour_daily_note(&s, &existing, from, d);
+    assert_eq!(near(date(2026, 10, 6), DayDirection::Previous), Some(vp("2026-10-05.md")));
+    assert_eq!(near(date(2026, 10, 6), DayDirection::Next), Some(vp("2026-10-12.md")));
+    assert_eq!(near(date(2026, 10, 5), DayDirection::Previous), Some(vp("2026-10-01.md")), "strictly before");
+    assert_eq!(near(date(2026, 10, 12), DayDirection::Next), None);
+    assert_eq!(near(date(2026, 10, 1), DayDirection::Previous), None);
+    assert_eq!(near(date(2030, 1, 1), DayDirection::Previous), Some(vp("2026-10-12.md")), "files that are not daily notes are ignored");
+}
+
+// ---- REQ-TPL-2 and REQ-TPL-4: templates ------------------------------------------------------------------
+
+fn ctx(title: &str, y: i32, mo: u8, d: u8, h: u8, mi: u8, s: u8) -> TemplateContext {
+    TemplateContext { title: title.to_string(), now: CivilDateTime { date: date(y, mo, d), hour: h, minute: mi, second: s } }
+}
+
+#[test]
+fn req_tpl_2_variables_and_format_tokens_expand() {
+    let c = ctx("My Note", 2026, 10, 12, 9, 5, 7);
+    let cases = [
+        ("{{title}}", "My Note"),
+        ("{{date}}", "2026-10-12"),
+        ("{{time}}", "09:05"),
+        ("{{date:YYYY/MM/DD}}", "2026/10/12"),
+        ("{{time:HH:mm:ss}}", "09:05:07"),
+        ("{{date:[Today is] dddd}}", "Today is Monday"),
+        ("{{date:D MMM YY}}", "12 Oct 26"),
+        ("{{date:dddd, MMMM D, YYYY}}", "Monday, October 12, 2026"),
+        ("{{date:ddd M/D}}", "Mon 10/12"),
+        ("{{time:H:mm}}", "9:05"),
+        ("{{date}} and {{date}} again", "2026-10-12 and 2026-10-12 again"),
+        ("# {{title}}\n\nCreated {{date}} {{time}}\n", "# My Note\n\nCreated 2026-10-12 09:05\n"),
+    ];
+    for (template, expected) in cases {
+        assert_eq!(expand_template(template, &c), expected, "{template}");
+    }
+}
+
+#[test]
+fn req_tpl_2_unknown_text_is_left_alone_and_nothing_runs() {
+    let c = ctx("T", 2026, 10, 12, 0, 0, 0);
+    for untouched in ["{{ unknown }}", "{{nope:YYYY}}", "<% tp.date.now(\"YYYY\") %>", "<%* tR += 1 %>", "{single}", "{{unclosed", "{{}}"] {
+        assert_eq!(expand_template(untouched, &c), untouched, "{untouched}");
+    }
+    assert_eq!(expand_template("{{time}}", &c), "00:00", "midnight");
+    assert_eq!(expand_template("{{date}}", &ctx("T", 2028, 2, 29, 12, 0, 0)), "2028-02-29", "leap day");
+    // One pass: a title that looks like a variable is not expanded again.
+    assert_eq!(expand_template("{{title}}", &ctx("{{date}}", 2026, 10, 12, 0, 0, 0)), "{{date}}");
+}
+
+fn apply_edits(note: &str, mut edits: Vec<(std::ops::Range<usize>, String)>) -> String {
+    edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
+    let mut out = note.to_string();
+    for (range, text) in edits {
+        out.replace_range(range, &text);
+    }
+    out
+}
+
+#[test]
+fn req_tpl_4_frontmatter_merges_existing_keys_win() {
+    let note = "---\ntitle: Mine\n---\nbody\n";
+    let template = "---\ntitle: Template\ntags: [x]\ncreated: today\n---\n# Heading\n";
+    let merged = apply_edits(note, merge_template_frontmatter(note, template));
+    assert!(merged.contains("title: Mine\n"), "{merged:?}");
+    assert!(!merged.contains("Template"), "an existing key is never overwritten: {merged:?}");
+    assert!(merged.contains("tags: [x]") && merged.contains("created: today"), "missing keys are added: {merged:?}");
+    assert!(merged.starts_with("---\n") && merged.ends_with("---\nbody\n"), "the body is untouched: {merged:?}");
+    assert!(merge_template_frontmatter(&merged, template).is_empty(), "merging again changes nothing");
+}

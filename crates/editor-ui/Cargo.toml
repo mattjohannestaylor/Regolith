@@ -12,3 +12,6 @@ regolith-markdown-editor-core = { path = "../editor-core" }
 
 # The GUI toolkit is added after Gate 1 validates D1 and D2:
 # gpui = { version = "=0.3.8", package = "gpui-pre" }   (R2: pinned snapshot)
+
+[dev-dependencies]
+regolith-markdown-testkit = { path = "../testkit" }

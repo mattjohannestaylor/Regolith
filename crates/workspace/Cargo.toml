@@ -12,3 +12,6 @@ regolith-markdown-vault-core = { path = "../vault-core" }
 regolith-markdown-editor-core = { path = "../editor-core" }
 regolith-markdown-index = { path = "../index" }
 regolith-markdown-vcs = { path = "../vcs" }
+
+[dev-dependencies]
+regolith-markdown-testkit = { path = "../testkit" }

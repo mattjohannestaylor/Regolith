@@ -3,8 +3,8 @@
 
 | | |
 |---|---|
-| **Status** | Draft 0.2. Planning basis. Gate 0 (foundations) in progress; see the roadmap in 8.5. |
-| **Date** | 2026-10-10 (first draft 2026-10-09) |
+| **Status** | Draft 0.2. Planning basis. Gate 0 (foundations) in progress; see the roadmap in 8.5. Repository archive 0.1.1. |
+| **Date** | 2026-10-12 (first draft 2026-10-09) |
 | **Name** | Regolith (it also names the in-vault directory `.regolith/`) |
 | **Audience** | Whoever builds it: a team, a solo developer, an AI coding agent, or a mix |
 | **Release model** | One complete release. No user-facing tiers. The build gates in section 8 order the work; they are not releases. |
@@ -1081,11 +1081,11 @@ Sizes are relative effort for one developer and `[A]`: S is under a day, M is a 
 | Gate 0 exit criterion (8.1) | Status |
 |---|---|
 | Appendix B facts re-verified | Done on 2026-10-10 for versions, licenses and accessibility. Items that need hands-on testing are listed at the top of Appendix B |
-| Every decision resolved or defaulted and logged | 42 of 43. 18 DECIDED, 24 DEFAULTED, 1 OPEN: D17 (the fallback if validation of D1 fails) has no default yet. D1 to D3 are provisional |
+| Every decision resolved or defaulted and logged | 44 of 45. 18 DECIDED, 26 DEFAULTED, 1 OPEN: D17 (the fallback if validation of D1 fails) has no default yet. D1 to D3 are provisional. D44 and D45 (fixture conventions) were added with 0.1.1 |
 | Reference hardware and budgets fixed | Partial. Hardware is recorded in 7.5; the exact CPU model and storage are missing; the budget rows marked `[A]` are not yet confirmed |
-| Interface contracts for every crate boundary | Not started |
-| Repository, CI, fixtures and golden harness running | Repository skeleton delivered (20 crates, license policy, architecture check, CI draft, untested on a real host). Fixtures and golden harness not started |
-| Every REQ has acceptance tests, failing | Not started. There are 157 distinct REQ IDs, 13 invariants and 38 acceptance checks to cover |
+| Interface contracts for every crate boundary | Partial. Five of 18 boundaries have a compiling sketch, prose in `docs/contributor/interfaces/` and acceptance tests: `text-buffer`, `md-syntax`, `md-transforms`, `editor-core`, `vault-core` (0.1.1; never compiled `[U]`). Not started: `index`, `vcs`, `workspace`, `extract`, `tasks`, `graph`, `media`, `render-diagrams`, `pdf-core`, `app-model`, `editor-ui`, `app-ui`, `cli` |
+| Repository, CI, fixtures and golden harness running | Repository skeleton delivered (20 crates, license policy, architecture check, CI draft, untested on a real host). Fixtures F1 to F7 and the `testkit` are written (0.1.1) but have never been compiled or run `[U]`; F5 generates PNG and SVG only (D45). Golden harness not started |
+| Every REQ has acceptance tests, failing | Written, not run `[U]`. All 157 REQ IDs have a named test: 46 are written against the G0-5 contracts and fail with `not yet implemented`; 111 are stubs that fail on purpose and carry the requirement and its acceptance text. `scripts/check_traceability.py` checks this against the table in `docs/contributor/traceability.md`, and was run, including against deliberate damage `[V]`. The 13 invariants and 38 acceptance checks are referred to in test names, comments and stub text, not yet covered one by one |
 
 **Gate 0: remaining tasks, in order.**
 
@@ -1094,11 +1094,11 @@ Sizes are relative effort for one developer and `[A]`: S is under a day, M is a 
 | G0-1 | Repository skeleton | Delivered as the 0.1.0 archive | none | done |
 | G0-2 | Install the toolchain on the reference machine and push the skeleton to the host; confirm CI runs `cargo check`, tests, the architecture check and the license check | Green CI, or a list of fixes | owner | S |
 | G0-3 | Record the reference machine: exact CPU, storage, kernel, GPU driver versions | `docs/evidence/reference-machine.md` | owner | S |
-| G0-4 | Fixture generator and `testkit`: F1 to F7 (5.12), seeded and reproducible | `crates/testkit`, `fixtures/` | G0-2 | M |
-| G0-5 | Interface contracts, one per crate boundary, in dependency order: `text-buffer`, `md-syntax` (including the marker contract), `editor-core`, `vault-core`, then `index`, `vcs`, `workspace`, the rest | `docs/contributor/interfaces/` and trait sketches that compile | G0-2 | L |
-| G0-6 | Acceptance-test inventory: a traceability table from each REQ ID to a named test, and the tests written as failing. A script fails the build if any REQ ID has no test | `docs/contributor/traceability.md`, failing tests | G0-4, G0-5 | L |
+| G0-4 | Fixture generator and `testkit`: F1 to F7 (5.12), seeded and reproducible | `crates/testkit`, `fixtures/` | G0-2 | M, written in 0.1.1 `[U]` |
+| G0-5 | Interface contracts, one per crate boundary, in dependency order: `text-buffer`, `md-syntax` (including the marker contract), `editor-core`, `vault-core`, then `index`, `vcs`, `workspace`, the rest | `docs/contributor/interfaces/` and trait sketches that compile | G0-2 | L, 5 of 18 boundaries |
+| G0-6 | Acceptance-test inventory: a traceability table from each REQ ID to a named test, and the tests written as failing. A script fails the build if any REQ ID has no test | `docs/contributor/traceability.md`, failing tests | G0-4, G0-5 | L, script verified `[V]`, tests unrun `[U]` |
 | G0-7 | Confirm or change the budgets marked `[A]` in 7.5 and the 20 `[A]` assumptions across the document | Updated 7.5, decision-log entries | G0-3 | S |
-| G0-8 | Give D17 a default, and skim the 24 defaulted decisions | D17 defaulted; owner objections logged | owner | S |
+| G0-8 | Give D17 a default, and skim the 26 defaulted decisions | D17 defaulted; owner objections logged | owner | S |
 | G0-9 | Corpus checks for D7 (PDF renderer) and D8 (OCR) on the owner's own sample files | `docs/evidence/d7-pdf/`, `docs/evidence/d8-ocr/` | owner's files | M |
 | G0-10 | Gate 0 exit review and owner sign-off | Decision-log entry | all above | S |
 
@@ -1153,12 +1153,12 @@ Stop-the-line (8.3) applies: if the engine fails a MUST beyond D41, feature work
 
 **The next steps, in order.**
 
-1. Unpack the archive, push it to the repository host, and get CI green (G0-2).
+1. Unpack the archive, push it to the repository host, and get CI green (G0-2). Version 0.1.1 adds code that has never been compiled (the testkit, the contracts and the acceptance tests), so the first build is also its first compile check: send back the errors, expect typos and not a redesign.
 2. Send the reference machine details and the sample PDFs (G0-3, G0-9).
 3. Give D17 a default and skim the defaulted decisions (G0-8).
-4. Build the fixture generator and `testkit` (G0-4).
-5. Write the interface contracts, starting with `text-buffer` and the marker contract in `md-syntax` (G0-5).
-6. Write the traceability table and the failing acceptance tests (G0-6).
+4. Build the fixture generator and `testkit` (G0-4). Written in 0.1.1; needs its first build and `regolith-fixtures digests --write`.
+5. Write the interface contracts, starting with `text-buffer` and the marker contract in `md-syntax` (G0-5). Five of 18 done in 0.1.1; `index`, `vcs`, `workspace` and the rest remain.
+6. Write the traceability table and the failing acceptance tests (G0-6). Done in 0.1.1 for all 157 REQ IDs; the 111 pending stubs are replaced by real tests as each contract is written.
 7. Run the Gate 0 exit review (G0-10).
 8. Start Gate 1 track A with the zorite-editor test host and, in parallel, track B with `text-buffer` and `vault-core`.
 
@@ -1203,7 +1203,7 @@ Status values: OPEN, DEFAULTED (default adopted until the owner decides), DECIDE
 | D1 | Editor engine strategy | Adopt C1; adopt C2's architecture; extend C3; custom C4 | C1: zorite-editor on GPUI, adopted provisionally by the owner on 2026-10-10. Work starts on it. The tryout in 5.12 becomes validation of this choice, and the kill-switch stays: if C1 fails a MUST beyond the limits in D41, the owner decides D17 | DECIDED 2026-10-10 (provisional) |
 | D2 | UI toolkit | GPUI plus gpui-component; winit, wgpu, Vello, Parley with custom widgets; others only if they can host the editor | GPUI plus gpui-component, following D1. Both build on the pinned `gpui-pre` snapshot (R2) | DECIDED 2026-10-10 (provisional, follows D1) |
 | D3 | Editor parser | tree-sitter-md; pulldown-cmark per region; comrak | Editor tier: the `syntax` module of `zorite-markdown` that zorite-editor already uses `[V]`, extended or forked for the Obsidian dialect. Index-and-export tier: this project's own `syntax` crate, with pulldown-cmark or comrak per 5.4. The two tiers are held in agreement by the shared corpus F6 | DECIDED 2026-10-10 (provisional, follows D1) |
-| D4 | Buffer crate | ropey 1.x; ropey 2.0 beta; crop | ropey 1.x unless the engine dictates. The engine dictates: zorite-editor stores text in its own `String` `[V]`. Whether the `text-buffer` crate is still needed (for example as the test oracle) is decided when interfaces are written | DEFAULTED |
+| D4 | Buffer crate | ropey 1.x; ropey 2.0 beta; crop | ropey 1.x unless the engine dictates. The engine dictates: zorite-editor stores text in its own `String` `[V]`. Whether the `text-buffer` crate is still needed (for example as the test oracle) was decided when interfaces were written (G0-5, 2026-10-12): the `text-buffer` crate stays, as the engine-independent buffer that md-syntax, md-transforms, rename and the test oracle need; zorite-editor's `String` is an adapter detail. At B1 it is a rope: ropey 1.x for storage and unicode-segmentation for boundaries, both permissive, both subject to the licence check first `[U]`. See `docs/contributor/interfaces/text-buffer.md` | DEFAULTED |
 | D5 | Derived stores | SQLite for metadata plus Tantivy for text; SQLite FTS5 alone | SQLite plus Tantivy; FTS5-only as fallback if complexity or size bites | DEFAULTED |
 | D6 | Git libraries | libgit2; gitoxide; real `git` binary | libgit2 (the `git2` crate) behind the `vcs` trait for local reads, status, diff, log and snapshots; the real `git` binary for fetch, push and merge. Both libraries passed the snapshot invariant on a 10,000-file repository (evidence in `evidence/d6-git/`) `[V]`. libgit2 wins on maturity of status, diff and checkout and on API stability; gix is pre-1.0 with fast churn (0.84 to 0.89 in weeks) and its worktree features are less complete `[U]`. Revisit gix when it reaches 1.0; the trait makes that a swap | DECIDED 2026-10-10 |
 | D7 | PDF renderer | hayro; PDFium; MuPDF (AGPL) | hayro as the default behind the PDF trait: pure Rust, Apache-2.0 OR MIT, 3.1 million downloads, already used by gpui-pdf `[V]`. PDFium bindings (MIT OR Apache-2.0) stay as the high-fidelity alternative. MuPDF is not used by default because it is AGPL. D32 makes raster page output acceptable. The corpus comparison (scanned, math-heavy, CJK, large) is still to run, preferably on the owner's own PDFs, and can change this default | DEFAULTED 2026-10-10 |
@@ -1243,6 +1243,8 @@ Status values: OPEN, DEFAULTED (default adopted until the owner decides), DECIDE
 | D41 | Bake-off time-box and fix-cost limit | Owner sets both numbers | Defaulted to: 5 working days per candidate for stages 1 to 3 of the procedure in 5.12; a candidate with a failing MUST still qualifies if the fix is bounded at 3 weeks for any one gap and 6 weeks in total. Placeholders; revise after the first candidate shows the real pace | DEFAULTED 2026-10-10 |
 | D42 | Bake-off order | All candidates in parallel; front-runner first | Front-runner first: try C1, then C2 only if C1 fails or the owner wants a comparison. Based on documentation-only priors in 5.12, so it is a cost-saving default, not a verdict | DEFAULTED 2026-10-10 |
 | D43 | Snapshot storage location | Hidden ref in the user's repository; a separate shadow repository under `.regolith/` | Hidden ref (as in REQ-GIT-2). Known side effects `[V]`: `git log --all` lists snapshot commits and `git push --mirror` pushes the hidden ref. Switch to a shadow repository only if this proves a real problem | DEFAULTED 2026-10-10 |
+| D44 | Fixture generator conventions | Use `rand`, `tempfile` and `image` crates; standard library only | Standard library only (2026-10-12). The testkit has its own SplitMix64 generator, PNG encoder (stored deflate blocks), temporary directory and tree digest, so a dependency update can never change a fixture, no licence check is needed, and `scripts/check_arch.py` is unaffected. The generator's first outputs are pinned by tests, and `fixtures/DIGESTS.txt` records the digest of every fixture. The block-mix percentages of 5.12 are read as shares of lines `[A]` (weights sum to 903 per thousand; blank lines, about 9%, are a result, not a target). The F6 corpus is hand-written and committed, with `.gitattributes` marking it `-text` so git never normalizes its line endings | DEFAULTED 2026-10-12 |
+| D45 | F5 raster formats | Add an image-encoding dev-dependency now; generate PNG and SVG only until the decoders are chosen; ask the owner for sample images | PNG and SVG are generated; JPEG, WebP and AVIF are in the F5 manifest but not generated (`render` returns `None`) until Gate 1 chooses the decoders (D38 for AVIF). They then use the same crates in dev-dependencies, after the licence check of 11.1. Nothing downstream changes: names, sizes and delays are already fixed (2026-10-12) | DEFAULTED 2026-10-12 |
 
 ---
 

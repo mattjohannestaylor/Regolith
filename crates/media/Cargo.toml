@@ -6,3 +6,6 @@ rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "Image pipeline, SVG and draw.io detection, thumbnails"
 publish = false
+
+[dev-dependencies]
+regolith-markdown-testkit = { path = "../testkit" }
