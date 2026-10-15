@@ -17,14 +17,6 @@ fn req_tpl_5_pending() {
 }
 
 #[test]
-fn req_vlt_3_a_crash_at_every_step_of_a_save_leaves_the_file_entirely_old_or_entirely_new() {
-    pending(
-        "REQ-VLT-3",
-        r##"AC-VLT-2: fault injection kills the process at each step of the save protocol (create temp, write temp, flush temp, rename, flush directory). After each kill the file is entirely the old content or entirely the new content, never partial, and no temp file is mistaken for a note. Needs a FileSystem abstraction with fault injection (7.1), not in the contract yet."##,
-    );
-}
-
-#[test]
 fn req_vlt_4_a_burst_of_ten_thousand_changes_ends_with_a_consistent_state() {
     pending(
         "REQ-VLT-4",

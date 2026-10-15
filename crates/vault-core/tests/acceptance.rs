@@ -15,8 +15,9 @@ use regolith_markdown_syntax::{LinkKind, LinkRef};
 use regolith_markdown_testkit::tempdir::{tree_digest, TempDir};
 use regolith_markdown_vault_core::{
     daily_note_path, expand_template, folder_page, merge_template_frontmatter, neighbour_daily_note, open_vault,
-    parse_daily_note_path, CivilDate, CivilDateTime, DailySettings, DayDirection, FileKind, RecoveryRelation,
-    Resolution, SaveOutcome, TemplateContext, Vault, VaultError, VaultEvent, VaultOptions, VaultPath,
+    open_vault_with, parse_daily_note_path, resolve_link_among, CivilDate, CivilDateTime, DailySettings, DayDirection,
+    FileKind, LinkCandidate, RecoveryRelation, Resolution, SaveOutcome, TemplateContext, Vault, VaultError,
+    VaultEvent, VaultOptions, VaultPath,
 };
 
 fn vp(path: &str) -> VaultPath {
@@ -287,7 +288,7 @@ fn req_vlt_7_ambiguous_links_are_listed_and_left_alone() {
 #[test]
 fn req_vlt_9_default_ignores_and_user_globs() {
     let dir = TempDir::new("ignore").expect("temp dir");
-    for path in [".git/config", ".obsidian/app.json", "node_modules/x/index.md", ".regolith/cache/index.db", ".DS_Store", "Thumbs.db", "a.md", "sub/b.md", "drafts/c.md"] {
+    for path in [".git/config", ".obsidian/app.json", "node_modules/x/index.md", ".regolith/cache/index.db", ".DS_Store", "Thumbs.db", "a.md", "sub/b.md", "drafts/c.md", "sub/.b.md.regolith-tmp-123-4"] {
         dir.write(path, b"x\n").expect("write");
     }
     let vault = open_vault(dir.path(), &VaultOptions { ignore_globs: vec!["drafts/**".to_string()] }).expect("open");
@@ -295,7 +296,7 @@ fn req_vlt_9_default_ignores_and_user_globs() {
     for visible in ["a.md", "sub", "sub/b.md"] {
         assert!(listed.contains(&visible.to_string()), "{visible} should be listed: {listed:?}");
     }
-    for hidden in [".git/config", ".obsidian/app.json", "node_modules/x/index.md", ".regolith/cache/index.db", ".DS_Store", "Thumbs.db", "drafts/c.md"] {
+    for hidden in [".git/config", ".obsidian/app.json", "node_modules/x/index.md", ".regolith/cache/index.db", ".DS_Store", "Thumbs.db", "drafts/c.md", "sub/.b.md.regolith-tmp-123-4"] {
         assert!(!listed.contains(&hidden.to_string()), "{hidden} should be ignored: {listed:?}");
         assert!(vault.is_ignored(&vp(hidden)), "{hidden}");
     }
@@ -511,4 +512,73 @@ fn req_tpl_4_frontmatter_merges_existing_keys_win() {
     assert!(merged.contains("tags: [x]") && merged.contains("created: today"), "missing keys are added: {merged:?}");
     assert!(merged.starts_with("---\n") && merged.ends_with("---\nbody\n"), "the body is untouched: {merged:?}");
     assert!(merge_template_frontmatter(&merged, template).is_empty(), "merging again changes nothing");
+}
+
+// ---- REQ-LNK-1: the pure resolver the index and rename share --------------------------------------------
+
+#[test]
+fn req_lnk_1_the_pure_resolver_applies_the_same_rules_as_the_vault() {
+    let cand = |path: &str, aliases: &[&str]| LinkCandidate { path: vp(path), aliases: aliases.iter().map(|a| a.to_string()).collect() };
+    let candidates = vec![
+        cand("x/Alpha.md", &[]),
+        cand("y/Alpha.md", &[]),
+        cand("y/z/Beta.md", &[]),
+        cand("Gamma.md", &[]),
+        cand("docs/Delta.md", &["Dee"]),
+        cand("assets/pic.png", &[]),
+        cand("Caf\u{e9}.md", &[]),
+        cand("Projects/index.md", &[]),
+    ];
+    let at = |from: &str, target: &str| resolve_link_among(&vp(from), &wikilink(target), &candidates);
+    assert_eq!(at("Gamma.md", "GAMMA"), Resolution::Resolved(vp("Gamma.md")));
+    assert_eq!(at("Gamma.md", "Nope"), Resolution::Unresolved);
+    assert_eq!(at("y/Other.md", "Alpha"), Resolution::Resolved(vp("y/Alpha.md")), "same folder wins");
+    assert_eq!(at("y/z/Beta.md", "Alpha"), Resolution::Resolved(vp("y/Alpha.md")), "one folder up beats three");
+    assert_eq!(at("Gamma.md", "Alpha"), Resolution::Ambiguous(vec![vp("x/Alpha.md"), vp("y/Alpha.md")]));
+    assert_eq!(at("Gamma.md", "z/Beta"), Resolution::Resolved(vp("y/z/Beta.md")));
+    assert_eq!(at("Gamma.md", "Dee"), Resolution::Resolved(vp("docs/Delta.md")));
+    assert_eq!(at("Gamma.md", "pic.png"), Resolution::Resolved(vp("assets/pic.png")));
+    assert_eq!(at("Gamma.md", "Cafe\u{301}"), Resolution::Resolved(vp("Caf\u{e9}.md")));
+    assert_eq!(at("Gamma.md", "Projects"), Resolution::Resolved(vp("Projects/index.md")));
+}
+
+// ---- AC-VLT-2: a crash at every step of a save --------------------------------------------------------
+
+#[test]
+fn req_vlt_3_a_crash_at_every_step_of_a_save_leaves_the_file_entirely_old_or_entirely_new() {
+    use regolith_markdown_testkit::faults::{FaultPlan, SharedFaultFs, StdFs};
+    // First a clean run, to learn how many mutating operations a save takes.
+    let steps = {
+        let dir = TempDir::new("crash-count").expect("temp dir");
+        dir.write("n.md", b"old\n").expect("write");
+        let fs = SharedFaultFs::new(StdFs, FaultPlan::NEVER);
+        let mut vault = open_vault_with(dir.path(), &VaultOptions::default(), Box::new(fs.clone())).expect("open");
+        let seen = vault.read(&vp("n.md")).expect("read");
+        vault.save(&vp("n.md"), b"new\n", Some(&seen.fingerprint)).expect("a clean save");
+        assert!(fs.log().iter().any(|op| op == "rename"), "the save protocol renames a temp file over the target: {:?}", fs.log());
+        fs.operations()
+    };
+    assert!(steps >= 4, "create, write, sync, rename at least; got {steps}");
+    for crash_after in 0..=steps {
+        let dir = TempDir::new("crash").expect("temp dir");
+        dir.write("n.md", b"old\n").expect("write");
+        dir.write("other.md", b"untouched\n").expect("write");
+        let fs = SharedFaultFs::new(StdFs, FaultPlan::after(crash_after));
+        let mut vault = open_vault_with(dir.path(), &VaultOptions::default(), Box::new(fs.clone())).expect("open");
+        let seen = vault.read(&vp("n.md")).expect("read");
+        let _ = vault.save(&vp("n.md"), b"new\n", Some(&seen.fingerprint));
+        drop(vault);
+        let content = dir.read("n.md").expect("the target always exists");
+        assert!(content == b"old\n" || content == b"new\n", "crash after {crash_after} operations left {content:?}");
+        assert_eq!(dir.read("other.md").expect("read"), b"untouched\n");
+        // A new process opens the vault: no leftover is listed as a note, and the file reads whole.
+        let reopened = open_vault(dir.path(), &VaultOptions::default()).expect("reopen");
+        let listed = paths(&reopened.list().expect("list"));
+        assert_eq!(listed, vec!["n.md".to_string(), "other.md".to_string()], "after a crash at {crash_after}: {listed:?}");
+        let on_disk = reopened.read(&vp("n.md")).expect("read");
+        assert!(on_disk.bytes == b"old\n" || on_disk.bytes == b"new\n");
+        if crash_after >= steps {
+            assert_eq!(on_disk.bytes, b"new\n", "a save that was not interrupted is complete");
+        }
+    }
 }

@@ -25,14 +25,6 @@ fn req_fold_2_pending() {
 }
 
 #[test]
-fn req_git_11_pending() {
-    pending(
-        "REQ-GIT-11",
-        r##"Status surfaces: per-file marks in the tree, ahead and behind counts in the status bar, optional change marks in the editor gutter.  ACCEPTANCE: AC-GIT-1 (INV-GIT-1): `git status`, index, HEAD and branch are byte-identical before and after a snapshot. AC-GIT-2: scenario tests on temp repos, including a bare-repo remote on disk, for push, pull, divergence and conflict. AC-GIT-3: sync with the `git` binary absent degrades correctly. AC-GIT-4: thinning never drops a referenced snapshot. AC-GIT-5: snapshot time for 10,000 files with one changed is within budget."##,
-    );
-}
-
-#[test]
 fn req_grph_5_pending() {
     pending(
         "REQ-GRPH-5",

@@ -5,11 +5,13 @@
 //! A deliberate change to a generator means regenerating the file and reviewing the diff.
 
 use crate::a11y::walkthrough_text;
+use crate::golden::{encode_png, Image};
 use crate::hash::fnv1a64;
 use crate::images::{manifest, manifest_text, render};
 use crate::notes::{f1, f2, f3};
 use crate::roundtrip::{corpus_digest, fixtures_dir, generate_script, load_corpus, script_text};
 use crate::scripts::mixed_script_note;
+use crate::vaultgen::VaultSpec;
 
 /// Path of the committed digest file.
 pub fn digest_file() -> std::path::PathBuf {
@@ -38,6 +40,18 @@ pub fn digests(seed: u64) -> std::io::Result<Vec<(String, u64)>> {
         out.push(("f6-edits-05-lists-tasks".to_string(), fnv1a64(script_text(&script).as_bytes())));
     }
     out.push(("f7".to_string(), fnv1a64(walkthrough_text().as_bytes())));
+    let mut canvas = Image::new(120, 80, [20, 22, 26, 255]);
+    canvas.stroke_rect(4, 4, 112, 72, [200, 200, 200, 255]);
+    canvas.fill_rect(10, 10, 40, 12, [90, 160, 255, 255]);
+    canvas.hline(10, 30, 100, [120, 120, 120, 255]);
+    out.push(("golden-canvas-png".to_string(), fnv1a64(&encode_png(&canvas))));
+    let mut vault: Vec<u8> = Vec::new();
+    for file in VaultSpec::new(seed, 200).files() {
+        vault.extend_from_slice(file.path.as_bytes());
+        vault.push(0);
+        vault.extend_from_slice(&file.bytes);
+    }
+    out.push(("vault-200".to_string(), fnv1a64(&vault)));
     Ok(out)
 }
 

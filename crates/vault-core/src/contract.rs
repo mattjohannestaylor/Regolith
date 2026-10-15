@@ -257,6 +257,25 @@ pub struct RenameReport {
     pub edited: Vec<VaultPath>,
 }
 
+/// A file a link may resolve to, with the names it answers to besides its file name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkCandidate {
+    /// Where it is.
+    pub path: VaultPath,
+    /// Frontmatter `aliases` (empty for attachments).
+    pub aliases: Vec<String>,
+}
+
+/// Resolve `link`, as written in `from`, among `candidates` (REQ-LNK-1). Pure: no disk, so the index
+/// (which stores resolved links) and rename planning use the same rules as `Vault::resolve_link`,
+/// which delegates here. The rules are in `docs/contributor/interfaces/vault-core.md`.
+///
+/// Not implemented yet: Gate 1 task B2.
+pub fn resolve_link_among(from: &VaultPath, link: &LinkRef, candidates: &[LinkCandidate]) -> Resolution {
+    let _ = (from, link, candidates);
+    todo!("B2: link resolution (Gate 1, section 8.5)")
+}
+
 /// A vault: files, links, safety.
 pub trait Vault {
     /// The vault root on disk.
@@ -283,7 +302,7 @@ pub trait Vault {
     /// Files that look like sync-tool conflict copies (REQ-VLT-11). Never merged automatically.
     fn conflict_copies(&self) -> Result<Vec<VaultPath>, VaultError>;
 
-    /// Resolve a link as written in `from` (REQ-LNK-1).
+    /// Resolve a link as written in `from` (REQ-LNK-1). Delegates to [`resolve_link_among`].
     fn resolve_link(&self, from: &VaultPath, link: &LinkRef) -> Resolution;
 
     /// Links in `path`, resolved.
@@ -302,12 +321,81 @@ pub trait Vault {
     fn recovery(&mut self) -> &mut dyn RecoveryStore;
 }
 
-/// Open a vault at `root`. Any directory is a vault; nothing is created, not even `.regolith/`
-/// (REQ-VLT-1, REQ-VLT-2).
+/// Metadata the vault reads about a path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileMeta {
+    /// Size in bytes.
+    pub size: u64,
+    /// Modification time in nanoseconds since the Unix epoch.
+    pub mtime_ns: i128,
+    /// A directory.
+    pub is_dir: bool,
+    /// A symbolic link (this is the link itself, not its target).
+    pub is_symlink: bool,
+    /// Unix permission bits, where the platform has them.
+    pub mode: Option<u32>,
+}
+
+/// One entry of a directory listing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirEntryInfo {
+    /// File name without a path.
+    pub name: String,
+    /// Whether it is a directory.
+    pub is_dir: bool,
+}
+
+/// Every disk operation the vault performs goes through this trait, so that tests can fail or
+/// "crash" it at any step (section 7.1, fault injection) and so that a vault can be tested without
+/// touching a real disk. The standard-library implementation is `StdFs` in the testkit and, at B2,
+/// in `vault-core` itself.
+///
+/// The save protocol is these calls in this order (REQ-VLT-3): `create_temp_file`, `write_all`,
+/// `sync_file`, optionally `set_mode`, `rename`, `sync_dir`. A crash between any two of them must leave
+/// the target file entirely old or entirely new (INV-ATOMIC). Temporary files are named
+/// `.<name>.regolith-tmp-<id>` and are ignored by default (REQ-VLT-9), so one left behind by a crash is
+/// never mistaken for a note.
+pub trait FileSystem: Send + Sync {
+    /// Read a whole file, following symlinks.
+    fn read(&self, path: &Path) -> std::io::Result<Vec<u8>>;
+    /// Metadata of the path itself (does not follow a final symlink).
+    fn metadata(&self, path: &Path) -> std::io::Result<FileMeta>;
+    /// Entries of a directory, in no particular order.
+    fn read_dir(&self, path: &Path) -> std::io::Result<Vec<DirEntryInfo>>;
+    /// The path with symlinks resolved.
+    fn canonicalize(&self, path: &Path) -> std::io::Result<std::path::PathBuf>;
+    /// Create an empty file with a fresh unique name in `dir` for the save protocol; returns its path.
+    fn create_temp_file(&self, dir: &Path, stem: &str) -> std::io::Result<std::path::PathBuf>;
+    /// Replace the content of a file with `bytes`.
+    fn write_all(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()>;
+    /// Flush a file's content and metadata to stable storage.
+    fn sync_file(&self, path: &Path) -> std::io::Result<()>;
+    /// Set Unix permission bits (a no-op where the platform has none).
+    fn set_mode(&self, path: &Path, mode: u32) -> std::io::Result<()>;
+    /// Atomically rename `from` over `to`.
+    fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()>;
+    /// Flush a directory so a rename in it is durable (a no-op where the platform cannot).
+    fn sync_dir(&self, dir: &Path) -> std::io::Result<()>;
+    /// Remove a file.
+    fn remove_file(&self, path: &Path) -> std::io::Result<()>;
+    /// Create a directory and its parents.
+    fn create_dir_all(&self, path: &Path) -> std::io::Result<()>;
+}
+
+/// Open a vault at `root` using the real disk. Any directory is a vault; nothing is created, not
+/// even `.regolith/` (REQ-VLT-1, REQ-VLT-2).
 ///
 /// Not implemented yet: Gate 1 task B2.
 pub fn open_vault(root: &Path, options: &VaultOptions) -> Result<Box<dyn Vault>, VaultError> {
     let _ = (root, options);
+    todo!("B2: vault-core first slice (Gate 1, section 8.5)")
+}
+
+/// Open a vault that performs all its I/O through `fs` (fault injection, in-memory tests).
+///
+/// Not implemented yet: Gate 1 task B2.
+pub fn open_vault_with(root: &Path, options: &VaultOptions, fs: Box<dyn FileSystem>) -> Result<Box<dyn Vault>, VaultError> {
+    let _ = (root, options, fs);
     todo!("B2: vault-core first slice (Gate 1, section 8.5)")
 }
 

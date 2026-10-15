@@ -116,7 +116,7 @@ Obsidian minus the plugin runtime, plus the features everyone installs anyway: n
 
 | ID | Criterion |
 |---|---|
-| DOD-1 | Every requirement has passing acceptance tests in CI on Linux, Windows and macOS. |
+| DOD-1 | Every requirement has passing acceptance tests in CI on Linux and Windows (macOS is not supported, D46). |
 | DOD-2 | All invariants hold under fuzz and soak testing (7.6) for a nightly run of at least 24 hours with no violation. |
 | DOD-3 | Performance budgets (7.5) are met on the reference hardware defined in Gate 0. |
 | DOD-4 | The data-safety suite, including save fault injection, is green. |
@@ -258,7 +258,7 @@ Crate boundaries matter more than directory names. The names in this table are d
 | `md-transforms` | Pure editing commands: format toggles, list operations, table operations, smart-paste conversions | `text-buffer`, `md-syntax` |
 | `editor-core` | Selection set, decoration model, reveal rules, display map, coordinate mapping, editor commands | the three above |
 | `vault-core` | Vault model, file watching, atomic I/O, conflicts, recovery, link graph, properties, rename | `md-syntax` |
-| `index` | Metadata store, full-text index, quick-switch matcher, unlinked-mention finder | `vault-core` |
+| `index` | Metadata store, full-text index, quick-switch matcher, unlinked-mention finder | `vault-core`, `md-syntax` (D47) |
 | `extract` | PDF text extraction, OCR engine trait, job queue | `vault-core` |
 | `vcs` | Git integration: snapshots, checkpoints, history, sync | `vault-core` |
 | `tasks` | Task parsing, recurrence, queries, saved views | `md-syntax`, `index` |
@@ -564,7 +564,7 @@ Priors before any measurement: C1 leads on feature completeness, C2 on architect
 | E11 | Proportional fonts | Proportional prose with hanging indents, CJK line breaking, font fallback | MUST |
 | E12 | Round-trip | INV-RT-1 and INV-RT-2 under 100,000 randomized edit operations | MUST |
 | E13 | Memory | RSS within budget with 20 images and 10 diagrams visible | SHOULD |
-| E14 | Platforms | Linux (Wayland and X11), Windows, macOS, per D19 | MUST for selected targets |
+| E14 | Platforms | Linux (Wayland and X11) and Windows, per D19 and D46 | MUST for selected targets |
 | E15 | Testability | Headless render and synthetic input work in CI with no GPU | MUST |
 | E16 | Maintainability | Upstream activity, bus factor, API churn, cost to fork, license | SHOULD (scored) |
 | E17 | Custom vector drawing | The toolkit lets the application draw its own shapes, borders, path icons and text, with no bitmap assets and no component kit that forces a look (HC-8, HC-9). A capability check only: how a candidate's default widgets look is not scored (D40) `[U]` | Check only, not scored |
@@ -1081,11 +1081,11 @@ Sizes are relative effort for one developer and `[A]`: S is under a day, M is a 
 | Gate 0 exit criterion (8.1) | Status |
 |---|---|
 | Appendix B facts re-verified | Done on 2026-10-10 for versions, licenses and accessibility. Items that need hands-on testing are listed at the top of Appendix B |
-| Every decision resolved or defaulted and logged | 44 of 45. 18 DECIDED, 26 DEFAULTED, 1 OPEN: D17 (the fallback if validation of D1 fails) has no default yet. D1 to D3 are provisional. D44 and D45 (fixture conventions) were added with 0.1.1 |
+| Every decision resolved or defaulted and logged | 46 of 47. 19 DECIDED, 27 DEFAULTED, 1 OPEN: D17 (the fallback if validation of D1 fails) has no default yet. D1 to D3 are provisional. D44, D45 and D47 (fixture conventions, `index` depends on `md-syntax`) were added in 0.1.1 work, and D46 (macOS dropped) is the owner's |
 | Reference hardware and budgets fixed | Partial. Hardware is recorded in 7.5; the exact CPU model and storage are missing; the budget rows marked `[A]` are not yet confirmed |
-| Interface contracts for every crate boundary | Partial. Five of 18 boundaries have a compiling sketch, prose in `docs/contributor/interfaces/` and acceptance tests: `text-buffer`, `md-syntax`, `md-transforms`, `editor-core`, `vault-core` (0.1.1; never compiled `[U]`). Not started: `index`, `vcs`, `workspace`, `extract`, `tasks`, `graph`, `media`, `render-diagrams`, `pdf-core`, `app-model`, `editor-ui`, `app-ui`, `cli` |
-| Repository, CI, fixtures and golden harness running | Repository skeleton delivered (20 crates, license policy, architecture check, CI draft, untested on a real host). Fixtures F1 to F7 and the `testkit` are written (0.1.1) but have never been compiled or run `[U]`; F5 generates PNG and SVG only (D45). Golden harness not started |
-| Every REQ has acceptance tests, failing | Written, not run `[U]`. All 157 REQ IDs have a named test: 46 are written against the G0-5 contracts and fail with `not yet implemented`; 111 are stubs that fail on purpose and carry the requirement and its acceptance text. `scripts/check_traceability.py` checks this against the table in `docs/contributor/traceability.md`, and was run, including against deliberate damage `[V]`. The 13 invariants and 38 acceptance checks are referred to in test names, comments and stub text, not yet covered one by one |
+| Interface contracts for every crate boundary | Partial. Eight of 18 boundaries have a compiling sketch and acceptance tests: `text-buffer`, `md-syntax`, `md-transforms`, `editor-core`, `vault-core`, `index`, `tasks`, `vcs`. Prose in `docs/contributor/interfaces/` exists for the first five only; `index`, `tasks` and `vcs` have none yet. Not started: `workspace`, `extract`, `graph`, `media`, `render-diagrams`, `pdf-core`, `app-model`, `editor-ui`, `app-ui`, `cli`. Everything is uncompiled `[U]`. See `HANDOFF.md` |
+| Repository, CI, fixtures and golden harness running | Repository skeleton delivered (20 crates, license policy, architecture check, CI draft, untested on a real host). Written but never compiled or run `[U]`: fixtures F1 to F7, the vault generator (1k, 10k, 50k notes), the golden-image harness (compressed PNG, tolerance and delta E, update workflow; the deflate algorithm was checked against zlib in Python) and fault injection for the vault's disk operations (a `FileSystem` trait in `vault-core`). F5 generates PNG and SVG only (D45). Not written: the editor rasterizer with bundled test fonts (arrives with `editor-ui`), fuzzing, soak and benchmark drivers |
+| Every REQ has acceptance tests, failing | Written, not run `[U]`. All 157 REQ IDs have a named test: 78 are written against contracts (they fail with `not yet implemented`), 79 are stubs that fail on purpose and carry the requirement and its acceptance text; 311 acceptance tests in all. `scripts/check_traceability.py` checks this against `docs/contributor/traceability.md` and was run, including against deliberate damage `[V]`. `scripts/gen_pending_stubs.py` regenerates the stubs. The 13 invariants and 38 acceptance checks are referred to in test names, comments and stub text, not yet covered one by one |
 
 **Gate 0: remaining tasks, in order.**
 
@@ -1094,11 +1094,11 @@ Sizes are relative effort for one developer and `[A]`: S is under a day, M is a 
 | G0-1 | Repository skeleton | Delivered as the 0.1.0 archive | none | done |
 | G0-2 | Install the toolchain on the reference machine and push the skeleton to the host; confirm CI runs `cargo check`, tests, the architecture check and the license check | Green CI, or a list of fixes | owner | S |
 | G0-3 | Record the reference machine: exact CPU, storage, kernel, GPU driver versions | `docs/evidence/reference-machine.md` | owner | S |
-| G0-4 | Fixture generator and `testkit`: F1 to F7 (5.12), seeded and reproducible | `crates/testkit`, `fixtures/` | G0-2 | M, written in 0.1.1 `[U]` |
-| G0-5 | Interface contracts, one per crate boundary, in dependency order: `text-buffer`, `md-syntax` (including the marker contract), `editor-core`, `vault-core`, then `index`, `vcs`, `workspace`, the rest | `docs/contributor/interfaces/` and trait sketches that compile | G0-2 | L, 5 of 18 boundaries |
-| G0-6 | Acceptance-test inventory: a traceability table from each REQ ID to a named test, and the tests written as failing. A script fails the build if any REQ ID has no test | `docs/contributor/traceability.md`, failing tests | G0-4, G0-5 | L, script verified `[V]`, tests unrun `[U]` |
+| G0-4 | Fixture generator and `testkit`: F1 to F7 (5.12), seeded and reproducible | `crates/testkit`, `fixtures/` | G0-2 | M, vault generator, golden harness and fault injection written in 0.1.1 work `[U]` |
+| G0-5 | Interface contracts, one per crate boundary, in dependency order: `text-buffer`, `md-syntax` (including the marker contract), `editor-core`, `vault-core`, then `index`, `vcs`, `workspace`, the rest | `docs/contributor/interfaces/` and trait sketches that compile | G0-2 | L, 8 of 18 boundaries |
+| G0-6 | Acceptance-test inventory: a traceability table from each REQ ID to a named test, and the tests written as failing. A script fails the build if any REQ ID has no test | `docs/contributor/traceability.md`, failing tests | G0-4, G0-5 | L, script verified `[V]`, 311 tests unrun `[U]` |
 | G0-7 | Confirm or change the budgets marked `[A]` in 7.5 and the 20 `[A]` assumptions across the document | Updated 7.5, decision-log entries | G0-3 | S |
-| G0-8 | Give D17 a default, and skim the 26 defaulted decisions | D17 defaulted; owner objections logged | owner | S |
+| G0-8 | Give D17 a default, and skim the 27 defaulted decisions | D17 defaulted; owner objections logged | owner | S |
 | G0-9 | Corpus checks for D7 (PDF renderer) and D8 (OCR) on the owner's own sample files | `docs/evidence/d7-pdf/`, `docs/evidence/d8-ocr/` | owner's files | M |
 | G0-10 | Gate 0 exit review and owner sign-off | Decision-log entry | all above | S |
 
@@ -1148,7 +1148,7 @@ Stop-the-line (8.3) applies: if the engine fails a MUST beyond D41, feature work
 | Reference machine details (CPU model, storage) | G0-3 | Soon |
 | Five to ten PDFs you would really use: one scanned, one math-heavy, one with non-English text, one large | G0-9 (D7, D8) | Before Gate 0 exit |
 | A copy of part of your real vault (or permission to use a sanitized copy) | Gate 1 corpus, DOD-6 | Before Gate 1 stage 2 |
-| A macOS tester or hardware, or a decision to drop macOS from the release (R22) | Gate 3 | Before Gate 3 |
+| ~~A macOS tester or hardware~~ None, and none planned: macOS is not a supported target (D46, owner, 2026-10-12) | n/a | Decided |
 | The copyright holder name for license headers (the skeleton uses "the Regolith contributors" `[A]`) | Licensing | Before the first public push |
 
 **The next steps, in order.**
@@ -1157,7 +1157,7 @@ Stop-the-line (8.3) applies: if the engine fails a MUST beyond D41, feature work
 2. Send the reference machine details and the sample PDFs (G0-3, G0-9).
 3. Give D17 a default and skim the defaulted decisions (G0-8).
 4. Build the fixture generator and `testkit` (G0-4). Written in 0.1.1; needs its first build and `regolith-fixtures digests --write`.
-5. Write the interface contracts, starting with `text-buffer` and the marker contract in `md-syntax` (G0-5). Five of 18 done in 0.1.1; `index`, `vcs`, `workspace` and the rest remain.
+5. Write the interface contracts, starting with `text-buffer` and the marker contract in `md-syntax` (G0-5). Eight of 18 done; the rest are listed in `HANDOFF.md`, which is the place to continue from.
 6. Write the traceability table and the failing acceptance tests (G0-6). Done in 0.1.1 for all 157 REQ IDs; the 111 pending stubs are replaced by real tests as each contract is written.
 7. Run the Gate 0 exit review (G0-10).
 8. Start Gate 1 track A with the zorite-editor test host and, in parallel, track B with `text-buffer` and `vault-core`.
@@ -1189,7 +1189,7 @@ Stop-the-line (8.3) applies: if the engine fails a MUST beyond D41, feature work
 | R19 | CI without GPU for golden tests | Medium | Medium | Software rasterizer from day one (7.4) |
 | R20 | BV-12 to BV-14 were added late. They now have drafted requirements (6.15 to 6.17) but no acceptance tests, and multi-window and graph view touch the toolkit choice | Medium | Medium | Write the acceptance tests in Gate 0. Multi-window is a bake-off MUST (E18) and shapes the session design before interfaces freeze |
 | R21 | The vector-only rule (HC-9) may still be stricter than what the chosen toolkit offers for custom chrome and icons `[U]`. SVG and text rasterization at the GPU stage is allowed (D31) and PDF pages are exempt (D32) | Low | Medium | Add E17 to the bake-off; keep vector assets as the single source for everything else |
-| R22 | No macOS hardware for manual QA. DOD-5 needs VoiceOver, IME and scale-factor checks on macOS, and DOD-9 needs signed and notarized builds | Certain | High | Run macOS automated tests on CI runners. Find a macOS tester or borrow hardware before Gate 3. If neither is possible, the owner decides under D19 whether macOS ships (HC-5 means the release cannot ship it half-tested) |
+| R22 | **Closed by D46: macOS is dropped (2026-10-12).** No macOS hardware for manual QA. DOD-5 needs VoiceOver, IME and scale-factor checks on macOS, and DOD-9 needs signed and notarized builds | Certain | High | Run macOS automated tests on CI runners. Find a macOS tester or borrow hardware before Gate 3. If neither is possible, the owner decides under D19 whether macOS ships (HC-5 means the release cannot ship it half-tested) |
 | R23 | zorite-editor is a single-author project that we depend on, and the work builds on a pre-1.0 GPUI snapshot (D1, ZG5) | Medium | High | Pin exact versions. Keep the editor behind the adapter boundary (`editor-core` and `editor-ui`) so the engine can be replaced. Contribute small fixes upstream. Vendor a fork if upstream stalls |
 
 ---
@@ -1218,7 +1218,7 @@ Status values: OPEN, DEFAULTED (default adopted until the owner decides), DECIDE
 | D16 | Accessible text for concealed syntax | Rendered text; source; hybrid | Hybrid (5.10); validate with screen-reader users | DEFAULTED |
 | D17 | Fallback if validation of D1 fails | (a) extend the best candidate; (b) custom engine; (c) web-view editor pane only | No default. Next candidate in line is C2 (5.12, Order). (c) breaks HC-1 and needs explicit owner sign-off | OPEN |
 | D18 | Baseline features | Confirm or strike each `[A]` in 3.1 | All of BV-1 to BV-14 are in. BV-12 to BV-14 are drafted in 6.15 to 6.17 | DECIDED 2026-10-10 |
-| D19 | Target platforms | Linux (Wayland, X11), Windows 10 21H2+ and 11, macOS 11+ (arm64, x64) | All of these | DEFAULTED 2026-10-10 |
+| D19 | Target platforms | Linux (Wayland, X11), Windows 10 21H2+ and 11, macOS 11+ (arm64, x64) | All of these | DEFAULTED 2026-10-10; macOS dropped by D46 |
 | D20 | Extensibility | None; sandboxed WASM that cannot paint into notes | None in this release | DEFAULTED |
 | D21 | Line-break semantics | Obsidian-compatible (single newline shows as a break) vs CommonMark-strict | Obsidian-compatible, setting available `[U]` | DEFAULTED |
 | D22 | Network policy | Remote images load on click; update check off by default | As stated | DEFAULTED |
@@ -1245,6 +1245,8 @@ Status values: OPEN, DEFAULTED (default adopted until the owner decides), DECIDE
 | D43 | Snapshot storage location | Hidden ref in the user's repository; a separate shadow repository under `.regolith/` | Hidden ref (as in REQ-GIT-2). Known side effects `[V]`: `git log --all` lists snapshot commits and `git push --mirror` pushes the hidden ref. Switch to a shadow repository only if this proves a real problem | DEFAULTED 2026-10-10 |
 | D44 | Fixture generator conventions | Use `rand`, `tempfile` and `image` crates; standard library only | Standard library only (2026-10-12). The testkit has its own SplitMix64 generator, PNG encoder (stored deflate blocks), temporary directory and tree digest, so a dependency update can never change a fixture, no licence check is needed, and `scripts/check_arch.py` is unaffected. The generator's first outputs are pinned by tests, and `fixtures/DIGESTS.txt` records the digest of every fixture. The block-mix percentages of 5.12 are read as shares of lines `[A]` (weights sum to 903 per thousand; blank lines, about 9%, are a result, not a target). The F6 corpus is hand-written and committed, with `.gitattributes` marking it `-text` so git never normalizes its line endings | DEFAULTED 2026-10-12 |
 | D45 | F5 raster formats | Add an image-encoding dev-dependency now; generate PNG and SVG only until the decoders are chosen; ask the owner for sample images | PNG and SVG are generated; JPEG, WebP and AVIF are in the F5 manifest but not generated (`render` returns `None`) until Gate 1 chooses the decoders (D38 for AVIF). They then use the same crates in dev-dependencies, after the licence check of 11.1. Nothing downstream changes: names, sizes and delays are already fixed (2026-10-12) | DEFAULTED 2026-10-12 |
+| D46 | macOS as a target | Keep macOS and find a tester; ship it untested; drop it | **Dropped (owner, 2026-10-12).** There is no macOS tester and there will not be one, so macOS is not a supported target: an untested platform is an unsupported one. Code stays portable and nothing is written that is OS-specific without need, but there is no macOS CI job, no macOS packaging (no signed or notarized dmg), no VoiceOver pass and no macOS row in the QA matrix. Supersedes the macOS part of D19 and closes R22. A macOS user can build from source at their own risk. Remaining macOS mentions in 7.7, the targets paragraph and the packaging list are superseded by this decision | DECIDED 2026-10-12 |
+| D47 | `index` depends on `md-syntax` | Keep `index` to `vault-core` only and re-export `md-syntax` from it; add the edge `index` to `md-syntax` | Add the edge (2026-10-12). `index` calls `scan` and stores `LinkRef`, `LinkFragment` and `PropertyValue`; a re-export would hide a real dependency from `scripts/check_arch.py`. Found while writing the `index` contract (G0-5). Link resolution, which both `index` and `vault-core`'s rename need, is one pure function in `vault-core` (`resolve_link_among`) | DEFAULTED 2026-10-12 |
 
 ---
 

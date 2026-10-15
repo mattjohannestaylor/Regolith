@@ -39,3 +39,5 @@ Version 0.1.1 has never been compiled; expect a first round of compile errors.
 - The copyright holder in `LICENSE-MIT` is a placeholder, "The Regolith contributors". Replace it before the first public release.
 
 See section 11.1 of the specification for the rules behind the split.
+
+Work in progress: see `HANDOFF.md` for the state of Gate 0 and what to do next.

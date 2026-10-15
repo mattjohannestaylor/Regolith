@@ -1,0 +1,566 @@
+//! Acceptance tests for `index` (task G0-6), written from the specification: REQ-SRCH-1 to 10,
+//! REQ-LNK-2, 3 and 7, REQ-VLT-10 and AC-SRCH-4 (rebuilding gives the same results).
+//!
+//! The tests use an in-memory `IndexSource`, so they need `open_index` and nothing else. `open_index`
+//! and the two pure functions are `todo!()` until Gate 1 task B5; these tests fail until then and
+//! must pass unedited afterwards. Where the specification is silent, the expectation is marked `[A]`.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use regolith_markdown_index::{
+    max_edits, open_index, parse_query, Change, Field, Filter, Index, IndexError, IndexOptions, IndexSource, Query,
+    SearchHit, SearchOptions, SourceFile, Term,
+};
+use regolith_markdown_syntax::{LinkFragment, LinkKind, PropertyValue};
+use regolith_markdown_testkit::tempdir::TempDir;
+
+// ---- an in-memory source ------------------------------------------------------------------------------
+
+#[derive(Default)]
+struct State {
+    files: BTreeMap<String, (Vec<u8>, i128)>,
+    extracted: BTreeMap<String, String>,
+    clock: i128,
+}
+
+#[derive(Clone, Default)]
+struct MemorySource {
+    state: Arc<Mutex<State>>,
+    reads: Arc<AtomicUsize>,
+}
+
+impl MemorySource {
+    fn new(files: &[(&str, &str)]) -> MemorySource {
+        let s = MemorySource::default();
+        for (path, text) in files {
+            s.set(path, text);
+        }
+        s
+    }
+    fn set(&self, path: &str, text: &str) {
+        let mut st = self.state.lock().expect("lock");
+        st.clock += 1_000;
+        let at = st.clock;
+        st.files.insert(path.to_string(), (text.as_bytes().to_vec(), at));
+    }
+    fn set_extracted(&self, path: &str, text: &str) {
+        self.state.lock().expect("lock").extracted.insert(path.to_string(), text.to_string());
+    }
+    fn remove(&self, path: &str) {
+        self.state.lock().expect("lock").files.remove(path);
+    }
+    fn reads(&self) -> usize {
+        self.reads.load(Ordering::SeqCst)
+    }
+}
+
+impl IndexSource for MemorySource {
+    fn files(&self) -> Result<Vec<SourceFile>, IndexError> {
+        let st = self.state.lock().expect("lock");
+        Ok(st.files.iter().map(|(p, (b, m))| SourceFile { path: p.clone(), size: b.len() as u64, mtime_ns: *m }).collect())
+    }
+    fn read(&self, path: &str) -> Result<Vec<u8>, IndexError> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        let st = self.state.lock().expect("lock");
+        st.files.get(path).map(|(b, _)| b.clone()).ok_or_else(|| IndexError::NotFound(path.to_string()))
+    }
+    fn extracted_text(&self, path: &str) -> Result<Option<String>, IndexError> {
+        Ok(self.state.lock().expect("lock").extracted.get(path).cloned())
+    }
+}
+
+const NOTES: &[(&str, &str)] = &[
+    ("Quantum.md", "---\naliases: [QM]\ntags: [physics]\nstatus: open\n---\n# Quantum\n\nQuantum mechanics describes small things. #physics/quantum\n\n## Superposition\n\nA state can be a mix. ^sup\n"),
+    ("Notes/Cooking.md", "# Cooking\n\nThe recipe mentions quantum only in passing, once.\n\n- [ ] buy flour \u{1F4C5} 2026-10-20\n"),
+    ("Notes/Mechanics.md", "# Mechanics\n\nClassical mechanics, forces and motion. See [[Quantum]] and [[Missing Note]].\n"),
+    ("Other/Typos.md", "# Typos\n\nThe word quantun is misspelled here.\n"),
+    ("\u{65E5}\u{672C}\u{8A9E}.md", "# \u{65E5}\u{672C}\u{8A9E}\n\n\u{65E5}\u{672C}\u{8A9E}\u{306E}\u{30C6}\u{30AD}\u{30B9}\u{30C8}\u{3092}\u{691C}\u{7D22}\u{3057}\u{307E}\u{3059}\u{3002}\n"),
+    ("Code.md", "# Code\n\n```rust\nfn quantum_code() {}\n```\n"),
+    ("README.md", "# Read me\n\nHello.\n"),
+    ("Running.md", "# Running\n\nrunning fast every morning\n"),
+    ("Linked.md", "# Linked\n\nA note about Quantum Mechanics without a link, and one with [[Quantum]].\n"),
+];
+
+fn index_of(source: &MemorySource) -> Box<dyn Index> {
+    let mut index = match open_index(Box::new(source.clone()), &IndexOptions::default()) {
+        Ok(i) => i,
+        Err(e) => panic!("open_index: {e:?}"),
+    };
+    index.reconcile().expect("the first reconcile fills an empty index");
+    index
+}
+
+fn standard() -> (MemorySource, Box<dyn Index>) {
+    let source = MemorySource::new(NOTES);
+    let index = index_of(&source);
+    (source, index)
+}
+
+fn find(index: &dyn Index, input: &str) -> Vec<SearchHit> {
+    index.search(&parse_query(input), &SearchOptions::default()).expect("search")
+}
+
+fn paths(hits: &[SearchHit]) -> Vec<&str> {
+    hits.iter().map(|h| h.path.as_str()).collect()
+}
+
+fn position(hits: &[SearchHit], path: &str) -> usize {
+    hits.iter().position(|h| h.path == path).unwrap_or_else(|| panic!("{path} is not in {:?}", paths(hits)))
+}
+
+// ---- REQ-SRCH-5: query syntax ----------------------------------------------------------------------------
+
+fn term(text: &str, phrase: bool, negated: bool) -> Term {
+    Term { text: text.to_string(), phrase, negated }
+}
+
+#[test]
+fn req_srch_5_words_phrases_and_negation_parse() {
+    assert_eq!(parse_query(""), Query::default());
+    assert_eq!(parse_query("   "), Query::default());
+    assert_eq!(parse_query("hello world").terms, vec![term("hello", false, false), term("world", false, false)]);
+    assert_eq!(parse_query("\"exact phrase\" other").terms, vec![term("exact phrase", true, false), term("other", false, false)]);
+    assert_eq!(parse_query("keep -drop").terms, vec![term("keep", false, false), term("drop", false, true)]);
+    assert_eq!(parse_query("-\"not this phrase\"").terms, vec![term("not this phrase", true, true)]);
+    assert_eq!(parse_query("well-known").terms, vec![term("well-known", false, false)], "a hyphen inside a word is not a minus");
+}
+
+#[test]
+fn req_srch_5_filters_parse() {
+    let q = parse_query("tag:work path:Projects/ file:readme prop:status=open in:heading is:task kind:pdf");
+    assert!(q.terms.is_empty());
+    assert_eq!(
+        q.filters,
+        vec![
+            Filter::Tag("work".to_string()),
+            Filter::Path("Projects/".to_string()),
+            Filter::File("readme".to_string()),
+            Filter::Property { key: "status".to_string(), value: "open".to_string() },
+            Filter::InHeading,
+            Filter::IsTask,
+            Filter::Kind("pdf".to_string()),
+        ]
+    );
+    assert_eq!(parse_query("tag:#work").filters, vec![Filter::Tag("work".to_string())], "a leading # is ignored");
+    assert_eq!(parse_query("path:\"My Folder/\" x").filters, vec![Filter::Path("My Folder/".to_string())], "a filter value may be quoted");
+    let mixed = parse_query("budget tag:finance -draft \"q3 plan\"");
+    assert_eq!(mixed.terms, vec![term("budget", false, false), term("draft", false, true), term("q3 plan", true, false)]);
+    assert_eq!(mixed.filters, vec![Filter::Tag("finance".to_string())]);
+    assert_eq!(parse_query("foo:bar").terms, vec![term("foo:bar", false, false)], "[A] an unknown filter key is an ordinary term");
+}
+
+// ---- REQ-SRCH-4: typo tolerance by length ---------------------------------------------------------------
+
+#[test]
+fn req_srch_4_the_edit_allowance_follows_the_term_length() {
+    for (term, edits) in [("a", 0), ("abc", 0), ("abcd", 1), ("abcdefg", 1), ("abcdefgh", 2), ("abcdefghijkl", 2)] {
+        assert_eq!(max_edits(term), edits, "{term:?}");
+    }
+    assert_eq!(max_edits("\u{65E5}\u{672C}\u{8A9E}"), 0, "length is counted in characters: three is under four");
+    assert_eq!(max_edits("\u{65E5}\u{672C}\u{8A9E}\u{65E5}"), 1, "four characters, twelve bytes");
+    assert_eq!(max_edits("caf\u{e9}s"), 1, "an accented letter is one character");
+}
+
+#[test]
+fn req_srch_4_typos_are_found_within_the_allowance_and_not_beyond() {
+    let source = MemorySource::new(&[
+        ("a.md", "# A\n\nthe quantum world\n"),
+        ("b.md", "# B\n\nphotosynthesis explained\n"),
+        ("c.md", "# C\n\nthe cat sat\n"),
+    ]);
+    let index = index_of(&source);
+    assert_eq!(paths(&find(index.as_ref(), "qantum world")), ["a.md"], "one edit in a six-letter word");
+    assert_eq!(paths(&find(index.as_ref(), "fotosyntesis explained")), ["b.md"], "two edits in a twelve-letter word");
+    assert!(find(index.as_ref(), "fotosintesis explained").is_empty(), "three edits is too many");
+    assert!(find(index.as_ref(), "cta sat").is_empty(), "words under four characters must match exactly");
+    assert!(!find(index.as_ref(), "cat sat").is_empty());
+}
+
+#[test]
+fn req_srch_4_exact_hits_score_above_fuzzy_hits_and_say_so() {
+    let source = MemorySource::new(&[("exact.md", "# Exact\n\nquantum here\n"), ("typo.md", "# Typo\n\nquantun here\n")]);
+    let index = index_of(&source);
+    let hits = find(index.as_ref(), "quantum");
+    assert_eq!(paths(&hits), ["exact.md", "typo.md"]);
+    assert!(!hits[0].fuzzy && hits[1].fuzzy);
+    assert!(hits[0].score > hits[1].score);
+}
+
+#[test]
+fn req_srch_4_only_the_last_term_matches_by_prefix() {
+    let (_s, index) = standard();
+    assert!(!find(index.as_ref(), "quantum mech").is_empty(), "as-you-type: the last term may be a prefix");
+    assert!(paths(&find(index.as_ref(), "quant mechanics")).is_empty(), "a prefix is not allowed on a term that is not last");
+}
+
+// ---- REQ-SRCH-2, 3: fields and ranking -----------------------------------------------------------------
+
+#[test]
+fn req_srch_3_title_and_headings_outrank_body_and_body_outranks_code() {
+    let (_s, index) = standard();
+    let hits = find(index.as_ref(), "quantum");
+    assert_eq!(hits[0].path, "Quantum.md", "title, alias, heading and body all match");
+    assert!(position(&hits, "Quantum.md") < position(&hits, "Notes/Cooking.md"), "title above body");
+    assert!(position(&hits, "Notes/Cooking.md") < position(&hits, "Code.md"), "body above code");
+    assert!(position(&hits, "Notes/Cooking.md") < position(&hits, "Other/Typos.md"), "an exact body hit above a fuzzy one");
+    let quantum = &hits[0];
+    for field in [Field::Title, Field::Headings, Field::Body] {
+        assert!(quantum.fields.contains(&field), "{field:?} in {:?}", quantum.fields);
+    }
+    assert!(hits[position(&hits, "Code.md")].fields.contains(&Field::Code));
+}
+
+#[test]
+fn req_srch_2_aliases_tags_and_properties_are_searchable() {
+    let (_s, index) = standard();
+    assert!(find(index.as_ref(), "QM").iter().any(|h| h.path == "Quantum.md" && h.fields.contains(&Field::Aliases)));
+    assert!(paths(&find(index.as_ref(), "physics")).contains(&"Quantum.md"));
+    assert!(paths(&find(index.as_ref(), "open")).contains(&"Quantum.md"), "a property value");
+}
+
+#[test]
+fn req_srch_2_extracted_text_from_pdfs_is_a_field() {
+    let source = MemorySource::new(NOTES);
+    source.set("paper.pdf", "%PDF-1.4 binary");
+    source.set_extracted("paper.pdf", "an entanglement experiment with photons");
+    let index = index_of(&source);
+    let hits = find(index.as_ref(), "entanglement");
+    assert_eq!(paths(&hits), ["paper.pdf"]);
+    assert!(hits[0].fields.contains(&Field::Extracted));
+}
+
+// ---- REQ-SRCH-5: query behaviour ---------------------------------------------------------------------
+
+#[test]
+fn req_srch_5_phrases_need_adjacent_words_and_negation_excludes() {
+    let (_s, index) = standard();
+    assert!(paths(&find(index.as_ref(), "\"quantum mechanics\"")).contains(&"Quantum.md"));
+    assert!(!paths(&find(index.as_ref(), "\"mechanics quantum\"")).contains(&"Quantum.md"), "the words must be in order");
+    let with = find(index.as_ref(), "mechanics");
+    let without = find(index.as_ref(), "mechanics -quantum");
+    assert!(paths(&with).contains(&"Quantum.md") && !paths(&without).contains(&"Quantum.md"), "{:?} {:?}", paths(&with), paths(&without));
+    assert!(!without.is_empty(), "other notes about mechanics remain");
+}
+
+#[test]
+fn req_srch_5_filters_narrow_the_results() {
+    let (source, _) = standard();
+    source.set("paper.pdf", "x");
+    source.set_extracted("paper.pdf", "quantum experiment");
+    source.set("pic.png", "x");
+    let index = index_of(&source);
+    assert_eq!(paths(&find(index.as_ref(), "tag:physics")), ["Quantum.md"]);
+    assert_eq!(paths(&find(index.as_ref(), "tag:physics/quantum")), ["Quantum.md"]);
+    assert!(paths(&find(index.as_ref(), "tag:physics/quantum")).len() == 1, "an inline nested tag");
+    let in_notes = find(index.as_ref(), "quantum path:Notes/");
+    assert!(paths(&in_notes).contains(&"Notes/Cooking.md"), "{:?}", paths(&in_notes));
+    assert!(paths(&in_notes).iter().all(|p| p.starts_with("Notes/")), "the path filter excludes everything outside Notes/: {:?}", paths(&in_notes));
+    assert_eq!(paths(&find(index.as_ref(), "file:readme")), ["README.md"]);
+    assert_eq!(paths(&find(index.as_ref(), "prop:status=open")), ["Quantum.md"]);
+    assert!(paths(&find(index.as_ref(), "prop:status=closed")).is_empty());
+    assert_eq!(paths(&find(index.as_ref(), "flour is:task")), ["Notes/Cooking.md"]);
+    assert!(paths(&find(index.as_ref(), "quantum is:task")).is_empty(), "the only task line is about flour");
+    assert_eq!(paths(&find(index.as_ref(), "quantum kind:pdf")), ["paper.pdf"]);
+    assert!(!paths(&find(index.as_ref(), "quantum kind:note")).contains(&"paper.pdf"));
+    let in_heading = find(index.as_ref(), "superposition in:heading");
+    assert_eq!(paths(&in_heading), ["Quantum.md"]);
+    assert!(find(index.as_ref(), "passing in:heading").is_empty(), "a word that is only in body text is not in a heading");
+}
+
+#[test]
+fn req_srch_5_a_tag_filter_also_matches_nested_tags() {
+    let source = MemorySource::new(&[("a.md", "---\ntags: [project/alpha]\n---\nbody\n"), ("b.md", "---\ntags: [projection]\n---\nbody\n")]);
+    let index = index_of(&source);
+    assert_eq!(paths(&find(index.as_ref(), "tag:project")), ["a.md"], "[A] project/alpha is under project; projection is not");
+}
+
+// ---- REQ-SRCH-6: grouped results with snippets --------------------------------------------------------
+
+#[test]
+fn req_srch_6_results_are_grouped_by_note_with_highlighted_snippets_that_jump_to_the_match() {
+    let body: String = (0..8).map(|i| format!("Line {i}: the word zebra appears here.\n\n")).collect();
+    let text = format!("# Zoo\n\n{body}");
+    let source = MemorySource::new(&[("Zoo.md", text.as_str()), ("Other.md", "# Other\n\nzebra once\n")]);
+    let index = index_of(&source);
+    let hits = find(index.as_ref(), "zebra");
+    let mut unique = paths(&hits);
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), hits.len(), "one hit per note");
+    let zoo = &hits[position(&hits, "Zoo.md")];
+    assert_eq!(zoo.snippets.len(), 3, "up to three snippets, however many matches there are");
+    for s in &zoo.snippets {
+        assert!(!s.highlights.is_empty());
+        for h in &s.highlights {
+            assert_eq!(s.text[h.clone()].to_lowercase(), "zebra", "a highlight covers the match");
+        }
+        assert_eq!(text[s.range.clone()].to_lowercase(), "zebra", "the range is where a jump lands");
+        assert_eq!(text[..s.range.start].matches('\n').count(), s.line, "the line number agrees with the range");
+    }
+    let one = SearchOptions { limit: 50, snippets_per_note: 1 };
+    assert_eq!(index.search(&parse_query("zebra"), &one).expect("search")[position(&hits, "Zoo.md")].snippets.len(), 1);
+    let limited = SearchOptions { limit: 1, snippets_per_note: 3 };
+    assert_eq!(index.search(&parse_query("zebra"), &limited).expect("search").len(), 1);
+}
+
+// ---- REQ-SRCH-8, 9: CJK, no stemming, exact mode -------------------------------------------------------
+
+#[test]
+fn req_srch_8_cjk_text_is_searchable_by_character_ngrams() {
+    let (_s, index) = standard();
+    for q in ["\u{672C}\u{8A9E}", "\u{30C6}\u{30AD}", "\u{691C}\u{7D22}", "\u{65E5}\u{672C}\u{8A9E}\u{306E}"] {
+        assert!(paths(&find(index.as_ref(), q)).contains(&"\u{65E5}\u{672C}\u{8A9E}.md"), "{q}");
+    }
+    assert!(find(index.as_ref(), "\u{672C}\u{30C6}").is_empty(), "characters that are not adjacent do not match as a unit");
+}
+
+#[test]
+fn req_srch_8_there_is_no_stemming_by_default() {
+    let (_s, index) = standard();
+    assert!(paths(&find(index.as_ref(), "run fast")).is_empty(), "'run' does not match 'running' when it is not the last term");
+    assert_eq!(paths(&find(index.as_ref(), "running fast")), ["Running.md"]);
+}
+
+#[test]
+fn req_srch_9_exact_and_regex_mode_find_what_tokenization_breaks() {
+    let source = MemorySource::new(&[("code.md", "# C\n\nlet x = foo(a, b);\nid: A-12_B\n"), ("plain.md", "# P\n\nfoo and bar\n")]);
+    let index = index_of(&source);
+    let opts = SearchOptions::default();
+    let hits = index.search_exact("foo(a, b);", false, &opts).expect("exact");
+    assert_eq!(paths(&hits), ["code.md"], "punctuation survives");
+    let hits = index.search_exact(r"A-\d+_[A-Z]", true, &opts).expect("regex");
+    assert_eq!(paths(&hits), ["code.md"]);
+    assert!(index.search_exact("(", true, &opts).is_err(), "an invalid regular expression is an error");
+    let jump = &index.search_exact("foo(a, b);", false, &opts).expect("exact")[0].snippets[0];
+    assert_eq!(&"# C\n\nlet x = foo(a, b);\nid: A-12_B\n"[jump.range.clone()], "foo(a, b);");
+}
+
+// ---- REQ-SRCH-1, 7, AC-SRCH-4: rebuild, incremental updates, reconcile ----------------------------------
+
+fn summary(hits: &[SearchHit]) -> Vec<(String, bool, Vec<Field>)> {
+    hits.iter().map(|h| (h.path.clone(), h.fuzzy, h.fields.clone())).collect()
+}
+
+#[test]
+fn req_srch_1_rebuilding_gives_the_same_results() {
+    let (_s, mut index) = standard();
+    let queries = ["quantum", "mechanics -quantum", "tag:physics", "\"quantum mechanics\"", "qantum"];
+    let before: Vec<_> = queries.iter().map(|q| summary(&find(index.as_ref(), q))).collect();
+    let tags_before = index.tags();
+    let links_before = index.links_to("Quantum.md");
+    index.rebuild().expect("rebuild");
+    let after: Vec<_> = queries.iter().map(|q| summary(&find(index.as_ref(), q))).collect();
+    assert_eq!(before, after, "AC-SRCH-4: nothing in the index is the only copy of anything");
+    assert_eq!(tags_before, index.tags());
+    assert_eq!(links_before, index.links_to("Quantum.md"));
+    assert_eq!(index.file_count(), NOTES.len());
+}
+
+#[test]
+fn req_srch_7_watcher_changes_update_the_index_in_place() {
+    let (source, mut index) = standard();
+    assert!(find(index.as_ref(), "zeppelin").is_empty());
+    source.set("New.md", "# New\n\nA zeppelin note.\n");
+    let report = index.update(&[Change::Upsert("New.md".to_string())]).expect("update");
+    assert_eq!((report.files_indexed, report.files_read), (1, 1));
+    assert_eq!(paths(&find(index.as_ref(), "zeppelin")), ["New.md"]);
+    source.set("New.md", "# New\n\nNow about a dirigible.\n");
+    index.update(&[Change::Upsert("New.md".to_string())]).expect("update");
+    assert!(find(index.as_ref(), "zeppelin").is_empty() && !find(index.as_ref(), "dirigible").is_empty());
+    source.remove("New.md");
+    let report = index.update(&[Change::Remove("New.md".to_string())]).expect("update");
+    assert_eq!(report.files_removed, 1);
+    assert!(find(index.as_ref(), "dirigible").is_empty());
+    assert_eq!(index.file_count(), NOTES.len());
+}
+
+#[test]
+fn req_srch_7_reconcile_catches_changes_made_while_the_app_was_closed() {
+    let (source, mut index) = standard();
+    source.set("Added.md", "# Added\n\nfresh content here\n");
+    source.set("Quantum.md", "# Quantum\n\nrewritten without the old words\n");
+    source.remove("README.md");
+    let report = index.reconcile().expect("reconcile");
+    assert_eq!((report.files_indexed, report.files_removed), (2, 1));
+    assert_eq!(report.files_unchanged, NOTES.len() - 2, "everything else is recognized by fingerprint and not touched");
+    assert_eq!(report.files_read, 2, "only the changed files are read");
+    assert_eq!(paths(&find(index.as_ref(), "fresh content")), ["Added.md"]);
+    assert!(find(index.as_ref(), "tag:physics").is_empty(), "the rewritten note lost its tag");
+    assert!(index.quick_switch("README", 5).iter().all(|h| h.path != "README.md"));
+}
+
+// ---- REQ-VLT-10: startup uses persisted metadata ----------------------------------------------------------
+
+#[test]
+fn req_vlt_10_a_restart_reads_no_files_and_a_reconcile_reads_only_what_changed() {
+    let cache = TempDir::new("index-cache").expect("temp dir");
+    let source = MemorySource::new(NOTES);
+    let options = IndexOptions { cache_dir: Some(cache.path().to_path_buf()) };
+    {
+        let mut first = open_index(Box::new(source.clone()), &options).expect("open");
+        first.reconcile().expect("fill");
+        assert_eq!(source.reads(), NOTES.len(), "the first fill reads every file once");
+    }
+    assert!(!cache.list().expect("list").is_empty(), "the index persisted itself in its cache directory");
+    let before = source.reads();
+    let mut second = open_index(Box::new(source.clone()), &options).expect("reopen");
+    assert_eq!(source.reads(), before, "opening reads no file: it loads persisted metadata");
+    assert_eq!(second.file_count(), NOTES.len());
+    assert!(!find(second.as_ref(), "quantum").is_empty(), "and it can answer queries at once");
+    let report = second.reconcile().expect("reconcile");
+    assert_eq!((report.files_read, report.files_unchanged), (0, NOTES.len()), "an unchanged vault costs no reads");
+    source.set("Notes/Cooking.md", "# Cooking\n\nchanged while closed\n");
+    let report = second.reconcile().expect("reconcile");
+    assert_eq!(report.files_read, 1);
+    assert_eq!(source.reads(), before + 1);
+}
+
+#[test]
+fn req_vlt_10_an_unreadable_cache_is_discarded_and_rebuilt() {
+    let cache = TempDir::new("index-corrupt").expect("temp dir");
+    let source = MemorySource::new(NOTES);
+    let options = IndexOptions { cache_dir: Some(cache.path().to_path_buf()) };
+    {
+        let mut first = open_index(Box::new(source.clone()), &options).expect("open");
+        first.reconcile().expect("fill");
+    }
+    for relative in cache.list().expect("list") {
+        let full = cache.path().join(&relative);
+        if full.is_file() {
+            std::fs::write(&full, b"garbage, not an index").expect("corrupt it");
+        }
+    }
+    let mut again = open_index(Box::new(source.clone()), &options).expect("a corrupt cache never stops the application");
+    again.reconcile().expect("rebuild from the files");
+    assert_eq!(again.file_count(), NOTES.len());
+    assert!(!find(again.as_ref(), "quantum").is_empty());
+}
+
+// ---- REQ-LNK-2, 3, 7: links, backlinks, mentions, completion ---------------------------------------------
+
+#[test]
+fn req_lnk_2_the_links_table_has_source_range_target_fragment_and_kind() {
+    let source = MemorySource::new(&[
+        ("a.md", "see [[b#Intro]] and ![[pic.png]] and [m](b.md) and [[Nope]]\n"),
+        ("b.md", "# Intro\n"),
+        ("pic.png", "x"),
+    ]);
+    let index = index_of(&source);
+    let from = index.links_from("a.md");
+    assert_eq!(from.len(), 4);
+    assert_eq!(from[0].kind, LinkKind::Wikilink);
+    assert_eq!((from[0].target.as_deref(), from[0].fragment.clone()), (Some("b.md"), Some(LinkFragment::Heading(vec!["Intro".to_string()]))));
+    assert_eq!(&"see [[b#Intro]] and ![[pic.png]] and [m](b.md) and [[Nope]]\n"[from[0].range.clone()], "[[b#Intro]]");
+    assert_eq!((from[1].kind, from[1].target.as_deref()), (LinkKind::Embed, Some("pic.png")));
+    assert_eq!((from[2].kind, from[2].target.as_deref()), (LinkKind::Markdown, Some("b.md")));
+    assert_eq!((from[3].target_text.as_str(), from[3].target.clone()), ("Nope", None));
+    assert_eq!(index.links_to("b.md").len(), 2, "the wikilink and the markdown link");
+    let broken = index.unresolved_links();
+    assert_eq!(broken.len(), 1);
+    assert_eq!((broken[0].source.as_str(), broken[0].target_text.as_str()), ("a.md", "Nope"));
+}
+
+#[test]
+fn req_lnk_2_orphans_have_no_links_in_or_out() {
+    let source = MemorySource::new(&[("a.md", "[[b]]\n"), ("b.md", "text\n"), ("lonely.md", "nothing here\n")]);
+    let index = index_of(&source);
+    assert_eq!(index.orphans(), ["lonely.md"]);
+}
+
+#[test]
+fn req_lnk_3_backlinks_carry_context() {
+    let source = MemorySource::new(&[("a.md", "first line\nThe important point is [[b]] right here.\nlast\n"), ("b.md", "# B\n")]);
+    let index = index_of(&source);
+    let back = index.backlinks("b.md");
+    assert_eq!(back.len(), 1);
+    assert_eq!(back[0].source, "a.md");
+    assert_eq!(back[0].snippet, "The important point is [[b]] right here.");
+    assert_eq!(&"first line\nThe important point is [[b]] right here.\nlast\n"[back[0].range.clone()], "[[b]]");
+}
+
+#[test]
+fn req_lnk_3_unlinked_mentions_use_titles_and_aliases_and_skip_links_and_code() {
+    let source = MemorySource::new(&[
+        ("Quantum.md", "---\naliases: [QM]\n---\n# Quantum\n"),
+        ("m.md", "I like quantum things, and qm too. Already [[Quantum]] and [[Quantum|quantum]] linked. `quantum` in code.\n\n```\nquantum block\n```\n"),
+        ("Quantum2.md", "# Other\n\nQuantumish is a different word.\n"),
+    ]);
+    let index = index_of(&source);
+    let text = "I like quantum things, and qm too. Already [[Quantum]] and [[Quantum|quantum]] linked. `quantum` in code.\n\n```\nquantum block\n```\n";
+    let found = index.unlinked_mentions("Quantum.md");
+    let spans: Vec<(&str, &str)> = found.iter().map(|m| (m.source.as_str(), &text[m.range.clone()])).filter(|(s, _)| *s == "m.md").collect();
+    assert_eq!(spans, [("m.md", "quantum"), ("m.md", "qm")], "case-insensitive, the alias counts, linked spans and code are excluded");
+    assert!(found.iter().all(|m| m.source != "Quantum2.md"), "a longer word is not a mention");
+    assert!(found.iter().all(|m| m.source != "Quantum.md"), "a note does not mention itself");
+}
+
+#[test]
+fn req_lnk_7_headings_block_ids_and_properties_are_indexed_for_completion() {
+    let (_s, index) = standard();
+    let headings: Vec<(u8, String)> = index.headings("Quantum.md").into_iter().map(|h| (h.level, h.text)).collect();
+    assert_eq!(headings, [(1, "Quantum".to_string()), (2, "Superposition".to_string())]);
+    let ids = index.block_ids("Quantum.md");
+    assert_eq!(ids.len(), 1);
+    assert_eq!(ids[0].id, "sup");
+    let props = index.properties("Quantum.md");
+    assert!(props.iter().any(|p| p.key == "status" && p.value == PropertyValue::Text("open".to_string())));
+    assert!(props.iter().any(|p| p.key == "tags"));
+    assert!(index.headings("Missing.md").is_empty());
+}
+
+#[test]
+fn req_srch_11_tags_and_tasks_come_from_the_metadata_store() {
+    let (_s, index) = standard();
+    let tags = index.tags();
+    assert!(tags.iter().any(|t| t.name == "physics" && t.notes == 1));
+    assert!(tags.iter().any(|t| t.name == "physics/quantum" && t.notes == 1));
+    let names: Vec<&str> = tags.iter().map(|t| t.name.as_str()).collect();
+    let mut sorted = names.clone();
+    sorted.sort_unstable();
+    assert_eq!(names, sorted, "sorted by name");
+    let tasks = index.tasks();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!((tasks[0].path.as_str(), tasks[0].line), ("Notes/Cooking.md", 4));
+    assert!(tasks[0].text.starts_with("- [ ] buy flour"));
+    assert_eq!(tasks[0].line_start, "# Cooking\n\nThe recipe mentions quantum only in passing, once.\n\n".len());
+}
+
+// ---- REQ-SRCH-10: the quick switcher ----------------------------------------------------------------------
+
+#[test]
+fn req_srch_10_the_quick_switcher_is_fuzzy_over_names_titles_aliases_and_headings() {
+    let (_s, index) = standard();
+    assert_eq!(index.quick_switch("rdm", 5)[0].path, "README.md", "a subsequence of the file name");
+    let by_alias = index.quick_switch("QM", 5);
+    assert!(by_alias.iter().any(|h| h.path == "Quantum.md" && h.matched == regolith_markdown_index::SwitchField::Alias));
+    let by_heading = index.quick_switch("superpos", 5);
+    assert!(by_heading.iter().any(|h| h.path == "Quantum.md" && h.matched == regolith_markdown_index::SwitchField::Heading && h.matched_text == "Superposition"));
+    assert!(index.quick_switch("zzzzqq", 5).is_empty());
+    assert_eq!(index.quick_switch("", 3).len(), 3, "[A] an empty input lists recent and then all notes, up to the limit");
+    assert!(index.quick_switch("e", 2).len() <= 2, "the limit is honoured");
+}
+
+#[test]
+fn req_srch_10_a_prefix_beats_a_scattered_match() {
+    let source = MemorySource::new(&[("Project plan.md", "# x\n"), ("p r o j.md", "# y\n")]);
+    let index = index_of(&source);
+    assert_eq!(index.quick_switch("proj", 5)[0].path, "Project plan.md");
+}
+
+#[test]
+fn req_srch_10_recency_and_frequency_boost_equal_matches() {
+    let source = MemorySource::new(&[("alpha one.md", "# a\n"), ("alpha two.md", "# b\n"), ("alpha three.md", "# c\n")]);
+    let mut index = index_of(&source);
+    let before: Vec<String> = index.quick_switch("alpha", 5).into_iter().map(|h| h.path).collect();
+    assert_eq!(before.len(), 3);
+    index.record_open("alpha two.md");
+    index.record_open("alpha three.md");
+    index.record_open("alpha three.md");
+    index.record_open("alpha three.md");
+    let after = index.quick_switch("alpha", 5);
+    assert_eq!(after[0].path, "alpha three.md", "opened most often");
+    assert_eq!(after[1].path, "alpha two.md", "then opened once");
+    assert_eq!(after[2].path, "alpha one.md", "then never opened");
+}

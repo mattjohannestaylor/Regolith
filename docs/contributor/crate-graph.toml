@@ -24,7 +24,7 @@ depends_on = ["md-syntax"]
 
 [crate.index]
 license = "MIT OR Apache-2.0"
-depends_on = ["vault-core"]
+depends_on = ["vault-core", "md-syntax"]
 
 [crate.extract]
 license = "MIT OR Apache-2.0"

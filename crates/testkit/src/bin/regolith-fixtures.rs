@@ -17,11 +17,12 @@ use regolith_markdown_testkit::images::{manifest, manifest_text, render};
 use regolith_markdown_testkit::notes::{f1, f2, f3};
 use regolith_markdown_testkit::roundtrip::{fixtures_dir, generate_script, load_corpus, script_text};
 use regolith_markdown_testkit::scripts::mixed_script_note;
+use regolith_markdown_testkit::vaultgen::VaultSpec;
 use regolith_markdown_testkit::DEFAULT_SEED;
 
 const USAGE: &str = "usage:
   regolith-fixtures list
-  regolith-fixtures generate [--seed N] [--out DIR] [f1 f2 f3 f4 f5 f6 f7 | all]
+  regolith-fixtures generate [--seed N] [--out DIR] [--notes N] [f1 f2 f3 f4 f5 f6 f7 vault | all]
   regolith-fixtures digests [--seed N] [--write]
 The seed is decimal or 0x-prefixed hex. The default seed is 0x5245474f4c495448.";
 
@@ -41,7 +42,7 @@ fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-fn generate(seed: u64, out: &Path, which: &[String]) -> std::io::Result<()> {
+fn generate(seed: u64, out: &Path, notes: usize, which: &[String]) -> std::io::Result<()> {
     let want = |name: &str| which.is_empty() || which.iter().any(|w| w == "all" || w == name);
     if want("f1") {
         write(&out.join("f1.md"), f1(seed).text.as_bytes())?;
@@ -76,6 +77,12 @@ fn generate(seed: u64, out: &Path, which: &[String]) -> std::io::Result<()> {
     if want("f7") {
         write(&out.join("f7.md"), walkthrough_text().as_bytes())?;
     }
+    // A vault can be large, so it is written only when asked for by name.
+    if which.iter().any(|w| w == "vault") {
+        let spec = VaultSpec::new(seed, notes);
+        let written = spec.write_to(&out.join("vault"))?;
+        println!("wrote {} files of a {}-note vault under {}", written, notes, out.join("vault").display());
+    }
     Ok(())
 }
 
@@ -85,6 +92,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let mut out: PathBuf = fixtures_dir().join("generated");
     let mut write_digests = false;
     let mut which: Vec<String> = Vec::new();
+    let mut notes = 1_000usize;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -97,6 +105,11 @@ fn run(args: &[String]) -> Result<(), String> {
                 i += 1;
                 out = PathBuf::from(args.get(i).ok_or("--out needs a value")?);
             }
+            "--notes" => {
+                i += 1;
+                let value = args.get(i).ok_or("--notes needs a value")?;
+                notes = value.parse().map_err(|_| format!("bad note count {value:?}"))?;
+            }
             "--write" => write_digests = true,
             other => which.push(other.to_string()),
         }
@@ -104,11 +117,11 @@ fn run(args: &[String]) -> Result<(), String> {
     }
     match command {
         "list" => {
-            println!("f1  generated note, 50 KB\nf2  generated note, 1 MB\nf3  generated note, 5 MB");
+            println!("f1  generated note, 50 KB\nf2  generated note, 1 MB\nf3  generated note, 5 MB\nvault  synthetic vault (--notes N, default 1000; named explicitly, not part of all)");
             println!("f4  mixed-script note\nf5  image manifest, PNG and SVG files\nf6  seeded edit scripts for the committed corpus\nf7  accessibility walkthrough");
             Ok(())
         }
-        "generate" => generate(seed, &out, &which).map_err(|e| e.to_string()),
+        "generate" => generate(seed, &out, notes, &which).map_err(|e| e.to_string()),
         "digests" => {
             let report = digest_report(seed).map_err(|e| e.to_string())?;
             if write_digests {

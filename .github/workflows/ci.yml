@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -36,7 +36,7 @@ jobs:
         with:
           command: check
 
-  # Expected to be red at Gate 0 (task G0-6): 248 acceptance tests, each failing with
+  # Expected to be red at Gate 0 (task G0-6): 311 acceptance tests, each failing with
   # "not yet implemented" or "ACCEPTANCE PENDING". continue-on-error keeps the workflow green.
   # When a crate's implementation lands, its acceptance tests must pass: remove continue-on-error
   # for that crate (or for all, at the Gate 1 exit).

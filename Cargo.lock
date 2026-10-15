@@ -115,6 +115,7 @@ dependencies = [
 name = "regolith-markdown-index"
 version = "0.1.1"
 dependencies = [
+ "regolith-markdown-syntax",
  "regolith-markdown-testkit",
  "regolith-markdown-vault-core",
 ]

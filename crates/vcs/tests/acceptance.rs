@@ -1,0 +1,690 @@
+//! Acceptance tests for `vcs` (task G0-6), written from the specification: REQ-GIT-1 to 12,
+//! INV-GIT-1 (a snapshot changes nothing the user can see) and AC-GIT-1 to 4.
+//!
+//! The tests build real repositories in temporary directories with the real `git` binary (including a
+//! bare remote on disk for the sync tests, AC-GIT-2) and then ask `vcs` about them. `detect`, `init` and
+//! `clone_repo` are `todo!()` until Gate 1 task B7, so they fail until then and must pass unedited
+//! afterwards. They need `git` on `PATH`. Where the specification is silent, the expectation is marked
+//! `[A]` and listed in `docs/contributor/interfaces/vcs.md`.
+//!
+//! Each test repository gets a local `user.name` and `user.email`, because commits made by the code
+//! under test need an identity and a clean machine may have no global git configuration.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::SystemTime;
+
+use regolith_markdown_testkit::hash::fnv1a64;
+use regolith_markdown_testkit::tempdir::TempDir;
+use regolith_markdown_vault_core::VaultPath;
+use regolith_markdown_vcs::{
+    clone_repo, detect, init, CommitId, FileState, HistoryKind, Integration, RepoWarning, RetentionPolicy,
+    SnapshotRequest, SnapshotResult, SnapshotTrigger, SyncOptions, SyncStrategy, Vcs, VcsError, VcsOptions,
+};
+
+// ---- helpers: real repositories made with the real git ------------------------------------------------
+
+fn empty_config() -> PathBuf {
+    let path = std::env::temp_dir().join("regolith-empty-gitconfig");
+    let _ = std::fs::write(&path, b"");
+    path
+}
+
+fn git_raw(dir: &Path, args: &[&str]) -> std::process::Output {
+    Command::new("git")
+        .current_dir(dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", empty_config())
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(["-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main", "-c", "protocol.file.allow=always"])
+        .args(args)
+        .output()
+        .expect("the git binary must be installed to run these tests")
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = git_raw(dir, args);
+    assert!(out.status.success(), "git {args:?} failed in {}: {}", dir.display(), String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn configure(dir: &Path) {
+    git(dir, &["config", "user.name", "Test User"]);
+    git(dir, &["config", "user.email", "test@example.com"]);
+    git(dir, &["config", "commit.gpgsign", "false"]);
+}
+
+/// A repository with one commit holding `files`, on branch `main`.
+fn repo_with(files: &[(&str, &str)]) -> TempDir {
+    let dir = TempDir::new("vcs").expect("temp dir");
+    git(dir.path(), &["init", "-q"]);
+    configure(dir.path());
+    for (path, content) in files {
+        dir.write(path, content.as_bytes()).expect("write");
+    }
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "base"]);
+    dir
+}
+
+fn options() -> VcsOptions {
+    VcsOptions { device: "laptop".to_string(), git_binary: None }
+}
+
+fn open(dir: &Path) -> Box<dyn Vcs> {
+    match detect(dir, &options()) {
+        Ok(Some(v)) => v,
+        Ok(None) => panic!("{} should be inside a repository", dir.display()),
+        Err(e) => panic!("detect: {e:?}"),
+    }
+}
+
+fn vp(path: &str) -> VaultPath {
+    VaultPath::new(path).expect("a valid vault path")
+}
+
+fn request(trigger: SnapshotTrigger, changed: Option<&[&str]>, time: Option<i64>) -> SnapshotRequest {
+    SnapshotRequest { trigger, changed_paths: changed.map(|c| c.iter().map(|p| vp(p)).collect()), time }
+}
+
+fn snap(v: &mut dyn Vcs, trigger: SnapshotTrigger) -> SnapshotResult {
+    v.snapshot(&request(trigger, None, None)).expect("snapshot")
+}
+
+fn sync_opts(strategy: SyncStrategy, push: bool) -> SyncOptions {
+    SyncOptions { remote: "origin".to_string(), strategy, push }
+}
+
+fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
+    for entry in std::fs::read_dir(dir).expect("read dir") {
+        let entry = entry.expect("entry");
+        let path = entry.path();
+        let rel = path.strip_prefix(root).expect("inside root").to_string_lossy().replace('\\', "/");
+        if rel == ".git" {
+            continue;
+        }
+        if entry.file_type().expect("type").is_dir() {
+            walk(root, &path, out);
+        } else {
+            out.push(rel);
+        }
+    }
+}
+
+/// A digest of the working tree (everything but `.git`): names, content and modification times.
+fn work_digest(dir: &Path) -> u64 {
+    let mut files = Vec::new();
+    walk(dir, dir, &mut files);
+    files.sort();
+    let mut all: Vec<u8> = Vec::new();
+    for rel in files {
+        let full = dir.join(&rel);
+        let mtime = std::fs::metadata(&full).and_then(|m| m.modified()).map(|t| t.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)).unwrap_or(0);
+        all.extend_from_slice(rel.as_bytes());
+        all.push(0);
+        all.extend_from_slice(&mtime.to_be_bytes());
+        all.extend_from_slice(&std::fs::read(&full).expect("read"));
+    }
+    fnv1a64(&all)
+}
+
+/// Everything about a repository that a user who ignores Regolith's history could observe.
+#[derive(Debug, PartialEq, Eq)]
+struct Visible {
+    index: Option<(Vec<u8>, Option<SystemTime>)>,
+    head_file: Vec<u8>,
+    refs: String,
+    status: String,
+    work: u64,
+}
+
+fn visible(dir: &Path) -> Visible {
+    // Ask git first (with optional locks off it does not rewrite the index), then read the files, so
+    // that observing the repository cannot itself change what is observed.
+    let status = git(dir, &["status", "--porcelain"]);
+    let refs = git(dir, &["for-each-ref", "refs/heads", "refs/remotes", "refs/tags"]);
+    let index_path = dir.join(".git/index");
+    let index = std::fs::read(&index_path).ok().map(|b| (b, std::fs::metadata(&index_path).and_then(|m| m.modified()).ok()));
+    Visible { index, head_file: std::fs::read(dir.join(".git/HEAD")).expect("HEAD"), refs, status, work: work_digest(dir) }
+}
+
+const HIDDEN_REF: &str = "refs/regolith/autosave/laptop";
+
+// ---- REQ-GIT-1: detection, exclusions, warnings --------------------------------------------------------------
+
+#[test]
+fn req_git_1_a_repository_is_found_at_the_vault_root_or_above_it() {
+    let dir = repo_with(&[("notes/a.md", "a\n"), ("top.md", "t\n")]);
+    let at_root = open(dir.path());
+    let info = at_root.info();
+    assert_eq!(std::fs::canonicalize(&info.root).expect("root"), std::fs::canonicalize(dir.path()).expect("dir"));
+    assert_eq!((info.vault_prefix.as_str(), info.branch.as_deref()), ("", Some("main")));
+    assert!(info.head.is_some());
+    let nested = open(&dir.path().join("notes"));
+    assert_eq!(nested.info().vault_prefix, "notes", "a vault that is a subfolder of a repository");
+    assert_eq!(std::fs::canonicalize(&nested.info().root).expect("root"), std::fs::canonicalize(dir.path()).expect("dir"));
+    let plain = TempDir::new("no-repo").expect("temp dir");
+    assert!(matches!(detect(plain.path(), &options()), Ok(None)), "no repository is not an error");
+}
+
+#[test]
+fn req_git_1_init_and_clone() {
+    let fresh = TempDir::new("init").expect("temp dir");
+    let v = init(fresh.path(), &options()).expect("init");
+    assert!(v.info().head.is_none(), "a new repository has no commit");
+    assert!(fresh.path().join(".git").is_dir());
+
+    let remote = repo_with(&[("n.md", "hello\n")]);
+    let bare = TempDir::new("bare").expect("temp dir");
+    git(bare.path(), &["clone", "-q", "--bare", remote.path().to_str().expect("utf-8 path"), "."]);
+    let dest = TempDir::new("clone-dest").expect("temp dir");
+    let target = dest.path().join("copy");
+    let cloned = clone_repo(bare.path().to_str().expect("utf-8 path"), &target, &options()).expect("clone");
+    assert_eq!(std::fs::read(target.join("n.md")).expect("cloned file"), b"hello\n");
+    assert!(cloned.info().head.is_some());
+}
+
+#[test]
+fn req_git_1_excluding_the_applications_files_is_idempotent_and_never_edits_git_config() {
+    let dir = repo_with(&[("n.md", "x\n")]);
+    let config_before = std::fs::read(dir.path().join(".git/config")).expect("config");
+    let mut v = open(dir.path());
+    assert!(v.ensure_excluded(&["/.regolith/cache/", "/.regolith/recovery/"]).expect("exclude"), "the first call writes");
+    assert!(!v.ensure_excluded(&["/.regolith/cache/", "/.regolith/recovery/"]).expect("exclude"), "the second changes nothing");
+    let exclude = std::fs::read_to_string(dir.path().join(".git/info/exclude")).expect("exclude file");
+    assert_eq!(exclude.matches("/.regolith/cache/").count(), 1);
+    assert_eq!(exclude.matches("/.regolith/recovery/").count(), 1);
+    dir.write(".regolith/cache/index.db", b"x").expect("write");
+    assert_eq!(git(dir.path(), &["status", "--porcelain"]), "", "the excluded paths do not show up as untracked");
+    assert_eq!(std::fs::read(dir.path().join(".git/config")).expect("config"), config_before, "REQ-GIT-1: the user's git config is never changed");
+}
+
+#[test]
+fn req_git_1_warnings_for_autocrlf_lfs_and_large_files() {
+    let dir = repo_with(&[("n.md", "x\n")]);
+    let v = open(dir.path());
+    assert!(v.warnings().expect("warnings").is_empty(), "a plain repository has nothing to warn about");
+    git(dir.path(), &["config", "core.autocrlf", "true"]);
+    assert!(open(dir.path()).warnings().expect("warnings").contains(&RepoWarning::AutoCrlf));
+    dir.write(".gitattributes", b"*.png filter=lfs diff=lfs merge=lfs -text\n").expect("write");
+    assert!(open(dir.path()).warnings().expect("warnings").contains(&RepoWarning::Lfs));
+    dir.write("big.bin", &vec![0u8; 11 * 1024 * 1024]).expect("write");
+    let warnings = open(dir.path()).warnings().expect("warnings");
+    assert!(warnings.iter().any(|w| matches!(w, RepoWarning::LargeFile { path, size } if path == "big.bin" && *size == 11 * 1024 * 1024)), "[A] files over 10 MB: {warnings:?}");
+}
+
+// ---- REQ-GIT-2, INV-GIT-1: hidden snapshots ----------------------------------------------------------------
+
+fn dirty_repo() -> TempDir {
+    let dir = repo_with(&[("n.md", "one\n"), ("keep.md", "keep\n"), (".gitignore", "*.tmp\n")]);
+    dir.write("n.md", b"one, then edited\n").expect("write");
+    dir.write("new.md", b"brand new, untracked\n").expect("write");
+    dir.write("skip.tmp", b"ignored by .gitignore\n").expect("write");
+    dir
+}
+
+#[test]
+fn req_git_2_a_snapshot_changes_nothing_the_user_can_see() {
+    let dir = dirty_repo();
+    let mut v = open(dir.path());
+    let before = visible(dir.path());
+    let result = snap(v.as_mut(), SnapshotTrigger::Idle);
+    assert!(result.created && result.commit.is_some());
+    assert_eq!(visible(dir.path()), before, "INV-GIT-1: index, HEAD, branches, status and working tree are exactly as they were");
+    assert_eq!(git(dir.path(), &["branch", "--list"]), "* main", "the snapshot is not a branch");
+    assert!(git(dir.path(), &["for-each-ref", HIDDEN_REF]).contains(HIDDEN_REF), "it lives on the hidden ref");
+}
+
+#[test]
+fn req_git_2_a_snapshot_holds_the_working_tree_including_untracked_files_and_not_ignored_ones() {
+    let dir = dirty_repo();
+    let mut v = open(dir.path());
+    snap(v.as_mut(), SnapshotTrigger::Idle);
+    assert_eq!(git(dir.path(), &["show", &format!("{HIDDEN_REF}:n.md")]), "one, then edited", "the edited, uncommitted content");
+    assert_eq!(git(dir.path(), &["show", &format!("{HIDDEN_REF}:new.md")]), "brand new, untracked");
+    let tree = git(dir.path(), &["ls-tree", "-r", "--name-only", HIDDEN_REF]);
+    assert!(!tree.contains("skip.tmp"), "a gitignored file is not snapshotted: {tree}");
+}
+
+#[test]
+fn req_git_2_a_snapshot_takes_the_working_version_and_leaves_the_staged_one_alone() {
+    let dir = repo_with(&[("n.md", "v1\n")]);
+    dir.write("n.md", b"v2 staged\n").expect("write");
+    git(dir.path(), &["add", "n.md"]);
+    dir.write("n.md", b"v3 working only\n").expect("write");
+    let mut v = open(dir.path());
+    let before = visible(dir.path());
+    snap(v.as_mut(), SnapshotTrigger::FocusLost);
+    assert_eq!(git(dir.path(), &["show", &format!("{HIDDEN_REF}:n.md")]), "v3 working only");
+    assert_eq!(git(dir.path(), &["show", ":n.md"]), "v2 staged", "the staged version is still staged");
+    assert_eq!(visible(dir.path()), before);
+}
+
+#[test]
+fn req_git_2_the_chain_is_linear_records_triggers_and_skips_unchanged_content() {
+    let dir = repo_with(&[("n.md", "v1\n")]);
+    let mut v = open(dir.path());
+    dir.write("n.md", b"v2\n").expect("write");
+    let first = v.snapshot(&request(SnapshotTrigger::Idle, None, Some(1_700_000_000))).expect("snapshot");
+    dir.write("n.md", b"v3\n").expect("write");
+    let second = v.snapshot(&request(SnapshotTrigger::BeforeBulk("rename".to_string()), None, Some(1_700_000_100))).expect("snapshot");
+    let chain = v.snapshots().expect("snapshots");
+    assert_eq!(chain.len(), 2);
+    assert_eq!(chain[0].commit, second.commit.clone().expect("commit"), "newest first");
+    assert_eq!(chain[0].parent, first.commit, "a linear chain, independent of the branch");
+    assert_eq!(chain[1].parent, None);
+    assert_eq!((chain[1].time, chain[0].time), (1_700_000_000, 1_700_000_100));
+    assert_eq!((&chain[1].trigger, &chain[0].trigger), (&SnapshotTrigger::Idle, &SnapshotTrigger::BeforeBulk("rename".to_string())));
+    let again = v.snapshot(&request(SnapshotTrigger::Idle, None, Some(1_700_000_200))).expect("snapshot");
+    assert!(!again.created, "[A] nothing changed, so no new commit");
+    assert_eq!(again.commit, second.commit);
+    assert_eq!(v.snapshots().expect("snapshots").len(), 2);
+}
+
+#[test]
+fn req_git_2_a_repository_with_no_commit_can_be_snapshotted() {
+    let dir = TempDir::new("unborn").expect("temp dir");
+    git(dir.path(), &["init", "-q"]);
+    configure(dir.path());
+    dir.write("n.md", b"first words\n").expect("write");
+    let mut v = open(dir.path());
+    let result = snap(v.as_mut(), SnapshotTrigger::AppClose);
+    assert!(result.created);
+    assert!(open(dir.path()).info().head.is_none(), "HEAD is still unborn: a snapshot is not a commit on a branch");
+    assert_eq!(git(dir.path(), &["status", "--porcelain"]), "?? n.md");
+}
+
+// ---- REQ-GIT-3: incremental snapshots ---------------------------------------------------------------------
+
+#[test]
+fn req_git_3_an_incremental_snapshot_looks_only_at_the_reported_paths_and_matches_a_full_scan() {
+    let files: Vec<(String, String)> = (0..50).map(|i| (format!("note-{i:02}.md"), format!("content {i}\n"))).collect();
+    let refs: Vec<(&str, &str)> = files.iter().map(|(p, c)| (p.as_str(), c.as_str())).collect();
+    let dir = repo_with(&refs);
+    let mut v = open(dir.path());
+    let first = v.snapshot(&request(SnapshotTrigger::Idle, None, Some(1_700_000_000))).expect("full snapshot");
+    assert!(first.full_scan && first.paths_examined >= 50);
+    dir.write("note-03.md", b"edited\n").expect("write");
+    dir.write("added.md", b"added\n").expect("write");
+    std::fs::remove_file(dir.path().join("note-07.md")).expect("remove");
+    let incremental = v.snapshot(&request(SnapshotTrigger::Idle, Some(&["note-03.md", "added.md", "note-07.md"]), Some(1_700_000_050))).expect("incremental");
+    assert!(incremental.created && !incremental.full_scan);
+    assert_eq!(incremental.paths_examined, 3, "REQ-GIT-3: only the reported paths were examined");
+    let full = v.snapshot(&request(SnapshotTrigger::Idle, None, Some(1_700_000_100))).expect("full");
+    assert!(full.full_scan && !full.created, "a full scan finds nothing the incremental one missed");
+    assert_eq!(git(dir.path(), &["show", &format!("{HIDDEN_REF}:note-03.md")]), "edited");
+    assert_eq!(git(dir.path(), &["show", &format!("{HIDDEN_REF}:added.md")]), "added");
+    assert!(!git(dir.path(), &["ls-tree", "-r", "--name-only", HIDDEN_REF]).contains("note-07.md"), "a deleted path reported by the watcher is removed");
+}
+
+#[test]
+fn req_git_3_a_reported_path_that_is_gitignored_is_not_snapshotted() {
+    let dir = repo_with(&[("n.md", "x\n"), (".gitignore", "*.tmp\n")]);
+    let mut v = open(dir.path());
+    snap(v.as_mut(), SnapshotTrigger::Idle);
+    dir.write("scratch.tmp", b"ignored\n").expect("write");
+    dir.write("n.md", b"x, edited\n").expect("write");
+    v.snapshot(&request(SnapshotTrigger::Idle, Some(&["scratch.tmp", "n.md"]), None)).expect("snapshot");
+    assert!(!git(dir.path(), &["ls-tree", "-r", "--name-only", HIDDEN_REF]).contains("scratch.tmp"));
+}
+
+// ---- REQ-GIT-4: thinning --------------------------------------------------------------------------------------
+
+#[test]
+fn req_git_4_thinning_keeps_recent_snapshots_then_one_per_hour_then_one_per_day() {
+    let now: i64 = 1_800_000_000;
+    let dir = repo_with(&[("n.md", "start\n")]);
+    let mut v = open(dir.path());
+    let mut counter = 0;
+    let mut take = |v: &mut dyn Vcs, time: i64, label: &str| {
+        counter += 1;
+        dir.write("n.md", format!("{label} {counter}\n").as_bytes()).expect("write");
+        v.snapshot(&request(SnapshotTrigger::Idle, None, Some(time))).expect("snapshot")
+    };
+    // Oldest first. Zone C is 44+ days old, in one UTC day: every 30 minutes for six hours.
+    let day_start = ((now - 45 * 86_400) / 86_400) * 86_400;
+    let mut protected_time = 0;
+    for i in 0..12 {
+        let t = day_start + 12 * 3600 + i * 1800;
+        take(v.as_mut(), t, "zone-c");
+        if i == 4 {
+            // A checkpoint made now references this snapshot, so thinning must keep it.
+            protected_time = t;
+            v.checkpoint(Some("keep this one"), None).expect("checkpoint");
+        }
+    }
+    // Zone B is 8+ days old: every 10 minutes across three whole UTC hours.
+    let hour_start = ((now - 8 * 86_400) / 3600) * 3600;
+    for i in 0..18 {
+        take(v.as_mut(), hour_start - 3 * 3600 + i * 600, "zone-b");
+    }
+    // Zone A is under 7 days old: hourly for a day.
+    for i in 0..24 {
+        take(v.as_mut(), now - 24 * 3600 + i * 3600, "zone-a");
+    }
+    let before = v.snapshots().expect("snapshots").len();
+    assert!(before >= 12 + 18 + 24, "{before} snapshots: at least one per call above (a checkpoint may add its own)");
+    let report = v.thin_snapshots(now, &RetentionPolicy::default()).expect("thin");
+    let chain = v.snapshots().expect("snapshots");
+    assert_eq!(report.kept, chain.len());
+    assert_eq!(report.kept + report.dropped, before);
+    let in_range = |lo: i64, hi: i64| chain.iter().filter(|s| s.time >= lo && s.time < hi).count();
+    assert_eq!(in_range(now - 7 * 86_400, now + 1), 24, "everything under seven days old is kept");
+    assert_eq!(in_range(hour_start - 3 * 3600, hour_start), 3, "one per hour between seven and thirty-seven days");
+    let old = in_range(day_start, day_start + 86_400);
+    assert!((1..=2).contains(&old), "one per day beyond that, plus the one a checkpoint refers to: {old}");
+    let kept_protected = chain.iter().find(|s| s.time == protected_time).expect("the snapshot a checkpoint refers to is never dropped");
+    assert_eq!(v.file_at(&kept_protected.commit, &vp("n.md")).expect("file").as_deref(), Some(&b"zone-c 5\n"[..]));
+    for pair in chain.windows(2) {
+        assert_eq!(pair[0].parent.as_ref(), Some(&pair[1].commit), "the chain is still linear after thinning");
+    }
+    assert_eq!(chain.last().and_then(|s| s.parent.clone()), None);
+    assert_eq!(v.thin_snapshots(now, &RetentionPolicy::default()).expect("thin again").dropped, 0, "thinning twice changes nothing");
+}
+
+// ---- REQ-GIT-5: checkpoints ------------------------------------------------------------------------------------
+
+#[test]
+fn req_git_5_a_checkpoint_is_a_real_commit_and_leaves_the_working_tree_alone() {
+    let dir = dirty_repo();
+    let mut v = open(dir.path());
+    let work = work_digest(dir.path());
+    let id = v.checkpoint(Some("Weekly review"), None).expect("checkpoint");
+    assert_eq!(git(dir.path(), &["rev-parse", "HEAD"]), id.0, "a commit on the current branch");
+    assert_eq!(git(dir.path(), &["log", "-1", "--format=%s"]), "Weekly review");
+    assert_eq!(git(dir.path(), &["status", "--porcelain"]), "", "everything changed was committed, ignored files excepted");
+    assert_eq!(work_digest(dir.path()), work, "the working tree was not touched");
+    assert!(git(dir.path(), &["ls-tree", "-r", "--name-only", "HEAD"]).contains("new.md"));
+    assert!(git(dir.path(), &["log", "-1", "--format=%B"]).contains("Regolith-Snapshot:"), "[A] the commit records the snapshot it was made from");
+}
+
+#[test]
+fn req_git_5_without_a_message_the_summary_names_the_changed_files() {
+    let dir = repo_with(&[("a.md", "a\n"), ("b.md", "b\n")]);
+    dir.write("a.md", b"a2\n").expect("write");
+    dir.write("c.md", b"c\n").expect("write");
+    let mut v = open(dir.path());
+    v.checkpoint(None, None).expect("checkpoint");
+    let subject = git(dir.path(), &["log", "-1", "--format=%s"]);
+    assert!(subject.contains("a.md") && subject.contains("c.md") && !subject.contains("b.md"), "[A] {subject}");
+}
+
+#[test]
+fn req_git_5_a_checkpoint_of_chosen_paths_commits_only_those() {
+    let dir = repo_with(&[("a.md", "a\n"), ("b.md", "b\n")]);
+    dir.write("a.md", b"a2\n").expect("write");
+    dir.write("b.md", b"b2\n").expect("write");
+    let mut v = open(dir.path());
+    v.checkpoint(Some("only a"), Some(&[vp("a.md")])).expect("checkpoint");
+    assert_eq!(git(dir.path(), &["show", "HEAD:a.md"]), "a2");
+    assert_eq!(git(dir.path(), &["show", "HEAD:b.md"]), "b");
+    assert_eq!(git(dir.path(), &["status", "--porcelain"]), "M b.md", "the other change is still pending");
+}
+
+// ---- REQ-GIT-6: note history and restore -------------------------------------------------------------------
+
+#[test]
+fn req_git_6_a_notes_history_merges_checkpoints_and_snapshots_newest_first() {
+    let dir = repo_with(&[("n.md", "v1\n"), ("other.md", "o1\n")]);
+    let mut v = open(dir.path());
+    dir.write("n.md", b"v2\n").expect("write");
+    v.snapshot(&request(SnapshotTrigger::Idle, None, Some(1_700_000_100))).expect("snapshot");
+    dir.write("other.md", b"o2\n").expect("write");
+    v.snapshot(&request(SnapshotTrigger::Idle, None, Some(1_700_000_200))).expect("snapshot only other.md changed");
+    dir.write("n.md", b"v3\n").expect("write");
+    v.checkpoint(Some("third version"), None).expect("checkpoint");
+    dir.write("n.md", b"v4\n").expect("write");
+    v.snapshot(&request(SnapshotTrigger::Idle, None, Some(2_000_000_000))).expect("snapshot");
+    let history = v.note_history(&vp("n.md")).expect("history");
+    assert!(history.windows(2).all(|w| w[0].time >= w[1].time), "newest first");
+    let kinds: Vec<HistoryKind> = history.iter().map(|h| h.kind).collect();
+    assert_eq!(kinds.iter().filter(|k| **k == HistoryKind::Checkpoint).count(), 2, "the base commit and the checkpoint: {history:?}");
+    assert!(kinds.contains(&HistoryKind::Snapshot));
+    assert!(history.iter().any(|h| h.summary == "third version" && h.kind == HistoryKind::Checkpoint));
+    assert!(history.iter().all(|h| v.file_at(&h.commit, &vp("n.md")).expect("file").is_some()));
+    let contents: Vec<String> = history.iter().filter_map(|h| v.file_at(&h.commit, &vp("n.md")).expect("file")).map(|b| String::from_utf8(b).expect("utf-8")).collect();
+    assert!(!contents.windows(2).any(|w| w[0] == w[1]), "entries that did not change this note are left out: {contents:?}");
+}
+
+#[test]
+fn req_git_6_file_at_returns_none_for_a_file_that_did_not_exist() {
+    let dir = repo_with(&[("n.md", "v1\n")]);
+    let v = open(dir.path());
+    let head = v.info().head.clone().expect("head");
+    assert_eq!(v.file_at(&head, &vp("n.md")).expect("file").as_deref(), Some(&b"v1\n"[..]));
+    assert_eq!(v.file_at(&head, &vp("never.md")).expect("file"), None);
+    assert!(v.file_at(&CommitId("0".repeat(40)), &vp("n.md")).is_err(), "an unknown commit is an error");
+}
+
+#[test]
+fn req_git_6_restoring_snapshots_first_and_writes_nothing_itself() {
+    let dir = repo_with(&[("n.md", "old version\n")]);
+    let mut v = open(dir.path());
+    let old = v.info().head.clone().expect("head");
+    dir.write("n.md", b"unsaved work in progress\n").expect("write");
+    let work = work_digest(dir.path());
+    let restored = v.restore_content(&old, &vp("n.md")).expect("restore");
+    assert_eq!(restored, b"old version\n");
+    assert_eq!(work_digest(dir.path()), work, "vcs returns the content; the caller writes it as an undoable edit");
+    let newest = v.snapshots().expect("snapshots").remove(0);
+    assert_eq!(newest.trigger, SnapshotTrigger::BeforeBulk("restore".to_string()), "a snapshot was taken first");
+    assert_eq!(v.file_at(&newest.commit, &vp("n.md")).expect("file").as_deref(), Some(&b"unsaved work in progress\n"[..]), "so the work that is about to be replaced is recoverable");
+}
+
+// ---- REQ-GIT-7, 8, AC-GIT-2: sync against a bare remote -----------------------------------------------------
+
+struct Remote {
+    bare: TempDir,
+}
+
+impl Remote {
+    fn new() -> Remote {
+        let bare = TempDir::new("remote").expect("temp dir");
+        git(bare.path(), &["init", "-q", "--bare"]);
+        Remote { bare }
+    }
+
+    fn url(&self) -> String {
+        self.bare.path().to_str().expect("utf-8 path").to_string()
+    }
+
+    fn clone_to(&self, label: &str) -> TempDir {
+        let dir = TempDir::new(label).expect("temp dir");
+        git(dir.path(), &["clone", "-q", &self.url(), "."]);
+        configure(dir.path());
+        dir
+    }
+
+    fn main_tip(&self) -> String {
+        git(self.bare.path(), &["rev-parse", "main"])
+    }
+}
+
+/// A remote with one commit and two clones of it.
+fn two_clones() -> (Remote, TempDir, TempDir) {
+    let remote = Remote::new();
+    let seed = remote.clone_to("seed");
+    seed.write("n.md", b"line one\nline two\n").expect("write");
+    seed.write("other.md", b"other\n").expect("write");
+    git(seed.path(), &["add", "-A"]);
+    git(seed.path(), &["commit", "-q", "-m", "base"]);
+    git(seed.path(), &["push", "-q", "origin", "main"]);
+    let a = remote.clone_to("clone-a");
+    let b = remote.clone_to("clone-b");
+    (remote, a, b)
+}
+
+#[test]
+fn req_git_7_sync_snapshots_pushes_and_the_other_clone_fast_forwards() {
+    let (remote, a, b) = two_clones();
+    let mut va = open(a.path());
+    a.write("n.md", b"line one\nline two, edited on a\n").expect("write");
+    va.checkpoint(Some("edit on a"), None).expect("checkpoint");
+    a.write("dirty.md", b"uncommitted, but sync snapshots it first\n").expect("write");
+    let report = va.sync(&sync_opts(SyncStrategy::FastForwardOnly, true)).expect("sync a");
+    assert!(report.snapshotted && report.pushed && report.conflicts.is_empty() && !report.diverged);
+    let newest = va.snapshots().expect("snapshots").remove(0);
+    assert_eq!(newest.trigger, SnapshotTrigger::BeforeBulk("sync".to_string()), "[A] sync takes a snapshot first (REQ-GIT-7)");
+    assert_eq!(va.file_at(&newest.commit, &vp("dirty.md")).expect("file").as_deref(), Some(&b"uncommitted, but sync snapshots it first\n"[..]));
+    assert_eq!(remote.main_tip(), git(a.path(), &["rev-parse", "HEAD"]), "the remote has A's commit");
+    assert_eq!(git(remote.bare.path(), &["for-each-ref", "refs/regolith"]), "", "ordinary sync never pushes the hidden snapshot ref (REQ-GIT-12)");
+
+    let mut vb = open(b.path());
+    let report = vb.sync(&sync_opts(SyncStrategy::FastForwardOnly, false)).expect("sync b");
+    assert!(report.fetched);
+    assert_eq!(report.integration, Integration::FastForward);
+    assert_eq!(b.read("n.md").expect("read"), b"line one\nline two, edited on a\n");
+
+    let again = vb.sync(&sync_opts(SyncStrategy::FastForwardOnly, false)).expect("sync b again");
+    assert_eq!((again.integration, again.pushed), (Integration::None, false), "nothing left to do");
+}
+
+#[test]
+fn req_git_7_diverged_branches_are_reported_and_nothing_is_forced() {
+    let (remote, a, b) = two_clones();
+    a.write("a-only.md", b"from a\n").expect("write");
+    let mut va = open(a.path());
+    va.checkpoint(Some("a"), None).expect("checkpoint");
+    va.sync(&sync_opts(SyncStrategy::FastForwardOnly, true)).expect("sync a");
+    let tip_after_a = remote.main_tip();
+    b.write("b-only.md", b"from b\n").expect("write");
+    let mut vb = open(b.path());
+    vb.checkpoint(Some("b"), None).expect("checkpoint");
+    let b_head = git(b.path(), &["rev-parse", "HEAD"]);
+    let report = vb.sync(&sync_opts(SyncStrategy::FastForwardOnly, true)).expect("sync b");
+    assert!(report.diverged && !report.pushed && report.integration == Integration::None);
+    assert_eq!(remote.main_tip(), tip_after_a, "the remote was not touched: never a force push");
+    assert_eq!(git(b.path(), &["rev-parse", "HEAD"]), b_head, "and neither was the local branch");
+}
+
+#[test]
+fn req_git_7_a_clean_merge_integrates_and_pushes() {
+    let (remote, a, b) = two_clones();
+    a.write("a-only.md", b"from a\n").expect("write");
+    let mut va = open(a.path());
+    va.checkpoint(Some("a"), None).expect("checkpoint");
+    va.sync(&sync_opts(SyncStrategy::FastForwardOnly, true)).expect("sync a");
+    b.write("b-only.md", b"from b\n").expect("write");
+    let mut vb = open(b.path());
+    vb.checkpoint(Some("b"), None).expect("checkpoint");
+    let report = vb.sync(&sync_opts(SyncStrategy::Merge, true)).expect("sync b");
+    assert_eq!((report.integration, report.pushed, report.conflicts.len()), (Integration::Merge, true, 0));
+    assert_eq!(remote.main_tip(), git(b.path(), &["rev-parse", "HEAD"]));
+    assert_eq!(git(b.path(), &["rev-list", "--parents", "-n", "1", "HEAD"]).split(' ').count(), 3, "a merge commit has two parents");
+    assert!(b.path().join("a-only.md").exists() && b.path().join("b-only.md").exists());
+}
+
+#[test]
+fn req_git_8_a_conflict_leaves_the_note_clean_and_offers_the_three_sides() {
+    let (remote, a, b) = two_clones();
+    a.write("n.md", b"line one\nline two, A's version\n").expect("write");
+    let mut va = open(a.path());
+    va.checkpoint(Some("a"), None).expect("checkpoint");
+    va.sync(&sync_opts(SyncStrategy::FastForwardOnly, true)).expect("sync a");
+    let tip = remote.main_tip();
+    b.write("n.md", b"line one\nline two, B's version\n").expect("write");
+    let mut vb = open(b.path());
+    vb.checkpoint(Some("b"), None).expect("checkpoint");
+    let report = vb.sync(&sync_opts(SyncStrategy::Merge, true)).expect("sync b");
+    assert_eq!(report.conflicts, [vp("n.md")]);
+    assert!(!report.pushed, "nothing is pushed while a conflict is open");
+    assert_eq!(remote.main_tip(), tip);
+    let working = b.read("n.md").expect("read");
+    assert_eq!(working, b"line one\nline two, B's version\n", "REQ-GIT-8: no conflict markers are left in the note");
+    assert!(!String::from_utf8_lossy(&working).contains("<<<<<<<"));
+    assert_eq!(vb.conflicts().expect("conflicts"), [vp("n.md")]);
+    assert!(vb.status().expect("status").iter().any(|s| s.path == vp("n.md") && s.state == FileState::Conflicted));
+    let sides = vb.conflict_sides(&vp("n.md")).expect("sides");
+    assert_eq!(sides.base.as_deref(), Some(&b"line one\nline two\n"[..]));
+    assert_eq!(sides.ours, b"line one\nline two, B's version\n");
+    assert_eq!(sides.theirs, b"line one\nline two, A's version\n");
+    assert!(matches!(vb.sync(&sync_opts(SyncStrategy::Merge, true)), Err(VcsError::Unresolved)), "no second sync on top of an unresolved merge");
+
+    vb.resolve_conflict(&vp("n.md"), b"line one\nline two, both versions\n").expect("resolve");
+    assert!(vb.conflicts().expect("conflicts").is_empty());
+    let done = vb.complete_merge(Some("Merge A and B"), true).expect("complete");
+    assert!(done.pushed && done.conflicts.is_empty());
+    assert_eq!(remote.main_tip(), git(b.path(), &["rev-parse", "HEAD"]));
+    assert_eq!(git(remote.bare.path(), &["show", "main:n.md"]), "line one\nline two, both versions");
+    assert_eq!(git(b.path(), &["rev-list", "--parents", "-n", "1", "HEAD"]).split(' ').count(), 3);
+}
+
+#[test]
+fn req_git_9_git_s_standard_error_is_kept_for_the_log_panel() {
+    let dir = repo_with(&[("n.md", "x\n")]);
+    let mut v = open(dir.path());
+    let bad = SyncOptions { remote: "nowhere".to_string(), strategy: SyncStrategy::FastForwardOnly, push: false };
+    match v.sync(&bad) {
+        Err(VcsError::Git(message)) => assert!(!message.is_empty()),
+        other => panic!("syncing with a remote that does not exist must fail with git's message: {other:?}"),
+    }
+    let log = v.git_log();
+    assert!(!log.is_empty(), "REQ-GIT-9: what git said is visible");
+    assert!(log.iter().any(|l| l.contains("nowhere")), "{log:?}");
+}
+
+#[test]
+fn req_git_10_without_the_git_binary_local_features_still_work() {
+    // AC-GIT-3.
+    let dir = repo_with(&[("n.md", "x\n")]);
+    let no_git = VcsOptions { device: "laptop".to_string(), git_binary: Some(PathBuf::from("/nonexistent/path/to/git")) };
+    let mut v = match detect(dir.path(), &no_git) {
+        Ok(Some(v)) => v,
+        other => panic!("opening must work without the binary: {:?}", other.err()),
+    };
+    assert_eq!(v.info().git_binary, None);
+    dir.write("n.md", b"edited\n").expect("write");
+    assert!(snap(v.as_mut(), SnapshotTrigger::Idle).created, "snapshots use libgit2");
+    assert!(v.checkpoint(Some("local commit"), None).is_ok(), "checkpoints use libgit2");
+    assert!(v.status().is_ok() && v.note_history(&vp("n.md")).is_ok());
+    match v.sync(&sync_opts(SyncStrategy::Merge, true)) {
+        Err(VcsError::GitBinaryMissing(hint)) => assert!(!hint.is_empty(), "the message says what to install"),
+        other => panic!("sync needs the binary: {other:?}"),
+    }
+    let target = TempDir::new("clone-no-git").expect("temp dir");
+    assert!(matches!(clone_repo("/nowhere", &target.path().join("x"), &no_git), Err(VcsError::GitBinaryMissing(_))));
+}
+
+// ---- REQ-GIT-11, REQ-GIT-12 ------------------------------------------------------------------------------------
+
+#[test]
+fn req_git_11_status_and_divergence() {
+    let (_remote, a, _b) = two_clones();
+    let mut v = open(a.path());
+    assert_eq!(v.divergence().expect("divergence"), Some(regolith_markdown_vcs::Divergence { ahead: 0, behind: 0 }));
+    a.write("n.md", b"changed\n").expect("write");
+    a.write("new.md", b"new\n").expect("write");
+    std::fs::remove_file(a.path().join("other.md")).expect("remove");
+    let status = v.status().expect("status");
+    let state_of = |p: &str| status.iter().find(|s| s.path == vp(p)).map(|s| s.state);
+    assert_eq!(state_of("n.md"), Some(FileState::Modified));
+    assert_eq!(state_of("new.md"), Some(FileState::Untracked));
+    assert_eq!(state_of("other.md"), Some(FileState::Deleted));
+    v.checkpoint(Some("local"), None).expect("checkpoint");
+    assert_eq!(v.divergence().expect("divergence").map(|d| (d.ahead, d.behind)), Some((1, 0)));
+    let seed = TempDir::new("seed2").expect("temp dir");
+    git(seed.path(), &["clone", "-q", &git(a.path(), &["config", "remote.origin.url"]), "."]);
+    configure(seed.path());
+    seed.write("remote-only.md", b"r\n").expect("write");
+    git(seed.path(), &["add", "-A"]);
+    git(seed.path(), &["commit", "-q", "-m", "remote change"]);
+    git(seed.path(), &["push", "-q", "origin", "main"]);
+    git(a.path(), &["fetch", "-q"]);
+    assert_eq!(v.divergence().expect("divergence").map(|d| (d.ahead, d.behind)), Some((1, 1)));
+    let lone = repo_with(&[("n.md", "x\n")]);
+    assert_eq!(open(lone.path()).divergence().expect("divergence"), None, "no upstream, no divergence");
+}
+
+#[test]
+fn req_git_12_the_snapshot_ref_is_pushed_only_on_request() {
+    let (remote, a, _b) = two_clones();
+    let mut v = open(a.path());
+    a.write("n.md", b"edited\n").expect("write");
+    snap(v.as_mut(), SnapshotTrigger::Idle);
+    v.sync(&sync_opts(SyncStrategy::FastForwardOnly, true)).expect("sync");
+    assert_eq!(git(remote.bare.path(), &["for-each-ref", "refs/regolith"]), "");
+    v.push_snapshots("origin").expect("push snapshots");
+    assert!(git(remote.bare.path(), &["for-each-ref", "refs/regolith"]).contains(HIDDEN_REF), "now it is there");
+    assert_eq!(git(remote.bare.path(), &["branch", "--list"]), "* main", "and it is still not a branch");
+}

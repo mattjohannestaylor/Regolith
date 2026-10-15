@@ -1,0 +1,429 @@
+//! The `index` interface contract (task G0-5; REQ-SRCH-1 to REQ-SRCH-11, REQ-LNK-2, REQ-LNK-3,
+//! REQ-LNK-7, REQ-VLT-10). A compiling sketch; prose and rationale are in
+//! `docs/contributor/interfaces/index.md`.
+//!
+//! The index holds everything derived from the vault: a full-text index, a metadata store (links,
+//! tags, headings, block IDs, properties, tasks, file table) and a quick-switch matcher. All of it
+//! is **rebuildable at any time** from the files (REQ-SRCH-1); nothing in it is the only copy of
+//! anything. It reads files through [`IndexSource`], so it can be tested without a vault, and it
+//! writes only into the cache directory it is given (INV-NOWRITE).
+
+use std::ops::Range;
+use std::path::PathBuf;
+
+use regolith_markdown_syntax::{LinkFragment, LinkKind, PropertyValue};
+
+/// A file the index may read: path relative to the vault root, `/`-separated, and its fingerprint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceFile {
+    /// Path relative to the vault root.
+    pub path: String,
+    /// Size in bytes.
+    pub size: u64,
+    /// Modification time in nanoseconds since the Unix epoch.
+    pub mtime_ns: i128,
+}
+
+/// Where the index gets files from. The workspace adapts a `Vault` to this; tests use memory.
+pub trait IndexSource: Send + Sync {
+    /// Every file that should be indexed (ignored paths are already left out), with fingerprints.
+    fn files(&self) -> Result<Vec<SourceFile>, IndexError>;
+
+    /// The exact bytes of a file.
+    fn read(&self, path: &str) -> Result<Vec<u8>, IndexError>;
+
+    /// Text extracted from a PDF or an image by OCR, if any (REQ-OCR-2; field "extracted text").
+    fn extracted_text(&self, path: &str) -> Result<Option<String>, IndexError> {
+        let _ = path;
+        Ok(None)
+    }
+}
+
+/// Why an index operation failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IndexError {
+    /// The source failed.
+    Source(String),
+    /// The persisted index is unreadable. It is discarded and rebuilt; this is reported, not fatal.
+    Corrupt(String),
+    /// No such file in the index.
+    NotFound(String),
+}
+
+/// Index settings.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct IndexOptions {
+    /// Where to persist the index (`.regolith/cache/`). `None` keeps everything in memory and
+    /// writes nothing.
+    pub cache_dir: Option<PathBuf>,
+}
+
+/// A change reported by the watcher.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// A file was created or modified.
+    Upsert(String),
+    /// A file was removed.
+    Remove(String),
+}
+
+/// What an update did. `files_read` is how the "startup does not read every file" requirement is
+/// observed (REQ-VLT-10).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UpdateReport {
+    /// Files whose bytes were read.
+    pub files_read: usize,
+    /// Files added or re-indexed.
+    pub files_indexed: usize,
+    /// Files dropped from the index.
+    pub files_removed: usize,
+    /// Files whose fingerprint was unchanged and that were not touched.
+    pub files_unchanged: usize,
+}
+
+// ---- Queries (REQ-SRCH-5) ------------------------------------------------------------------------
+
+/// A word or phrase in a query.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Term {
+    /// The text, without quotes or a leading minus.
+    pub text: String,
+    /// It was quoted: the words must be adjacent and in order.
+    pub phrase: bool,
+    /// It was written `-term`: notes containing it are excluded.
+    pub negated: bool,
+}
+
+/// A filter in a query.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Filter {
+    /// `tag:work`. A tag also matches its nested tags (`work/alpha`). A leading `#` is ignored.
+    Tag(String),
+    /// `path:Projects/`: the path contains this text.
+    Path(String),
+    /// `file:readme`: the file name contains this text.
+    File(String),
+    /// `prop:status=open`.
+    Property {
+        /// The key.
+        key: String,
+        /// The value to match.
+        value: String,
+    },
+    /// `in:heading`: terms must match inside a heading.
+    InHeading,
+    /// `is:task`: notes with a task line matching the terms.
+    IsTask,
+    /// `kind:note`, `kind:pdf`, `kind:image`, `kind:other`.
+    Kind(String),
+}
+
+/// A parsed query.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Query {
+    /// Words and phrases, in order.
+    pub terms: Vec<Term>,
+    /// Filters, in order.
+    pub filters: Vec<Filter>,
+}
+
+/// Parse the query syntax of REQ-SRCH-5: `"quoted phrases"`, `-term`, `-"phrase"` and the filters
+/// `tag:`, `path:`, `file:`, `prop:key=value`, `in:heading`, `is:task`, `kind:`. A filter value may be
+/// quoted (`path:"My Folder/"`). An unknown `key:value` is an ordinary term `[A]`.
+///
+/// Not implemented yet: Gate 1 task B5.
+pub fn parse_query(input: &str) -> Query {
+    let _ = input;
+    todo!("B5: index query parser (Gate 1, section 8.5)")
+}
+
+/// How many typos a term of this length may have (REQ-SRCH-4): under 4 characters none, 4 to 7 one,
+/// 8 or more two. Length is counted in characters, not bytes.
+///
+/// Not implemented yet: Gate 1 task B5.
+pub fn max_edits(term: &str) -> u8 {
+    let _ = term;
+    todo!("B5: typo tolerance (Gate 1, section 8.5)")
+}
+
+// ---- Results --------------------------------------------------------------------------------------
+
+/// The fields of REQ-SRCH-2 that a hit can match in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    /// The path.
+    Path,
+    /// The title (first heading, else file name).
+    Title,
+    /// Frontmatter aliases.
+    Aliases,
+    /// Any heading.
+    Headings,
+    /// Tags.
+    Tags,
+    /// Property values.
+    Properties,
+    /// Body text with markers stripped.
+    Body,
+    /// Code blocks and inline code (lower weight).
+    Code,
+    /// Text extracted from a PDF or image.
+    Extracted,
+    /// Outgoing link targets.
+    Links,
+}
+
+/// A highlighted excerpt with the exact place to jump to (REQ-SRCH-6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Snippet {
+    /// The excerpt text.
+    pub text: String,
+    /// Byte ranges inside `text` to highlight.
+    pub highlights: Vec<Range<usize>>,
+    /// Zero-based line of the first match in the note.
+    pub line: usize,
+    /// Byte range of the first match in the note: where a jump lands.
+    pub range: Range<usize>,
+}
+
+/// One note in the results.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SearchHit {
+    /// The note.
+    pub path: String,
+    /// Relevance; larger is better. Only the order is promised.
+    pub score: f64,
+    /// Up to `snippets_per_note` excerpts.
+    pub snippets: Vec<Snippet>,
+    /// Fields that matched.
+    pub fields: Vec<Field>,
+    /// The best match needed a typo allowance. Exact hits always score above fuzzy ones.
+    pub fuzzy: bool,
+}
+
+/// Search settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SearchOptions {
+    /// Most notes to return.
+    pub limit: usize,
+    /// Most snippets per note (REQ-SRCH-6 says three).
+    pub snippets_per_note: usize,
+}
+
+impl Default for SearchOptions {
+    fn default() -> Self {
+        SearchOptions { limit: 50, snippets_per_note: 3 }
+    }
+}
+
+/// What a quick-switcher candidate matched on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SwitchField {
+    /// The file name.
+    FileName,
+    /// The title.
+    Title,
+    /// An alias.
+    Alias,
+    /// A heading.
+    Heading,
+}
+
+/// A quick-switcher result (REQ-SRCH-10).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SwitchHit {
+    /// The note.
+    pub path: String,
+    /// What matched.
+    pub matched: SwitchField,
+    /// The heading, alias or title text that matched.
+    pub matched_text: String,
+    /// Match quality with recency and frequency boosts; larger is better.
+    pub score: u32,
+}
+
+// ---- Metadata tables (REQ-SRCH-11, REQ-LNK-2, 3, 7) ----------------------------------------------
+
+/// One row of the links table (REQ-LNK-2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkRow {
+    /// The note containing the link.
+    pub source: String,
+    /// The link's bytes in the source.
+    pub range: Range<usize>,
+    /// The target as written (decoded for markdown links).
+    pub target_text: String,
+    /// The path it resolves to, or `None` if unresolved or ambiguous.
+    pub target: Option<String>,
+    /// Heading, block or page fragment.
+    pub fragment: Option<LinkFragment>,
+    /// How it is written.
+    pub kind: LinkKind,
+}
+
+/// A backlink with its context (REQ-LNK-3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Backlink {
+    /// The linking note.
+    pub source: String,
+    /// The link's bytes in the source.
+    pub range: Range<usize>,
+    /// The line containing the link, as context.
+    pub snippet: String,
+}
+
+/// A place where a note's title or alias appears as plain text (REQ-LNK-3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mention {
+    /// The note containing the text.
+    pub source: String,
+    /// The bytes of the mention in the source: what converting to a link replaces.
+    pub range: Range<usize>,
+    /// The title or alias that matched.
+    pub matched: String,
+}
+
+/// A tag and how many notes carry it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TagCount {
+    /// The name without `#`, nested with `/`.
+    pub name: String,
+    /// Notes carrying exactly this tag.
+    pub notes: usize,
+}
+
+/// A heading, for `[[Note#` completion (REQ-LNK-7).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeadingRow {
+    /// Level 1 to 6.
+    pub level: u8,
+    /// Text without markers.
+    pub text: String,
+    /// The heading line's bytes.
+    pub range: Range<usize>,
+}
+
+/// A block ID, for `[[Note#^` completion (REQ-LNK-7).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockIdRow {
+    /// The id without `^`.
+    pub id: String,
+    /// `^id` including the caret.
+    pub range: Range<usize>,
+}
+
+/// A frontmatter property.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PropertyRow {
+    /// The key.
+    pub key: String,
+    /// The typed value.
+    pub value: PropertyValue,
+}
+
+/// A task line, for the `tasks` crate (6.5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskRow {
+    /// The note.
+    pub path: String,
+    /// Zero-based line number.
+    pub line: usize,
+    /// Byte offset of the start of the line.
+    pub line_start: usize,
+    /// The whole line, without its line break.
+    pub text: String,
+}
+
+/// The index.
+pub trait Index {
+    /// Apply watcher changes (REQ-SRCH-7).
+    fn update(&mut self, changes: &[Change]) -> Result<UpdateReport, IndexError>;
+
+    /// Compare the source's fingerprints with the stored ones and index only what changed, added or
+    /// vanished (REQ-SRCH-7, REQ-VLT-10). This is also how a fresh index is first filled.
+    fn reconcile(&mut self) -> Result<UpdateReport, IndexError>;
+
+    /// Discard everything and index every file again (REQ-SRCH-1). The results afterwards are the
+    /// same as before for an unchanged vault.
+    fn rebuild(&mut self) -> Result<UpdateReport, IndexError>;
+
+    /// Full-text search (REQ-SRCH-2 to 8): one hit per note, best first.
+    fn search(&self, query: &Query, options: &SearchOptions) -> Result<Vec<SearchHit>, IndexError>;
+
+    /// The secondary exact or regular-expression mode over file content (REQ-SRCH-9).
+    fn search_exact(&self, pattern: &str, regex: bool, options: &SearchOptions) -> Result<Vec<SearchHit>, IndexError>;
+
+    /// The quick switcher (REQ-SRCH-10): fuzzy over file names, titles, aliases and headings.
+    fn quick_switch(&self, input: &str, limit: usize) -> Vec<SwitchHit>;
+
+    /// Record that a note was opened, for recency and frequency boosts.
+    fn record_open(&mut self, path: &str);
+
+    /// Number of files in the file table.
+    fn file_count(&self) -> usize;
+
+    /// Links written in `path`, resolved.
+    fn links_from(&self, path: &str) -> Vec<LinkRow>;
+
+    /// Links anywhere that resolve to `path`.
+    fn links_to(&self, path: &str) -> Vec<LinkRow>;
+
+    /// Backlinks to `path` with context (REQ-LNK-3).
+    fn backlinks(&self, path: &str) -> Vec<Backlink>;
+
+    /// Links that resolve to nothing (broken-link styling, REQ-LNK-2). Ambiguous links are not here.
+    fn unresolved_links(&self) -> Vec<LinkRow>;
+
+    /// Notes nothing links to and that link to nothing (orphan detection, REQ-LNK-2).
+    fn orphans(&self) -> Vec<String>;
+
+    /// Plain-text mentions of the titles and aliases of `path`, excluding spans already linked and
+    /// code (REQ-LNK-3).
+    fn unlinked_mentions(&self, path: &str) -> Vec<Mention>;
+
+    /// All tags with counts, sorted by name.
+    fn tags(&self) -> Vec<TagCount>;
+
+    /// Headings of a note, in order.
+    fn headings(&self, path: &str) -> Vec<HeadingRow>;
+
+    /// Block IDs of a note, in order.
+    fn block_ids(&self, path: &str) -> Vec<BlockIdRow>;
+
+    /// Properties of a note, in file order.
+    fn properties(&self, path: &str) -> Vec<PropertyRow>;
+
+    /// Every task line in the vault, in path then line order.
+    fn tasks(&self) -> Vec<TaskRow>;
+}
+
+/// Open an index over `source`. With a cache directory that holds a valid index, its metadata is
+/// loaded and **no file is read**; the caller then runs `reconcile` in the background (REQ-VLT-10).
+/// With none, the index starts empty.
+///
+/// Not implemented yet: Gate 1 task B5.
+pub fn open_index(source: Box<dyn IndexSource>, options: &IndexOptions) -> Result<Box<dyn Index>, IndexError> {
+    let _ = (source, options);
+    todo!("B5: index (Gate 1, section 8.5)")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_options_default_to_three_snippets() {
+        assert_eq!(SearchOptions::default().snippets_per_note, 3);
+    }
+
+    #[test]
+    fn index_options_default_to_memory_only() {
+        assert!(IndexOptions::default().cache_dir.is_none());
+    }
+
+    #[test]
+    fn an_empty_query_has_nothing_in_it() {
+        let q = Query::default();
+        assert!(q.terms.is_empty() && q.filters.is_empty());
+    }
+}

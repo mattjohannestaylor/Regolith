@@ -1,3 +1,5 @@
+**Continuing earlier work? Read `HANDOFF.md` first.** It says what exists, what is unverified, and what to do next.
+
 # Standing instruction: do not run Rust or cargo
 
 **Do not run `cargo`, `rustc`, `rustfmt`, `clippy`, `rustdoc`, `cargo-deny` or any Rust build, test or lint command unless the owner has explicitly approved it in that conversation.** Running them wastes a large number of tokens. The owner runs them on their own machine and reports the results.
@@ -33,7 +35,7 @@ Read ARCHITECTURE_AND_DESIGN.md first. It is the specification.
 - Licenses: `app`, `app-ui`, `editor-ui` are GPL-3.0-or-later; every other crate is MIT OR Apache-2.0. A permissive crate never depends on a GPL crate (D9, 11.1).
 - Visual language: terminal-inspired, flat, never Material Design. Vector-only UI; raster only for vault images, PDF pages and caches of them (HC-8, HC-9, 6.14).
 - Engine: zorite-editor on GPUI is the provisional choice (D1, D2). Its known gaps are ZG1 to ZG6 in section 5.12.
-- Reference machine: Fedora 44 KDE, NVIDIA RTX 3060 Mobile plus Intel iGPU, 32 GB RAM. Windows 11 runs in a GPU-passthrough VM. No macOS hardware (R22).
+- Reference machine: Fedora 44 KDE, NVIDIA RTX 3060 Mobile plus Intel iGPU, 32 GB RAM. Windows 11 runs in a GPU-passthrough VM. macOS is not a supported target (D46).
 
 ## Commands (for the owner to run, not the agent)
 After a change, list which of these the owner should run and what you expect each to show. Do not run them yourself.
@@ -47,7 +49,7 @@ scripts/check-licenses.sh            # cargo-deny: needs `cargo install cargo-de
 ```
 ```
 cargo test --workspace --lib         # unit tests: expected to pass
-cargo test --workspace --tests --no-fail-fast   # at Gate 0: the 248 acceptance tests are expected to FAIL
+cargo test --workspace --tests --no-fail-fast   # at Gate 0: the 311 acceptance tests are expected to FAIL
 cargo run -p regolith-markdown-testkit --bin regolith-fixtures -- digests --write   # once, then commit fixtures/DIGESTS.txt
 ```
 Checks the agent may run, because they do not use Rust:
