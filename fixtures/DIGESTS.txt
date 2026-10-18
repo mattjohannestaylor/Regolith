@@ -1,0 +1,23 @@
+# regolith-markdown-testkit fixture digests (FNV-1a 64). Regenerate with:
+#   cargo run -p regolith-markdown-testkit --bin regolith-fixtures -- digests --write
+# seed=0x5245474f4c495448
+f1	e257c36abbe6e150
+f2	ae1dcc677e6ef9fc
+f3	dd7fd71d51db45db
+f4	0dcacb405520dc32
+f5-manifest	cc925e8ece7e653e
+f5-f5-01.png	fbf6dcb86ee4f677
+f5-f5-02.svg	e1a726aec2f79abb
+f5-f5-04.png	76456902dd907124
+f5-f5-06.png	59c97b8ba0de6741
+f5-f5-07.svg	d214120f4365db9e
+f5-f5-09.png	563860342f6c50d7
+f5-f5-11.png	d90d2c7c834b4f41
+f5-f5-13.svg	fbe2808d37f88311
+f5-f5-14.png	5e67a6a44a728b79
+f5-f5-18.svg	24b256c99fa5db1a
+f6-corpus	67682700a61c0c23
+f6-edits-05-lists-tasks	e156c96aeafd5aa7
+f7	7c24aeeee26e474e
+golden-canvas-png	3f8646dd7550c52b
+vault-200	df775bc4cf3e533d

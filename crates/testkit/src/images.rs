@@ -47,7 +47,8 @@ impl ImageFormat {
 
 /// Long edge in pixels per image: geometric steps from 200 to 4000, rounded to 10.
 pub const LONG_EDGES: [u32; IMAGE_COUNT] = [
-    200, 230, 270, 320, 380, 440, 520, 600, 710, 830, 970, 1130, 1330, 1550, 1820, 2130, 2490, 2920, 3420, 4000,
+    200, 230, 270, 320, 380, 440, 520, 600, 710, 830, 970, 1130, 1330, 1550, 1820, 2130, 2490,
+    2920, 3420, 4000,
 ];
 
 /// Format per image. Fixed, so file names never depend on the seed. PNG appears only where the long
@@ -106,7 +107,9 @@ pub struct ImageEntry {
 /// much; formats, long edges and names are fixed.
 pub fn manifest(seed: u64) -> Vec<ImageEntry> {
     let mut aspect_rng = Rng::derive(seed, "f5-aspect");
-    let mut delays: Vec<u32> = (0..IMAGE_COUNT).map(|i| 50 + (i as u32 * 1950) / (IMAGE_COUNT as u32 - 1)).collect();
+    let mut delays: Vec<u32> = (0..IMAGE_COUNT)
+        .map(|i| 50 + (i as u32 * 1950) / (IMAGE_COUNT as u32 - 1))
+        .collect();
     Rng::derive(seed, "f5-delay").shuffle(&mut delays);
     // Short edge as a fraction of the long edge.
     const RATIOS: [(u32, u32); 4] = [(1, 1), (3, 4), (2, 3), (9, 16)];
@@ -116,7 +119,11 @@ pub fn manifest(seed: u64) -> Vec<ImageEntry> {
         let portrait = aspect_rng.chance(1, 2);
         let long = LONG_EDGES[index];
         let short = long * num / den;
-        let (width, height) = if portrait { (short, long) } else { (long, short) };
+        let (width, height) = if portrait {
+            (short, long)
+        } else {
+            (long, short)
+        };
         entries.push(ImageEntry {
             index,
             file_name: image_file_name(index),
@@ -157,13 +164,19 @@ pub struct LateSizeProvider {
 impl LateSizeProvider {
     /// Provider for the manifest of `seed`.
     pub fn new(seed: u64) -> Self {
-        LateSizeProvider { entries: manifest(seed) }
+        LateSizeProvider {
+            entries: manifest(seed),
+        }
     }
 
     /// The size of image `index` if `elapsed_ms` of virtual time is enough for it to be known.
     pub fn size_at(&self, index: usize, elapsed_ms: u32) -> Option<(u32, u32)> {
         let e = self.entries.get(index)?;
-        if elapsed_ms >= e.delay_ms { Some((e.width, e.height)) } else { None }
+        if elapsed_ms >= e.delay_ms {
+            Some((e.width, e.height))
+        } else {
+            None
+        }
     }
 
     /// Arrival order: `(delay_ms, index)` sorted by delay, then index.
@@ -250,16 +263,21 @@ pub fn inspect_png(bytes: &[u8]) -> Result<PngInfo, String> {
     let mut idat: Vec<u8> = Vec::new();
     let mut saw_end = false;
     while pos + 12 <= bytes.len() && !saw_end {
-        let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
+        let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
+            as usize;
         let kind = &bytes[pos + 4..pos + 8];
         let end = pos + 8 + len;
         if end + 4 > bytes.len() {
             return Err("truncated chunk".to_string());
         }
         let data = &bytes[pos + 8..end];
-        let stored_crc = u32::from_be_bytes([bytes[end], bytes[end + 1], bytes[end + 2], bytes[end + 3]]);
+        let stored_crc =
+            u32::from_be_bytes([bytes[end], bytes[end + 1], bytes[end + 2], bytes[end + 3]]);
         if crc32(&bytes[pos + 4..end]) != stored_crc {
-            return Err(format!("bad CRC in chunk {}", String::from_utf8_lossy(kind)));
+            return Err(format!(
+                "bad CRC in chunk {}",
+                String::from_utf8_lossy(kind)
+            ));
         }
         if kind == b"IHDR" {
             if data.len() != 13 {
@@ -282,7 +300,10 @@ pub fn inspect_png(bytes: &[u8]) -> Result<PngInfo, String> {
         return Err("missing IEND".to_string());
     }
     let (width, height) = size.ok_or_else(|| "missing IHDR".to_string())?;
-    if idat.len() < 6 || idat[0] != 0x78 || (u32::from(idat[0]) * 256 + u32::from(idat[1])) % 31 != 0 {
+    if idat.len() < 6
+        || idat[0] != 0x78
+        || (u32::from(idat[0]) * 256 + u32::from(idat[1])) % 31 != 0
+    {
         return Err("bad zlib header".to_string());
     }
     let mut raw: Vec<u8> = Vec::new();
@@ -321,7 +342,11 @@ pub fn inspect_png(bytes: &[u8]) -> Result<PngInfo, String> {
     if raw.len() != (height as usize) * (width as usize + 1) {
         return Err("scanline data has the wrong length".to_string());
     }
-    Ok(PngInfo { width, height, raw_len: raw.len() })
+    Ok(PngInfo {
+        width,
+        height,
+        raw_len: raw.len(),
+    })
 }
 
 fn svg_text(seed: u64, entry: &ImageEntry) -> String {
@@ -331,14 +356,18 @@ fn svg_text(seed: u64, entry: &ImageEntry) -> String {
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\n"
     );
     let background = rng.below(0x0100_0000);
-    s.push_str(&format!("  <rect width=\"{w}\" height=\"{h}\" fill=\"#{background:06x}\"/>\n"));
+    s.push_str(&format!(
+        "  <rect width=\"{w}\" height=\"{h}\" fill=\"#{background:06x}\"/>\n"
+    ));
     let shapes = rng.range_inclusive(6, 12);
     for _ in 0..shapes {
         let cx = rng.below(u64::from(w));
         let cy = rng.below(u64::from(h));
         let r = 1 + rng.below(u64::from(w.min(h)) / 4);
         let color = rng.below(0x0100_0000);
-        s.push_str(&format!("  <circle cx=\"{cx}\" cy=\"{cy}\" r=\"{r}\" fill=\"#{color:06x}\"/>\n"));
+        s.push_str(&format!(
+            "  <circle cx=\"{cx}\" cy=\"{cy}\" r=\"{r}\" fill=\"#{color:06x}\"/>\n"
+        ));
     }
     s.push_str("</svg>\n");
     s
@@ -378,7 +407,13 @@ mod tests {
     #[test]
     fn every_required_format_appears() {
         let m = manifest(DEFAULT_SEED);
-        for f in [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::Webp, ImageFormat::Avif, ImageFormat::Svg] {
+        for f in [
+            ImageFormat::Png,
+            ImageFormat::Jpeg,
+            ImageFormat::Webp,
+            ImageFormat::Avif,
+            ImageFormat::Svg,
+        ] {
             assert!(m.iter().any(|e| e.format == f), "missing format {f:?}");
         }
     }
@@ -416,7 +451,11 @@ mod tests {
     fn png_images_are_only_used_where_uncompressed_files_stay_small() {
         for e in manifest(DEFAULT_SEED) {
             if e.format == ImageFormat::Png {
-                assert!(e.width.max(e.height) <= 1550, "{} is too large for stored PNG", e.file_name);
+                assert!(
+                    e.width.max(e.height) <= 1550,
+                    "{} is too large for stored PNG",
+                    e.file_name
+                );
             }
         }
     }

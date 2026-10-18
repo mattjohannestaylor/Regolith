@@ -47,18 +47,10 @@ pub const KOREAN: &[&str] = &[
 ];
 
 /// Arabic (right to left).
-pub const ARABIC: &[&str] = &[
-    "مرحبا بالعالم",
-    "اللغة العربية جميلة",
-    "هذا نص تجريبي",
-];
+pub const ARABIC: &[&str] = &["مرحبا بالعالم", "اللغة العربية جميلة", "هذا نص تجريبي"];
 
 /// Hebrew (right to left).
-pub const HEBREW: &[&str] = &[
-    "שלום עולם",
-    "זהו טקסט בעברית",
-    "בדיקת כיוון הטקסט",
-];
+pub const HEBREW: &[&str] = &["שלום עולם", "זהו טקסט בעברית", "בדיקת כיוון הטקסט"];
 
 /// Emoji built from several code points: a ZWJ family, a ZWJ profession, a ZWJ flag with a
 /// variation selector, and a regional-indicator flag pair.
@@ -79,11 +71,7 @@ pub const COMBINING: &[&str] = &[
 ];
 
 /// Devanagari, including conjunct consonants.
-pub const DEVANAGARI: &[&str] = &[
-    "नमस्ते दुनिया",
-    "हिन्दी भाषा का परीक्षण",
-    "क्षत्रिय ज्ञान",
-];
+pub const DEVANAGARI: &[&str] = &["नमस्ते दुनिया", "हिन्दी भाषा का परीक्षण", "क्षत्रिय ज्ञान"];
 
 /// The ten categories, in a fixed order. The first is the baseline.
 pub const CATEGORIES: &[(&str, &[&str])] = &[
@@ -107,7 +95,10 @@ pub const GRAPHEME_CASES: &[(&str, usize)] = &[
     ("e\u{0301}", 1),
     ("o\u{0302}\u{0323}", 1),
     ("\r\n", 1),
-    ("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}", 1),
+    (
+        "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}",
+        1,
+    ),
     ("\u{1F469}\u{200D}\u{1F4BB}", 1),
     ("\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}", 1),
     ("\u{1F1EB}\u{1F1F7}", 1),
@@ -155,7 +146,10 @@ mod tests {
 
     #[test]
     fn same_seed_gives_the_same_note() {
-        assert_eq!(mixed_script_note(DEFAULT_SEED, 20), mixed_script_note(DEFAULT_SEED, 20));
+        assert_eq!(
+            mixed_script_note(DEFAULT_SEED, 20),
+            mixed_script_note(DEFAULT_SEED, 20)
+        );
         assert_ne!(mixed_script_note(1, 20), mixed_script_note(2, 20));
     }
 
@@ -163,7 +157,10 @@ mod tests {
     fn three_paragraphs_contain_every_category() {
         let note = mixed_script_note(DEFAULT_SEED, 3);
         for (name, fragments) in CATEGORIES {
-            assert!(fragments.iter().any(|f| note.contains(f)), "category {name} is missing");
+            assert!(
+                fragments.iter().any(|f| note.contains(f)),
+                "category {name} is missing"
+            );
         }
     }
 
@@ -218,7 +215,10 @@ mod tests {
             for f in fragments.iter() {
                 assert!(!f.is_empty(), "{name}: empty fragment");
                 assert!(!f.contains('\n'), "{name}: newline in {f:?}");
-                assert!(!f.contains(['*', '[', ']', '`', '#', '|', '>']), "{name}: markdown character in {f:?}");
+                assert!(
+                    !f.contains(['*', '[', ']', '`', '#', '|', '>']),
+                    "{name}: markdown character in {f:?}"
+                );
             }
         }
     }
@@ -237,7 +237,10 @@ mod tests {
         for (text, count) in GRAPHEME_CASES {
             assert!(!text.is_empty());
             assert!(*count >= 1);
-            assert!(text.chars().count() >= *count, "{text:?} has fewer code points than clusters");
+            assert!(
+                text.chars().count() >= *count,
+                "{text:?} has fewer code points than clusters"
+            );
         }
     }
 }

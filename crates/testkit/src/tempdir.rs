@@ -27,7 +27,10 @@ impl TempDir {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let path = std::env::temp_dir().join(format!("regolith-{label}-{}-{n}-{nanos}", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "regolith-{label}-{}-{n}-{nanos}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&path)?;
         Ok(TempDir { path })
     }
@@ -71,7 +74,10 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<String>) -> io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
-        let relative = path.strip_prefix(root).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+        let relative = path
+            .strip_prefix(root)
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
         out.push(relative);
         if entry.file_type()?.is_dir() {
             collect(root, &path, out)?;
@@ -89,7 +95,10 @@ pub fn tree_digest(root: &Path) -> io::Result<u64> {
     entries.sort();
     let mut all: Vec<u8> = Vec::new();
     for path in entries {
-        let relative = path.strip_prefix(root).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+        let relative = path
+            .strip_prefix(root)
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
         let meta = std::fs::symlink_metadata(&path)?;
         all.extend_from_slice(relative.as_bytes());
         all.push(0);
@@ -140,7 +149,10 @@ mod tests {
             path = dir.path().to_path_buf();
             dir.write("a/b/c.md", b"hello").expect("write");
             assert_eq!(dir.read("a/b/c.md").expect("read"), b"hello");
-            assert_eq!(dir.list().expect("list"), vec!["a".to_string(), "a/b".to_string(), "a/b/c.md".to_string()]);
+            assert_eq!(
+                dir.list().expect("list"),
+                vec!["a".to_string(), "a/b".to_string(), "a/b/c.md".to_string()]
+            );
             assert!(path.exists());
         }
         assert!(!path.exists());

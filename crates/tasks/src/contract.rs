@@ -255,7 +255,11 @@ pub enum TaskError {
 /// `None` removes the token and one adjoining space (REQ-TASK-2).
 ///
 /// Not implemented yet: Gate 1 task B6.
-pub fn set_metadata(line: &str, change: &MetadataChange, writer: WriterFormat) -> Result<String, TaskError> {
+pub fn set_metadata(
+    line: &str,
+    change: &MetadataChange,
+    writer: WriterFormat,
+) -> Result<String, TaskError> {
     let _ = (line, change, writer);
     todo!("B6: task writer (Gate 1, section 8.5)")
 }
@@ -271,7 +275,10 @@ pub struct ToggleOptions {
 
 impl Default for ToggleOptions {
     fn default() -> Self {
-        ToggleOptions { stamp_done_date: true, writer: WriterFormat::Emoji }
+        ToggleOptions {
+            stamp_done_date: true,
+            writer: WriterFormat::Emoji,
+        }
     }
 }
 
@@ -319,7 +326,13 @@ pub fn line_hash(line: &str) -> u64 {
 /// the file's own line-break style.
 ///
 /// Not implemented yet: Gate 1 task B6.
-pub fn verified_toggle(file_text: &str, line: usize, expected_hash: u64, today: Date, options: &ToggleOptions) -> Result<TextEdit, TaskError> {
+pub fn verified_toggle(
+    file_text: &str,
+    line: usize,
+    expected_hash: u64,
+    today: Date,
+    options: &ToggleOptions,
+) -> Result<TextEdit, TaskError> {
     let _ = (file_text, line, expected_hash, today, options);
     todo!("B6: verified toggle (Gate 1, section 8.5)")
 }
@@ -338,7 +351,12 @@ pub struct QuickAddOptions {
 /// (REQ-TASK-7, REQ-BUF-2).
 ///
 /// Not implemented yet: Gate 1 task B6.
-pub fn quick_add(inbox_text: &str, task_text: &str, today: Date, options: &QuickAddOptions) -> TextEdit {
+pub fn quick_add(
+    inbox_text: &str,
+    task_text: &str,
+    today: Date,
+    options: &QuickAddOptions,
+) -> TextEdit {
     let _ = (inbox_text, task_text, today, options);
     todo!("B6: quick-add (Gate 1, section 8.5)")
 }
@@ -518,7 +536,11 @@ mod tests {
 
     #[test]
     fn priorities_order_from_highest_to_lowest() {
-        assert!(Priority::Highest < Priority::High && Priority::High < Priority::Medium && Priority::Low < Priority::Lowest);
+        assert!(
+            Priority::Highest < Priority::High
+                && Priority::High < Priority::Medium
+                && Priority::Low < Priority::Lowest
+        );
     }
 
     #[test]
@@ -529,7 +551,15 @@ mod tests {
 
     #[test]
     fn dates_order_chronologically() {
-        let d = |y, m, day| Date { year: y, month: m, day };
-        assert!(d(2026, 10, 12) < d(2026, 10, 13) && d(2026, 12, 31) < d(2027, 1, 1) && d(2025, 12, 31) < d(2026, 1, 1));
+        let d = |y, m, day| Date {
+            year: y,
+            month: m,
+            day,
+        };
+        assert!(
+            d(2026, 10, 12) < d(2026, 10, 13)
+                && d(2026, 12, 31) < d(2027, 1, 1)
+                && d(2025, 12, 31) < d(2026, 1, 1)
+        );
     }
 }

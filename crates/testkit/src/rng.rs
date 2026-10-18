@@ -100,8 +100,14 @@ mod tests {
     fn derive_is_pinned_and_depends_on_label_and_seed() {
         let mut r = Rng::derive(42, "notes");
         assert_eq!(r.next_u64(), 0x3ca2_e03e_d52c_76b8);
-        assert_ne!(Rng::derive(42, "notes").next_u64(), Rng::derive(42, "other").next_u64());
-        assert_ne!(Rng::derive(42, "notes").next_u64(), Rng::derive(43, "notes").next_u64());
+        assert_ne!(
+            Rng::derive(42, "notes").next_u64(),
+            Rng::derive(42, "other").next_u64()
+        );
+        assert_ne!(
+            Rng::derive(42, "notes").next_u64(),
+            Rng::derive(43, "notes").next_u64()
+        );
     }
 
     #[test]

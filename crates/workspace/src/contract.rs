@@ -1,0 +1,854 @@
+//! The `workspace` interface contract (task G0-5; REQ-WIN-1 to REQ-WIN-10, REQ-DAILY-1 to 3,
+//! REQ-TPL-1 and 3, and the session-level parts of REQ-VLT-5 and REQ-VLT-7). A compiling sketch;
+//! prose and rationale are in `docs/contributor/interfaces/workspace.md`.
+//!
+//! `workspace` is the headless middle layer between the cores and the windows. One process holds
+//! any number of vaults (a [`Workspace`]); each open vault has one [`Session`] that owns everything
+//! with a cost or a risk (vault model, watcher, index, git service, documents); each window is only
+//! a presentation of a session (REQ-WIN-1). A **document** is per file per session and is shared by
+//! every view, tab and window that shows the file; caret and scroll are per **view** (REQ-WIN-2).
+//!
+//! Nothing here opens a window or draws anything. "Window" means a handle with a focus state, a
+//! list of views and a layout; `app-ui` attaches real toolkit windows to those handles.
+//!
+//! `workspace` may depend on `vault-core`, `editor-core`, `index` and `vcs` (section 4.2). The
+//! text-buffer types that appear in its signatures (`Transaction`, `Applied`, `Version`,
+//! `Selection`) come from the `editor-core` re-export (D49).
+
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use regolith_markdown_editor_core::{
+    Applied, Editor, EditorError, EditorMode, OpenError, Selection, Transaction, Version,
+};
+use regolith_markdown_index::Index;
+use regolith_markdown_vault_core::{
+    CivilDate, CivilDateTime, DailySettings, DayDirection, Fingerprint, RecoveryEntry, RenamePlan,
+    RenameReport, VaultError, VaultOptions, VaultPath,
+};
+use regolith_markdown_vcs::{CommitId, SnapshotTrigger, Vcs, VcsError, VcsOptions};
+
+// ---- identifiers ----------------------------------------------------------------------------------
+
+/// A vault session. Identifiers are never reused within one process.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SessionId(pub u64);
+
+/// A window. Unique across the whole workspace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct WindowId(pub u64);
+
+/// A document: one open file in one session. Unique across the whole workspace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DocumentId(pub u64);
+
+/// A view: one tab or pane showing one document in one window. Unique across the whole workspace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ViewId(pub u64);
+
+/// The position of an event in a session's event stream. Starts at 0 (nothing yet) and grows by one
+/// per event, so every window that reads the stream sees the same events in the same order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub struct EventSeq(pub u64);
+
+// ---- errors ---------------------------------------------------------------------------------------
+
+/// Why a workspace operation failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkspaceError {
+    /// A vault operation failed.
+    Vault(VaultError),
+    /// A history operation failed.
+    Vcs(VcsError),
+    /// An editor operation failed (for example a transaction outside the text).
+    Editor(EditorError),
+    /// The file is not valid UTF-8 and cannot become a document (REQ-BUF-3).
+    Open(OpenError),
+    /// No such session, window, document or view (closed, or never existed).
+    Unknown(String),
+    /// The operation would overwrite unsaved changes in these documents; nothing was done `[A]`.
+    DirtyDocuments(Vec<VaultPath>),
+    /// A setting is not allowed, such as a template folder inside `.obsidian/` (REQ-TPL-1).
+    InvalidSetting(String),
+    /// `state.toml` could not be read or written, or is not valid.
+    Layout(String),
+    /// The single-instance endpoint could not be created or reached (REQ-WIN-4).
+    Ipc(String),
+    /// A file or directory outside the vault could not be read or written.
+    Io(String),
+}
+
+// ---- the process: settings, clock, vaults, windows ---------------------------------------------
+
+/// A source of the local date and time (REQ-DAILY-2, REQ-TPL-5). "Today" is asked for each time a
+/// command runs and is never cached, so midnight rollover and time zone changes behave.
+pub trait Clock: Send + Sync {
+    /// The current local date and time.
+    fn now(&self) -> CivilDateTime;
+}
+
+/// Settings of the whole process.
+#[derive(Clone)]
+pub struct WorkspaceOptions {
+    /// The platform state directory: the list of open and recent vaults lives here, never inside a
+    /// vault (REQ-WIN-6). Created on first write. Tests pass a temporary directory.
+    pub state_dir: PathBuf,
+    /// The clock.
+    pub clock: Arc<dyn Clock>,
+    /// This device's name, for git snapshot refs.
+    pub device: String,
+}
+
+/// Settings of one vault session. Everything has a default; none of it is written to the vault by
+/// opening it (REQ-VLT-1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionOptions {
+    /// What the vault sees.
+    pub vault: VaultOptions,
+    /// Daily-note settings (REQ-DAILY-1).
+    pub daily: DailySettings,
+    /// The template for new daily notes, relative to the vault, if any.
+    pub daily_template: Option<VaultPath>,
+    /// The template folder (REQ-TPL-1), relative to the vault. Default `.regolith/templates`.
+    /// A folder at or below `.obsidian` is refused with `InvalidSetting` `[A]`.
+    pub template_folder: String,
+    /// Use git for snapshots if the vault is inside a repository (REQ-GIT-1).
+    pub use_git: bool,
+    /// How long all windows of the vault must be unfocused before the blur snapshot fires, in
+    /// milliseconds (REQ-WIN-9). Default 500 `[A]`.
+    pub blur_debounce_ms: u64,
+    /// How long without an edit before the idle snapshot fires, in milliseconds (REQ-GIT-2).
+    /// Default 20,000.
+    pub idle_snapshot_ms: u64,
+}
+
+impl Default for SessionOptions {
+    fn default() -> Self {
+        SessionOptions {
+            vault: VaultOptions::default(),
+            daily: DailySettings::default(),
+            daily_template: None,
+            template_folder: ".regolith/templates".to_string(),
+            use_git: true,
+            blur_debounce_ms: 500,
+            idle_snapshot_ms: 20_000,
+        }
+    }
+}
+
+/// A window handle returned when a vault is opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OpenedWindow {
+    /// The session.
+    pub session: SessionId,
+    /// The window.
+    pub window: WindowId,
+    /// The session was created by this call; `false` means the vault was already open and its
+    /// watcher, index and git service are shared (REQ-WIN-1, REQ-WIN-10).
+    pub created_session: bool,
+}
+
+/// What a request from a second launch did (REQ-WIN-4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LaunchOutcome {
+    /// The session the request ended up in.
+    pub session: SessionId,
+    /// The window that was focused or opened.
+    pub window: WindowId,
+    /// The vault was not open before; a session was created.
+    pub created_session: bool,
+    /// An existing window was focused; no new window was made.
+    pub focused_existing: bool,
+}
+
+/// A request to open a vault, from a second launch or from the command line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaunchRequest {
+    /// The vault, as a canonical path. `None` means "just bring the application forward".
+    pub vault: Option<PathBuf>,
+    /// Open another window even if the vault is already shown in one. Without it, the most recently
+    /// focused window of an open vault is focused `[A]`.
+    pub new_window: bool,
+}
+
+/// What the user chose when closing the last view of a dirty document (REQ-WIN-3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnsavedChoice {
+    /// Save the changes, then close.
+    Save,
+    /// Discard the changes, then close. The recovery snapshot of the document is removed.
+    Discard,
+}
+
+/// What closing a window did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WindowClosed {
+    /// The window is gone. `session_released` is `true` when it was the vault's last window: the
+    /// session, its watcher, its index and its memory were released (REQ-WIN-1, REQ-WIN-10).
+    Closed {
+        /// The vault's session was released.
+        session_released: bool,
+    },
+    /// Nothing was closed: these documents are dirty and this window holds their last view. Call
+    /// again with a choice, or leave the window open.
+    NeedsDecision {
+        /// The documents that would lose unsaved changes.
+        documents: Vec<DocumentId>,
+    },
+}
+
+/// Resource counts for the whole process. They count live objects, not memory; the memory budget of
+/// AC-WIN-3 is measured by a benchmark (7.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorkspaceStats {
+    /// Open vault sessions.
+    pub sessions: usize,
+    /// Open windows.
+    pub windows: usize,
+    /// Running file watchers. One per session, never more.
+    pub watchers: usize,
+    /// Live indexes. One per session, never more.
+    pub indexes: usize,
+}
+
+/// The process-level object (REQ-WIN-1 to REQ-WIN-7).
+pub trait Workspace {
+    /// Open the vault at `root`, in a new window. If the vault is already open the new window joins
+    /// its session: no second watcher, index or git service (REQ-WIN-1, REQ-WIN-10). Opening
+    /// creates nothing in the vault (REQ-VLT-1) and records the vault as recent in the state directory.
+    /// Two spellings of one directory (a symlink, a trailing slash) are one vault.
+    fn open_vault(
+        &mut self,
+        root: &Path,
+        options: &SessionOptions,
+    ) -> Result<OpenedWindow, WorkspaceError>;
+
+    /// Open another window on an open session (REQ-WIN-5).
+    fn new_window(&mut self, session: SessionId) -> Result<WindowId, WorkspaceError>;
+
+    /// Show another vault in an existing window: the window leaves its session and joins the vault's
+    /// (REQ-WIN-5). Fails with `DirtyDocuments` if the window holds the last view of a dirty document;
+    /// the caller closes those views first.
+    fn open_vault_in_window(
+        &mut self,
+        window: WindowId,
+        root: &Path,
+        options: &SessionOptions,
+    ) -> Result<OpenedWindow, WorkspaceError>;
+
+    /// Close a window (REQ-WIN-3). A dirty document that is also open in another window does not
+    /// prompt. With `choice` `None`, the last view of a dirty document returns `NeedsDecision`.
+    fn close_window(
+        &mut self,
+        window: WindowId,
+        choice: Option<UnsavedChoice>,
+    ) -> Result<WindowClosed, WorkspaceError>;
+
+    /// Move a tab to a new window of the same session (REQ-WIN-5). The document is not reloaded, so
+    /// undo history and dirty state go with it. The view keeps its caret and scroll.
+    fn move_tab_to_new_window(
+        &mut self,
+        view: ViewId,
+    ) -> Result<(WindowId, ViewId), WorkspaceError>;
+
+    /// Move a tab to an existing window of the same session (REQ-WIN-5).
+    fn move_tab_to_window(
+        &mut self,
+        view: ViewId,
+        window: WindowId,
+    ) -> Result<ViewId, WorkspaceError>;
+
+    /// Handle a request from a second launch (REQ-WIN-4): open the vault if needed, then focus its
+    /// window or open one.
+    fn handle_launch(&mut self, request: &LaunchRequest) -> Result<LaunchOutcome, WorkspaceError>;
+
+    /// The open sessions.
+    fn sessions(&self) -> Vec<SessionId>;
+
+    /// The session a window belongs to.
+    fn session_of(&self, window: WindowId) -> Option<SessionId>;
+
+    /// A session.
+    fn session(&self, id: SessionId) -> Option<&dyn Session>;
+
+    /// A session, for changes.
+    fn session_mut(&mut self, id: SessionId) -> Option<&mut dyn Session>;
+
+    /// Resource counts (REQ-WIN-10).
+    fn stats(&self) -> WorkspaceStats;
+
+    /// Recent vaults, most recent first, canonical paths, no duplicates (REQ-WIN-6). Read from the
+    /// state directory, so a new `Workspace` with the same state directory sees them.
+    fn recent_vaults(&self) -> Vec<PathBuf>;
+
+    /// Remove a vault from the recent list.
+    fn forget_recent(&mut self, root: &Path) -> Result<(), WorkspaceError>;
+}
+
+// ---- documents and views ------------------------------------------------------------------------
+
+/// What is known about a document (section 4.5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocumentInfo {
+    /// The document.
+    pub id: DocumentId,
+    /// Its path now. A rename changes this and keeps `id`.
+    pub path: VaultPath,
+    /// The buffer version.
+    pub version: Version,
+    /// The text differs from the last saved or loaded text.
+    pub dirty: bool,
+    /// The note does not exist on disk yet: a new daily note or a new note whose first edit has not
+    /// happened (REQ-DAILY-3).
+    pub unsaved_new: bool,
+    /// The buffer and the disk disagree and the merge failed; the user must choose (REQ-VLT-5).
+    pub in_conflict: bool,
+    /// The disk fingerprint last seen, `None` for a note not on disk.
+    pub disk: Option<Fingerprint>,
+    /// How many views show it, across all windows.
+    pub views: usize,
+}
+
+/// What a save did (REQ-VLT-3, REQ-VLT-5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SaveResult {
+    /// The buffer was written.
+    Saved,
+    /// The file had changed on disk; the changes were merged into the buffer (one undoable step,
+    /// `Origin::ExternalMerge`) and the merged text was written `[A]`.
+    SavedAfterMerge,
+    /// The buffer was clean: nothing was written (INV-NOWRITE).
+    Unchanged,
+    /// The merge failed. Nothing was written; the document is in conflict.
+    Conflict,
+}
+
+/// The three sides of a conflict, for the side-by-side diff (REQ-VLT-5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConflictView {
+    /// The text as last saved or loaded.
+    pub base: String,
+    /// The buffer.
+    pub mine: String,
+    /// The file on disk.
+    pub theirs: String,
+}
+
+/// How the user resolves a conflict (REQ-VLT-5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConflictChoice {
+    /// Take the disk version; the buffer's changes are discarded.
+    Reload,
+    /// Write the buffer over the disk version.
+    Overwrite,
+    /// Write the buffer to this new path, then take the disk version `[A]`.
+    SaveCopy(VaultPath),
+}
+
+/// A document opened through a command, with a view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenedNote {
+    /// The document.
+    pub doc: DocumentId,
+    /// The view in the requested window. If the window already showed the document, that view.
+    pub view: ViewId,
+    /// The path.
+    pub path: VaultPath,
+}
+
+/// What closing a view did (REQ-WIN-3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewClosed {
+    /// The view is gone. `document_released` is `true` when it was the document's last view.
+    Closed {
+        /// The document's memory was released.
+        document_released: bool,
+    },
+    /// The view is the last one of a dirty document and no choice was given; nothing changed.
+    NeedsDecision,
+}
+
+/// Something that happened in a session. Every window reads the same stream (4.5, REQ-WIN-8).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionEvent {
+    /// A document's text changed through an edit, undo, redo or merge.
+    DocumentChanged {
+        /// The document.
+        doc: DocumentId,
+        /// Its version now.
+        version: Version,
+    },
+    /// A document was written.
+    DocumentSaved(DocumentId),
+    /// A clean document was replaced silently from disk (REQ-VLT-5).
+    DocumentReloaded(DocumentId),
+    /// A dirty document was merged with a change from disk (REQ-VLT-5).
+    DocumentMerged(DocumentId),
+    /// A document is in conflict (REQ-VLT-5).
+    DocumentConflict(DocumentId),
+    /// A document's last view closed and it was released.
+    DocumentReleased(DocumentId),
+    /// A file changed on disk and no document shows it.
+    FileChanged(VaultPath),
+    /// A bulk operation was applied. One event for the whole operation (REQ-WIN-8).
+    BulkApplied(BulkKind),
+    /// A snapshot was requested by a trigger.
+    SnapshotTaken {
+        /// What triggered it.
+        trigger: SnapshotTrigger,
+        /// A new commit was made.
+        created: bool,
+    },
+}
+
+/// A bulk operation (REQ-WIN-8).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BulkKind {
+    /// A rename or move with link updates (REQ-VLT-7).
+    Rename {
+        /// Old path.
+        from: VaultPath,
+        /// New path.
+        to: VaultPath,
+        /// Notes whose text was edited, not counting the renamed note itself.
+        edited: Vec<VaultPath>,
+    },
+    /// A note was restored from history (REQ-GIT-6).
+    Restore {
+        /// The note.
+        path: VaultPath,
+    },
+}
+
+/// One vault's session: documents, views, events, bulk operations (REQ-WIN-1 to REQ-WIN-3,
+/// REQ-WIN-8, REQ-WIN-9; REQ-VLT-5, REQ-VLT-7; REQ-DAILY; REQ-TPL).
+pub trait Session {
+    /// The vault root.
+    fn root(&self) -> &Path;
+
+    /// The windows showing this vault.
+    fn windows(&self) -> Vec<WindowId>;
+
+    /// Record that a window gained or lost focus at `now_ms` (any monotonic millisecond clock).
+    /// Moving focus between windows of this vault changes nothing outwardly (REQ-WIN-9).
+    fn window_focus_changed(&mut self, window: WindowId, focused: bool, now_ms: u64);
+
+    /// Take the snapshots that are due at `now_ms` and report which triggers fired: `FocusLost` once
+    /// every window has been unfocused for the debounce time, `Idle` after the idle time without an
+    /// edit (REQ-GIT-2, REQ-WIN-9). Each trigger fires once per occasion. Without git it returns an
+    /// empty list and takes nothing.
+    fn run_due_snapshots(&mut self, now_ms: u64) -> Result<Vec<SnapshotTrigger>, WorkspaceError>;
+
+    // -- documents and views --
+
+    /// The document for an existing note, opening it if needed. The same path always gives the same
+    /// document (REQ-WIN-2). Opening a document writes nothing.
+    fn open_document(&mut self, path: &VaultPath) -> Result<DocumentId, WorkspaceError>;
+
+    /// A document's state.
+    fn document(&self, id: DocumentId) -> Option<DocumentInfo>;
+
+    /// All open documents, in the order they were opened.
+    fn documents(&self) -> Vec<DocumentInfo>;
+
+    /// Show a document in a window. Selections start at the start of the text; scroll at 0.
+    fn attach_view(&mut self, window: WindowId, doc: DocumentId) -> Result<ViewId, WorkspaceError>;
+
+    /// Close a view (REQ-WIN-3). Closing one of several views of a dirty document never prompts.
+    fn close_view(
+        &mut self,
+        view: ViewId,
+        choice: Option<UnsavedChoice>,
+    ) -> Result<ViewClosed, WorkspaceError>;
+
+    /// The views of a document.
+    fn views_of(&self, doc: DocumentId) -> Vec<ViewId>;
+
+    /// The document a view shows.
+    fn document_of(&self, view: ViewId) -> Option<DocumentId>;
+
+    /// The window a view is in.
+    fn window_of(&self, view: ViewId) -> Option<WindowId>;
+
+    /// The editor of a document, for reading text, decorations and the display map. Edits go through
+    /// [`Session::apply`] so that every view is kept in step.
+    fn editor(&self, doc: DocumentId) -> Option<&dyn Editor>;
+
+    /// A view's selections. Per view, not per document (REQ-WIN-2).
+    fn view_selections(&self, view: ViewId) -> Vec<Selection>;
+
+    /// Set a view's selections.
+    fn set_view_selections(&mut self, view: ViewId, selections: Vec<Selection>);
+
+    /// A view's scroll position in pixels. Per view.
+    fn view_scroll(&self, view: ViewId) -> f32;
+
+    /// Set a view's scroll position.
+    fn set_view_scroll(&mut self, view: ViewId, scroll: f32);
+
+    /// Apply a transaction made in `view` to its document. Every other view of the document has its
+    /// selections mapped through the change; the editing view gets the transaction's own
+    /// `selection_after`. Publishes `DocumentChanged`. The first edit of an unsaved new note creates
+    /// the file (REQ-DAILY-3).
+    fn apply(&mut self, view: ViewId, tx: Transaction) -> Result<Applied, WorkspaceError>;
+
+    /// Undo in the view's document. Undo history belongs to the document, not the view.
+    fn undo(&mut self, view: ViewId) -> Result<Option<Applied>, WorkspaceError>;
+
+    /// Redo in the view's document.
+    fn redo(&mut self, view: ViewId) -> Result<Option<Applied>, WorkspaceError>;
+
+    /// Set the display mode of a document's editor (REQ-ED-1); every view of it shows the new mode.
+    fn set_mode(&mut self, doc: DocumentId, mode: EditorMode);
+
+    /// Save a document. If the disk changed since it was last read, compare first (REQ-VLT-5): a clean
+    /// buffer is simply replaced, a dirty one is merged three ways with the last saved text as base.
+    /// A clean document writes nothing (INV-NOWRITE).
+    fn save(&mut self, doc: DocumentId) -> Result<SaveResult, WorkspaceError>;
+
+    // -- changes from outside --
+
+    /// Read the vault's file events and bring documents up to date: a clean document reloads
+    /// silently, a dirty one is merged or put in conflict (REQ-VLT-5). Returns how many events were
+    /// published. Does not block; callers poll (the tests poll with a bound).
+    fn pump(&mut self) -> usize;
+
+    /// The events after `cursor`, oldest first, each with its position. A window keeps the position
+    /// of the last event it saw. Every window sees the same events in the same order (REQ-WIN-8).
+    fn events_after(&self, cursor: EventSeq) -> Vec<(EventSeq, SessionEvent)>;
+
+    /// The sides of a document in conflict.
+    fn conflict(&self, doc: DocumentId) -> Option<ConflictView>;
+
+    /// Resolve a conflict (REQ-VLT-5).
+    fn resolve_conflict(
+        &mut self,
+        doc: DocumentId,
+        choice: ConflictChoice,
+    ) -> Result<(), WorkspaceError>;
+
+    /// Write a recovery snapshot of every dirty document (REQ-VLT-6). Per document: which window is
+    /// closed makes no difference (REQ-WIN-3). Returns how many were written.
+    fn flush_recovery(&mut self) -> Result<usize, WorkspaceError>;
+
+    /// Recovery snapshots waiting for the user.
+    fn pending_recovery(&mut self) -> Result<Vec<RecoveryEntry>, WorkspaceError>;
+
+    // -- bulk operations (REQ-WIN-8) --
+
+    /// What a rename would do, without doing it (REQ-VLT-7: the preview). Writes nothing.
+    fn plan_rename(&self, from: &VaultPath, to: &VaultPath) -> Result<RenamePlan, WorkspaceError>;
+
+    /// Rename or move a note with link updates, as one operation: refuse if a note it would edit has
+    /// unsaved changes (`DirtyDocuments`, nothing done) `[A]`, take a snapshot first (trigger
+    /// `BeforeBulk("rename")`), apply once, bring open documents up to date (a renamed document keeps
+    /// its id and changes path), update the index, publish one `BulkApplied` event.
+    fn rename(&mut self, from: &VaultPath, to: &VaultPath) -> Result<RenameReport, WorkspaceError>;
+
+    /// Restore the note shown in `view` to its text at `commit` (REQ-GIT-6): take a snapshot first
+    /// (`BeforeBulk("restore")`), then replace the whole buffer in one undoable transaction. The
+    /// file is not written until the user saves.
+    fn restore(&mut self, view: ViewId, commit: &CommitId) -> Result<Applied, WorkspaceError>;
+
+    // -- daily notes and templates (REQ-DAILY, REQ-TPL) --
+
+    /// Open the daily note for `date`, or for today by the session's clock when `None`. If the note
+    /// does not exist, the document is an unsaved new note pre-filled from the template, and nothing
+    /// is written until the first edit or an explicit save (REQ-DAILY-3, D35). Calling it again
+    /// gives the same document.
+    fn open_daily_note(
+        &mut self,
+        window: WindowId,
+        date: Option<CivilDate>,
+    ) -> Result<OpenedNote, WorkspaceError>;
+
+    /// The nearest existing daily note before or after `from` (REQ-DAILY-2), opened in `window`.
+    fn open_neighbour_daily_note(
+        &mut self,
+        window: WindowId,
+        from: CivilDate,
+        direction: DayDirection,
+    ) -> Result<Option<OpenedNote>, WorkspaceError>;
+
+    /// The notes in the template folder, sorted by path (REQ-TPL-1). A missing folder is an empty list.
+    fn templates(&self) -> Result<Vec<VaultPath>, WorkspaceError>;
+
+    /// "Insert template" (REQ-TPL-3): expand the variables once and insert at the view's caret, in one
+    /// undoable transaction. A template with frontmatter merged into a note that has frontmatter
+    /// adds only missing keys (REQ-TPL-4).
+    fn insert_template(
+        &mut self,
+        view: ViewId,
+        template: &VaultPath,
+    ) -> Result<Applied, WorkspaceError>;
+
+    /// "New note from template" (REQ-TPL-3): create `path` with the expanded template and open it
+    /// in `window`. The user chose a name, so the file is written now. Fails with `AlreadyExists`
+    /// if the note exists `[A]`.
+    fn new_note_from_template(
+        &mut self,
+        window: WindowId,
+        path: &VaultPath,
+        template: &VaultPath,
+    ) -> Result<OpenedNote, WorkspaceError>;
+
+    // -- the shared services --
+
+    /// The session's index. One per vault (REQ-WIN-1).
+    fn index(&self) -> &dyn Index;
+
+    /// The session's git service, `None` if the vault is not in a repository or git is off.
+    fn vcs(&mut self) -> Option<&mut dyn Vcs>;
+
+    // -- layout (REQ-WIN-6) --
+
+    /// Store the layout in `.regolith/state.toml` (untracked). Opening a vault never writes it; this
+    /// does.
+    fn save_layout(&mut self, layout: &VaultLayout) -> Result<(), WorkspaceError>;
+
+    /// Read the stored layout, `None` if there is none.
+    fn load_layout(&self) -> Result<Option<VaultLayout>, WorkspaceError>;
+}
+
+// ---- layout ------------------------------------------------------------------------------------
+
+/// Window position and size. Restoring is best effort: a Wayland compositor decides placement `[U]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Geometry {
+    /// Left edge in logical pixels.
+    pub x: i32,
+    /// Top edge in logical pixels.
+    pub y: i32,
+    /// Width in logical pixels.
+    pub width: u32,
+    /// Height in logical pixels.
+    pub height: u32,
+    /// The window was maximized.
+    pub maximized: bool,
+}
+
+/// How a pane is divided.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SplitDirection {
+    /// Side by side.
+    Horizontal,
+    /// One above the other.
+    Vertical,
+}
+
+/// One tab as stored.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TabLayout {
+    /// The note.
+    pub path: VaultPath,
+    /// The display mode.
+    pub mode: EditorMode,
+    /// The selections.
+    pub selections: Vec<Selection>,
+    /// The scroll position. Round trips exactly for values a decimal text can hold `[A]`.
+    pub scroll: f32,
+    /// Folded ranges.
+    pub folds: Vec<Range<usize>>,
+}
+
+/// A pane with tabs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaneLayout {
+    /// The tabs, in order.
+    pub tabs: Vec<TabLayout>,
+    /// Index of the active tab.
+    pub active: usize,
+}
+
+/// The pane tree of a window.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PaneNode {
+    /// A pane.
+    Leaf(PaneLayout),
+    /// Two children.
+    Split {
+        /// How they are arranged.
+        direction: SplitDirection,
+        /// Share of the first child, 0 to 1.
+        ratio: f32,
+        /// First child.
+        first: Box<PaneNode>,
+        /// Second child.
+        second: Box<PaneNode>,
+    },
+}
+
+/// One window as stored.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WindowLayout {
+    /// Where it was, if known.
+    pub geometry: Option<Geometry>,
+    /// Its panes.
+    pub root: PaneNode,
+}
+
+/// All windows of a vault as stored in `.regolith/state.toml` (REQ-WIN-6).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct VaultLayout {
+    /// The windows, in the order they were opened.
+    pub windows: Vec<WindowLayout>,
+}
+
+/// Write a layout as TOML (the format of `state.toml`).
+///
+/// Not implemented yet: Gate 1 task B8.
+pub fn layout_to_toml(layout: &VaultLayout) -> String {
+    let _ = layout;
+    todo!("B8: workspace (Gate 1, section 8.5)")
+}
+
+/// Read a layout from TOML. Empty text is an empty layout. Keys this version does not know are
+/// ignored, so a newer file still loads `[A]`. Text that is not valid TOML, or a known key with a
+/// wrong type, is `WorkspaceError::Layout`, never a panic.
+///
+/// Not implemented yet: Gate 1 task B8.
+pub fn layout_from_toml(text: &str) -> Result<VaultLayout, WorkspaceError> {
+    let _ = text;
+    todo!("B8: workspace (Gate 1, section 8.5)")
+}
+
+// ---- three-way merge -----------------------------------------------------------------------------
+
+/// The result of [`merge3`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Merge3 {
+    /// Both sides' changes are in the text.
+    Clean(String),
+    /// Overlapping or adjacent changes that differ; `regions` counts the conflicting regions.
+    Conflict {
+        /// Number of conflicting regions.
+        regions: usize,
+    },
+}
+
+/// Three-way merge of text by lines (REQ-VLT-5). `base` is the last saved text, `mine` the buffer,
+/// `theirs` the disk. A change on one side only is taken; the same change on both sides is taken
+/// once; changes to different, non-adjacent lines are both taken; a change to the same or to
+/// adjacent lines on both sides, when they differ, is a conflict `[A]` (git's rule). Line breaks
+/// are kept as they are, so CRLF text stays CRLF. Pure.
+///
+/// Not implemented yet: Gate 1 task B8.
+pub fn merge3(base: &str, mine: &str, theirs: &str) -> Merge3 {
+    let _ = (base, mine, theirs);
+    todo!("B8: workspace (Gate 1, section 8.5)")
+}
+
+// ---- single instance -----------------------------------------------------------------------------
+
+/// Where the single-instance endpoint lives (REQ-WIN-4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstanceOptions {
+    /// The runtime directory that holds the endpoint (on Linux a Unix socket there; `XDG_RUNTIME_DIR`
+    /// by default). Never a vault. Tests pass a temporary directory.
+    pub runtime_dir: PathBuf,
+    /// The user the instance belongs to; one running instance per user.
+    pub user: String,
+}
+
+/// The first launch, which keeps running and receives requests.
+pub trait PrimaryInstance {
+    /// The endpoint name (see [`endpoint_name`]).
+    fn endpoint(&self) -> &str;
+
+    /// Requests received from later launches, oldest first. Does not block.
+    fn poll_requests(&mut self) -> Vec<LaunchRequest>;
+}
+
+/// Whether this launch is the running instance or handed its request to it (REQ-WIN-4).
+pub enum Instance {
+    /// No instance was running: this is it.
+    Primary(Box<dyn PrimaryInstance>),
+    /// An instance was running and received the request. The caller exits.
+    Forwarded,
+}
+
+/// The name of the endpoint for `user`: deterministic, no path separators, short enough for a Unix
+/// socket path, different for different users. One endpoint per user; the vault's canonical path
+/// travels in the request, so one process serves every vault `[A]`.
+///
+/// Not implemented yet: Gate 1 task B8.
+pub fn endpoint_name(user: &str) -> String {
+    let _ = user;
+    todo!("B8: workspace (Gate 1, section 8.5)")
+}
+
+/// Become the running instance, or send `request` to the one that is running. Writes only inside
+/// `options.runtime_dir`, never inside a vault (REQ-VLT-1, INV-NOWRITE).
+///
+/// Not implemented yet: Gate 1 task B8.
+pub fn acquire_instance(
+    options: &InstanceOptions,
+    request: &LaunchRequest,
+) -> Result<Instance, WorkspaceError> {
+    let _ = (options, request);
+    todo!("B8: workspace (Gate 1, section 8.5)")
+}
+
+// ---- entry point -------------------------------------------------------------------------------
+
+/// Create the process-level object. Creates nothing on disk until a vault is opened.
+///
+/// Not implemented yet: Gate 1 task B8.
+pub fn new_workspace(options: WorkspaceOptions) -> Result<Box<dyn Workspace>, WorkspaceError> {
+    let _ = options;
+    todo!("B8: workspace (Gate 1, section 8.5)")
+}
+
+/// Git settings are taken from the process options: the device name. A helper so the session and
+/// tests build the same value.
+pub fn vcs_options_for(options: &WorkspaceOptions) -> VcsOptions {
+    VcsOptions {
+        device: options.device.clone(),
+        git_binary: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_defaults_follow_the_spec() {
+        let o = SessionOptions::default();
+        assert_eq!(o.template_folder, ".regolith/templates");
+        assert_eq!(o.idle_snapshot_ms, 20_000);
+        assert_eq!(o.daily.format, "YYYY-MM-DD");
+        assert!(o.use_git);
+    }
+
+    #[test]
+    fn an_empty_layout_has_no_windows() {
+        assert!(VaultLayout::default().windows.is_empty());
+    }
+
+    #[test]
+    fn vcs_options_carry_the_device_name() {
+        struct C;
+        impl Clock for C {
+            fn now(&self) -> CivilDateTime {
+                CivilDateTime {
+                    date: CivilDate {
+                        year: 2026,
+                        month: 1,
+                        day: 1,
+                    },
+                    hour: 0,
+                    minute: 0,
+                    second: 0,
+                }
+            }
+        }
+        let o = WorkspaceOptions {
+            state_dir: PathBuf::from("/nonexistent"),
+            clock: Arc::new(C),
+            device: "laptop".to_string(),
+        };
+        assert_eq!(vcs_options_for(&o).device, "laptop");
+    }
+}

@@ -1,0 +1,407 @@
+//! The `pdf-core` interface contract (task G0-5; REQ-PDF-1 to REQ-PDF-8, D7, D14, D32). A compiling
+//! sketch; prose and rationale are in `docs/contributor/interfaces/pdf-core.md`.
+//!
+//! `pdf-core` has no workspace dependencies (section 4.2). It holds what a PDF viewer needs that is
+//! not drawing: the backend trait (REQ-PDF-2), the page cache (REQ-PDF-8), page virtualization and
+//! zoom arithmetic (REQ-PDF-1), text-layer geometry for selection and search, the annotation sidecar
+//! (REQ-PDF-4), link syntax (REQ-PDF-3, REQ-PDF-7) and quotes with backlinks (REQ-PDF-5, REQ-PDF-6).
+//! The PDF file itself is never modified. Pages are 1-based; geometry is in PDF points with the
+//! origin at the top left `[A]`.
+
+use std::ops::Range;
+
+/// A rectangle in points.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct RectF {
+    /// Left.
+    pub x: f32,
+    /// Top.
+    pub y: f32,
+    /// Width.
+    pub width: f32,
+    /// Height.
+    pub height: f32,
+}
+
+/// Why a PDF could not be used (REQ-PDF-1: a clear reason).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PdfError {
+    /// A password is needed.
+    PasswordRequired,
+    /// The password given is wrong.
+    WrongPassword,
+    /// The file is damaged.
+    Damaged(String),
+    /// A feature of the file is not supported by the backend.
+    Unsupported(String),
+}
+
+impl PdfError {
+    /// A plain-language reason for the user (REQ-PDF-1).
+    pub fn reason(&self) -> String {
+        match self {
+            PdfError::PasswordRequired => {
+                "This PDF is protected. Enter its password to open it.".to_string()
+            }
+            PdfError::WrongPassword => "That password is not correct.".to_string(),
+            PdfError::Damaged(d) => format!("This PDF is damaged and cannot be read ({d})."),
+            PdfError::Unsupported(d) => {
+                format!("This PDF uses a feature that is not supported yet ({d}).")
+            }
+        }
+    }
+
+    /// Whether to offer "open in system viewer" next to the reason: for failures other than a
+    /// password prompt.
+    pub fn offer_system_viewer(&self) -> bool {
+        !matches!(self, PdfError::PasswordRequired | PdfError::WrongPassword)
+    }
+}
+
+/// A rendered page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageImage {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// `width * height * 4` bytes, RGBA.
+    pub rgba: Vec<u8>,
+}
+
+/// A run of text in the text layer with the box it occupies. Characters are assumed to be spread
+/// evenly along the run `[A]`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextRun {
+    /// The text.
+    pub text: String,
+    /// Where it is.
+    pub rect: RectF,
+}
+
+/// An outline (bookmark) entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutlineItem {
+    /// The title.
+    pub title: String,
+    /// The page it points to.
+    pub page: u32,
+    /// Nesting depth, 0 at the top.
+    pub depth: u8,
+}
+
+/// A link on a page.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PageLink {
+    /// To a page of this document.
+    Internal {
+        /// Where the link is.
+        rect: RectF,
+        /// The target page.
+        page: u32,
+    },
+    /// To a web address.
+    External {
+        /// Where the link is.
+        rect: RectF,
+        /// The URL.
+        url: String,
+    },
+}
+
+/// An open document (REQ-PDF-1).
+pub trait PdfDocument: Send {
+    /// Number of pages.
+    fn page_count(&self) -> usize;
+
+    /// A page's size in points.
+    fn page_size(&self, page: u32) -> Option<(f32, f32)>;
+
+    /// Render a page at `zoom` (1.0 is 72 dpi).
+    fn render(&self, page: u32, zoom: f32) -> Result<PageImage, PdfError>;
+
+    /// The text layer of a page, in reading order.
+    fn text_layer(&self, page: u32) -> Result<Vec<TextRun>, PdfError>;
+
+    /// The outline, flattened in document order.
+    fn outline(&self) -> Vec<OutlineItem>;
+
+    /// The links of a page.
+    fn links(&self, page: u32) -> Vec<PageLink>;
+}
+
+/// A rendering backend behind a trait (REQ-PDF-2, D7): hayro first, PDFium as the alternative.
+pub trait PdfBackend: Send + Sync {
+    /// A stable name and version.
+    fn name(&self) -> String;
+
+    /// Open a document, with a password if one is needed.
+    fn open(&self, bytes: &[u8], password: Option<&str>) -> Result<Box<dyn PdfDocument>, PdfError>;
+}
+
+// ---- page virtualization and zoom (REQ-PDF-1, REQ-PDF-8) -------------------------------------------
+
+/// The pages to have ready for continuous scroll: every page that touches the viewport, plus
+/// `overscan` pages on each side, as a half-open range of 0-based indices. `page_heights` are the
+/// pages' heights at the current zoom; pages are separated by `gap`. The cost depends on the
+/// viewport, not on the page count. Pure.
+///
+/// Not implemented yet: Gate 1 task B11.
+pub fn visible_pages(
+    page_heights: &[f32],
+    gap: f32,
+    scroll_top: f32,
+    viewport_height: f32,
+    overscan: usize,
+) -> Range<usize> {
+    let _ = (page_heights, gap, scroll_top, viewport_height, overscan);
+    todo!("B11: pdf-core (Gate 1, section 8.5)")
+}
+
+/// How to fit a page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FitMode {
+    /// The page width fills the viewport width.
+    Width,
+    /// The whole page is visible.
+    Page,
+}
+
+/// The zoom that fits a page of `page_width` by `page_height` points into the viewport (pixels per
+/// point). Pure.
+///
+/// Not implemented yet: Gate 1 task B11.
+pub fn fit_zoom(
+    page_width: f32,
+    page_height: f32,
+    viewport_width: f32,
+    viewport_height: f32,
+    mode: FitMode,
+) -> f32 {
+    let _ = (
+        page_width,
+        page_height,
+        viewport_width,
+        viewport_height,
+        mode,
+    );
+    todo!("B11: pdf-core (Gate 1, section 8.5)")
+}
+
+/// Identifies a rendered page in the cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PageKey {
+    /// The page, 1-based.
+    pub page: u32,
+    /// The zoom in percent (zoom 1.5 is 150), so keys compare exactly.
+    pub zoom_percent: u32,
+}
+
+/// A bounded cache of rendered pages, least recently used out first (REQ-PDF-8). The bound is in
+/// bytes of pixel data.
+pub trait PageCache {
+    /// Store a page. Replaces an entry with the same key. Evicts least recently used entries until
+    /// the total is within the bound. A page larger than the whole bound is not stored.
+    fn put(&mut self, key: PageKey, image: PageImage);
+
+    /// Look a page up and mark it most recently used.
+    fn get(&mut self, key: PageKey) -> Option<&PageImage>;
+
+    /// Whether a page is cached, without touching its recency.
+    fn contains(&self, key: PageKey) -> bool;
+
+    /// Bytes of pixel data held.
+    fn bytes(&self) -> usize;
+
+    /// Number of pages held.
+    fn len(&self) -> usize;
+
+    /// Whether the cache is empty.
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// Create a cache that holds at most `capacity_bytes` of pixel data.
+///
+/// Not implemented yet: Gate 1 task B11.
+pub fn new_page_cache(capacity_bytes: usize) -> Box<dyn PageCache> {
+    let _ = capacity_bytes;
+    todo!("B11: pdf-core (Gate 1, section 8.5)")
+}
+
+// ---- text-layer geometry (REQ-PDF-1) -----------------------------------------------------------------
+
+/// The rectangles of a selection, by character offsets into the concatenated text of `runs` (offsets
+/// count characters, not bytes). One rectangle per run touched, narrowed to the selected characters
+/// of that run. Empty or reversed ranges give nothing. Pure.
+///
+/// Not implemented yet: Gate 1 task B11.
+pub fn selection_rects(runs: &[TextRun], range: Range<usize>) -> Vec<RectF> {
+    let _ = (runs, range);
+    todo!("B11: pdf-core (Gate 1, section 8.5)")
+}
+
+/// Every occurrence of `query` in the concatenated text of `runs`, as character ranges. Case is
+/// ignored. A match does not span runs `[A]`. Pure.
+///
+/// Not implemented yet: Gate 1 task B11.
+pub fn find_in_text_layer(runs: &[TextRun], query: &str) -> Vec<Range<usize>> {
+    let _ = (runs, query);
+    todo!("B11: pdf-core (Gate 1, section 8.5)")
+}
+
+// ---- links (REQ-PDF-3, REQ-PDF-7) -------------------------------------------------------------------
+
+/// A link to a PDF written in a note.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PdfLink {
+    /// The file as written, such as `docs/file.pdf`.
+    pub file: String,
+    /// The page, 1-based.
+    pub page: Option<u32>,
+    /// An annotation id from `#annot=`.
+    pub annot: Option<String>,
+    /// The display text after `|`.
+    pub label: Option<String>,
+    /// It is an embed (`![[...]]`).
+    pub embed: bool,
+}
+
+/// Parse `[[file.pdf#page=3]]`, `![[file.pdf#page=3]]` and `[[file.pdf#annot=<id>|label]]`. Other
+/// fragment parts such as PDF++'s `selection=` and `color=` are ignored; only the page counts
+/// (REQ-PDF-7). A page that is not a positive number is ignored. `None` if the target is not a PDF
+/// or the text is not a wikilink. Pure.
+///
+/// Not implemented yet: Gate 1 task B11.
+pub fn parse_pdf_link(text: &str) -> Option<PdfLink> {
+    let _ = text;
+    todo!("B11: pdf-core (Gate 1, section 8.5)")
+}
+
+/// Write a link to a page: `[[file.pdf#page=3]]`, or `![[file.pdf#page=3]]` for an embed. Pure.
+///
+/// Not implemented yet: Gate 1 task B11.
+pub fn format_pdf_link(file: &str, page: u32, embed: bool) -> String {
+    let _ = (file, page, embed);
+    todo!("B11: pdf-core (Gate 1, section 8.5)")
+}
+
+/// "Copy selection as a quote" (REQ-PDF-5): a blockquote of `text` (each line prefixed `> `), a blank
+/// line, and the link `[[file.pdf#annot=<id>|<stem>, p. <page>]]`, then a line break `[A]`. `file` is
+/// the vault path; the label uses the file name without its extension. Pure.
+///
+/// Not implemented yet: Gate 1 task B11.
+pub fn quote_with_backlink(text: &str, file: &str, page: u32, annotation_id: &str) -> String {
+    let _ = (text, file, page, annotation_id);
+    todo!("B11: pdf-core (Gate 1, section 8.5)")
+}
+
+/// The side panel (REQ-PDF-6): notes that reference a PDF, grouped by page. `references` are
+/// (note path, link) pairs already filtered to this PDF. Groups come in page order with links that
+/// name no page first (`None`); notes within a group are sorted and appear once. Pure.
+///
+/// Not implemented yet: Gate 1 task B11.
+pub fn group_references_by_page(
+    references: &[(String, PdfLink)],
+) -> Vec<(Option<u32>, Vec<String>)> {
+    let _ = references;
+    todo!("B11: pdf-core (Gate 1, section 8.5)")
+}
+
+// ---- annotations (REQ-PDF-4) ----------------------------------------------------------------------
+
+/// What an annotation marks.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AnnotationKind {
+    /// Selected text: one rectangle per line.
+    TextHighlight {
+        /// The rectangles.
+        rects: Vec<RectF>,
+    },
+    /// An area.
+    AreaHighlight {
+        /// The rectangle.
+        rect: RectF,
+    },
+}
+
+/// A highlight with an optional note. The id is stable: it is what links refer to (D14).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Annotation {
+    /// The stable id, such as `a12`.
+    pub id: String,
+    /// The page, 1-based.
+    pub page: u32,
+    /// What it marks.
+    pub kind: AnnotationKind,
+    /// The color name or hex.
+    pub color: String,
+    /// The user's note.
+    pub note: Option<String>,
+    /// The highlighted text, kept so a quote survives a renderer change.
+    pub quote: Option<String>,
+}
+
+/// The sidecar path for a PDF: the PDF's path plus `.annotations.json`, next to it (D14) `[A]`. The
+/// PDF itself is never modified. Pure.
+///
+/// Not implemented yet: Gate 1 task B11.
+pub fn sidecar_path(pdf_path: &str) -> String {
+    let _ = pdf_path;
+    todo!("B11: pdf-core (Gate 1, section 8.5)")
+}
+
+/// The next unused annotation id: `a` followed by one more than the largest number among ids of that
+/// form. Ids of other forms are ignored; a deleted id is not reused while a larger one exists. Pure.
+///
+/// Not implemented yet: Gate 1 task B11.
+pub fn next_annotation_id(existing: &[Annotation]) -> String {
+    let _ = existing;
+    todo!("B11: pdf-core (Gate 1, section 8.5)")
+}
+
+/// Write the sidecar as JSON: plain, versioned, deterministic (same input, same text), annotations
+/// in the order given. The top level is an object with `version` (the number 1) and `annotations` (an
+/// array), so a person can read and repair it (D14).
+///
+/// Not implemented yet: Gate 1 task B11.
+pub fn annotations_to_json(annotations: &[Annotation]) -> String {
+    let _ = annotations;
+    todo!("B11: pdf-core (Gate 1, section 8.5)")
+}
+
+/// Read a sidecar. Damaged text or an unknown version is an error, never a panic and never a silent
+/// loss; fields this version does not know are ignored.
+///
+/// Not implemented yet: Gate 1 task B11.
+pub fn annotations_from_json(text: &str) -> Result<Vec<Annotation>, PdfError> {
+    let _ = text;
+    todo!("B11: pdf-core (Gate 1, section 8.5)")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_password_prompt_is_not_a_failure_that_offers_the_system_viewer() {
+        assert!(!PdfError::PasswordRequired.offer_system_viewer());
+        assert!(!PdfError::WrongPassword.offer_system_viewer());
+        assert!(PdfError::Damaged("x".to_string()).offer_system_viewer());
+        assert!(PdfError::Unsupported("x".to_string()).offer_system_viewer());
+    }
+
+    #[test]
+    fn every_reason_is_a_sentence() {
+        for e in [
+            PdfError::PasswordRequired,
+            PdfError::WrongPassword,
+            PdfError::Damaged("bad xref".to_string()),
+            PdfError::Unsupported("JBIG2".to_string()),
+        ] {
+            let r = e.reason();
+            assert!(r.ends_with('.') && r.len() > 20, "{r}");
+        }
+    }
+}

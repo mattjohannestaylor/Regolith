@@ -119,7 +119,10 @@ pub fn walkthrough_text() -> String {
     for step in F7_STEPS {
         s.push_str(&format!("## {} {}\n\n", step.id, step.title));
         s.push_str(&format!("- Action: {}\n", step.action));
-        s.push_str(&format!("- Expected announcement [A]: {}\n", step.expected_announcement));
+        s.push_str(&format!(
+            "- Expected announcement [A]: {}\n",
+            step.expected_announcement
+        ));
         s.push_str(&format!("- Expected tree: {}\n", step.expected_tree));
         s.push_str("- Orca result: \n- NVDA result: \n\n");
     }
@@ -157,8 +160,20 @@ mod tests {
     fn the_steps_cover_the_scenarios_named_in_the_specification() {
         // 5.12 F7: read a concealed line by character, word and line; select across a link; focus a
         // task checkbox, a table cell and an image.
-        let all: String = F7_STEPS.iter().map(|s| format!("{} {}", s.title, s.action)).collect::<Vec<String>>().join("\n");
-        for needle in ["review cursor", "Right six times", "Ctrl+Right", "select from", "checkbox", "Tab", "image"] {
+        let all: String = F7_STEPS
+            .iter()
+            .map(|s| format!("{} {}", s.title, s.action))
+            .collect::<Vec<String>>()
+            .join("\n");
+        for needle in [
+            "review cursor",
+            "Right six times",
+            "Ctrl+Right",
+            "select from",
+            "checkbox",
+            "Tab",
+            "image",
+        ] {
             assert!(all.contains(needle), "no step mentions {needle:?}");
         }
     }

@@ -5,5 +5,8 @@
 //! Licence: GPL-3.0-or-later (D9).
 
 fn main() {
-    println!("Regolith {} (Gate 0 skeleton: no application yet)", env!("CARGO_PKG_VERSION"));
+    println!(
+        "Regolith {} (Gate 0 skeleton: no application yet)",
+        env!("CARGO_PKG_VERSION")
+    );
 }

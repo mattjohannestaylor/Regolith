@@ -31,7 +31,7 @@ python3 scripts/check_arch.py
 python3 scripts/check_traceability.py
 ```
 The acceptance tests (`cargo test --workspace --tests --no-fail-fast`) **fail on purpose** at Gate 0: each names a requirement and fails until the code for it exists. `docs/contributor/traceability.md` lists them.
-Version 0.1.1 has never been compiled; expect a first round of compile errors.
+Version 0.1.2 compiles and its tests run on rustc 1.85 (checked once on Linux with `cargo check`, `cargo test` and `cargo fmt --check`). Clippy and CI have not been run yet, so expect a first round of lint findings. The acceptance tests fail on purpose until the Gate 1 implementations exist.
 
 ## Licensing
 - `app`, `app-ui`, `editor-ui`: GPL-3.0-or-later (`LICENSE-GPL-3.0-or-later`).

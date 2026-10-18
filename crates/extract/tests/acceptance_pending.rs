@@ -9,33 +9,17 @@
 use regolith_markdown_testkit::acceptance::pending;
 
 #[test]
-fn req_ocr_1_pending() {
-    pending(
-        "REQ-OCR-1",
-        r##"Sources: PDF text layers (fast path), scanned PDFs and images (OCR). Output feeds the `extracted` search field and is cached by content hash under `.regolith/cache/`.  ACCEPTANCE: Fixture images and PDFs with known text meet a recall threshold for supported languages; cache hits skip work; the queue honors cancellation; CPU stays within a budget while the UI is responsive."##,
-    );
-}
-
-#[test]
-fn req_ocr_2_pending() {
+fn req_ocr_2_fixture_images_meet_the_recall_threshold_for_supported_languages() {
     pending(
         "REQ-OCR-2",
-        r##"An `OcrEngine` trait with interchangeable implementations. Release scope is Latin-script languages only (D8). `[V]` The pure-Rust ocrs engine is early preview and recognizes Latin script only. `[U]` Its accuracy on accented characters (French, German and similar) is untested. `[U]` Tesseract bindings cover many languages and are the fallback if ocrs is not accurate enough. `[U]` Platform engines (Windows OCR API, macOS Vision) are candidates.  ACCEPTANCE: Fixture images and PDFs with known text meet a recall threshold for supported languages; cache hits skip work; the queue honors cancellation; CPU stays within a budget while the UI is responsive."##,
+        r##"Fixture images and PDFs with known text meet a word-recall threshold (word_recall in the contract) for every supported Latin-script language, with accented French and German fixtures (the open question of REQ-OCR-2). Needs a real engine."##,
     );
 }
 
 #[test]
-fn req_ocr_3_pending() {
+fn req_ocr_3_cpu_stays_within_budget_while_the_ui_stays_responsive() {
     pending(
         "REQ-OCR-3",
-        r##"A prioritized job queue: files the user opened first, then the rest. Low CPU priority, user-visible progress, pause and resume, cancel, configurable concurrency. Disabled by default until the user opts in and picks languages.  ACCEPTANCE: Fixture images and PDFs with known text meet a recall threshold for supported languages; cache hits skip work; the queue honors cancellation; CPU stays within a budget while the UI is responsive."##,
-    );
-}
-
-#[test]
-fn req_ocr_4_pending() {
-    pending(
-        "REQ-OCR-4",
-        r##"Extraction failures never block indexing of the rest.  ACCEPTANCE: Fixture images and PDFs with known text meet a recall threshold for supported languages; cache hits skip work; the queue honors cancellation; CPU stays within a budget while the UI is responsive."##,
+        r##"Low CPU priority and configurable concurrency: while a queue of OCR jobs runs, CPU stays within the budget of 7.5 and the UI thread stays responsive. A benchmark, not a unit test."##,
     );
 }

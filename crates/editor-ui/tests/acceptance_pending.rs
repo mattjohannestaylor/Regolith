@@ -9,41 +9,6 @@
 use regolith_markdown_testkit::acceptance::pending;
 
 #[test]
-fn req_ed_4_pending() {
-    pending(
-        "REQ-ED-4",
-        r##"Proportional prose fonts are supported; monospace is used for code."##,
-    );
-}
-
-#[test]
-fn req_ed_7_pending() {
-    pending(
-        "REQ-ED-7",
-        r##"Correct IME composition, bidirectional text, grapheme-cluster editing, emoji and CJK."##,
-    );
-}
-
-#[test]
-fn req_ed_8_pending() {
-    pending(
-        "REQ-ED-8",
-        r##"Screen-reader exposure of text, caret and selection; full keyboard operation; high-contrast and reduced-motion support."##,
-    );
-}
-
-#[test]
 fn req_ed_9_pending() {
-    pending(
-        "REQ-ED-9",
-        r##"Performance budgets in 7.5."##,
-    );
-}
-
-#[test]
-fn req_ed_10_pending() {
-    pending(
-        "REQ-ED-10",
-        r##"Spell-check through the operating system's service; ignores code and URLs."##,
-    );
+    pending("REQ-ED-9", r##"Performance budgets in 7.5."##);
 }

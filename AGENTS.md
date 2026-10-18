@@ -49,7 +49,7 @@ scripts/check-licenses.sh            # cargo-deny: needs `cargo install cargo-de
 ```
 ```
 cargo test --workspace --lib         # unit tests: expected to pass
-cargo test --workspace --tests --no-fail-fast   # at Gate 0: the 311 acceptance tests are expected to FAIL
+cargo test --workspace --tests --no-fail-fast   # at Gate 0: the acceptance tests are expected to FAIL
 cargo run -p regolith-markdown-testkit --bin regolith-fixtures -- digests --write   # once, then commit fixtures/DIGESTS.txt
 ```
 Checks the agent may run, because they do not use Rust:

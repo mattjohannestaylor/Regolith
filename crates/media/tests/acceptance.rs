@@ -1,0 +1,720 @@
+//! Acceptance tests for `media` (task G0-6), written from the specification: REQ-IMG-1 to 3,
+//! REQ-DRAW-2 to 4 (detection) and the pixel operations behind REQ-IMG-4, from the acceptance
+//! paragraph of 6.7: golden outputs for the pipeline with size tolerances, dedupe, batch planning,
+//! link updates, image-editor operations, draw.io detection fixtures.
+//!
+//! Everything is `todo!()` until Gate 1 task B9, so every test fails until then and must pass
+//! unedited afterwards. What needs a real decoder or renderer stays pending (JPEG EXIF fixtures,
+//! lossy encoders, SVG goldens, annotation tools, thumbnails, applying a batch): see
+//! `acceptance_pending.rs`. The pipeline tests use PNG files from the testkit generator.
+//! `[A]` marks expectations where the specification is silent; they are listed in
+//! `docs/contributor/interfaces/media.md`.
+
+use regolith_markdown_media::{
+    Axis, BatchItem, BatchOp, ImageClass, IngestOptions, LinkStyle, MediaError, MediaKind,
+    NameContext, Raster, RasterFormat, Rect, StoragePolicy, attachment_path, classify_image,
+    content_hash, crop, detect_kind, expand_name, find_duplicate, fixed_aspect_rect, flip,
+    image_link, ingest, plan_batch, resize, rotate90, set_link_width, target_size,
+};
+use regolith_markdown_testkit::images::encode_png_gray;
+
+// ---- detection (REQ-DRAW-2 to 4, REQ-IMG-1 step 1) --------------------------------------------------
+
+fn padded(head: &[u8]) -> Vec<u8> {
+    let mut v = head.to_vec();
+    v.resize(head.len() + 32, 0);
+    v
+}
+
+#[test]
+fn req_img_1_raster_formats_are_recognized_by_content_not_by_name() {
+    let cases: Vec<(&str, Vec<u8>, MediaKind)> = vec![
+        (
+            "a.png",
+            padded(b"\x89PNG\r\n\x1a\n"),
+            MediaKind::Raster(RasterFormat::Png),
+        ),
+        (
+            "weird.dat",
+            padded(b"\x89PNG\r\n\x1a\n"),
+            MediaKind::Raster(RasterFormat::Png),
+        ),
+        (
+            "photo.png",
+            padded(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            MediaKind::Raster(RasterFormat::Jpeg),
+        ),
+        (
+            "a.gif",
+            padded(b"GIF89a"),
+            MediaKind::Raster(RasterFormat::Gif),
+        ),
+        ("a.bmp", padded(b"BM"), MediaKind::Raster(RasterFormat::Bmp)),
+        (
+            "a.tif",
+            padded(b"II*\0"),
+            MediaKind::Raster(RasterFormat::Tiff),
+        ),
+        (
+            "b.tif",
+            padded(b"MM\0*"),
+            MediaKind::Raster(RasterFormat::Tiff),
+        ),
+        (
+            "a.webp",
+            padded(b"RIFF\0\0\0\0WEBPVP8 "),
+            MediaKind::Raster(RasterFormat::WebP),
+        ),
+        (
+            "a.avif",
+            padded(b"\0\0\0\x1cftypavif\0\0\0\0avifmif1"),
+            MediaKind::Raster(RasterFormat::Avif),
+        ),
+        (
+            "a.heic",
+            padded(b"\0\0\0\x18ftypheic\0\0\0\0mif1heic"),
+            MediaKind::Unknown,
+        ),
+    ];
+    for (name, bytes, expected) in cases {
+        assert_eq!(detect_kind(name, &bytes), expected, "{name}");
+    }
+}
+
+#[test]
+fn req_draw_1_svg_is_recognized_by_content() {
+    for (label, text) in [
+        (
+            "bare",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"></svg>",
+        ),
+        (
+            "xml declaration",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+        ),
+        (
+            "leading whitespace",
+            "\n  \t<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+        ),
+        (
+            "byte order mark",
+            "\u{feff}<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+        ),
+    ] {
+        assert_eq!(
+            detect_kind("figure.svg", text.as_bytes()),
+            MediaKind::Svg,
+            "{label}"
+        );
+        assert_eq!(
+            detect_kind("no-extension", text.as_bytes()),
+            MediaKind::Svg,
+            "{label}: content wins over the name"
+        );
+    }
+}
+
+#[test]
+fn req_draw_2_a_drawio_svg_is_found_by_the_attribute_on_the_root_element() {
+    let escaped = "<svg xmlns=\"http://www.w3.org/2000/svg\" content=\"&lt;mxfile host=&quot;app.diagrams.net&quot;&gt;&lt;diagram/&gt;&lt;/mxfile&gt;\" width=\"10\"><g/></svg>";
+    let plain = "<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\" content='&lt;mxfile&gt;&lt;diagram/&gt;&lt;/mxfile&gt;'><g/></svg>";
+    let other_content = "<svg xmlns=\"http://www.w3.org/2000/svg\" content=\"hello\"><g/></svg>";
+    let on_a_child =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><g content=\"&lt;mxfile&gt;\"/></svg>";
+    assert_eq!(
+        detect_kind("flow.drawio.svg", escaped.as_bytes()),
+        MediaKind::DrawioSvg
+    );
+    assert_eq!(
+        detect_kind("flow.svg", plain.as_bytes()),
+        MediaKind::DrawioSvg
+    );
+    assert_eq!(
+        detect_kind("flow.svg", other_content.as_bytes()),
+        MediaKind::Svg,
+        "a content attribute that is not a diagram"
+    );
+    assert_eq!(
+        detect_kind("flow.svg", on_a_child.as_bytes()),
+        MediaKind::Svg,
+        "only the root element counts"
+    );
+}
+
+#[test]
+fn req_draw_3_a_raw_drawio_file_is_known_by_its_extension() {
+    assert_eq!(
+        detect_kind("diagram.drawio", b"<mxfile/>"),
+        MediaKind::DrawioRaw
+    );
+    assert_eq!(
+        detect_kind("Diagram.DRAWIO", b"anything"),
+        MediaKind::DrawioRaw,
+        "case is ignored"
+    );
+}
+
+#[test]
+fn req_draw_4_audio_video_and_unknown_files_are_known_by_extension() {
+    let junk = b"not decoded";
+    for (name, expected) in [
+        ("Song.MP3", MediaKind::Audio),
+        ("a.wav", MediaKind::Audio),
+        ("a.ogg", MediaKind::Audio),
+        ("a.flac", MediaKind::Audio),
+        ("a.m4a", MediaKind::Audio),
+        ("clip.mp4", MediaKind::Video),
+        ("a.webm", MediaKind::Video),
+        ("a.mov", MediaKind::Video),
+        ("a.mkv", MediaKind::Video),
+        ("doc.pdf", MediaKind::Pdf),
+        ("thing.bin", MediaKind::Unknown),
+        ("no-extension", MediaKind::Unknown),
+    ] {
+        assert_eq!(detect_kind(name, junk), expected, "{name}");
+    }
+    assert_eq!(
+        detect_kind("noext", b"%PDF-1.7\n"),
+        MediaKind::Pdf,
+        "[A] a PDF is also recognized by its header"
+    );
+}
+
+// ---- sizes, classes, names, places, links ----------------------------------------------------------
+
+#[test]
+fn req_img_1_the_target_size_keeps_the_aspect_and_never_enlarges() {
+    assert_eq!(target_size(4000, 3000, 2560), (2560, 1920));
+    assert_eq!(target_size(3000, 4000, 2560), (1920, 2560));
+    assert_eq!(
+        target_size(2000, 1000, 2560),
+        (2000, 1000),
+        "never upscaled"
+    );
+    assert_eq!(
+        target_size(2560, 100, 2560),
+        (2560, 100),
+        "already at the limit"
+    );
+    assert_eq!(
+        target_size(5000, 1, 2560),
+        (2560, 1),
+        "no side drops below 1"
+    );
+    assert_eq!(target_size(1, 5000, 2560), (1, 2560));
+}
+
+#[test]
+fn req_img_1_flat_images_are_told_from_photographs() {
+    let flat = Raster::from_fn(64, 64, |x, y| {
+        if (x / 8 + y / 8) % 2 == 0 {
+            [0, 0, 0, 255]
+        } else {
+            [255, 255, 255, 255]
+        }
+    });
+    let photo = Raster::from_fn(64, 64, |x, y| {
+        [(x * 4) as u8, (y * 4) as u8, ((x * y) % 256) as u8, 255]
+    });
+    assert_eq!(classify_image(&flat), ImageClass::Flat);
+    assert_eq!(
+        classify_image(&photo),
+        ImageClass::Photo,
+        "4,096 different colors"
+    );
+}
+
+fn name_with(template: &str) -> String {
+    let fd = |f: &str| -> String {
+        if f == "YYYY-MM-DD" {
+            "2026-10-15".to_string()
+        } else {
+            format!("<{f}>")
+        }
+    };
+    let ctx = NameContext {
+        note: "My Note",
+        original: "IMG_001",
+        ext: "webp",
+        hash: "0123456789abcdef",
+        n: 3,
+        format_date: &fd,
+    };
+    expand_name(template, &ctx)
+}
+
+#[test]
+fn req_img_1_name_templates_expand_every_variable() {
+    assert_eq!(name_with("{note-slug}-{n}.{ext}"), "my-note-3.webp");
+    assert_eq!(name_with("{note}_{hash8}.{ext}"), "My Note_01234567.webp");
+    assert_eq!(
+        name_with("{date}-{original}.{ext}"),
+        "2026-10-15-IMG_001.webp"
+    );
+    assert_eq!(
+        name_with("{date:HHmmss}.{ext}"),
+        "<HHmmss>.webp",
+        "the format goes to the date formatter"
+    );
+    assert_eq!(
+        name_with("{unknown}-{n}"),
+        "{unknown}-3",
+        "unknown variables stay as written"
+    );
+    assert_eq!(name_with("plain.png"), "plain.png");
+}
+
+#[test]
+fn req_img_1_names_never_hold_characters_a_file_cannot() {
+    let fd = |f: &str| f.to_string();
+    let ctx = NameContext {
+        note: "a/b: c?",
+        original: "",
+        ext: "png",
+        hash: "0123456789abcdef",
+        n: 1,
+        format_date: &fd,
+    };
+    assert_eq!(
+        expand_name("{note}.{ext}", &ctx),
+        "a-b- c-.png",
+        "[A] / \\ : * ? \" < > | become -"
+    );
+    let ctx = NameContext {
+        note: "  Hello, World!! 2026 ",
+        original: "",
+        ext: "png",
+        hash: "0123456789abcdef",
+        n: 1,
+        format_date: &fd,
+    };
+    assert_eq!(expand_name("{note-slug}", &ctx), "hello-world-2026");
+}
+
+#[test]
+fn req_img_1_attachments_are_stored_by_policy() {
+    use StoragePolicy::*;
+    for (policy, note, expected) in [
+        (
+            VaultFolder("attachments".to_string()),
+            "notes/a.md",
+            "attachments/x.webp",
+        ),
+        (VaultFolder(String::new()), "notes/a.md", "x.webp"),
+        (NextToNote, "notes/a.md", "notes/x.webp"),
+        (NextToNote, "a.md", "x.webp"),
+        (PerNoteSubfolder, "notes/a.md", "notes/a/x.webp"),
+        (PerNoteSubfolder, "a.md", "a/x.webp"),
+        (
+            NoteSubfolder("img".to_string()),
+            "notes/a.md",
+            "notes/img/x.webp",
+        ),
+        (NoteSubfolder("img".to_string()), "a.md", "img/x.webp"),
+    ] {
+        assert_eq!(
+            attachment_path(&policy, note, "x.webp"),
+            expected,
+            "{policy:?} for {note}"
+        );
+    }
+}
+
+#[test]
+fn req_img_1_links_follow_the_vault_style() {
+    assert_eq!(
+        image_link(LinkStyle::Wikilink, "a.webp", "", None),
+        "![[a.webp]]"
+    );
+    assert_eq!(
+        image_link(LinkStyle::Wikilink, "a.webp", "ignored", Some(300)),
+        "![[a.webp|300]]"
+    );
+    assert_eq!(
+        image_link(LinkStyle::Markdown, "img/a b.webp", "A photo", None),
+        "![A photo](img/a%20b.webp)"
+    );
+    assert_eq!(
+        image_link(LinkStyle::Markdown, "img/a b.webp", "A photo", Some(300)),
+        "![A photo|300](img/a%20b.webp)"
+    );
+    assert_eq!(
+        image_link(LinkStyle::Markdown, "x.png", "", None),
+        "![](x.png)"
+    );
+    assert_eq!(
+        image_link(LinkStyle::Markdown, "x.png", "", Some(300)),
+        "![|300](x.png)"
+    );
+}
+
+#[test]
+fn req_img_3_resizing_writes_the_size_into_the_link_text() {
+    for (link, expected) in [
+        ("![[a.webp]]", "![[a.webp|300]]"),
+        ("![[a.webp|120]]", "![[a.webp|300]]"),
+        ("![[a.webp|120x80]]", "![[a.webp|300]]"),
+        ("![[a.webp|my alt]]", "![[a.webp|my alt|300]]"),
+        ("![[a.webp|my alt|120]]", "![[a.webp|my alt|300]]"),
+        ("![alt](p.png)", "![alt|300](p.png)"),
+        ("![alt|10](p.png)", "![alt|300](p.png)"),
+        ("![](p.png)", "![|300](p.png)"),
+    ] {
+        assert_eq!(
+            set_link_width(link, 300).as_deref(),
+            Some(expected),
+            "{link}"
+        );
+    }
+    for not_an_image in ["[[a]]", "plain text", "[x](y.png)", ""] {
+        assert_eq!(set_link_width(not_an_image, 300), None, "{not_an_image:?}");
+    }
+}
+
+#[test]
+fn req_img_1_equal_content_has_equal_hashes_and_is_offered_for_reuse() {
+    let h = content_hash(b"some image bytes");
+    assert_eq!(h.len(), 16);
+    assert!(
+        h.chars()
+            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
+        "lowercase hex: {h}"
+    );
+    assert_eq!(h, content_hash(b"some image bytes"));
+    assert_ne!(h, content_hash(b"some image bytes."));
+    assert_eq!(content_hash(b"").len(), 16);
+    let existing = vec![
+        ("a/1.png".to_string(), "h1".to_string()),
+        ("a/2.png".to_string(), h.clone()),
+        ("b/3.png".to_string(), h.clone()),
+    ];
+    assert_eq!(
+        find_duplicate(&existing, &h),
+        Some("a/2.png"),
+        "the first one"
+    );
+    assert_eq!(find_duplicate(&existing, "nothing"), None);
+}
+
+// ---- the pipeline -------------------------------------------------------------------------------------
+
+fn png_size(bytes: &[u8]) -> (u32, u32) {
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "the output is a PNG");
+    (
+        u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]),
+        u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]),
+    )
+}
+
+fn checkerboard(width: u32, height: u32) -> Vec<u8> {
+    encode_png_gray(width, height, |x, y| {
+        if (x / 50 + y / 50) % 2 == 0 { 0 } else { 255 }
+    })
+}
+
+#[test]
+fn req_img_1_a_large_flat_image_is_resized_and_stays_lossless() {
+    let input = checkerboard(2000, 1500);
+    let out = ingest(
+        &input,
+        &IngestOptions {
+            max_long_edge: 1000,
+            ..IngestOptions::default()
+        },
+    )
+    .expect("ingest");
+    assert_eq!(out.kind, MediaKind::Raster(RasterFormat::Png));
+    assert_eq!(
+        out.format,
+        Some(RasterFormat::Png),
+        "a flat image stays lossless"
+    );
+    assert_eq!((out.width, out.height), (1000, 750));
+    assert_eq!(
+        png_size(&out.bytes),
+        (1000, 750),
+        "the stored file has the reported size"
+    );
+    assert!(out.resized);
+    assert_eq!(
+        out.hash,
+        content_hash(&input),
+        "the hash is of the original, so the same paste is found again"
+    );
+    assert!(
+        out.bytes.len() < input.len(),
+        "smaller than the stored-block original"
+    );
+}
+
+#[test]
+fn req_img_1_a_small_image_is_never_enlarged() {
+    let input = checkerboard(200, 100);
+    let out = ingest(&input, &IngestOptions::default()).expect("ingest");
+    assert_eq!((out.width, out.height, out.resized), (200, 100, false));
+    assert_eq!(png_size(&out.bytes), (200, 100));
+}
+
+#[test]
+fn req_img_1_svg_passes_through_byte_for_byte() {
+    let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><circle r=\"4\"/></svg>".to_vec();
+    let out = ingest(&svg, &IngestOptions::default()).expect("ingest");
+    assert_eq!(
+        (out.kind, out.format, out.width, out.height),
+        (MediaKind::Svg, None, 0, 0)
+    );
+    assert_eq!(out.bytes, svg);
+}
+
+#[test]
+fn req_img_1_unsupported_and_damaged_input_is_refused_with_a_reason() {
+    let heic = padded(b"\0\0\0\x18ftypheic\0\0\0\0mif1heic");
+    assert!(
+        matches!(
+            ingest(&heic, &IngestOptions::default()),
+            Err(MediaError::Unsupported(_))
+        ),
+        "HEIC is not supported"
+    );
+    let damaged = padded(b"\x89PNG\r\n\x1a\ngarbage garbage");
+    assert!(matches!(
+        ingest(&damaged, &IngestOptions::default()),
+        Err(MediaError::Decode(_))
+    ));
+}
+
+// ---- batch planning (REQ-IMG-2) -------------------------------------------------------------------------
+
+fn items(paths: &[&str]) -> Vec<BatchItem> {
+    paths
+        .iter()
+        .map(|p| BatchItem {
+            path: p.to_string(),
+        })
+        .collect()
+}
+
+#[test]
+fn req_img_2_a_conversion_plan_lists_renames_and_avoids_collisions() {
+    let paths = [
+        "a/photo.png",
+        "a/pic.webp",
+        "b/shot.JPG",
+        "c/x.png",
+        "c/x.jpg",
+        "notes/readme.md",
+        "icon.svg",
+    ];
+    let mut existing: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+    existing.push("a/photo.webp".to_string());
+    let plan = plan_batch(
+        &items(&paths),
+        &existing,
+        &BatchOp::Convert(RasterFormat::WebP),
+    );
+    let steps: Vec<(&str, Option<&str>)> = plan
+        .steps
+        .iter()
+        .map(|s| (s.path.as_str(), s.new_path.as_deref()))
+        .collect();
+    assert_eq!(
+        steps,
+        vec![
+            ("a/photo.png", Some("a/photo-1.webp")),
+            ("b/shot.JPG", Some("b/shot.webp")),
+            ("c/x.png", Some("c/x.webp")),
+            ("c/x.jpg", Some("c/x-1.webp")),
+        ],
+        "[A] a taken name gets -1, -2 before the extension; extensions are lowercase"
+    );
+    let skipped: Vec<&str> = plan.skipped.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(
+        skipped,
+        vec!["a/pic.webp", "notes/readme.md", "icon.svg"],
+        "already WebP, not an image, SVG"
+    );
+    assert!(
+        plan.skipped.iter().all(|(_, reason)| !reason.is_empty()),
+        "every skip says why"
+    );
+}
+
+#[test]
+fn req_img_2_a_compression_plan_keeps_every_name() {
+    let paths = ["a.png", "b.jpeg", "c.svg", "d.md"];
+    let existing: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+    let plan = plan_batch(
+        &items(&paths),
+        &existing,
+        &BatchOp::Compress { quality: 70 },
+    );
+    assert_eq!(
+        plan.steps
+            .iter()
+            .map(|s| (s.path.as_str(), s.new_path.clone()))
+            .collect::<Vec<_>>(),
+        vec![("a.png", None), ("b.jpeg", None)]
+    );
+    assert_eq!(plan.skipped.len(), 2);
+}
+
+#[test]
+fn req_img_2_converting_to_the_format_a_file_already_has_does_nothing() {
+    let existing = vec!["a.jpeg".to_string()];
+    let plan = plan_batch(
+        &items(&["a.jpeg"]),
+        &existing,
+        &BatchOp::Convert(RasterFormat::Jpeg),
+    );
+    assert!(plan.steps.is_empty(), "a .jpeg is already a JPEG");
+    assert_eq!(plan.skipped.len(), 1);
+}
+
+// ---- image editor pixel operations (REQ-IMG-4) -------------------------------------------------------------
+
+fn numbered(width: u32, height: u32) -> Raster {
+    Raster::from_fn(width, height, |x, y| [(y * width + x) as u8, 0, 0, 255])
+}
+
+fn ids(r: &Raster) -> Vec<u8> {
+    (0..r.height)
+        .flat_map(|y| (0..r.width).map(move |x| (x, y)))
+        .map(|(x, y)| r.pixel(x, y)[0])
+        .collect()
+}
+
+#[test]
+fn req_img_4_rotation_turns_clockwise_in_quarter_turns() {
+    let r = numbered(3, 2); // 0 1 2 / 3 4 5
+    let once = rotate90(&r, 1);
+    assert_eq!((once.width, once.height), (2, 3));
+    assert_eq!(ids(&once), vec![3, 0, 4, 1, 5, 2]);
+    let twice = rotate90(&r, 2);
+    assert_eq!(
+        (twice.width, twice.height, ids(&twice)),
+        (3, 2, vec![5, 4, 3, 2, 1, 0])
+    );
+    assert_eq!(ids(&rotate90(&r, 3)), vec![2, 5, 1, 4, 0, 3]);
+    assert_eq!(rotate90(&r, 4), r, "four quarter turns are the identity");
+    assert_eq!(rotate90(&r, 5), once, "the count wraps");
+    assert_eq!(rotate90(&r, 0), r);
+}
+
+#[test]
+fn req_img_4_flips_mirror_one_axis() {
+    let r = numbered(3, 2);
+    assert_eq!(ids(&flip(&r, Axis::Horizontal)), vec![2, 1, 0, 5, 4, 3]);
+    assert_eq!(ids(&flip(&r, Axis::Vertical)), vec![3, 4, 5, 0, 1, 2]);
+    assert_eq!(
+        flip(&flip(&r, Axis::Horizontal), Axis::Vertical),
+        rotate90(&r, 2),
+        "both flips are a half turn"
+    );
+}
+
+#[test]
+fn req_img_4_crop_cuts_a_rectangle_and_refuses_one_that_leaves_the_image() {
+    let r = numbered(3, 2);
+    let cut = crop(
+        &r,
+        Rect {
+            x: 1,
+            y: 0,
+            width: 2,
+            height: 2,
+        },
+    )
+    .expect("crop");
+    assert_eq!((cut.width, cut.height, ids(&cut)), (2, 2, vec![1, 2, 4, 5]));
+    assert_eq!(
+        crop(
+            &r,
+            Rect {
+                x: 0,
+                y: 0,
+                width: 3,
+                height: 2
+            }
+        )
+        .expect("the whole image"),
+        r
+    );
+    for bad in [
+        Rect {
+            x: 2,
+            y: 0,
+            width: 2,
+            height: 1,
+        },
+        Rect {
+            x: 0,
+            y: 1,
+            width: 1,
+            height: 2,
+        },
+        Rect {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 1,
+        },
+    ] {
+        assert_eq!(crop(&r, bad), Err(MediaError::OutOfBounds), "{bad:?}");
+    }
+}
+
+#[test]
+fn req_img_4_resize_gives_the_exact_size_and_keeps_a_solid_color_solid() {
+    let solid = Raster::from_fn(4, 4, |_, _| [9, 8, 7, 255]);
+    let small = resize(&solid, 2, 3);
+    assert_eq!((small.width, small.height), (2, 3));
+    assert!((0..3).all(|y| (0..2).all(|x| small.pixel(x, y) == [9, 8, 7, 255])));
+    let up = resize(&solid, 9, 9);
+    assert_eq!((up.width, up.height), (9, 9));
+    let floor = resize(&solid, 0, 0);
+    assert_eq!(
+        (floor.width, floor.height),
+        (1, 1),
+        "at least one pixel each way"
+    );
+}
+
+#[test]
+fn req_img_4_a_fixed_aspect_crop_is_the_largest_centered_rectangle() {
+    assert_eq!(
+        fixed_aspect_rect(1000, 600, 1, 1),
+        Rect {
+            x: 200,
+            y: 0,
+            width: 600,
+            height: 600
+        }
+    );
+    assert_eq!(
+        fixed_aspect_rect(600, 1000, 16, 9),
+        Rect {
+            x: 0,
+            y: 331,
+            width: 600,
+            height: 337
+        }
+    );
+    assert_eq!(
+        fixed_aspect_rect(1000, 600, 16, 9),
+        Rect {
+            x: 0,
+            y: 19,
+            width: 1000,
+            height: 562
+        }
+    );
+    assert_eq!(
+        fixed_aspect_rect(100, 100, 1, 1),
+        Rect {
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 100
+        }
+    );
+}

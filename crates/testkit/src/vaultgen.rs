@@ -23,7 +23,15 @@ use crate::images::encode_png_gray;
 use crate::rng::Rng;
 use crate::text::WORDS;
 
-const TAGS: &[&str] = &["project", "idea", "reference", "journal", "meeting", "area/health", "area/work"];
+const TAGS: &[&str] = &[
+    "project",
+    "idea",
+    "reference",
+    "journal",
+    "meeting",
+    "area/health",
+    "area/work",
+];
 
 /// How big a vault is and how it is seeded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,7 +82,11 @@ fn folder_of(i: usize) -> String {
 /// The path of note `i`: every fiftieth note is at the root, the rest in one of three folder depths.
 pub fn note_path(i: usize) -> String {
     let stem = note_stem(i);
-    if i % 50 == 0 { format!("{stem}.md") } else { format!("{}/{stem}.md", folder_of(i)) }
+    if i % 50 == 0 {
+        format!("{stem}.md")
+    } else {
+        format!("{}/{stem}.md", folder_of(i))
+    }
 }
 
 /// The path of image `k`.
@@ -105,7 +117,8 @@ fn words(rng: &mut Rng, count: usize) -> String {
         if i > 0 {
             s.push(' ');
         }
-        s.push_str(rng.pick(WORDS));
+        let word: &&str = rng.pick(WORDS);
+        s.push_str(word);
     }
     s
 }
@@ -113,7 +126,10 @@ fn words(rng: &mut Rng, count: usize) -> String {
 /// A one-page PDF whose page shows `text` (printable ASCII). Offsets in the cross-reference table are
 /// computed, so PDF readers open it without repair.
 pub fn minimal_pdf(text: &str) -> Vec<u8> {
-    let escaped = text.replace('\\', "\\\\").replace('(', "\\(").replace(')', "\\)");
+    let escaped = text
+        .replace('\\', "\\\\")
+        .replace('(', "\\(")
+        .replace(')', "\\)");
     let stream = format!("BT /F1 12 Tf 72 720 Td ({escaped}) Tj ET");
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
@@ -129,18 +145,29 @@ pub fn minimal_pdf(text: &str) -> Vec<u8> {
         out.push_str(&format!("{} 0 obj\n{object}\nendobj\n", i + 1));
     }
     let xref = out.len();
-    out.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1));
+    out.push_str(&format!(
+        "xref\n0 {}\n0000000000 65535 f \n",
+        objects.len() + 1
+    ));
     for offset in offsets {
         out.push_str(&format!("{offset:010} 00000 n \n"));
     }
-    out.push_str(&format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1));
+    out.push_str(&format!(
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+        objects.len() + 1
+    ));
     out.into_bytes()
 }
 
 impl VaultSpec {
     /// A vault of `notes` notes with an image per 25 notes and a PDF per 100.
     pub fn new(seed: u64, notes: usize) -> VaultSpec {
-        VaultSpec { seed, notes, image_every: 25, pdf_every: 100 }
+        VaultSpec {
+            seed,
+            notes,
+            image_every: 25,
+            pdf_every: 100,
+        }
     }
 
     /// 1,000 notes.
@@ -160,12 +187,20 @@ impl VaultSpec {
 
     /// Number of images.
     pub fn image_count(&self) -> usize {
-        if self.image_every == 0 { 0 } else { self.notes.div_ceil(self.image_every) }
+        if self.image_every == 0 {
+            0
+        } else {
+            self.notes.div_ceil(self.image_every)
+        }
     }
 
     /// Number of PDFs.
     pub fn pdf_count(&self) -> usize {
-        if self.pdf_every == 0 { 0 } else { self.notes.div_ceil(self.pdf_every) }
+        if self.pdf_every == 0 {
+            0
+        } else {
+            self.notes.div_ceil(self.pdf_every)
+        }
     }
 
     /// Total files.
@@ -182,7 +217,9 @@ impl VaultSpec {
             let tag_a = *rng.pick(TAGS);
             let tag_b = *rng.pick(TAGS);
             let status = if rng.chance(1, 2) { "open" } else { "done" };
-            s.push_str(&format!("---\ntags: [{tag_a}, {tag_b}]\naliases: [\"Alias {i}\"]\nstatus: {status}\n---\n"));
+            s.push_str(&format!(
+                "---\ntags: [{tag_a}, {tag_b}]\naliases: [\"Alias {i}\"]\nstatus: {status}\n---\n"
+            ));
         }
         s.push_str(&format!("# {stem}\n\n"));
         let paragraphs = rng.range_inclusive(2, 6);
@@ -216,9 +253,15 @@ impl VaultSpec {
                 let month = rng.range_inclusive(1, 12);
                 let day = rng.range_inclusive(1, 28);
                 if t == 0 {
-                    s.push_str(&format!("- [ ] {} \u{1F4C5} 2026-{month:02}-{day:02}\n", words(&mut rng, 4)));
+                    s.push_str(&format!(
+                        "- [ ] {} \u{1F4C5} 2026-{month:02}-{day:02}\n",
+                        words(&mut rng, 4)
+                    ));
                 } else {
-                    s.push_str(&format!("- [x] {} \u{2705} 2026-{month:02}-{day:02}\n", words(&mut rng, 3)));
+                    s.push_str(&format!(
+                        "- [x] {} \u{2705} 2026-{month:02}-{day:02}\n",
+                        words(&mut rng, 3)
+                    ));
                 }
             }
             s.push('\n');
@@ -227,7 +270,10 @@ impl VaultSpec {
             s.push_str(&format!("![[img-{:04}.png|300]]\n\n", i / self.image_every));
         }
         if self.pdf_every > 0 && i % self.pdf_every == 0 {
-            s.push_str(&format!("See [[doc-{:03}.pdf#page=1]].\n\n", i / self.pdf_every));
+            s.push_str(&format!(
+                "See [[doc-{:03}.pdf#page=1]].\n\n",
+                i / self.pdf_every
+            ));
         }
         if i % 40 == 7 {
             s.push_str(&format!("\u{65E5}\u{672C}\u{8A9E}\u{306E}\u{30C6}\u{30AD}\u{30B9}\u{30C8} \u{691C}\u{7D22}\u{306E}\u{8A66}\u{9A13} {i}\n\n"));
@@ -238,21 +284,30 @@ impl VaultSpec {
         if i % 31 == 0 {
             s.push_str(&format!("Unresolved: [[Missing Note {i}]]\n"));
         }
-        VaultFile { path: note_path(i), bytes: s.into_bytes() }
+        VaultFile {
+            path: note_path(i),
+            bytes: s.into_bytes(),
+        }
     }
 
     /// Image `k` (`k < image_count()`): a 32 by 32 grayscale PNG.
     pub fn image(&self, k: usize) -> VaultFile {
         let shift = (Rng::derive(self.seed, &format!("vault-image-{k}")).below(200)) as u32;
         let bytes = encode_png_gray(32, 32, move |x, y| ((x * 5 + y * 3 + shift) % 256) as u8);
-        VaultFile { path: image_path(k), bytes }
+        VaultFile {
+            path: image_path(k),
+            bytes,
+        }
     }
 
     /// PDF `k` (`k < pdf_count()`): one page of text.
     pub fn pdf(&self, k: usize) -> VaultFile {
         let mut rng = Rng::derive(self.seed, &format!("vault-pdf-{k}"));
         let text = format!("Document {k} {}", words(&mut rng, 8));
-        VaultFile { path: pdf_path(k), bytes: minimal_pdf(&text) }
+        VaultFile {
+            path: pdf_path(k),
+            bytes: minimal_pdf(&text),
+        }
     }
 
     /// Every file: notes, then images, then PDFs.
@@ -312,7 +367,16 @@ mod tests {
         assert_eq!(s.file_count(), 1_050);
         assert_eq!(VaultSpec::medium(1).notes, 10_000);
         assert_eq!(VaultSpec::large(1).notes, 50_000);
-        assert_eq!(VaultSpec { seed: 1, notes: 10, image_every: 0, pdf_every: 0 }.file_count(), 10);
+        assert_eq!(
+            VaultSpec {
+                seed: 1,
+                notes: 10,
+                image_every: 0,
+                pdf_every: 0
+            }
+            .file_count(),
+            10
+        );
         assert_eq!(s.files().count(), s.file_count());
     }
 
@@ -323,7 +387,11 @@ mod tests {
         assert_ne!(a.note(17).bytes, VaultSpec::small(2).note(17).bytes);
         assert_eq!(a.image(3), a.image(3));
         assert_eq!(a.pdf(2), a.pdf(2));
-        assert_eq!(a.note(17).path, VaultSpec::small(2).note(17).path, "paths never depend on the seed");
+        assert_eq!(
+            a.note(17).path,
+            VaultSpec::small(2).note(17).path,
+            "paths never depend on the seed"
+        );
     }
 
     #[test]
@@ -331,8 +399,18 @@ mod tests {
         let s = VaultSpec::small(DEFAULT_SEED);
         let mut seen = BTreeSet::new();
         for f in s.files() {
-            assert!(!f.path.is_empty() && !f.path.starts_with('/') && !f.path.contains('\\'), "{}", f.path);
-            assert!(f.path.split('/').all(|p| !p.is_empty() && p != "." && p != ".."), "{}", f.path);
+            assert!(
+                !f.path.is_empty() && !f.path.starts_with('/') && !f.path.contains('\\'),
+                "{}",
+                f.path
+            );
+            assert!(
+                f.path
+                    .split('/')
+                    .all(|p| !p.is_empty() && p != "." && p != ".."),
+                "{}",
+                f.path
+            );
             assert!(seen.insert(f.path.clone()), "duplicate path {}", f.path);
         }
         assert_eq!(seen.len(), s.file_count());
@@ -340,34 +418,54 @@ mod tests {
 
     #[test]
     fn folders_have_three_depths_and_some_notes_sit_at_the_root() {
-        let depths: BTreeSet<usize> = (0..300).map(|i| note_path(i).matches('/').count()).collect();
+        let depths: BTreeSet<usize> = (0..300)
+            .map(|i| note_path(i).matches('/').count())
+            .collect();
         assert_eq!(depths, BTreeSet::from([0, 1, 2, 3]));
     }
 
     #[test]
     fn every_link_resolves_except_the_deliberate_ones() {
-        let s = VaultSpec { seed: DEFAULT_SEED, notes: 500, image_every: 25, pdf_every: 100 };
+        let s = VaultSpec {
+            seed: DEFAULT_SEED,
+            notes: 500,
+            image_every: 25,
+            pdf_every: 100,
+        };
         let stems: BTreeSet<String> = (0..s.notes).map(note_stem).collect();
-        let attachments: BTreeSet<String> =
-            (0..s.image_count()).map(|k| format!("img-{k:04}.png")).chain((0..s.pdf_count()).map(|k| format!("doc-{k:03}.pdf"))).collect();
+        let attachments: BTreeSet<String> = (0..s.image_count())
+            .map(|k| format!("img-{k:04}.png"))
+            .chain((0..s.pdf_count()).map(|k| format!("doc-{k:03}.pdf")))
+            .collect();
         let (mut resolved, mut missing) = (0, 0);
         for i in 0..s.notes {
             for target in wikilink_targets(&text(&s.note(i))) {
                 if stems.contains(&target) || attachments.contains(&target) {
                     resolved += 1;
                 } else {
-                    assert!(target.starts_with("Missing Note "), "note {i} links to {target:?}, which does not exist");
+                    assert!(
+                        target.starts_with("Missing Note "),
+                        "note {i} links to {target:?}, which does not exist"
+                    );
                     missing += 1;
                 }
             }
         }
         assert!(resolved > 800, "{resolved} resolved links");
-        assert!((10..=25).contains(&missing), "about one note in 31 has an unresolved link: {missing}");
+        assert!(
+            (10..=25).contains(&missing),
+            "about one note in 31 has an unresolved link: {missing}"
+        );
     }
 
     #[test]
     fn markdown_links_point_at_real_files_with_encoded_spaces() {
-        let s = VaultSpec { seed: DEFAULT_SEED, notes: 300, image_every: 25, pdf_every: 100 };
+        let s = VaultSpec {
+            seed: DEFAULT_SEED,
+            notes: 300,
+            image_every: 25,
+            pdf_every: 100,
+        };
         let paths: BTreeSet<String> = (0..s.notes).map(note_path).collect();
         let mut seen = 0;
         for i in 0..s.notes {
@@ -388,7 +486,12 @@ mod tests {
 
     #[test]
     fn links_favour_popular_notes() {
-        let s = VaultSpec { seed: DEFAULT_SEED, notes: 1000, image_every: 0, pdf_every: 0 };
+        let s = VaultSpec {
+            seed: DEFAULT_SEED,
+            notes: 1000,
+            image_every: 0,
+            pdf_every: 0,
+        };
         let index_of: BTreeMap<String, usize> = (0..s.notes).map(|i| (note_stem(i), i)).collect();
         let mut hits = vec![0usize; s.notes];
         for i in 0..s.notes {
@@ -401,15 +504,28 @@ mod tests {
         let total: usize = hits.iter().sum();
         let top: usize = hits[..100].iter().sum();
         assert!(total > 1500, "{total} links");
-        assert!(top * 100 / total >= 25, "the first 10% of notes get {}% of the links", top * 100 / total);
+        assert!(
+            top * 100 / total >= 25,
+            "the first 10% of notes get {}% of the links",
+            top * 100 / total
+        );
     }
 
     #[test]
     fn the_content_mix_is_present() {
-        let s = VaultSpec { seed: DEFAULT_SEED, notes: 400, image_every: 25, pdf_every: 100 };
+        let s = VaultSpec {
+            seed: DEFAULT_SEED,
+            notes: 400,
+            image_every: 25,
+            pdf_every: 100,
+        };
         let all: Vec<String> = (0..s.notes).map(|i| text(&s.note(i))).collect();
         let count = |needle: &str| all.iter().filter(|t| t.contains(needle)).count();
-        assert_eq!(all.iter().filter(|t| t.starts_with("---\n")).count(), 80, "frontmatter on every fifth note");
+        assert_eq!(
+            all.iter().filter(|t| t.starts_with("---\n")).count(),
+            80,
+            "frontmatter on every fifth note"
+        );
         assert!(count("tags: [") == 80 && count("aliases: [\"Alias ") == 80);
         assert!(count("- [ ] ") >= 90 && count("- [x] ") > 50, "tasks");
         assert!(count("\u{1F4C5} 2026-") >= 90, "emoji metadata");
@@ -437,32 +553,71 @@ mod tests {
         let bytes = minimal_pdf("a(b)c\\d");
         let t = String::from_utf8(bytes.clone()).expect("ascii");
         assert!(t.ends_with("%%EOF\n"));
-        assert!(t.contains("(a\\(b\\)c\\\\d) Tj"), "parentheses and backslashes are escaped: {t}");
-        let startxref: usize = t.rsplit("startxref\n").next().expect("startxref").lines().next().expect("offset").parse().expect("number");
-        assert!(t[startxref..].starts_with("xref\n0 6\n"), "startxref points at the table");
+        assert!(
+            t.contains("(a\\(b\\)c\\\\d) Tj"),
+            "parentheses and backslashes are escaped: {t}"
+        );
+        let startxref: usize = t
+            .rsplit("startxref\n")
+            .next()
+            .expect("startxref")
+            .lines()
+            .next()
+            .expect("offset")
+            .parse()
+            .expect("number");
+        assert!(
+            t[startxref..].starts_with("xref\n0 6\n"),
+            "startxref points at the table"
+        );
         let table = &t[startxref..];
         let entries: Vec<&str> = table.lines().skip(2).take(6).collect();
         assert_eq!(entries[0], "0000000000 65535 f ");
         for (n, entry) in entries.iter().enumerate().skip(1) {
             let offset: usize = entry[..10].parse().expect("offset");
-            assert!(t[offset..].starts_with(&format!("{n} 0 obj\n")), "object {n} is at {offset}");
+            assert!(
+                t[offset..].starts_with(&format!("{n} 0 obj\n")),
+                "object {n} is at {offset}"
+            );
             assert_eq!(entry.len(), 19, "twenty bytes with the newline: {entry:?}");
         }
-        let length: usize = t.split("/Length ").nth(1).expect("length").split(' ').next().expect("number").parse().expect("number");
+        let length: usize = t
+            .split("/Length ")
+            .nth(1)
+            .expect("length")
+            .split(' ')
+            .next()
+            .expect("number")
+            .parse()
+            .expect("number");
         let start = t.find("stream\n").expect("stream keyword") + "stream\n".len();
         let end = t.find("\nendstream").expect("endstream keyword");
-        assert_eq!(t[start..end].len(), length, "the declared /Length is the stream's length");
+        assert_eq!(
+            t[start..end].len(),
+            length,
+            "the declared /Length is the stream's length"
+        );
     }
 
     #[test]
     fn write_to_creates_exactly_the_files_of_the_spec() {
-        let s = VaultSpec { seed: 5, notes: 60, image_every: 25, pdf_every: 30 };
+        let s = VaultSpec {
+            seed: 5,
+            notes: 60,
+            image_every: 25,
+            pdf_every: 30,
+        };
         let dir = TempDir::new("vaultgen").expect("temp dir");
         assert_eq!(s.write_to(dir.path()).expect("write"), s.file_count());
         for f in s.files().take(10) {
             assert_eq!(dir.read(&f.path).expect("read back"), f.bytes);
         }
-        let on_disk = dir.list().expect("list").into_iter().filter(|p| p.ends_with(".md") || p.ends_with(".png") || p.ends_with(".pdf")).count();
+        let on_disk = dir
+            .list()
+            .expect("list")
+            .into_iter()
+            .filter(|p| p.ends_with(".md") || p.ends_with(".png") || p.ends_with(".pdf"))
+            .count();
         assert_eq!(on_disk, s.file_count());
     }
 }

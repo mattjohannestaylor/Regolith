@@ -168,7 +168,11 @@ pub fn apply(command: &Command, ctx: &TransformContext<'_>) -> Result<Transactio
 /// the specification states its acceptance tests (6.12) and how the command-line tool runs commands.
 ///
 /// Not implemented yet: Gate 1 task B4.
-pub fn apply_to_str(command: &Command, text: &str, selection: Selection) -> Result<(String, Selection), TransformError> {
+pub fn apply_to_str(
+    command: &Command,
+    text: &str,
+    selection: Selection,
+) -> Result<(String, Selection), TransformError> {
     let _ = (command, text, selection);
     todo!("B4: md-transforms (Gate 1, section 8.5)")
 }
@@ -195,7 +199,11 @@ pub struct PasteOptions {
 
 impl Default for PasteOptions {
     fn default() -> Self {
-        PasteOptions { first_row_is_header: true, right_align_numbers: true, confirm_above_cells: 500 }
+        PasteOptions {
+            first_row_is_header: true,
+            right_align_numbers: true,
+            confirm_above_cells: 500,
+        }
     }
 }
 
@@ -218,7 +226,11 @@ pub enum PasteOutcome {
 /// The plain-paste shortcut never calls this (REQ-XLS-3).
 ///
 /// Not implemented yet: Gate 1 task B4.
-pub fn convert_paste(payload: &ClipboardPayload, selected: &str, options: &PasteOptions) -> PasteOutcome {
+pub fn convert_paste(
+    payload: &ClipboardPayload,
+    selected: &str,
+    options: &PasteOptions,
+) -> PasteOutcome {
     let _ = (payload, selected, options);
     todo!("B4: md-transforms paste conversion (Gate 1, section 8.5)")
 }

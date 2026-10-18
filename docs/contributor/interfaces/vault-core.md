@@ -48,3 +48,5 @@ Pure helpers for daily notes, templates and folder pages are here too (`daily_no
   patterns for now. Never merged. Other sync tools follow when their patterns are verified.
 - **Watching**: events for the application's own writes are filtered; ignored paths produce none;
   a burst too large sets `NeedsReconcile`. The tests wait up to 5 seconds, so two of them are slow.
+- **Creating a file creates its missing parent folders** (REQ-DAILY-1: a slash in the date format makes
+  subfolders on demand); nothing else is created if the save fails. Added while writing `workspace`, with a test.

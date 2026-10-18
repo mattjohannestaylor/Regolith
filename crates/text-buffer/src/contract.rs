@@ -93,7 +93,10 @@ pub struct Selection {
 impl Selection {
     /// A collapsed selection (a caret).
     pub fn caret(at: usize) -> Selection {
-        Selection { anchor: at, head: at }
+        Selection {
+            anchor: at,
+            head: at,
+        }
     }
 
     /// Whether anchor and head coincide.
@@ -149,10 +152,18 @@ pub struct Transaction {
 
 impl Transaction {
     /// A transaction with one change and a collapsed caret after it.
-    pub fn single(range: Range<usize>, insert: &str, selection_before: Selection, origin: Origin) -> Transaction {
+    pub fn single(
+        range: Range<usize>,
+        insert: &str,
+        selection_before: Selection,
+        origin: Origin,
+    ) -> Transaction {
         let caret = range.start + insert.len();
         Transaction {
-            changes: vec![Change { range, insert: insert.to_string() }],
+            changes: vec![Change {
+                range,
+                insert: insert.to_string(),
+            }],
             selection_before: vec![selection_before],
             selection_after: vec![Selection::caret(caret)],
             origin,
@@ -363,7 +374,12 @@ mod tests {
     use super::*;
 
     fn applied(deltas: Vec<EditDelta>) -> Applied {
-        Applied { old_version: Version(0), new_version: Version(1), deltas, selection: Vec::new() }
+        Applied {
+            old_version: Version(0),
+            new_version: Version(1),
+            deltas,
+            selection: Vec::new(),
+        }
     }
 
     #[test]
@@ -384,14 +400,23 @@ mod tests {
     #[test]
     fn single_transaction_puts_the_caret_after_the_insert() {
         let tx = Transaction::single(2..4, "xyz", Selection::caret(2), Origin::Typing);
-        assert_eq!(tx.changes, vec![Change { range: 2..4, insert: "xyz".to_string() }]);
+        assert_eq!(
+            tx.changes,
+            vec![Change {
+                range: 2..4,
+                insert: "xyz".to_string()
+            }]
+        );
         assert_eq!(tx.selection_after, vec![Selection::caret(5)]);
     }
 
     #[test]
     fn map_offset_through_an_insertion() {
         // "abcdef", insert "XX" at 3 -> "abcXXdef".
-        let a = applied(vec![EditDelta { range: 3..3, new_len: 2 }]);
+        let a = applied(vec![EditDelta {
+            range: 3..3,
+            new_len: 2,
+        }]);
         assert_eq!(a.map_offset(2, Assoc::Before), 2);
         assert_eq!(a.map_offset(3, Assoc::Before), 3);
         assert_eq!(a.map_offset(3, Assoc::After), 5);
@@ -402,14 +427,20 @@ mod tests {
     #[test]
     fn map_offset_through_a_deletion_and_a_replacement() {
         // "abcdef", delete 1..3 -> "adef".
-        let del = applied(vec![EditDelta { range: 1..3, new_len: 0 }]);
+        let del = applied(vec![EditDelta {
+            range: 1..3,
+            new_len: 0,
+        }]);
         assert_eq!(del.map_offset(1, Assoc::After), 1);
         assert_eq!(del.map_offset(2, Assoc::Before), 1);
         assert_eq!(del.map_offset(2, Assoc::After), 1);
         assert_eq!(del.map_offset(3, Assoc::Before), 1);
         assert_eq!(del.map_offset(5, Assoc::Before), 3);
         // Replace 1..3 with three bytes -> shifts later offsets by one.
-        let rep = applied(vec![EditDelta { range: 1..3, new_len: 3 }]);
+        let rep = applied(vec![EditDelta {
+            range: 1..3,
+            new_len: 3,
+        }]);
         assert_eq!(rep.map_offset(2, Assoc::Before), 1);
         assert_eq!(rep.map_offset(2, Assoc::After), 4);
         assert_eq!(rep.map_offset(3, Assoc::Before), 4);
@@ -419,7 +450,16 @@ mod tests {
     #[test]
     fn map_offset_through_several_changes() {
         // Insert 2 bytes at 1, delete 4..6.
-        let a = applied(vec![EditDelta { range: 1..1, new_len: 2 }, EditDelta { range: 4..6, new_len: 0 }]);
+        let a = applied(vec![
+            EditDelta {
+                range: 1..1,
+                new_len: 2,
+            },
+            EditDelta {
+                range: 4..6,
+                new_len: 0,
+            },
+        ]);
         assert_eq!(a.map_offset(0, Assoc::Before), 0);
         assert_eq!(a.map_offset(3, Assoc::Before), 5);
         assert_eq!(a.map_offset(6, Assoc::Before), 6);

@@ -11,14 +11,16 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use regolith_markdown_testkit::DEFAULT_SEED;
 use regolith_markdown_testkit::a11y::walkthrough_text;
 use regolith_markdown_testkit::digest::{digest_file, digest_report};
 use regolith_markdown_testkit::images::{manifest, manifest_text, render};
 use regolith_markdown_testkit::notes::{f1, f2, f3};
-use regolith_markdown_testkit::roundtrip::{fixtures_dir, generate_script, load_corpus, script_text};
+use regolith_markdown_testkit::roundtrip::{
+    fixtures_dir, generate_script, load_corpus, script_text,
+};
 use regolith_markdown_testkit::scripts::mixed_script_note;
 use regolith_markdown_testkit::vaultgen::VaultSpec;
-use regolith_markdown_testkit::DEFAULT_SEED;
 
 const USAGE: &str = "usage:
   regolith-fixtures list
@@ -62,7 +64,10 @@ fn generate(seed: u64, out: &Path, notes: usize, which: &[String]) -> std::io::R
         for entry in manifest(seed) {
             match render(seed, &entry) {
                 Some(bytes) => write(&dir.join(&entry.file_name), &bytes)?,
-                None => println!("skipped {} (no encoder for {:?} yet, see D44)", entry.file_name, entry.format),
+                None => println!(
+                    "skipped {} (no encoder for {:?} yet, see D44)",
+                    entry.file_name, entry.format
+                ),
             }
         }
     }
@@ -70,7 +75,10 @@ fn generate(seed: u64, out: &Path, notes: usize, which: &[String]) -> std::io::R
         for file in load_corpus()? {
             if let Ok(text) = std::str::from_utf8(&file.bytes) {
                 let script = generate_script(seed, text, 1000);
-                write(&out.join("f6").join(format!("{}.edits.txt", file.name)), script_text(&script).as_bytes())?;
+                write(
+                    &out.join("f6").join(format!("{}.edits.txt", file.name)),
+                    script_text(&script).as_bytes(),
+                )?;
             }
         }
     }
@@ -81,7 +89,12 @@ fn generate(seed: u64, out: &Path, notes: usize, which: &[String]) -> std::io::R
     if which.iter().any(|w| w == "vault") {
         let spec = VaultSpec::new(seed, notes);
         let written = spec.write_to(&out.join("vault"))?;
-        println!("wrote {} files of a {}-note vault under {}", written, notes, out.join("vault").display());
+        println!(
+            "wrote {} files of a {}-note vault under {}",
+            written,
+            notes,
+            out.join("vault").display()
+        );
     }
     Ok(())
 }
@@ -108,7 +121,9 @@ fn run(args: &[String]) -> Result<(), String> {
             "--notes" => {
                 i += 1;
                 let value = args.get(i).ok_or("--notes needs a value")?;
-                notes = value.parse().map_err(|_| format!("bad note count {value:?}"))?;
+                notes = value
+                    .parse()
+                    .map_err(|_| format!("bad note count {value:?}"))?;
             }
             "--write" => write_digests = true,
             other => which.push(other.to_string()),
@@ -117,8 +132,12 @@ fn run(args: &[String]) -> Result<(), String> {
     }
     match command {
         "list" => {
-            println!("f1  generated note, 50 KB\nf2  generated note, 1 MB\nf3  generated note, 5 MB\nvault  synthetic vault (--notes N, default 1000; named explicitly, not part of all)");
-            println!("f4  mixed-script note\nf5  image manifest, PNG and SVG files\nf6  seeded edit scripts for the committed corpus\nf7  accessibility walkthrough");
+            println!(
+                "f1  generated note, 50 KB\nf2  generated note, 1 MB\nf3  generated note, 5 MB\nvault  synthetic vault (--notes N, default 1000; named explicitly, not part of all)"
+            );
+            println!(
+                "f4  mixed-script note\nf5  image manifest, PNG and SVG files\nf6  seeded edit scripts for the committed corpus\nf7  accessibility walkthrough"
+            );
             Ok(())
         }
         "generate" => generate(seed, &out, notes, &which).map_err(|e| e.to_string()),

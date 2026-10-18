@@ -1,0 +1,39 @@
+# media contract
+
+Requirements: REQ-IMG-1 to 5, REQ-DRAW-1 to 4. Code: `crates/media/src/contract.rs`.
+Tests: `crates/media/tests/acceptance.rs`.
+
+## What it is
+
+Plain data and pure functions around images: what a file is, where an ingested image goes and what it
+is called, link text and drag-resize, pixel operations for the image editor, the ingest pipeline, and the
+plan for a batch run. No workspace dependencies; it reads and writes no files. `workspace` takes the
+snapshot, writes and rewrites links (REQ-WIN-8).
+
+## Decisions `[A]`
+
+- **Detection**: raster formats and SVG by content (a JPEG named `.png` is a JPEG); audio, video,
+  `.drawio` and PDF by extension; a PDF also by header; HEIC is `Unknown` (as in Obsidian). A draw.io SVG
+  has a `content` attribute on the **root** element that holds an `mxfile` (REQ-DRAW-2 `[U]`).
+- **Pipeline**: never upscale, long edge default 2560, flat images (at most 1,024 distinct colors) stay
+  PNG, photographs become lossy; SVG passes through byte for byte; the hash is of the original bytes.
+- **Names**: `{note}`, `{note-slug}`, `{date}`, `{date:FORMAT}` (formatted by a callback), `{n}`, `{hash8}`,
+  `{original}`, `{ext}`; unknown variables stay; characters a file name cannot hold become `-`.
+- **Storage**: vault folder, next to the note, a subfolder named like the note, or a named subfolder.
+- **Links**: wikilink `![[a.webp|300]]`, markdown `![alt|300](path)` with `%20` for spaces; resizing
+  replaces a trailing size (`300` or `300x200`) and keeps an alias.
+- **Batch plan**: files already in the target format and non-raster files are skipped with a reason; a
+  taken name gets `-1`, `-2`; extensions become lowercase.
+- Rotation is clockwise in quarter turns; a fixed-aspect crop is the largest centered rectangle, sides
+  rounded down.
+
+## What the tests exercise
+
+Detection tables; sizes; flat versus photo; name templates; storage; links and resizing; hashes and
+reuse; ingest of generated PNGs (resize, small image, SVG, refusal); batch plans; crop, rotate, flip,
+resize and aspect crop on tiny bitmaps with exact pixels.
+
+## Not covered (pending)
+
+EXIF orientation and location stripping (needs JPEG fixtures), lossy encoders, SVG render goldens
+(resvg), annotation tools and free rotation, thumbnails (REQ-IMG-5), applying a batch.

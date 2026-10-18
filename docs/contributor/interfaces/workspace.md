@@ -1,0 +1,51 @@
+# workspace contract
+
+Requirements: REQ-WIN-1 to 10, REQ-DAILY-3, REQ-TPL-1 and 3, and the session-level parts of REQ-VLT-5
+(three-way merge for a dirty buffer) and REQ-VLT-7 (snapshot before a bulk rename). Invariants:
+INV-NOWRITE. Code: `crates/workspace/src/contract.rs`. Tests: `crates/workspace/tests/acceptance.rs`.
+Decision: D49.
+
+## What it is
+
+The headless middle layer between the cores and the windows. One process holds any number of vaults
+(`Workspace`); each open vault has one `Session` that owns everything with a cost: vault model,
+watcher, index, git service, documents. A window is only a presentation of a session (REQ-WIN-1). A
+**document** is per file per session and is shared by every view; **caret and scroll are per view**
+(REQ-WIN-2). Events are one stream per session; each window keeps a cursor, so every window sees the
+same events in the same order, and a rename is one `BulkApplied` event (REQ-WIN-8).
+
+Nothing here opens a window. `app-ui` attaches real windows to the handles. Time is a `Clock` trait
+so midnight rollover is testable. Single-instance handoff (REQ-WIN-4) uses a local endpoint in the
+runtime directory, never in a vault.
+
+## Decisions `[A]`
+
+- **One endpoint per user**, carrying the vault's canonical path in the request, not one endpoint per
+  vault: one process serves every vault, so a per-vault endpoint could not find it.
+- **A launch for an open vault focuses its most recently focused window**; `new_window` opens another.
+- **A rename that would edit a note with unsaved changes is refused** (`DirtyDocuments`), doing nothing.
+- **Saving a dirty buffer when the file changed on disk**: three-way merge by lines with the last saved
+  text as base; a clean merge is applied as one undoable step (`Origin::ExternalMerge`) and saved;
+  overlapping or adjacent edits are a conflict. The conflict view offers Reload, Overwrite, Save copy.
+- **The first edit of a new daily note creates the file**; opening it writes nothing (D35).
+  **The title of a daily note is its file name** for `{{title}}`. "New note from template" writes at
+  once and refuses to overwrite.
+- **Template folder** defaults to `.regolith/templates`; a folder at or below `.obsidian` is refused.
+- **Focus**: a blur snapshot fires only after every window of the vault has been unfocused for 500 ms.
+- **Layout** is `.regolith/state.toml`, written only by `save_layout`; the recent-vault list lives in
+  the platform state directory. Unknown keys in `state.toml` are ignored.
+- **Contract change D49**: `editor-core` re-exports the buffer types and `Editor` gains `to_bytes`,
+  `is_dirty`, `mark_saved`, `reload`; `vault-core::Vault::save` creates missing parent folders `[A]`.
+
+## What the tests exercise
+
+Session sharing and release; launch handling; one document, per-view caret, one event stream;
+close rules and recovery; moving tabs between windows; layout round trip; recent vaults; vault
+isolation; rename as one operation with snapshot, preview and refusal; restore; focus triggers;
+merge and conflict resolution; `merge3` as a table; daily notes (no write until typing, same note
+twice, midnight); templates.
+
+## Not covered
+
+Memory budgets with 1, 2 and 5 windows (a benchmark; live-object counts are tested), real windows,
+and real IPC on Windows.

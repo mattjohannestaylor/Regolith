@@ -1,0 +1,1689 @@
+//! Acceptance tests for `workspace` (task G0-6), written from the specification: REQ-WIN-1 to 10,
+//! REQ-DAILY-1 to 3, REQ-TPL-1, 3 and 4, the session-level parts of REQ-VLT-5 and REQ-VLT-7,
+//! and the criteria AC-WIN-1 to 6 and AC-DAILY-1.
+//!
+//! `new_workspace`, `merge3`, `acquire_instance`, `endpoint_name` and the layout functions are
+//! `todo!()` until Gate 1 task B8, so every test here fails until then and must pass unedited
+//! afterwards. Every test calls an entry point first. The tests write only inside temporary
+//! directories. Tests that need git build real repositories with the real `git` binary (as the `vcs`
+//! tests do) and give each repository a local identity.
+//!
+//! Where the specification is silent, the expectation is marked `[A]` and listed in
+//! `docs/contributor/interfaces/workspace.md`. AC-WIN-3 (memory with 1, 2 and 5 windows) is a
+//! benchmark and stays pending in `acceptance_pending.rs`.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use regolith_markdown_editor_core::{Origin, Selection, Transaction};
+use regolith_markdown_index::{SearchOptions, parse_query};
+use regolith_markdown_testkit::tempdir::{TempDir, tree_digest};
+use regolith_markdown_vault_core::{
+    CivilDate, CivilDateTime, DailySettings, DayDirection, VaultError, VaultPath,
+};
+use regolith_markdown_vcs::{CommitId, SnapshotTrigger};
+use regolith_markdown_workspace::{
+    BulkKind, Clock, ConflictChoice, EventSeq, Geometry, Instance, InstanceOptions, LaunchRequest,
+    Merge3, OpenedWindow, PaneLayout, PaneNode, SaveResult, Session, SessionEvent, SessionId,
+    SessionOptions, SplitDirection, TabLayout, UnsavedChoice, VaultLayout, ViewClosed, ViewId,
+    WindowClosed, WindowLayout, Workspace, WorkspaceError, WorkspaceOptions, acquire_instance,
+    endpoint_name, layout_from_toml, layout_to_toml, merge3, new_workspace,
+};
+
+// ---- helpers ---------------------------------------------------------------------------------------
+
+struct TestClock(Mutex<CivilDateTime>);
+
+impl Clock for TestClock {
+    fn now(&self) -> CivilDateTime {
+        *self.0.lock().expect("clock lock")
+    }
+}
+
+fn dt(year: i32, month: u8, day: u8, hour: u8, minute: u8) -> CivilDateTime {
+    CivilDateTime {
+        date: CivilDate { year, month, day },
+        hour,
+        minute,
+        second: 0,
+    }
+}
+
+fn date(year: i32, month: u8, day: u8) -> CivilDate {
+    CivilDate { year, month, day }
+}
+
+struct Env {
+    state: TempDir,
+    clock: Arc<TestClock>,
+    ws: Box<dyn Workspace>,
+}
+
+/// A workspace whose state directory and clock are the test's own. Calls the entry point first.
+fn env() -> Env {
+    let state = TempDir::new("ws-state").expect("temp dir");
+    let clock = Arc::new(TestClock(Mutex::new(dt(2026, 10, 15, 9, 30))));
+    let options = WorkspaceOptions {
+        state_dir: state.path().to_path_buf(),
+        clock: clock.clone(),
+        device: "test".to_string(),
+    };
+    let ws = new_workspace(options).expect("a workspace");
+    Env { state, clock, ws }
+}
+
+fn vp(path: &str) -> VaultPath {
+    VaultPath::new(path).expect("a valid vault path")
+}
+
+fn vault_with(files: &[(&str, &str)]) -> TempDir {
+    let dir = TempDir::new("vault").expect("temp dir");
+    for (path, content) in files {
+        dir.write(path, content.as_bytes())
+            .expect("write a fixture file");
+    }
+    dir
+}
+
+fn open(env: &mut Env, dir: &TempDir) -> OpenedWindow {
+    env.ws
+        .open_vault(dir.path(), &SessionOptions::default())
+        .expect("open the vault")
+}
+
+fn sess(ws: &mut dyn Workspace, id: SessionId) -> &mut dyn Session {
+    ws.session_mut(id).expect("the session is open")
+}
+
+/// Insert `text` at byte offset `at` in `view`, as an undo step of its own (not coalesced with typing).
+fn insert(s: &mut dyn Session, view: ViewId, at: usize, text: &str) {
+    let tx = Transaction::single(at..at, text, Selection::caret(at), Origin::Command);
+    s.apply(view, tx).expect("the edit applies");
+}
+
+fn text_of(s: &dyn Session, view: ViewId) -> String {
+    let doc = s.document_of(view).expect("the view shows a document");
+    s.editor(doc).expect("the document is open").text()
+}
+
+fn events(s: &dyn Session) -> Vec<SessionEvent> {
+    s.events_after(EventSeq(0))
+        .into_iter()
+        .map(|(_, e)| e)
+        .collect()
+}
+
+/// Poll the session until `done` holds, for at most five seconds.
+fn pump_until(s: &mut dyn Session, what: &str, done: impl Fn(&dyn Session) -> bool) {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(5) {
+        s.pump();
+        if done(&*s) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("timed out waiting for: {what}");
+}
+
+fn empty_config() -> PathBuf {
+    let path = std::env::temp_dir().join("regolith-empty-gitconfig");
+    let _ = std::fs::write(&path, b"");
+    path
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", empty_config())
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "init.defaultBranch=main",
+        ])
+        .args(args)
+        .output()
+        .expect("the git binary must be installed to run these tests");
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A vault that is a git repository with one commit holding `files`.
+fn git_vault(files: &[(&str, &str)]) -> TempDir {
+    let dir = vault_with(files);
+    git(dir.path(), &["init", "-q"]);
+    git(dir.path(), &["config", "user.name", "Test User"]);
+    git(dir.path(), &["config", "user.email", "test@example.com"]);
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "base"]);
+    dir
+}
+
+// ---- REQ-WIN-1, REQ-WIN-10, REQ-WIN-4: one session per vault -----------------------------------
+
+#[test]
+fn req_win_1_a_second_window_on_an_open_vault_shares_the_session() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n")]);
+    let first = open(&mut e, &dir);
+    assert!(
+        first.created_session,
+        "the first window creates the session"
+    );
+    // A second spelling of the same directory is the same vault.
+    let spelled = dir.path().join(".").join("");
+    let second =
+        e.ws.open_vault(&spelled, &SessionOptions::default())
+            .expect("open again");
+    assert!(!second.created_session);
+    assert_eq!(second.session, first.session);
+    assert_ne!(second.window, first.window);
+    assert_eq!(e.ws.stats().sessions, 1);
+    assert_eq!(e.ws.stats().watchers, 1, "no second watcher (AC-WIN-2)");
+    assert_eq!(e.ws.stats().indexes, 1, "no second index (AC-WIN-2)");
+    assert_eq!(e.ws.stats().windows, 2);
+    assert_eq!(e.ws.session_of(second.window), Some(first.session));
+}
+
+#[test]
+fn req_win_1_closing_the_last_window_releases_the_session() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n")]);
+    let w1 = open(&mut e, &dir);
+    let w2 = open(&mut e, &dir);
+    assert_eq!(
+        e.ws.close_window(w1.window, None),
+        Ok(WindowClosed::Closed {
+            session_released: false
+        })
+    );
+    assert_eq!(
+        e.ws.stats().watchers,
+        1,
+        "the session lives while a window is open"
+    );
+    assert_eq!(
+        e.ws.close_window(w2.window, None),
+        Ok(WindowClosed::Closed {
+            session_released: true
+        })
+    );
+    let stats = e.ws.stats();
+    assert_eq!(
+        (stats.sessions, stats.windows, stats.watchers, stats.indexes),
+        (0, 0, 0, 0)
+    );
+    assert!(e.ws.session(w1.session).is_none());
+    let again = open(&mut e, &dir);
+    assert!(again.created_session);
+    assert_ne!(again.session, w1.session, "identifiers are never reused");
+}
+
+#[test]
+fn req_win_4_handle_launch_focuses_or_opens_a_window_without_a_second_session() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n")]);
+    let canonical = std::fs::canonicalize(dir.path()).expect("canonical path");
+    let first = open(&mut e, &dir);
+    let focus =
+        e.ws.handle_launch(&LaunchRequest {
+            vault: Some(canonical.clone()),
+            new_window: false,
+        })
+        .expect("launch");
+    assert!(focus.focused_existing && !focus.created_session);
+    assert_eq!((focus.session, focus.window), (first.session, first.window));
+    assert_eq!(e.ws.stats().windows, 1);
+    let another =
+        e.ws.handle_launch(&LaunchRequest {
+            vault: Some(canonical),
+            new_window: true,
+        })
+        .expect("launch");
+    assert!(!another.focused_existing && !another.created_session);
+    assert_eq!(another.session, first.session);
+    assert_ne!(another.window, first.window);
+    let stats = e.ws.stats();
+    assert_eq!(
+        (stats.sessions, stats.windows, stats.watchers, stats.indexes),
+        (1, 2, 1, 1)
+    );
+}
+
+#[test]
+fn req_win_4_a_launch_for_a_closed_vault_opens_it() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n")]);
+    let canonical = std::fs::canonicalize(dir.path()).expect("canonical path");
+    let out =
+        e.ws.handle_launch(&LaunchRequest {
+            vault: Some(canonical),
+            new_window: false,
+        })
+        .expect("launch");
+    assert!(out.created_session && !out.focused_existing);
+    assert_eq!(e.ws.stats().sessions, 1);
+}
+
+#[test]
+fn req_win_4_the_endpoint_name_is_stable_short_and_per_user() {
+    let a = endpoint_name("alice");
+    assert_eq!(a, endpoint_name("alice"), "deterministic");
+    assert_ne!(a, endpoint_name("bob"), "one endpoint per user");
+    assert!(
+        !a.contains('/') && !a.contains('\\') && !a.contains('\0'),
+        "no path separators: {a}"
+    );
+    assert!(
+        !a.is_empty() && a.len() <= 80,
+        "short enough for a socket path: {a}"
+    );
+}
+
+#[test]
+fn req_win_4_a_second_launch_is_handed_to_the_running_instance() {
+    let runtime = TempDir::new("runtime").expect("temp dir");
+    let vault = vault_with(&[("a.md", "alpha\n")]);
+    let before = tree_digest(vault.path()).expect("digest");
+    let options = InstanceOptions {
+        runtime_dir: runtime.path().to_path_buf(),
+        user: "alice".to_string(),
+    };
+    let canonical = std::fs::canonicalize(vault.path()).expect("canonical path");
+    let first = LaunchRequest {
+        vault: Some(canonical.clone()),
+        new_window: false,
+    };
+    let mut primary = match acquire_instance(&options, &first).expect("acquire") {
+        Instance::Primary(p) => p,
+        Instance::Forwarded => panic!("nothing was running, so the first launch is the instance"),
+    };
+    let second = LaunchRequest {
+        vault: Some(canonical),
+        new_window: true,
+    };
+    match acquire_instance(&options, &second).expect("acquire again") {
+        Instance::Forwarded => {}
+        Instance::Primary(_) => {
+            panic!("an instance is running, so the second launch hands over its request")
+        }
+    }
+    let start = Instant::now();
+    let mut received = Vec::new();
+    while received.is_empty() && start.elapsed() < Duration::from_secs(5) {
+        received = primary.poll_requests();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(received, vec![second], "the request arrives intact");
+    assert_eq!(
+        tree_digest(vault.path()).expect("digest"),
+        before,
+        "no lock file in the vault (INV-NOWRITE)"
+    );
+}
+
+#[test]
+fn req_win_10_five_windows_share_one_watcher_and_one_index_and_the_last_close_releases_both() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n")]);
+    let first = open(&mut e, &dir);
+    let mut windows = vec![first.window];
+    for _ in 0..4 {
+        windows.push(e.ws.new_window(first.session).expect("another window"));
+    }
+    let stats = e.ws.stats();
+    assert_eq!(
+        (stats.sessions, stats.windows, stats.watchers, stats.indexes),
+        (1, 5, 1, 1),
+        "AC-WIN-3, counted: one of each"
+    );
+    for w in &windows[..4] {
+        assert_eq!(
+            e.ws.close_window(*w, None),
+            Ok(WindowClosed::Closed {
+                session_released: false
+            })
+        );
+        assert_eq!((e.ws.stats().watchers, e.ws.stats().indexes), (1, 1));
+    }
+    assert_eq!(
+        e.ws.close_window(windows[4], None),
+        Ok(WindowClosed::Closed {
+            session_released: true
+        })
+    );
+    let stats = e.ws.stats();
+    assert_eq!(
+        (stats.sessions, stats.windows, stats.watchers, stats.indexes),
+        (0, 0, 0, 0),
+        "the last close releases both"
+    );
+}
+
+// ---- REQ-WIN-2 and AC-WIN-1: shared documents, per-view caret ------------------------------------
+
+#[test]
+fn req_win_2_views_of_one_document_agree_at_every_step() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\nbeta\n")]);
+    let w = open(&mut e, &dir);
+    let w2 = e.ws.new_window(w.session).expect("second window");
+    let w3 = e.ws.new_window(w.session).expect("third window");
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open");
+    assert_eq!(
+        s.open_document(&vp("a.md")),
+        Ok(doc),
+        "one document per file per session"
+    );
+    let views = [
+        s.attach_view(w.window, doc).expect("view 1"),
+        s.attach_view(w2, doc).expect("view 2"),
+        s.attach_view(w3, doc).expect("view 3"),
+    ];
+    assert_eq!(s.views_of(doc).len(), 3);
+    let agree = |s: &dyn Session, step: &str| {
+        let info = s.document(doc).expect("document");
+        for v in views {
+            assert_eq!(
+                text_of(s, v),
+                s.editor(doc).expect("editor").text(),
+                "{step}: text"
+            );
+        }
+        assert_eq!(
+            s.editor(doc).expect("editor").version(),
+            info.version,
+            "{step}: version"
+        );
+        info.dirty
+    };
+    assert!(!agree(&*s, "opened"), "opening does not dirty the document");
+    insert(s, views[0], 0, "X");
+    assert!(agree(&*s, "typed in window 1"));
+    insert(s, views[1], 1, "Y");
+    assert!(agree(&*s, "typed in window 2"));
+    assert!(
+        s.undo(views[2]).expect("undo").is_some(),
+        "undo from a third window undoes the edit of the second"
+    );
+    assert!(agree(&*s, "undo in window 3"));
+    assert!(s.redo(views[0]).expect("redo").is_some());
+    assert!(agree(&*s, "redo in window 1"));
+    s.undo(views[1]).expect("undo");
+    s.undo(views[1]).expect("undo");
+    assert!(
+        !agree(&*s, "undone back to the saved text"),
+        "undoing to the saved text is clean"
+    );
+}
+
+#[test]
+fn req_win_2_caret_and_scroll_belong_to_the_view() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\nbeta\ngamma\n")]);
+    let w = open(&mut e, &dir);
+    let w2 = e.ws.new_window(w.session).expect("second window");
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open");
+    let (a, b) = (
+        s.attach_view(w.window, doc).expect("view"),
+        s.attach_view(w2, doc).expect("view"),
+    );
+    s.set_view_selections(a, vec![Selection::caret(2)]);
+    s.set_view_selections(b, vec![Selection::caret(12)]);
+    s.set_view_scroll(a, 40.0);
+    s.set_view_scroll(b, 0.0);
+    insert(s, a, 0, "123");
+    assert_eq!(
+        s.view_selections(a),
+        vec![Selection::caret(3)],
+        "the editing view gets the transaction's own selection"
+    );
+    assert_eq!(
+        s.view_selections(b),
+        vec![Selection::caret(15)],
+        "the other view's caret moves with the text"
+    );
+    assert_eq!(
+        (s.view_scroll(a), s.view_scroll(b)),
+        (40.0, 0.0),
+        "scroll is per view"
+    );
+}
+
+#[test]
+fn req_win_2_every_window_reads_the_same_event_stream() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n")]);
+    let w = open(&mut e, &dir);
+    let w2 = e.ws.new_window(w.session).expect("second window");
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open");
+    let v1 = s.attach_view(w.window, doc).expect("view");
+    let _v2 = s.attach_view(w2, doc).expect("view");
+    let cursor = s
+        .events_after(EventSeq(0))
+        .last()
+        .map(|(seq, _)| *seq)
+        .unwrap_or(EventSeq(0));
+    insert(s, v1, 0, "X");
+    let seen_by_1 = s.events_after(cursor);
+    let seen_by_2 = s.events_after(cursor);
+    assert_eq!(
+        seen_by_1, seen_by_2,
+        "same events, same order, same positions"
+    );
+    let version = s.editor(doc).expect("editor").version();
+    assert!(
+        seen_by_1
+            .iter()
+            .any(|(_, ev)| *ev == SessionEvent::DocumentChanged { doc, version })
+    );
+    let positions: Vec<u64> = seen_by_1.iter().map(|(seq, _)| seq.0).collect();
+    assert!(
+        positions.windows(2).all(|p| p[0] < p[1]) && positions.iter().all(|p| *p > cursor.0),
+        "positions only grow"
+    );
+}
+
+// ---- REQ-WIN-3: closing windows and views --------------------------------------------------------
+
+#[test]
+fn req_win_3_closing_a_window_whose_dirty_document_is_open_elsewhere_does_not_prompt() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n")]);
+    let w = open(&mut e, &dir);
+    let w2 = e.ws.new_window(w.session).expect("second window");
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open");
+    let v1 = s.attach_view(w.window, doc).expect("view");
+    let _v2 = s.attach_view(w2, doc).expect("view");
+    insert(s, v1, 0, "X");
+    assert_eq!(
+        e.ws.close_window(w.window, None),
+        Ok(WindowClosed::Closed {
+            session_released: false
+        })
+    );
+    let s = sess(&mut *e.ws, w.session);
+    let info = s.document(doc).expect("the document survives");
+    assert!(info.dirty && info.views == 1, "still dirty, one view left");
+}
+
+#[test]
+fn req_win_3_the_last_view_of_a_dirty_document_asks_and_obeys() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n"), ("b.md", "beta\n")]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let (da, db) = (
+        s.open_document(&vp("a.md")).expect("open"),
+        s.open_document(&vp("b.md")).expect("open"),
+    );
+    let (va, vb) = (
+        s.attach_view(w.window, da).expect("view"),
+        s.attach_view(w.window, db).expect("view"),
+    );
+    insert(s, va, 0, "X");
+    insert(s, vb, 0, "Y");
+    assert_eq!(
+        s.close_view(va, None),
+        Ok(ViewClosed::NeedsDecision),
+        "nothing closed without a choice"
+    );
+    assert!(s.document_of(va).is_some());
+    assert_eq!(
+        s.close_view(va, Some(UnsavedChoice::Save)),
+        Ok(ViewClosed::Closed {
+            document_released: true
+        })
+    );
+    assert_eq!(
+        s.close_view(vb, Some(UnsavedChoice::Discard)),
+        Ok(ViewClosed::Closed {
+            document_released: true
+        })
+    );
+    assert_eq!(
+        dir.read("a.md").expect("read"),
+        b"Xalpha\n",
+        "Save wrote the edit"
+    );
+    assert_eq!(
+        dir.read("b.md").expect("read"),
+        b"beta\n",
+        "Discard wrote nothing"
+    );
+    // A window close reports the same thing.
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("b.md")).expect("open");
+    let v = s.attach_view(w.window, doc).expect("view");
+    insert(s, v, 0, "Z");
+    assert_eq!(
+        e.ws.close_window(w.window, None),
+        Ok(WindowClosed::NeedsDecision {
+            documents: vec![doc]
+        })
+    );
+    assert_eq!(
+        e.ws.close_window(w.window, Some(UnsavedChoice::Discard)),
+        Ok(WindowClosed::Closed {
+            session_released: true
+        })
+    );
+    assert_eq!(dir.read("b.md").expect("read"), b"beta\n");
+}
+
+#[test]
+fn req_win_3_recovery_snapshots_are_per_document_and_survive_closing_a_window() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n")]);
+    let w = open(&mut e, &dir);
+    let w2 = e.ws.new_window(w.session).expect("second window");
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open");
+    let v1 = s.attach_view(w.window, doc).expect("view");
+    let _v2 = s.attach_view(w2, doc).expect("view");
+    insert(s, v1, 0, "unsaved ");
+    assert_eq!(
+        s.flush_recovery(),
+        Ok(1),
+        "one dirty document, one recovery snapshot"
+    );
+    e.ws.close_window(w.window, None).expect("close");
+    let s = sess(&mut *e.ws, w.session);
+    let pending = s.pending_recovery().expect("pending");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].path, vp("a.md"));
+    assert!(String::from_utf8_lossy(&pending[0].bytes).starts_with("unsaved alpha"));
+}
+
+// ---- REQ-WIN-5: window commands ------------------------------------------------------------------
+
+#[test]
+fn req_win_5_a_tab_moves_to_a_new_window_with_its_history_and_caret() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n")]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open");
+    let v = s.attach_view(w.window, doc).expect("view");
+    insert(s, v, 0, "X");
+    s.set_view_selections(v, vec![Selection::caret(4)]);
+    s.set_view_scroll(v, 12.0);
+    let (nw, nv) = e.ws.move_tab_to_new_window(v).expect("move");
+    let s = sess(&mut *e.ws, w.session);
+    assert_eq!(s.document_of(nv), Some(doc), "same document: no reload");
+    assert_eq!(s.window_of(nv), Some(nw));
+    assert_eq!(s.document_of(v), None, "the old view is gone");
+    assert_eq!(s.view_selections(nv), vec![Selection::caret(4)]);
+    assert_eq!(s.view_scroll(nv), 12.0);
+    assert!(
+        s.document(doc).expect("doc").dirty,
+        "dirty state goes with it"
+    );
+    assert!(
+        s.undo(nv).expect("undo").is_some(),
+        "undo history goes with it"
+    );
+    assert_eq!(e.ws.session_of(nw), Some(w.session));
+}
+
+#[test]
+fn req_win_5_a_tab_moves_to_an_existing_window() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n")]);
+    let w = open(&mut e, &dir);
+    let w2 = e.ws.new_window(w.session).expect("second window");
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open");
+    let v = s.attach_view(w.window, doc).expect("view");
+    let moved = e.ws.move_tab_to_window(v, w2).expect("move");
+    let s = sess(&mut *e.ws, w.session);
+    assert_eq!(s.window_of(moved), Some(w2));
+    assert_eq!(s.views_of(doc), vec![moved]);
+}
+
+#[test]
+fn req_win_5_a_vault_opens_in_an_existing_window() {
+    let mut e = env();
+    let (a, b) = (
+        vault_with(&[("a.md", "alpha\n")]),
+        vault_with(&[("b.md", "beta\n")]),
+    );
+    let wa = open(&mut e, &a);
+    let moved =
+        e.ws.open_vault_in_window(wa.window, b.path(), &SessionOptions::default())
+            .expect("open in this window");
+    assert_eq!(moved.window, wa.window, "the same window");
+    assert_ne!(moved.session, wa.session);
+    assert!(moved.created_session);
+    assert!(
+        e.ws.session(wa.session).is_none(),
+        "the first vault had no other window, so it is released"
+    );
+    let stats = e.ws.stats();
+    assert_eq!(
+        (stats.sessions, stats.windows, stats.watchers, stats.indexes),
+        (1, 1, 1, 1)
+    );
+}
+
+#[test]
+fn req_win_5_a_window_with_the_last_view_of_a_dirty_document_cannot_leave_its_vault() {
+    let mut e = env();
+    let (a, b) = (
+        vault_with(&[("a.md", "alpha\n")]),
+        vault_with(&[("b.md", "beta\n")]),
+    );
+    let wa = open(&mut e, &a);
+    let s = sess(&mut *e.ws, wa.session);
+    let doc = s.open_document(&vp("a.md")).expect("open");
+    let v = s.attach_view(wa.window, doc).expect("view");
+    insert(s, v, 0, "X");
+    let result =
+        e.ws.open_vault_in_window(wa.window, b.path(), &SessionOptions::default());
+    assert_eq!(
+        result,
+        Err(WorkspaceError::DirtyDocuments(vec![vp("a.md")]))
+    );
+    assert!(e.ws.session(wa.session).is_some(), "nothing was lost");
+}
+
+// ---- REQ-WIN-6 and AC-WIN-5: layout and recent vaults ------------------------------------------
+
+fn sample_layout() -> VaultLayout {
+    let tab = |name: &str, caret: usize, scroll: f32| TabLayout {
+        path: vp(name),
+        mode: regolith_markdown_editor_core::EditorMode::LivePreview,
+        selections: vec![Selection {
+            anchor: caret,
+            head: caret + 2,
+        }],
+        scroll,
+        folds: vec![4..9, 20..31],
+    };
+    let left = PaneNode::Leaf(PaneLayout {
+        tabs: vec![tab("a.md", 3, 0.5), tab("notes/b.md", 0, 120.0)],
+        active: 1,
+    });
+    let right = PaneNode::Leaf(PaneLayout {
+        tabs: vec![tab("c.md", 7, 0.0)],
+        active: 0,
+    });
+    VaultLayout {
+        windows: vec![
+            WindowLayout {
+                geometry: Some(Geometry {
+                    x: -20,
+                    y: 40,
+                    width: 1200,
+                    height: 800,
+                    maximized: false,
+                }),
+                root: PaneNode::Split {
+                    direction: SplitDirection::Horizontal,
+                    ratio: 0.25,
+                    first: Box::new(left),
+                    second: Box::new(right),
+                },
+            },
+            WindowLayout {
+                geometry: None,
+                root: PaneNode::Leaf(PaneLayout {
+                    tabs: vec![],
+                    active: 0,
+                }),
+            },
+        ],
+    }
+}
+
+#[test]
+fn req_win_6_a_layout_survives_a_round_trip_through_toml() {
+    let layout = sample_layout();
+    let text = layout_to_toml(&layout);
+    assert_eq!(
+        layout_from_toml(&text),
+        Ok(layout.clone()),
+        "windows, panes, tabs, folds, geometry"
+    );
+    assert_eq!(
+        layout_to_toml(&layout),
+        text,
+        "writing is deterministic, so the file does not churn"
+    );
+}
+
+#[test]
+fn req_win_6_a_damaged_or_newer_state_file_never_panics() {
+    let layout = sample_layout();
+    assert_eq!(
+        layout_from_toml(""),
+        Ok(VaultLayout::default()),
+        "an empty file is an empty layout"
+    );
+    let newer = format!("{}\nsome_future_key = 1\n", layout_to_toml(&layout));
+    assert_eq!(
+        layout_from_toml(&newer),
+        Ok(layout),
+        "keys from a newer version are ignored"
+    );
+    assert!(
+        matches!(
+            layout_from_toml("[[[ not toml"),
+            Err(WorkspaceError::Layout(_))
+        ),
+        "damaged text is an error, not a panic"
+    );
+}
+
+#[test]
+fn req_win_6_opening_a_vault_writes_nothing_and_saving_the_layout_creates_only_state_toml() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n"), ("notes/b.md", "beta\n")]);
+    let before_digest = tree_digest(dir.path()).expect("digest");
+    let before_list = dir.list().expect("list");
+    let w = open(&mut e, &dir);
+    assert_eq!(
+        tree_digest(dir.path()).expect("digest"),
+        before_digest,
+        "opening creates nothing, not even .regolith/ (REQ-VLT-1)"
+    );
+    let layout = sample_layout();
+    sess(&mut *e.ws, w.session)
+        .save_layout(&layout)
+        .expect("save");
+    let mut after = dir.list().expect("list");
+    after.retain(|p| !before_list.contains(p));
+    assert!(
+        after.iter().all(|p| p.starts_with(".regolith")),
+        "only .regolith/ gains files: {after:?}"
+    );
+    assert!(
+        dir.read(".regolith/state.toml").is_ok(),
+        "the layout is in .regolith/state.toml"
+    );
+    assert_eq!(sess(&mut *e.ws, w.session).load_layout(), Ok(Some(layout)));
+}
+
+#[test]
+fn req_win_6_the_layout_is_restored_after_every_window_closed() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n")]);
+    let w = open(&mut e, &dir);
+    let layout = sample_layout();
+    sess(&mut *e.ws, w.session)
+        .save_layout(&layout)
+        .expect("save");
+    e.ws.close_window(w.window, None).expect("close");
+    assert_eq!(e.ws.stats().sessions, 0);
+    let again = open(&mut e, &dir);
+    assert_eq!(
+        sess(&mut *e.ws, again.session).load_layout(),
+        Ok(Some(layout)),
+        "AC-WIN-5"
+    );
+}
+
+#[test]
+fn req_win_6_a_vault_without_a_stored_layout_has_none() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n")]);
+    let w = open(&mut e, &dir);
+    assert_eq!(sess(&mut *e.ws, w.session).load_layout(), Ok(None));
+}
+
+#[test]
+fn req_win_6_recent_vaults_live_in_the_state_directory_not_in_a_vault() {
+    let mut e = env();
+    let (a, b) = (
+        vault_with(&[("a.md", "alpha\n")]),
+        vault_with(&[("b.md", "beta\n")]),
+    );
+    let (ca, cb) = (
+        std::fs::canonicalize(a.path()).expect("canonical"),
+        std::fs::canonicalize(b.path()).expect("canonical"),
+    );
+    open(&mut e, &a);
+    open(&mut e, &b);
+    assert_eq!(
+        e.ws.recent_vaults(),
+        vec![cb.clone(), ca.clone()],
+        "most recent first"
+    );
+    open(&mut e, &a);
+    assert_eq!(
+        e.ws.recent_vaults(),
+        vec![ca.clone(), cb.clone()],
+        "opening again moves it to the front, with no duplicate"
+    );
+    assert!(
+        !e.state.list().expect("list").is_empty(),
+        "the list is stored in the state directory"
+    );
+    assert!(
+        a.list().expect("list").iter().all(|p| p == "a.md"),
+        "nothing was added to the vault"
+    );
+    // A new process with the same state directory remembers.
+    let options = WorkspaceOptions {
+        state_dir: e.state.path().to_path_buf(),
+        clock: e.clock.clone(),
+        device: "test".to_string(),
+    };
+    let mut fresh = new_workspace(options).expect("a second workspace");
+    assert_eq!(fresh.recent_vaults(), vec![ca, cb.clone()]);
+    fresh.forget_recent(&cb).expect("forget");
+    assert_eq!(fresh.recent_vaults().len(), 1);
+}
+
+// ---- REQ-WIN-7: vaults are isolated --------------------------------------------------------------
+
+#[test]
+fn req_win_7_vaults_do_not_share_search_links_or_files() {
+    let mut e = env();
+    let a = vault_with(&[
+        ("one.md", "mentions zebra only here\n"),
+        ("link.md", "see [[OnlyInB]]\n"),
+    ]);
+    let b = vault_with(&[
+        ("OnlyInB.md", "a quokka lives here\n"),
+        ("two.md", "also a zebra\n"),
+    ]);
+    let wa = open(&mut e, &a);
+    let wb = open(&mut e, &b);
+    assert_ne!(wa.session, wb.session);
+    let hits = |e: &Env, s: SessionId, q: &str| -> Vec<String> {
+        let session = e.ws.session(s).expect("session");
+        session
+            .index()
+            .search(&parse_query(q), &SearchOptions::default())
+            .expect("search")
+            .into_iter()
+            .map(|h| h.path)
+            .collect()
+    };
+    assert_eq!(
+        hits(&e, wa.session, "zebra"),
+        vec!["one.md".to_string()],
+        "vault A finds only its own note"
+    );
+    assert_eq!(hits(&e, wb.session, "zebra"), vec!["two.md".to_string()]);
+    assert!(
+        hits(&e, wa.session, "quokka").is_empty(),
+        "no cross-vault search"
+    );
+    let unresolved =
+        e.ws.session(wa.session)
+            .expect("session")
+            .index()
+            .unresolved_links();
+    assert_eq!(
+        unresolved.len(),
+        1,
+        "[[OnlyInB]] does not resolve into the other vault"
+    );
+    assert!(
+        e.ws.session(wa.session)
+            .expect("session")
+            .index()
+            .file_count()
+            == 2
+    );
+    assert!(
+        e.ws.session(wb.session)
+            .expect("session")
+            .index()
+            .file_count()
+            == 2
+    );
+}
+
+// ---- REQ-WIN-8, REQ-VLT-7, AC-WIN-6: bulk operations ---------------------------------------------
+
+fn rename_vault() -> TempDir {
+    vault_with(&[
+        ("old.md", "# Old\n"),
+        ("ref.md", "see [[old]] and [[old|the old note]]\n"),
+        ("other.md", "nothing\n"),
+    ])
+}
+
+#[test]
+fn req_win_8_a_rename_is_one_operation_that_every_window_sees_the_same_way() {
+    let mut e = env();
+    let dir = rename_vault();
+    let w = open(&mut e, &dir);
+    let w2 = e.ws.new_window(w.session).expect("second window");
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("ref.md")).expect("open");
+    let (v1, v2) = (
+        s.attach_view(w.window, doc).expect("view"),
+        s.attach_view(w2, doc).expect("view"),
+    );
+    let cursor = s
+        .events_after(EventSeq(0))
+        .last()
+        .map(|(seq, _)| *seq)
+        .unwrap_or(EventSeq(0));
+    let report = s.rename(&vp("old.md"), &vp("new.md")).expect("rename");
+    assert!(report.edited.contains(&vp("ref.md")));
+    let after = s.events_after(cursor);
+    let bulk: Vec<&SessionEvent> = after
+        .iter()
+        .map(|(_, ev)| ev)
+        .filter(|ev| matches!(ev, SessionEvent::BulkApplied(_)))
+        .collect();
+    assert_eq!(
+        bulk.len(),
+        1,
+        "one event for the whole operation, read by every window"
+    );
+    assert_eq!(
+        bulk[0],
+        &SessionEvent::BulkApplied(BulkKind::Rename {
+            from: vp("old.md"),
+            to: vp("new.md"),
+            edited: vec![vp("ref.md")]
+        })
+    );
+    for v in [v1, v2] {
+        let text = text_of(&*s, v);
+        assert!(
+            text.contains("[[new]]")
+                && text.contains("[[new|the old note]]")
+                && !text.contains("[[old"),
+            "{text:?}"
+        );
+    }
+    assert!(
+        !s.document(doc).expect("doc").dirty,
+        "the rewrite is on disk, so the open document is clean"
+    );
+    let on_disk = String::from_utf8(dir.read("ref.md").expect("read")).expect("utf-8");
+    assert_eq!(on_disk, text_of(&*s, v1), "buffer and disk agree");
+    assert!(dir.read("new.md").is_ok() && dir.read("old.md").is_err());
+}
+
+#[test]
+fn req_win_8_an_open_renamed_note_keeps_its_document_and_changes_path() {
+    let mut e = env();
+    let dir = rename_vault();
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("old.md")).expect("open");
+    let _v = s.attach_view(w.window, doc).expect("view");
+    s.rename(&vp("old.md"), &vp("new.md")).expect("rename");
+    assert_eq!(
+        s.document(doc).expect("the document survives").path,
+        vp("new.md")
+    );
+    assert_eq!(
+        s.open_document(&vp("new.md")),
+        Ok(doc),
+        "the new path finds the same document"
+    );
+}
+
+#[test]
+fn req_vlt_7_a_rename_takes_a_snapshot_first_and_applies_as_one_operation() {
+    let mut e = env();
+    let dir = git_vault(&[("old.md", "# Old\n"), ("ref.md", "see [[old]]\n")]);
+    // An uncommitted change, so that there is something for the snapshot to hold.
+    dir.write("ref.md", b"see [[old]] today\n").expect("write");
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    s.rename(&vp("old.md"), &vp("new.md")).expect("rename");
+    let vcs = s.vcs().expect("the vault is in a repository");
+    let snapshots = vcs.snapshots().expect("snapshots");
+    assert_eq!(snapshots.len(), 1, "one snapshot, taken before the rename");
+    assert_eq!(
+        snapshots[0].trigger,
+        SnapshotTrigger::BeforeBulk("rename".to_string())
+    );
+    let before = vcs
+        .file_at(&snapshots[0].commit, &vp("ref.md"))
+        .expect("file_at")
+        .expect("the file was in the snapshot");
+    assert_eq!(
+        String::from_utf8_lossy(&before),
+        "see [[old]] today\n",
+        "the snapshot holds the text before the rename"
+    );
+    assert_eq!(
+        dir.read("ref.md").expect("read"),
+        b"see [[new]] today\n",
+        "and the disk holds the text after it"
+    );
+}
+
+#[test]
+fn req_vlt_7_the_preview_writes_nothing() {
+    let mut e = env();
+    let dir = rename_vault();
+    let w = open(&mut e, &dir);
+    let before = tree_digest(dir.path()).expect("digest");
+    let plan = sess(&mut *e.ws, w.session)
+        .plan_rename(&vp("old.md"), &vp("new.md"))
+        .expect("plan");
+    assert!(plan.edits.iter().any(|edit| edit.path == vp("ref.md")));
+    assert_eq!(tree_digest(dir.path()).expect("digest"), before);
+}
+
+#[test]
+fn req_vlt_7_a_rename_that_would_edit_an_unsaved_note_is_refused_and_does_nothing() {
+    let mut e = env();
+    let dir = rename_vault();
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("ref.md")).expect("open");
+    let v = s.attach_view(w.window, doc).expect("view");
+    insert(s, v, 0, "draft ");
+    let before = tree_digest(dir.path()).expect("digest");
+    assert_eq!(
+        s.rename(&vp("old.md"), &vp("new.md")),
+        Err(WorkspaceError::DirtyDocuments(vec![vp("ref.md")]))
+    );
+    assert_eq!(
+        tree_digest(dir.path()).expect("digest"),
+        before,
+        "nothing was done"
+    );
+    assert!(
+        s.document(doc).expect("doc").dirty,
+        "and the user's edit is intact"
+    );
+}
+
+#[test]
+fn req_win_8_restore_replaces_the_buffer_in_one_undoable_step_after_a_snapshot() {
+    let mut e = env();
+    let dir = git_vault(&[("a.md", "one\n")]);
+    let first = CommitId(git(dir.path(), &["rev-parse", "HEAD"]));
+    dir.write("a.md", b"two\n").expect("write");
+    git(dir.path(), &["commit", "-q", "-am", "second"]);
+    dir.write("a.md", b"three\n").expect("write");
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open");
+    let v = s.attach_view(w.window, doc).expect("view");
+    s.restore(v, &first).expect("restore");
+    assert_eq!(text_of(&*s, v), "one\n");
+    assert!(
+        s.document(doc).expect("doc").dirty,
+        "restoring edits the buffer; the user saves"
+    );
+    assert_eq!(
+        dir.read("a.md").expect("read"),
+        b"three\n",
+        "the file is untouched until then"
+    );
+    let snapshots = s.vcs().expect("repository").snapshots().expect("snapshots");
+    assert_eq!(
+        snapshots.len(),
+        1,
+        "the text before the restore was snapshotted"
+    );
+    assert_eq!(
+        snapshots[0].trigger,
+        SnapshotTrigger::BeforeBulk("restore".to_string())
+    );
+    assert!(s.undo(v).expect("undo").is_some());
+    assert_eq!(
+        text_of(&*s, v),
+        "three\n",
+        "one undo brings the old text back"
+    );
+    assert!(
+        events(&*s)
+            .iter()
+            .any(|ev| matches!(ev, SessionEvent::BulkApplied(BulkKind::Restore { .. })))
+    );
+}
+
+// ---- REQ-WIN-9 and AC-WIN-4: git triggers are per vault -----------------------------------------
+
+#[test]
+fn req_win_9_moving_between_windows_takes_no_snapshot_until_all_lose_focus() {
+    let mut e = env();
+    let dir = git_vault(&[("a.md", "one\n")]);
+    dir.write("a.md", b"edited\n").expect("write");
+    let w1 = open(&mut e, &dir);
+    let w2 = e.ws.new_window(w1.session).expect("window");
+    let w3 = e.ws.new_window(w1.session).expect("window");
+    let s = sess(&mut *e.ws, w1.session);
+    // Scripted focus: 1, then 2, then 3, then back to 1. The old window loses focus a moment before
+    // the new one gains it, so for 50 ms no window has focus (less than the 500 ms debounce).
+    s.window_focus_changed(w1.window, true, 0);
+    assert!(s.run_due_snapshots(100).expect("run").is_empty());
+    for (from, to, t) in [
+        (w1.window, w2, 1_000),
+        (w2, w3, 2_000),
+        (w3, w1.window, 3_000),
+    ] {
+        s.window_focus_changed(from, false, t);
+        assert!(
+            s.run_due_snapshots(t + 20).expect("run").is_empty(),
+            "inside the debounce time"
+        );
+        s.window_focus_changed(to, true, t + 50);
+        assert!(
+            s.run_due_snapshots(t + 600).expect("run").is_empty(),
+            "a handover between windows is not a blur"
+        );
+    }
+    assert!(
+        s.vcs()
+            .expect("repository")
+            .snapshots()
+            .expect("snapshots")
+            .is_empty(),
+        "AC-WIN-4: no snapshot yet"
+    );
+    s.window_focus_changed(w1.window, false, 10_000);
+    assert!(
+        s.run_due_snapshots(10_100).expect("run").is_empty(),
+        "debounced: 500 ms have not passed"
+    );
+    assert_eq!(
+        s.run_due_snapshots(10_600).expect("run"),
+        vec![SnapshotTrigger::FocusLost]
+    );
+    assert!(
+        s.run_due_snapshots(11_000).expect("run").is_empty(),
+        "it fires once per occasion"
+    );
+    assert_eq!(
+        s.vcs()
+            .expect("repository")
+            .snapshots()
+            .expect("snapshots")
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn req_win_9_a_vault_outside_git_takes_no_snapshots_and_says_nothing() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "one\n")]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    assert!(s.vcs().is_none());
+    s.window_focus_changed(w.window, true, 0);
+    s.window_focus_changed(w.window, false, 100);
+    assert_eq!(s.run_due_snapshots(10_000), Ok(vec![]));
+}
+
+// ---- REQ-VLT-5: external changes meet the document model ---------------------------------------
+
+const FIVE: &str = "one\ntwo\nthree\nfour\nfive\n";
+
+#[test]
+fn req_vlt_5_a_clean_buffer_reloads_silently_when_the_file_changes() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", FIVE)]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open");
+    let v = s.attach_view(w.window, doc).expect("view");
+    dir.write("a.md", b"changed outside\n").expect("write");
+    pump_until(s, "the clean buffer reloads", |s| {
+        s.editor(doc).map(|ed| ed.text()) == Some("changed outside\n".to_string())
+    });
+    assert!(!s.document(doc).expect("doc").dirty);
+    assert_eq!(text_of(&*s, v), "changed outside\n");
+    assert!(events(&*s).contains(&SessionEvent::DocumentReloaded(doc)));
+}
+
+#[test]
+fn req_vlt_5_a_dirty_buffer_with_an_external_change_is_three_way_merged() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", FIVE)]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open");
+    let v = s.attach_view(w.window, doc).expect("view");
+    insert(s, v, 0, "my ");
+    dir.write("a.md", "one\ntwo\nthree\nfour\nFIVE\n".as_bytes())
+        .expect("write");
+    assert_eq!(s.save(doc), Ok(SaveResult::SavedAfterMerge));
+    let expected = "my one\ntwo\nthree\nfour\nFIVE\n";
+    assert_eq!(text_of(&*s, v), expected, "both changes are in the buffer");
+    assert_eq!(
+        dir.read("a.md").expect("read"),
+        expected.as_bytes(),
+        "and on disk"
+    );
+    assert!(!s.document(doc).expect("doc").dirty);
+    assert!(events(&*s).contains(&SessionEvent::DocumentMerged(doc)));
+}
+
+#[test]
+fn req_vlt_5_a_conflict_waits_for_the_user_and_each_choice_does_what_it_says() {
+    for choice in ["reload", "overwrite", "copy"] {
+        let mut e = env();
+        let dir = vault_with(&[("a.md", FIVE)]);
+        let w = open(&mut e, &dir);
+        let s = sess(&mut *e.ws, w.session);
+        let doc = s.open_document(&vp("a.md")).expect("open");
+        let v = s.attach_view(w.window, doc).expect("view");
+        s.set_view_selections(v, vec![Selection::caret(4)]);
+        insert(s, v, 4, "MINE ");
+        dir.write("a.md", "one\nTHEIRS\nthree\nfour\nfive\n".as_bytes())
+            .expect("write");
+        assert_eq!(s.save(doc), Ok(SaveResult::Conflict), "{choice}");
+        assert_eq!(
+            dir.read("a.md").expect("read"),
+            b"one\nTHEIRS\nthree\nfour\nfive\n",
+            "a conflict writes nothing"
+        );
+        assert!(s.document(doc).expect("doc").in_conflict);
+        let sides = s.conflict(doc).expect("the sides");
+        assert_eq!(
+            (sides.base.as_str(), sides.mine.as_str()),
+            (FIVE, "one\nMINE two\nthree\nfour\nfive\n")
+        );
+        assert_eq!(sides.theirs, "one\nTHEIRS\nthree\nfour\nfive\n");
+        let choice_value = match choice {
+            "reload" => ConflictChoice::Reload,
+            "overwrite" => ConflictChoice::Overwrite,
+            _ => ConflictChoice::SaveCopy(vp("a (my version).md")),
+        };
+        s.resolve_conflict(doc, choice_value).expect("resolve");
+        assert!(!s.document(doc).expect("doc").in_conflict);
+        match choice {
+            "reload" => {
+                assert_eq!(text_of(&*s, v), sides.theirs);
+                assert!(!s.document(doc).expect("doc").dirty);
+            }
+            "overwrite" => assert_eq!(dir.read("a.md").expect("read"), sides.mine.as_bytes()),
+            _ => {
+                assert_eq!(
+                    dir.read("a (my version).md").expect("read"),
+                    sides.mine.as_bytes()
+                );
+                assert_eq!(
+                    text_of(&*s, v),
+                    sides.theirs,
+                    "[A] the buffer then shows the disk version"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn req_vlt_5_saving_a_clean_document_writes_nothing() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", FIVE)]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open");
+    let before = tree_digest(dir.path()).expect("digest");
+    assert_eq!(s.save(doc), Ok(SaveResult::Unchanged));
+    assert_eq!(
+        tree_digest(dir.path()).expect("digest"),
+        before,
+        "INV-NOWRITE: not even the modification time changes"
+    );
+}
+
+#[test]
+fn req_vlt_5_three_way_merge_follows_the_line_rules() {
+    let base = "a\nb\nc\nd\ne\n";
+    let clean = |m: Merge3, expected: &str| assert_eq!(m, Merge3::Clean(expected.to_string()));
+    clean(
+        merge3(base, "A\nb\nc\nd\ne\n", "a\nb\nc\nd\nE\n"),
+        "A\nb\nc\nd\nE\n",
+    );
+    clean(
+        merge3(base, "a\nX\nc\nd\ne\n", "a\nX\nc\nd\ne\n"),
+        "a\nX\nc\nd\ne\n",
+    );
+    clean(merge3(base, base, "a\nb\nC\nd\ne\n"), "a\nb\nC\nd\ne\n");
+    clean(merge3(base, "a\nb\nC\nd\ne\n", base), "a\nb\nC\nd\ne\n");
+    clean(
+        merge3(base, "b\nc\nd\ne\n", "a\nb\nc\nd\nE\n"),
+        "b\nc\nd\nE\n",
+    );
+    clean(
+        merge3(base, "a\nb\nnew\nc\nd\ne\n", "a\nb\nc\nd\nE\n"),
+        "a\nb\nnew\nc\nd\nE\n",
+    );
+    clean(merge3(base, "a\nb\nd\ne\n", "a\nb\nd\ne\n"), "a\nb\nd\ne\n");
+    clean(merge3(base, base, base), base);
+    clean(
+        merge3(
+            "a\r\nb\r\nc\r\nd\r\ne\r\n",
+            "A\r\nb\r\nc\r\nd\r\ne\r\n",
+            "a\r\nb\r\nc\r\nd\r\nE\r\n",
+        ),
+        "A\r\nb\r\nc\r\nd\r\nE\r\n",
+    );
+    clean(
+        merge3("a\nb\nc\nd\ne", "A\nb\nc\nd\ne", "a\nb\nc\nd\nE"),
+        "A\nb\nc\nd\nE",
+    );
+    let conflict = |m: Merge3| assert_eq!(m, Merge3::Conflict { regions: 1 });
+    conflict(merge3(base, "a\nb\nX\nd\ne\n", "a\nb\nY\nd\ne\n"));
+    conflict(merge3(base, "a\nB\nc\nd\ne\n", "a\nb\nC\nd\ne\n"));
+    conflict(merge3("a\nb\n", "a\nx\nb\n", "a\ny\nb\n"));
+    conflict(merge3(base, "a\nb\nd\ne\n", "a\nb\nC\nd\ne\n"));
+}
+
+// ---- REQ-DAILY and AC-DAILY-1 --------------------------------------------------------------------
+
+fn open_with(e: &mut Env, dir: &TempDir, options: &SessionOptions) -> OpenedWindow {
+    e.ws.open_vault(dir.path(), options)
+        .expect("open the vault")
+}
+
+#[test]
+fn req_daily_1_opening_todays_note_writes_nothing_until_the_user_types() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n")]);
+    let before = tree_digest(dir.path()).expect("digest");
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let note = s
+        .open_daily_note(w.window, None)
+        .expect("open today's note");
+    assert_eq!(note.path, vp("2026-10-15.md"), "the clock says 2026-10-15");
+    let info = s.document(note.doc).expect("doc");
+    assert!(
+        info.unsaved_new && !info.dirty,
+        "a new note exists first as an unsaved buffer"
+    );
+    assert_eq!(
+        s.close_view(note.view, None),
+        Ok(ViewClosed::Closed {
+            document_released: true
+        }),
+        "untouched: no prompt"
+    );
+    assert_eq!(
+        tree_digest(dir.path()).expect("digest"),
+        before,
+        "AC-DAILY-1: the tree is identical"
+    );
+    // Typing creates it.
+    let again = sess(&mut *e.ws, w.session)
+        .open_daily_note(w.window, None)
+        .expect("open again");
+    let s = sess(&mut *e.ws, w.session);
+    insert(s, again.view, 0, "- first thought\n");
+    assert_eq!(
+        dir.read("2026-10-15.md")
+            .expect("the first edit created the file"),
+        b"- first thought\n"
+    );
+    assert!(!s.document(again.doc).expect("doc").unsaved_new);
+}
+
+#[test]
+fn req_daily_3_opening_a_vault_never_creates_a_daily_note() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n")]);
+    let before = dir.list().expect("list");
+    let options = SessionOptions {
+        daily: DailySettings {
+            folder: "Daily".to_string(),
+            format: "YYYY/MM/YYYY-MM-DD".to_string(),
+        },
+        ..SessionOptions::default()
+    };
+    let _w = open_with(&mut e, &dir, &options);
+    assert_eq!(
+        dir.list().expect("list"),
+        before,
+        "INV-NOWRITE: no daily note, no folder"
+    );
+}
+
+#[test]
+fn req_daily_3_invoking_the_command_twice_opens_the_same_note_and_midnight_moves_on() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n")]);
+    let w = open(&mut e, &dir);
+    *e.clock.0.lock().expect("lock") = dt(2026, 10, 15, 23, 59);
+    let s = sess(&mut *e.ws, w.session);
+    let first = s.open_daily_note(w.window, None).expect("open");
+    let second = s.open_daily_note(w.window, None).expect("open");
+    assert_eq!(
+        (first.doc, first.view),
+        (second.doc, second.view),
+        "the same note, the same tab"
+    );
+    *e.clock.0.lock().expect("lock") = dt(2026, 10, 16, 0, 1);
+    let third = sess(&mut *e.ws, w.session)
+        .open_daily_note(w.window, None)
+        .expect("open");
+    assert_eq!(
+        third.path,
+        vp("2026-10-16.md"),
+        "today is asked for each time and never cached (REQ-DAILY-2)"
+    );
+    assert_ne!(third.doc, first.doc);
+}
+
+#[test]
+fn req_daily_3_a_new_daily_note_is_prefilled_from_the_template() {
+    let mut e = env();
+    let dir = vault_with(&[(
+        "Templates/daily.md",
+        "# {{title}}\nYear {{date:YYYY}}, {{time}}\n",
+    )]);
+    let options = SessionOptions {
+        daily: DailySettings {
+            folder: "Daily".to_string(),
+            format: "YYYY-MM-DD".to_string(),
+        },
+        daily_template: Some(vp("Templates/daily.md")),
+        ..SessionOptions::default()
+    };
+    let w = open_with(&mut e, &dir, &options);
+    let s = sess(&mut *e.ws, w.session);
+    let note = s.open_daily_note(w.window, None).expect("open");
+    assert_eq!(note.path, vp("Daily/2026-10-15.md"));
+    assert_eq!(
+        text_of(&*s, note.view),
+        "# 2026-10-15\nYear 2026, 09:30\n",
+        "[A] the title of a daily note is its file name"
+    );
+    assert!(
+        !s.document(note.doc).expect("doc").dirty,
+        "template text is not an edit"
+    );
+    assert!(
+        dir.read("Daily/2026-10-15.md").is_err(),
+        "and nothing is written for it (REQ-DAILY-3)"
+    );
+}
+
+#[test]
+fn req_daily_2_previous_and_next_cross_gaps_in_the_dates() {
+    let mut e = env();
+    let dir = vault_with(&[
+        ("2026-10-01.md", "x\n"),
+        ("2026-10-05.md", "x\n"),
+        ("2026-10-09.md", "x\n"),
+        ("2026-10-3-not-daily.md", "x\n"),
+    ]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let next = s
+        .open_neighbour_daily_note(w.window, date(2026, 10, 5), DayDirection::Next)
+        .expect("next")
+        .expect("a later note");
+    assert_eq!(next.path, vp("2026-10-09.md"));
+    let prev = s
+        .open_neighbour_daily_note(w.window, date(2026, 10, 5), DayDirection::Previous)
+        .expect("previous")
+        .expect("an earlier note");
+    assert_eq!(prev.path, vp("2026-10-01.md"));
+    assert_eq!(
+        s.open_neighbour_daily_note(w.window, date(2026, 10, 9), DayDirection::Next),
+        Ok(None)
+    );
+}
+
+// ---- REQ-TPL ---------------------------------------------------------------------------------------
+
+#[test]
+fn req_tpl_1_the_template_folder_is_a_setting_and_obsidian_is_never_read() {
+    let mut e = env();
+    let dir = vault_with(&[
+        (".regolith/templates/b.md", "b\n"),
+        (".regolith/templates/a.md", "a\n"),
+        (".regolith/templates/readme.txt", "not a template\n"),
+        ("Templates/meeting.md", "m\n"),
+        (".obsidian/templates/secret.md", "s\n"),
+    ]);
+    let w = open(&mut e, &dir);
+    assert_eq!(
+        sess(&mut *e.ws, w.session).templates(),
+        Ok(vec![
+            vp(".regolith/templates/a.md"),
+            vp(".regolith/templates/b.md")
+        ])
+    );
+    let other = SessionOptions {
+        template_folder: "Templates".to_string(),
+        ..SessionOptions::default()
+    };
+    let mut e2 = env();
+    let w2 = open_with(&mut e2, &dir, &other);
+    assert_eq!(
+        sess(&mut *e2.ws, w2.session).templates(),
+        Ok(vec![vp("Templates/meeting.md")])
+    );
+    let forbidden = SessionOptions {
+        template_folder: ".obsidian/templates".to_string(),
+        ..SessionOptions::default()
+    };
+    let mut e3 = env();
+    assert!(
+        matches!(
+            e3.ws.open_vault(dir.path(), &forbidden),
+            Err(WorkspaceError::InvalidSetting(_))
+        ),
+        "[A]"
+    );
+    let missing = SessionOptions {
+        template_folder: "Nowhere".to_string(),
+        ..SessionOptions::default()
+    };
+    let mut e4 = env();
+    let w4 = open_with(&mut e4, &dir, &missing);
+    assert_eq!(
+        sess(&mut *e4.ws, w4.session).templates(),
+        Ok(vec![]),
+        "a missing folder is an empty list"
+    );
+}
+
+#[test]
+fn req_tpl_3_inserting_a_template_is_one_undoable_transaction() {
+    let mut e = env();
+    let dir = vault_with(&[
+        ("note.md", "Hello\n"),
+        (
+            ".regolith/templates/stamp.md",
+            "Written {{date}} at {{time}} for {{title}}\n",
+        ),
+    ]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("note.md")).expect("open");
+    let v = s.attach_view(w.window, doc).expect("view");
+    s.set_view_selections(v, vec![Selection::caret(6)]);
+    s.insert_template(v, &vp(".regolith/templates/stamp.md"))
+        .expect("insert");
+    assert_eq!(
+        text_of(&*s, v),
+        "Hello\nWritten 2026-10-15 at 09:30 for note\n",
+        "variables expanded once, at insertion"
+    );
+    assert!(s.undo(v).expect("undo").is_some());
+    assert_eq!(
+        text_of(&*s, v),
+        "Hello\n",
+        "one undo removes the whole insertion"
+    );
+}
+
+#[test]
+fn req_tpl_4_a_template_with_frontmatter_adds_only_the_missing_keys() {
+    let mut e = env();
+    let dir = vault_with(&[
+        ("note.md", "---\ntitle: Mine\n---\nBody\n"),
+        (
+            ".regolith/templates/t.md",
+            "---\ntitle: Template\ntags: x\n---\nFrom template\n",
+        ),
+    ]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("note.md")).expect("open");
+    let v = s.attach_view(w.window, doc).expect("view");
+    s.set_view_selections(v, vec![Selection::caret(25)]);
+    s.insert_template(v, &vp(".regolith/templates/t.md"))
+        .expect("insert");
+    let text = text_of(&*s, v);
+    assert!(
+        text.contains("title: Mine") && !text.contains("title: Template"),
+        "existing keys win: {text:?}"
+    );
+    assert!(
+        text.contains("tags: x") && text.contains("From template") && text.starts_with("---\n"),
+        "{text:?}"
+    );
+    assert_eq!(
+        text.matches("---\n").count(),
+        2,
+        "one frontmatter block, not two: {text:?}"
+    );
+    s.undo(v).expect("undo");
+    assert_eq!(text_of(&*s, v), "---\ntitle: Mine\n---\nBody\n");
+}
+
+#[test]
+fn req_tpl_3_a_new_note_from_a_template_is_written_with_the_expanded_text() {
+    let mut e = env();
+    let dir = vault_with(&[(
+        ".regolith/templates/plan.md",
+        "# {{title}}\nStarted {{date}}\n",
+    )]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let note = s
+        .new_note_from_template(w.window, &vp("Plan.md"), &vp(".regolith/templates/plan.md"))
+        .expect("new note");
+    assert_eq!(note.path, vp("Plan.md"));
+    assert_eq!(
+        dir.read("Plan.md").expect("read"),
+        b"# Plan\nStarted 2026-10-15\n"
+    );
+    assert_eq!(text_of(&*s, note.view), "# Plan\nStarted 2026-10-15\n");
+    let again =
+        s.new_note_from_template(w.window, &vp("Plan.md"), &vp(".regolith/templates/plan.md"));
+    assert!(
+        matches!(
+            again,
+            Err(WorkspaceError::Vault(VaultError::AlreadyExists(_)))
+        ),
+        "[A] an existing note is never overwritten"
+    );
+}

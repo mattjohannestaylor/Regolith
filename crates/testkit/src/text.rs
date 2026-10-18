@@ -4,17 +4,18 @@
 /// Plain lowercase words, two to nine letters, no characters that mean anything in markdown.
 pub const WORDS: &[&str] = &[
     "river", "stone", "light", "garden", "window", "paper", "winter", "summer", "bridge", "castle",
-    "forest", "island", "market", "morning", "evening", "silver", "golden", "copper", "marble", "velvet",
-    "anchor", "harbor", "lantern", "meadow", "mirror", "orchard", "pillar", "quiet", "ribbon", "shadow",
-    "thunder", "valley", "wander", "yellow", "zephyr", "amber", "breeze", "candle", "dawn", "ember",
-    "falcon", "glacier", "horizon", "ivory", "jungle", "kettle", "linen", "mosaic", "nectar", "oasis",
-    "pebble", "quartz", "raven", "saddle", "timber", "umbra", "violet", "willow", "yonder", "zenith",
-    "note", "vault", "link", "index", "search", "folder", "draft", "memo", "task", "plan",
-    "idea", "topic", "survey", "result", "method", "figure", "table", "chapter", "section", "review",
-    "alpha", "beta", "gamma", "delta", "omega", "sigma", "theta", "kappa", "lambda", "epsilon",
-    "build", "carry", "deliver", "explore", "gather", "handle", "inspect", "journey", "keep", "listen",
-    "measure", "notice", "observe", "prepare", "question", "remember", "settle", "travel", "update", "verify",
-    "of", "to", "in", "on", "by", "at", "or", "an", "as", "is",
+    "forest", "island", "market", "morning", "evening", "silver", "golden", "copper", "marble",
+    "velvet", "anchor", "harbor", "lantern", "meadow", "mirror", "orchard", "pillar", "quiet",
+    "ribbon", "shadow", "thunder", "valley", "wander", "yellow", "zephyr", "amber", "breeze",
+    "candle", "dawn", "ember", "falcon", "glacier", "horizon", "ivory", "jungle", "kettle",
+    "linen", "mosaic", "nectar", "oasis", "pebble", "quartz", "raven", "saddle", "timber", "umbra",
+    "violet", "willow", "yonder", "zenith", "note", "vault", "link", "index", "search", "folder",
+    "draft", "memo", "task", "plan", "idea", "topic", "survey", "result", "method", "figure",
+    "table", "chapter", "section", "review", "alpha", "beta", "gamma", "delta", "omega", "sigma",
+    "theta", "kappa", "lambda", "epsilon", "build", "carry", "deliver", "explore", "gather",
+    "handle", "inspect", "journey", "keep", "listen", "measure", "notice", "observe", "prepare",
+    "question", "remember", "settle", "travel", "update", "verify", "of", "to", "in", "on", "by",
+    "at", "or", "an", "as", "is",
 ];
 
 /// Callout types from Appendix A.2, including aliases.

@@ -141,7 +141,10 @@ pub struct RetentionPolicy {
 
 impl Default for RetentionPolicy {
     fn default() -> Self {
-        RetentionPolicy { keep_all_days: 7, hourly_days: 30 }
+        RetentionPolicy {
+            keep_all_days: 7,
+            hourly_days: 30,
+        }
     }
 }
 
@@ -294,13 +297,21 @@ pub trait Vcs {
 
     /// Thin old snapshots (REQ-GIT-4). The chain stays linear. A snapshot referenced by a checkpoint
     /// is never dropped.
-    fn thin_snapshots(&mut self, now: i64, policy: &RetentionPolicy) -> Result<ThinReport, VcsError>;
+    fn thin_snapshots(
+        &mut self,
+        now: i64,
+        policy: &RetentionPolicy,
+    ) -> Result<ThinReport, VcsError>;
 
     /// Make a checkpoint: a real commit on the current branch of the working tree's changes
     /// (tracked plus untracked and not ignored), or of `paths` only. With no message a summary of the
     /// changed files is generated (REQ-GIT-5). The commit records the snapshot it was made from, which
     /// protects that snapshot from thinning. The working tree is not modified.
-    fn checkpoint(&mut self, message: Option<&str>, paths: Option<&[VaultPath]>) -> Result<CommitId, VcsError>;
+    fn checkpoint(
+        &mut self,
+        message: Option<&str>,
+        paths: Option<&[VaultPath]>,
+    ) -> Result<CommitId, VcsError>;
 
     /// Per-file working tree status (REQ-GIT-11).
     fn status(&self) -> Result<Vec<FileStatus>, VcsError>;
@@ -316,7 +327,8 @@ pub trait Vcs {
 
     /// The content to restore: takes a snapshot first (trigger `BeforeBulk("restore")`), then returns
     /// the file as it was at `commit`. The caller writes it as an ordinary undoable edit (REQ-GIT-6).
-    fn restore_content(&mut self, commit: &CommitId, path: &VaultPath) -> Result<Vec<u8>, VcsError>;
+    fn restore_content(&mut self, commit: &CommitId, path: &VaultPath)
+    -> Result<Vec<u8>, VcsError>;
 
     /// Sync: snapshot, fetch, integrate, push (REQ-GIT-7). Needs the `git` binary; without it the result
     /// is `GitBinaryMissing` and every other method still works (REQ-GIT-10).
@@ -332,7 +344,8 @@ pub trait Vcs {
     fn resolve_conflict(&mut self, path: &VaultPath, resolved: &[u8]) -> Result<(), VcsError>;
 
     /// Finish a merge once every conflict is resolved, then push if asked.
-    fn complete_merge(&mut self, message: Option<&str>, push: bool) -> Result<SyncReport, VcsError>;
+    fn complete_merge(&mut self, message: Option<&str>, push: bool)
+    -> Result<SyncReport, VcsError>;
 
     /// Push the hidden snapshot ref to `remote` (REQ-GIT-12, optional, off by default). Ordinary sync
     /// never does this.
@@ -362,7 +375,11 @@ pub fn init(vault_root: &Path, options: &VcsOptions) -> Result<Box<dyn Vcs>, Vcs
 /// Clone `url` into `destination` with the `git` binary.
 ///
 /// Not implemented yet: Gate 1 task B7.
-pub fn clone_repo(url: &str, destination: &Path, options: &VcsOptions) -> Result<Box<dyn Vcs>, VcsError> {
+pub fn clone_repo(
+    url: &str,
+    destination: &Path,
+    options: &VcsOptions,
+) -> Result<Box<dyn Vcs>, VcsError> {
     let _ = (url, destination, options);
     todo!("B7: vcs (Gate 1, section 8.5)")
 }

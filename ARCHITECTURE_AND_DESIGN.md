@@ -100,7 +100,7 @@ Obsidian minus the plugin runtime, plus the features everyone installs anyway: n
 | Mobile apps | Different toolkit and effort. | Folder plus git works with third-party mobile editors. |
 | Hosted sync, accounts, real-time collaboration, telemetry | Against the local-first thesis. | Git is the sync story. |
 | AI features | Not requested. | Separate project. |
-| Publishing or site generation | Not requested. | Export is enough. |
+| Publishing or site generation | Not requested. | Not planned (D50). |
 | CSS-snippet theming | Needs a web engine. | Token-based themes (6.13). |
 | Obsidian Canvas, Bases and other proprietary file types `[A]` | Not requested. | Shown as file cards; open externally. |
 | Vim or Emacs modal editing `[A]` | Not requested. | Revisit after release. |
@@ -116,7 +116,7 @@ Obsidian minus the plugin runtime, plus the features everyone installs anyway: n
 
 | ID | Criterion |
 |---|---|
-| DOD-1 | Every requirement has passing acceptance tests in CI on Linux and Windows (macOS is not supported, D46). |
+| DOD-1 | Every requirement has passing acceptance tests in CI on Linux (Fedora 44 KDE first). Windows 11 is a later target and its CI job runs as an early warning until then (D48); macOS is not supported (D46). |
 | DOD-2 | All invariants hold under fuzz and soak testing (7.6) for a nightly run of at least 24 hours with no violation. |
 | DOD-3 | Performance budgets (7.5) are met on the reference hardware defined in Gate 0. |
 | DOD-4 | The data-safety suite, including save fault injection, is green. |
@@ -241,7 +241,7 @@ Each row replaces one or more plugins from the owner's installed list. The versi
 +----------------------------+----------------------------------------+
 | md-syntax | md-transforms | text-buffer          (pure, no I/O)     |
 +---------------------------------------------------------------------+
-| cli (binary): reindex, search, lint, roundtrip-check, export        |
+| cli (binary): reindex, search, lint, roundtrip-check                |
 +---------------------------------------------------------------------+
 ```
 
@@ -788,7 +788,7 @@ Principle: present *versions*, not git. Underneath, it is real git, so power use
 | ID | Requirement |
 |---|---|
 | REQ-OCR-1 | Sources: PDF text layers (fast path), scanned PDFs and images (OCR). Output feeds the `extracted` search field and is cached by content hash under `.regolith/cache/`. |
-| REQ-OCR-2 | An `OcrEngine` trait with interchangeable implementations. Release scope is Latin-script languages only (D8). `[V]` The pure-Rust ocrs engine is early preview and recognizes Latin script only. `[U]` Its accuracy on accented characters (French, German and similar) is untested. `[U]` Tesseract bindings cover many languages and are the fallback if ocrs is not accurate enough. `[U]` Platform engines (Windows OCR API, macOS Vision) are candidates. |
+| REQ-OCR-2 | An `OcrEngine` trait with interchangeable implementations. Release scope is Latin-script languages only (D8). `[V]` The pure-Rust ocrs engine is early preview and recognizes Latin script only. `[U]` Its accuracy on accented characters (French, German and similar) is untested. `[U]` Tesseract bindings cover many languages and are the fallback if ocrs is not accurate enough. `[U]` The Windows OCR API is a candidate once Windows is a target (D48). |
 | REQ-OCR-3 | A prioritized job queue: files the user opened first, then the rest. Low CPU priority, user-visible progress, pause and resume, cancel, configurable concurrency. Disabled by default until the user opts in and picks languages. |
 | REQ-OCR-4 | Extraction failures never block indexing of the rest. |
 
@@ -823,6 +823,7 @@ Principle: present *versions*, not git. Underneath, it is real git, so power use
 | REQ-CMD-3 | Commands: bold, italic, strikethrough, highlight, inline code, link, wikilink, image, headings 1 to 6 and paragraph, bullet, numbered and task lists, quote, callout (type picker), code block (language), table (size picker), horizontal rule, footnote, math, indent and outdent, clear formatting. All emit standard markdown or the Obsidian dialect in Appendix A. No HTML color or font spans. |
 | REQ-CMD-4 | Format toggles are idempotent and invertible: applying twice restores the original text and selection; partial overlaps and nested markers are handled; word-at-caret is used when the selection is empty. |
 | REQ-CMD-5 | Hotkeys are customizable with conflict detection, platform-appropriate defaults, and a printable cheat sheet. |
+| REQ-CMD-6 | A Print command prints the open note through the system print dialog, so the system's own "Print to PDF" covers PDF output (D50). `[A]` A note prints as in Reading mode (rendered headings, lists, tables, images and diagrams) in light print colors whatever the current theme, with page breaks that never split a line of text and no application chrome. Printing never changes the note. The command has a default keybinding that does not clash with the command palette. |
 
 **Acceptance.** Every command has table-driven tests: (text, selection) in, (text, selection) out. Property tests: toggle twice is the identity; commands change only intended ranges.
 
@@ -1010,10 +1011,10 @@ A GPU-rendered application carries baseline overhead (drivers, glyph atlases), s
 
 | Axis | Cases |
 |---|---|
-| OS and display | Linux Wayland, Linux X11, Windows 10 and 11, macOS arm64 and x64 |
+| OS and display | Linux Wayland and Linux X11 (Fedora 44 KDE first); Windows 11 once it is a target (D48) |
 | Scale | 100%, 150%, 200%, mixed-DPI multi-monitor |
 | IME | Japanese, Chinese (Pinyin), Korean, plus a dead-key layout |
-| Screen reader | NVDA or Narrator on Windows, VoiceOver on macOS, Orca on Linux |
+| Screen reader | Orca on Linux; NVDA or Narrator on Windows 11 once it is a target (D48) |
 | Windows and vaults | Several windows on one vault and windows on different vaults; windows on monitors with different scale factors; layout restore; closing windows in every order; second launch handoff |
 | Input | Keyboard-only run of every feature; touchpad and mouse; high-contrast; reduced motion |
 | Feel | Typing, scrolling and selection in a long note; reveal transitions |
@@ -1081,11 +1082,11 @@ Sizes are relative effort for one developer and `[A]`: S is under a day, M is a 
 | Gate 0 exit criterion (8.1) | Status |
 |---|---|
 | Appendix B facts re-verified | Done on 2026-10-10 for versions, licenses and accessibility. Items that need hands-on testing are listed at the top of Appendix B |
-| Every decision resolved or defaulted and logged | 46 of 47. 19 DECIDED, 27 DEFAULTED, 1 OPEN: D17 (the fallback if validation of D1 fails) has no default yet. D1 to D3 are provisional. D44, D45 and D47 (fixture conventions, `index` depends on `md-syntax`) were added in 0.1.1 work, and D46 (macOS dropped) is the owner's |
+| Every decision resolved or defaulted and logged | 49 of 50. 21 DECIDED, 28 DEFAULTED, 1 OPEN: D17 (the fallback if validation of D1 fails) has no default yet. D1 to D3 are provisional. D44, D45 and D47 (fixture conventions, `index` depends on `md-syntax`) were added in 0.1.1 work, D46 (macOS dropped) D48 (Linux first, Windows 11 later) and D50 (no export, add print) are the owner's, and D49 (how `workspace` reaches the buffer) was found while writing the `workspace` contract |
 | Reference hardware and budgets fixed | Partial. Hardware is recorded in 7.5; the exact CPU model and storage are missing; the budget rows marked `[A]` are not yet confirmed |
-| Interface contracts for every crate boundary | Partial. Eight of 18 boundaries have a compiling sketch and acceptance tests: `text-buffer`, `md-syntax`, `md-transforms`, `editor-core`, `vault-core`, `index`, `tasks`, `vcs`. Prose in `docs/contributor/interfaces/` exists for the first five only; `index`, `tasks` and `vcs` have none yet. Not started: `workspace`, `extract`, `graph`, `media`, `render-diagrams`, `pdf-core`, `app-model`, `editor-ui`, `app-ui`, `cli`. Everything is uncompiled `[U]`. See `HANDOFF.md` |
-| Repository, CI, fixtures and golden harness running | Repository skeleton delivered (20 crates, license policy, architecture check, CI draft, untested on a real host). Written but never compiled or run `[U]`: fixtures F1 to F7, the vault generator (1k, 10k, 50k notes), the golden-image harness (compressed PNG, tolerance and delta E, update workflow; the deflate algorithm was checked against zlib in Python) and fault injection for the vault's disk operations (a `FileSystem` trait in `vault-core`). F5 generates PNG and SVG only (D45). Not written: the editor rasterizer with bundled test fonts (arrives with `editor-ui`), fuzzing, soak and benchmark drivers |
-| Every REQ has acceptance tests, failing | Written, not run `[U]`. All 157 REQ IDs have a named test: 78 are written against contracts (they fail with `not yet implemented`), 79 are stubs that fail on purpose and carry the requirement and its acceptance text; 311 acceptance tests in all. `scripts/check_traceability.py` checks this against `docs/contributor/traceability.md` and was run, including against deliberate damage `[V]`. `scripts/gen_pending_stubs.py` regenerates the stubs. The 13 invariants and 38 acceptance checks are referred to in test names, comments and stub text, not yet covered one by one |
+| Interface contracts for every crate boundary | Done for all 18 boundaries `[V]`: each has a compiling sketch (`src/contract.rs`) and acceptance tests. The workspace compiles on rustc 1.85 and every test fails for the intended reason: `not yet implemented` (an entry point is `todo!()`) or `ACCEPTANCE PENDING` (a stub). Prose in `docs/contributor/interfaces/`: see its README for which are written. See `HANDOFF.md` |
+| Repository, CI, fixtures and golden harness running | Repository skeleton delivered (20 crates, license policy, architecture check, CI draft, not yet run on a real host `[U]`; clippy and CI itself have not been run `[U]`). Compiled, formatted (`cargo fmt --check`) and its own tests run once on rustc 1.85 on Linux `[V]`; one compile error in the vault generator was found and fixed, and the fixture digests are recorded in `fixtures/DIGESTS.txt`: fixtures F1 to F7, the vault generator (1k, 10k, 50k notes), the golden-image harness (compressed PNG, tolerance and delta E, update workflow; the deflate algorithm was checked against zlib in Python) and fault injection for the vault's disk operations (a `FileSystem` trait in `vault-core`). F5 generates PNG and SVG only (D45). Not written: the editor rasterizer with bundled test fonts (arrives with `editor-ui`), fuzzing, soak and benchmark drivers |
+| Every REQ has acceptance tests, failing | Written and run once `[V]`: they fail as intended. All 158 REQ IDs have a named test: 134 are written against contracts (they fail with `not yet implemented`), 24 are stubs that fail on purpose and carry the requirement and its acceptance text; 440 acceptance tests in all (412 named after a requirement, 28 contract-level). `scripts/check_traceability.py` checks this against `docs/contributor/traceability.md` and was run, including against deliberate damage `[V]`. `scripts/gen_pending_stubs.py` regenerates the stubs. The 13 invariants and 38 acceptance checks are referred to in test names, comments and stub text, not yet covered one by one |
 
 **Gate 0: remaining tasks, in order.**
 
@@ -1095,8 +1096,8 @@ Sizes are relative effort for one developer and `[A]`: S is under a day, M is a 
 | G0-2 | Install the toolchain on the reference machine and push the skeleton to the host; confirm CI runs `cargo check`, tests, the architecture check and the license check | Green CI, or a list of fixes | owner | S |
 | G0-3 | Record the reference machine: exact CPU, storage, kernel, GPU driver versions | `docs/evidence/reference-machine.md` | owner | S |
 | G0-4 | Fixture generator and `testkit`: F1 to F7 (5.12), seeded and reproducible | `crates/testkit`, `fixtures/` | G0-2 | M, vault generator, golden harness and fault injection written in 0.1.1 work `[U]` |
-| G0-5 | Interface contracts, one per crate boundary, in dependency order: `text-buffer`, `md-syntax` (including the marker contract), `editor-core`, `vault-core`, then `index`, `vcs`, `workspace`, the rest | `docs/contributor/interfaces/` and trait sketches that compile | G0-2 | L, 8 of 18 boundaries |
-| G0-6 | Acceptance-test inventory: a traceability table from each REQ ID to a named test, and the tests written as failing. A script fails the build if any REQ ID has no test | `docs/contributor/traceability.md`, failing tests | G0-4, G0-5 | L, script verified `[V]`, 311 tests unrun `[U]` |
+| G0-5 | Interface contracts, one per crate boundary, in dependency order: `text-buffer`, `md-syntax` (including the marker contract), `editor-core`, `vault-core`, then `index`, `vcs`, `workspace`, the rest | `docs/contributor/interfaces/` and trait sketches that compile | G0-2 | L, 18 of 18 boundaries `[V]` |
+| G0-6 | Acceptance-test inventory: a traceability table from each REQ ID to a named test, and the tests written as failing. A script fails the build if any REQ ID has no test | `docs/contributor/traceability.md`, failing tests | G0-4, G0-5 | L, script verified `[V]`, 440 tests written, 439 of them run: all fail as intended `[V]` |
 | G0-7 | Confirm or change the budgets marked `[A]` in 7.5 and the 20 `[A]` assumptions across the document | Updated 7.5, decision-log entries | G0-3 | S |
 | G0-8 | Give D17 a default, and skim the 27 defaulted decisions | D17 defaulted; owner objections logged | owner | S |
 | G0-9 | Corpus checks for D7 (PDF renderer) and D8 (OCR) on the owner's own sample files | `docs/evidence/d7-pdf/`, `docs/evidence/d8-ocr/` | owner's files | M |
@@ -1157,8 +1158,8 @@ Stop-the-line (8.3) applies: if the engine fails a MUST beyond D41, feature work
 2. Send the reference machine details and the sample PDFs (G0-3, G0-9).
 3. Give D17 a default and skim the defaulted decisions (G0-8).
 4. Build the fixture generator and `testkit` (G0-4). Written in 0.1.1; needs its first build and `regolith-fixtures digests --write`.
-5. Write the interface contracts, starting with `text-buffer` and the marker contract in `md-syntax` (G0-5). Eight of 18 done; the rest are listed in `HANDOFF.md`, which is the place to continue from.
-6. Write the traceability table and the failing acceptance tests (G0-6). Done in 0.1.1 for all 157 REQ IDs; the 111 pending stubs are replaced by real tests as each contract is written.
+5. Write the interface contracts, starting with `text-buffer` and the marker contract in `md-syntax` (G0-5). Done for all 18 in 0.1.2; what is left is the prose for each boundary, listed in `HANDOFF.md`, which is the place to continue from.
+6. Write the traceability table and the failing acceptance tests (G0-6). Done for all 158 REQ IDs; 134 have real tests against contracts and 24 are stubs that wait for a toolkit, a real engine or a benchmark.
 7. Run the Gate 0 exit review (G0-10).
 8. Start Gate 1 track A with the zorite-editor test host and, in parallel, track B with `text-buffer` and `vault-core`.
 
@@ -1185,7 +1186,7 @@ Stop-the-line (8.3) applies: if the engine fails a MUST beyond D41, feature work
 | R15 | Third-party sync tools produce conflict copies or partial files | Medium | Medium | REQ-VLT-11; atomic saves; fingerprinting |
 | R16 | Font handling: fallback, variable fonts, CJK line breaking | Medium | Medium | E11; bundled test fonts |
 | R17 | Obsidian dialect drift | Low | Medium | Compat fixtures; a compat-check CLI command |
-| R18 | Code signing and notarization cost and effort | Certain | Low | Plan early; release checklist |
+| R18 | Code signing cost and effort (Windows installer, when Windows is a target; D46, D48) | Certain | Low | Plan early; release checklist |
 | R19 | CI without GPU for golden tests | Medium | Medium | Software rasterizer from day one (7.4) |
 | R20 | BV-12 to BV-14 were added late. They now have drafted requirements (6.15 to 6.17) but no acceptance tests, and multi-window and graph view touch the toolkit choice | Medium | Medium | Write the acceptance tests in Gate 0. Multi-window is a bake-off MUST (E18) and shapes the session design before interfaces freeze |
 | R21 | The vector-only rule (HC-9) may still be stricter than what the chosen toolkit offers for custom chrome and icons `[U]`. SVG and text rasterization at the GPU stage is allowed (D31) and PDF pages are exempt (D32) | Low | Medium | Add E17 to the bake-off; keep vector assets as the single source for everything else |
@@ -1218,7 +1219,7 @@ Status values: OPEN, DEFAULTED (default adopted until the owner decides), DECIDE
 | D16 | Accessible text for concealed syntax | Rendered text; source; hybrid | Hybrid (5.10); validate with screen-reader users | DEFAULTED |
 | D17 | Fallback if validation of D1 fails | (a) extend the best candidate; (b) custom engine; (c) web-view editor pane only | No default. Next candidate in line is C2 (5.12, Order). (c) breaks HC-1 and needs explicit owner sign-off | OPEN |
 | D18 | Baseline features | Confirm or strike each `[A]` in 3.1 | All of BV-1 to BV-14 are in. BV-12 to BV-14 are drafted in 6.15 to 6.17 | DECIDED 2026-10-10 |
-| D19 | Target platforms | Linux (Wayland, X11), Windows 10 21H2+ and 11, macOS 11+ (arm64, x64) | All of these | DEFAULTED 2026-10-10; macOS dropped by D46 |
+| D19 | Target platforms | Linux (Wayland, X11), Windows 10 21H2+ and 11, macOS 11+ (arm64, x64) | All of these | DEFAULTED 2026-10-10; macOS dropped by D46; narrowed to Linux first, Windows 11 later by D48 |
 | D20 | Extensibility | None; sandboxed WASM that cannot paint into notes | None in this release | DEFAULTED |
 | D21 | Line-break semantics | Obsidian-compatible (single newline shows as a break) vs CommonMark-strict | Obsidian-compatible, setting available `[U]` | DEFAULTED |
 | D22 | Network policy | Remote images load on click; update check off by default | As stated | DEFAULTED |
@@ -1247,6 +1248,9 @@ Status values: OPEN, DEFAULTED (default adopted until the owner decides), DECIDE
 | D45 | F5 raster formats | Add an image-encoding dev-dependency now; generate PNG and SVG only until the decoders are chosen; ask the owner for sample images | PNG and SVG are generated; JPEG, WebP and AVIF are in the F5 manifest but not generated (`render` returns `None`) until Gate 1 chooses the decoders (D38 for AVIF). They then use the same crates in dev-dependencies, after the licence check of 11.1. Nothing downstream changes: names, sizes and delays are already fixed (2026-10-12) | DEFAULTED 2026-10-12 |
 | D46 | macOS as a target | Keep macOS and find a tester; ship it untested; drop it | **Dropped (owner, 2026-10-12).** There is no macOS tester and there will not be one, so macOS is not a supported target: an untested platform is an unsupported one. Code stays portable and nothing is written that is OS-specific without need, but there is no macOS CI job, no macOS packaging (no signed or notarized dmg), no VoiceOver pass and no macOS row in the QA matrix. Supersedes the macOS part of D19 and closes R22. A macOS user can build from source at their own risk. Remaining macOS mentions in 7.7, the targets paragraph and the packaging list are superseded by this decision | DECIDED 2026-10-12 |
 | D47 | `index` depends on `md-syntax` | Keep `index` to `vault-core` only and re-export `md-syntax` from it; add the edge `index` to `md-syntax` | Add the edge (2026-10-12). `index` calls `scan` and stores `LinkRef`, `LinkFragment` and `PropertyValue`; a re-export would hide a real dependency from `scripts/check_arch.py`. Found while writing the `index` contract (G0-5). Link resolution, which both `index` and `vault-core`'s rename need, is one pure function in `vault-core` (`resolve_link_among`) | DEFAULTED 2026-10-12 |
+| D48 | Platform scope of the first release | Linux and Windows together; Linux first and Windows 11 later; Linux only, ever | **Linux first, Windows 11 later (owner, 2026-10-17).** The first release targets Linux (Wayland and X11), developed and tested on Fedora 44 KDE. Windows 11 is a later target and is not promised for the first release. Windows 10 is no longer a target `[A]`: the owner named Windows 11 only. Code stays portable and the Windows CI job keeps running as an early warning, but DOD-1 for the first release needs Linux only. macOS stays dropped (D46). Narrows D19; the Windows 11 VM of D37 becomes a later check, not a release gate | DECIDED 2026-10-17 |
+| D49 | How `workspace` reaches the buffer | Add edges `workspace` to `text-buffer` and `editor-ui` to `text-buffer`; put the missing buffer operations on `Editor` and re-export the buffer types from `editor-core` | **Re-export and extend (2026-10-17).** `workspace` owns documents (4.5): it must write exact bytes, know whether a document is dirty and reload it from disk (REQ-VLT-5), and `editor-core` is its only way to the buffer (4.2). `editor-core` now re-exports the `text-buffer` types in its signatures and the `Editor` trait gains `to_bytes`, `is_dirty`, `mark_saved` and `reload`, with a constructor `open_editor(bytes)`. No new edge, so `scripts/check_arch.py` and the 4.2 table are unchanged. Found while writing the `workspace` contract (G0-5) | DEFAULTED 2026-10-17 |
+| D50 | Export and print | An export command (HTML, PDF or Markdown copy); a print function; both; neither | **No export; a print function (owner, 2026-10-17).** Notes are already plain Markdown, so there is nothing to export. HTML pages are not wanted. PDF output is the operating system's "Print to PDF", not ours. Regolith provides a Print command (REQ-CMD-6) that prints through the system dialog. The `cli` has no `export` command and the `export` mention in section 8.2 is removed | DECIDED 2026-10-17 |
 
 ---
 
@@ -1266,14 +1270,14 @@ Status values: OPEN, DEFAULTED (default adopted until the owner decides), DECIDE
 
 ### 11.2 Platforms
 
-Targets (D19): Linux on amd64 and arm64 with Wayland and X11; Windows 10 21H2 and newer and Windows 11, x64 and ARM64; macOS 11 and newer, Apple Silicon and Intel. `[V]` Zorite's stated minimums are the reference for GPUI-based builds.
+Targets (D19, D46, D48): Linux on amd64 and arm64 with Wayland and X11, developed and tested on Fedora 44 KDE. Windows 11 follows after the first release and is not supported before then. macOS and Windows 10 are not targets. `[V]` Zorite's stated minimums are the reference for GPUI-based builds.
 
 ### 11.3 Packaging and updates
 
-- Linux: AppImage, deb, rpm, and a Nix flake; Flatpak optional. Windows: installer and package-manager manifests. macOS: signed and notarized dmg.
+- Linux: AppImage, deb, rpm, and a Nix flake; Flatpak optional. Windows (after the first release, D48): installer and package-manager manifests.
 - OS-mandated icons (HC-9, REQ-VIS-7c) are generated from one vector source at build time.
 - Updates are user-initiated or opt-in (D22). No silent updates.
-- Provide a headless `cli` for scripting: reindex, search, lint, round-trip check, export.
+- Provide a headless `cli` for scripting: reindex, search, lint, round-trip check. There is no export command (D50).
 
 ---
 

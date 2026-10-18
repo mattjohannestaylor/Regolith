@@ -15,8 +15,8 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use regolith_markdown_vault_core::{DirEntryInfo, FileMeta, FileSystem};
 
@@ -63,7 +63,10 @@ impl FileSystem for StdFs {
         let mut out = Vec::new();
         for entry in std::fs::read_dir(path)? {
             let entry = entry?;
-            out.push(DirEntryInfo { name: entry.file_name().to_string_lossy().into_owned(), is_dir: entry.file_type()?.is_dir() });
+            out.push(DirEntryInfo {
+                name: entry.file_name().to_string_lossy().into_owned(),
+                is_dir: entry.file_type()?.is_dir(),
+            });
         }
         Ok(out)
     }
@@ -76,7 +79,11 @@ impl FileSystem for StdFs {
         loop {
             let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
             let path = dir.join(format!(".{stem}.regolith-tmp-{}-{n}", std::process::id()));
-            match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
                 Ok(_) => return Ok(path),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e),
@@ -89,7 +96,10 @@ impl FileSystem for StdFs {
     }
 
     fn sync_file(&self, path: &Path) -> io::Result<()> {
-        std::fs::OpenOptions::new().write(true).open(path)?.sync_all()
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)?
+            .sync_all()
     }
 
     fn set_mode(&self, path: &Path, mode: u32) -> io::Result<()> {
@@ -144,7 +154,9 @@ impl FaultPlan {
 
     /// Crash after `n` mutating operations.
     pub fn after(n: usize) -> FaultPlan {
-        FaultPlan { crash_after: Some(n) }
+        FaultPlan {
+            crash_after: Some(n),
+        }
     }
 }
 
@@ -161,7 +173,13 @@ pub struct FaultInjectingFs<F: FileSystem> {
 impl<F: FileSystem> FaultInjectingFs<F> {
     /// Wrap `inner` with `plan`.
     pub fn new(inner: F, plan: FaultPlan) -> Self {
-        FaultInjectingFs { inner, plan, operations: AtomicUsize::new(0), crashed: AtomicBool::new(false), log: Mutex::new(Vec::new()) }
+        FaultInjectingFs {
+            inner,
+            plan,
+            operations: AtomicUsize::new(0),
+            crashed: AtomicBool::new(false),
+            log: Mutex::new(Vec::new()),
+        }
     }
 
     /// Mutating operations attempted so far, including the refused ones.
@@ -191,7 +209,9 @@ impl<F: FileSystem> FaultInjectingFs<F> {
         if let Some(limit) = self.plan.crash_after {
             if n >= limit {
                 self.crashed.store(true, Ordering::SeqCst);
-                return Err(io::Error::other(format!("injected crash before {operation} (mutating operation {n})")));
+                return Err(io::Error::other(format!(
+                    "injected crash before {operation} (mutating operation {n})"
+                )));
             }
         }
         Ok(())
@@ -325,7 +345,11 @@ mod tests {
     /// The vault's save protocol, written out against the trait, to test the injector with.
     fn save(fs: &dyn FileSystem, target: &Path, bytes: &[u8]) -> io::Result<()> {
         let dir = target.parent().expect("a parent directory");
-        let stem = target.file_name().expect("a file name").to_string_lossy().into_owned();
+        let stem = target
+            .file_name()
+            .expect("a file name")
+            .to_string_lossy()
+            .into_owned();
         let tmp = fs.create_temp_file(dir, &stem)?;
         fs.write_all(&tmp, bytes)?;
         fs.sync_file(&tmp)?;
@@ -338,12 +362,23 @@ mod tests {
         let dir = TempDir::new("stdfs").expect("temp dir");
         let target = dir.path().join("n.md");
         std::fs::write(&target, b"old").expect("write");
-        StdFs.create_dir_all(&dir.path().join("sub/deeper")).expect("mkdir");
+        StdFs
+            .create_dir_all(&dir.path().join("sub/deeper"))
+            .expect("mkdir");
         save(&StdFs, &target, b"new").expect("save");
         assert_eq!(StdFs.read(&target).expect("read"), b"new");
-        let mut names: Vec<(String, bool)> = StdFs.read_dir(dir.path()).expect("list").into_iter().map(|e| (e.name, e.is_dir)).collect();
+        let mut names: Vec<(String, bool)> = StdFs
+            .read_dir(dir.path())
+            .expect("list")
+            .into_iter()
+            .map(|e| (e.name, e.is_dir))
+            .collect();
         names.sort();
-        assert_eq!(names, vec![("n.md".to_string(), false), ("sub".to_string(), true)], "no temp file is left after a clean save");
+        assert_eq!(
+            names,
+            vec![("n.md".to_string(), false), ("sub".to_string(), true)],
+            "no temp file is left after a clean save"
+        );
         let meta = StdFs.metadata(&target).expect("metadata");
         assert_eq!((meta.size, meta.is_dir, meta.is_symlink), (3, false, false));
         assert!(meta.mtime_ns > 0);
@@ -369,7 +404,16 @@ mod tests {
         let fs = FaultInjectingFs::new(StdFs, FaultPlan::NEVER);
         save(&fs, &dir.path().join("n.md"), b"x").expect("save");
         assert_eq!(fs.operations(), 5);
-        assert_eq!(fs.log(), ["create_temp_file", "write_all", "sync_file", "rename", "sync_dir"]);
+        assert_eq!(
+            fs.log(),
+            [
+                "create_temp_file",
+                "write_all",
+                "sync_file",
+                "rename",
+                "sync_dir"
+            ]
+        );
         assert!(!fs.crashed());
     }
 
@@ -381,13 +425,32 @@ mod tests {
         // Crash after two operations: the temp file exists and is written, but never renamed.
         let fs = FaultInjectingFs::new(StdFs, FaultPlan::after(2));
         let err = save(&fs, &target, b"new").expect_err("the plan fires");
-        assert!(err.to_string().contains("injected crash before sync_file"), "{err}");
+        assert!(
+            err.to_string().contains("injected crash before sync_file"),
+            "{err}"
+        );
         assert!(fs.crashed());
-        assert_eq!(std::fs::read(&target).expect("read"), b"old", "the target is untouched");
+        assert_eq!(
+            std::fs::read(&target).expect("read"),
+            b"old",
+            "the target is untouched"
+        );
         assert_eq!(fs.read(&target).expect("reads still work"), b"old");
-        let leftovers: Vec<String> = dir.list().expect("list").into_iter().filter(|p| p.contains("regolith-tmp")).collect();
-        assert_eq!(leftovers.len(), 1, "a crash leaves the temp file behind: {leftovers:?}");
-        assert!(fs.remove_file(&dir.path().join(&leftovers[0])).is_err(), "no cleanup runs after a crash");
+        let leftovers: Vec<String> = dir
+            .list()
+            .expect("list")
+            .into_iter()
+            .filter(|p| p.contains("regolith-tmp"))
+            .collect();
+        assert_eq!(
+            leftovers.len(),
+            1,
+            "a crash leaves the temp file behind: {leftovers:?}"
+        );
+        assert!(
+            fs.remove_file(&dir.path().join(&leftovers[0])).is_err(),
+            "no cleanup runs after a crash"
+        );
         assert_eq!(fs.operations(), 4, "refused operations are counted too");
     }
 
@@ -407,7 +470,10 @@ mod tests {
             let fs = FaultInjectingFs::new(StdFs, FaultPlan::after(crash_after));
             let _ = save(&fs, &target, b"new");
             let content = std::fs::read(&target).expect("the target always exists");
-            assert!(content == b"old" || content == b"new", "crash after {crash_after} left {content:?}");
+            assert!(
+                content == b"old" || content == b"new",
+                "crash after {crash_after} left {content:?}"
+            );
             if crash_after >= steps {
                 assert_eq!(content, b"new");
             }

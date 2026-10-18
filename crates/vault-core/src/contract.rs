@@ -26,7 +26,9 @@ impl VaultPath {
         let bad = path.is_empty()
             || path.starts_with('/')
             || path.contains('\\')
-            || path.split('/').any(|part| part.is_empty() || part == "." || part == "..");
+            || path
+                .split('/')
+                .any(|part| part.is_empty() || part == "." || part == "..");
         if bad {
             return Err(VaultError::InvalidPath(path.to_string()));
         }
@@ -45,7 +47,9 @@ impl VaultPath {
 
     /// The containing folder, or `None` at the vault root.
     pub fn parent(&self) -> Option<VaultPath> {
-        self.0.rfind('/').map(|i| VaultPath(self.0[..i].to_string()))
+        self.0
+            .rfind('/')
+            .map(|i| VaultPath(self.0[..i].to_string()))
     }
 
     /// The file name without its last extension.
@@ -176,7 +180,12 @@ pub struct RecoveryEntry {
 /// Recovery snapshots of dirty buffers under `.regolith/recovery/` (REQ-VLT-6).
 pub trait RecoveryStore {
     /// Record a dirty buffer. `base` is the fingerprint the buffer was last saved or loaded at.
-    fn snapshot(&mut self, path: &VaultPath, bytes: &[u8], base: Option<Fingerprint>) -> Result<(), VaultError>;
+    fn snapshot(
+        &mut self,
+        path: &VaultPath,
+        bytes: &[u8],
+        base: Option<Fingerprint>,
+    ) -> Result<(), VaultError>;
 
     /// Snapshots left by a previous run, with their relation to disk. Unreadable ones are listed too and never deleted.
     fn pending(&self) -> Result<Vec<RecoveryEntry>, VaultError>;
@@ -271,7 +280,11 @@ pub struct LinkCandidate {
 /// which delegates here. The rules are in `docs/contributor/interfaces/vault-core.md`.
 ///
 /// Not implemented yet: Gate 1 task B2.
-pub fn resolve_link_among(from: &VaultPath, link: &LinkRef, candidates: &[LinkCandidate]) -> Resolution {
+pub fn resolve_link_among(
+    from: &VaultPath,
+    link: &LinkRef,
+    candidates: &[LinkCandidate],
+) -> Resolution {
     let _ = (from, link, candidates);
     todo!("B2: link resolution (Gate 1, section 8.5)")
 }
@@ -290,8 +303,15 @@ pub trait Vault {
     /// Save atomically (REQ-VLT-3): temp file in the same directory, flush, rename over the target,
     /// flush the directory. Keeps the file mode, writes through symlinks. If `expected` is given
     /// and the file on disk has a different fingerprint, nothing is written and the outcome is
-    /// `Conflict` (REQ-VLT-5). `expected: None` is for creating a file that must not exist yet.
-    fn save(&mut self, path: &VaultPath, bytes: &[u8], expected: Option<&Fingerprint>) -> Result<SaveOutcome, VaultError>;
+    /// `Conflict` (REQ-VLT-5). `expected: None` is for creating a file that must not exist yet; it
+    /// creates missing parent folders `[A]` (REQ-DAILY-1: a slash in the date format makes subfolders
+    /// on demand), and nothing else is created if the save fails.
+    fn save(
+        &mut self,
+        path: &VaultPath,
+        bytes: &[u8],
+        expected: Option<&Fingerprint>,
+    ) -> Result<SaveOutcome, VaultError>;
 
     /// Changes since the last call, debounced, without the application's own writes.
     fn poll_events(&mut self) -> Vec<VaultEvent>;
@@ -394,7 +414,11 @@ pub fn open_vault(root: &Path, options: &VaultOptions) -> Result<Box<dyn Vault>,
 /// Open a vault that performs all its I/O through `fs` (fault injection, in-memory tests).
 ///
 /// Not implemented yet: Gate 1 task B2.
-pub fn open_vault_with(root: &Path, options: &VaultOptions, fs: Box<dyn FileSystem>) -> Result<Box<dyn Vault>, VaultError> {
+pub fn open_vault_with(
+    root: &Path,
+    options: &VaultOptions,
+    fs: Box<dyn FileSystem>,
+) -> Result<Box<dyn Vault>, VaultError> {
     let _ = (root, options, fs);
     todo!("B2: vault-core first slice (Gate 1, section 8.5)")
 }
@@ -437,7 +461,10 @@ pub struct DailySettings {
 
 impl Default for DailySettings {
     fn default() -> Self {
-        DailySettings { folder: String::new(), format: "YYYY-MM-DD".to_string() }
+        DailySettings {
+            folder: String::new(),
+            format: "YYYY-MM-DD".to_string(),
+        }
     }
 }
 
@@ -469,7 +496,12 @@ pub fn parse_daily_note_path(settings: &DailySettings, path: &VaultPath) -> Opti
 /// The nearest existing daily note before or after `from`, across gaps (REQ-DAILY-2).
 ///
 /// Not implemented yet: WS-B.
-pub fn neighbour_daily_note(settings: &DailySettings, existing: &[VaultPath], from: CivilDate, direction: DayDirection) -> Option<VaultPath> {
+pub fn neighbour_daily_note(
+    settings: &DailySettings,
+    existing: &[VaultPath],
+    from: CivilDate,
+    direction: DayDirection,
+) -> Option<VaultPath> {
     let _ = (settings, existing, from, direction);
     todo!("WS-B: daily notes (section 6.15)")
 }
@@ -506,7 +538,11 @@ pub fn merge_template_frontmatter(note: &str, template: &str) -> Vec<(ByteRange,
 /// `index.md`, `README.md`, `_index.md`) that exists in the folder, then a note named like the folder.
 ///
 /// Not implemented yet: WS-B.
-pub fn folder_page(files: &[VaultPath], folder: &VaultPath, conventions: &[String]) -> Option<VaultPath> {
+pub fn folder_page(
+    files: &[VaultPath],
+    folder: &VaultPath,
+    conventions: &[String],
+) -> Option<VaultPath> {
     let _ = (files, folder, conventions);
     todo!("WS-B: folder notes (section 6.11)")
 }
@@ -521,13 +557,24 @@ mod tests {
         assert_eq!(p.as_str(), "notes/sub/Idea.md");
         assert_eq!(p.file_name(), "Idea.md");
         assert_eq!(p.stem(), "Idea");
-        assert_eq!(p.parent(), Some(VaultPath::new("notes/sub").expect("valid")));
+        assert_eq!(
+            p.parent(),
+            Some(VaultPath::new("notes/sub").expect("valid"))
+        );
         assert_eq!(VaultPath::new("top.md").expect("valid").parent(), None);
     }
 
     #[test]
     fn vault_paths_reject_escapes_and_oddities() {
-        for bad in ["", "/abs.md", "a/../b.md", "a//b.md", "./a.md", "a\\b.md", "a/"] {
+        for bad in [
+            "",
+            "/abs.md",
+            "a/../b.md",
+            "a//b.md",
+            "./a.md",
+            "a\\b.md",
+            "a/",
+        ] {
             assert!(VaultPath::new(bad).is_err(), "should reject {bad:?}");
         }
     }
@@ -535,7 +582,10 @@ mod tests {
     #[test]
     fn stem_handles_dotfiles_and_double_extensions() {
         assert_eq!(VaultPath::new(".hidden").expect("valid").stem(), ".hidden");
-        assert_eq!(VaultPath::new("a/archive.tar.gz").expect("valid").stem(), "archive.tar");
+        assert_eq!(
+            VaultPath::new("a/archive.tar.gz").expect("valid").stem(),
+            "archive.tar"
+        );
     }
 
     #[test]

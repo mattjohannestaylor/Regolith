@@ -9,10 +9,10 @@
 use regolith_markdown_testkit::acceptance::pending;
 
 #[test]
-fn req_cmd_2_pending() {
+fn req_cmd_6_pending() {
     pending(
-        "REQ-CMD-2",
-        r##"Surfaces: a configurable fixed toolbar, a floating bubble on selection, a `/` slash menu for block insertion, and a command palette showing shortcuts.  ACCEPTANCE: Every command has table-driven tests: (text, selection) in, (text, selection) out. Property tests: toggle twice is the identity; commands change only intended ranges."##,
+        "REQ-CMD-6",
+        r##"A Print command prints the open note through the system print dialog, so the system's own "Print to PDF" covers PDF output (D50). `[A]` A note prints as in Reading mode (rendered headings, lists, tables, images and diagrams) in light print colors whatever the current theme, with page breaks that never split a line of text and no application chrome. Printing never changes the note. The command has a default keybinding that does not clash with the command palette.  ACCEPTANCE: Every command has table-driven tests: (text, selection) in, (text, selection) out. Property tests: toggle twice is the identity; commands change only intended ranges."##,
     );
 }
 
@@ -25,50 +25,10 @@ fn req_fold_2_pending() {
 }
 
 #[test]
-fn req_grph_5_pending() {
-    pending(
-        "REQ-GRPH-5",
-        r##"Drawing follows HC-9 and 6.14: filled circles, lines and text, with colors from the theme palette (REQ-VIS-5). No glow, gradient or shadow effects. Only visible nodes and edges are drawn. Labels fade in with zoom.  ACCEPTANCE: Same seed and graph give identical layout. Filters match a naive reference implementation on random graphs. Local graph at depth N matches a breadth-first reference. Incremental update moves unchanged nodes less than a set distance. A settled graph produces no frames and about zero CPU. Benchmarks meet 7.5. Goldens at several UI scales. The list view contains exactly the nodes in the drawn graph."##,
-    );
-}
-
-#[test]
-fn req_grph_6_pending() {
-    pending(
-        "REQ-GRPH-6",
-        r##"Interaction: pan, zoom, drag a node, hover to highlight its neighbors and show the link preview (BV-10), click to open the note, modifier-click to open in a new tab, split or window (6.17). Dragged and pinned positions persist in `state.toml` (untracked), never in notes.  ACCEPTANCE: Same seed and graph give identical layout. Filters match a naive reference implementation on random graphs. Local graph at depth N matches a breadth-first reference. Incremental update moves unchanged nodes less than a set distance. A settled graph produces no frames and about zero CPU. Benchmarks meet 7.5. Goldens at several UI scales. The list view contains exactly the nodes in the drawn graph."##,
-    );
-}
-
-#[test]
-fn req_grph_8_pending() {
-    pending(
-        "REQ-GRPH-8",
-        r##"Accessibility: every graph has an equivalent list view of the same filtered data (nodes with their degree, neighbors on selection). Keyboard navigation moves between connected nodes. The accessibility tree exposes the focused node's name and degree.  ACCEPTANCE: Same seed and graph give identical layout. Filters match a naive reference implementation on random graphs. Local graph at depth N matches a breadth-first reference. Incremental update moves unchanged nodes less than a set distance. A settled graph produces no frames and about zero CPU. Benchmarks meet 7.5. Goldens at several UI scales. The list view contains exactly the nodes in the drawn graph."##,
-    );
-}
-
-#[test]
-fn req_perf_1_pending() {
-    pending(
-        "REQ-PERF-1",
-        r##"On a system with more than one GPU, the application selects the low-power adapter (for example the integrated GPU) by default, so a notes app does not wake a discrete GPU. A setting overrides the choice. If no suitable GPU or Vulkan driver is present, it falls back to software rendering and says so (R5). **Acceptance.** AC-PERF-1: on the reference machine, idle and typing sessions leave the discrete GPU in its low-power state, verified with the vendor's tools. AC-PERF-2: forcing the discrete GPU and forcing software rendering both work."##,
-    );
-}
-
-#[test]
 fn req_vis_1_pending() {
     pending(
         "REQ-VIS-1",
         r##"The look is modern and terminal-inspired: flat surfaces, text-led controls, hairline borders, minimal chrome, high information density, restrained motion.  ACCEPTANCE: AC-VIS-1: a CI check fails if any raster file (`png`, `jpg`, `webp`, `gif`, `bmp`, `ico`, `icns`, `tiff`) exists under `crates/` or `assets/`, other than an allowlist for build-generated OS icons. AC-VIS-2: icon and chrome goldens at 100%, 150%, 200% and 300% UI scale show no resampling artifacts. AC-VIS-3: theme token validation checks contrast ratios and required keys, including the ANSI set. AC-VIS-4: a visual review checklist, signed off by the owner, confirms none of the elements excluded by REQ-VIS-2 appear."##,
-    );
-}
-
-#[test]
-fn req_vis_2_pending() {
-    pending(
-        "REQ-VIS-2",
-        r##"Material Design and its derivatives are excluded. The application MUST NOT use ripple or ink effects, elevation shadows, floating action buttons, large-radius tonal containers, or the Material icon set or component kits.  ACCEPTANCE: AC-VIS-1: a CI check fails if any raster file (`png`, `jpg`, `webp`, `gif`, `bmp`, `ico`, `icns`, `tiff`) exists under `crates/` or `assets/`, other than an allowlist for build-generated OS icons. AC-VIS-2: icon and chrome goldens at 100%, 150%, 200% and 300% UI scale show no resampling artifacts. AC-VIS-3: theme token validation checks contrast ratios and required keys, including the ANSI set. AC-VIS-4: a visual review checklist, signed off by the owner, confirms none of the elements excluded by REQ-VIS-2 appear."##,
     );
 }
 
@@ -85,14 +45,6 @@ fn req_vis_4_pending() {
     pending(
         "REQ-VIS-4",
         r##"All application-drawn graphics are vector (HC-9). Icons are path data or glyphs from an outline font, drawn at any UI scale without bitmap variants. Prefer text and box-drawing characters over icons where they read clearly.  ACCEPTANCE: AC-VIS-1: a CI check fails if any raster file (`png`, `jpg`, `webp`, `gif`, `bmp`, `ico`, `icns`, `tiff`) exists under `crates/` or `assets/`, other than an allowlist for build-generated OS icons. AC-VIS-2: icon and chrome goldens at 100%, 150%, 200% and 300% UI scale show no resampling artifacts. AC-VIS-3: theme token validation checks contrast ratios and required keys, including the ANSI set. AC-VIS-4: a visual review checklist, signed off by the owner, confirms none of the elements excluded by REQ-VIS-2 appear."##,
-    );
-}
-
-#[test]
-fn req_vis_5_pending() {
-    pending(
-        "REQ-VIS-5",
-        r##"Themes are terminal-style palettes: background, foreground, selection, cursor, accent, and a 16-color ANSI-style set that also feeds code and diagram colors. Dark and light schemes ship, plus a high-contrast scheme. Text and control contrast meets WCAG AA.  ACCEPTANCE: AC-VIS-1: a CI check fails if any raster file (`png`, `jpg`, `webp`, `gif`, `bmp`, `ico`, `icns`, `tiff`) exists under `crates/` or `assets/`, other than an allowlist for build-generated OS icons. AC-VIS-2: icon and chrome goldens at 100%, 150%, 200% and 300% UI scale show no resampling artifacts. AC-VIS-3: theme token validation checks contrast ratios and required keys, including the ANSI set. AC-VIS-4: a visual review checklist, signed off by the owner, confirms none of the elements excluded by REQ-VIS-2 appear."##,
     );
 }
 

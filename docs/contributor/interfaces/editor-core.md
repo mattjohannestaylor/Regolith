@@ -44,3 +44,11 @@ the same tests apply (5.11). If the engine decision changes, the contract stays 
 
 Layout, scrolling, hit testing, font handling, IME and bidi caret movement: all `editor-ui`
 (REQ-ED-4, 7, 8, 9, 10). Their tests are pending stubs.
+
+## Changed by D49 (while writing `workspace`)
+
+The contract re-exports the `text-buffer` types that appear in its signatures (`Transaction`, `Applied`,
+`Selection`, `Version`, `Origin`, `OpenError` and the rest), so crates that may depend on `editor-core` but
+not on `text-buffer` can name them. The `Editor` trait gains `to_bytes`, `is_dirty`, `mark_saved` and
+`reload`, which a document needs to save exact bytes, know whether it is dirty and reload from disk
+(REQ-VLT-5), and there is a constructor `open_editor(bytes)`.

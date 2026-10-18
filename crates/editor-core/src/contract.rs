@@ -13,7 +13,12 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use regolith_markdown_syntax::{ByteRange, SyntaxSnapshot};
-use regolith_markdown_text_buffer::{Applied, ApplyError, Selection, Transaction, Version};
+// The text-buffer types that appear in this crate's signatures are re-exported so that `workspace`
+// (which may depend on `editor-core` but not on `text-buffer`, section 4.2) can name them (D49).
+pub use regolith_markdown_text_buffer::{
+    Applied, ApplyError, Assoc, Change, EditDelta, FileFormat, Newline, OpenError, Origin,
+    Selection, Transaction, Version,
+};
 use regolith_markdown_transforms::{Command, TransformError};
 
 /// The three modes of REQ-ED-1. Switching keeps caret, selection, scroll and undo history.
@@ -283,6 +288,21 @@ pub trait Editor {
     /// The text, byte-exact (REQ-ED-2).
     fn text(&self) -> String;
 
+    /// The bytes to write to disk: the byte order mark if the file had one, then the text exactly,
+    /// with every line break as it was read (REQ-ED-2, REQ-BUF-2). D49.
+    fn to_bytes(&self) -> Vec<u8>;
+
+    /// Whether the text differs from the last saved or loaded text. Undoing back to it is clean. D49.
+    fn is_dirty(&self) -> bool;
+
+    /// Record that the current text is what is on disk. D49.
+    fn mark_saved(&mut self);
+
+    /// Replace the content with `bytes` from disk. The new text becomes the baseline, history is
+    /// cleared, the version advances and the editor is clean, whether or not it was dirty: the caller
+    /// decides first (REQ-VLT-5). Same semantics as `TextBuffer::reload`. D49.
+    fn reload(&mut self, bytes: &[u8]) -> Result<Applied, OpenError>;
+
     /// The current mode.
     fn mode(&self) -> EditorMode;
 
@@ -334,7 +354,8 @@ pub trait Editor {
     fn find(&self, query: &FindQuery) -> Result<Vec<ByteRange>, EditorError>;
 
     /// Replace every match as one undo step (REQ-ED-12).
-    fn replace_all(&mut self, query: &FindQuery, replacement: &str) -> Result<Applied, EditorError>;
+    fn replace_all(&mut self, query: &FindQuery, replacement: &str)
+    -> Result<Applied, EditorError>;
 
     /// Folded ranges. Fold state lives in `state.toml`, never in the note (REQ-ED-13).
     fn folds(&self) -> Vec<ByteRange>;
@@ -348,6 +369,15 @@ pub trait Editor {
 /// Not implemented yet: the editor tier follows the engine validation (D1, Gate 1 track A).
 pub fn new_editor(text: &str) -> Box<dyn Editor> {
     let _ = text;
+    todo!("editor-core (Gate 1 track A; follows D1 and D3)")
+}
+
+/// Create an editor from file bytes: keeps a byte order mark and every line break as read, and
+/// fails on bytes that are not UTF-8 (REQ-BUF-3). `workspace` opens documents with this. D49.
+///
+/// Not implemented yet: the editor tier follows the engine validation (D1, Gate 1 track A).
+pub fn open_editor(bytes: &[u8]) -> Result<Box<dyn Editor>, OpenError> {
+    let _ = bytes;
     todo!("editor-core (Gate 1 track A; follows D1 and D3)")
 }
 
@@ -365,14 +395,24 @@ mod tests {
     use super::*;
 
     fn conceal(range: Range<usize>) -> Decoration {
-        Decoration { range, kind: DecorationKind::Conceal { substitution: None }, priority: 0, source: DecorationSource::Syntax }
+        Decoration {
+            range,
+            kind: DecorationKind::Conceal { substitution: None },
+            priority: 0,
+            source: DecorationSource::Syntax,
+        }
     }
 
     #[test]
     fn concealed_ranges_picks_only_conceal_decorations() {
         let ds = vec![
             conceal(0..2),
-            Decoration { range: 2..6, kind: DecorationKind::Mark(MarkStyle::default()), priority: 0, source: DecorationSource::Syntax },
+            Decoration {
+                range: 2..6,
+                kind: DecorationKind::Mark(MarkStyle::default()),
+                priority: 0,
+                source: DecorationSource::Syntax,
+            },
             conceal(6..8),
         ];
         assert_eq!(concealed_ranges(&ds), vec![0..2, 6..8]);

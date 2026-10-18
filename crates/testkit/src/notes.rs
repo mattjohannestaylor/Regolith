@@ -149,7 +149,11 @@ pub fn generate_note(seed: u64, target_bytes: usize) -> GeneratedNote {
     let mut total: u64 = 0;
     while g.out.len() < target_bytes {
         // A note starts with a heading, as notes do.
-        let kind = if prev.is_none() { BlockKind::Heading } else { g.pick_kind(total) };
+        let kind = if prev.is_none() {
+            BlockKind::Heading
+        } else {
+            g.pick_kind(total)
+        };
         if let Some(p) = prev {
             if needs_gap(p, kind) {
                 g.out.push('\n');
@@ -162,7 +166,10 @@ pub fn generate_note(seed: u64, target_bytes: usize) -> GeneratedNote {
         total += n;
         prev = Some(kind);
     }
-    GeneratedNote { text: g.out, stats: g.stats }
+    GeneratedNote {
+        text: g.out,
+        stats: g.stats,
+    }
 }
 
 /// Whether a blank line must separate two adjacent blocks so they stay separate blocks.
@@ -180,7 +187,9 @@ fn needs_gap(prev: BlockKind, next: BlockKind) -> bool {
                 | BlockKind::Mermaid
         )
     };
-    isolating(prev) || isolating(next) || (prev == BlockKind::Paragraph && next == BlockKind::Paragraph)
+    isolating(prev)
+        || isolating(next)
+        || (prev == BlockKind::Paragraph && next == BlockKind::Paragraph)
 }
 
 fn capitalize(word: &str) -> String {
@@ -511,9 +520,23 @@ mod tests {
 
     #[test]
     fn sizes_land_just_past_the_target() {
-        for (note, target) in [(f1(DEFAULT_SEED), F1_BYTES), (f2(DEFAULT_SEED), F2_BYTES), (f3(DEFAULT_SEED), F3_BYTES)] {
-            assert!(note.text.len() >= target, "too short: {} < {}", note.text.len(), target);
-            assert!(note.text.len() < target + 4096, "too long: {} for {}", note.text.len(), target);
+        for (note, target) in [
+            (f1(DEFAULT_SEED), F1_BYTES),
+            (f2(DEFAULT_SEED), F2_BYTES),
+            (f3(DEFAULT_SEED), F3_BYTES),
+        ] {
+            assert!(
+                note.text.len() >= target,
+                "too short: {} < {}",
+                note.text.len(),
+                target
+            );
+            assert!(
+                note.text.len() < target + 4096,
+                "too long: {} for {}",
+                note.text.len(),
+                target
+            );
         }
     }
 
@@ -524,17 +547,31 @@ mod tests {
         assert!(!t.contains('\r'));
         assert!(t.ends_with('\n'));
         assert!(!t.ends_with("\n\n"));
-        assert!(t.starts_with("# ") || t.starts_with("## ") || t.starts_with("### ") || t.starts_with("#### "));
+        assert!(
+            t.starts_with("# ")
+                || t.starts_with("## ")
+                || t.starts_with("### ")
+                || t.starts_with("#### ")
+        );
     }
 
     #[test]
     fn statistics_agree_with_the_text() {
         let note = f2(DEFAULT_SEED);
         let t = &note.text;
-        let heading = t.lines().filter(|l| l.starts_with("# ") || l.starts_with("## ") || l.starts_with("### ") || l.starts_with("#### ")).count() as u64;
+        let heading = t
+            .lines()
+            .filter(|l| {
+                l.starts_with("# ")
+                    || l.starts_with("## ")
+                    || l.starts_with("### ")
+                    || l.starts_with("#### ")
+            })
+            .count() as u64;
         assert_eq!(heading, kind_lines(&note, BlockKind::Heading));
         let fences = t.lines().filter(|l| l.starts_with("```")).count() as u64;
-        let fenced_blocks = note.stats.blocks[BlockKind::Code.index()] + note.stats.blocks[BlockKind::Mermaid.index()];
+        let fenced_blocks = note.stats.blocks[BlockKind::Code.index()]
+            + note.stats.blocks[BlockKind::Mermaid.index()];
         assert_eq!(fences, 2 * fenced_blocks);
         let mermaid = t.lines().filter(|l| *l == "```mermaid").count() as u64;
         assert_eq!(mermaid, note.stats.blocks[BlockKind::Mermaid.index()]);
@@ -549,18 +586,30 @@ mod tests {
         let blank = t.lines().filter(|l| l.is_empty()).count() as u64;
         assert_eq!(blank, note.stats.blank_lines);
         let all_lines = t.lines().count() as u64;
-        assert_eq!(all_lines, note.stats.content_lines() + note.stats.blank_lines);
+        assert_eq!(
+            all_lines,
+            note.stats.content_lines() + note.stats.blank_lines
+        );
     }
 
     #[test]
     fn every_kind_stays_near_its_target_share_at_every_size() {
-        for note in [f1(DEFAULT_SEED), f2(DEFAULT_SEED), f3(DEFAULT_SEED), f2(7), f2(0)] {
+        for note in [
+            f1(DEFAULT_SEED),
+            f2(DEFAULT_SEED),
+            f3(DEFAULT_SEED),
+            f2(7),
+            f2(0),
+        ] {
             let total = note.stats.content_lines();
             for k in BlockKind::ALL {
                 let expected = total * k.weight() / WEIGHT_SUM;
                 let actual = kind_lines(&note, k);
                 let diff = actual.abs_diff(expected);
-                assert!(diff <= 60, "{k:?}: {actual} lines, expected about {expected} (off by {diff})");
+                assert!(
+                    diff <= 60,
+                    "{k:?}: {actual} lines, expected about {expected} (off by {diff})"
+                );
             }
         }
     }
@@ -586,7 +635,10 @@ mod tests {
         let note = f2(DEFAULT_SEED);
         let lines = kind_lines(&note, BlockKind::Paragraph);
         let average = note.stats.paragraph_bytes as f64 / lines as f64;
-        assert!((70.0..=110.0).contains(&average), "average paragraph line is {average} bytes");
+        assert!(
+            (70.0..=110.0).contains(&average),
+            "average paragraph line is {average} bytes"
+        );
     }
 
     #[test]
@@ -594,9 +646,15 @@ mod tests {
         let note = f2(DEFAULT_SEED);
         let lines = kind_lines(&note, BlockKind::Paragraph);
         let marks_per_line = note.stats.marks as f64 / lines as f64;
-        assert!((1.8..=2.2).contains(&marks_per_line), "{marks_per_line} marks per line");
+        assert!(
+            (1.8..=2.2).contains(&marks_per_line),
+            "{marks_per_line} marks per line"
+        );
         assert_eq!(note.stats.links + note.stats.wikilinks, lines / 5);
-        assert!(note.stats.links > 0 && note.stats.wikilinks > 0, "both link styles should appear");
+        assert!(
+            note.stats.links > 0 && note.stats.wikilinks > 0,
+            "both link styles should appear"
+        );
     }
 
     #[test]
@@ -623,7 +681,10 @@ mod tests {
             } else {
                 continue;
             };
-            assert!(names.iter().any(|n| n == name), "unknown image name {name:?}");
+            assert!(
+                names.iter().any(|n| n == name),
+                "unknown image name {name:?}"
+            );
             seen += 1;
         }
         assert!(seen > 0);
@@ -638,7 +699,10 @@ mod tests {
         while i < lines.len() {
             let l = lines[i];
             if l.starts_with("```") {
-                let close = lines[i + 1..].iter().position(|x| *x == "```").expect("closing fence");
+                let close = lines[i + 1..]
+                    .iter()
+                    .position(|x| *x == "```")
+                    .expect("closing fence");
                 if l == "```mermaid" {
                     assert_eq!(close, 5, "mermaid body should have 5 lines");
                 } else {

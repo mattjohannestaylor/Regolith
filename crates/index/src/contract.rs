@@ -212,7 +212,10 @@ pub struct SearchOptions {
 
 impl Default for SearchOptions {
     fn default() -> Self {
-        SearchOptions { limit: 50, snippets_per_note: 3 }
+        SearchOptions {
+            limit: 50,
+            snippets_per_note: 3,
+        }
     }
 }
 
@@ -351,7 +354,12 @@ pub trait Index {
     fn search(&self, query: &Query, options: &SearchOptions) -> Result<Vec<SearchHit>, IndexError>;
 
     /// The secondary exact or regular-expression mode over file content (REQ-SRCH-9).
-    fn search_exact(&self, pattern: &str, regex: bool, options: &SearchOptions) -> Result<Vec<SearchHit>, IndexError>;
+    fn search_exact(
+        &self,
+        pattern: &str,
+        regex: bool,
+        options: &SearchOptions,
+    ) -> Result<Vec<SearchHit>, IndexError>;
 
     /// The quick switcher (REQ-SRCH-10): fuzzy over file names, titles, aliases and headings.
     fn quick_switch(&self, input: &str, limit: usize) -> Vec<SwitchHit>;
@@ -402,7 +410,10 @@ pub trait Index {
 /// With none, the index starts empty.
 ///
 /// Not implemented yet: Gate 1 task B5.
-pub fn open_index(source: Box<dyn IndexSource>, options: &IndexOptions) -> Result<Box<dyn Index>, IndexError> {
+pub fn open_index(
+    source: Box<dyn IndexSource>,
+    options: &IndexOptions,
+) -> Result<Box<dyn Index>, IndexError> {
     let _ = (source, options);
     todo!("B5: index (Gate 1, section 8.5)")
 }

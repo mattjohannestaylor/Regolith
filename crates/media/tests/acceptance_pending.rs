@@ -9,66 +9,42 @@
 use regolith_markdown_testkit::acceptance::pending;
 
 #[test]
-fn req_draw_1_pending() {
+fn req_draw_1_svg_renders_match_golden_images() {
     pending(
         "REQ-DRAW-1",
-        r##"SVG renders through a Rust SVG renderer. `[V]` gpui-component depends on resvg; writ depends on resvg.  ACCEPTANCE: Golden outputs for the pipeline (dimension and size tolerances), EXIF orientation fixtures, dedupe test, batch dry-run equals batch result, link updates after extension change, image-editor operations as golden images, SVG render goldens, draw.io detection fixtures."##,
+        r##"SVG renders through resvg to golden images. Needs the renderer; detection of SVG and draw.io SVG is tested in acceptance.rs."##,
     );
 }
 
 #[test]
-fn req_draw_2_pending() {
-    pending(
-        "REQ-DRAW-2",
-        r##"A draw.io SVG (the SVG embeds the diagram source) is detected, rendered, and offers "open in external editor" with a configurable command. The file is watched and re-rendered on change. `[U]` Detection by the embedded diagram attribute on the root element.  ACCEPTANCE: Golden outputs for the pipeline (dimension and size tolerances), EXIF orientation fixtures, dedupe test, batch dry-run equals batch result, link updates after extension change, image-editor operations as golden images, SVG render goldens, draw.io detection fixtures."##,
-    );
-}
-
-#[test]
-fn req_draw_3_pending() {
-    pending(
-        "REQ-DRAW-3",
-        r##"Raw `.drawio` files show a file card with "open externally".  ACCEPTANCE: Golden outputs for the pipeline (dimension and size tolerances), EXIF orientation fixtures, dedupe test, batch dry-run equals batch result, link updates after extension change, image-editor operations as golden images, SVG render goldens, draw.io detection fixtures."##,
-    );
-}
-
-#[test]
-fn req_draw_4_pending() {
-    pending(
-        "REQ-DRAW-4",
-        r##"Audio, video and unknown types show a file card.  ACCEPTANCE: Golden outputs for the pipeline (dimension and size tolerances), EXIF orientation fixtures, dedupe test, batch dry-run equals batch result, link updates after extension change, image-editor operations as golden images, SVG render goldens, draw.io detection fixtures."##,
-    );
-}
-
-#[test]
-fn req_img_1_pending() {
+fn req_img_1_exif_orientation_is_applied_and_location_is_stripped_from_jpeg() {
     pending(
         "REQ-IMG-1",
-        r##"The pipeline above, with a per-vault policy and an optional "ask each time" dialog.  ACCEPTANCE: Golden outputs for the pipeline (dimension and size tolerances), EXIF orientation fixtures, dedupe test, batch dry-run equals batch result, link updates after extension change, image-editor operations as golden images, SVG render goldens, draw.io detection fixtures."##,
+        r##"Step 2 of the pipeline: EXIF orientation fixtures (all eight orientations) come out with the pixels turned and the orientation tag gone; location (GPS) metadata is removed by default. Needs a JPEG decoder and fixtures the testkit cannot generate yet (F5 JPEG)."##,
     );
 }
 
 #[test]
-fn req_img_2_pending() {
+fn req_img_1_photographs_become_lossy_webp_or_jpeg_within_the_size_tolerance() {
+    pending(
+        "REQ-IMG-1",
+        r##"Step 4 of the pipeline: a photographic fixture is encoded lossy at the configured quality and its output stays within a size tolerance; a flat fixture stays lossless. Needs the lossy encoders."##,
+    );
+}
+
+#[test]
+fn req_img_2_a_batch_run_equals_its_dry_run_and_links_follow_extension_changes() {
     pending(
         "REQ-IMG-2",
-        r##"Batch tools: convert, compress or rename existing images in a folder or the vault, with a dry-run list, a snapshot first, and link updates when extensions or names change.  ACCEPTANCE: Golden outputs for the pipeline (dimension and size tolerances), EXIF orientation fixtures, dedupe test, batch dry-run equals batch result, link updates after extension change, image-editor operations as golden images, SVG render goldens, draw.io detection fixtures."##,
+        r##"Batch tools: the dry-run list equals what the batch does; a snapshot is taken first (workspace, REQ-WIN-8); links are updated when extensions or names change (vault-core rename). Needs the codecs and the session-level operation."##,
     );
 }
 
 #[test]
-fn req_img_3_pending() {
-    pending(
-        "REQ-IMG-3",
-        r##"Drag-resize in the editor writes the size suffix into the link text. Default syntax follows Obsidian (`![[img.webp\|300]]` and `![alt\|300](path)`); see D15.  ACCEPTANCE: Golden outputs for the pipeline (dimension and size tolerances), EXIF orientation fixtures, dedupe test, batch dry-run equals batch result, link updates after extension change, image-editor operations as golden images, SVG render goldens, draw.io detection fixtures."##,
-    );
-}
-
-#[test]
-fn req_img_4_pending() {
+fn req_img_4_annotation_tools_and_free_rotation_match_golden_images() {
     pending(
         "REQ-IMG-4",
-        r##"Image editor (modal): crop (free and fixed aspect), rotate (90 degrees and free), flip, resize, annotate (arrow, line, rectangle, ellipse, text, pen, highlighter, blur or pixelate, numbered markers), undo and redo, save as new or replace (replace takes a snapshot).  ACCEPTANCE: Golden outputs for the pipeline (dimension and size tolerances), EXIF orientation fixtures, dedupe test, batch dry-run equals batch result, link updates after extension change, image-editor operations as golden images, SVG render goldens, draw.io detection fixtures."##,
+        r##"Image editor: free rotation, arrow, line, rectangle, ellipse, text, pen, highlighter, blur or pixelate and numbered markers match golden images; replace takes a snapshot. The exact pixel operations (crop, quarter turns, flips, resize) are tested in acceptance.rs."##,
     );
 }
 

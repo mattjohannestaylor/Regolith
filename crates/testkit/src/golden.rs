@@ -20,7 +20,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::hash::{adler32, crc32};
-use crate::images::{png_chunk, PNG_SIGNATURE};
+use crate::images::{PNG_SIGNATURE, png_chunk};
 
 /// Set this environment variable to `1` to rewrite goldens instead of comparing against them.
 pub const UPDATE_ENV: &str = "REGOLITH_UPDATE_GOLDENS";
@@ -43,7 +43,11 @@ impl Image {
         for _ in 0..(width as usize) * (height as usize) {
             rgba.extend_from_slice(&fill);
         }
-        Image { width, height, rgba }
+        Image {
+            width,
+            height,
+            rgba,
+        }
     }
 
     fn offset(&self, x: u32, y: u32) -> usize {
@@ -53,7 +57,12 @@ impl Image {
     /// The pixel at (x, y). Panics outside the image.
     pub fn get(&self, x: u32, y: u32) -> [u8; 4] {
         let o = self.offset(x, y);
-        [self.rgba[o], self.rgba[o + 1], self.rgba[o + 2], self.rgba[o + 3]]
+        [
+            self.rgba[o],
+            self.rgba[o + 1],
+            self.rgba[o + 2],
+            self.rgba[o + 3],
+        ]
     }
 
     /// Set the pixel at (x, y). Panics outside the image.
@@ -98,14 +107,21 @@ impl Image {
 // ---------------------------------------------------------------------------------------------
 // Deflate: fixed Huffman codes, matches only at two distances (one pixel back, one row back).
 
-const LEN_BASE: [u16; 29] =
-    [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
-const LEN_EXTRA: [u8; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
-const DIST_BASE: [u16; 30] = [
-    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145,
-    8193, 12289, 16385, 24577,
+const LEN_BASE: [u16; 29] = [
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
+    163, 195, 227, 258,
 ];
-const DIST_EXTRA: [u8; 30] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+const LEN_EXTRA: [u8; 29] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+];
+const DIST_BASE: [u16; 30] = [
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
+    2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+];
+const DIST_EXTRA: [u8; 30] = [
+    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13,
+    13,
+];
 
 struct BitWriter {
     out: Vec<u8>,
@@ -115,7 +131,11 @@ struct BitWriter {
 
 impl BitWriter {
     fn new() -> BitWriter {
-        BitWriter { out: Vec::new(), acc: 0, n: 0 }
+        BitWriter {
+            out: Vec::new(),
+            acc: 0,
+            n: 0,
+        }
     }
 
     /// Write `count` bits of `value`, least significant bit first (how deflate packs fields).
@@ -163,7 +183,10 @@ fn put_match(w: &mut BitWriter, length: usize, distance: usize) {
         }
     }
     put_litlen(w, 257 + li as u32);
-    w.bits((length - usize::from(LEN_BASE[li])) as u32, u32::from(LEN_EXTRA[li]));
+    w.bits(
+        (length - usize::from(LEN_BASE[li])) as u32,
+        u32::from(LEN_EXTRA[li]),
+    );
     let mut di = 0usize;
     for (i, base) in DIST_BASE.iter().enumerate() {
         if usize::from(*base) <= distance {
@@ -171,7 +194,10 @@ fn put_match(w: &mut BitWriter, length: usize, distance: usize) {
         }
     }
     w.code(di as u32, 5);
-    w.bits((distance - usize::from(DIST_BASE[di])) as u32, u32::from(DIST_EXTRA[di]));
+    w.bits(
+        (distance - usize::from(DIST_BASE[di])) as u32,
+        u32::from(DIST_EXTRA[di]),
+    );
 }
 
 /// A zlib stream: header, one fixed-Huffman block, Adler-32. `near` and `far` are the two match
@@ -274,7 +300,11 @@ fn zlib_decompress(z: &[u8]) -> Result<Vec<u8>, String> {
     if z.len() < 6 || (u32::from(z[0]) * 256 + u32::from(z[1])) % 31 != 0 || z[0] & 0x0F != 8 {
         return Err("bad zlib header".to_string());
     }
-    let mut r = BitReader { data: &z[2..], pos: 0, bit: 0 };
+    let mut r = BitReader {
+        data: &z[2..],
+        pos: 0,
+        bit: 0,
+    };
     let mut out: Vec<u8> = Vec::new();
     loop {
         let last = r.bits(1)?;
@@ -373,16 +403,21 @@ pub fn decode_png(bytes: &[u8]) -> Result<Image, String> {
     let mut idat: Vec<u8> = Vec::new();
     let mut saw_end = false;
     while pos + 12 <= bytes.len() && !saw_end {
-        let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
+        let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
+            as usize;
         let kind = &bytes[pos + 4..pos + 8];
         let end = pos + 8 + len;
         if end + 4 > bytes.len() {
             return Err("truncated PNG chunk".to_string());
         }
         let data = &bytes[pos + 8..end];
-        let stored = u32::from_be_bytes([bytes[end], bytes[end + 1], bytes[end + 2], bytes[end + 3]]);
+        let stored =
+            u32::from_be_bytes([bytes[end], bytes[end + 1], bytes[end + 2], bytes[end + 3]]);
         if crc32(&bytes[pos + 4..end]) != stored {
-            return Err(format!("bad CRC in PNG chunk {}", String::from_utf8_lossy(kind)));
+            return Err(format!(
+                "bad CRC in PNG chunk {}",
+                String::from_utf8_lossy(kind)
+            ));
         }
         if kind == b"IHDR" {
             if data.len() != 13 || data[8..13] != [8, 6, 0, 0, 0] {
@@ -412,11 +447,18 @@ pub fn decode_png(bytes: &[u8]) -> Result<Image, String> {
     for y in 0..height as usize {
         let row = &raw[y * stride..(y + 1) * stride];
         if row[0] != 0 {
-            return Err("PNG row uses a filter other than 0 (make goldens with the update workflow)".to_string());
+            return Err(
+                "PNG row uses a filter other than 0 (make goldens with the update workflow)"
+                    .to_string(),
+            );
         }
         rgba.extend_from_slice(&row[1..]);
     }
-    Ok(Image { width, height, rgba })
+    Ok(Image {
+        width,
+        height,
+        rgba,
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -424,11 +466,19 @@ pub fn decode_png(bytes: &[u8]) -> Result<Image, String> {
 
 fn srgb_to_linear(c: u8) -> f64 {
     let c = f64::from(c) / 255.0;
-    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 fn lab_f(t: f64) -> f64 {
-    if t > 0.008_856 { t.cbrt() } else { 7.787 * t + 16.0 / 116.0 }
+    if t > 0.008_856 {
+        t.cbrt()
+    } else {
+        7.787 * t + 16.0 / 116.0
+    }
 }
 
 /// CIE L*a*b* of an sRGB colour (D65 white point).
@@ -477,23 +527,39 @@ pub struct Tolerance {
 
 impl Tolerance {
     /// Exactly equal. Right for flat vector UI drawn without anti-aliasing differences.
-    pub const EXACT: Tolerance = Tolerance { channel: 0, max_fraction: 0.0, max_mean_delta_e: 0.0 };
+    pub const EXACT: Tolerance = Tolerance {
+        channel: 0,
+        max_fraction: 0.0,
+        max_mean_delta_e: 0.0,
+    };
     /// A small allowance for anti-aliasing noise: channels within 2, at most 0.1% of pixels outside
     /// that, mean delta E under 0.05.
-    pub const SMALL: Tolerance = Tolerance { channel: 2, max_fraction: 0.001, max_mean_delta_e: 0.05 };
+    pub const SMALL: Tolerance = Tolerance {
+        channel: 2,
+        max_fraction: 0.001,
+        max_mean_delta_e: 0.05,
+    };
 }
 
 impl Comparison {
     /// Whether the difference is inside `tolerance`.
     pub fn within(&self, tolerance: &Tolerance) -> bool {
-        !self.size_mismatch && self.fraction <= tolerance.max_fraction && self.mean_delta_e <= tolerance.max_mean_delta_e
+        !self.size_mismatch
+            && self.fraction <= tolerance.max_fraction
+            && self.mean_delta_e <= tolerance.max_mean_delta_e
     }
 }
 
 /// Compare two images. `channel_tolerance` decides which pixels count as differing.
 pub fn compare(actual: &Image, golden: &Image, channel_tolerance: u8) -> Comparison {
     if actual.width != golden.width || actual.height != golden.height {
-        return Comparison { size_mismatch: true, differing_pixels: 0, fraction: 1.0, max_channel_diff: 255, mean_delta_e: 0.0 };
+        return Comparison {
+            size_mismatch: true,
+            differing_pixels: 0,
+            fraction: 1.0,
+            max_channel_diff: 255,
+            mean_delta_e: 0.0,
+        };
     }
     let pixels = u64::from(actual.width) * u64::from(actual.height);
     let mut differing = 0u64;
@@ -515,9 +581,23 @@ pub fn compare(actual: &Image, golden: &Image, channel_tolerance: u8) -> Compari
         }
         delta_sum += delta_e([a[0], a[1], a[2]], [g[0], g[1], g[2]]);
     }
-    let fraction = if pixels == 0 { 0.0 } else { differing as f64 / pixels as f64 };
-    let mean = if pixels == 0 { 0.0 } else { delta_sum / pixels as f64 };
-    Comparison { size_mismatch: false, differing_pixels: differing, fraction, max_channel_diff: max_diff, mean_delta_e: mean }
+    let fraction = if pixels == 0 {
+        0.0
+    } else {
+        differing as f64 / pixels as f64
+    };
+    let mean = if pixels == 0 {
+        0.0
+    } else {
+        delta_sum / pixels as f64
+    };
+    Comparison {
+        size_mismatch: false,
+        differing_pixels: differing,
+        fraction,
+        max_channel_diff: max_diff,
+        mean_delta_e: mean,
+    }
 }
 
 /// A picture of the difference: pixels that differ are red, the rest are the golden dimmed.
@@ -570,19 +650,38 @@ impl GoldenStore {
 
     /// Goldens in `dir`, failure artifacts in `failures`, with update mode chosen explicitly.
     pub fn with_mode(dir: &Path, failures: &Path, update: bool) -> GoldenStore {
-        GoldenStore { dir: dir.to_path_buf(), failures: failures.to_path_buf(), update }
+        GoldenStore {
+            dir: dir.to_path_buf(),
+            failures: failures.to_path_buf(),
+            update,
+        }
     }
 
     fn safe_name(name: &str) -> Result<(), String> {
         let ok = !name.is_empty()
             && !name.starts_with('/')
-            && name.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
-            && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '/' | '.'));
-        if ok { Ok(()) } else { Err(format!("golden name {name:?} must be relative and use only letters, digits, - _ . and /")) }
+            && name
+                .split('/')
+                .all(|p| !p.is_empty() && p != "." && p != "..")
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '/' | '.'));
+        if ok {
+            Ok(())
+        } else {
+            Err(format!(
+                "golden name {name:?} must be relative and use only letters, digits, - _ . and /"
+            ))
+        }
     }
 
     /// Check `actual` against the golden called `name` (no extension). In update mode, write it.
-    pub fn check(&self, name: &str, actual: &Image, tolerance: &Tolerance) -> Result<GoldenOutcome, String> {
+    pub fn check(
+        &self,
+        name: &str,
+        actual: &Image,
+        tolerance: &Tolerance,
+    ) -> Result<GoldenOutcome, String> {
         GoldenStore::safe_name(name)?;
         let path = self.dir.join(format!("{name}.png"));
         if self.update {
@@ -609,7 +708,11 @@ impl GoldenStore {
         let _ = std::fs::write(&diff_path, encode_png(&diff_image(actual, &golden)));
         Err(format!(
             "golden {name} differs: {} (sizes {}x{} and {}x{}); {} pixels differ ({:.4}%), largest channel difference {}, mean delta E {:.4}. Wrote {} and {}. If the change is intended, regenerate with {UPDATE_ENV}=1 and review the new golden",
-            if comparison.size_mismatch { "different dimensions" } else { "outside tolerance" },
+            if comparison.size_mismatch {
+                "different dimensions"
+            } else {
+                "outside tolerance"
+            },
             actual.width,
             actual.height,
             golden.width,
@@ -665,7 +768,11 @@ mod tests {
     fn compression_makes_flat_images_small() {
         let img = Image::new(100, 100, [30, 30, 30, 255]);
         let png = encode_png(&img);
-        assert!(png.len() < 600, "a flat 100x100 RGBA image should be tiny, got {} bytes", png.len());
+        assert!(
+            png.len() < 600,
+            "a flat 100x100 RGBA image should be tiny, got {} bytes",
+            png.len()
+        );
     }
 
     #[test]
@@ -673,14 +780,29 @@ mod tests {
         // Byte vectors made with Python's zlib: fixed-Huffman blocks (arbitrary match distances and
         // lengths, which the encoder never produces) and a stored block. Each was also decoded by the
         // Python prototype of this decoder before being written here.
-    let fixed: [u8; 16] = [0x78, 0x01, 0xCB, 0x48, 0xCD, 0xC9, 0xC9, 0x57, 0xC8, 0x40, 0x27, 0x01, 0x68, 0x03, 0x08, 0xB1];
-    let fixed_mixed: [u8; 38] = [0x78, 0x01, 0x63, 0x60, 0x60, 0xF8, 0xCF, 0x30, 0x98, 0x31, 0x23, 0x13, 0x33, 0x0B, 0x2B, 0x1B, 0x3B, 0x07, 0x27, 0x17, 0x37, 0x0F, 0x2F, 0x1F, 0xBF, 0x80, 0xA0, 0x90, 0x30, 0xC3, 0x20, 0x77, 0x33, 0x00, 0x1B, 0x91, 0x50, 0x6F];
-    let stored: [u8; 14] = [0x78, 0x01, 0x01, 0x03, 0x00, 0xFC, 0xFF, 0x61, 0x62, 0x63, 0x02, 0x4D, 0x01, 0x27];
-        assert_eq!(zlib_decompress(&fixed).expect("fixed"), b"hello hello hello hello".to_vec());
+        let fixed: [u8; 16] = [
+            0x78, 0x01, 0xCB, 0x48, 0xCD, 0xC9, 0xC9, 0x57, 0xC8, 0x40, 0x27, 0x01, 0x68, 0x03,
+            0x08, 0xB1,
+        ];
+        let fixed_mixed: [u8; 38] = [
+            0x78, 0x01, 0x63, 0x60, 0x60, 0xF8, 0xCF, 0x30, 0x98, 0x31, 0x23, 0x13, 0x33, 0x0B,
+            0x2B, 0x1B, 0x3B, 0x07, 0x27, 0x17, 0x37, 0x0F, 0x2F, 0x1F, 0xBF, 0x80, 0xA0, 0x90,
+            0x30, 0xC3, 0x20, 0x77, 0x33, 0x00, 0x1B, 0x91, 0x50, 0x6F,
+        ];
+        let stored: [u8; 14] = [
+            0x78, 0x01, 0x01, 0x03, 0x00, 0xFC, 0xFF, 0x61, 0x62, 0x63, 0x02, 0x4D, 0x01, 0x27,
+        ];
+        assert_eq!(
+            zlib_decompress(&fixed).expect("fixed"),
+            b"hello hello hello hello".to_vec()
+        );
         let mut expected = [0u8, 0, 0, 255].repeat(40);
         expected.extend(0..20u8);
         expected.extend([0u8, 0, 0, 255].repeat(40));
-        assert_eq!(zlib_decompress(&fixed_mixed).expect("fixed mixed"), expected);
+        assert_eq!(
+            zlib_decompress(&fixed_mixed).expect("fixed mixed"),
+            expected
+        );
         assert_eq!(zlib_decompress(&stored).expect("stored"), b"abc".to_vec());
     }
 
@@ -689,14 +811,21 @@ mod tests {
         let mut z = zlib_compress(b"hello hello hello hello", 4, 8);
         let last = z.len() - 1;
         z[last] ^= 1;
-        assert!(zlib_decompress(&z).is_err(), "a bad Adler-32 must be refused");
+        assert!(
+            zlib_decompress(&z).is_err(),
+            "a bad Adler-32 must be refused"
+        );
         assert!(zlib_decompress(&[0x78]).is_err());
         assert!(zlib_decompress(&[0x00, 0x00, 0x00, 0x00, 0x00, 0x00]).is_err());
     }
 
     #[test]
     fn png_round_trips_pixel_for_pixel() {
-        for img in [Image::new(1, 1, [1, 2, 3, 4]), checker(37, 29), Image::new(64, 8, [255, 255, 255, 0])] {
+        for img in [
+            Image::new(1, 1, [1, 2, 3, 4]),
+            checker(37, 29),
+            Image::new(64, 8, [255, 255, 255, 0]),
+        ] {
             let png = encode_png(&img);
             assert_eq!(decode_png(&png).expect("decode"), img);
         }
@@ -710,17 +839,26 @@ mod tests {
         assert!(decode_png(&png).is_err());
         assert!(decode_png(b"not a png").is_err());
         let gray = crate::images::encode_png_gray(4, 4, |x, _| x as u8);
-        assert!(decode_png(&gray).is_err(), "8-bit grayscale is not what the harness writes");
+        assert!(
+            decode_png(&gray).is_err(),
+            "8-bit grayscale is not what the harness writes"
+        );
     }
 
     #[test]
     fn colour_difference_matches_reference_values() {
         let (l, a, b) = srgb_to_lab(255, 0, 0);
-        assert!((l - 53.2408).abs() < 0.01 && (a - 80.0925).abs() < 0.01 && (b - 67.2032).abs() < 0.01, "red is {l} {a} {b}");
+        assert!(
+            (l - 53.2408).abs() < 0.01 && (a - 80.0925).abs() < 0.01 && (b - 67.2032).abs() < 0.01,
+            "red is {l} {a} {b}"
+        );
         assert!((delta_e([255, 255, 255], [0, 0, 0]) - 100.0).abs() < 0.01);
         assert_eq!(delta_e([12, 34, 56], [12, 34, 56]), 0.0);
         let small = delta_e([128, 128, 128], [129, 129, 129]);
-        assert!(small > 0.3 && small < 0.5, "one grey level is a small step: {small}");
+        assert!(
+            small > 0.3 && small < 0.5,
+            "one grey level is a small step: {small}"
+        );
     }
 
     #[test]
@@ -728,7 +866,10 @@ mod tests {
         let img = checker(40, 30);
         let c = compare(&img, &img, 0);
         assert!(c.within(&Tolerance::EXACT));
-        assert_eq!((c.differing_pixels, c.max_channel_diff, c.mean_delta_e), (0, 0, 0.0));
+        assert_eq!(
+            (c.differing_pixels, c.max_channel_diff, c.mean_delta_e),
+            (0, 0, 0.0)
+        );
     }
 
     #[test]
@@ -739,15 +880,32 @@ mod tests {
         let c = compare(&actual, &golden, 0);
         assert_eq!((c.differing_pixels, c.max_channel_diff), (1, 1));
         assert!(!c.within(&Tolerance::EXACT));
-        assert!(c.within(&Tolerance::SMALL), "a one-level change in one pixel is inside the small tolerance");
+        assert!(
+            c.within(&Tolerance::SMALL),
+            "a one-level change in one pixel is inside the small tolerance"
+        );
         actual.fill_rect(0, 0, 50, 50, [0, 0, 0, 255]);
-        assert!(!compare(&actual, &golden, 2).within(&Tolerance::SMALL), "a large black square is not noise");
+        assert!(
+            !compare(&actual, &golden, 2).within(&Tolerance::SMALL),
+            "a large black square is not noise"
+        );
     }
 
     #[test]
     fn different_sizes_never_match() {
-        let c = compare(&Image::new(10, 10, [0; 4]), &Image::new(10, 11, [0; 4]), 255);
-        assert!(c.size_mismatch && !c.within(&Tolerance { channel: 255, max_fraction: 1.0, max_mean_delta_e: 1000.0 }));
+        let c = compare(
+            &Image::new(10, 10, [0; 4]),
+            &Image::new(10, 11, [0; 4]),
+            255,
+        );
+        assert!(
+            c.size_mismatch
+                && !c.within(&Tolerance {
+                    channel: 255,
+                    max_fraction: 1.0,
+                    max_mean_delta_e: 1000.0
+                })
+        );
     }
 
     #[test]
@@ -756,7 +914,15 @@ mod tests {
         img.fill_rect(8, 8, 100, 100, [9, 9, 9, 255]);
         assert_eq!(img.get(9, 9), [9, 9, 9, 255]);
         img.stroke_rect(0, 0, 10, 10, [1, 1, 1, 255]);
-        assert_eq!((img.get(0, 0), img.get(9, 0), img.get(0, 9), img.get(5, 5)), ([1, 1, 1, 255], [1, 1, 1, 255], [1, 1, 1, 255], [0, 0, 0, 255]));
+        assert_eq!(
+            (img.get(0, 0), img.get(9, 0), img.get(0, 9), img.get(5, 5)),
+            (
+                [1, 1, 1, 255],
+                [1, 1, 1, 255],
+                [1, 1, 1, 255],
+                [0, 0, 0, 255]
+            )
+        );
         img.hline(5, 5, 100, [7, 7, 7, 255]);
         assert_eq!(img.get(9, 5), [7, 7, 7, 255]);
     }
@@ -769,23 +935,51 @@ mod tests {
         let img = checker(60, 40);
 
         let strict = GoldenStore::with_mode(&goldens, &failures, false);
-        let missing = strict.check("widgets/table", &img, &Tolerance::EXACT).expect_err("no golden yet");
-        assert!(missing.contains("missing") && missing.contains(UPDATE_ENV), "{missing}");
+        let missing = strict
+            .check("widgets/table", &img, &Tolerance::EXACT)
+            .expect_err("no golden yet");
+        assert!(
+            missing.contains("missing") && missing.contains(UPDATE_ENV),
+            "{missing}"
+        );
 
         let updating = GoldenStore::with_mode(&goldens, &failures, true);
-        let outcome = updating.check("widgets/table", &img, &Tolerance::EXACT).expect("update");
-        assert_eq!(outcome, GoldenOutcome::Updated(goldens.join("widgets/table.png")));
+        let outcome = updating
+            .check("widgets/table", &img, &Tolerance::EXACT)
+            .expect("update");
+        assert_eq!(
+            outcome,
+            GoldenOutcome::Updated(goldens.join("widgets/table.png"))
+        );
 
-        assert_eq!(strict.check("widgets/table", &img, &Tolerance::EXACT), Ok(GoldenOutcome::Matched));
+        assert_eq!(
+            strict.check("widgets/table", &img, &Tolerance::EXACT),
+            Ok(GoldenOutcome::Matched)
+        );
 
         let mut changed = img.clone();
         changed.fill_rect(0, 0, 20, 20, [255, 0, 0, 255]);
-        let report = strict.check("widgets/table", &changed, &Tolerance::EXACT).expect_err("mismatch");
-        assert!(report.contains("differs") && report.contains("pixels differ"), "{report}");
-        let actual = decode_png(&std::fs::read(failures.join("widgets/table.actual.png")).expect("actual written")).expect("decode");
+        let report = strict
+            .check("widgets/table", &changed, &Tolerance::EXACT)
+            .expect_err("mismatch");
+        assert!(
+            report.contains("differs") && report.contains("pixels differ"),
+            "{report}"
+        );
+        let actual = decode_png(
+            &std::fs::read(failures.join("widgets/table.actual.png")).expect("actual written"),
+        )
+        .expect("decode");
         assert_eq!(actual, changed);
-        let diff = decode_png(&std::fs::read(failures.join("widgets/table.diff.png")).expect("diff written")).expect("decode");
-        assert_eq!(diff.get(0, 0), [255, 0, 0, 255], "changed pixels are red in the diff");
+        let diff = decode_png(
+            &std::fs::read(failures.join("widgets/table.diff.png")).expect("diff written"),
+        )
+        .expect("decode");
+        assert_eq!(
+            diff.get(0, 0),
+            [255, 0, 0, 255],
+            "changed pixels are red in the diff"
+        );
     }
 
     #[test]
@@ -793,7 +987,12 @@ mod tests {
         let dir = TempDir::new("golden-names").expect("temp dir");
         let store = GoldenStore::with_mode(dir.path(), dir.path(), true);
         for bad in ["", "/abs", "../up", "a/../b", "a//b", "has space", "a\\b"] {
-            assert!(store.check(bad, &Image::new(1, 1, [0; 4]), &Tolerance::EXACT).is_err(), "{bad:?}");
+            assert!(
+                store
+                    .check(bad, &Image::new(1, 1, [0; 4]), &Tolerance::EXACT)
+                    .is_err(),
+                "{bad:?}"
+            );
         }
     }
 }

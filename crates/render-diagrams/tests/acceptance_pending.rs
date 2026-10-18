@@ -17,30 +17,6 @@ fn req_dgm_1_pending() {
 }
 
 #[test]
-fn req_dgm_2_pending() {
-    pending(
-        "REQ-DGM-2",
-        r##"Render off the UI thread, cache by content hash and theme, re-render on theme change, enforce a timeout, and on error show the message with line and column plus the raw source."##,
-    );
-}
-
-#[test]
-fn req_dgm_3_pending() {
-    pending(
-        "REQ-DGM-3",
-        r##"A snippet palette inserts a starter for each major Mermaid diagram type. Source gets syntax highlighting."##,
-    );
-}
-
-#[test]
-fn req_dgm_4_pending() {
-    pending(
-        "REQ-DGM-4",
-        r##"Math uses a KaTeX-compatible renderer. `[V]` RaTeX is used by writ, Zorite and Markion. Inline math is a baseline-aligned inline box. Glyph color follows the theme."##,
-    );
-}
-
-#[test]
 fn req_dgm_5_pending() {
     pending(
         "REQ-DGM-5",

@@ -27,3 +27,6 @@ regolith-markdown-media = { path = "../media" }
 regolith-markdown-render-diagrams = { path = "../render-diagrams" }
 regolith-markdown-pdf-core = { path = "../pdf-core" }
 regolith-markdown-app-model = { path = "../app-model" }
+
+[dev-dependencies]
+regolith-markdown-testkit = { path = "../testkit" }

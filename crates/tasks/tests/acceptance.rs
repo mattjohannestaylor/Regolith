@@ -11,10 +11,11 @@
 
 use regolith_markdown_index::TaskRow;
 use regolith_markdown_tasks::{
-    apply_view, line_hash, next_occurrence, parse_recurrence, parse_task_line, quick_add, set_metadata, tasks_from_rows,
-    toggle, verified_toggle, view_from_toml, view_to_toml, Date, DateField, DueRange, Every, GroupBy, IndexedTask,
-    MetadataChange, Priority, QuickAddOptions, Recurrence, SortKey, StatusFilter, Task, TaskError, TaskFilter,
-    ToggleOptions, Unit, View, Weekday, WriterFormat,
+    Date, DateField, DueRange, Every, GroupBy, IndexedTask, MetadataChange, Priority,
+    QuickAddOptions, Recurrence, SortKey, StatusFilter, Task, TaskError, TaskFilter, ToggleOptions,
+    Unit, View, Weekday, WriterFormat, apply_view, line_hash, next_occurrence, parse_recurrence,
+    parse_task_line, quick_add, set_metadata, tasks_from_rows, toggle, verified_toggle,
+    view_from_toml, view_to_toml,
 };
 use regolith_markdown_testkit::rng::DEFAULT_SEED;
 use regolith_markdown_testkit::vaultgen::VaultSpec;
@@ -64,30 +65,68 @@ fn lines(line: &str, on: Date) -> Vec<String> {
 
 #[test]
 fn req_task_1_the_status_is_any_single_character() {
-    let cases = [(" ", true, false), ("x", false, true), ("X", false, true), ("/", false, false), ("-", false, false), (">", false, false), ("!", false, false), ("?", false, false)];
+    let cases = [
+        (" ", true, false),
+        ("x", false, true),
+        ("X", false, true),
+        ("/", false, false),
+        ("-", false, false),
+        (">", false, false),
+        ("!", false, false),
+        ("?", false, false),
+    ];
     for (status, todo, done) in cases {
         let t = task(&format!("- [{status}] something"));
         assert_eq!(t.status, status.chars().next().expect("a character"));
-        assert_eq!((t.is_todo(), t.is_done()), (todo, done), "status {status:?}");
+        assert_eq!(
+            (t.is_todo(), t.is_done()),
+            (todo, done),
+            "status {status:?}"
+        );
         assert_eq!(t.description, "something");
     }
-    assert_eq!(task("- [\u{2713}] unicode status").status, '\u{2713}', "a status is one character, not one byte");
+    assert_eq!(
+        task("- [\u{2713}] unicode status").status,
+        '\u{2713}',
+        "a status is one character, not one byte"
+    );
 }
 
 #[test]
 fn req_task_1_list_markers_and_indentation() {
     for marker in ["-", "*", "+", "1.", "23."] {
-        assert_eq!(task(&format!("{marker} [ ] text")).description, "text", "{marker}");
+        assert_eq!(
+            task(&format!("{marker} [ ] text")).description,
+            "text",
+            "{marker}"
+        );
     }
     assert_eq!(task("    - [ ] nested").indent, 4);
-    assert_eq!(task("\t- [ ] tabbed").indent, 1, "indent is counted in bytes");
+    assert_eq!(
+        task("\t- [ ] tabbed").indent,
+        1,
+        "indent is counted in bytes"
+    );
     assert_eq!(task("- [ ] top").indent, 0);
 }
 
 #[test]
 fn req_task_1_lines_that_are_not_tasks() {
-    for line in ["- [] no space inside", "- [xx] two characters", "- [ ]no space after", "text [ ] not a list item", "[ ] no list marker", "- plain item", "", "- [ ]", "> - [ ] inside a quote is the quote's business"] {
-        assert!(parse_task_line(line).is_none(), "{line:?} is not a task [A]");
+    for line in [
+        "- [] no space inside",
+        "- [xx] two characters",
+        "- [ ]no space after",
+        "text [ ] not a list item",
+        "[ ] no list marker",
+        "- plain item",
+        "",
+        "- [ ]",
+        "> - [ ] inside a quote is the quote's business",
+    ] {
+        assert!(
+            parse_task_line(line).is_none(),
+            "{line:?} is not a task [A]"
+        );
     }
 }
 
@@ -95,121 +134,342 @@ fn req_task_1_lines_that_are_not_tasks() {
 
 #[test]
 fn req_task_2_every_emoji_token_is_read() {
-    let line = format!("- [ ] Pay rent {CREATED} 2026-09-01 {START} 2026-10-01 {SCHEDULED} 2026-10-10 {DUE} 2026-10-12 {REPEAT} every month {HIGH} {ID} rent1 {DEPENDS} a1,b2");
+    let line = format!(
+        "- [ ] Pay rent {CREATED} 2026-09-01 {START} 2026-10-01 {SCHEDULED} 2026-10-10 {DUE} 2026-10-12 {REPEAT} every month {HIGH} {ID} rent1 {DEPENDS} a1,b2"
+    );
     let t = task(&line);
     assert_eq!(t.description, "Pay rent");
-    assert_eq!((t.created, t.start, t.scheduled, t.due), (Some(d(2026, 9, 1)), Some(d(2026, 10, 1)), Some(d(2026, 10, 10)), Some(d(2026, 10, 12))));
-    assert_eq!(t.recurrence, Some(Recurrence { every: Every::Interval { n: 1, unit: Unit::Month }, when_done: false }));
+    assert_eq!(
+        (t.created, t.start, t.scheduled, t.due),
+        (
+            Some(d(2026, 9, 1)),
+            Some(d(2026, 10, 1)),
+            Some(d(2026, 10, 10)),
+            Some(d(2026, 10, 12))
+        )
+    );
+    assert_eq!(
+        t.recurrence,
+        Some(Recurrence {
+            every: Every::Interval {
+                n: 1,
+                unit: Unit::Month
+            },
+            when_done: false
+        })
+    );
     assert_eq!(t.priority, Some(Priority::High));
-    assert_eq!((t.id.as_deref(), t.depends_on.clone()), (Some("rent1"), vec!["a1".to_string(), "b2".to_string()]));
+    assert_eq!(
+        (t.id.as_deref(), t.depends_on.clone()),
+        (Some("rent1"), vec!["a1".to_string(), "b2".to_string()])
+    );
     let done = task(&format!("- [x] Done {DONE} 2026-10-11"));
     assert_eq!(done.done, Some(d(2026, 10, 11)));
     let cancelled = task(&format!("- [-] Dropped {CANCELLED} 2026-10-01"));
-    assert_eq!((cancelled.cancelled, cancelled.status), (Some(d(2026, 10, 1)), '-'));
+    assert_eq!(
+        (cancelled.cancelled, cancelled.status),
+        (Some(d(2026, 10, 1)), '-')
+    );
 }
 
 #[test]
 fn req_task_2_all_five_priority_emoji() {
-    for (emoji, p) in [(HIGHEST, Priority::Highest), (HIGH, Priority::High), (MEDIUM, Priority::Medium), (LOW, Priority::Low), (LOWEST, Priority::Lowest)] {
-        assert_eq!(task(&format!("- [ ] x {emoji}")).priority, Some(p), "{emoji}");
+    for (emoji, p) in [
+        (HIGHEST, Priority::Highest),
+        (HIGH, Priority::High),
+        (MEDIUM, Priority::Medium),
+        (LOW, Priority::Low),
+        (LOWEST, Priority::Lowest),
+    ] {
+        assert_eq!(
+            task(&format!("- [ ] x {emoji}")).priority,
+            Some(p),
+            "{emoji}"
+        );
     }
     assert_eq!(task("- [ ] x").priority, None);
 }
 
 #[test]
 fn req_task_2_inline_fields_are_read_too() {
-    let t = task("- [ ] Task [due:: 2026-10-12] [start:: 2026-10-10] [priority:: high] [recurrence:: every week]");
+    let t = task(
+        "- [ ] Task [due:: 2026-10-12] [start:: 2026-10-10] [priority:: high] [recurrence:: every week]",
+    );
     assert_eq!(t.description, "Task");
-    assert_eq!((t.due, t.start, t.priority), (Some(d(2026, 10, 12)), Some(d(2026, 10, 10)), Some(Priority::High)));
-    assert_eq!(t.recurrence, Some(Recurrence { every: Every::Interval { n: 1, unit: Unit::Week }, when_done: false }));
-    assert_eq!(task("- [ ] T [repeat:: every day]").recurrence.map(|r| r.every), Some(Every::Interval { n: 1, unit: Unit::Day }), "[A] repeat is an alias of recurrence");
-    assert_eq!(task("- [x] T [done:: 2026-10-11]").done, Some(d(2026, 10, 11)));
-    for (word, p) in [("highest", Priority::Highest), ("high", Priority::High), ("medium", Priority::Medium), ("low", Priority::Low), ("lowest", Priority::Lowest)] {
-        assert_eq!(task(&format!("- [ ] x [priority:: {word}]")).priority, Some(p), "{word}");
+    assert_eq!(
+        (t.due, t.start, t.priority),
+        (
+            Some(d(2026, 10, 12)),
+            Some(d(2026, 10, 10)),
+            Some(Priority::High)
+        )
+    );
+    assert_eq!(
+        t.recurrence,
+        Some(Recurrence {
+            every: Every::Interval {
+                n: 1,
+                unit: Unit::Week
+            },
+            when_done: false
+        })
+    );
+    assert_eq!(
+        task("- [ ] T [repeat:: every day]")
+            .recurrence
+            .map(|r| r.every),
+        Some(Every::Interval {
+            n: 1,
+            unit: Unit::Day
+        }),
+        "[A] repeat is an alias of recurrence"
+    );
+    assert_eq!(
+        task("- [x] T [done:: 2026-10-11]").done,
+        Some(d(2026, 10, 11))
+    );
+    for (word, p) in [
+        ("highest", Priority::Highest),
+        ("high", Priority::High),
+        ("medium", Priority::Medium),
+        ("low", Priority::Low),
+        ("lowest", Priority::Lowest),
+    ] {
+        assert_eq!(
+            task(&format!("- [ ] x [priority:: {word}]")).priority,
+            Some(p),
+            "{word}"
+        );
     }
 }
 
 #[test]
 fn req_task_2_both_syntaxes_may_be_mixed_and_odd_input_is_tolerated() {
-    let t = task(&format!("- [ ] Mixed {DUE} 2026-10-12 [priority:: low] extra words"));
-    assert_eq!((t.due, t.priority), (Some(d(2026, 10, 12)), Some(Priority::Low)));
-    assert_eq!(t.description, "Mixed extra words", "[A] metadata is removed and the rest keeps its order");
+    let t = task(&format!(
+        "- [ ] Mixed {DUE} 2026-10-12 [priority:: low] extra words"
+    ));
+    assert_eq!(
+        (t.due, t.priority),
+        (Some(d(2026, 10, 12)), Some(Priority::Low))
+    );
+    assert_eq!(
+        t.description, "Mixed extra words",
+        "[A] metadata is removed and the rest keeps its order"
+    );
     let spaced = task(&format!("- [ ] x {DUE}\u{FE0F} 2026-10-12"));
-    assert_eq!(spaced.due, Some(d(2026, 10, 12)), "[A] a variation selector after the emoji is accepted");
+    assert_eq!(
+        spaced.due,
+        Some(d(2026, 10, 12)),
+        "[A] a variation selector after the emoji is accepted"
+    );
     let bad = task(&format!("- [ ] x {DUE} 2026-13-45"));
     assert_eq!(bad.due, None, "[A] an impossible date is not metadata");
-    assert!(bad.description.contains("2026-13-45"), "and stays in the description: {:?}", bad.description);
+    assert!(
+        bad.description.contains("2026-13-45"),
+        "and stays in the description: {:?}",
+        bad.description
+    );
     assert_eq!(task("- [ ] x [due:: soon]").due, None);
 }
 
 #[test]
 fn req_task_2_tags_stay_in_the_description() {
-    let t = task(&format!("- [ ] call #work/phone and #home {DUE} 2026-10-12"));
+    let t = task(&format!(
+        "- [ ] call #work/phone and #home {DUE} 2026-10-12"
+    ));
     assert_eq!(t.description, "call #work/phone and #home");
     assert_eq!(t.tags, ["work/phone", "home"]);
 }
 
 #[test]
 fn req_task_2_set_metadata_replaces_in_place_appends_and_removes() {
-    let set_due = |line: &str, date: Option<Date>, w: WriterFormat| set_metadata(line, &MetadataChange::Date(DateField::Due, date), w).expect("set");
+    let set_due = |line: &str, date: Option<Date>, w: WriterFormat| {
+        set_metadata(line, &MetadataChange::Date(DateField::Due, date), w).expect("set")
+    };
     // Replace in the syntax the token already uses, wherever it is in the line.
-    assert_eq!(set_due(&format!("- [ ] a {DUE} 2026-10-12 {HIGH} tail"), Some(d(2026, 11, 1)), WriterFormat::Emoji), format!("- [ ] a {DUE} 2026-11-01 {HIGH} tail"));
-    assert_eq!(set_due("- [ ] a [due:: 2026-10-12] tail", Some(d(2026, 11, 1)), WriterFormat::Emoji), "- [ ] a [due:: 2026-11-01] tail", "an existing inline field stays an inline field");
+    assert_eq!(
+        set_due(
+            &format!("- [ ] a {DUE} 2026-10-12 {HIGH} tail"),
+            Some(d(2026, 11, 1)),
+            WriterFormat::Emoji
+        ),
+        format!("- [ ] a {DUE} 2026-11-01 {HIGH} tail")
+    );
+    assert_eq!(
+        set_due(
+            "- [ ] a [due:: 2026-10-12] tail",
+            Some(d(2026, 11, 1)),
+            WriterFormat::Emoji
+        ),
+        "- [ ] a [due:: 2026-11-01] tail",
+        "an existing inline field stays an inline field"
+    );
     // Append a missing token in the writer's syntax.
-    assert_eq!(set_due("- [ ] a", Some(d(2026, 11, 1)), WriterFormat::Emoji), format!("- [ ] a {DUE} 2026-11-01"));
-    assert_eq!(set_due("- [ ] a", Some(d(2026, 11, 1)), WriterFormat::InlineFields), "- [ ] a [due:: 2026-11-01]");
-    assert_eq!(set_due(&format!("- [ ] a {HIGH}"), Some(d(2026, 11, 1)), WriterFormat::Emoji), format!("- [ ] a {HIGH} {DUE} 2026-11-01"), "appended at the end of the line");
+    assert_eq!(
+        set_due("- [ ] a", Some(d(2026, 11, 1)), WriterFormat::Emoji),
+        format!("- [ ] a {DUE} 2026-11-01")
+    );
+    assert_eq!(
+        set_due("- [ ] a", Some(d(2026, 11, 1)), WriterFormat::InlineFields),
+        "- [ ] a [due:: 2026-11-01]"
+    );
+    assert_eq!(
+        set_due(
+            &format!("- [ ] a {HIGH}"),
+            Some(d(2026, 11, 1)),
+            WriterFormat::Emoji
+        ),
+        format!("- [ ] a {HIGH} {DUE} 2026-11-01"),
+        "appended at the end of the line"
+    );
     // Remove a token and one adjoining space.
-    assert_eq!(set_due(&format!("- [ ] a {DUE} 2026-10-12 {HIGH}"), None, WriterFormat::Emoji), format!("- [ ] a {HIGH}"));
-    assert_eq!(set_due("- [ ] a [due:: 2026-10-12]", None, WriterFormat::Emoji), "- [ ] a");
-    assert_eq!(set_due("- [ ] a", None, WriterFormat::Emoji), "- [ ] a", "removing what is not there changes nothing");
+    assert_eq!(
+        set_due(
+            &format!("- [ ] a {DUE} 2026-10-12 {HIGH}"),
+            None,
+            WriterFormat::Emoji
+        ),
+        format!("- [ ] a {HIGH}")
+    );
+    assert_eq!(
+        set_due("- [ ] a [due:: 2026-10-12]", None, WriterFormat::Emoji),
+        "- [ ] a"
+    );
+    assert_eq!(
+        set_due("- [ ] a", None, WriterFormat::Emoji),
+        "- [ ] a",
+        "removing what is not there changes nothing"
+    );
     // Priority and recurrence.
-    let pri = |line: &str, p: Option<Priority>| set_metadata(line, &MetadataChange::Priority(p), WriterFormat::Emoji).expect("set");
-    assert_eq!(pri("- [ ] a", Some(Priority::High)), format!("- [ ] a {HIGH}"));
-    assert_eq!(pri(&format!("- [ ] a {LOW}"), Some(Priority::Highest)), format!("- [ ] a {HIGHEST}"));
+    let pri = |line: &str, p: Option<Priority>| {
+        set_metadata(line, &MetadataChange::Priority(p), WriterFormat::Emoji).expect("set")
+    };
+    assert_eq!(
+        pri("- [ ] a", Some(Priority::High)),
+        format!("- [ ] a {HIGH}")
+    );
+    assert_eq!(
+        pri(&format!("- [ ] a {LOW}"), Some(Priority::Highest)),
+        format!("- [ ] a {HIGHEST}")
+    );
     assert_eq!(pri(&format!("- [ ] a {LOW} b"), None), "- [ ] a b");
-    let rec = set_metadata("- [ ] a", &MetadataChange::Recurrence(Some("every week".to_string())), WriterFormat::Emoji).expect("set");
+    let rec = set_metadata(
+        "- [ ] a",
+        &MetadataChange::Recurrence(Some("every week".to_string())),
+        WriterFormat::Emoji,
+    )
+    .expect("set");
     assert_eq!(rec, format!("- [ ] a {REPEAT} every week"));
-    assert!(matches!(set_metadata("not a task", &MetadataChange::Priority(None), WriterFormat::Emoji), Err(TaskError::NotATask)));
+    assert!(matches!(
+        set_metadata(
+            "not a task",
+            &MetadataChange::Priority(None),
+            WriterFormat::Emoji
+        ),
+        Err(TaskError::NotATask)
+    ));
 }
 
 // ---- REQ-TASK-3: completing --------------------------------------------------------------------------------
 
 #[test]
 fn req_task_3_completing_toggles_the_box_and_stamps_the_done_date() {
-    assert_eq!(lines("- [ ] a", today()), [format!("- [x] a {DONE} 2026-10-12")]);
-    assert_eq!(toggle("- [ ] a", today(), &ToggleOptions { stamp_done_date: false, writer: WriterFormat::Emoji }).expect("toggle").lines, ["- [x] a"]);
-    assert_eq!(toggle("- [ ] a", today(), &ToggleOptions { stamp_done_date: true, writer: WriterFormat::InlineFields }).expect("toggle").lines, ["- [x] a [done:: 2026-10-12]"]);
+    assert_eq!(
+        lines("- [ ] a", today()),
+        [format!("- [x] a {DONE} 2026-10-12")]
+    );
+    assert_eq!(
+        toggle(
+            "- [ ] a",
+            today(),
+            &ToggleOptions {
+                stamp_done_date: false,
+                writer: WriterFormat::Emoji
+            }
+        )
+        .expect("toggle")
+        .lines,
+        ["- [x] a"]
+    );
+    assert_eq!(
+        toggle(
+            "- [ ] a",
+            today(),
+            &ToggleOptions {
+                stamp_done_date: true,
+                writer: WriterFormat::InlineFields
+            }
+        )
+        .expect("toggle")
+        .lines,
+        ["- [x] a [done:: 2026-10-12]"]
+    );
 }
 
 #[test]
 fn req_task_3_uncompleting_removes_the_done_date() {
-    assert_eq!(lines(&format!("- [x] a {DONE} 2026-10-11"), today()), ["- [ ] a"]);
+    assert_eq!(
+        lines(&format!("- [x] a {DONE} 2026-10-11"), today()),
+        ["- [ ] a"]
+    );
     assert_eq!(lines("- [X] a [done:: 2026-10-11]", today()), ["- [ ] a"]);
     assert_eq!(lines("- [x] a", today()), ["- [ ] a"]);
 }
 
 #[test]
 fn req_task_3_the_marker_indent_and_everything_else_are_kept() {
-    assert_eq!(lines("    - [ ] nested #tag", today()), [format!("    - [x] nested #tag {DONE} 2026-10-12")]);
-    assert_eq!(lines("3. [ ] ordered", today()), [format!("3. [x] ordered {DONE} 2026-10-12")]);
-    assert_eq!(lines("* [ ] star", today()), [format!("* [x] star {DONE} 2026-10-12")]);
-    assert_eq!(lines(&format!("- [ ] a {HIGH} {DUE} 2026-10-20"), today()), [format!("- [x] a {HIGH} {DUE} 2026-10-20 {DONE} 2026-10-12")]);
+    assert_eq!(
+        lines("    - [ ] nested #tag", today()),
+        [format!("    - [x] nested #tag {DONE} 2026-10-12")]
+    );
+    assert_eq!(
+        lines("3. [ ] ordered", today()),
+        [format!("3. [x] ordered {DONE} 2026-10-12")]
+    );
+    assert_eq!(
+        lines("* [ ] star", today()),
+        [format!("* [x] star {DONE} 2026-10-12")]
+    );
+    assert_eq!(
+        lines(&format!("- [ ] a {HIGH} {DUE} 2026-10-20"), today()),
+        [format!("- [x] a {HIGH} {DUE} 2026-10-20 {DONE} 2026-10-12")]
+    );
 }
 
 #[test]
 fn req_task_3_a_custom_status_completes_to_x() {
-    assert_eq!(lines("- [/] in progress", today()), [format!("- [x] in progress {DONE} 2026-10-12")], "[A]");
-    assert!(matches!(toggle("not a task", today(), &opts()), Err(TaskError::NotATask)));
+    assert_eq!(
+        lines("- [/] in progress", today()),
+        [format!("- [x] in progress {DONE} 2026-10-12")],
+        "[A]"
+    );
+    assert!(matches!(
+        toggle("not a task", today(), &opts()),
+        Err(TaskError::NotATask)
+    ));
 }
 
 #[test]
 fn req_task_3_completing_a_recurring_task_inserts_the_next_occurrence() {
     let line = format!("- [ ] Pay {DUE} 2026-10-12 {REPEAT} every month");
     let on = d(2026, 10, 20);
-    assert_eq!(lines(&line, on), [format!("- [x] Pay {DUE} 2026-10-12 {REPEAT} every month {DONE} 2026-10-20"), format!("- [ ] Pay {DUE} 2026-11-12 {REPEAT} every month")], "fixed schedule: counted from the due date, not from the day it was done");
+    assert_eq!(
+        lines(&line, on),
+        [
+            format!("- [x] Pay {DUE} 2026-10-12 {REPEAT} every month {DONE} 2026-10-20"),
+            format!("- [ ] Pay {DUE} 2026-11-12 {REPEAT} every month")
+        ],
+        "fixed schedule: counted from the due date, not from the day it was done"
+    );
     let when_done = format!("- [ ] Water {DUE} 2026-10-12 {REPEAT} every week when done");
-    assert_eq!(lines(&when_done, on), [format!("- [x] Water {DUE} 2026-10-12 {REPEAT} every week when done {DONE} 2026-10-20"), format!("- [ ] Water {DUE} 2026-10-27 {REPEAT} every week when done")], "when done: counted from the day it was done");
+    assert_eq!(
+        lines(&when_done, on),
+        [
+            format!("- [x] Water {DUE} 2026-10-12 {REPEAT} every week when done {DONE} 2026-10-20"),
+            format!("- [ ] Water {DUE} 2026-10-27 {REPEAT} every week when done")
+        ],
+        "when done: counted from the day it was done"
+    );
 }
 
 #[test]
@@ -217,21 +477,49 @@ fn req_task_3_the_other_dates_move_with_the_due_date() {
     let line = format!("- [ ] Report {START} 2026-10-10 {DUE} 2026-10-12 {REPEAT} every day");
     let out = lines(&line, today());
     assert_eq!(out.len(), 2);
-    assert_eq!(out[1], format!("- [ ] Report {START} 2026-10-11 {DUE} 2026-10-13 {REPEAT} every day"));
-    let scheduled = lines(&format!("- [ ] x {SCHEDULED} 2026-10-12 {REPEAT} every week"), today());
-    assert_eq!(scheduled[1], format!("- [ ] x {SCHEDULED} 2026-10-19 {REPEAT} every week"), "[A] without a due date the first date present drives the shift");
+    assert_eq!(
+        out[1],
+        format!("- [ ] Report {START} 2026-10-11 {DUE} 2026-10-13 {REPEAT} every day")
+    );
+    let scheduled = lines(
+        &format!("- [ ] x {SCHEDULED} 2026-10-12 {REPEAT} every week"),
+        today(),
+    );
+    assert_eq!(
+        scheduled[1],
+        format!("- [ ] x {SCHEDULED} 2026-10-19 {REPEAT} every week"),
+        "[A] without a due date the first date present drives the shift"
+    );
 }
 
 #[test]
 fn req_task_3_without_a_date_or_with_an_unknown_rule_there_is_no_next_occurrence() {
-    assert_eq!(lines(&format!("- [ ] x {REPEAT} every week"), today()).len(), 1, "[A] nothing to count from");
-    assert_eq!(lines(&format!("- [ ] x {DUE} 2026-10-12 {REPEAT} sometimes"), today()).len(), 1, "an unsupported rule is just text");
+    assert_eq!(
+        lines(&format!("- [ ] x {REPEAT} every week"), today()).len(),
+        1,
+        "[A] nothing to count from"
+    );
+    assert_eq!(
+        lines(
+            &format!("- [ ] x {DUE} 2026-10-12 {REPEAT} sometimes"),
+            today()
+        )
+        .len(),
+        1,
+        "an unsupported rule is just text"
+    );
 }
 
 #[test]
 fn req_task_3_uncompleting_a_recurring_task_changes_only_its_own_line() {
-    let out = lines(&format!("- [x] Pay {DUE} 2026-10-12 {REPEAT} every month {DONE} 2026-10-20"), today());
-    assert_eq!(out, [format!("- [ ] Pay {DUE} 2026-10-12 {REPEAT} every month")]);
+    let out = lines(
+        &format!("- [x] Pay {DUE} 2026-10-12 {REPEAT} every month {DONE} 2026-10-20"),
+        today(),
+    );
+    assert_eq!(
+        out,
+        [format!("- [ ] Pay {DUE} 2026-10-12 {REPEAT} every month")]
+    );
 }
 
 // ---- REQ-TASK-4: recurrence ----------------------------------------------------------------------------------
@@ -239,20 +527,121 @@ fn req_task_3_uncompleting_a_recurring_task_changes_only_its_own_line() {
 #[test]
 fn req_task_4_the_supported_rules_parse() {
     let every = |text: &str| parse_recurrence(text).map(|r| (r.every, r.when_done));
-    assert_eq!(every("every day"), Some((Every::Interval { n: 1, unit: Unit::Day }, false)));
-    assert_eq!(every("every 3 days"), Some((Every::Interval { n: 3, unit: Unit::Day }, false)));
-    assert_eq!(every("every 2 weeks"), Some((Every::Interval { n: 2, unit: Unit::Week }, false)));
-    assert_eq!(every("every month"), Some((Every::Interval { n: 1, unit: Unit::Month }, false)));
-    assert_eq!(every("every year"), Some((Every::Interval { n: 1, unit: Unit::Year }, false)));
-    assert_eq!(every("every weekday"), Some((Every::Weekdays(vec![Weekday::Monday, Weekday::Tuesday, Weekday::Wednesday, Weekday::Thursday, Weekday::Friday]), false)));
-    assert_eq!(every("every monday and friday"), Some((Every::Weekdays(vec![Weekday::Monday, Weekday::Friday]), false)));
-    assert_eq!(every("Every Monday, Wednesday and Friday"), Some((Every::Weekdays(vec![Weekday::Monday, Weekday::Wednesday, Weekday::Friday]), false)), "case is ignored");
-    assert_eq!(every("every month on the 15th"), Some((Every::MonthDay(15), false)));
-    assert_eq!(every("every month on the 1st"), Some((Every::MonthDay(1), false)));
-    assert_eq!(every("every month on the last day"), Some((Every::LastDayOfMonth, false)));
-    assert_eq!(every("every month on the last"), Some((Every::LastDayOfMonth, false)));
-    assert_eq!(every("every week when done"), Some((Every::Interval { n: 1, unit: Unit::Week }, true)));
-    for bad in ["", "sometimes", "every", "every 0 days", "every -1 weeks", "every fortnight", "every month on the 32nd", "every month on the 0th", "daily"] {
+    assert_eq!(
+        every("every day"),
+        Some((
+            Every::Interval {
+                n: 1,
+                unit: Unit::Day
+            },
+            false
+        ))
+    );
+    assert_eq!(
+        every("every 3 days"),
+        Some((
+            Every::Interval {
+                n: 3,
+                unit: Unit::Day
+            },
+            false
+        ))
+    );
+    assert_eq!(
+        every("every 2 weeks"),
+        Some((
+            Every::Interval {
+                n: 2,
+                unit: Unit::Week
+            },
+            false
+        ))
+    );
+    assert_eq!(
+        every("every month"),
+        Some((
+            Every::Interval {
+                n: 1,
+                unit: Unit::Month
+            },
+            false
+        ))
+    );
+    assert_eq!(
+        every("every year"),
+        Some((
+            Every::Interval {
+                n: 1,
+                unit: Unit::Year
+            },
+            false
+        ))
+    );
+    assert_eq!(
+        every("every weekday"),
+        Some((
+            Every::Weekdays(vec![
+                Weekday::Monday,
+                Weekday::Tuesday,
+                Weekday::Wednesday,
+                Weekday::Thursday,
+                Weekday::Friday
+            ]),
+            false
+        ))
+    );
+    assert_eq!(
+        every("every monday and friday"),
+        Some((
+            Every::Weekdays(vec![Weekday::Monday, Weekday::Friday]),
+            false
+        ))
+    );
+    assert_eq!(
+        every("Every Monday, Wednesday and Friday"),
+        Some((
+            Every::Weekdays(vec![Weekday::Monday, Weekday::Wednesday, Weekday::Friday]),
+            false
+        )),
+        "case is ignored"
+    );
+    assert_eq!(
+        every("every month on the 15th"),
+        Some((Every::MonthDay(15), false))
+    );
+    assert_eq!(
+        every("every month on the 1st"),
+        Some((Every::MonthDay(1), false))
+    );
+    assert_eq!(
+        every("every month on the last day"),
+        Some((Every::LastDayOfMonth, false))
+    );
+    assert_eq!(
+        every("every month on the last"),
+        Some((Every::LastDayOfMonth, false))
+    );
+    assert_eq!(
+        every("every week when done"),
+        Some((
+            Every::Interval {
+                n: 1,
+                unit: Unit::Week
+            },
+            true
+        ))
+    );
+    for bad in [
+        "",
+        "sometimes",
+        "every",
+        "every 0 days",
+        "every -1 weeks",
+        "every fortnight",
+        "every month on the 32nd",
+        "every month on the 0th",
+        "daily",
+    ] {
         assert!(parse_recurrence(bad).is_none(), "{bad:?}");
     }
 }
@@ -264,35 +653,120 @@ fn req_task_4_next_occurrence_table() {
         ("every day", (2028, 2, 29), (2026, 10, 20), (2028, 3, 1)),
         ("every day", (2026, 12, 31), (2026, 10, 20), (2027, 1, 1)),
         ("every day", (2026, 10, 16), (2026, 10, 20), (2026, 10, 17)),
-        ("every 3 days", (2026, 10, 12), (2026, 10, 20), (2026, 10, 15)),
+        (
+            "every 3 days",
+            (2026, 10, 12),
+            (2026, 10, 20),
+            (2026, 10, 15),
+        ),
         ("every 3 days", (2028, 2, 29), (2026, 10, 20), (2028, 3, 3)),
         ("every 3 days", (2026, 12, 31), (2026, 10, 20), (2027, 1, 3)),
-        ("every 3 days", (2026, 10, 16), (2026, 10, 20), (2026, 10, 19)),
+        (
+            "every 3 days",
+            (2026, 10, 16),
+            (2026, 10, 20),
+            (2026, 10, 19),
+        ),
         ("every week", (2026, 10, 12), (2026, 10, 20), (2026, 10, 19)),
         ("every week", (2028, 2, 29), (2026, 10, 20), (2028, 3, 7)),
         ("every week", (2026, 12, 31), (2026, 10, 20), (2027, 1, 7)),
         ("every week", (2026, 10, 16), (2026, 10, 20), (2026, 10, 23)),
-        ("every 2 weeks", (2026, 10, 12), (2026, 10, 20), (2026, 10, 26)),
-        ("every 2 weeks", (2028, 2, 29), (2026, 10, 20), (2028, 3, 14)),
-        ("every 2 weeks", (2026, 12, 31), (2026, 10, 20), (2027, 1, 14)),
-        ("every 2 weeks", (2026, 10, 16), (2026, 10, 20), (2026, 10, 30)),
-        ("every month", (2026, 10, 12), (2026, 10, 20), (2026, 11, 12)),
+        (
+            "every 2 weeks",
+            (2026, 10, 12),
+            (2026, 10, 20),
+            (2026, 10, 26),
+        ),
+        (
+            "every 2 weeks",
+            (2028, 2, 29),
+            (2026, 10, 20),
+            (2028, 3, 14),
+        ),
+        (
+            "every 2 weeks",
+            (2026, 12, 31),
+            (2026, 10, 20),
+            (2027, 1, 14),
+        ),
+        (
+            "every 2 weeks",
+            (2026, 10, 16),
+            (2026, 10, 20),
+            (2026, 10, 30),
+        ),
+        (
+            "every month",
+            (2026, 10, 12),
+            (2026, 10, 20),
+            (2026, 11, 12),
+        ),
         ("every month", (2026, 1, 31), (2026, 10, 20), (2026, 2, 28)),
         ("every month", (2028, 1, 31), (2026, 10, 20), (2028, 2, 29)),
         ("every month", (2028, 2, 29), (2026, 10, 20), (2028, 3, 29)),
         ("every month", (2026, 12, 31), (2026, 10, 20), (2027, 1, 31)),
-        ("every month", (2026, 10, 16), (2026, 10, 20), (2026, 11, 16)),
+        (
+            "every month",
+            (2026, 10, 16),
+            (2026, 10, 20),
+            (2026, 11, 16),
+        ),
         ("every month", (2026, 4, 30), (2026, 10, 20), (2026, 5, 30)),
-        ("every month", (2026, 10, 31), (2026, 10, 20), (2026, 11, 30)),
+        (
+            "every month",
+            (2026, 10, 31),
+            (2026, 10, 20),
+            (2026, 11, 30),
+        ),
         ("every month", (2026, 3, 8), (2026, 10, 20), (2026, 4, 8)),
-        ("every 3 months", (2026, 10, 12), (2026, 10, 20), (2027, 1, 12)),
-        ("every 3 months", (2026, 1, 31), (2026, 10, 20), (2026, 4, 30)),
-        ("every 3 months", (2028, 1, 31), (2026, 10, 20), (2028, 4, 30)),
-        ("every 3 months", (2028, 2, 29), (2026, 10, 20), (2028, 5, 29)),
-        ("every 3 months", (2026, 12, 31), (2026, 10, 20), (2027, 3, 31)),
-        ("every 3 months", (2026, 10, 16), (2026, 10, 20), (2027, 1, 16)),
-        ("every 3 months", (2026, 4, 30), (2026, 10, 20), (2026, 7, 30)),
-        ("every 3 months", (2026, 10, 31), (2026, 10, 20), (2027, 1, 31)),
+        (
+            "every 3 months",
+            (2026, 10, 12),
+            (2026, 10, 20),
+            (2027, 1, 12),
+        ),
+        (
+            "every 3 months",
+            (2026, 1, 31),
+            (2026, 10, 20),
+            (2026, 4, 30),
+        ),
+        (
+            "every 3 months",
+            (2028, 1, 31),
+            (2026, 10, 20),
+            (2028, 4, 30),
+        ),
+        (
+            "every 3 months",
+            (2028, 2, 29),
+            (2026, 10, 20),
+            (2028, 5, 29),
+        ),
+        (
+            "every 3 months",
+            (2026, 12, 31),
+            (2026, 10, 20),
+            (2027, 3, 31),
+        ),
+        (
+            "every 3 months",
+            (2026, 10, 16),
+            (2026, 10, 20),
+            (2027, 1, 16),
+        ),
+        (
+            "every 3 months",
+            (2026, 4, 30),
+            (2026, 10, 20),
+            (2026, 7, 30),
+        ),
+        (
+            "every 3 months",
+            (2026, 10, 31),
+            (2026, 10, 20),
+            (2027, 1, 31),
+        ),
         ("every 3 months", (2026, 3, 8), (2026, 10, 20), (2026, 6, 8)),
         ("every year", (2026, 10, 12), (2026, 10, 20), (2027, 10, 12)),
         ("every year", (2026, 1, 31), (2026, 10, 20), (2027, 1, 31)),
@@ -303,87 +777,422 @@ fn req_task_4_next_occurrence_table() {
         ("every year", (2026, 4, 30), (2026, 10, 20), (2027, 4, 30)),
         ("every year", (2026, 10, 31), (2026, 10, 20), (2027, 10, 31)),
         ("every year", (2026, 3, 8), (2026, 10, 20), (2027, 3, 8)),
-        ("every 4 years", (2026, 10, 12), (2026, 10, 20), (2030, 10, 12)),
-        ("every 4 years", (2026, 1, 31), (2026, 10, 20), (2030, 1, 31)),
-        ("every 4 years", (2028, 1, 31), (2026, 10, 20), (2032, 1, 31)),
-        ("every 4 years", (2028, 2, 29), (2026, 10, 20), (2032, 2, 29)),
-        ("every 4 years", (2026, 12, 31), (2026, 10, 20), (2030, 12, 31)),
-        ("every 4 years", (2026, 10, 16), (2026, 10, 20), (2030, 10, 16)),
-        ("every 4 years", (2026, 4, 30), (2026, 10, 20), (2030, 4, 30)),
-        ("every 4 years", (2026, 10, 31), (2026, 10, 20), (2030, 10, 31)),
+        (
+            "every 4 years",
+            (2026, 10, 12),
+            (2026, 10, 20),
+            (2030, 10, 12),
+        ),
+        (
+            "every 4 years",
+            (2026, 1, 31),
+            (2026, 10, 20),
+            (2030, 1, 31),
+        ),
+        (
+            "every 4 years",
+            (2028, 1, 31),
+            (2026, 10, 20),
+            (2032, 1, 31),
+        ),
+        (
+            "every 4 years",
+            (2028, 2, 29),
+            (2026, 10, 20),
+            (2032, 2, 29),
+        ),
+        (
+            "every 4 years",
+            (2026, 12, 31),
+            (2026, 10, 20),
+            (2030, 12, 31),
+        ),
+        (
+            "every 4 years",
+            (2026, 10, 16),
+            (2026, 10, 20),
+            (2030, 10, 16),
+        ),
+        (
+            "every 4 years",
+            (2026, 4, 30),
+            (2026, 10, 20),
+            (2030, 4, 30),
+        ),
+        (
+            "every 4 years",
+            (2026, 10, 31),
+            (2026, 10, 20),
+            (2030, 10, 31),
+        ),
         ("every 4 years", (2026, 3, 8), (2026, 10, 20), (2030, 3, 8)),
-        ("every weekday", (2026, 10, 12), (2026, 10, 20), (2026, 10, 13)),
+        (
+            "every weekday",
+            (2026, 10, 12),
+            (2026, 10, 20),
+            (2026, 10, 13),
+        ),
         ("every weekday", (2028, 2, 29), (2026, 10, 20), (2028, 3, 1)),
-        ("every weekday", (2026, 12, 31), (2026, 10, 20), (2027, 1, 1)),
-        ("every weekday", (2026, 10, 16), (2026, 10, 20), (2026, 10, 19)),
-        ("every monday and friday", (2026, 10, 12), (2026, 10, 20), (2026, 10, 16)),
-        ("every monday and friday", (2028, 2, 29), (2026, 10, 20), (2028, 3, 3)),
-        ("every monday and friday", (2026, 12, 31), (2026, 10, 20), (2027, 1, 1)),
-        ("every monday and friday", (2026, 10, 16), (2026, 10, 20), (2026, 10, 19)),
-        ("every month on the 15th", (2026, 10, 12), (2026, 10, 20), (2026, 10, 15)),
-        ("every month on the 15th", (2026, 1, 31), (2026, 10, 20), (2026, 2, 15)),
-        ("every month on the 15th", (2028, 1, 31), (2026, 10, 20), (2028, 2, 15)),
-        ("every month on the 15th", (2028, 2, 29), (2026, 10, 20), (2028, 3, 15)),
-        ("every month on the 15th", (2026, 12, 31), (2026, 10, 20), (2027, 1, 15)),
-        ("every month on the 15th", (2026, 10, 16), (2026, 10, 20), (2026, 11, 15)),
-        ("every month on the 15th", (2026, 4, 30), (2026, 10, 20), (2026, 5, 15)),
-        ("every month on the 15th", (2026, 10, 31), (2026, 10, 20), (2026, 11, 15)),
-        ("every month on the 15th", (2026, 3, 8), (2026, 10, 20), (2026, 3, 15)),
-        ("every month on the last day", (2026, 10, 12), (2026, 10, 20), (2026, 10, 31)),
-        ("every month on the last day", (2026, 1, 31), (2026, 10, 20), (2026, 2, 28)),
-        ("every month on the last day", (2028, 1, 31), (2026, 10, 20), (2028, 2, 29)),
-        ("every month on the last day", (2028, 2, 29), (2026, 10, 20), (2028, 3, 31)),
-        ("every month on the last day", (2026, 12, 31), (2026, 10, 20), (2027, 1, 31)),
-        ("every month on the last day", (2026, 10, 16), (2026, 10, 20), (2026, 10, 31)),
-        ("every month on the last day", (2026, 4, 30), (2026, 10, 20), (2026, 5, 31)),
-        ("every month on the last day", (2026, 10, 31), (2026, 10, 20), (2026, 11, 30)),
-        ("every month on the last day", (2026, 3, 8), (2026, 10, 20), (2026, 3, 31)),
-        ("every month on the 31st", (2026, 10, 12), (2026, 10, 20), (2026, 10, 31)),
-        ("every month on the 31st", (2026, 1, 31), (2026, 10, 20), (2026, 2, 28)),
-        ("every month on the 31st", (2028, 1, 31), (2026, 10, 20), (2028, 2, 29)),
-        ("every month on the 31st", (2028, 2, 29), (2026, 10, 20), (2028, 3, 31)),
-        ("every month on the 31st", (2026, 12, 31), (2026, 10, 20), (2027, 1, 31)),
-        ("every month on the 31st", (2026, 10, 16), (2026, 10, 20), (2026, 10, 31)),
-        ("every month on the 31st", (2026, 4, 30), (2026, 10, 20), (2026, 5, 31)),
-        ("every month on the 31st", (2026, 10, 31), (2026, 10, 20), (2026, 11, 30)),
-        ("every month on the 31st", (2026, 3, 8), (2026, 10, 20), (2026, 3, 31)),
-        ("every week when done", (2026, 10, 12), (2026, 10, 20), (2026, 10, 27)),
-        ("every week when done", (2028, 2, 29), (2026, 10, 20), (2026, 10, 27)),
-        ("every week when done", (2026, 12, 31), (2026, 10, 20), (2026, 10, 27)),
-        ("every week when done", (2026, 10, 16), (2026, 10, 20), (2026, 10, 27)),
-        ("every month when done", (2026, 10, 12), (2026, 10, 20), (2026, 11, 20)),
-        ("every month when done", (2026, 1, 31), (2026, 10, 20), (2026, 11, 20)),
-        ("every month when done", (2028, 1, 31), (2026, 10, 20), (2026, 11, 20)),
-        ("every month when done", (2028, 2, 29), (2026, 10, 20), (2026, 11, 20)),
-        ("every month when done", (2026, 12, 31), (2026, 10, 20), (2026, 11, 20)),
-        ("every month when done", (2026, 10, 16), (2026, 10, 20), (2026, 11, 20)),
-        ("every month when done", (2026, 4, 30), (2026, 10, 20), (2026, 11, 20)),
-        ("every month when done", (2026, 10, 31), (2026, 10, 20), (2026, 11, 20)),
-        ("every month when done", (2026, 3, 8), (2026, 10, 20), (2026, 11, 20)),
-        ("every day when done", (2026, 10, 12), (2026, 10, 20), (2026, 10, 21)),
-        ("every day when done", (2028, 2, 29), (2026, 10, 20), (2026, 10, 21)),
-        ("every day when done", (2026, 12, 31), (2026, 10, 20), (2026, 10, 21)),
-        ("every day when done", (2026, 10, 16), (2026, 10, 20), (2026, 10, 21)),
+        (
+            "every weekday",
+            (2026, 12, 31),
+            (2026, 10, 20),
+            (2027, 1, 1),
+        ),
+        (
+            "every weekday",
+            (2026, 10, 16),
+            (2026, 10, 20),
+            (2026, 10, 19),
+        ),
+        (
+            "every monday and friday",
+            (2026, 10, 12),
+            (2026, 10, 20),
+            (2026, 10, 16),
+        ),
+        (
+            "every monday and friday",
+            (2028, 2, 29),
+            (2026, 10, 20),
+            (2028, 3, 3),
+        ),
+        (
+            "every monday and friday",
+            (2026, 12, 31),
+            (2026, 10, 20),
+            (2027, 1, 1),
+        ),
+        (
+            "every monday and friday",
+            (2026, 10, 16),
+            (2026, 10, 20),
+            (2026, 10, 19),
+        ),
+        (
+            "every month on the 15th",
+            (2026, 10, 12),
+            (2026, 10, 20),
+            (2026, 10, 15),
+        ),
+        (
+            "every month on the 15th",
+            (2026, 1, 31),
+            (2026, 10, 20),
+            (2026, 2, 15),
+        ),
+        (
+            "every month on the 15th",
+            (2028, 1, 31),
+            (2026, 10, 20),
+            (2028, 2, 15),
+        ),
+        (
+            "every month on the 15th",
+            (2028, 2, 29),
+            (2026, 10, 20),
+            (2028, 3, 15),
+        ),
+        (
+            "every month on the 15th",
+            (2026, 12, 31),
+            (2026, 10, 20),
+            (2027, 1, 15),
+        ),
+        (
+            "every month on the 15th",
+            (2026, 10, 16),
+            (2026, 10, 20),
+            (2026, 11, 15),
+        ),
+        (
+            "every month on the 15th",
+            (2026, 4, 30),
+            (2026, 10, 20),
+            (2026, 5, 15),
+        ),
+        (
+            "every month on the 15th",
+            (2026, 10, 31),
+            (2026, 10, 20),
+            (2026, 11, 15),
+        ),
+        (
+            "every month on the 15th",
+            (2026, 3, 8),
+            (2026, 10, 20),
+            (2026, 3, 15),
+        ),
+        (
+            "every month on the last day",
+            (2026, 10, 12),
+            (2026, 10, 20),
+            (2026, 10, 31),
+        ),
+        (
+            "every month on the last day",
+            (2026, 1, 31),
+            (2026, 10, 20),
+            (2026, 2, 28),
+        ),
+        (
+            "every month on the last day",
+            (2028, 1, 31),
+            (2026, 10, 20),
+            (2028, 2, 29),
+        ),
+        (
+            "every month on the last day",
+            (2028, 2, 29),
+            (2026, 10, 20),
+            (2028, 3, 31),
+        ),
+        (
+            "every month on the last day",
+            (2026, 12, 31),
+            (2026, 10, 20),
+            (2027, 1, 31),
+        ),
+        (
+            "every month on the last day",
+            (2026, 10, 16),
+            (2026, 10, 20),
+            (2026, 10, 31),
+        ),
+        (
+            "every month on the last day",
+            (2026, 4, 30),
+            (2026, 10, 20),
+            (2026, 5, 31),
+        ),
+        (
+            "every month on the last day",
+            (2026, 10, 31),
+            (2026, 10, 20),
+            (2026, 11, 30),
+        ),
+        (
+            "every month on the last day",
+            (2026, 3, 8),
+            (2026, 10, 20),
+            (2026, 3, 31),
+        ),
+        (
+            "every month on the 31st",
+            (2026, 10, 12),
+            (2026, 10, 20),
+            (2026, 10, 31),
+        ),
+        (
+            "every month on the 31st",
+            (2026, 1, 31),
+            (2026, 10, 20),
+            (2026, 2, 28),
+        ),
+        (
+            "every month on the 31st",
+            (2028, 1, 31),
+            (2026, 10, 20),
+            (2028, 2, 29),
+        ),
+        (
+            "every month on the 31st",
+            (2028, 2, 29),
+            (2026, 10, 20),
+            (2028, 3, 31),
+        ),
+        (
+            "every month on the 31st",
+            (2026, 12, 31),
+            (2026, 10, 20),
+            (2027, 1, 31),
+        ),
+        (
+            "every month on the 31st",
+            (2026, 10, 16),
+            (2026, 10, 20),
+            (2026, 10, 31),
+        ),
+        (
+            "every month on the 31st",
+            (2026, 4, 30),
+            (2026, 10, 20),
+            (2026, 5, 31),
+        ),
+        (
+            "every month on the 31st",
+            (2026, 10, 31),
+            (2026, 10, 20),
+            (2026, 11, 30),
+        ),
+        (
+            "every month on the 31st",
+            (2026, 3, 8),
+            (2026, 10, 20),
+            (2026, 3, 31),
+        ),
+        (
+            "every week when done",
+            (2026, 10, 12),
+            (2026, 10, 20),
+            (2026, 10, 27),
+        ),
+        (
+            "every week when done",
+            (2028, 2, 29),
+            (2026, 10, 20),
+            (2026, 10, 27),
+        ),
+        (
+            "every week when done",
+            (2026, 12, 31),
+            (2026, 10, 20),
+            (2026, 10, 27),
+        ),
+        (
+            "every week when done",
+            (2026, 10, 16),
+            (2026, 10, 20),
+            (2026, 10, 27),
+        ),
+        (
+            "every month when done",
+            (2026, 10, 12),
+            (2026, 10, 20),
+            (2026, 11, 20),
+        ),
+        (
+            "every month when done",
+            (2026, 1, 31),
+            (2026, 10, 20),
+            (2026, 11, 20),
+        ),
+        (
+            "every month when done",
+            (2028, 1, 31),
+            (2026, 10, 20),
+            (2026, 11, 20),
+        ),
+        (
+            "every month when done",
+            (2028, 2, 29),
+            (2026, 10, 20),
+            (2026, 11, 20),
+        ),
+        (
+            "every month when done",
+            (2026, 12, 31),
+            (2026, 10, 20),
+            (2026, 11, 20),
+        ),
+        (
+            "every month when done",
+            (2026, 10, 16),
+            (2026, 10, 20),
+            (2026, 11, 20),
+        ),
+        (
+            "every month when done",
+            (2026, 4, 30),
+            (2026, 10, 20),
+            (2026, 11, 20),
+        ),
+        (
+            "every month when done",
+            (2026, 10, 31),
+            (2026, 10, 20),
+            (2026, 11, 20),
+        ),
+        (
+            "every month when done",
+            (2026, 3, 8),
+            (2026, 10, 20),
+            (2026, 11, 20),
+        ),
+        (
+            "every day when done",
+            (2026, 10, 12),
+            (2026, 10, 20),
+            (2026, 10, 21),
+        ),
+        (
+            "every day when done",
+            (2028, 2, 29),
+            (2026, 10, 20),
+            (2026, 10, 21),
+        ),
+        (
+            "every day when done",
+            (2026, 12, 31),
+            (2026, 10, 20),
+            (2026, 10, 21),
+        ),
+        (
+            "every day when done",
+            (2026, 10, 16),
+            (2026, 10, 20),
+            (2026, 10, 21),
+        ),
     ];
     for (rule, anchor, completed, expected) in table {
         let r = parse_recurrence(rule).unwrap_or_else(|| panic!("{rule:?} should parse"));
-        let got = next_occurrence(&r, d(anchor.0, anchor.1, anchor.2), d(completed.0, completed.1, completed.2));
-        assert_eq!(got, d(expected.0, expected.1, expected.2), "{rule:?} from {anchor:?} completed on {completed:?}");
+        let got = next_occurrence(
+            &r,
+            d(anchor.0, anchor.1, anchor.2),
+            d(completed.0, completed.1, completed.2),
+        );
+        assert_eq!(
+            got,
+            d(expected.0, expected.1, expected.2),
+            "{rule:?} from {anchor:?} completed on {completed:?}"
+        );
     }
 }
 
 #[test]
 fn req_task_4_month_ends_and_leap_years_by_name() {
-    let next = |rule: &str, anchor: Date| next_occurrence(&parse_recurrence(rule).expect("rule"), anchor, anchor);
-    assert_eq!(next("every month", d(2027, 1, 31)), d(2027, 2, 28), "31 January plus a month in a common year");
-    assert_eq!(next("every month", d(2028, 1, 31)), d(2028, 2, 29), "and in a leap year");
+    let next = |rule: &str, anchor: Date| {
+        next_occurrence(&parse_recurrence(rule).expect("rule"), anchor, anchor)
+    };
+    assert_eq!(
+        next("every month", d(2027, 1, 31)),
+        d(2027, 2, 28),
+        "31 January plus a month in a common year"
+    );
+    assert_eq!(
+        next("every month", d(2028, 1, 31)),
+        d(2028, 2, 29),
+        "and in a leap year"
+    );
     assert_eq!(next("every month", d(2026, 3, 31)), d(2026, 4, 30));
-    assert_eq!(next("every year", d(2028, 2, 29)), d(2029, 2, 28), "29 February plus a year");
-    assert_eq!(next("every 4 years", d(2028, 2, 29)), d(2032, 2, 29), "and four years on is a leap day again");
-    assert_eq!(next("every month on the last day", d(2028, 2, 15)), d(2028, 2, 29));
-    assert_eq!(next("every month on the last day", d(2028, 2, 29)), d(2028, 3, 31));
-    assert_eq!(next("every month on the 31st", d(2026, 1, 31)), d(2026, 2, 28), "a month without a 31st gets its last day");
-    assert_eq!(next("every week", d(2026, 12, 28)), d(2027, 1, 4), "across the new year");
+    assert_eq!(
+        next("every year", d(2028, 2, 29)),
+        d(2029, 2, 28),
+        "29 February plus a year"
+    );
+    assert_eq!(
+        next("every 4 years", d(2028, 2, 29)),
+        d(2032, 2, 29),
+        "and four years on is a leap day again"
+    );
+    assert_eq!(
+        next("every month on the last day", d(2028, 2, 15)),
+        d(2028, 2, 29)
+    );
+    assert_eq!(
+        next("every month on the last day", d(2028, 2, 29)),
+        d(2028, 3, 31)
+    );
+    assert_eq!(
+        next("every month on the 31st", d(2026, 1, 31)),
+        d(2026, 2, 28),
+        "a month without a 31st gets its last day"
+    );
+    assert_eq!(
+        next("every week", d(2026, 12, 28)),
+        d(2027, 1, 4),
+        "across the new year"
+    );
 }
 
 // ---- REQ-TASK-4: date arithmetic is calendar arithmetic (DST-safe) ------------------------------------
@@ -443,7 +1252,11 @@ fn req_task_4_add_days_table() {
         ((1970, 1, 1), 10000, (1997, 5, 19)),
     ];
     for (start, delta, expected) in table {
-        assert_eq!(d(start.0, start.1, start.2).add_days(*delta), d(expected.0, expected.1, expected.2), "{start:?} + {delta}");
+        assert_eq!(
+            d(start.0, start.1, start.2).add_days(*delta),
+            d(expected.0, expected.1, expected.2),
+            "{start:?} + {delta}"
+        );
     }
 }
 
@@ -474,9 +1287,21 @@ fn req_task_4_every_day_for_a_decade_steps_by_exactly_one_calendar_day() {
         let dim = match x.month {
             1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
             4 | 6 | 9 | 11 => 30,
-            _ => if leap(x.year) { 29 } else { 28 },
+            _ => {
+                if leap(x.year) {
+                    29
+                } else {
+                    28
+                }
+            }
         };
-        if x.day < dim { d(x.year, x.month, x.day + 1) } else if x.month < 12 { d(x.year, x.month + 1, 1) } else { d(x.year + 1, 1, 1) }
+        if x.day < dim {
+            d(x.year, x.month, x.day + 1)
+        } else if x.month < 12 {
+            d(x.year, x.month + 1, 1)
+        } else {
+            d(x.year + 1, 1, 1)
+        }
     }
     let mut x = d(2020, 1, 1);
     let mut weekday_index = d(2020, 1, 1).weekday() as usize;
@@ -494,7 +1319,18 @@ fn req_task_4_every_day_for_a_decade_steps_by_exactly_one_calendar_day() {
 fn req_task_4_dates_parse_strictly() {
     assert_eq!(Date::parse("2026-10-12"), Some(d(2026, 10, 12)));
     assert_eq!(Date::parse("2028-02-29"), Some(d(2028, 2, 29)));
-    for bad in ["2026-02-29", "2026-13-01", "2026-00-10", "2026-10-00", "2026-10-32", "2026-1-1", "20261012", "2026-10-12x", " 2026-10-12", ""] {
+    for bad in [
+        "2026-02-29",
+        "2026-13-01",
+        "2026-00-10",
+        "2026-10-00",
+        "2026-10-32",
+        "2026-1-1",
+        "20261012",
+        "2026-10-12x",
+        " 2026-10-12",
+        "",
+    ] {
         assert_eq!(Date::parse(bad), None, "{bad:?}");
     }
 }
@@ -502,31 +1338,65 @@ fn req_task_4_dates_parse_strictly() {
 // ---- REQ-TASK-5: panel, filters, grouping, sorting, saved views ----------------------------------------
 
 fn it(path: &str, line: usize, text: &str) -> IndexedTask {
-    IndexedTask { path: path.to_string(), line, line_start: line * 100, text: text.to_string(), task: task(text) }
+    IndexedTask {
+        path: path.to_string(),
+        line,
+        line_start: line * 100,
+        text: text.to_string(),
+        task: task(text),
+    }
 }
 
 fn panel() -> Vec<IndexedTask> {
     vec![
-        it("notes/a.md", 1, &format!("- [ ] overdue thing {DUE} 2026-10-01 {HIGH} #work")),
-        it("notes/a.md", 2, &format!("- [ ] today thing {DUE} 2026-10-12 #work/phone")),
-        it("notes/b.md", 1, &format!("- [ ] next week {DUE} 2026-10-18 {MEDIUM}")),
-        it("notes/b.md", 2, &format!("- [x] finished {DUE} 2026-10-05 {DONE} 2026-10-05")),
+        it(
+            "notes/a.md",
+            1,
+            &format!("- [ ] overdue thing {DUE} 2026-10-01 {HIGH} #work"),
+        ),
+        it(
+            "notes/a.md",
+            2,
+            &format!("- [ ] today thing {DUE} 2026-10-12 #work/phone"),
+        ),
+        it(
+            "notes/b.md",
+            1,
+            &format!("- [ ] next week {DUE} 2026-10-18 {MEDIUM}"),
+        ),
+        it(
+            "notes/b.md",
+            2,
+            &format!("- [x] finished {DUE} 2026-10-05 {DONE} 2026-10-05"),
+        ),
         it("inbox.md", 1, "- [/] in progress"),
         it("inbox.md", 2, &format!("- [ ] no date {LOW}")),
     ]
 }
 
 fn view(filters: Vec<TaskFilter>) -> View {
-    View { name: "t".to_string(), filters, ..View::default() }
+    View {
+        name: "t".to_string(),
+        filters,
+        ..View::default()
+    }
 }
 
 /// The description up to the first tag: tags stay in a description, so the fixture's tags are cut off to compare names.
 fn short(t: &IndexedTask) -> String {
-    t.task.description.split(" #").next().unwrap_or("").to_string()
+    t.task
+        .description
+        .split(" #")
+        .next()
+        .unwrap_or("")
+        .to_string()
 }
 
 fn names(groups: &[regolith_markdown_tasks::Group]) -> Vec<String> {
-    groups.iter().flat_map(|g| g.tasks.iter().map(short)).collect()
+    groups
+        .iter()
+        .flat_map(|g| g.tasks.iter().map(short))
+        .collect()
 }
 
 fn run(filters: Vec<TaskFilter>) -> Vec<String> {
@@ -537,49 +1407,177 @@ fn run(filters: Vec<TaskFilter>) -> Vec<String> {
 
 #[test]
 fn req_task_5_filters_by_status() {
-    assert_eq!(run(vec![TaskFilter::Status(StatusFilter::Todo)]), ["next week", "no date", "overdue thing", "today thing"]);
-    assert_eq!(run(vec![TaskFilter::Status(StatusFilter::Done)]), ["finished"]);
-    assert_eq!(run(vec![TaskFilter::Status(StatusFilter::Custom)]), ["in progress"]);
-    assert_eq!(run(vec![TaskFilter::Status(StatusFilter::NotDone)]), ["in progress", "next week", "no date", "overdue thing", "today thing"]);
+    assert_eq!(
+        run(vec![TaskFilter::Status(StatusFilter::Todo)]),
+        ["next week", "no date", "overdue thing", "today thing"]
+    );
+    assert_eq!(
+        run(vec![TaskFilter::Status(StatusFilter::Done)]),
+        ["finished"]
+    );
+    assert_eq!(
+        run(vec![TaskFilter::Status(StatusFilter::Custom)]),
+        ["in progress"]
+    );
+    assert_eq!(
+        run(vec![TaskFilter::Status(StatusFilter::NotDone)]),
+        [
+            "in progress",
+            "next week",
+            "no date",
+            "overdue thing",
+            "today thing"
+        ]
+    );
 }
 
 #[test]
 fn req_task_5_filters_by_due_range() {
-    assert_eq!(run(vec![TaskFilter::Due(DueRange::Overdue)]), ["finished", "overdue thing"], "a done task with a past date is still past");
-    assert_eq!(run(vec![TaskFilter::Due(DueRange::Overdue), TaskFilter::Status(StatusFilter::NotDone)]), ["overdue thing"], "filters combine with and");
+    assert_eq!(
+        run(vec![TaskFilter::Due(DueRange::Overdue)]),
+        ["finished", "overdue thing"],
+        "a done task with a past date is still past"
+    );
+    assert_eq!(
+        run(vec![
+            TaskFilter::Due(DueRange::Overdue),
+            TaskFilter::Status(StatusFilter::NotDone)
+        ]),
+        ["overdue thing"],
+        "filters combine with and"
+    );
     assert_eq!(run(vec![TaskFilter::Due(DueRange::Today)]), ["today thing"]);
-    assert_eq!(run(vec![TaskFilter::Due(DueRange::NextDays(7))]), ["next week", "today thing"]);
-    assert_eq!(run(vec![TaskFilter::Due(DueRange::Between(Some(d(2026, 10, 2)), Some(d(2026, 10, 12))))]), ["finished", "today thing"]);
-    assert_eq!(run(vec![TaskFilter::Due(DueRange::Between(None, Some(d(2026, 10, 1))))]), ["overdue thing"], "an open end");
-    assert_eq!(run(vec![TaskFilter::Due(DueRange::None)]), ["in progress", "no date"]);
+    assert_eq!(
+        run(vec![TaskFilter::Due(DueRange::NextDays(7))]),
+        ["next week", "today thing"]
+    );
+    assert_eq!(
+        run(vec![TaskFilter::Due(DueRange::Between(
+            Some(d(2026, 10, 2)),
+            Some(d(2026, 10, 12))
+        ))]),
+        ["finished", "today thing"]
+    );
+    assert_eq!(
+        run(vec![TaskFilter::Due(DueRange::Between(
+            None,
+            Some(d(2026, 10, 1))
+        ))]),
+        ["overdue thing"],
+        "an open end"
+    );
+    assert_eq!(
+        run(vec![TaskFilter::Due(DueRange::None)]),
+        ["in progress", "no date"]
+    );
 }
 
 #[test]
 fn req_task_5_filters_by_tag_path_and_priority() {
-    assert_eq!(run(vec![TaskFilter::Tag("work".to_string())]), ["overdue thing", "today thing"], "a nested tag counts under its parent");
-    assert_eq!(run(vec![TaskFilter::Tag("work/phone".to_string())]), ["today thing"]);
-    assert_eq!(run(vec![TaskFilter::Path("notes/".to_string())]), ["finished", "next week", "overdue thing", "today thing"]);
-    assert_eq!(run(vec![TaskFilter::Priority(Priority::High)]), ["overdue thing"]);
+    assert_eq!(
+        run(vec![TaskFilter::Tag("work".to_string())]),
+        ["overdue thing", "today thing"],
+        "a nested tag counts under its parent"
+    );
+    assert_eq!(
+        run(vec![TaskFilter::Tag("work/phone".to_string())]),
+        ["today thing"]
+    );
+    assert_eq!(
+        run(vec![TaskFilter::Path("notes/".to_string())]),
+        ["finished", "next week", "overdue thing", "today thing"]
+    );
+    assert_eq!(
+        run(vec![TaskFilter::Priority(Priority::High)]),
+        ["overdue thing"]
+    );
     assert!(run(vec![TaskFilter::Tag("nope".to_string())]).is_empty());
     assert_eq!(run(Vec::new()).len(), 6, "no filter shows everything");
 }
 
 #[test]
 fn req_task_5_grouping_sorting_and_limits() {
-    let titles = |g: GroupBy| apply_view(&View { name: "t".to_string(), group_by: Some(g), ..View::default() }, &panel(), today()).into_iter().map(|x| x.title).collect::<Vec<_>>();
-    assert_eq!(titles(GroupBy::Path), ["inbox.md", "notes/a.md", "notes/b.md"]);
-    assert_eq!(titles(GroupBy::Due), ["2026-10-01", "2026-10-05", "2026-10-12", "2026-10-18", "No due date"], "[A] earliest first, undated last");
+    let titles = |g: GroupBy| {
+        apply_view(
+            &View {
+                name: "t".to_string(),
+                group_by: Some(g),
+                ..View::default()
+            },
+            &panel(),
+            today(),
+        )
+        .into_iter()
+        .map(|x| x.title)
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        titles(GroupBy::Path),
+        ["inbox.md", "notes/a.md", "notes/b.md"]
+    );
+    assert_eq!(
+        titles(GroupBy::Due),
+        [
+            "2026-10-01",
+            "2026-10-05",
+            "2026-10-12",
+            "2026-10-18",
+            "No due date"
+        ],
+        "[A] earliest first, undated last"
+    );
     let none = apply_view(&View::default(), &panel(), today());
-    assert_eq!((none.len(), none[0].title.as_str(), none[0].tasks.len()), (1, "", 6), "without grouping there is one untitled group");
-    let by_priority = apply_view(&View { sort: vec![SortKey::Priority], ..View::default() }, &panel(), today());
+    assert_eq!(
+        (none.len(), none[0].title.as_str(), none[0].tasks.len()),
+        (1, "", 6),
+        "without grouping there is one untitled group"
+    );
+    let by_priority = apply_view(
+        &View {
+            sort: vec![SortKey::Priority],
+            ..View::default()
+        },
+        &panel(),
+        today(),
+    );
     let order: Vec<String> = by_priority[0].tasks.iter().map(short).collect();
-    assert_eq!(&order[..3], ["overdue thing", "next week", "no date"], "highest first");
-    let by_due = apply_view(&View { sort: vec![SortKey::Due], ..View::default() }, &panel(), today());
+    assert_eq!(
+        &order[..3],
+        ["overdue thing", "next week", "no date"],
+        "highest first"
+    );
+    let by_due = apply_view(
+        &View {
+            sort: vec![SortKey::Due],
+            ..View::default()
+        },
+        &panel(),
+        today(),
+    );
     assert_eq!(short(&by_due[0].tasks[0]), "overdue thing");
-    assert_eq!(by_due[0].tasks.last().map(|t| t.task.due), Some(None), "undated last");
-    let limited = apply_view(&View { limit: Some(3), ..View::default() }, &panel(), today());
+    assert_eq!(
+        by_due[0].tasks.last().map(|t| t.task.due),
+        Some(None),
+        "undated last"
+    );
+    let limited = apply_view(
+        &View {
+            limit: Some(3),
+            ..View::default()
+        },
+        &panel(),
+        today(),
+    );
     assert_eq!(limited.iter().map(|g| g.tasks.len()).sum::<usize>(), 3);
-    assert!(apply_view(&view(vec![TaskFilter::Tag("nope".to_string())]), &panel(), today()).is_empty(), "no tasks, no groups");
+    assert!(
+        apply_view(
+            &view(vec![TaskFilter::Tag("nope".to_string())]),
+            &panel(),
+            today()
+        )
+        .is_empty(),
+        "no tasks, no groups"
+    );
 }
 
 #[test]
@@ -600,20 +1598,54 @@ fn req_task_5_saved_views_round_trip_through_toml() {
     };
     let text = view_to_toml(&v);
     assert_eq!(view_from_toml("week", &text), Ok(v.clone()));
-    assert_eq!(view_from_toml("empty", &view_to_toml(&View { name: "empty".to_string(), ..View::default() })), Ok(View { name: "empty".to_string(), ..View::default() }));
-    assert!(matches!(view_from_toml("bad", "this = [is not valid toml"), Err(TaskError::BadView(_))));
-    assert!(matches!(view_from_toml("bad", "group_by = \"astrology\""), Err(TaskError::BadView(_))), "an unknown value is an error, not a silent default");
+    assert_eq!(
+        view_from_toml(
+            "empty",
+            &view_to_toml(&View {
+                name: "empty".to_string(),
+                ..View::default()
+            })
+        ),
+        Ok(View {
+            name: "empty".to_string(),
+            ..View::default()
+        })
+    );
+    assert!(matches!(
+        view_from_toml("bad", "this = [is not valid toml"),
+        Err(TaskError::BadView(_))
+    ));
+    assert!(
+        matches!(
+            view_from_toml("bad", "group_by = \"astrology\""),
+            Err(TaskError::BadView(_))
+        ),
+        "an unknown value is an error, not a silent default"
+    );
 }
 
 #[test]
 fn req_task_5_tasks_come_from_index_rows_and_stale_rows_are_skipped() {
     let rows = vec![
-        TaskRow { path: "a.md".to_string(), line: 3, line_start: 40, text: format!("- [ ] real {DUE} 2026-10-12") },
-        TaskRow { path: "a.md".to_string(), line: 5, line_start: 90, text: "no longer a task".to_string() },
+        TaskRow {
+            path: "a.md".to_string(),
+            line: 3,
+            line_start: 40,
+            text: format!("- [ ] real {DUE} 2026-10-12"),
+        },
+        TaskRow {
+            path: "a.md".to_string(),
+            line: 5,
+            line_start: 90,
+            text: "no longer a task".to_string(),
+        },
     ];
     let got = tasks_from_rows(&rows);
     assert_eq!(got.len(), 1);
-    assert_eq!((got[0].path.as_str(), got[0].line, got[0].line_start), ("a.md", 3, 40));
+    assert_eq!(
+        (got[0].path.as_str(), got[0].line, got[0].line_start),
+        ("a.md", 3, 40)
+    );
     assert_eq!(got[0].task.due, Some(d(2026, 10, 12)));
 }
 
@@ -623,15 +1655,25 @@ fn req_task_5_tasks_come_from_index_rows_and_stale_rows_are_skipped() {
 fn req_task_6_the_edit_covers_only_the_target_line() {
     let file = format!("# Tasks\n\n- [ ] one {DUE} 2026-10-12\n- [ ] two\ntext\n");
     let target = format!("- [ ] one {DUE} 2026-10-12");
-    let edit = verified_toggle(&file, 2, line_hash(&target), today(), &opts()).expect("verified toggle");
-    assert_eq!(&file[edit.range.clone()], target, "the range is exactly the line, without its line break");
-    assert_eq!(edit.text, format!("- [x] one {DUE} 2026-10-12 {DONE} 2026-10-12"));
+    let edit =
+        verified_toggle(&file, 2, line_hash(&target), today(), &opts()).expect("verified toggle");
+    assert_eq!(
+        &file[edit.range.clone()],
+        target,
+        "the range is exactly the line, without its line break"
+    );
+    assert_eq!(
+        edit.text,
+        format!("- [x] one {DUE} 2026-10-12 {DONE} 2026-10-12")
+    );
     let mut after = file.clone();
     after.replace_range(edit.range.clone(), &edit.text);
     let before_lines: Vec<&str> = file.lines().collect();
     let after_lines: Vec<&str> = after.lines().collect();
     assert_eq!(before_lines.len(), after_lines.len());
-    let changed: Vec<usize> = (0..before_lines.len()).filter(|i| before_lines[*i] != after_lines[*i]).collect();
+    let changed: Vec<usize> = (0..before_lines.len())
+        .filter(|i| before_lines[*i] != after_lines[*i])
+        .collect();
     assert_eq!(changed, [2], "INV-RT-3: only the target line differs");
 }
 
@@ -640,18 +1682,53 @@ fn req_task_6_a_line_that_changed_aborts_so_the_index_can_catch_up() {
     let file = "# T\n\n- [ ] one\n- [ ] two\n";
     let hash = line_hash("- [ ] one");
     assert!(verified_toggle(file, 2, hash, today(), &opts()).is_ok());
-    assert_eq!(verified_toggle("# T\n\n- [ ] one, edited elsewhere\n- [ ] two\n", 2, hash, today(), &opts()), Err(TaskError::Changed), "same line number, different text");
-    assert_eq!(verified_toggle("new line\n# T\n\n- [ ] one\n- [ ] two\n", 2, hash, today(), &opts()), Err(TaskError::Changed), "the line moved: the number no longer points at it");
-    assert_eq!(verified_toggle(file, 99, hash, today(), &opts()), Err(TaskError::Changed), "past the end");
-    assert_eq!(verified_toggle(file, 3, hash, today(), &opts()), Err(TaskError::Changed), "a different line with a different hash");
-    assert_eq!(verified_toggle("# T\n\nplain\n", 2, line_hash("plain"), today(), &opts()), Err(TaskError::NotATask));
+    assert_eq!(
+        verified_toggle(
+            "# T\n\n- [ ] one, edited elsewhere\n- [ ] two\n",
+            2,
+            hash,
+            today(),
+            &opts()
+        ),
+        Err(TaskError::Changed),
+        "same line number, different text"
+    );
+    assert_eq!(
+        verified_toggle(
+            "new line\n# T\n\n- [ ] one\n- [ ] two\n",
+            2,
+            hash,
+            today(),
+            &opts()
+        ),
+        Err(TaskError::Changed),
+        "the line moved: the number no longer points at it"
+    );
+    assert_eq!(
+        verified_toggle(file, 99, hash, today(), &opts()),
+        Err(TaskError::Changed),
+        "past the end"
+    );
+    assert_eq!(
+        verified_toggle(file, 3, hash, today(), &opts()),
+        Err(TaskError::Changed),
+        "a different line with a different hash"
+    );
+    assert_eq!(
+        verified_toggle("# T\n\nplain\n", 2, line_hash("plain"), today(), &opts()),
+        Err(TaskError::NotATask)
+    );
 }
 
 #[test]
 fn req_task_6_the_line_hash_is_stable_and_discriminating() {
     assert_eq!(line_hash("- [ ] a"), line_hash("- [ ] a"));
     assert_ne!(line_hash("- [ ] a"), line_hash("- [ ] b"));
-    assert_ne!(line_hash("- [ ] a"), line_hash("- [ ] a "), "trailing whitespace counts");
+    assert_ne!(
+        line_hash("- [ ] a"),
+        line_hash("- [ ] a "),
+        "trailing whitespace counts"
+    );
 }
 
 #[test]
@@ -659,8 +1736,17 @@ fn req_task_6_a_recurring_toggle_uses_the_files_own_line_endings() {
     let line = format!("- [ ] r {DUE} 2026-10-12 {REPEAT} every day");
     let crlf = format!("# T\r\n\r\n{line}\r\nnext\r\n");
     let edit = verified_toggle(&crlf, 2, line_hash(&line), today(), &opts()).expect("toggle");
-    assert_eq!(&crlf[edit.range.clone()], line, "the range stops before the CR");
-    assert_eq!(edit.text, format!("- [x] r {DUE} 2026-10-12 {REPEAT} every day {DONE} 2026-10-12\r\n- [ ] r {DUE} 2026-10-13 {REPEAT} every day"));
+    assert_eq!(
+        &crlf[edit.range.clone()],
+        line,
+        "the range stops before the CR"
+    );
+    assert_eq!(
+        edit.text,
+        format!(
+            "- [x] r {DUE} 2026-10-12 {REPEAT} every day {DONE} 2026-10-12\r\n- [ ] r {DUE} 2026-10-13 {REPEAT} every day"
+        )
+    );
     let lf = format!("# T\n\n{line}\nnext\n");
     let edit = verified_toggle(&lf, 2, line_hash(&line), today(), &opts()).expect("toggle");
     assert!(edit.text.contains('\n') && !edit.text.contains('\r'));
@@ -670,7 +1756,12 @@ fn req_task_6_a_recurring_toggle_uses_the_files_own_line_endings() {
 fn req_task_6_toggling_every_task_of_a_generated_vault_changes_only_that_line() {
     // Property test over testkit vault notes (7.3): for each task line, toggle it and compare the
     // before and after text line by line.
-    let spec = VaultSpec { seed: DEFAULT_SEED, notes: 120, image_every: 0, pdf_every: 0 };
+    let spec = VaultSpec {
+        seed: DEFAULT_SEED,
+        notes: 120,
+        image_every: 0,
+        pdf_every: 0,
+    };
     let mut toggled = 0;
     for i in 0..spec.notes {
         let file = spec.note(i);
@@ -679,12 +1770,21 @@ fn req_task_6_toggling_every_task_of_a_generated_vault_changes_only_that_line() 
             if parse_task_line(line).is_none() {
                 continue;
             }
-            let edit = verified_toggle(&text, n, line_hash(line), today(), &opts()).expect("toggle");
+            let edit =
+                verified_toggle(&text, n, line_hash(line), today(), &opts()).expect("toggle");
             let mut after = text.clone();
             after.replace_range(edit.range.clone(), &edit.text);
             let (b, a): (Vec<&str>, Vec<&str>) = (text.lines().collect(), after.lines().collect());
-            assert_eq!(&b[..n], &a[..n], "note {i}: lines before the target are untouched");
-            assert_eq!(&b[n + 1..], &a[a.len() - (b.len() - n - 1)..], "note {i}: lines after the target are untouched");
+            assert_eq!(
+                &b[..n],
+                &a[..n],
+                "note {i}: lines before the target are untouched"
+            );
+            assert_eq!(
+                &b[n + 1..],
+                &a[a.len() - (b.len() - n - 1)..],
+                "note {i}: lines after the target are untouched"
+            );
             toggled += 1;
         }
     }
@@ -703,19 +1803,50 @@ fn req_task_7_quick_add_appends_a_task_to_the_inbox() {
     };
     let plain = QuickAddOptions::default();
     assert_eq!(add("", "call mum", &plain), "- [ ] call mum\n");
-    assert_eq!(add("# Inbox\n", "call mum", &plain), "# Inbox\n- [ ] call mum\n");
-    assert_eq!(add("# Inbox\n- [ ] old\n", "call mum", &plain), "# Inbox\n- [ ] old\n- [ ] call mum\n");
-    assert_eq!(add("# Inbox", "call mum", &plain), "# Inbox\n- [ ] call mum\n", "a file with no final newline gets one first");
-    assert_eq!(add("# Inbox\r\n- [ ] old\r\n", "call mum", &plain), "# Inbox\r\n- [ ] old\r\n- [ ] call mum\r\n", "the file's own line endings");
-    let stamped = QuickAddOptions { stamp_created: true, writer: None };
-    assert_eq!(add("", "call mum", &stamped), format!("- [ ] call mum {CREATED} 2026-10-12\n"), "[A] the default writer is emoji");
-    let inline = QuickAddOptions { stamp_created: true, writer: Some(WriterFormat::InlineFields) };
-    assert_eq!(add("", "call mum", &inline), "- [ ] call mum [created:: 2026-10-12]\n");
+    assert_eq!(
+        add("# Inbox\n", "call mum", &plain),
+        "# Inbox\n- [ ] call mum\n"
+    );
+    assert_eq!(
+        add("# Inbox\n- [ ] old\n", "call mum", &plain),
+        "# Inbox\n- [ ] old\n- [ ] call mum\n"
+    );
+    assert_eq!(
+        add("# Inbox", "call mum", &plain),
+        "# Inbox\n- [ ] call mum\n",
+        "a file with no final newline gets one first"
+    );
+    assert_eq!(
+        add("# Inbox\r\n- [ ] old\r\n", "call mum", &plain),
+        "# Inbox\r\n- [ ] old\r\n- [ ] call mum\r\n",
+        "the file's own line endings"
+    );
+    let stamped = QuickAddOptions {
+        stamp_created: true,
+        writer: None,
+    };
+    assert_eq!(
+        add("", "call mum", &stamped),
+        format!("- [ ] call mum {CREATED} 2026-10-12\n"),
+        "[A] the default writer is emoji"
+    );
+    let inline = QuickAddOptions {
+        stamp_created: true,
+        writer: Some(WriterFormat::InlineFields),
+    };
+    assert_eq!(
+        add("", "call mum", &inline),
+        "- [ ] call mum [created:: 2026-10-12]\n"
+    );
 }
 
 #[test]
 fn req_task_7_quick_add_only_inserts_at_the_end() {
     let inbox = "# Inbox\n\nsome text\n";
     let edit = quick_add(inbox, "x", today(), &QuickAddOptions::default());
-    assert_eq!(edit.range, inbox.len()..inbox.len(), "an insertion at the end touches no existing byte");
+    assert_eq!(
+        edit.range,
+        inbox.len()..inbox.len(),
+        "an insertion at the end touches no existing byte"
+    );
 }

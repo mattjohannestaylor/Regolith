@@ -5,7 +5,7 @@
 //! A deliberate change to a generator means regenerating the file and reviewing the diff.
 
 use crate::a11y::walkthrough_text;
-use crate::golden::{encode_png, Image};
+use crate::golden::{Image, encode_png};
 use crate::hash::fnv1a64;
 use crate::images::{manifest, manifest_text, render};
 use crate::notes::{f1, f2, f3};
@@ -24,8 +24,14 @@ pub fn digests(seed: u64) -> std::io::Result<Vec<(String, u64)>> {
         ("f1".to_string(), fnv1a64(f1(seed).text.as_bytes())),
         ("f2".to_string(), fnv1a64(f2(seed).text.as_bytes())),
         ("f3".to_string(), fnv1a64(f3(seed).text.as_bytes())),
-        ("f4".to_string(), fnv1a64(mixed_script_note(seed, 60).as_bytes())),
-        ("f5-manifest".to_string(), fnv1a64(manifest_text(seed).as_bytes())),
+        (
+            "f4".to_string(),
+            fnv1a64(mixed_script_note(seed, 60).as_bytes()),
+        ),
+        (
+            "f5-manifest".to_string(),
+            fnv1a64(manifest_text(seed).as_bytes()),
+        ),
     ];
     for entry in manifest(seed) {
         if let Some(bytes) = render(seed, &entry) {
@@ -37,14 +43,20 @@ pub fn digests(seed: u64) -> std::io::Result<Vec<(String, u64)>> {
     if let Some(file) = corpus.iter().find(|f| f.name == "05-lists-tasks.md") {
         let text = String::from_utf8_lossy(&file.bytes).into_owned();
         let script = generate_script(seed, &text, 1000);
-        out.push(("f6-edits-05-lists-tasks".to_string(), fnv1a64(script_text(&script).as_bytes())));
+        out.push((
+            "f6-edits-05-lists-tasks".to_string(),
+            fnv1a64(script_text(&script).as_bytes()),
+        ));
     }
     out.push(("f7".to_string(), fnv1a64(walkthrough_text().as_bytes())));
     let mut canvas = Image::new(120, 80, [20, 22, 26, 255]);
     canvas.stroke_rect(4, 4, 112, 72, [200, 200, 200, 255]);
     canvas.fill_rect(10, 10, 40, 12, [90, 160, 255, 255]);
     canvas.hline(10, 30, 100, [120, 120, 120, 255]);
-    out.push(("golden-canvas-png".to_string(), fnv1a64(&encode_png(&canvas))));
+    out.push((
+        "golden-canvas-png".to_string(),
+        fnv1a64(&encode_png(&canvas)),
+    ));
     let mut vault: Vec<u8> = Vec::new();
     for file in VaultSpec::new(seed, 200).files() {
         vault.extend_from_slice(file.path.as_bytes());
@@ -57,8 +69,11 @@ pub fn digests(seed: u64) -> std::io::Result<Vec<(String, u64)>> {
 
 /// The digest file contents for `seed`.
 pub fn digest_report(seed: u64) -> std::io::Result<String> {
-    let mut s = String::from("# regolith-markdown-testkit fixture digests (FNV-1a 64). Regenerate with:\n");
-    s.push_str("#   cargo run -p regolith-markdown-testkit --bin regolith-fixtures -- digests --write\n");
+    let mut s =
+        String::from("# regolith-markdown-testkit fixture digests (FNV-1a 64). Regenerate with:\n");
+    s.push_str(
+        "#   cargo run -p regolith-markdown-testkit --bin regolith-fixtures -- digests --write\n",
+    );
     s.push_str(&format!("# seed=0x{seed:016x}\n"));
     for (name, digest) in digests(seed)? {
         s.push_str(&format!("{name}\t{digest:016x}\n"));
@@ -73,7 +88,10 @@ mod tests {
 
     #[test]
     fn digests_are_stable_within_a_process() {
-        assert_eq!(digest_report(DEFAULT_SEED).expect("report"), digest_report(DEFAULT_SEED).expect("report"));
+        assert_eq!(
+            digest_report(DEFAULT_SEED).expect("report"),
+            digest_report(DEFAULT_SEED).expect("report")
+        );
     }
 
     #[test]
@@ -100,7 +118,16 @@ mod tests {
             )
         });
         let actual = digest_report(DEFAULT_SEED).expect("report");
-        let norm = |s: &str| s.lines().map(|l| l.trim_end().to_string()).collect::<Vec<String>>().join("\n");
-        assert_eq!(norm(&committed), norm(&actual), "a generator's output changed; if that was intended, regenerate DIGESTS.txt");
+        let norm = |s: &str| {
+            s.lines()
+                .map(|l| l.trim_end().to_string())
+                .collect::<Vec<String>>()
+                .join("\n")
+        };
+        assert_eq!(
+            norm(&committed),
+            norm(&actual),
+            "a generator's output changed; if that was intended, regenerate DIGESTS.txt"
+        );
     }
 }
