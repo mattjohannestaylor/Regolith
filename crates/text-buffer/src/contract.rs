@@ -362,11 +362,10 @@ pub trait TextBuffer: TextSource {
 
 /// Open a buffer from file bytes. Keeps a byte order mark and every line break as read.
 ///
-/// Not implemented yet: task B1 of Gate 1 (section 8.5). The acceptance tests in
-/// `tests/acceptance.rs` call this and fail until it exists.
+/// The text is held in a chunked rope (`src/rope.rs`) and the buffer logic is in `src/buffer.rs`.
+/// Grapheme and word boundaries use the `unicode-segmentation` crate. Written, not compiled.
 pub fn open(bytes: &[u8]) -> Result<Box<dyn TextBuffer>, OpenError> {
-    let _ = bytes;
-    todo!("B1: text-buffer implementation (Gate 1, section 8.5)")
+    crate::buffer::open_buffer(bytes)
 }
 
 #[cfg(test)]

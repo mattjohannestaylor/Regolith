@@ -1,0 +1,533 @@
+//! The index-and-export tier: `scan` reads links, tags, headings, block ids, callouts and the
+//! frontmatter properties of one note.
+//!
+//! The body is taken from the same parser as the editor tier, so the two tiers cannot disagree about
+//! what is code, math, a comment or HTML (D3). The frontmatter is read by a small YAML reader that
+//! keeps the exact line span of every key (5.8).
+
+use crate::contract::{
+    Attrs, BlockIdRef, ByteRange, CalloutRef, FrontmatterScan, HeadingRef, LinkFragment, LinkKind,
+    LinkRef, Node, NodeKind, NoteScan, ParseOptions, Property, PropertyValue, TagRef, WikiTarget,
+};
+use crate::tree::build_nodes;
+use crate::util::{is_ws, percent_decode};
+
+/// Scan one note.
+pub(crate) fn scan_note(text: &str) -> NoteScan {
+    let nodes = build_nodes(text, &ParseOptions::default());
+    let mut scan = NoteScan::default();
+    let mut frontmatter_tags: Vec<TagRef> = Vec::new();
+    for n in &nodes {
+        match n.kind {
+            NodeKind::Frontmatter => {
+                let (fm, links, tags) = scan_frontmatter(text, n);
+                scan.links.extend(links);
+                frontmatter_tags = tags;
+                scan.frontmatter = Some(fm);
+            }
+            NodeKind::Heading => {
+                if let Attrs::Heading { level, .. } = n.attrs {
+                    scan.headings.push(HeadingRef {
+                        level,
+                        text: text[n.content_range.clone()].trim().to_string(),
+                        range: n.range.clone(),
+                    });
+                }
+            }
+            NodeKind::Wikilink => {
+                if let Attrs::Wikilink(t) = &n.attrs {
+                    scan.links
+                        .push(wiki_link(text, n, LinkKind::Wikilink, t, false));
+                }
+            }
+            NodeKind::Embed => {
+                if let Attrs::Embed(t) = &n.attrs {
+                    scan.links.push(wiki_link(text, n, LinkKind::Embed, t, false));
+                }
+            }
+            NodeKind::Link | NodeKind::Image => {
+                if let Some(link) = markdown_link(text, n) {
+                    scan.links.push(link);
+                }
+            }
+            NodeKind::Tag => {
+                if let Attrs::Tag { name } = &n.attrs {
+                    scan.tags.push(TagRef {
+                        range: n.range.clone(),
+                        name: text[name.clone()].to_string(),
+                        from_frontmatter: false,
+                    });
+                }
+            }
+            NodeKind::BlockId => {
+                if let Attrs::BlockId { id } = &n.attrs {
+                    scan.block_ids.push(BlockIdRef {
+                        range: n.range.clone(),
+                        id: text[id.clone()].to_string(),
+                    });
+                }
+            }
+            NodeKind::Callout => {
+                if let Attrs::Callout {
+                    callout_type,
+                    fold,
+                    title,
+                } = &n.attrs
+                {
+                    scan.callouts.push(CalloutRef {
+                        range: n.range.start..header_end(text, n),
+                        callout_type: text[callout_type.clone()].to_lowercase(),
+                        fold: *fold,
+                        title: title.as_ref().map(|t| text[t.clone()].trim().to_string()),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    scan.tags.extend(frontmatter_tags);
+    scan
+}
+
+/// The end of the first line of a node, without its line break.
+fn header_end(text: &str, n: &Node) -> usize {
+    let from = n.range.start;
+    let mut end = text[from..]
+        .find('\n')
+        .map(|p| from + p)
+        .unwrap_or(text.len());
+    if end > from && text.as_bytes()[end - 1] == b'\r' {
+        end -= 1;
+    }
+    end.min(n.range.end)
+}
+
+fn fragment_of(s: &str) -> LinkFragment {
+    if let Some(block) = s.strip_prefix('^') {
+        return LinkFragment::Block(block.to_string());
+    }
+    if let Some(page) = s.strip_prefix("page=") {
+        if let Ok(n) = page.parse::<u32>() {
+            return LinkFragment::Page(n);
+        }
+    }
+    LinkFragment::Heading(s.split('#').map(|p| p.trim().to_string()).collect())
+}
+
+fn non_empty(s: &str) -> Option<String> {
+    let t = s.trim();
+    if t.is_empty() {
+        None
+    } else {
+        Some(t.to_string())
+    }
+}
+
+fn wiki_link(
+    text: &str,
+    n: &Node,
+    kind: LinkKind,
+    t: &WikiTarget,
+    in_frontmatter: bool,
+) -> LinkRef {
+    LinkRef {
+        range: n.range.clone(),
+        kind,
+        target: text[t.target.clone()].trim().to_string(),
+        fragment: t
+            .fragment
+            .as_ref()
+            .and_then(|r| non_empty(&text[r.clone()]))
+            .map(|f| fragment_of(&f)),
+        alias: t.alias.as_ref().and_then(|r| non_empty(&text[r.clone()])),
+        in_frontmatter,
+    }
+}
+
+/// Whether a destination is an external URL (`https:`, `mailto:`, ...).
+fn is_external(dest: &str) -> bool {
+    if dest.starts_with("//") {
+        return true;
+    }
+    match dest.find(':') {
+        Some(colon) => {
+            colon >= 2
+                && dest.as_bytes()[0].is_ascii_alphabetic()
+                && dest[..colon]
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'+' || c == b'.' || c == b'-')
+        }
+        None => false,
+    }
+}
+
+fn markdown_link(text: &str, n: &Node) -> Option<LinkRef> {
+    let (destination, alias_range) = match &n.attrs {
+        Attrs::Link { destination, .. } => (destination.as_ref()?, n.content_range.clone()),
+        Attrs::Image { alt, destination } => (destination.as_ref()?, alt.clone()),
+        _ => return None,
+    };
+    let raw = &text[destination.clone()];
+    if is_external(raw) {
+        return None;
+    }
+    let (path, frag) = match raw.find('#') {
+        Some(h) => (&raw[..h], Some(&raw[h + 1..])),
+        None => (raw, None),
+    };
+    Some(LinkRef {
+        range: n.range.clone(),
+        kind: LinkKind::Markdown,
+        target: percent_decode(path),
+        fragment: frag
+            .and_then(non_empty)
+            .map(|f| fragment_of(&percent_decode(&f))),
+        alias: non_empty(&text[alias_range]),
+        in_frontmatter: false,
+    })
+}
+
+// ---- frontmatter ------------------------------------------------------------------------------
+
+/// A property with the individual items of its value (for tags).
+struct RawProp {
+    prop: Property,
+    items: Vec<(String, ByteRange)>,
+}
+
+fn scan_frontmatter(text: &str, n: &Node) -> (FrontmatterScan, Vec<LinkRef>, Vec<TagRef>) {
+    let content = n.content_range.clone();
+    let mut lines: Vec<(usize, usize)> = Vec::new();
+    let mut pos = content.start;
+    while pos < content.end {
+        let nl = text[pos..content.end].find('\n').map(|p| pos + p);
+        let (mut end, next) = match nl {
+            Some(e) => (e, e + 1),
+            None => (content.end, content.end),
+        };
+        if nl.is_some() && end > pos && text.as_bytes()[end - 1] == b'\r' {
+            end -= 1;
+        }
+        lines.push((pos, end));
+        pos = next;
+    }
+    let raw = parse_properties(text, &lines);
+    let mut links = Vec::new();
+    let mut tags = Vec::new();
+    for rp in &raw {
+        links.extend(frontmatter_links(text, &rp.prop.lines));
+        let key = rp.prop.key.to_lowercase();
+        if key == "tags" || key == "tag" {
+            for (name, range) in &rp.items {
+                let name = name.trim_start_matches('#');
+                if !name.is_empty() {
+                    tags.push(TagRef {
+                        range: range.clone(),
+                        name: name.to_string(),
+                        from_frontmatter: true,
+                    });
+                }
+            }
+        }
+    }
+    let fm = FrontmatterScan {
+        range: n.range.clone(),
+        properties: raw.into_iter().map(|rp| rp.prop).collect(),
+    };
+    (fm, links, tags)
+}
+
+/// Wikilinks written inside a property value, found without the inline parser.
+fn frontmatter_links(text: &str, range: &ByteRange) -> Vec<LinkRef> {
+    let mut out = Vec::new();
+    let region = &text[range.clone()];
+    let mut from = 0;
+    while let Some(p) = region[from..].find("[[") {
+        let open = from + p;
+        let Some(q) = region[open + 2..].find("]]") else {
+            break;
+        };
+        let close = open + 2 + q;
+        let content = &region[open + 2..close];
+        if !content.is_empty() && !content.contains('\n') && !content.contains("[[") {
+            let (head, alias) = match content.find('|') {
+                Some(bar) => (&content[..bar], non_empty(&content[bar + 1..])),
+                None => (content, None),
+            };
+            let head = head.trim_end_matches('\\');
+            let (target, frag) = match head.find('#') {
+                Some(h) => (&head[..h], Some(&head[h + 1..])),
+                None => (head, None),
+            };
+            out.push(LinkRef {
+                range: range.start + open..range.start + close + 2,
+                kind: LinkKind::Wikilink,
+                target: target.trim().to_string(),
+                fragment: frag.and_then(non_empty).map(|f| fragment_of(&f)),
+                alias,
+                in_frontmatter: true,
+            });
+        }
+        from = close + 2;
+    }
+    out
+}
+
+/// The end of a key and the start of its value for a line like `key: value`.
+fn key_of(line: &str) -> Option<(usize, usize)> {
+    let b = line.as_bytes();
+    if b.is_empty() || is_ws(b[0]) || b[0] == b'#' {
+        return None;
+    }
+    if b[0] == b'-' && (b.len() == 1 || b[1] == b' ') {
+        return None;
+    }
+    for (i, &c) in b.iter().enumerate() {
+        if c == b':' && (i + 1 == b.len() || b[i + 1] == b' ' || b[i + 1] == b'\t') {
+            let key_end = line[..i].trim_end().len();
+            if key_end == 0 {
+                return None;
+            }
+            return Some((key_end, i + 1));
+        }
+    }
+    None
+}
+
+/// A key line and the lines that belong to it.
+struct Pending {
+    line_start: usize,
+    line_end: usize,
+    key_end: usize,
+    value_start: usize,
+    cont: Vec<(usize, usize)>,
+}
+
+fn parse_properties(text: &str, lines: &[(usize, usize)]) -> Vec<RawProp> {
+    let mut out: Vec<RawProp> = Vec::new();
+    let mut current: Option<Pending> = None;
+    for &(start, end) in lines {
+        let line = &text[start..end];
+        if let Some((key_end, value_off)) = key_of(line) {
+            if let Some(p) = current.take() {
+                out.push(finish_property(text, p));
+            }
+            current = Some(Pending {
+                line_start: start,
+                line_end: end,
+                key_end: start + key_end,
+                value_start: start + value_off,
+                cont: Vec::new(),
+            });
+        } else if let Some(p) = current.as_mut() {
+            if !line.trim().is_empty() {
+                p.cont.push((start, end));
+            }
+        }
+    }
+    if let Some(p) = current.take() {
+        out.push(finish_property(text, p));
+    }
+    out
+}
+
+fn unquote(s: &str) -> String {
+    let t = s.trim();
+    if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+        t[1..t.len() - 1].replace("\\\"", "\"").replace("\\\\", "\\")
+    } else if t.len() >= 2 && t.starts_with('\'') && t.ends_with('\'') {
+        t[1..t.len() - 1].replace("''", "'")
+    } else {
+        t.to_string()
+    }
+}
+
+fn is_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+}
+
+fn is_datetime(s: &str) -> bool {
+    let b = s.as_bytes();
+    if !s.is_ascii() || (b.len() != 16 && b.len() != 19) {
+        return false;
+    }
+    if !is_date(&s[..10]) || b[10] != b'T' || b[13] != b':' {
+        return false;
+    }
+    if !(b[11].is_ascii_digit()
+        && b[12].is_ascii_digit()
+        && b[14].is_ascii_digit()
+        && b[15].is_ascii_digit())
+    {
+        return false;
+    }
+    b.len() == 16 || (b[16] == b':' && b[17].is_ascii_digit() && b[18].is_ascii_digit())
+}
+
+fn parse_number(s: &str) -> Option<f64> {
+    let body = s
+        .strip_prefix('+')
+        .or_else(|| s.strip_prefix('-'))
+        .unwrap_or(s);
+    let (int, frac) = match body.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (body, None),
+    };
+    if int.is_empty() || !int.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    if let Some(f) = frac {
+        if f.is_empty() || !f.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+    }
+    s.parse::<f64>().ok()
+}
+
+/// Split a flow list body on commas outside quotes. Ranges are absolute.
+fn split_flow(text: &str, start: usize, end: usize) -> Vec<(String, ByteRange)> {
+    let inner = &text[start..end];
+    let mut cuts: Vec<(usize, usize)> = Vec::new();
+    let mut quote: Option<char> = None;
+    let mut piece_start = 0usize;
+    for (idx, ch) in inner.char_indices() {
+        match quote {
+            Some(q) => {
+                if ch == q {
+                    quote = None;
+                }
+            }
+            None => {
+                if ch == '"' || ch == '\'' {
+                    quote = Some(ch);
+                } else if ch == ',' {
+                    cuts.push((piece_start, idx));
+                    piece_start = idx + 1;
+                }
+            }
+        }
+    }
+    cuts.push((piece_start, inner.len()));
+    let mut out = Vec::new();
+    for (a, z) in cuts {
+        let piece = &inner[a..z];
+        let lead = piece.len() - piece.trim_start().len();
+        let t = piece.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let abs = start + a + lead;
+        out.push((unquote(t), abs..abs + t.len()));
+    }
+    out
+}
+
+/// Split plain text on commas, or on white space when there is no comma. Ranges are absolute.
+fn split_plain(text: &str, start: usize, end: usize) -> Vec<(String, ByteRange)> {
+    let inner = &text[start..end];
+    if inner.contains(',') {
+        return split_flow(text, start, end);
+    }
+    let mut out = Vec::new();
+    let mut offset = 0;
+    for piece in inner.split_whitespace() {
+        let at = inner[offset..].find(piece).map(|p| offset + p).unwrap_or(offset);
+        out.push((piece.to_string(), start + at..start + at + piece.len()));
+        offset = at + piece.len();
+    }
+    out
+}
+
+fn finish_property(text: &str, p: Pending) -> RawProp {
+    let key = text[p.line_start..p.key_end].to_string();
+    let key_range = p.line_start..p.key_end;
+    let mut vs = p.value_start;
+    while vs < p.line_end && is_ws(text.as_bytes()[vs]) {
+        vs += 1;
+    }
+    let ve = {
+        let mut e = p.line_end;
+        while e > vs && is_ws(text.as_bytes()[e - 1]) {
+            e -= 1;
+        }
+        e
+    };
+    let last_end = p.cont.last().map(|c| c.1).unwrap_or(ve).max(ve);
+    let lines = p.line_start..last_end;
+    let value_text = &text[vs..ve];
+    let raw_after_colon = || text[p.value_start..last_end].trim().to_string();
+    let mut items: Vec<(String, ByteRange)> = Vec::new();
+    let value = if value_text.is_empty() {
+        if p.cont.is_empty() {
+            PropertyValue::Text(String::new())
+        } else {
+            let all_items = p.cont.iter().all(|&(s, e)| {
+                let t = text[s..e].trim_start();
+                t.starts_with("- ") || t == "-"
+            });
+            if all_items {
+                let mut names = Vec::new();
+                for &(s, e) in &p.cont {
+                    let lead = text[s..e].len() - text[s..e].trim_start().len();
+                    let mut is = s + lead + 1;
+                    while is < e && is_ws(text.as_bytes()[is]) {
+                        is += 1;
+                    }
+                    let mut ie = e;
+                    while ie > is && is_ws(text.as_bytes()[ie - 1]) {
+                        ie -= 1;
+                    }
+                    let name = unquote(&text[is..ie]);
+                    names.push(name.clone());
+                    items.push((name, is..ie));
+                }
+                PropertyValue::List(names)
+            } else {
+                PropertyValue::Other(raw_after_colon())
+            }
+        }
+    } else if !p.cont.is_empty() {
+        PropertyValue::Other(raw_after_colon())
+    } else if value_text.starts_with('[') && value_text.ends_with(']') && !value_text.starts_with("[[")
+    {
+        items = split_flow(text, vs + 1, ve - 1);
+        PropertyValue::List(items.iter().map(|(n, _)| n.clone()).collect())
+    } else if matches!(
+        value_text.as_bytes()[0],
+        b'{' | b'|' | b'>' | b'&' | b'*' | b'!'
+    ) {
+        PropertyValue::Other(raw_after_colon())
+    } else if (value_text.starts_with('"') && value_text.ends_with('"') && value_text.len() >= 2)
+        || (value_text.starts_with('\'') && value_text.ends_with('\'') && value_text.len() >= 2)
+    {
+        items = split_plain(text, vs, ve);
+        PropertyValue::Text(unquote(value_text))
+    } else {
+        items = split_plain(text, vs, ve);
+        match value_text {
+            "true" | "True" | "TRUE" => PropertyValue::Checkbox(true),
+            "false" | "False" | "FALSE" => PropertyValue::Checkbox(false),
+            v if is_date(v) => PropertyValue::Date(v.to_string()),
+            v if is_datetime(v) => PropertyValue::DateTime(v.to_string()),
+            v => match parse_number(v) {
+                Some(n) => PropertyValue::Number(n),
+                None => PropertyValue::Text(v.to_string()),
+            },
+        }
+    };
+    RawProp {
+        prop: Property {
+            key,
+            key_range,
+            lines,
+            value,
+        },
+        items,
+    }
+}

@@ -4,11 +4,13 @@
 //! `ARCHITECTURE_AND_DESIGN.md` and enforced by `scripts/check_arch.py`.
 //! Licence: MIT OR Apache-2.0 (D9).
 //!
-//! Status: interface contract only (task G0-5). See [`contract`] and
-//! `docs/contributor/interfaces/text-buffer.md`. There is no implementation until Gate 1 task B1.
+//! Status: implemented (written, not compiled). See [`contract`] and
+//! `docs/contributor/interfaces/text-buffer.md`.
 
 #![forbid(unsafe_code)]
 
+mod buffer;
 pub mod contract;
+mod rope;
 
 pub use contract::*;

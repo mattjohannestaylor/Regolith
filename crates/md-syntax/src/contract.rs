@@ -325,10 +325,11 @@ pub trait SyntaxService {
 
 /// Parse `text` and return a service for it (editor tier).
 ///
-/// Not implemented yet: the editor-tier parser follows the engine decision (D1, D3) in Gate 1.
+/// Block and inline parser in `src/blocks.rs` and `src/inline.rs`. [A] `SyntaxService::apply` rebuilds
+/// the whole tree and reports the whole document as dirty, which the contract allows ("on any
+/// uncertainty this grows, up to the whole document"). Written, not compiled.
 pub fn parse(text: &str, options: &ParseOptions) -> Box<dyn SyntaxService> {
-    let _ = (text, options);
-    todo!("editor-tier parser (Gate 1, track A, follows D3)")
+    crate::tree::new_service(text, options)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -480,10 +481,10 @@ pub struct NoteScan {
 /// Scan one note (index-and-export tier). Constructs inside code, math, comments and HTML are not
 /// recognized (precedence in 5.4, negative cases in A.9).
 ///
-/// Not implemented yet: Gate 1 task B3.
+/// The body is read with the same parser as the editor tier; the frontmatter is read by the
+/// scanner in `src/scanner.rs`. Written, not compiled.
 pub fn scan(text: &str) -> NoteScan {
-    let _ = text;
-    todo!("B3: index-and-export tier with the Obsidian scanner (Gate 1, section 8.5)")
+    crate::scanner::scan_note(text)
 }
 
 #[cfg(test)]
