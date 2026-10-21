@@ -289,12 +289,12 @@ fn req_srch_4_typos_are_found_within_the_allowance_and_not_beyond() {
         "one edit in a six-letter word"
     );
     assert_eq!(
-        paths(&find(index.as_ref(), "fotosyntesis explained")),
+        paths(&find(index.as_ref(), "fotosynthesis explained")),
         ["b.md"],
-        "two edits in a twelve-letter word"
+        "two edits (p to f, delete h) in a thirteen-letter word"
     );
     assert!(
-        find(index.as_ref(), "fotosintesis explained").is_empty(),
+        find(index.as_ref(), "fotosyntesis explained").is_empty(),
         "three edits is too many"
     );
     assert!(

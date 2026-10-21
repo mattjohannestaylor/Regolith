@@ -279,14 +279,13 @@ pub struct LinkCandidate {
 /// (which stores resolved links) and rename planning use the same rules as `Vault::resolve_link`,
 /// which delegates here. The rules are in `docs/contributor/interfaces/vault-core.md`.
 ///
-/// Not implemented yet: Gate 1 task B2.
+/// Implemented in `src/resolve.rs`. Written, not compiled.
 pub fn resolve_link_among(
     from: &VaultPath,
     link: &LinkRef,
     candidates: &[LinkCandidate],
 ) -> Resolution {
-    let _ = (from, link, candidates);
-    todo!("B2: link resolution (Gate 1, section 8.5)")
+    crate::resolve::resolve(from, link, candidates)
 }
 
 /// A vault: files, links, safety.
@@ -405,22 +404,22 @@ pub trait FileSystem: Send + Sync {
 /// Open a vault at `root` using the real disk. Any directory is a vault; nothing is created, not
 /// even `.regolith/` (REQ-VLT-1, REQ-VLT-2).
 ///
-/// Not implemented yet: Gate 1 task B2.
+/// Implemented in `src/vault_impl.rs`. Written, not compiled.
 pub fn open_vault(root: &Path, options: &VaultOptions) -> Result<Box<dyn Vault>, VaultError> {
-    let _ = (root, options);
-    todo!("B2: vault-core first slice (Gate 1, section 8.5)")
+    open_vault_with(root, options, Box::new(crate::stdfs::StdFileSystem))
 }
 
 /// Open a vault that performs all its I/O through `fs` (fault injection, in-memory tests).
 ///
-/// Not implemented yet: Gate 1 task B2.
+/// Implemented in `src/vault_impl.rs`. Written, not compiled.
 pub fn open_vault_with(
     root: &Path,
     options: &VaultOptions,
     fs: Box<dyn FileSystem>,
 ) -> Result<Box<dyn Vault>, VaultError> {
-    let _ = (root, options, fs);
-    todo!("B2: vault-core first slice (Gate 1, section 8.5)")
+    Ok(Box::new(crate::vault_impl::VaultImpl::new(
+        root, options, fs,
+    )?))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -479,31 +478,28 @@ pub enum DayDirection {
 
 /// Path of the daily note for `date`, with `.md` (REQ-DAILY-1). Pure: it never touches the disk.
 ///
-/// Not implemented yet: Gate 1 task B2 (workstream WS-B).
+/// Implemented in `src/dates.rs`. Written, not compiled.
 pub fn daily_note_path(settings: &DailySettings, date: CivilDate) -> Result<VaultPath, VaultError> {
-    let _ = (settings, date);
-    todo!("WS-B: daily notes (section 6.15)")
+    crate::dates::daily_path(settings, date)
 }
 
 /// The date a note's path means under the settings, or `None` if it is not a daily note (REQ-DAILY-4).
 ///
-/// Not implemented yet: WS-B.
+/// Implemented in `src/dates.rs`. Written, not compiled.
 pub fn parse_daily_note_path(settings: &DailySettings, path: &VaultPath) -> Option<CivilDate> {
-    let _ = (settings, path);
-    todo!("WS-B: daily notes (section 6.15)")
+    crate::dates::parse_daily(settings, path)
 }
 
 /// The nearest existing daily note before or after `from`, across gaps (REQ-DAILY-2).
 ///
-/// Not implemented yet: WS-B.
+/// Implemented in `src/dates.rs`. Written, not compiled.
 pub fn neighbour_daily_note(
     settings: &DailySettings,
     existing: &[VaultPath],
     from: CivilDate,
     direction: DayDirection,
 ) -> Option<VaultPath> {
-    let _ = (settings, existing, from, direction);
-    todo!("WS-B: daily notes (section 6.15)")
+    crate::dates::neighbour(settings, existing, from, direction)
 }
 
 /// Values for template variables (REQ-TPL-2).
@@ -519,32 +515,29 @@ pub struct TemplateContext {
 /// Defaults are `YYYY-MM-DD` and `HH:mm`. Unknown `{{...}}` stays as written; nothing else is
 /// interpreted (REQ-TPL-2, P4). Pure.
 ///
-/// Not implemented yet: WS-B.
+/// Implemented in `src/dates.rs`. Written, not compiled.
 pub fn expand_template(template: &str, ctx: &TemplateContext) -> String {
-    let _ = (template, ctx);
-    todo!("WS-B: templates (section 6.15)")
+    crate::dates::expand(template, ctx)
 }
 
 /// Merge template frontmatter into a note's frontmatter: existing keys win, only missing keys are
 /// added, nothing is overwritten (REQ-TPL-4). Returns the edits as (range, text) pairs on `note`.
 ///
-/// Not implemented yet: WS-B.
+/// Implemented in `src/dates.rs`. Written, not compiled.
 pub fn merge_template_frontmatter(note: &str, template: &str) -> Vec<(ByteRange, String)> {
-    let _ = (note, template);
-    todo!("WS-B: templates (section 6.15)")
+    crate::dates::merge_frontmatter(note, template)
 }
 
 /// The page of a folder by convention (REQ-FOLD-1): the first of `conventions` (default
 /// `index.md`, `README.md`, `_index.md`) that exists in the folder, then a note named like the folder.
 ///
-/// Not implemented yet: WS-B.
+/// Implemented in `src/dates.rs`. Written, not compiled.
 pub fn folder_page(
     files: &[VaultPath],
     folder: &VaultPath,
     conventions: &[String],
 ) -> Option<VaultPath> {
-    let _ = (files, folder, conventions);
-    todo!("WS-B: folder notes (section 6.11)")
+    crate::dates::find_folder_page(files, folder, conventions)
 }
 
 #[cfg(test)]

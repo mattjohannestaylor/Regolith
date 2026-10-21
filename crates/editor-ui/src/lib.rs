@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+mod a11y;
 pub mod contract;
 
 pub use contract::*;

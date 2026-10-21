@@ -11,5 +11,7 @@
 #![forbid(unsafe_code)]
 
 pub mod contract;
+mod git;
+mod repo;
 
 pub use contract::*;

@@ -69,8 +69,7 @@ pub struct AccessTree {
 ///
 /// Not implemented yet: Gate 1 task B13.
 pub fn access_tree(editor: &dyn Editor) -> AccessTree {
-    let _ = editor;
-    todo!("B13: editor-ui (Gate 1, section 8.5)")
+    crate::a11y::tree(editor)
 }
 
 // ---- IME (REQ-ED-7) ------------------------------------------------------------------------------------
@@ -104,7 +103,7 @@ pub trait ImeSession {
 ///
 /// Not implemented yet: Gate 1 task B13.
 pub fn new_ime_session() -> Box<dyn ImeSession> {
-    todo!("B13: editor-ui (Gate 1, section 8.5)")
+    crate::a11y::new_ime()
 }
 
 // ---- spell-check (REQ-ED-10) ------------------------------------------------------------------------
@@ -123,8 +122,7 @@ pub trait SpellChecker: Send + Sync {
 ///
 /// Not implemented yet: Gate 1 task B13.
 pub fn spell_issues(editor: &dyn Editor, checker: &dyn SpellChecker) -> Vec<Range<usize>> {
-    let _ = (editor, checker);
-    todo!("B13: editor-ui (Gate 1, section 8.5)")
+    crate::a11y::spell_issues(editor, checker)
 }
 
 // ---- fonts (REQ-ED-4) ---------------------------------------------------------------------------------
@@ -145,8 +143,7 @@ pub enum FontRole {
 ///
 /// Not implemented yet: Gate 1 task B13.
 pub fn editor_font_role(style: &MarkStyle) -> FontRole {
-    let _ = style;
-    todo!("B13: editor-ui (Gate 1, section 8.5)")
+    crate::a11y::font_role(style)
 }
 
 #[cfg(test)]

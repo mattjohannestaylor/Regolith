@@ -154,8 +154,7 @@ pub fn visible_pages(
     viewport_height: f32,
     overscan: usize,
 ) -> Range<usize> {
-    let _ = (page_heights, gap, scroll_top, viewport_height, overscan);
-    todo!("B11: pdf-core (Gate 1, section 8.5)")
+    crate::logic::visible(page_heights, gap, scroll_top, viewport_height, overscan)
 }
 
 /// How to fit a page.
@@ -178,14 +177,7 @@ pub fn fit_zoom(
     viewport_height: f32,
     mode: FitMode,
 ) -> f32 {
-    let _ = (
-        page_width,
-        page_height,
-        viewport_width,
-        viewport_height,
-        mode,
-    );
-    todo!("B11: pdf-core (Gate 1, section 8.5)")
+    crate::logic::fit(page_width, page_height, viewport_width, viewport_height, mode)
 }
 
 /// Identifies a rendered page in the cache.
@@ -226,8 +218,7 @@ pub trait PageCache {
 ///
 /// Not implemented yet: Gate 1 task B11.
 pub fn new_page_cache(capacity_bytes: usize) -> Box<dyn PageCache> {
-    let _ = capacity_bytes;
-    todo!("B11: pdf-core (Gate 1, section 8.5)")
+    crate::logic::new_cache(capacity_bytes)
 }
 
 // ---- text-layer geometry (REQ-PDF-1) -----------------------------------------------------------------
@@ -238,8 +229,7 @@ pub fn new_page_cache(capacity_bytes: usize) -> Box<dyn PageCache> {
 ///
 /// Not implemented yet: Gate 1 task B11.
 pub fn selection_rects(runs: &[TextRun], range: Range<usize>) -> Vec<RectF> {
-    let _ = (runs, range);
-    todo!("B11: pdf-core (Gate 1, section 8.5)")
+    crate::logic::selection(runs, range)
 }
 
 /// Every occurrence of `query` in the concatenated text of `runs`, as character ranges. Case is
@@ -247,8 +237,7 @@ pub fn selection_rects(runs: &[TextRun], range: Range<usize>) -> Vec<RectF> {
 ///
 /// Not implemented yet: Gate 1 task B11.
 pub fn find_in_text_layer(runs: &[TextRun], query: &str) -> Vec<Range<usize>> {
-    let _ = (runs, query);
-    todo!("B11: pdf-core (Gate 1, section 8.5)")
+    crate::logic::find(runs, query)
 }
 
 // ---- links (REQ-PDF-3, REQ-PDF-7) -------------------------------------------------------------------
@@ -275,16 +264,14 @@ pub struct PdfLink {
 ///
 /// Not implemented yet: Gate 1 task B11.
 pub fn parse_pdf_link(text: &str) -> Option<PdfLink> {
-    let _ = text;
-    todo!("B11: pdf-core (Gate 1, section 8.5)")
+    crate::logic::parse_link(text)
 }
 
 /// Write a link to a page: `[[file.pdf#page=3]]`, or `![[file.pdf#page=3]]` for an embed. Pure.
 ///
 /// Not implemented yet: Gate 1 task B11.
 pub fn format_pdf_link(file: &str, page: u32, embed: bool) -> String {
-    let _ = (file, page, embed);
-    todo!("B11: pdf-core (Gate 1, section 8.5)")
+    crate::logic::format_link(file, page, embed)
 }
 
 /// "Copy selection as a quote" (REQ-PDF-5): a blockquote of `text` (each line prefixed `> `), a blank
@@ -293,8 +280,7 @@ pub fn format_pdf_link(file: &str, page: u32, embed: bool) -> String {
 ///
 /// Not implemented yet: Gate 1 task B11.
 pub fn quote_with_backlink(text: &str, file: &str, page: u32, annotation_id: &str) -> String {
-    let _ = (text, file, page, annotation_id);
-    todo!("B11: pdf-core (Gate 1, section 8.5)")
+    crate::logic::quote_text(text, file, page, annotation_id)
 }
 
 /// The side panel (REQ-PDF-6): notes that reference a PDF, grouped by page. `references` are
@@ -305,8 +291,7 @@ pub fn quote_with_backlink(text: &str, file: &str, page: u32, annotation_id: &st
 pub fn group_references_by_page(
     references: &[(String, PdfLink)],
 ) -> Vec<(Option<u32>, Vec<String>)> {
-    let _ = references;
-    todo!("B11: pdf-core (Gate 1, section 8.5)")
+    crate::logic::group(references)
 }
 
 // ---- annotations (REQ-PDF-4) ----------------------------------------------------------------------
@@ -348,8 +333,7 @@ pub struct Annotation {
 ///
 /// Not implemented yet: Gate 1 task B11.
 pub fn sidecar_path(pdf_path: &str) -> String {
-    let _ = pdf_path;
-    todo!("B11: pdf-core (Gate 1, section 8.5)")
+    format!("{pdf_path}.annotations.json")
 }
 
 /// The next unused annotation id: `a` followed by one more than the largest number among ids of that
@@ -357,8 +341,7 @@ pub fn sidecar_path(pdf_path: &str) -> String {
 ///
 /// Not implemented yet: Gate 1 task B11.
 pub fn next_annotation_id(existing: &[Annotation]) -> String {
-    let _ = existing;
-    todo!("B11: pdf-core (Gate 1, section 8.5)")
+    crate::logic::next_id(existing)
 }
 
 /// Write the sidecar as JSON: plain, versioned, deterministic (same input, same text), annotations
@@ -367,8 +350,7 @@ pub fn next_annotation_id(existing: &[Annotation]) -> String {
 ///
 /// Not implemented yet: Gate 1 task B11.
 pub fn annotations_to_json(annotations: &[Annotation]) -> String {
-    let _ = annotations;
-    todo!("B11: pdf-core (Gate 1, section 8.5)")
+    crate::logic::to_json(annotations)
 }
 
 /// Read a sidecar. Damaged text or an unknown version is an error, never a panic and never a silent
@@ -376,8 +358,7 @@ pub fn annotations_to_json(annotations: &[Annotation]) -> String {
 ///
 /// Not implemented yet: Gate 1 task B11.
 pub fn annotations_from_json(text: &str) -> Result<Vec<Annotation>, PdfError> {
-    let _ = text;
-    todo!("B11: pdf-core (Gate 1, section 8.5)")
+    crate::logic::from_json(text)
 }
 
 #[cfg(test)]

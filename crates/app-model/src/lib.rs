@@ -10,5 +10,11 @@
 #![forbid(unsafe_code)]
 
 pub mod contract;
+mod keymap;
+mod messages;
+mod registry;
+mod settings;
+mod theme;
+mod tomlite;
 
 pub use contract::*;

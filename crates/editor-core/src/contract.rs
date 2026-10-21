@@ -12,7 +12,8 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use regolith_markdown_syntax::{ByteRange, SyntaxSnapshot};
+// The syntax types that appear in this crate's signatures are re-exported for the layers above (D49).
+pub use regolith_markdown_syntax::{Attrs, ByteRange, Node, NodeId, NodeKind, SyntaxSnapshot};
 // The text-buffer types that appear in this crate's signatures are re-exported so that `workspace`
 // (which may depend on `editor-core` but not on `text-buffer`, section 4.2) can name them (D49).
 pub use regolith_markdown_text_buffer::{
@@ -368,8 +369,7 @@ pub trait Editor {
 ///
 /// Not implemented yet: the editor tier follows the engine validation (D1, Gate 1 track A).
 pub fn new_editor(text: &str) -> Box<dyn Editor> {
-    let _ = text;
-    todo!("editor-core (Gate 1 track A; follows D1 and D3)")
+    crate::editor::new_editor(text)
 }
 
 /// Create an editor from file bytes: keeps a byte order mark and every line break as read, and
@@ -377,8 +377,7 @@ pub fn new_editor(text: &str) -> Box<dyn Editor> {
 ///
 /// Not implemented yet: the editor tier follows the engine validation (D1, Gate 1 track A).
 pub fn open_editor(bytes: &[u8]) -> Result<Box<dyn Editor>, OpenError> {
-    let _ = bytes;
-    todo!("editor-core (Gate 1 track A; follows D1 and D3)")
+    crate::editor::open_editor(bytes)
 }
 
 /// Helper for tests and callers: the ranges concealed in `decorations`.

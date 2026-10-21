@@ -88,8 +88,7 @@ pub enum MediaError {
 ///
 /// Not implemented yet: Gate 1 task B9.
 pub fn detect_kind(file_name: &str, bytes: &[u8]) -> MediaKind {
-    let _ = (file_name, bytes);
-    todo!("B9: media (Gate 1, section 8.5)")
+    crate::ops::detect(file_name, bytes)
 }
 
 // ---- sizes and policy ------------------------------------------------------------------------------
@@ -99,8 +98,7 @@ pub fn detect_kind(file_name: &str, bytes: &[u8]) -> MediaKind {
 ///
 /// Not implemented yet: Gate 1 task B9.
 pub fn target_size(width: u32, height: u32, max_long_edge: u32) -> (u32, u32) {
-    let _ = (width, height, max_long_edge);
-    todo!("B9: media (Gate 1, section 8.5)")
+    crate::ops::target(width, height, max_long_edge)
 }
 
 /// What an image looks like to the encoder policy (REQ-IMG-1 step 4).
@@ -168,8 +166,7 @@ impl Raster {
 ///
 /// Not implemented yet: Gate 1 task B9.
 pub fn classify_image(raster: &Raster) -> ImageClass {
-    let _ = raster;
-    todo!("B9: media (Gate 1, section 8.5)")
+    crate::ops::classify(raster)
 }
 
 // ---- names, places and links -----------------------------------------------------------------------
@@ -197,8 +194,7 @@ pub struct NameContext<'a> {
 ///
 /// Not implemented yet: Gate 1 task B9.
 pub fn expand_name(template: &str, ctx: &NameContext<'_>) -> String {
-    let _ = (template, ctx);
-    todo!("B9: media (Gate 1, section 8.5)")
+    crate::ops::expand(template, ctx)
 }
 
 /// Where attachments go (REQ-IMG-1 step 6).
@@ -219,8 +215,7 @@ pub enum StoragePolicy {
 ///
 /// Not implemented yet: Gate 1 task B9.
 pub fn attachment_path(policy: &StoragePolicy, note_path: &str, file_name: &str) -> String {
-    let _ = (policy, note_path, file_name);
-    todo!("B9: media (Gate 1, section 8.5)")
+    crate::ops::attachment(policy, note_path, file_name)
 }
 
 /// Link style, per vault setting (REQ-IMG-1 step 8).
@@ -238,8 +233,7 @@ pub enum LinkStyle {
 ///
 /// Not implemented yet: Gate 1 task B9.
 pub fn image_link(style: LinkStyle, target: &str, alt: &str, width: Option<u32>) -> String {
-    let _ = (style, target, alt, width);
-    todo!("B9: media (Gate 1, section 8.5)")
+    crate::ops::link(style, target, alt, width)
 }
 
 /// Set the display width in an existing image link (REQ-IMG-3, drag-resize). A trailing size
@@ -248,8 +242,7 @@ pub fn image_link(style: LinkStyle, target: &str, alt: &str, width: Option<u32>)
 ///
 /// Not implemented yet: Gate 1 task B9.
 pub fn set_link_width(link: &str, width: u32) -> Option<String> {
-    let _ = (link, width);
-    todo!("B9: media (Gate 1, section 8.5)")
+    crate::ops::set_width(link, width)
 }
 
 /// A stable hash of content as 16 lowercase hex characters (64 bits): the same bytes always give the
@@ -257,8 +250,7 @@ pub fn set_link_width(link: &str, width: u32) -> Option<String> {
 ///
 /// Not implemented yet: Gate 1 task B9.
 pub fn content_hash(bytes: &[u8]) -> String {
-    let _ = bytes;
-    todo!("B9: media (Gate 1, section 8.5)")
+    crate::ops::hash(bytes)
 }
 
 /// The path of an existing attachment with the same hash, to offer reuse instead of a copy
@@ -266,8 +258,7 @@ pub fn content_hash(bytes: &[u8]) -> String {
 ///
 /// Not implemented yet: Gate 1 task B9.
 pub fn find_duplicate<'a>(existing: &'a [(String, String)], hash: &str) -> Option<&'a str> {
-    let _ = (existing, hash);
-    todo!("B9: media (Gate 1, section 8.5)")
+    crate::ops::duplicate(existing, hash)
 }
 
 // ---- the ingest pipeline ----------------------------------------------------------------------------
@@ -322,8 +313,7 @@ pub struct Ingested {
 ///
 /// Not implemented yet: Gate 1 task B9.
 pub fn ingest(bytes: &[u8], options: &IngestOptions) -> Result<Ingested, MediaError> {
-    let _ = (bytes, options);
-    todo!("B9: media (Gate 1, section 8.5)")
+    crate::ops::ingest(bytes, options)
 }
 
 // ---- batch tools (planning only) ---------------------------------------------------------------------
@@ -373,8 +363,7 @@ pub struct BatchPlan {
 ///
 /// Not implemented yet: Gate 1 task B9.
 pub fn plan_batch(items: &[BatchItem], existing: &[String], op: &BatchOp) -> BatchPlan {
-    let _ = (items, existing, op);
-    todo!("B9: media (Gate 1, section 8.5)")
+    crate::ops::plan(items, existing, op)
 }
 
 // ---- image editor pixel operations (REQ-IMG-4) ---------------------------------------------------
@@ -405,24 +394,21 @@ pub enum Axis {
 ///
 /// Not implemented yet: Gate 1 task B9.
 pub fn crop(raster: &Raster, rect: Rect) -> Result<Raster, MediaError> {
-    let _ = (raster, rect);
-    todo!("B9: media (Gate 1, section 8.5)")
+    crate::ops::crop(raster, rect)
 }
 
 /// Rotate clockwise by `quarter_turns` times 90 degrees (any number; it wraps at 4). Pure.
 ///
 /// Not implemented yet: Gate 1 task B9.
 pub fn rotate90(raster: &Raster, quarter_turns: u32) -> Raster {
-    let _ = (raster, quarter_turns);
-    todo!("B9: media (Gate 1, section 8.5)")
+    crate::ops::rotate(raster, quarter_turns)
 }
 
 /// Mirror the image. Pure.
 ///
 /// Not implemented yet: Gate 1 task B9.
 pub fn flip(raster: &Raster, axis: Axis) -> Raster {
-    let _ = (raster, axis);
-    todo!("B9: media (Gate 1, section 8.5)")
+    crate::ops::flip(raster, axis)
 }
 
 /// Scale to exactly `width` by `height` (at least 1 each). The filter is the implementation's
@@ -430,8 +416,7 @@ pub fn flip(raster: &Raster, axis: Axis) -> Raster {
 ///
 /// Not implemented yet: Gate 1 task B9.
 pub fn resize(raster: &Raster, width: u32, height: u32) -> Raster {
-    let _ = (raster, width, height);
-    todo!("B9: media (Gate 1, section 8.5)")
+    crate::ops::resize(raster, width, height)
 }
 
 /// The largest centered rectangle of a `ratio_w : ratio_h` aspect inside `width` by `height`
@@ -439,8 +424,7 @@ pub fn resize(raster: &Raster, width: u32, height: u32) -> Raster {
 ///
 /// Not implemented yet: Gate 1 task B9.
 pub fn fixed_aspect_rect(width: u32, height: u32, ratio_w: u32, ratio_h: u32) -> Rect {
-    let _ = (width, height, ratio_w, ratio_h);
-    todo!("B9: media (Gate 1, section 8.5)")
+    crate::ops::fixed_aspect(width, height, ratio_w, ratio_h)
 }
 
 #[cfg(test)]

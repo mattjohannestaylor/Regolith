@@ -11,5 +11,10 @@
 #![forbid(unsafe_code)]
 
 pub mod contract;
+mod instance;
+mod layout;
+mod merge;
+mod session;
+mod workspace_impl;
 
 pub use contract::*;

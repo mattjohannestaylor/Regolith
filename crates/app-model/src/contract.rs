@@ -139,7 +139,7 @@ pub trait Registry {
 ///
 /// Not implemented yet: Gate 1 task B12.
 pub fn new_registry() -> Box<dyn Registry> {
-    todo!("B12: app-model (Gate 1, section 8.5)")
+    crate::registry::create()
 }
 
 // ---- keymaps (REQ-CMD-5) ---------------------------------------------------------------------------
@@ -178,8 +178,7 @@ pub enum KeymapError {
 ///
 /// Not implemented yet: Gate 1 task B12.
 pub fn parse_chord(text: &str) -> Result<Chord, KeymapError> {
-    let _ = text;
-    todo!("B12: app-model (Gate 1, section 8.5)")
+    crate::keymap::parse_chord(text)
 }
 
 /// Write a chord canonically: `Ctrl+Alt+Shift+Super+Key`, only the modifiers that are held, in that
@@ -187,8 +186,7 @@ pub fn parse_chord(text: &str) -> Result<Chord, KeymapError> {
 ///
 /// Not implemented yet: Gate 1 task B12.
 pub fn chord_text(chord: &Chord) -> String {
-    let _ = chord;
-    todo!("B12: app-model (Gate 1, section 8.5)")
+    crate::keymap::chord_to_text(chord)
 }
 
 /// Two or more commands on one chord.
@@ -239,8 +237,7 @@ pub fn new_keymap(
     commands: &[CommandSpec],
     overrides: &[(String, Option<Chord>)],
 ) -> Box<dyn Keymap> {
-    let _ = (commands, overrides);
-    todo!("B12: app-model (Gate 1, section 8.5)")
+    crate::keymap::create(commands, overrides)
 }
 
 /// Write overrides as `hotkeys.toml`: a `[bindings]` table with `"command.id" = "Ctrl+K"`, and an
@@ -248,16 +245,14 @@ pub fn new_keymap(
 ///
 /// Not implemented yet: Gate 1 task B12.
 pub fn overrides_to_toml(overrides: &[(String, Option<Chord>)]) -> String {
-    let _ = overrides;
-    todo!("B12: app-model (Gate 1, section 8.5)")
+    crate::keymap::to_toml(overrides)
 }
 
 /// Read `hotkeys.toml`. Pure.
 ///
 /// Not implemented yet: Gate 1 task B12.
 pub fn overrides_from_toml(text: &str) -> Result<Vec<(String, Option<Chord>)>, KeymapError> {
-    let _ = text;
-    todo!("B12: app-model (Gate 1, section 8.5)")
+    crate::keymap::from_toml(text)
 }
 
 // ---- settings (REQ-SET-1, REQ-SET-3) ----------------------------------------------------------------
@@ -318,15 +313,14 @@ pub trait SettingsDoc {
 ///
 /// Not implemented yet: Gate 1 task B12.
 pub fn parse_settings(text: &str) -> Result<Box<dyn SettingsDoc>, SettingsError> {
-    let _ = text;
-    todo!("B12: app-model (Gate 1, section 8.5)")
+    crate::settings::parse(text)
 }
 
 /// The built-in defaults as a layer: every key of [`known_settings`] with its default.
 ///
 /// Not implemented yet: Gate 1 task B12.
 pub fn default_settings() -> Box<dyn SettingsDoc> {
-    todo!("B12: app-model (Gate 1, section 8.5)")
+    crate::settings::defaults()
 }
 
 /// The effective value of `key`: the highest layer that sets it. `layers` run from lowest to highest
@@ -335,8 +329,7 @@ pub fn default_settings() -> Box<dyn SettingsDoc> {
 ///
 /// Not implemented yet: Gate 1 task B12.
 pub fn resolve_setting(layers: &[&dyn SettingsDoc], key: &str) -> Option<Value> {
-    let _ = (layers, key);
-    todo!("B12: app-model (Gate 1, section 8.5)")
+    crate::settings::resolve(layers, key)
 }
 
 /// A known setting.
@@ -360,7 +353,7 @@ pub struct SettingSpec {
 ///
 /// Not implemented yet: Gate 1 task B12.
 pub fn known_settings() -> Vec<SettingSpec> {
-    todo!("B12: app-model (Gate 1, section 8.5)")
+    crate::settings::known()
 }
 
 // ---- themes (REQ-SET-2) ------------------------------------------------------------------------------
@@ -461,16 +454,14 @@ pub enum ThemeProblem {
 ///
 /// Not implemented yet: Gate 1 task B12.
 pub fn contrast_ratio(a: Rgba, b: Rgba) -> f64 {
-    let _ = (a, b);
-    todo!("B12: app-model (Gate 1, section 8.5)")
+    crate::theme::contrast(a, b)
 }
 
 /// Check a theme (REQ-SET-2: theme token validation). Empty means valid. Pure.
 ///
 /// Not implemented yet: Gate 1 task B12.
 pub fn validate_theme(theme: &Theme) -> Vec<ThemeProblem> {
-    let _ = theme;
-    todo!("B12: app-model (Gate 1, section 8.5)")
+    crate::theme::validate(theme)
 }
 
 /// Read a theme from its token file: `id`, `kind` (`light`, `dark`, `high-contrast`), `code_theme`,
@@ -478,8 +469,7 @@ pub fn validate_theme(theme: &Theme) -> Vec<ThemeProblem> {
 ///
 /// Not implemented yet: Gate 1 task B12.
 pub fn theme_from_toml(text: &str) -> Result<Theme, ThemeError> {
-    let _ = text;
-    todo!("B12: app-model (Gate 1, section 8.5)")
+    crate::theme::from_toml(text)
 }
 
 /// The themes that ship: light, dark and high contrast, in that order (REQ-SET-2). Each is valid and
@@ -487,7 +477,7 @@ pub fn theme_from_toml(text: &str) -> Result<Theme, ThemeError> {
 ///
 /// Not implemented yet: Gate 1 task B12.
 pub fn builtin_themes() -> Vec<Theme> {
-    todo!("B12: app-model (Gate 1, section 8.5)")
+    crate::theme::builtin()
 }
 
 /// Pick the theme to show. A system high-contrast request wins over the mode; otherwise `Light` and
@@ -501,8 +491,7 @@ pub fn select_theme<'a>(
     system_high_contrast: bool,
     themes: &'a [Theme],
 ) -> Option<&'a Theme> {
-    let _ = (mode, system_dark, system_high_contrast, themes);
-    todo!("B12: app-model (Gate 1, section 8.5)")
+    crate::theme::select(mode, system_dark, system_high_contrast, themes)
 }
 
 // ---- message catalogs (REQ-SET-4) -----------------------------------------------------------------------
@@ -521,16 +510,14 @@ pub struct Catalog {
 ///
 /// Not implemented yet: Gate 1 task B12.
 pub fn format_message(template: &str, args: &[(&str, &str)]) -> String {
-    let _ = (template, args);
-    todo!("B12: app-model (Gate 1, section 8.5)")
+    crate::messages::format(template, args)
 }
 
 /// The message for `id`, `None` if the catalog lacks it. Pure.
 ///
 /// Not implemented yet: Gate 1 task B12.
 pub fn lookup<'a>(catalog: &'a Catalog, id: &str) -> Option<&'a str> {
-    let _ = (catalog, id);
-    todo!("B12: app-model (Gate 1, section 8.5)")
+    crate::messages::lookup(catalog, id)
 }
 
 /// The pseudo-locale (`en-XA`) of a catalog: every letter of the text becomes an accented lookalike,
@@ -539,16 +526,14 @@ pub fn lookup<'a>(catalog: &'a Catalog, id: &str) -> Option<&'a str> {
 ///
 /// Not implemented yet: Gate 1 task B12.
 pub fn pseudo_localize(catalog: &Catalog) -> Catalog {
-    let _ = catalog;
-    todo!("B12: app-model (Gate 1, section 8.5)")
+    crate::messages::pseudo_localize(catalog)
 }
 
 /// The ids `base` has that `other` lacks, sorted. Pure.
 ///
 /// Not implemented yet: Gate 1 task B12.
 pub fn missing_messages(base: &Catalog, other: &Catalog) -> Vec<String> {
-    let _ = (base, other);
-    todo!("B12: app-model (Gate 1, section 8.5)")
+    crate::messages::missing(base, other)
 }
 
 /// Whether a locale is written right to left, so the interface mirrors (Arabic, Hebrew, Persian and
@@ -556,8 +541,7 @@ pub fn missing_messages(base: &Catalog, other: &Catalog) -> Vec<String> {
 ///
 /// Not implemented yet: Gate 1 task B12.
 pub fn is_rtl(locale: &str) -> bool {
-    let _ = locale;
-    todo!("B12: app-model (Gate 1, section 8.5)")
+    crate::messages::is_rtl(locale)
 }
 
 #[cfg(test)]

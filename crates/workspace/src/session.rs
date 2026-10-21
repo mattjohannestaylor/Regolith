@@ -1,0 +1,1210 @@
+//! One open vault: its vault model, index, git service and documents (REQ-WIN-1, REQ-WIN-2).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use regolith_markdown_editor_core::{
+    Applied, Change, Editor, EditorMode, Origin, Selection, Transaction, new_editor, open_editor,
+};
+use regolith_markdown_index::{
+    Change as IndexChange, Index, IndexError, IndexOptions, IndexSource, SourceFile, open_index,
+};
+use regolith_markdown_vault_core::{
+    CivilDate, DayDirection, Fingerprint, RecoveryEntry, RenamePlan, RenameReport, SaveOutcome,
+    TemplateContext, Vault, VaultError, VaultEvent, VaultPath, daily_note_path, expand_template,
+    merge_template_frontmatter, neighbour_daily_note, open_vault, path_is_ignored,
+};
+use regolith_markdown_vcs::{CommitId, SnapshotRequest, SnapshotTrigger, Vcs, detect};
+
+use crate::contract::*;
+use crate::merge::merge;
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_id() -> u64 {
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+/// What the index reads: the folder itself, with the vault's ignore rules.
+pub(crate) struct FsSource {
+    pub root: PathBuf,
+    pub globs: Vec<String>,
+}
+
+impl IndexSource for FsSource {
+    fn files(&self) -> Result<Vec<SourceFile>, IndexError> {
+        let mut out = Vec::new();
+        let mut stack: Vec<String> = vec![String::new()];
+        while let Some(dir) = stack.pop() {
+            let abs = if dir.is_empty() { self.root.clone() } else { self.root.join(&dir) };
+            let entries = match std::fs::read_dir(&abs) {
+                Ok(e) => e,
+                Err(e) if dir.is_empty() => return Err(IndexError::Source(e.to_string())),
+                Err(_) => continue,
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if dir.is_empty() && name == ".regolith" {
+                    continue;
+                }
+                let rel = if dir.is_empty() { name } else { format!("{dir}/{name}") };
+                if path_is_ignored(&rel, &self.globs) {
+                    continue;
+                }
+                let Ok(meta) = std::fs::metadata(entry.path()) else {
+                    continue;
+                };
+                if meta.is_dir() {
+                    stack.push(rel);
+                } else {
+                    let mtime_ns = meta
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map_or(0, |d| d.as_nanos() as i128);
+                    out.push(SourceFile {
+                        path: rel,
+                        size: meta.len(),
+                        mtime_ns,
+                    });
+                }
+            }
+        }
+        out.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(out)
+    }
+
+    fn read(&self, path: &str) -> Result<Vec<u8>, IndexError> {
+        std::fs::read(self.root.join(path)).map_err(|e| IndexError::Source(e.to_string()))
+    }
+}
+
+struct DocEntry {
+    path: VaultPath,
+    editor: Box<dyn Editor>,
+    fingerprint: Option<Fingerprint>,
+    base_text: String,
+    unsaved_new: bool,
+    conflict: Option<ConflictView>,
+}
+
+struct ViewEntry {
+    doc: DocumentId,
+    window: WindowId,
+    selections: Vec<Selection>,
+    scroll: f32,
+}
+
+pub(crate) struct SessionImpl {
+    pub(crate) id: SessionId,
+    root: PathBuf,
+    options: SessionOptions,
+    vault: Box<dyn Vault>,
+    index: Box<dyn Index>,
+    vcs: Option<Box<dyn Vcs>>,
+    clock: Arc<dyn Clock>,
+    pub(crate) windows: Vec<WindowId>,
+    docs: BTreeMap<DocumentId, DocEntry>,
+    views: BTreeMap<ViewId, ViewEntry>,
+    events: Vec<(EventSeq, SessionEvent)>,
+    next_seq: u64,
+    focused: BTreeSet<WindowId>,
+    pub(crate) focus_order: Vec<WindowId>,
+    blur_since: Option<u64>,
+    blur_fired: bool,
+    changes_pending: bool,
+    idle_since: Option<u64>,
+}
+
+fn io_err(e: std::io::Error) -> WorkspaceError {
+    WorkspaceError::Io(e.to_string())
+}
+
+fn stem(path: &VaultPath) -> String {
+    let name = path.file_name();
+    name.strip_suffix(".md").unwrap_or(&name).to_string()
+}
+
+fn map_offset(deltas: &[regolith_markdown_editor_core::EditDelta], offset: usize) -> usize {
+    let mut shift: isize = 0;
+    for d in deltas {
+        if d.range.end <= offset {
+            shift += d.new_len as isize - (d.range.end - d.range.start) as isize;
+        } else if d.range.start < offset {
+            return (d.range.start as isize + shift) as usize + d.new_len;
+        } else {
+            break;
+        }
+    }
+    (offset as isize + shift) as usize
+}
+
+fn replace_all_minimal(old: &str, new: &str) -> (std::ops::Range<usize>, String) {
+    let mut prefix = old.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count();
+    while prefix > 0 && !(old.is_char_boundary(prefix) && new.is_char_boundary(prefix)) {
+        prefix -= 1;
+    }
+    let max = old.len().min(new.len()) - prefix;
+    let mut suffix = old
+        .bytes()
+        .rev()
+        .zip(new.bytes().rev())
+        .take(max)
+        .take_while(|(a, b)| a == b)
+        .count();
+    while suffix > 0
+        && !(old.is_char_boundary(old.len() - suffix) && new.is_char_boundary(new.len() - suffix))
+    {
+        suffix -= 1;
+    }
+    (prefix..old.len() - suffix, new[prefix..new.len() - suffix].to_string())
+}
+
+/// The end of a note's frontmatter block, if it has one (just after the closing line).
+fn frontmatter_end(text: &str) -> Option<usize> {
+    if !text.starts_with("---\n") && !text.starts_with("---\r\n") {
+        return None;
+    }
+    let mut offset = text.find('\n')? + 1;
+    for line in text[offset..].split_inclusive('\n') {
+        offset += line.len();
+        if line.trim_end() == "---" {
+            return Some(offset);
+        }
+    }
+    None
+}
+
+impl SessionImpl {
+    pub(crate) fn open(
+        id: SessionId,
+        root: PathBuf,
+        options: SessionOptions,
+        clock: Arc<dyn Clock>,
+        state_dir: &Path,
+        vcs_options: &regolith_markdown_vcs::VcsOptions,
+    ) -> Result<SessionImpl, WorkspaceError> {
+        let vault = open_vault(&root, &options.vault).map_err(WorkspaceError::Vault)?;
+        let key = {
+            let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+            for b in root.to_string_lossy().bytes() {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            format!("{h:016x}")
+        };
+        let mut index = open_index(
+            Box::new(FsSource {
+                root: root.clone(),
+                globs: options.vault.ignore_globs.clone(),
+            }),
+            &IndexOptions {
+                cache_dir: Some(state_dir.join("index").join(key)),
+            },
+        )
+        .map_err(|e| WorkspaceError::Io(format!("{e:?}")))?;
+        index.reconcile().map_err(|e| WorkspaceError::Io(format!("{e:?}")))?;
+        let vcs = if options.use_git {
+            detect(&root, vcs_options).ok().flatten()
+        } else {
+            None
+        };
+        Ok(SessionImpl {
+            id,
+            root,
+            options,
+            vault,
+            index,
+            vcs,
+            clock,
+            windows: Vec::new(),
+            docs: BTreeMap::new(),
+            views: BTreeMap::new(),
+            events: Vec::new(),
+            next_seq: 1,
+            focused: BTreeSet::new(),
+            focus_order: Vec::new(),
+            blur_since: None,
+            blur_fired: false,
+            changes_pending: false,
+            idle_since: None,
+        })
+    }
+
+    fn emit(&mut self, event: SessionEvent) {
+        self.events.push((EventSeq(self.next_seq), event));
+        self.next_seq += 1;
+    }
+
+    pub(crate) fn add_window(&mut self, window: WindowId) {
+        self.windows.push(window);
+        self.focus_order.insert(0, window);
+    }
+
+    pub(crate) fn most_recent_window(&self) -> Option<WindowId> {
+        self.focus_order.iter().find(|w| self.windows.contains(w)).copied()
+    }
+
+    pub(crate) fn dirty_paths_losing_last_view(&self, window: WindowId) -> Vec<VaultPath> {
+        let mut v: Vec<VaultPath> = self
+            .docs_losing_last_view(window)
+            .into_iter()
+            .filter_map(|d| self.docs.get(&d).map(|e| e.path.clone()))
+            .collect();
+        v.sort();
+        v
+    }
+
+    pub(crate) fn docs_losing_last_view(&self, window: WindowId) -> Vec<DocumentId> {
+        self.docs
+            .iter()
+            .filter(|(id, d)| {
+                d.editor.is_dirty() && {
+                    let views: Vec<&ViewEntry> = self.views.values().filter(|v| v.doc == **id).collect();
+                    !views.is_empty() && views.iter().all(|v| v.window == window)
+                }
+            })
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    pub(crate) fn save_for_close(&mut self, doc: DocumentId) -> Result<(), WorkspaceError> {
+        match self.save_doc(doc)? {
+            SaveResult::Conflict => Err(WorkspaceError::Unknown(
+                "a document has a conflict that must be resolved first".to_string(),
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    pub(crate) fn discard_doc_recovery(&mut self, doc: DocumentId) {
+        if let Some(path) = self.docs.get(&doc).map(|d| d.path.clone()) {
+            self.discard_recovery_of(&path);
+        }
+    }
+
+    fn discard_recovery_of(&mut self, path: &VaultPath) {
+        if let Ok(entries) = self.vault.recovery().pending() {
+            for e in entries.into_iter().filter(|e| &e.path == path) {
+                let _ = self.vault.recovery().discard(e.id);
+            }
+        }
+    }
+
+    /// Remove every view in `window`, releasing documents that lose their last view.
+    pub(crate) fn remove_window(&mut self, window: WindowId) {
+        let views: Vec<ViewId> = self
+            .views
+            .iter()
+            .filter(|(_, v)| v.window == window)
+            .map(|(id, _)| *id)
+            .collect();
+        for v in views {
+            self.drop_view(v);
+        }
+        self.windows.retain(|w| *w != window);
+        self.focused.remove(&window);
+        self.focus_order.retain(|w| *w != window);
+        if self.focused.is_empty() && self.blur_since.is_none() {
+            // Nothing to fire: closing a window is not a blur of the vault.
+        }
+    }
+
+    fn drop_view(&mut self, view: ViewId) -> bool {
+        let Some(entry) = self.views.remove(&view) else {
+            return false;
+        };
+        let still_used = self.views.values().any(|v| v.doc == entry.doc);
+        if !still_used {
+            self.docs.remove(&entry.doc);
+            self.emit(SessionEvent::DocumentReleased(entry.doc));
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn release(&mut self) {
+        if let Some(v) = self.vcs.as_mut() {
+            let _ = v.snapshot(&SnapshotRequest {
+                trigger: SnapshotTrigger::LastWindowClosed,
+                changed_paths: None,
+                time: None,
+            });
+        }
+    }
+
+    pub(crate) fn move_view(&mut self, view: ViewId, window: WindowId) -> Result<ViewId, WorkspaceError> {
+        let old = self
+            .views
+            .remove(&view)
+            .ok_or_else(|| WorkspaceError::Unknown("no such view".to_string()))?;
+        let new = ViewId(next_id());
+        self.views.insert(
+            new,
+            ViewEntry {
+                doc: old.doc,
+                window,
+                selections: old.selections,
+                scroll: old.scroll,
+            },
+        );
+        Ok(new)
+    }
+
+    pub(crate) fn has_view(&self, view: ViewId) -> bool {
+        self.views.contains_key(&view)
+    }
+
+    fn after_apply(&mut self, doc: DocumentId, acting: Option<ViewId>, applied: &Applied) {
+        let ids: Vec<ViewId> = self
+            .views
+            .iter()
+            .filter(|(_, v)| v.doc == doc)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            if let Some(v) = self.views.get_mut(&id) {
+                if Some(id) == acting && !applied.selection.is_empty() {
+                    v.selections = applied.selection.clone();
+                } else {
+                    v.selections = v
+                        .selections
+                        .iter()
+                        .map(|s| Selection {
+                            anchor: map_offset(&applied.deltas, s.anchor),
+                            head: map_offset(&applied.deltas, s.head),
+                        })
+                        .collect();
+                }
+            }
+        }
+        let version = self.docs.get(&doc).map(|d| d.editor.version());
+        if let Some(version) = version {
+            self.emit(SessionEvent::DocumentChanged { doc, version });
+        }
+        self.changes_pending = true;
+    }
+
+    fn load_doc(&mut self, path: &VaultPath) -> Result<DocumentId, WorkspaceError> {
+        if let Some((id, _)) = self.docs.iter().find(|(_, d)| &d.path == path) {
+            return Ok(*id);
+        }
+        let note = self.vault.read(path).map_err(WorkspaceError::Vault)?;
+        let editor = open_editor(&note.bytes).map_err(WorkspaceError::Open)?;
+        let id = DocumentId(next_id());
+        let base_text = editor.text();
+        self.docs.insert(
+            id,
+            DocEntry {
+                path: path.clone(),
+                editor,
+                fingerprint: Some(note.fingerprint),
+                base_text,
+                unsaved_new: false,
+                conflict: None,
+            },
+        );
+        Ok(id)
+    }
+
+    fn info(&self, id: DocumentId) -> Option<DocumentInfo> {
+        let d = self.docs.get(&id)?;
+        Some(DocumentInfo {
+            id,
+            path: d.path.clone(),
+            version: d.editor.version(),
+            dirty: d.editor.is_dirty(),
+            unsaved_new: d.unsaved_new,
+            in_conflict: d.conflict.is_some(),
+            disk: d.fingerprint.clone(),
+            views: self.views.values().filter(|v| v.doc == id).count(),
+        })
+    }
+
+    fn attach(&mut self, window: WindowId, doc: DocumentId) -> Result<ViewId, WorkspaceError> {
+        if !self.windows.contains(&window) {
+            return Err(WorkspaceError::Unknown("the window does not show this vault".to_string()));
+        }
+        if !self.docs.contains_key(&doc) {
+            return Err(WorkspaceError::Unknown("no such document".to_string()));
+        }
+        let id = ViewId(next_id());
+        self.views.insert(
+            id,
+            ViewEntry {
+                doc,
+                window,
+                selections: vec![Selection::caret(0)],
+                scroll: 0.0,
+            },
+        );
+        Ok(id)
+    }
+
+    fn finish_save(&mut self, doc: DocumentId, fp: Fingerprint) {
+        let mut path = None;
+        if let Some(d) = self.docs.get_mut(&doc) {
+            d.editor.mark_saved();
+            d.fingerprint = Some(fp);
+            d.base_text = d.editor.text();
+            d.unsaved_new = false;
+            d.conflict = None;
+            path = Some(d.path.clone());
+        }
+        if let Some(p) = path {
+            let _ = self.index.update(&[IndexChange::Upsert(p.as_str().to_string())]);
+            self.discard_recovery_of(&p);
+        }
+        self.emit(SessionEvent::DocumentSaved(doc));
+    }
+
+    pub(crate) fn save_doc(&mut self, id: DocumentId) -> Result<SaveResult, WorkspaceError> {
+        let (dirty, unsaved_new, path, bytes, expected) = {
+            let d = self
+                .docs
+                .get(&id)
+                .ok_or_else(|| WorkspaceError::Unknown("no such document".to_string()))?;
+            (
+                d.editor.is_dirty(),
+                d.unsaved_new,
+                d.path.clone(),
+                d.editor.to_bytes(),
+                d.fingerprint.clone(),
+            )
+        };
+        if !dirty {
+            return Ok(SaveResult::Unchanged);
+        }
+        let expected = if unsaved_new { None } else { expected };
+        match self.vault.save(&path, &bytes, expected.as_ref()).map_err(WorkspaceError::Vault)? {
+            SaveOutcome::Saved(fp) => {
+                self.finish_save(id, fp);
+                Ok(SaveResult::Saved)
+            }
+            SaveOutcome::Conflict { on_disk } => self.merge_and_save(id, &path, on_disk),
+        }
+    }
+
+    fn merge_and_save(
+        &mut self,
+        id: DocumentId,
+        path: &VaultPath,
+        on_disk: Fingerprint,
+    ) -> Result<SaveResult, WorkspaceError> {
+        let theirs_bytes = self.vault.read(path).map_err(WorkspaceError::Vault)?.bytes;
+        let theirs = String::from_utf8_lossy(&theirs_bytes).into_owned();
+        let (base, mine) = {
+            let d = self.docs.get(&id).ok_or_else(|| WorkspaceError::Unknown("no such document".to_string()))?;
+            (d.base_text.clone(), d.editor.text())
+        };
+        match merge(&base, &mine, &theirs) {
+            crate::contract::Merge3::Clean(merged) => {
+                let (range, insert) = replace_all_minimal(&mine, &merged);
+                let applied = {
+                    let d = self.docs.get_mut(&id).ok_or_else(|| WorkspaceError::Unknown("no such document".to_string()))?;
+                    let sels = d.editor.selections().to_vec();
+                    let tx = Transaction {
+                        changes: vec![Change { range, insert }],
+                        selection_before: sels.clone(),
+                        selection_after: sels,
+                        origin: Origin::ExternalMerge,
+                    };
+                    d.editor.apply(tx).map_err(WorkspaceError::Editor)?
+                };
+                self.after_apply(id, None, &applied);
+                let bytes = self.docs.get(&id).map(|d| d.editor.to_bytes()).unwrap_or_default();
+                match self.vault.save(path, &bytes, Some(&on_disk)).map_err(WorkspaceError::Vault)? {
+                    SaveOutcome::Saved(fp) => {
+                        self.emit(SessionEvent::DocumentMerged(id));
+                        self.finish_save(id, fp);
+                        Ok(SaveResult::SavedAfterMerge)
+                    }
+                    SaveOutcome::Conflict { .. } => self.mark_conflict(id, base, mine, theirs),
+                }
+            }
+            crate::contract::Merge3::Conflict { .. } => self.mark_conflict(id, base, mine, theirs),
+        }
+    }
+
+    fn mark_conflict(
+        &mut self,
+        id: DocumentId,
+        base: String,
+        mine: String,
+        theirs: String,
+    ) -> Result<SaveResult, WorkspaceError> {
+        if let Some(d) = self.docs.get_mut(&id) {
+            d.conflict = Some(ConflictView { base, mine, theirs });
+        }
+        self.emit(SessionEvent::DocumentConflict(id));
+        Ok(SaveResult::Conflict)
+    }
+
+    /// Replace a clean or conflicted buffer with what is on disk.
+    fn reload_doc(&mut self, id: DocumentId) -> Result<(), WorkspaceError> {
+        let path = self
+            .docs
+            .get(&id)
+            .map(|d| d.path.clone())
+            .ok_or_else(|| WorkspaceError::Unknown("no such document".to_string()))?;
+        let note = self.vault.read(&path).map_err(WorkspaceError::Vault)?;
+        let applied = {
+            let d = self.docs.get_mut(&id).ok_or_else(|| WorkspaceError::Unknown("no such document".to_string()))?;
+            let applied = d.editor.reload(&note.bytes).map_err(WorkspaceError::Open)?;
+            d.fingerprint = Some(note.fingerprint);
+            d.base_text = d.editor.text();
+            d.conflict = None;
+            applied
+        };
+        self.after_apply(id, None, &applied);
+        self.emit(SessionEvent::DocumentReloaded(id));
+        Ok(())
+    }
+
+    fn open_view_of(&mut self, window: WindowId, doc: DocumentId, path: VaultPath) -> Result<OpenedNote, WorkspaceError> {
+        let existing = self
+            .views
+            .iter()
+            .find(|(_, v)| v.doc == doc && v.window == window)
+            .map(|(id, _)| *id);
+        let view = match existing {
+            Some(v) => v,
+            None => self.attach(window, doc)?,
+        };
+        Ok(OpenedNote { doc, view, path })
+    }
+
+    fn template_text(&self, template: &VaultPath) -> Result<String, WorkspaceError> {
+        let note = self.vault.read(template).map_err(WorkspaceError::Vault)?;
+        Ok(String::from_utf8_lossy(&note.bytes).into_owned())
+    }
+}
+
+impl Session for SessionImpl {
+    fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn windows(&self) -> Vec<WindowId> {
+        self.windows.clone()
+    }
+
+    fn window_focus_changed(&mut self, window: WindowId, focused: bool, now_ms: u64) {
+        if focused {
+            self.focused.insert(window);
+            self.focus_order.retain(|w| *w != window);
+            self.focus_order.insert(0, window);
+            self.blur_since = None;
+            self.blur_fired = false;
+        } else {
+            self.focused.remove(&window);
+            if self.focused.is_empty() {
+                self.blur_since = Some(now_ms);
+                self.blur_fired = false;
+            }
+        }
+    }
+
+    fn run_due_snapshots(&mut self, now_ms: u64) -> Result<Vec<SnapshotTrigger>, WorkspaceError> {
+        if self.vcs.is_none() {
+            return Ok(Vec::new());
+        }
+        let mut due: Vec<SnapshotTrigger> = Vec::new();
+        if let Some(since) = self.blur_since {
+            if !self.blur_fired && now_ms >= since + self.options.blur_debounce_ms {
+                self.blur_fired = true;
+                due.push(SnapshotTrigger::FocusLost);
+            }
+        }
+        if self.changes_pending {
+            let since = *self.idle_since.get_or_insert(now_ms);
+            if now_ms >= since + self.options.idle_snapshot_ms && due.is_empty() {
+                due.push(SnapshotTrigger::Idle);
+            }
+        }
+        let mut taken = Vec::new();
+        for trigger in due {
+            let result = match self.vcs.as_mut() {
+                Some(v) => v
+                    .snapshot(&SnapshotRequest {
+                        trigger: trigger.clone(),
+                        changed_paths: None,
+                        time: None,
+                    })
+                    .map_err(WorkspaceError::Vcs)?,
+                None => break,
+            };
+            if trigger == SnapshotTrigger::Idle {
+                self.changes_pending = false;
+                self.idle_since = None;
+            }
+            self.emit(SessionEvent::SnapshotTaken {
+                trigger: trigger.clone(),
+                created: result.created,
+            });
+            taken.push(trigger);
+        }
+        Ok(taken)
+    }
+
+    fn open_document(&mut self, path: &VaultPath) -> Result<DocumentId, WorkspaceError> {
+        self.load_doc(path)
+    }
+
+    fn document(&self, id: DocumentId) -> Option<DocumentInfo> {
+        self.info(id)
+    }
+
+    fn documents(&self) -> Vec<DocumentInfo> {
+        self.docs.keys().filter_map(|id| self.info(*id)).collect()
+    }
+
+    fn attach_view(&mut self, window: WindowId, doc: DocumentId) -> Result<ViewId, WorkspaceError> {
+        self.attach(window, doc)
+    }
+
+    fn close_view(&mut self, view: ViewId, choice: Option<UnsavedChoice>) -> Result<ViewClosed, WorkspaceError> {
+        let doc = self
+            .views
+            .get(&view)
+            .map(|v| v.doc)
+            .ok_or_else(|| WorkspaceError::Unknown("no such view".to_string()))?;
+        let last = self.views.values().filter(|v| v.doc == doc).count() == 1;
+        let dirty = self.docs.get(&doc).is_some_and(|d| d.editor.is_dirty());
+        if last && dirty {
+            match choice {
+                None => return Ok(ViewClosed::NeedsDecision),
+                Some(UnsavedChoice::Save) => self.save_for_close(doc)?,
+                Some(UnsavedChoice::Discard) => self.discard_doc_recovery(doc),
+            }
+        }
+        let released = self.drop_view(view);
+        Ok(ViewClosed::Closed {
+            document_released: released,
+        })
+    }
+
+    fn views_of(&self, doc: DocumentId) -> Vec<ViewId> {
+        self.views.iter().filter(|(_, v)| v.doc == doc).map(|(id, _)| *id).collect()
+    }
+
+    fn document_of(&self, view: ViewId) -> Option<DocumentId> {
+        self.views.get(&view).map(|v| v.doc)
+    }
+
+    fn window_of(&self, view: ViewId) -> Option<WindowId> {
+        self.views.get(&view).map(|v| v.window)
+    }
+
+    fn editor(&self, doc: DocumentId) -> Option<&dyn Editor> {
+        self.docs.get(&doc).map(|d| d.editor.as_ref())
+    }
+
+    fn view_selections(&self, view: ViewId) -> Vec<Selection> {
+        self.views.get(&view).map(|v| v.selections.clone()).unwrap_or_default()
+    }
+
+    fn set_view_selections(&mut self, view: ViewId, selections: Vec<Selection>) {
+        if let Some(v) = self.views.get_mut(&view) {
+            v.selections = selections;
+        }
+    }
+
+    fn view_scroll(&self, view: ViewId) -> f32 {
+        self.views.get(&view).map_or(0.0, |v| v.scroll)
+    }
+
+    fn set_view_scroll(&mut self, view: ViewId, scroll: f32) {
+        if let Some(v) = self.views.get_mut(&view) {
+            v.scroll = scroll;
+        }
+    }
+
+    fn apply(&mut self, view: ViewId, tx: Transaction) -> Result<Applied, WorkspaceError> {
+        let doc = self
+            .document_of(view)
+            .ok_or_else(|| WorkspaceError::Unknown("no such view".to_string()))?;
+        let selections = self.view_selections(view);
+        let applied = {
+            let d = self.docs.get_mut(&doc).ok_or_else(|| WorkspaceError::Unknown("no such document".to_string()))?;
+            d.editor.set_selections(selections);
+            d.editor.apply(tx).map_err(WorkspaceError::Editor)?
+        };
+        self.after_apply(doc, Some(view), &applied);
+        // The first edit of a new note creates its file.
+        let create = self.docs.get(&doc).is_some_and(|d| d.unsaved_new && d.editor.is_dirty());
+        if create {
+            self.save_doc(doc)?;
+        }
+        Ok(applied)
+    }
+
+    fn undo(&mut self, view: ViewId) -> Result<Option<Applied>, WorkspaceError> {
+        let doc = self
+            .document_of(view)
+            .ok_or_else(|| WorkspaceError::Unknown("no such view".to_string()))?;
+        let applied = self.docs.get_mut(&doc).and_then(|d| d.editor.undo());
+        if let Some(a) = &applied {
+            self.after_apply(doc, Some(view), a);
+        }
+        Ok(applied)
+    }
+
+    fn redo(&mut self, view: ViewId) -> Result<Option<Applied>, WorkspaceError> {
+        let doc = self
+            .document_of(view)
+            .ok_or_else(|| WorkspaceError::Unknown("no such view".to_string()))?;
+        let applied = self.docs.get_mut(&doc).and_then(|d| d.editor.redo());
+        if let Some(a) = &applied {
+            self.after_apply(doc, Some(view), a);
+        }
+        Ok(applied)
+    }
+
+    fn set_mode(&mut self, doc: DocumentId, mode: EditorMode) {
+        if let Some(d) = self.docs.get_mut(&doc) {
+            d.editor.set_mode(mode);
+        }
+    }
+
+    fn save(&mut self, doc: DocumentId) -> Result<SaveResult, WorkspaceError> {
+        self.save_doc(doc)
+    }
+
+    fn pump(&mut self) -> usize {
+        let events = self.vault.poll_events();
+        let mut changes: Vec<IndexChange> = Vec::new();
+        let mut reload: Vec<DocumentId> = Vec::new();
+        let mut reconcile = false;
+        let count = events.len();
+        for event in events {
+            let (path, removed) = match event {
+                VaultEvent::Created(p) | VaultEvent::Changed(p) => (p, false),
+                VaultEvent::Removed(p) => (p, true),
+                VaultEvent::NeedsReconcile => {
+                    reconcile = true;
+                    continue;
+                }
+            };
+            changes.push(if removed {
+                IndexChange::Remove(path.as_str().to_string())
+            } else {
+                IndexChange::Upsert(path.as_str().to_string())
+            });
+            if !removed {
+                if let Some((id, d)) = self.docs.iter().find(|(_, d)| d.path == path) {
+                    if d.conflict.is_none() && !d.editor.is_dirty() && !d.unsaved_new {
+                        let disk_differs = match (self.vault.read(&path), &d.fingerprint) {
+                            (Ok(note), Some(fp)) => note.fingerprint.hash != fp.hash || note.fingerprint.size != fp.size,
+                            (Ok(_), None) => true,
+                            (Err(_), _) => false,
+                        };
+                        if disk_differs {
+                            reload.push(*id);
+                        }
+                    }
+                }
+            }
+            self.emit(SessionEvent::FileChanged(path));
+        }
+        if reconcile {
+            let _ = self.index.reconcile();
+        } else if !changes.is_empty() {
+            let _ = self.index.update(&changes);
+        }
+        for id in reload {
+            let _ = self.reload_doc(id);
+        }
+        count
+    }
+
+    fn events_after(&self, cursor: EventSeq) -> Vec<(EventSeq, SessionEvent)> {
+        self.events.iter().filter(|(seq, _)| *seq > cursor).cloned().collect()
+    }
+
+    fn conflict(&self, doc: DocumentId) -> Option<ConflictView> {
+        self.docs.get(&doc).and_then(|d| d.conflict.clone())
+    }
+
+    fn resolve_conflict(&mut self, doc: DocumentId, choice: ConflictChoice) -> Result<(), WorkspaceError> {
+        let view = self
+            .conflict(doc)
+            .ok_or_else(|| WorkspaceError::Unknown("the document has no conflict".to_string()))?;
+        let path = self
+            .docs
+            .get(&doc)
+            .map(|d| d.path.clone())
+            .ok_or_else(|| WorkspaceError::Unknown("no such document".to_string()))?;
+        match choice {
+            ConflictChoice::Reload => self.reload_doc(doc),
+            ConflictChoice::Overwrite => {
+                let current = self.vault.read(&path).map_err(WorkspaceError::Vault)?.fingerprint;
+                match self
+                    .vault
+                    .save(&path, view.mine.as_bytes(), Some(&current))
+                    .map_err(WorkspaceError::Vault)?
+                {
+                    SaveOutcome::Saved(fp) => {
+                        self.finish_save(doc, fp);
+                        Ok(())
+                    }
+                    SaveOutcome::Conflict { .. } => Err(WorkspaceError::Unknown(
+                        "the file changed again while resolving; try again".to_string(),
+                    )),
+                }
+            }
+            ConflictChoice::SaveCopy(copy) => {
+                match self
+                    .vault
+                    .save(&copy, view.mine.as_bytes(), None)
+                    .map_err(WorkspaceError::Vault)?
+                {
+                    SaveOutcome::Saved(_) => {
+                        let _ = self.index.update(&[IndexChange::Upsert(copy.as_str().to_string())]);
+                        self.reload_doc(doc)
+                    }
+                    SaveOutcome::Conflict { .. } => Err(WorkspaceError::Vault(VaultError::AlreadyExists(copy))),
+                }
+            }
+        }
+    }
+
+    fn flush_recovery(&mut self) -> Result<usize, WorkspaceError> {
+        let dirty: Vec<(VaultPath, Vec<u8>, Option<Fingerprint>)> = self
+            .docs
+            .values()
+            .filter(|d| d.editor.is_dirty())
+            .map(|d| (d.path.clone(), d.editor.to_bytes(), if d.unsaved_new { None } else { d.fingerprint.clone() }))
+            .collect();
+        if dirty.is_empty() {
+            return Ok(0);
+        }
+        if let Some(v) = self.vcs.as_mut() {
+            let _ = v.ensure_excluded(&["**/.regolith/cache/", "**/.regolith/recovery/"]);
+        }
+        let n = dirty.len();
+        for (path, bytes, base) in dirty {
+            self.vault
+                .recovery()
+                .snapshot(&path, &bytes, base)
+                .map_err(WorkspaceError::Vault)?;
+        }
+        Ok(n)
+    }
+
+    fn pending_recovery(&mut self) -> Result<Vec<RecoveryEntry>, WorkspaceError> {
+        self.vault.recovery().pending().map_err(WorkspaceError::Vault)
+    }
+
+    fn plan_rename(&self, from: &VaultPath, to: &VaultPath) -> Result<RenamePlan, WorkspaceError> {
+        self.vault.plan_rename(from, to).map_err(WorkspaceError::Vault)
+    }
+
+    fn rename(&mut self, from: &VaultPath, to: &VaultPath) -> Result<RenameReport, WorkspaceError> {
+        let plan = self.vault.plan_rename(from, to).map_err(WorkspaceError::Vault)?;
+        let mut touched: Vec<VaultPath> = plan.edits.iter().map(|e| e.path.clone()).collect();
+        touched.sort();
+        touched.dedup();
+        let dirty: Vec<VaultPath> = touched
+            .iter()
+            .filter(|p| self.docs.values().any(|d| &d.path == *p && d.editor.is_dirty()))
+            .cloned()
+            .collect();
+        if !dirty.is_empty() {
+            return Err(WorkspaceError::DirtyDocuments(dirty));
+        }
+        if let Some(v) = self.vcs.as_mut() {
+            v.snapshot(&SnapshotRequest {
+                trigger: SnapshotTrigger::BeforeBulk("rename".to_string()),
+                changed_paths: None,
+                time: None,
+            })
+            .map_err(WorkspaceError::Vcs)?;
+        }
+        let report = self.vault.apply_rename(&plan).map_err(WorkspaceError::Vault)?;
+        // Open documents follow their files: moved ones change path, edited ones reload.
+        let moved: Vec<(DocumentId, VaultPath)> = self
+            .docs
+            .iter()
+            .filter_map(|(id, d)| {
+                let p = d.path.as_str();
+                let new = if p == from.as_str() {
+                    Some(to.as_str().to_string())
+                } else {
+                    p.strip_prefix(from.as_str())
+                        .and_then(|r| r.strip_prefix('/'))
+                        .map(|r| format!("{}/{r}", to.as_str()))
+                };
+                new.and_then(|n| VaultPath::new(&n).ok()).map(|n| (*id, n))
+            })
+            .collect();
+        for (id, new_path) in moved {
+            if let Some(d) = self.docs.get_mut(&id) {
+                d.path = new_path;
+            }
+        }
+        for path in &report.edited {
+            let target = if path.as_str() == from.as_str() { to.clone() } else { path.clone() };
+            if let Some(id) = self.docs.iter().find(|(_, d)| d.path == target).map(|(id, _)| *id) {
+                let _ = self.reload_doc(id);
+            }
+        }
+        let mut changes: Vec<IndexChange> = vec![IndexChange::Remove(from.as_str().to_string())];
+        changes.push(IndexChange::Upsert(to.as_str().to_string()));
+        changes.extend(report.edited.iter().map(|p| IndexChange::Upsert(p.as_str().to_string())));
+        let _ = self.index.update(&changes);
+        let _ = self.index.reconcile();
+        self.emit(SessionEvent::BulkApplied(BulkKind::Rename {
+            from: from.clone(),
+            to: to.clone(),
+            edited: report.edited.clone(),
+        }));
+        Ok(report)
+    }
+
+    fn restore(&mut self, view: ViewId, commit: &CommitId) -> Result<Applied, WorkspaceError> {
+        let doc = self
+            .document_of(view)
+            .ok_or_else(|| WorkspaceError::Unknown("no such view".to_string()))?;
+        let path = self
+            .docs
+            .get(&doc)
+            .map(|d| d.path.clone())
+            .ok_or_else(|| WorkspaceError::Unknown("no such document".to_string()))?;
+        let bytes = match self.vcs.as_mut() {
+            Some(v) => v.restore_content(commit, &path).map_err(WorkspaceError::Vcs)?,
+            None => {
+                return Err(WorkspaceError::Unknown(
+                    "the vault is not in a git repository".to_string(),
+                ));
+            }
+        };
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let applied = {
+            let d = self.docs.get_mut(&doc).ok_or_else(|| WorkspaceError::Unknown("no such document".to_string()))?;
+            let old = d.editor.text();
+            let (range, insert) = replace_all_minimal(&old, &text);
+            let sels = d.editor.selections().to_vec();
+            d.editor
+                .apply(Transaction {
+                    changes: vec![Change { range, insert }],
+                    selection_before: sels.clone(),
+                    selection_after: sels,
+                    origin: Origin::Command,
+                })
+                .map_err(WorkspaceError::Editor)?
+        };
+        self.after_apply(doc, Some(view), &applied);
+        self.emit(SessionEvent::BulkApplied(BulkKind::Restore { path }));
+        Ok(applied)
+    }
+
+    fn open_daily_note(&mut self, window: WindowId, date: Option<CivilDate>) -> Result<OpenedNote, WorkspaceError> {
+        let now = self.clock.now();
+        let date = date.unwrap_or(now.date);
+        let path = daily_note_path(&self.options.daily, date).map_err(WorkspaceError::Vault)?;
+        if let Some((id, _)) = self.docs.iter().find(|(_, d)| d.path == path) {
+            let id = *id;
+            return self.open_view_of(window, id, path);
+        }
+        if self.vault.read(&path).is_ok() {
+            let id = self.load_doc(&path)?;
+            return self.open_view_of(window, id, path);
+        }
+        // A new note exists first as an unsaved buffer; the first edit creates the file.
+        let text = match &self.options.daily_template {
+            Some(t) => {
+                let raw = self.template_text(t)?;
+                expand_template(&raw, &TemplateContext { title: stem(&path), now })
+            }
+            None => String::new(),
+        };
+        let editor = new_editor(&text);
+        let id = DocumentId(next_id());
+        self.docs.insert(
+            id,
+            DocEntry {
+                path: path.clone(),
+                editor,
+                fingerprint: None,
+                base_text: text,
+                unsaved_new: true,
+                conflict: None,
+            },
+        );
+        self.open_view_of(window, id, path)
+    }
+
+    fn open_neighbour_daily_note(
+        &mut self,
+        window: WindowId,
+        from: CivilDate,
+        direction: DayDirection,
+    ) -> Result<Option<OpenedNote>, WorkspaceError> {
+        let existing: Vec<VaultPath> = self
+            .vault
+            .list()
+            .map_err(WorkspaceError::Vault)?
+            .into_iter()
+            .map(|e| e.path)
+            .collect();
+        let Some(path) = neighbour_daily_note(&self.options.daily, &existing, from, direction) else {
+            return Ok(None);
+        };
+        let id = self.load_doc(&path)?;
+        Ok(Some(self.open_view_of(window, id, path)?))
+    }
+
+    fn templates(&self) -> Result<Vec<VaultPath>, WorkspaceError> {
+        let folder = self.options.template_folder.trim_matches('/');
+        let dir = self.root.join(folder);
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(io_err(e)),
+        };
+        let mut out: Vec<VaultPath> = entries
+            .flatten()
+            .filter(|e| e.path().is_file())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.to_lowercase().ends_with(".md"))
+            .filter_map(|n| VaultPath::new(&format!("{folder}/{n}")).ok())
+            .collect();
+        out.sort();
+        Ok(out)
+    }
+
+    fn insert_template(&mut self, view: ViewId, template: &VaultPath) -> Result<Applied, WorkspaceError> {
+        let doc = self
+            .document_of(view)
+            .ok_or_else(|| WorkspaceError::Unknown("no such view".to_string()))?;
+        let (path, note_text) = {
+            let d = self.docs.get(&doc).ok_or_else(|| WorkspaceError::Unknown("no such document".to_string()))?;
+            (d.path.clone(), d.editor.text())
+        };
+        let raw = self.template_text(template)?;
+        let expanded = expand_template(
+            &raw,
+            &TemplateContext {
+                title: stem(&path),
+                now: self.clock.now(),
+            },
+        );
+        let caret = self
+            .view_selections(view)
+            .first()
+            .map_or(0, |s| s.range().end)
+            .min(note_text.len());
+        let body: String = match frontmatter_end(&expanded) {
+            Some(end) => expanded[end..].to_string(),
+            None => expanded.clone(),
+        };
+        let mut changes: Vec<Change> = merge_template_frontmatter(&note_text, &expanded)
+            .into_iter()
+            .map(|(range, insert)| Change { range, insert })
+            .collect();
+        let added: usize = changes.iter().map(|c| c.insert.len()).sum();
+        changes.push(Change {
+            range: caret..caret,
+            insert: body.clone(),
+        });
+        changes.sort_by_key(|c| (c.range.start, c.range.end));
+        let selections = self.view_selections(view);
+        let after = Selection::caret(caret + added + body.len());
+        let tx = Transaction {
+            changes,
+            selection_before: selections,
+            selection_after: vec![after],
+            origin: Origin::Command,
+        };
+        self.apply(view, tx)
+    }
+
+    fn new_note_from_template(
+        &mut self,
+        window: WindowId,
+        path: &VaultPath,
+        template: &VaultPath,
+    ) -> Result<OpenedNote, WorkspaceError> {
+        let raw = self.template_text(template)?;
+        let text = expand_template(
+            &raw,
+            &TemplateContext {
+                title: stem(path),
+                now: self.clock.now(),
+            },
+        );
+        self.vault
+            .save(path, text.as_bytes(), None)
+            .map_err(WorkspaceError::Vault)?;
+        let _ = self.index.update(&[IndexChange::Upsert(path.as_str().to_string())]);
+        let id = self.load_doc(path)?;
+        self.open_view_of(window, id, path.clone())
+    }
+
+    fn index(&self) -> &dyn Index {
+        self.index.as_ref()
+    }
+
+    fn vcs(&mut self) -> Option<&mut dyn Vcs> {
+        match self.vcs.as_mut() {
+            Some(v) => Some(v.as_mut()),
+            None => None,
+        }
+    }
+
+    fn save_layout(&mut self, layout: &VaultLayout) -> Result<(), WorkspaceError> {
+        let path = VaultPath::new(".regolith/state.toml").map_err(WorkspaceError::Vault)?;
+        let text = crate::layout::to_toml(layout);
+        let expected = self.vault.read(&path).ok().map(|n| n.fingerprint);
+        if let Some(v) = self.vcs.as_mut() {
+            let _ = v.ensure_excluded(&["**/.regolith/cache/", "**/.regolith/recovery/"]);
+        }
+        match self
+            .vault
+            .save(&path, text.as_bytes(), expected.as_ref())
+            .map_err(WorkspaceError::Vault)?
+        {
+            SaveOutcome::Saved(_) => Ok(()),
+            SaveOutcome::Conflict { .. } => Err(WorkspaceError::Layout(
+                "the layout file changed while it was being written".to_string(),
+            )),
+        }
+    }
+
+    fn load_layout(&self) -> Result<Option<VaultLayout>, WorkspaceError> {
+        let path = VaultPath::new(".regolith/state.toml").map_err(WorkspaceError::Vault)?;
+        match self.vault.read(&path) {
+            Ok(note) => crate::layout::from_toml(&String::from_utf8_lossy(&note.bytes)).map(Some),
+            Err(VaultError::NotFound(_)) => Ok(None),
+            Err(e) => Err(WorkspaceError::Vault(e)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frontmatter_ends_after_the_closing_line() {
+        assert_eq!(frontmatter_end("---\na: 1\n---\nbody"), Some(13));
+        assert_eq!(frontmatter_end("no front"), None);
+        assert_eq!(frontmatter_end("---\nunclosed\n"), None);
+    }
+
+    #[test]
+    fn offsets_follow_deltas() {
+        use regolith_markdown_editor_core::EditDelta;
+        let d = [EditDelta { range: 0..0, new_len: 3 }];
+        assert_eq!(map_offset(&d, 12), 15);
+        assert_eq!(map_offset(&d, 0), 3);
+    }
+
+    #[test]
+    fn minimal_replacement_trims() {
+        assert_eq!(replace_all_minimal("abcdef", "abXef"), (2..4, "X".to_string()));
+    }
+}

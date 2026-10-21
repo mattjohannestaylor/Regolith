@@ -4,11 +4,17 @@
 //! defined in section 4.2 of `ARCHITECTURE_AND_DESIGN.md` and enforced by `scripts/check_arch.py`.
 //! Licence: MIT OR Apache-2.0 (D9).
 //!
-//! Status: interface contract only (task G0-5). See [`contract`] and
+//! Status: implemented (written, not compiled). See [`contract`] and
 //! `docs/contributor/interfaces/index.md`.
 
 #![forbid(unsafe_code)]
 
 pub mod contract;
+mod engine;
+mod fuzzy;
+mod persist;
+mod query;
+mod regex;
+mod text;
 
 pub use contract::*;

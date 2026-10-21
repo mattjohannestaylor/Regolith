@@ -146,8 +146,7 @@ pub trait Graph {
 ///
 /// Not implemented yet: Gate 1 task B6.
 pub fn build_graph(data: GraphData) -> Box<dyn Graph> {
-    let _ = data;
-    todo!("B6: graph (Gate 1, section 8.5)")
+    crate::model::build(data)
 }
 
 // ---- layout ------------------------------------------------------------------------------------
@@ -271,8 +270,7 @@ pub fn new_layout(
     previous: Option<&Positions>,
     options: &LayoutOptions,
 ) -> Box<dyn Layout> {
-    let _ = (data, previous, options);
-    todo!("B6: graph (Gate 1, section 8.5)")
+    crate::layout::create(data, previous, options)
 }
 
 /// Write positions as text for the disposable cache under `.regolith/cache/` (REQ-GRPH-7), one node
@@ -280,8 +278,7 @@ pub fn new_layout(
 ///
 /// Not implemented yet: Gate 1 task B6.
 pub fn positions_to_text(positions: &Positions) -> String {
-    let _ = positions;
-    todo!("B6: graph (Gate 1, section 8.5)")
+    crate::text::to_text(positions)
 }
 
 /// Read positions written by [`positions_to_text`]. Damaged lines are skipped: a cache is only ever
@@ -289,8 +286,7 @@ pub fn positions_to_text(positions: &Positions) -> String {
 ///
 /// Not implemented yet: Gate 1 task B6.
 pub fn positions_from_text(text: &str) -> Positions {
-    let _ = text;
-    todo!("B6: graph (Gate 1, section 8.5)")
+    crate::text::from_text(text)
 }
 
 #[cfg(test)]

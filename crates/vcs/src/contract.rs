@@ -360,16 +360,14 @@ pub trait Vcs {
 ///
 /// Not implemented yet: Gate 1 task B7.
 pub fn detect(vault_root: &Path, options: &VcsOptions) -> Result<Option<Box<dyn Vcs>>, VcsError> {
-    let _ = (vault_root, options);
-    todo!("B7: vcs (Gate 1, section 8.5)")
+    crate::repo::detect(vault_root, options)
 }
 
 /// Create a repository in `vault_root`.
 ///
 /// Not implemented yet: Gate 1 task B7.
 pub fn init(vault_root: &Path, options: &VcsOptions) -> Result<Box<dyn Vcs>, VcsError> {
-    let _ = (vault_root, options);
-    todo!("B7: vcs (Gate 1, section 8.5)")
+    crate::repo::init(vault_root, options)
 }
 
 /// Clone `url` into `destination` with the `git` binary.
@@ -380,8 +378,7 @@ pub fn clone_repo(
     destination: &Path,
     options: &VcsOptions,
 ) -> Result<Box<dyn Vcs>, VcsError> {
-    let _ = (url, destination, options);
-    todo!("B7: vcs (Gate 1, section 8.5)")
+    crate::repo::clone_repo(url, destination, options)
 }
 
 #[cfg(test)]

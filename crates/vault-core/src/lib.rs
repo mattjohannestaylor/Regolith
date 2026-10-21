@@ -4,11 +4,29 @@
 //! `ARCHITECTURE_AND_DESIGN.md` and enforced by `scripts/check_arch.py`.
 //! Licence: MIT OR Apache-2.0 (D9).
 //!
-//! Status: interface contract only (task G0-5). See [`contract`] and
+//! Status: implemented (written, not compiled). See [`contract`] and
 //! `docs/contributor/interfaces/vault-core.md`.
 
 #![forbid(unsafe_code)]
 
 pub mod contract;
+mod dates;
+mod glob;
+mod normalize;
+mod recovery;
+mod rename;
+mod resolve;
+mod stdfs;
+mod vault_impl;
 
 pub use contract::*;
+
+/// Whether a vault-relative path is ignored by the built-in rules or by `ignore_globs` (REQ-VLT-9). For
+/// code that walks the folder itself and must agree with the vault about what a vault holds.
+pub fn path_is_ignored(path: &str, ignore_globs: &[String]) -> bool {
+    glob::default_ignored(path) || glob::user_ignored(ignore_globs, path)
+}
+
+/// Normalize a name for comparison: Unicode NFC, then lower case (REQ-VLT-8). The index uses the same
+/// folding so that the two never disagree about whether two spellings are the same name.
+pub use resolve::fold as fold_name;

@@ -52,23 +52,21 @@ impl Date {
     ///
     /// Not implemented yet: Gate 1 task B6.
     pub fn add_days(self, days: i64) -> Date {
-        let _ = days;
-        todo!("B6: date arithmetic (Gate 1, section 8.5)")
+        crate::dates::from_days(crate::dates::to_days(self) + days)
     }
 
     /// The day of the week.
     ///
     /// Not implemented yet: Gate 1 task B6.
     pub fn weekday(self) -> Weekday {
-        todo!("B6: date arithmetic (Gate 1, section 8.5)")
+        crate::dates::weekday(self)
     }
 
     /// Parse `YYYY-MM-DD`; `None` for anything else, including impossible dates.
     ///
     /// Not implemented yet: Gate 1 task B6.
     pub fn parse(text: &str) -> Option<Date> {
-        let _ = text;
-        todo!("B6: date arithmetic (Gate 1, section 8.5)")
+        crate::dates::parse_date(text)
     }
 }
 
@@ -131,8 +129,7 @@ pub struct Recurrence {
 ///
 /// Not implemented yet: Gate 1 task B6.
 pub fn parse_recurrence(text: &str) -> Option<Recurrence> {
-    let _ = text;
-    todo!("B6: recurrence (Gate 1, section 8.5)")
+    crate::dates::parse_rule(text)
 }
 
 /// The date of the next occurrence. For a fixed schedule it is the first date of the rule strictly
@@ -142,8 +139,7 @@ pub fn parse_recurrence(text: &str) -> Option<Recurrence> {
 ///
 /// Not implemented yet: Gate 1 task B6.
 pub fn next_occurrence(rule: &Recurrence, anchor: Date, completed_on: Date) -> Date {
-    let _ = (rule, anchor, completed_on);
-    todo!("B6: recurrence (Gate 1, section 8.5)")
+    crate::dates::next(rule, anchor, completed_on)
 }
 
 /// Which syntax writes metadata the task does not have yet (D24).
@@ -207,8 +203,7 @@ impl Task {
 ///
 /// Not implemented yet: Gate 1 task B6.
 pub fn parse_task_line(line: &str) -> Option<Task> {
-    let _ = line;
-    todo!("B6: task parser (Gate 1, section 8.5)")
+    crate::parse::parse_task(line)
 }
 
 /// Which date field.
@@ -260,8 +255,7 @@ pub fn set_metadata(
     change: &MetadataChange,
     writer: WriterFormat,
 ) -> Result<String, TaskError> {
-    let _ = (line, change, writer);
-    todo!("B6: task writer (Gate 1, section 8.5)")
+    crate::parse::set_meta(line, change, writer)
 }
 
 /// Settings for completing a task.
@@ -297,8 +291,7 @@ pub struct Toggled {
 ///
 /// Not implemented yet: Gate 1 task B6.
 pub fn toggle(line: &str, today: Date, options: &ToggleOptions) -> Result<Toggled, TaskError> {
-    let _ = (line, today, options);
-    todo!("B6: task toggle (Gate 1, section 8.5)")
+    crate::parse::toggle_line(line, today, options)
 }
 
 /// A text edit: replace `range` with `text`.
@@ -315,8 +308,7 @@ pub struct TextEdit {
 ///
 /// Not implemented yet: Gate 1 task B6.
 pub fn line_hash(line: &str) -> u64 {
-    let _ = line;
-    todo!("B6: line hash (Gate 1, section 8.5)")
+    crate::parse::hash_line(line)
 }
 
 /// The verified, targeted edit behind an in-place toggle from the panel (REQ-TASK-6). `file_text` is
@@ -333,8 +325,7 @@ pub fn verified_toggle(
     today: Date,
     options: &ToggleOptions,
 ) -> Result<TextEdit, TaskError> {
-    let _ = (file_text, line, expected_hash, today, options);
-    todo!("B6: verified toggle (Gate 1, section 8.5)")
+    crate::parse::verified(file_text, line, expected_hash, today, options)
 }
 
 /// Settings for quick-add (REQ-TASK-7).
@@ -357,8 +348,7 @@ pub fn quick_add(
     today: Date,
     options: &QuickAddOptions,
 ) -> TextEdit {
-    let _ = (inbox_text, task_text, today, options);
-    todo!("B6: quick-add (Gate 1, section 8.5)")
+    crate::parse::quick_add_edit(inbox_text, task_text, today, options)
 }
 
 // ---- Saved views (REQ-TASK-5) --------------------------------------------------------------------
@@ -382,8 +372,17 @@ pub struct IndexedTask {
 ///
 /// Not implemented yet: Gate 1 task B6.
 pub fn tasks_from_rows(rows: &[TaskRow]) -> Vec<IndexedTask> {
-    let _ = rows;
-    todo!("B6: tasks from the index (Gate 1, section 8.5)")
+    rows.iter()
+        .filter_map(|r| {
+            Some(IndexedTask {
+                path: r.path.clone(),
+                line: r.line,
+                line_start: r.line_start,
+                text: r.text.clone(),
+                task: parse_task_line(&r.text)?,
+            })
+        })
+        .collect()
 }
 
 /// A status filter.
@@ -483,24 +482,21 @@ pub struct Group {
 ///
 /// Not implemented yet: Gate 1 task B6.
 pub fn view_to_toml(view: &View) -> String {
-    let _ = view;
-    todo!("B6: saved views (Gate 1, section 8.5)")
+    crate::views::to_toml(view)
 }
 
 /// Read a view from TOML. The inverse of `view_to_toml`: `view_from_toml(&view_to_toml(v)) == v`.
 ///
 /// Not implemented yet: Gate 1 task B6.
 pub fn view_from_toml(name: &str, text: &str) -> Result<View, TaskError> {
-    let _ = (name, text);
-    todo!("B6: saved views (Gate 1, section 8.5)")
+    crate::views::from_toml(name, text)
 }
 
 /// Run a view over tasks: filter, group, sort, limit (the limit applies to the total).
 ///
 /// Not implemented yet: Gate 1 task B6.
 pub fn apply_view(view: &View, tasks: &[IndexedTask], today: Date) -> Vec<Group> {
-    let _ = (view, tasks, today);
-    todo!("B6: saved views (Gate 1, section 8.5)")
+    crate::views::apply(view, tasks, today)
 }
 
 #[cfg(test)]

@@ -10,5 +10,6 @@
 #![forbid(unsafe_code)]
 
 pub mod contract;
+mod shell;
 
 pub use contract::*;

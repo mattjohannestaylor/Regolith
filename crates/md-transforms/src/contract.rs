@@ -158,23 +158,21 @@ pub struct TransformContext<'a> {
 
 /// Run a command and return the transaction that performs it.
 ///
-/// Not implemented yet: Gate 1 task B4.
+/// Implemented in `src/run.rs`. Written, not compiled.
 pub fn apply(command: &Command, ctx: &TransformContext<'_>) -> Result<Transaction, TransformError> {
-    let _ = (command, ctx);
-    todo!("B4: md-transforms (Gate 1, section 8.5)")
+    crate::run::apply(command, ctx)
 }
 
 /// The test-friendly form of [`apply`]: `(text, selection)` in, `(text, selection)` out. This is how
 /// the specification states its acceptance tests (6.12) and how the command-line tool runs commands.
 ///
-/// Not implemented yet: Gate 1 task B4.
+/// Implemented in `src/run.rs`. Written, not compiled.
 pub fn apply_to_str(
     command: &Command,
     text: &str,
     selection: Selection,
 ) -> Result<(String, Selection), TransformError> {
-    let _ = (command, text, selection);
-    todo!("B4: md-transforms (Gate 1, section 8.5)")
+    crate::run::apply_to_str(command, text, selection)
 }
 
 /// What a paste offers (REQ-XLS-1): plain text, and HTML when the source provides it.
@@ -225,14 +223,13 @@ pub enum PasteOutcome {
 /// over a selection becomes a link; spreadsheet data becomes a table; HTML becomes markdown).
 /// The plain-paste shortcut never calls this (REQ-XLS-3).
 ///
-/// Not implemented yet: Gate 1 task B4.
+/// Implemented in `src/paste.rs`. Written, not compiled.
 pub fn convert_paste(
     payload: &ClipboardPayload,
     selected: &str,
     options: &PasteOptions,
 ) -> PasteOutcome {
-    let _ = (payload, selected, options);
-    todo!("B4: md-transforms paste conversion (Gate 1, section 8.5)")
+    crate::paste::convert(payload, selected, options)
 }
 
 /// Copy a table as TSV, markdown or HTML (REQ-TBL-7).
@@ -248,10 +245,9 @@ pub enum TableCopyFormat {
 
 /// Render the table at `offset` in `text` in another format.
 ///
-/// Not implemented yet: Gate 1 task B4.
+/// Implemented in `src/table.rs`. Written, not compiled.
 pub fn copy_table(text: &str, offset: usize, format: TableCopyFormat) -> Option<String> {
-    let _ = (text, offset, format);
-    todo!("B4: md-transforms table copy (Gate 1, section 8.5)")
+    crate::table::copy(text, offset, format)
 }
 
 #[cfg(test)]

@@ -699,8 +699,7 @@ pub struct VaultLayout {
 ///
 /// Not implemented yet: Gate 1 task B8.
 pub fn layout_to_toml(layout: &VaultLayout) -> String {
-    let _ = layout;
-    todo!("B8: workspace (Gate 1, section 8.5)")
+    crate::layout::to_toml(layout)
 }
 
 /// Read a layout from TOML. Empty text is an empty layout. Keys this version does not know are
@@ -709,8 +708,7 @@ pub fn layout_to_toml(layout: &VaultLayout) -> String {
 ///
 /// Not implemented yet: Gate 1 task B8.
 pub fn layout_from_toml(text: &str) -> Result<VaultLayout, WorkspaceError> {
-    let _ = text;
-    todo!("B8: workspace (Gate 1, section 8.5)")
+    crate::layout::from_toml(text)
 }
 
 // ---- three-way merge -----------------------------------------------------------------------------
@@ -735,8 +733,7 @@ pub enum Merge3 {
 ///
 /// Not implemented yet: Gate 1 task B8.
 pub fn merge3(base: &str, mine: &str, theirs: &str) -> Merge3 {
-    let _ = (base, mine, theirs);
-    todo!("B8: workspace (Gate 1, section 8.5)")
+    crate::merge::merge(base, mine, theirs)
 }
 
 // ---- single instance -----------------------------------------------------------------------------
@@ -774,8 +771,7 @@ pub enum Instance {
 ///
 /// Not implemented yet: Gate 1 task B8.
 pub fn endpoint_name(user: &str) -> String {
-    let _ = user;
-    todo!("B8: workspace (Gate 1, section 8.5)")
+    crate::instance::endpoint_name(user)
 }
 
 /// Become the running instance, or send `request` to the one that is running. Writes only inside
@@ -786,8 +782,7 @@ pub fn acquire_instance(
     options: &InstanceOptions,
     request: &LaunchRequest,
 ) -> Result<Instance, WorkspaceError> {
-    let _ = (options, request);
-    todo!("B8: workspace (Gate 1, section 8.5)")
+    crate::instance::acquire(options, request)
 }
 
 // ---- entry point -------------------------------------------------------------------------------
@@ -796,8 +791,7 @@ pub fn acquire_instance(
 ///
 /// Not implemented yet: Gate 1 task B8.
 pub fn new_workspace(options: WorkspaceOptions) -> Result<Box<dyn Workspace>, WorkspaceError> {
-    let _ = options;
-    todo!("B8: workspace (Gate 1, section 8.5)")
+    crate::workspace_impl::create(options)
 }
 
 /// Git settings are taken from the process options: the device name. A helper so the session and

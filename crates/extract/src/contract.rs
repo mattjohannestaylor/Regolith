@@ -240,8 +240,7 @@ pub fn new_extractor(
     options: ExtractOptions,
     backends: Backends,
 ) -> Result<Box<dyn Extractor>, ExtractError> {
-    let _ = (options, backends);
-    todo!("B5: extract (Gate 1, section 8.5)")
+    crate::queue::create(options, backends)
 }
 
 /// Word recall of `actual` against `expected`: the share of the words of `expected` that occur in

@@ -83,7 +83,7 @@ pub struct Output {
 ///
 /// Not implemented yet: Gate 1 task B15.
 pub fn usage_text() -> String {
-    todo!("B15: cli (Gate 1, section 8.5)")
+    crate::commands::usage()
 }
 
 /// Read a command line (without the program name). `help`, `--help` and `-h` give `Help`;
@@ -91,16 +91,14 @@ pub fn usage_text() -> String {
 ///
 /// Not implemented yet: Gate 1 task B15.
 pub fn parse_args(args: &[String]) -> Result<Invocation, UsageError> {
-    let _ = args;
-    todo!("B15: cli (Gate 1, section 8.5)")
+    crate::commands::parse(args)
 }
 
 /// Run a parsed command line.
 ///
 /// Not implemented yet: Gate 1 task B15.
 pub fn run(invocation: &Invocation) -> Output {
-    let _ = invocation;
-    todo!("B15: cli (Gate 1, section 8.5)")
+    crate::commands::run(invocation)
 }
 
 /// Parse and run: a usage error becomes exit 2 with the message and the usage text on standard
@@ -108,8 +106,7 @@ pub fn run(invocation: &Invocation) -> Output {
 ///
 /// Not implemented yet: Gate 1 task B15.
 pub fn run_args(args: &[String]) -> Output {
-    let _ = args;
-    todo!("B15: cli (Gate 1, section 8.5)")
+    crate::commands::run_args(args)
 }
 
 #[cfg(test)]

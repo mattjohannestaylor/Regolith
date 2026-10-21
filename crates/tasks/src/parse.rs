@@ -1,0 +1,676 @@
+//! Reading and writing one task line (REQ-TASK-1 to REQ-TASK-3, REQ-TASK-6, REQ-TASK-7).
+//!
+//! `analyze` finds the task and the exact span of every metadata token in the line. The writers
+//! replace or remove those spans and change nothing else, which is what makes "only the target line
+//! changes" checkable (REQ-TASK-6).
+
+use std::ops::Range;
+
+use crate::contract::{
+    Date, DateField, MetadataChange, Priority, QuickAddOptions, Recurrence, Task, TaskError,
+    TextEdit, Toggled, ToggleOptions, WriterFormat,
+};
+use crate::dates::{format_date, from_days, next, parse_date, parse_rule, to_days};
+
+const DUE: char = '\u{1F4C5}';
+const START: char = '\u{1F6EB}';
+const SCHEDULED: char = '\u{23F3}';
+const CREATED: char = '\u{2795}';
+const DONE: char = '\u{2705}';
+const CANCELLED: char = '\u{274C}';
+const REPEAT: char = '\u{1F501}';
+const HIGHEST: char = '\u{1F53A}';
+const HIGH: char = '\u{23EB}';
+const MEDIUM: char = '\u{1F53C}';
+const LOW: char = '\u{1F53D}';
+const LOWEST: char = '\u{23EC}';
+const ID: char = '\u{1F194}';
+const DEPENDS: char = '\u{26D4}';
+const VS16: char = '\u{FE0F}';
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Slot {
+    Date(DateField),
+    Priority,
+    Recurrence,
+    Id,
+    Depends,
+}
+
+#[derive(Clone, Debug)]
+struct Span {
+    slot: Slot,
+    range: Range<usize>,
+    /// For an inline field, the key as written.
+    inline_key: Option<String>,
+}
+
+struct Analysis {
+    task: Task,
+    spans: Vec<Span>,
+    /// Byte range of the status character.
+    status: Range<usize>,
+}
+
+fn is_marker_emoji(c: char) -> bool {
+    matches!(
+        c,
+        DUE | START | SCHEDULED | CREATED | DONE | CANCELLED | REPEAT | HIGHEST | HIGH | MEDIUM
+            | LOW | LOWEST | ID | DEPENDS
+    )
+}
+
+fn date_field_of(c: char) -> Option<DateField> {
+    Some(match c {
+        DUE => DateField::Due,
+        START => DateField::Start,
+        SCHEDULED => DateField::Scheduled,
+        CREATED => DateField::Created,
+        DONE => DateField::Done,
+        CANCELLED => DateField::Cancelled,
+        _ => return None,
+    })
+}
+
+fn emoji_of(field: DateField) -> char {
+    match field {
+        DateField::Due => DUE,
+        DateField::Start => START,
+        DateField::Scheduled => SCHEDULED,
+        DateField::Created => CREATED,
+        DateField::Done => DONE,
+        DateField::Cancelled => CANCELLED,
+    }
+}
+
+fn field_name(field: DateField) -> &'static str {
+    match field {
+        DateField::Due => "due",
+        DateField::Start => "start",
+        DateField::Scheduled => "scheduled",
+        DateField::Created => "created",
+        DateField::Done => "done",
+        DateField::Cancelled => "cancelled",
+    }
+}
+
+fn field_by_name(name: &str) -> Option<DateField> {
+    Some(match name {
+        "due" => DateField::Due,
+        "start" => DateField::Start,
+        "scheduled" => DateField::Scheduled,
+        "created" => DateField::Created,
+        "done" => DateField::Done,
+        "cancelled" | "canceled" => DateField::Cancelled,
+        _ => return None,
+    })
+}
+
+fn priority_emoji(p: Priority) -> char {
+    match p {
+        Priority::Highest => HIGHEST,
+        Priority::High => HIGH,
+        Priority::Medium => MEDIUM,
+        Priority::Low => LOW,
+        Priority::Lowest => LOWEST,
+    }
+}
+
+fn priority_of_emoji(c: char) -> Option<Priority> {
+    Some(match c {
+        HIGHEST => Priority::Highest,
+        HIGH => Priority::High,
+        MEDIUM => Priority::Medium,
+        LOW => Priority::Low,
+        LOWEST => Priority::Lowest,
+        _ => return None,
+    })
+}
+
+pub(crate) fn priority_word(p: Priority) -> &'static str {
+    match p {
+        Priority::Highest => "highest",
+        Priority::High => "high",
+        Priority::Medium => "medium",
+        Priority::Low => "low",
+        Priority::Lowest => "lowest",
+    }
+}
+
+pub(crate) fn priority_by_word(w: &str) -> Option<Priority> {
+    Some(match w.to_lowercase().as_str() {
+        "highest" => Priority::Highest,
+        "high" => Priority::High,
+        "medium" => Priority::Medium,
+        "low" => Priority::Low,
+        "lowest" => Priority::Lowest,
+        _ => return None,
+    })
+}
+
+fn is_id_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+}
+
+/// Parse a task line and locate its metadata tokens.
+fn analyze(line: &str) -> Option<Analysis> {
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+    let rest = &line[indent..];
+    let marker_len = if rest.starts_with("- ") || rest.starts_with("* ") || rest.starts_with("+ ") {
+        2
+    } else {
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 && rest[digits..].starts_with(". ") {
+            digits + 2
+        } else {
+            return None;
+        }
+    };
+    let after_marker = indent + marker_len;
+    let mut chars = line[after_marker..].chars();
+    if chars.next() != Some('[') {
+        return None;
+    }
+    let status = chars.next()?;
+    if chars.next() != Some(']') || chars.next() != Some(' ') {
+        return None;
+    }
+    let status_start = after_marker + 1;
+    let status_range = status_start..status_start + status.len_utf8();
+    let body_start = status_range.end + 2;
+    let body = &line[body_start..];
+
+    let mut task = Task {
+        status,
+        indent,
+        description: String::new(),
+        due: None,
+        start: None,
+        scheduled: None,
+        created: None,
+        done: None,
+        cancelled: None,
+        recurrence: None,
+        priority: None,
+        id: None,
+        depends_on: Vec::new(),
+        tags: Vec::new(),
+    };
+    let mut spans: Vec<Span> = Vec::new();
+    let set_date = |task: &mut Task, field: DateField, d: Date| -> bool {
+        let slot = match field {
+            DateField::Due => &mut task.due,
+            DateField::Start => &mut task.start,
+            DateField::Scheduled => &mut task.scheduled,
+            DateField::Created => &mut task.created,
+            DateField::Done => &mut task.done,
+            DateField::Cancelled => &mut task.cancelled,
+        };
+        if slot.is_some() {
+            return false;
+        }
+        *slot = Some(d);
+        true
+    };
+
+    let mut i = 0;
+    while i < body.len() {
+        let c = body[i..].chars().next().unwrap_or(' ');
+        let clen = c.len_utf8();
+        let at = body_start + i;
+        // Metadata emoji must start a word.
+        let word_start = i == 0 || body[..i].ends_with(char::is_whitespace);
+        if is_marker_emoji(c) && word_start {
+            let mut j = i + clen;
+            if body[j..].starts_with(VS16) {
+                j += VS16.len_utf8();
+            }
+            if let Some(field) = date_field_of(c) {
+                let ws = body[j..].len() - body[j..].trim_start().len();
+                let ds = j + ws;
+                if body.len() >= ds + 10 && body.is_char_boundary(ds + 10) {
+                    if let Some(d) = parse_date(&body[ds..ds + 10]) {
+                        let boundary = body[ds + 10..]
+                            .chars()
+                            .next()
+                            .is_none_or(|n| n.is_whitespace() || is_marker_emoji(n));
+                        if boundary && set_date(&mut task, field, d) {
+                            spans.push(Span {
+                                slot: Slot::Date(field),
+                                range: at..body_start + ds + 10,
+                                inline_key: None,
+                            });
+                            i = ds + 10;
+                            continue;
+                        }
+                    }
+                }
+            } else if c == REPEAT {
+                let ws = body[j..].len() - body[j..].trim_start().len();
+                let ts = j + ws;
+                // The rule runs to the next metadata emoji or inline field.
+                let mut te = body.len();
+                for (k, ch) in body[ts..].char_indices() {
+                    let k = ts + k;
+                    if is_marker_emoji(ch) || (ch == '[' && body[k..].contains("::")) {
+                        te = k;
+                        break;
+                    }
+                }
+                let text = body[ts..te].trim_end();
+                if task.recurrence.is_none() {
+                    if let Some(r) = parse_rule(text) {
+                        task.recurrence = Some(r);
+                        spans.push(Span {
+                            slot: Slot::Recurrence,
+                            range: at..body_start + ts + text.len(),
+                            inline_key: None,
+                        });
+                        i = ts + text.len();
+                        continue;
+                    }
+                }
+            } else if let Some(p) = priority_of_emoji(c) {
+                if task.priority.is_none() {
+                    task.priority = Some(p);
+                    spans.push(Span {
+                        slot: Slot::Priority,
+                        range: at..body_start + j,
+                        inline_key: None,
+                    });
+                    i = j;
+                    continue;
+                }
+            } else if c == ID {
+                let ws = body[j..].len() - body[j..].trim_start().len();
+                let ts = j + ws;
+                let len = body[ts..].chars().take_while(|&x| is_id_char(x)).map(char::len_utf8).sum::<usize>();
+                if len > 0 && task.id.is_none() {
+                    task.id = Some(body[ts..ts + len].to_string());
+                    spans.push(Span {
+                        slot: Slot::Id,
+                        range: at..body_start + ts + len,
+                        inline_key: None,
+                    });
+                    i = ts + len;
+                    continue;
+                }
+            } else if c == DEPENDS {
+                let ws = body[j..].len() - body[j..].trim_start().len();
+                let ts = j + ws;
+                let len = body[ts..]
+                    .chars()
+                    .take_while(|&x| is_id_char(x) || x == ',')
+                    .map(char::len_utf8)
+                    .sum::<usize>();
+                if len > 0 && task.depends_on.is_empty() {
+                    task.depends_on = body[ts..ts + len]
+                        .split(',')
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect();
+                    spans.push(Span {
+                        slot: Slot::Depends,
+                        range: at..body_start + ts + len,
+                        inline_key: None,
+                    });
+                    i = ts + len;
+                    continue;
+                }
+            }
+        } else if c == '[' {
+            if let Some(close) = body[i..].find(']') {
+                let inner = &body[i + 1..i + close];
+                if let Some((key, value)) = inner.split_once("::") {
+                    let key_l = key.trim().to_lowercase();
+                    let value = value.trim();
+                    let end = body_start + i + close + 1;
+                    let mut accepted: Option<Slot> = None;
+                    if let Some(field) = field_by_name(&key_l) {
+                        if let Some(d) = parse_date(value) {
+                            if set_date(&mut task, field, d) {
+                                accepted = Some(Slot::Date(field));
+                            }
+                        }
+                    } else if key_l == "priority" {
+                        if let Some(p) = priority_by_word(value) {
+                            if task.priority.is_none() {
+                                task.priority = Some(p);
+                                accepted = Some(Slot::Priority);
+                            }
+                        }
+                    } else if key_l == "recurrence" || key_l == "repeat" {
+                        if let Some(r) = parse_rule(value) {
+                            if task.recurrence.is_none() {
+                                task.recurrence = Some(r);
+                                accepted = Some(Slot::Recurrence);
+                            }
+                        }
+                    } else if key_l == "id" {
+                        if !value.is_empty() && value.chars().all(is_id_char) && task.id.is_none() {
+                            task.id = Some(value.to_string());
+                            accepted = Some(Slot::Id);
+                        }
+                    } else if key_l == "dependson" || key_l == "depends_on" {
+                        if task.depends_on.is_empty() {
+                            task.depends_on = value
+                                .split(',')
+                                .map(|s| s.trim().to_string())
+                                .filter(|s| !s.is_empty())
+                                .collect();
+                            if !task.depends_on.is_empty() {
+                                accepted = Some(Slot::Depends);
+                            }
+                        }
+                    }
+                    if let Some(slot) = accepted {
+                        spans.push(Span {
+                            slot,
+                            range: at..end,
+                            inline_key: Some(key.trim().to_string()),
+                        });
+                        i = end - body_start;
+                        continue;
+                    }
+                }
+            }
+        }
+        i += clen;
+    }
+
+    // The description is the body without the metadata spans, words in their original order.
+    let mut kept = String::new();
+    let mut at = 0;
+    let mut sorted: Vec<&Span> = spans.iter().collect();
+    sorted.sort_by_key(|s| s.range.start);
+    for s in sorted {
+        kept.push_str(&body[at..s.range.start - body_start]);
+        kept.push(' ');
+        at = s.range.end - body_start;
+    }
+    kept.push_str(&body[at..]);
+    task.description = kept.split_whitespace().collect::<Vec<_>>().join(" ");
+    task.tags = tags_in(&task.description);
+    Some(Analysis {
+        task,
+        spans,
+        status: status_range,
+    })
+}
+
+fn tags_in(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        if let Some(rest) = word.strip_prefix('#') {
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '/'))
+                .collect();
+            let name = name.trim_end_matches('/').to_string();
+            if !name.is_empty() && !name.chars().all(|c| c.is_ascii_digit()) && !out.contains(&name) {
+                out.push(name);
+            }
+        }
+    }
+    out
+}
+
+/// Parse a line as a task.
+pub(crate) fn parse_task(line: &str) -> Option<Task> {
+    analyze(line).map(|a| a.task)
+}
+
+fn render_slot(writer_inline: bool, key: Option<&str>, change: &MetadataChange) -> Option<String> {
+    match change {
+        MetadataChange::Date(field, Some(d)) => {
+            let date = format_date(*d);
+            Some(if writer_inline {
+                format!("[{}:: {date}]", key.unwrap_or(field_name(*field)))
+            } else {
+                format!("{} {date}", emoji_of(*field))
+            })
+        }
+        MetadataChange::Priority(Some(p)) => Some(if writer_inline {
+            format!("[{}:: {}]", key.unwrap_or("priority"), priority_word(*p))
+        } else {
+            priority_emoji(*p).to_string()
+        }),
+        MetadataChange::Recurrence(Some(text)) => Some(if writer_inline {
+            format!("[{}:: {text}]", key.unwrap_or("recurrence"))
+        } else {
+            format!("{REPEAT} {text}")
+        }),
+        _ => None,
+    }
+}
+
+fn slot_of(change: &MetadataChange) -> Slot {
+    match change {
+        MetadataChange::Date(f, _) => Slot::Date(*f),
+        MetadataChange::Priority(_) => Slot::Priority,
+        MetadataChange::Recurrence(_) => Slot::Recurrence,
+    }
+}
+
+/// Remove a span and one adjoining space.
+fn remove_span(line: &str, range: &Range<usize>) -> String {
+    let mut start = range.start;
+    let mut end = range.end;
+    if line[..start].ends_with(' ') {
+        start -= 1;
+    } else if line[end..].starts_with(' ') {
+        end += 1;
+    }
+    format!("{}{}", &line[..start], &line[end..])
+}
+
+pub(crate) fn set_meta(
+    line: &str,
+    change: &MetadataChange,
+    writer: WriterFormat,
+) -> Result<String, TaskError> {
+    let analysis = analyze(line).ok_or(TaskError::NotATask)?;
+    let slot = slot_of(change);
+    let existing = analysis.spans.iter().find(|s| s.slot == slot);
+    let removal = matches!(
+        change,
+        MetadataChange::Date(_, None) | MetadataChange::Priority(None) | MetadataChange::Recurrence(None)
+    );
+    match (existing, removal) {
+        (Some(span), true) => Ok(remove_span(line, &span.range)),
+        (None, true) => Ok(line.to_string()),
+        (Some(span), false) => {
+            let inline = span.inline_key.is_some();
+            let text = render_slot(inline, span.inline_key.as_deref(), change)
+                .ok_or(TaskError::NotATask)?;
+            Ok(format!("{}{}{}", &line[..span.range.start], text, &line[span.range.end..]))
+        }
+        (None, false) => {
+            let text = render_slot(writer == WriterFormat::InlineFields, None, change)
+                .ok_or(TaskError::NotATask)?;
+            Ok(format!("{} {text}", line.trim_end()))
+        }
+    }
+}
+
+/// Toggle a task line; the result is one line or, for a recurring task, two.
+pub(crate) fn toggle_line(line: &str, today: Date, options: &ToggleOptions) -> Result<Toggled, TaskError> {
+    let analysis = analyze(line).ok_or(TaskError::NotATask)?;
+    let task = &analysis.task;
+    let with_status = |new: char| -> String {
+        format!("{}{}{}", &line[..analysis.status.start], new, &line[analysis.status.end..])
+    };
+    if task.is_done() {
+        let reopened = with_status(' ');
+        let out = set_meta(
+            &reopened,
+            &MetadataChange::Date(DateField::Done, None),
+            options.writer,
+        )?;
+        return Ok(Toggled { lines: vec![out] });
+    }
+    let mut completed = with_status('x');
+    if options.stamp_done_date {
+        completed = set_meta(
+            &completed,
+            &MetadataChange::Date(DateField::Done, Some(today)),
+            options.writer,
+        )?;
+    }
+    let mut lines = vec![completed];
+    if let Some(rule) = &task.recurrence {
+        if let Some(next_line) = next_occurrence_line(line, &analysis, rule, today, options)? {
+            lines.push(next_line);
+        }
+    }
+    Ok(Toggled { lines })
+}
+
+fn next_occurrence_line(
+    line: &str,
+    analysis: &Analysis,
+    rule: &Recurrence,
+    today: Date,
+    options: &ToggleOptions,
+) -> Result<Option<String>, TaskError> {
+    let task = &analysis.task;
+    let Some(anchor) = task.due.or(task.scheduled).or(task.start) else {
+        return Ok(None);
+    };
+    let target = next(rule, anchor, today);
+    let shift = to_days(target) - to_days(anchor);
+    let mut out = format!(
+        "{}{}{}",
+        &line[..analysis.status.start],
+        ' ',
+        &line[analysis.status.end..]
+    );
+    for (field, date) in [
+        (DateField::Due, task.due),
+        (DateField::Scheduled, task.scheduled),
+        (DateField::Start, task.start),
+    ] {
+        if let Some(d) = date {
+            let moved = from_days(to_days(d) + shift);
+            out = set_meta(&out, &MetadataChange::Date(field, Some(moved)), options.writer)?;
+        }
+    }
+    // A new occurrence is not done yet.
+    out = set_meta(&out, &MetadataChange::Date(DateField::Done, None), options.writer)?;
+    Ok(Some(out))
+}
+
+/// FNV-1a over the bytes of the line.
+pub(crate) fn hash_line(line: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in line.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// The targeted edit of an in-place toggle.
+pub(crate) fn verified(
+    file_text: &str,
+    line_no: usize,
+    expected_hash: u64,
+    today: Date,
+    options: &ToggleOptions,
+) -> Result<TextEdit, TaskError> {
+    let mut start = 0;
+    let mut found: Option<(usize, usize, bool)> = None;
+    for (n, raw) in file_text.split('\n').enumerate() {
+        let has_break = start + raw.len() < file_text.len();
+        if n == line_no {
+            let crlf = raw.ends_with('\r');
+            let content = if crlf { &raw[..raw.len() - 1] } else { raw };
+            found = Some((start, start + content.len(), crlf || (!has_break && file_text.contains("\r\n"))));
+            break;
+        }
+        start += raw.len() + 1;
+    }
+    let (s, e, crlf) = found.ok_or(TaskError::Changed)?;
+    let line = &file_text[s..e];
+    if hash_line(line) != expected_hash {
+        return Err(TaskError::Changed);
+    }
+    let toggled = toggle_line(line, today, options)?;
+    let nl = if crlf { "\r\n" } else { "\n" };
+    Ok(TextEdit {
+        range: s..e,
+        text: toggled.lines.join(nl),
+    })
+}
+
+/// Append a captured task to the inbox text.
+pub(crate) fn quick_add_edit(
+    inbox_text: &str,
+    task_text: &str,
+    today: Date,
+    options: &QuickAddOptions,
+) -> TextEdit {
+    let nl = if inbox_text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut line = format!("- [ ] {}", task_text.trim());
+    if options.stamp_created {
+        let date = format_date(today);
+        match options.writer.unwrap_or(WriterFormat::Emoji) {
+            WriterFormat::Emoji => line.push_str(&format!(" {CREATED} {date}")),
+            WriterFormat::InlineFields => line.push_str(&format!(" [created:: {date}]")),
+        }
+    }
+    let prefix = if inbox_text.is_empty() || inbox_text.ends_with('\n') { "" } else { nl };
+    TextEdit {
+        range: inbox_text.len()..inbox_text.len(),
+        text: format!("{prefix}{line}{nl}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn d(year: i32, month: u8, day: u8) -> Date {
+        Date { year, month, day }
+    }
+
+    #[test]
+    fn metadata_is_found_and_removed_from_the_description() {
+        let t = parse_task("- [ ] Pay rent \u{1F4C5} 2026-10-12 \u{23EB} #home").expect("task");
+        assert_eq!(t.description, "Pay rent #home");
+        assert_eq!(t.due, Some(d(2026, 10, 12)));
+        assert_eq!(t.priority, Some(Priority::High));
+        assert_eq!(t.tags, ["home"]);
+    }
+
+    #[test]
+    fn replacing_and_removing_keep_the_rest_of_the_line() {
+        let line = "- [ ] a \u{1F4C5} 2026-10-12 \u{23EB} tail";
+        let set = set_meta(
+            line,
+            &MetadataChange::Date(DateField::Due, Some(d(2026, 11, 1))),
+            WriterFormat::Emoji,
+        )
+        .expect("set");
+        assert_eq!(set, "- [ ] a \u{1F4C5} 2026-11-01 \u{23EB} tail");
+        let gone = set_meta(line, &MetadataChange::Date(DateField::Due, None), WriterFormat::Emoji)
+            .expect("set");
+        assert_eq!(gone, "- [ ] a \u{23EB} tail");
+    }
+
+    #[test]
+    fn a_recurring_task_gets_a_next_line() {
+        let line = "- [ ] Pay \u{1F4C5} 2026-10-12 \u{1F501} every month";
+        let out = toggle_line(line, d(2026, 10, 20), &ToggleOptions::default()).expect("toggle");
+        assert_eq!(out.lines.len(), 2);
+        assert_eq!(out.lines[1], "- [ ] Pay \u{1F4C5} 2026-11-12 \u{1F501} every month");
+    }
+
+    #[test]
+    fn verified_edits_cover_one_line() {
+        let file = "# T\r\n\r\n- [ ] one\r\nnext\r\n";
+        let e = verified(file, 2, hash_line("- [ ] one"), d(2026, 10, 12), &ToggleOptions::default())
+            .expect("edit");
+        assert_eq!(&file[e.range], "- [ ] one");
+    }
+}

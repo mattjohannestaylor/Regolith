@@ -55,8 +55,7 @@ pub fn toolbar_items(
     keymap: &dyn Keymap,
     ctx: &Context,
 ) -> Vec<ToolbarItem> {
-    let _ = (config, registry, keymap, ctx);
-    todo!("B14: app-ui (Gate 1, section 8.5)")
+    crate::shell::toolbar(config, registry, keymap, ctx)
 }
 
 /// Whether the floating bubble shows: there is a selection, the pointer is no longer dragging it,
@@ -64,8 +63,7 @@ pub fn toolbar_items(
 ///
 /// Not implemented yet: Gate 1 task B14.
 pub fn bubble_visible(selection_is_empty: bool, mode: EditorMode, pointer_down: bool) -> bool {
-    let _ = (selection_is_empty, mode, pointer_down);
-    todo!("B14: app-ui (Gate 1, section 8.5)")
+    crate::shell::bubble(selection_is_empty, mode, pointer_down)
 }
 
 /// The slash menu for what was typed after `/`: enabled block-insertion commands (ids starting with
@@ -79,8 +77,7 @@ pub fn slash_items(
     keymap: &dyn Keymap,
     ctx: &Context,
 ) -> Vec<PaletteItem> {
-    let _ = (query, registry, keymap, ctx);
-    todo!("B14: app-ui (Gate 1, section 8.5)")
+    crate::shell::slash(query, registry, keymap, ctx)
 }
 
 // ---- the graph view (REQ-GRPH-5, 6, 8) -------------------------------------------------------------------
@@ -136,8 +133,7 @@ pub struct GraphScene {
 ///
 /// Not implemented yet: Gate 1 task B14.
 pub fn node_radius(degree: usize) -> f32 {
-    let _ = degree;
-    todo!("B14: app-ui (Gate 1, section 8.5)")
+    crate::shell::radius(degree)
 }
 
 /// Build the scene (REQ-GRPH-5): a circle per node that has a position, a line per edge whose ends
@@ -154,8 +150,7 @@ pub fn graph_scene(
     hovered: Option<&str>,
     active: Option<&str>,
 ) -> GraphScene {
-    let _ = (data, positions, theme, hovered, active);
-    todo!("B14: app-ui (Gate 1, section 8.5)")
+    crate::shell::scene(data, positions, theme, hovered, active)
 }
 
 /// One row of the list view that stands in for the graph (REQ-GRPH-8).
@@ -178,8 +173,7 @@ pub struct GraphListRow {
 ///
 /// Not implemented yet: Gate 1 task B14.
 pub fn graph_list_view(data: &GraphData) -> Vec<GraphListRow> {
-    let _ = data;
-    todo!("B14: app-ui (Gate 1, section 8.5)")
+    crate::shell::list_view(data)
 }
 
 // ---- GPU adapter (REQ-PERF-1) -------------------------------------------------------------------------------
@@ -214,8 +208,7 @@ pub struct AdapterInfo {
 ///
 /// Not implemented yet: Gate 1 task B14.
 pub fn choose_adapter(adapters: &[AdapterInfo]) -> Option<usize> {
-    let _ = adapters;
-    todo!("B14: app-ui (Gate 1, section 8.5)")
+    crate::shell::adapter(adapters)
 }
 
 // ---- the terminal-style palette and the visual audit (REQ-VIS-2 to 7) -----------------------------------
@@ -225,8 +218,7 @@ pub fn choose_adapter(adapters: &[AdapterInfo]) -> Option<usize> {
 ///
 /// Not implemented yet: Gate 1 task B14.
 pub fn missing_palette_tokens(theme: &Theme) -> Vec<String> {
-    let _ = theme;
-    todo!("B14: app-ui (Gate 1, section 8.5)")
+    crate::shell::missing_tokens(theme)
 }
 
 /// A breach of a visual constraint found by the audit.
@@ -251,8 +243,7 @@ pub struct Violation {
 ///
 /// Not implemented yet: Gate 1 task B14.
 pub fn audit_visual_constraints(root: &Path) -> Vec<Violation> {
-    let _ = root;
-    todo!("B14: app-ui (Gate 1, section 8.5)")
+    crate::shell::audit(root)
 }
 
 #[cfg(test)]

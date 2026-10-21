@@ -10,5 +10,7 @@
 #![forbid(unsafe_code)]
 
 pub mod contract;
+mod json;
+mod logic;
 
 pub use contract::*;

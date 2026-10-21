@@ -174,8 +174,7 @@ pub trait DiagramService {
 ///
 /// Not implemented yet: Gate 1 task B10.
 pub fn new_service(backend: Arc<dyn Renderer>, options: ServiceOptions) -> Box<dyn DiagramService> {
-    let _ = (backend, options);
-    todo!("B10: render-diagrams (Gate 1, section 8.5)")
+    crate::service::create(backend, options)
 }
 
 /// The cache key of a source under a theme with a backend: 16 lowercase hex characters, the same
@@ -183,8 +182,7 @@ pub fn new_service(backend: Arc<dyn Renderer>, options: ServiceOptions) -> Box<d
 ///
 /// Not implemented yet: Gate 1 task B10.
 pub fn cache_key(source: &DiagramSource, theme: &Theme, backend_name: &str) -> String {
-    let _ = (source, theme, backend_name);
-    todo!("B10: render-diagrams (Gate 1, section 8.5)")
+    crate::service::key_of(source, theme, backend_name)
 }
 
 /// A starter for one diagram type, for the snippet palette (REQ-DGM-3).
@@ -202,7 +200,7 @@ pub struct Snippet {
 ///
 /// Not implemented yet: Gate 1 task B10.
 pub fn snippets() -> Vec<Snippet> {
-    todo!("B10: render-diagrams (Gate 1, section 8.5)")
+    crate::service::palette()
 }
 
 #[cfg(test)]

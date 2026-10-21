@@ -10,5 +10,8 @@
 #![forbid(unsafe_code)]
 
 pub mod contract;
+mod layout;
+mod model;
+mod text;
 
 pub use contract::*;

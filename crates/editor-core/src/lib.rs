@@ -10,5 +10,9 @@
 #![forbid(unsafe_code)]
 
 pub mod contract;
+mod decor;
+mod display;
+mod editor;
+mod regex;
 
 pub use contract::*;

@@ -131,19 +131,17 @@ pub struct Query {
 /// `tag:`, `path:`, `file:`, `prop:key=value`, `in:heading`, `is:task`, `kind:`. A filter value may be
 /// quoted (`path:"My Folder/"`). An unknown `key:value` is an ordinary term `[A]`.
 ///
-/// Not implemented yet: Gate 1 task B5.
+/// Implemented in `src/query.rs`. Written, not compiled.
 pub fn parse_query(input: &str) -> Query {
-    let _ = input;
-    todo!("B5: index query parser (Gate 1, section 8.5)")
+    crate::query::parse(input)
 }
 
 /// How many typos a term of this length may have (REQ-SRCH-4): under 4 characters none, 4 to 7 one,
 /// 8 or more two. Length is counted in characters, not bytes.
 ///
-/// Not implemented yet: Gate 1 task B5.
+/// Implemented in `src/fuzzy.rs`. Written, not compiled.
 pub fn max_edits(term: &str) -> u8 {
-    let _ = term;
-    todo!("B5: typo tolerance (Gate 1, section 8.5)")
+    crate::fuzzy::max_edits(term)
 }
 
 // ---- Results --------------------------------------------------------------------------------------
@@ -409,13 +407,12 @@ pub trait Index {
 /// loaded and **no file is read**; the caller then runs `reconcile` in the background (REQ-VLT-10).
 /// With none, the index starts empty.
 ///
-/// Not implemented yet: Gate 1 task B5.
+/// Implemented in `src/engine.rs`: an in-memory inverted index, persisted as one file. Written, not compiled.
 pub fn open_index(
     source: Box<dyn IndexSource>,
     options: &IndexOptions,
 ) -> Result<Box<dyn Index>, IndexError> {
-    let _ = (source, options);
-    todo!("B5: index (Gate 1, section 8.5)")
+    crate::engine::open(source, options)
 }
 
 #[cfg(test)]

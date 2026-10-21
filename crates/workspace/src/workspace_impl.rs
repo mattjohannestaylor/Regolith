@@ -1,0 +1,343 @@
+//! The workspace: every open vault, every window, the recent-vault list (REQ-WIN-1, 4, 5, 10).
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use crate::contract::*;
+use crate::session::SessionImpl;
+
+const RECENT_MAX: usize = 20;
+
+pub(crate) struct WorkspaceImpl {
+    options: WorkspaceOptions,
+    sessions: BTreeMap<SessionId, SessionImpl>,
+    windows: BTreeMap<WindowId, SessionId>,
+    recent: Vec<PathBuf>,
+    next_session: u64,
+    next_window: u64,
+}
+
+fn recent_file(state_dir: &Path) -> PathBuf {
+    state_dir.join("recent.txt")
+}
+
+pub(crate) fn create(options: WorkspaceOptions) -> Result<Box<dyn Workspace>, WorkspaceError> {
+    let recent: Vec<PathBuf> = std::fs::read_to_string(recent_file(&options.state_dir))
+        .map(|t| t.lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect())
+        .unwrap_or_default();
+    Ok(Box::new(WorkspaceImpl {
+        options,
+        sessions: BTreeMap::new(),
+        windows: BTreeMap::new(),
+        recent,
+        next_session: 1,
+        next_window: 1,
+    }))
+}
+
+fn forbidden_template_folder(folder: &str) -> bool {
+    folder
+        .split('/')
+        .find(|c| !c.is_empty() && *c != ".")
+        .is_some_and(|c| c.eq_ignore_ascii_case(".obsidian"))
+}
+
+impl WorkspaceImpl {
+    fn save_recent(&self) -> Result<(), WorkspaceError> {
+        std::fs::create_dir_all(&self.options.state_dir).map_err(|e| WorkspaceError::Io(e.to_string()))?;
+        let text: String = self
+            .recent
+            .iter()
+            .map(|p| format!("{}\n", p.to_string_lossy()))
+            .collect();
+        std::fs::write(recent_file(&self.options.state_dir), text).map_err(|e| WorkspaceError::Io(e.to_string()))
+    }
+
+    fn touch_recent(&mut self, root: &Path) {
+        self.recent.retain(|p| p != root);
+        self.recent.insert(0, root.to_path_buf());
+        self.recent.truncate(RECENT_MAX);
+        let _ = self.save_recent();
+    }
+
+    fn new_window_id(&mut self) -> WindowId {
+        let id = WindowId(self.next_window);
+        self.next_window += 1;
+        id
+    }
+
+    fn release_if_empty(&mut self, sid: SessionId) -> bool {
+        let empty = self.sessions.get(&sid).is_some_and(|s| s.windows.is_empty());
+        if empty {
+            if let Some(mut s) = self.sessions.remove(&sid) {
+                s.release();
+            }
+        }
+        empty
+    }
+
+    /// Open (or join) the vault at `root`, showing it in `window` when one is given.
+    fn open_in(
+        &mut self,
+        root: &Path,
+        options: &SessionOptions,
+        window: Option<WindowId>,
+    ) -> Result<OpenedWindow, WorkspaceError> {
+        if forbidden_template_folder(&options.template_folder) {
+            return Err(WorkspaceError::InvalidSetting(
+                "the template folder may not be inside .obsidian".to_string(),
+            ));
+        }
+        let canonical = std::fs::canonicalize(root).map_err(|e| WorkspaceError::Io(e.to_string()))?;
+        let existing = self
+            .sessions
+            .iter()
+            .find(|(_, s)| s.root() == canonical.as_path())
+            .map(|(id, _)| *id);
+        let (sid, created) = match existing {
+            Some(id) => (id, false),
+            None => {
+                let id = SessionId(self.next_session);
+                self.next_session += 1;
+                let session = SessionImpl::open(
+                    id,
+                    canonical.clone(),
+                    options.clone(),
+                    self.options.clock.clone(),
+                    &self.options.state_dir,
+                    &vcs_options_for(&self.options),
+                )?;
+                self.sessions.insert(id, session);
+                (id, true)
+            }
+        };
+        let wid = match window {
+            Some(w) => w,
+            None => self.new_window_id(),
+        };
+        if let Some(s) = self.sessions.get_mut(&sid) {
+            s.add_window(wid);
+        }
+        self.windows.insert(wid, sid);
+        self.touch_recent(&canonical);
+        Ok(OpenedWindow {
+            session: sid,
+            window: wid,
+            created_session: created,
+        })
+    }
+
+    fn session_of_view(&self, view: ViewId) -> Option<SessionId> {
+        self.sessions.iter().find(|(_, s)| s.has_view(view)).map(|(id, _)| *id)
+    }
+}
+
+impl Workspace for WorkspaceImpl {
+    fn open_vault(&mut self, root: &Path, options: &SessionOptions) -> Result<OpenedWindow, WorkspaceError> {
+        self.open_in(root, options, None)
+    }
+
+    fn new_window(&mut self, session: SessionId) -> Result<WindowId, WorkspaceError> {
+        if !self.sessions.contains_key(&session) {
+            return Err(WorkspaceError::Unknown("no such session".to_string()));
+        }
+        let wid = self.new_window_id();
+        if let Some(s) = self.sessions.get_mut(&session) {
+            s.add_window(wid);
+        }
+        self.windows.insert(wid, session);
+        Ok(wid)
+    }
+
+    fn open_vault_in_window(
+        &mut self,
+        window: WindowId,
+        root: &Path,
+        options: &SessionOptions,
+    ) -> Result<OpenedWindow, WorkspaceError> {
+        let old = *self
+            .windows
+            .get(&window)
+            .ok_or_else(|| WorkspaceError::Unknown("no such window".to_string()))?;
+        if let Some(s) = self.sessions.get(&old) {
+            let dirty = s.dirty_paths_losing_last_view(window);
+            if !dirty.is_empty() {
+                return Err(WorkspaceError::DirtyDocuments(dirty));
+            }
+        }
+        // Join the new vault first, so that a failure leaves the window where it was.
+        let canonical = std::fs::canonicalize(root).map_err(|e| WorkspaceError::Io(e.to_string()))?;
+        if self.sessions.get(&old).is_some_and(|s| s.root() == canonical.as_path()) {
+            return Ok(OpenedWindow {
+                session: old,
+                window,
+                created_session: false,
+            });
+        }
+        let outcome = self.open_in(root, options, Some(window))?;
+        if let Some(s) = self.sessions.get_mut(&old) {
+            s.remove_window(window);
+        }
+        self.release_if_empty(old);
+        Ok(outcome)
+    }
+
+    fn close_window(
+        &mut self,
+        window: WindowId,
+        choice: Option<UnsavedChoice>,
+    ) -> Result<WindowClosed, WorkspaceError> {
+        let sid = *self
+            .windows
+            .get(&window)
+            .ok_or_else(|| WorkspaceError::Unknown("no such window".to_string()))?;
+        let session = self
+            .sessions
+            .get_mut(&sid)
+            .ok_or_else(|| WorkspaceError::Unknown("no such session".to_string()))?;
+        let pending = session.docs_losing_last_view(window);
+        if !pending.is_empty() {
+            match choice {
+                None => return Ok(WindowClosed::NeedsDecision { documents: pending }),
+                Some(UnsavedChoice::Save) => {
+                    for d in &pending {
+                        session.save_for_close(*d)?;
+                    }
+                }
+                Some(UnsavedChoice::Discard) => {
+                    for d in &pending {
+                        session.discard_doc_recovery(*d);
+                    }
+                }
+            }
+        }
+        session.remove_window(window);
+        self.windows.remove(&window);
+        let released = self.release_if_empty(sid);
+        Ok(WindowClosed::Closed {
+            session_released: released,
+        })
+    }
+
+    fn move_tab_to_new_window(&mut self, view: ViewId) -> Result<(WindowId, ViewId), WorkspaceError> {
+        let sid = self
+            .session_of_view(view)
+            .ok_or_else(|| WorkspaceError::Unknown("no such view".to_string()))?;
+        let window = self.new_window(sid)?;
+        let moved = self.move_tab_to_window(view, window)?;
+        Ok((window, moved))
+    }
+
+    fn move_tab_to_window(&mut self, view: ViewId, window: WindowId) -> Result<ViewId, WorkspaceError> {
+        let sid = self
+            .session_of_view(view)
+            .ok_or_else(|| WorkspaceError::Unknown("no such view".to_string()))?;
+        if self.windows.get(&window) != Some(&sid) {
+            return Err(WorkspaceError::Unknown(
+                "the window shows another vault".to_string(),
+            ));
+        }
+        self.sessions
+            .get_mut(&sid)
+            .ok_or_else(|| WorkspaceError::Unknown("no such session".to_string()))?
+            .move_view(view, window)
+    }
+
+    fn handle_launch(&mut self, request: &LaunchRequest) -> Result<LaunchOutcome, WorkspaceError> {
+        let root = match &request.vault {
+            Some(p) => p.clone(),
+            None => self
+                .recent
+                .first()
+                .cloned()
+                .ok_or_else(|| WorkspaceError::Unknown("no vault to open".to_string()))?,
+        };
+        let canonical = std::fs::canonicalize(&root).map_err(|e| WorkspaceError::Io(e.to_string()))?;
+        let existing = self
+            .sessions
+            .iter()
+            .find(|(_, s)| s.root() == canonical.as_path())
+            .map(|(id, _)| *id);
+        match existing {
+            Some(sid) if !request.new_window => {
+                let window = self
+                    .sessions
+                    .get(&sid)
+                    .and_then(SessionImpl::most_recent_window)
+                    .ok_or_else(|| WorkspaceError::Unknown("the vault has no window".to_string()))?;
+                Ok(LaunchOutcome {
+                    session: sid,
+                    window,
+                    created_session: false,
+                    focused_existing: true,
+                })
+            }
+            Some(sid) => {
+                let window = self.new_window(sid)?;
+                Ok(LaunchOutcome {
+                    session: sid,
+                    window,
+                    created_session: false,
+                    focused_existing: false,
+                })
+            }
+            None => {
+                let opened = self.open_in(&canonical, &SessionOptions::default(), None)?;
+                Ok(LaunchOutcome {
+                    session: opened.session,
+                    window: opened.window,
+                    created_session: true,
+                    focused_existing: false,
+                })
+            }
+        }
+    }
+
+    fn sessions(&self) -> Vec<SessionId> {
+        self.sessions.keys().copied().collect()
+    }
+
+    fn session_of(&self, window: WindowId) -> Option<SessionId> {
+        self.windows.get(&window).copied()
+    }
+
+    fn session(&self, id: SessionId) -> Option<&dyn Session> {
+        self.sessions.get(&id).map(|s| s as &dyn Session)
+    }
+
+    fn session_mut(&mut self, id: SessionId) -> Option<&mut dyn Session> {
+        self.sessions.get_mut(&id).map(|s| s as &mut dyn Session)
+    }
+
+    fn stats(&self) -> WorkspaceStats {
+        WorkspaceStats {
+            sessions: self.sessions.len(),
+            windows: self.windows.len(),
+            watchers: self.sessions.len(),
+            indexes: self.sessions.len(),
+        }
+    }
+
+    fn recent_vaults(&self) -> Vec<PathBuf> {
+        self.recent.clone()
+    }
+
+    fn forget_recent(&mut self, root: &Path) -> Result<(), WorkspaceError> {
+        let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        self.recent.retain(|p| p != &canonical && p != root);
+        self.save_recent()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_obsidian_folder_is_never_a_template_folder() {
+        assert!(forbidden_template_folder(".obsidian/templates"));
+        assert!(forbidden_template_folder("./.obsidian"));
+        assert!(!forbidden_template_folder(".regolith/templates"));
+        assert!(!forbidden_template_folder("Templates"));
+    }
+}
