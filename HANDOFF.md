@@ -21,7 +21,15 @@ agent to. The owner should decide whether to keep the results. What the commands
 If the owner wants the old, unformatted state back, nothing else depends on the formatting; the testkit fix and
 the digests are worth keeping. **Owner decision, 2026-10-21 (D54): never run Rust commands in the agent's sandbox.**
 
-## 0b. State of 0.1.6 (type-checks to the last crate; tests not yet run)
+## 0b. State of 0.1.7 (everything type-checks; tests being run)
+
+**0.1.7** (from the owner's fourth run): `cargo check --workspace --all-targets` is clean. `cargo test --workspace`
+began running; the 35 tests of `app-model` pass. Cargo stops at the first failing test binary, and the pending
+stubs fail on purpose, so use `cargo test --workspace --no-fail-fast 2>&1 | tee test.log` and then
+`python3 scripts/test_summary.py test.log`, which separates real failures from stubs. Two unused `TextBuffer`
+imports in `editor-core` test modules are removed.
+
+### 0.1.6 (kept for the record)
 
 **0.1.6** (from the owner's third run): `cargo check --workspace --all-targets` now gets past every library; the one
 error left was a `const` in a unit test of `app-model/src/messages.rs` that called `chars().count()` (not const);

@@ -426,7 +426,7 @@ impl DisplayMap for DisplayMapImpl {
 mod tests {
     use super::*;
     use crate::contract::{DecorationSource, concealed_ranges};
-    use regolith_markdown_text_buffer::{TextBuffer, open};
+    use regolith_markdown_text_buffer::open;
 
     fn map(text: &str, concealed: &[Range<usize>]) -> DisplayMapImpl {
         let buffer = open(text.as_bytes()).expect("utf-8");

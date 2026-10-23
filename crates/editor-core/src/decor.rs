@@ -373,7 +373,7 @@ pub(crate) fn compute(inp: &Inputs<'_>) -> Vec<Decoration> {
 mod tests {
     use super::*;
     use regolith_markdown_syntax::{ParseOptions, parse};
-    use regolith_markdown_text_buffer::{TextBuffer, open};
+    use regolith_markdown_text_buffer::open;
 
     fn concealed(text: &str, caret: usize) -> Vec<ByteRange> {
         let buffer = open(text.as_bytes()).expect("utf-8");
