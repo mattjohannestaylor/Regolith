@@ -8,7 +8,7 @@
 
 use std::ops::Range;
 
-use regolith_markdown_text_buffer::{TextSnapshot, TextSource};
+use regolith_markdown_text_buffer::TextSnapshot;
 
 use crate::contract::{
     Affinity, Decoration, DecorationKind, DisplayLine, DisplayMap, DisplayPosition, MarkStyle,
@@ -123,7 +123,7 @@ impl DisplayMapImpl {
                 if start >= end {
                     continue;
                 }
-                push_text(&snapshot, &marks, at, start, &mut segments);
+                push_text(&*snapshot, &marks, at, start, &mut segments);
                 let piece = start..end;
                 let whole = piece == *r;
                 match s {
@@ -150,7 +150,7 @@ impl DisplayMapImpl {
                 }
                 at = end;
             }
-            push_text(&snapshot, &marks, at, full.end, &mut segments);
+            push_text(&*snapshot, &marks, at, full.end, &mut segments);
             // The line break is its own concealed piece.
             let mut tiled: Vec<Segment> = Vec::with_capacity(segments.len() + 1);
             for seg in segments {

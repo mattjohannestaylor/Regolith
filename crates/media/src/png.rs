@@ -415,19 +415,6 @@ fn chunk(out: &mut Vec<u8>, table: &[u32; 256], kind: &[u8; 4], body: &[u8]) {
     out.extend_from_slice(&crc32(table, &[kind, body]).to_be_bytes());
 }
 
-fn paeth(a: u8, b: u8, c: u8) -> u8 {
-    let (ia, ib, ic) = (i32::from(a), i32::from(b), i32::from(c));
-    let p = ia + ib - ic;
-    let (pa, pb, pc) = ((p - ia).abs(), (p - ib).abs(), (p - ic).abs());
-    if pa <= pb && pa <= pc {
-        a
-    } else if pb <= pc {
-        b
-    } else {
-        c
-    }
-}
-
 /// Apply PNG filter `kind` (0 none, 1 sub, 2 up, 3 average, 4 Paeth) to one row.
 fn filter_row(kind: u8, row: &[u8], prev: &[u8], bpp: usize, out: &mut Vec<u8>) {
     for i in 0..row.len() {
@@ -523,14 +510,6 @@ const LENGTH_BASE: [u32; 29] = [
     3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
 ];
 const LENGTH_EXTRA: [u32; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
-const DIST_BASE: [u32; 30] = [
-    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145,
-    8193, 12289, 16385, 24577,
-];
-const DIST_EXTRA: [u32; 30] = [
-    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
-];
-
 const WINDOW: usize = 32_768;
 const MAX_MATCH: usize = 258;
 const MAX_CHAIN: usize = 48;
@@ -575,9 +554,9 @@ fn deflate(data: &[u8]) -> Vec<u8> {
             let li = (0..29).rev().find(|&k| best_len as u32 >= LENGTH_BASE[k]).unwrap_or(0);
             w.put_symbol(257 + li as u32);
             w.put(best_len as u32 - LENGTH_BASE[li], LENGTH_EXTRA[li]);
-            let di = (0..30).rev().find(|&k| best_dist as u32 >= DIST_BASE[k]).unwrap_or(0);
+            let di = (0..30).rev().find(|&k| best_dist as u32 >= u32::from(DIST_BASE[k])).unwrap_or(0);
             w.put_code(di as u32, 5);
-            w.put(best_dist as u32 - DIST_BASE[di], DIST_EXTRA[di]);
+            w.put(best_dist as u32 - u32::from(DIST_BASE[di]), u32::from(DIST_EXTRA[di]));
             best_len
         } else {
             w.put_symbol(u32::from(data[i]));

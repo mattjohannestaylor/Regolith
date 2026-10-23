@@ -6,6 +6,19 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
+# Advisories accepted on 2026-10-23 (owner's `cargo deny` run on 0.1.4). All are "unmaintained" notices
+# for crates that reach us only through the window toolkit (`--features window`: gpui-pre and the
+# renderers); none is a vulnerability, and none is in a headless crate. Re-check on every toolkit bump (R2).
+# The vulnerabilities (quick-xml RUSTSEC-2026-0194 and 0195, time RUSTSEC-2026-0009) are NOT ignored: fix
+# them with `cargo update -p time` and `cargo update -p zbus_xml -p quick-xml`, or record why here.
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "paste: a build-time macro, unmaintained; reached via gpui's metal and pulp; no safe upgrade exists" },
+    { id = "RUSTSEC-2026-0206", reason = "rustybuzz: unmaintained; reached via usvg (gpui, mermaid-rs-renderer); harfrust is the successor, upstream's move" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser: unmaintained; reached via fontdb, usvg, gpui and mermaid-rs-renderer; skrifa is the successor, upstream's move" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names: merged into zbus 6; reached via gpui-pre-linux (Linux accessibility and portals)" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant: merged into zbus 6; reached via gpui-pre-linux" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: merged into zbus 6; reached via gpui-pre-linux" },
+]
 
 [licenses]
 version = 2
@@ -34,6 +47,8 @@ private = { ignore = true }
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# Our own crates depend on each other by path, with no version; that is not a wildcard dependency.
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"

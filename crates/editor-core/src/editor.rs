@@ -7,7 +7,7 @@ use std::sync::Arc;
 use regolith_markdown_syntax::{
     ByteRange, NodeKind, ParseOptions, SyntaxService, SyntaxSnapshot, parse,
 };
-use regolith_markdown_text_buffer::{TextBuffer, TextSource, open};
+use regolith_markdown_text_buffer::{TextBuffer, open};
 use regolith_markdown_transforms::{
     ClipboardPayload, Command, Key, PasteOptions, PasteOutcome, TransformContext, TransformError,
     apply as apply_command, apply_key, convert_paste,

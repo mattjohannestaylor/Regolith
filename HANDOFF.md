@@ -21,7 +21,16 @@ agent to. The owner should decide whether to keep the results. What the commands
 If the owner wants the old, unformatted state back, nothing else depends on the formatting; the testkit fix and
 the digests are worth keeping. **Owner decision, 2026-10-21 (D54): never run Rust commands in the agent's sandbox.**
 
-## 0b. State of 0.1.4 (written, barely compiled)
+## 0b. State of 0.1.5 (written, partly compiled)
+
+**0.1.5** (from the owner's second run): `media/png.rs` redefined `paeth`, `DIST_BASE` and `DIST_EXTRA` that the
+decoder already has; mine are gone and the encoder converts types. `editor-core/display.rs` passed a
+`Box<dyn TextSnapshot>` where `&dyn TextSnapshot` was wanted (`&*snapshot`; this predates 0.1.3), and two unused
+`TextSource` imports are removed. `deny.toml`: `allow-wildcard-paths = true` for our own path dependencies, and six
+"unmaintained" advisories from the window toolkit are ignored with reasons. The two quick-xml advisories
+and the `time` advisory are vulnerabilities and are deliberately not ignored: run `cargo update -p time` and
+`cargo update -p zbus_xml`, then `cargo deny check` again. Only `media` and `editor-core` had been reached by the
+compiler; every crate after them in the build order is still unchecked.
 
 **0.1.4:** the owner's first `cargo check` stopped at `crates/app-ui/Cargo.toml`: the `jiff` line had been put under
 `[features]` instead of `[dependencies]`. Fixed. Every manifest was then parsed with Python's `tomllib` and each
