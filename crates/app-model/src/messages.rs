@@ -116,9 +116,8 @@ mod tests {
 
     #[test]
     fn accents_cover_every_letter() {
-        assert_eq!(LOWER_COUNT, 26);
+        let lower_count = "áƀçðéƒĝĥíĵķĺɱñóþɋŕšţúṽŵẋýž".chars().count();
+        assert_eq!(lower_count, 26);
         assert!(!pseudo("Open {name}").chars().any(|c| c.is_ascii_alphabetic() && c != 'n' && c != 'a' && c != 'm' && c != 'e'));
     }
-
-    const LOWER_COUNT: usize = "áƀçðéƒĝĥíĵķĺɱñóþɋŕšţúṽŵẋýž".chars().count();
 }

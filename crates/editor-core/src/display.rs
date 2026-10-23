@@ -46,6 +46,9 @@ fn merge(style: &mut MarkStyle, other: &MarkStyle) {
 }
 
 /// A decoration that replaces or hides source.
+// The widget kind rides along with each range so the display map can name what replaced the source
+// when a consumer asks; nothing reads it yet.
+#[allow(dead_code)]
 #[derive(Clone, Debug)]
 enum Special {
     Conceal(Range<usize>),

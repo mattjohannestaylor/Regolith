@@ -547,7 +547,7 @@ fn req_vis_2_4_6_this_repository_passes_its_own_audit() {
 
 // ---- REQ-TOC-1, REQ-FOLD-2, REQ-CMD-6, REQ-VIS-1/3/4/6/7, REQ-SET-3: the models behind the window ----
 
-use regolith_markdown_app_model::{SettingsDoc, Value, default_settings, parse_chord};
+use regolith_markdown_app_model::{Value, default_settings, parse_chord};
 use regolith_markdown_app_ui::{
     FileTreeState, ICON_GRID, ICONS, MAX_MOTION_MS, PRINT_BINDING, PathSeg, PrintBlock, PrintKind,
     PrintSetup, RowKind, TreeAction, audit_hardcoded_ui_strings, build_outline, code_font_stack,

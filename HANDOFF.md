@@ -21,7 +21,14 @@ agent to. The owner should decide whether to keep the results. What the commands
 If the owner wants the old, unformatted state back, nothing else depends on the formatting; the testkit fix and
 the digests are worth keeping. **Owner decision, 2026-10-21 (D54): never run Rust commands in the agent's sandbox.**
 
-## 0b. State of 0.1.5 (written, partly compiled)
+## 0b. State of 0.1.6 (type-checks to the last crate; tests not yet run)
+
+**0.1.6** (from the owner's third run): `cargo check --workspace --all-targets` now gets past every library; the one
+error left was a `const` in a unit test of `app-model/src/messages.rs` that called `chars().count()` (not const);
+it is a local now. Three warnings fixed: unused `SettingsDoc` import in `app-ui` tests, and two never-read fields
+(`Special` in `editor-core/display.rs`, `SessionImpl::id`), allowed with a reason. No test has run yet.
+
+### 0.1.5 (kept for the record)
 
 **0.1.5** (from the owner's second run): `media/png.rs` redefined `paeth`, `DIST_BASE` and `DIST_EXTRA` that the
 decoder already has; mine are gone and the encoder converts types. `editor-core/display.rs` passed a

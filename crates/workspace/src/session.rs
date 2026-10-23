@@ -98,6 +98,8 @@ struct ViewEntry {
 }
 
 pub(crate) struct SessionImpl {
+    // Kept for diagnostics and for events that will name their session; nothing reads it yet.
+    #[allow(dead_code)]
     pub(crate) id: SessionId,
     root: PathBuf,
     options: SessionOptions,
