@@ -37,7 +37,7 @@ fn notes_snapshot(dir: &TempDir) -> Vec<(String, Vec<u8>)> {
     dir.list()
         .expect("list")
         .into_iter()
-        .filter(|f| !f.starts_with(".regolith"))
+        .filter(|f| !f.starts_with(".regolith") && dir.path().join(f).is_file())
         .map(|f| {
             let bytes = dir.read(&f).expect("read");
             (f, bytes)

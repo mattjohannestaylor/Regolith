@@ -63,6 +63,12 @@ pub(crate) fn is_cjk(c: char) -> bool {
         | 0xAC00..=0xD7AF | 0xFF66..=0xFF9F | 0x20000..=0x2A6DF)
 }
 
+/// Whether the character is a combining mark (an accent written after its letter). It belongs to the
+/// word it follows, so `E` + U+0301 is one letter, not a word break.
+pub(crate) fn is_combining(c: char) -> bool {
+    matches!(c as u32, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
+}
+
 /// One token with its place in the text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Tok {
@@ -121,7 +127,7 @@ pub(crate) fn tokenize(text: &str) -> Vec<Tok> {
             i = j;
         } else if c.is_alphanumeric() {
             let mut j = i;
-            while j < chars.len() && chars[j].1.is_alphanumeric() && !is_cjk(chars[j].1) {
+            while j < chars.len() && (chars[j].1.is_alphanumeric() || is_combining(chars[j].1)) && !is_cjk(chars[j].1) {
                 j += 1;
             }
             let end = if j < chars.len() { chars[j].0 } else { text.len() };

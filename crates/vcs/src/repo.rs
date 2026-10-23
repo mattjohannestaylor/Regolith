@@ -542,6 +542,28 @@ impl Vcs for Repo {
             .filter_map(|l| l.strip_prefix("Regolith-Snapshot:"))
             .map(|s| s.trim().to_string())
             .collect();
+        // A snapshot that thinning rewrites gets a new commit id but keeps its tree, so a checkpoint's
+        // trailer must also find it by tree, or the second thinning would drop what the first kept.
+        let mut referenced_trees: HashSet<String> = HashSet::new();
+        for id in &referenced {
+            let spec = format!("{id}^{{tree}}");
+            if let Ok(out) = self.git().run(&["rev-parse", "--verify", "--quiet", &spec]) {
+                let tree = out.text().trim().to_string();
+                if !tree.is_empty() {
+                    referenced_trees.insert(tree);
+                }
+            }
+        }
+        let mut tree_of: Vec<String> = Vec::with_capacity(chain.len());
+        for s in &chain {
+            let spec = format!("{}^{{tree}}", s.commit.0);
+            let tree = self
+                .git()
+                .run(&["rev-parse", "--verify", &spec])
+                .map(|o| o.text().trim().to_string())
+                .unwrap_or_default();
+            tree_of.push(tree);
+        }
         let keep_all = i64::from(policy.keep_all_days) * 86_400;
         let hourly_until = keep_all + i64::from(policy.hourly_days) * 86_400;
         let mut seen: HashSet<(u8, i64)> = HashSet::new();
@@ -559,7 +581,7 @@ impl Vcs for Repo {
             };
             if seen.insert(bucket) {
                 keep[i] = true;
-            } else if referenced.contains(&s.commit.0) {
+            } else if referenced.contains(&s.commit.0) || (!tree_of[i].is_empty() && referenced_trees.contains(&tree_of[i])) {
                 keep[i] = true;
                 protected += 1;
             }

@@ -320,7 +320,9 @@ impl Layout for LayoutImpl {
         }
         self.pos = pos;
         self.pinned = pinned;
-        self.temperature = self.options.ideal_edge_length * 0.25;
+        // A small reheat: with a cooling of 0.98 a node can travel about 50 times the temperature, so
+        // 0.02 of an edge length lets the new nodes find their place while settled ones stay put (REQ-GRPH-4).
+        self.temperature = self.options.ideal_edge_length * 0.02;
         self.settled = n == 0;
     }
 

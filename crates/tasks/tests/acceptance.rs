@@ -1758,7 +1758,7 @@ fn req_task_6_toggling_every_task_of_a_generated_vault_changes_only_that_line() 
     // before and after text line by line.
     let spec = VaultSpec {
         seed: DEFAULT_SEED,
-        notes: 120,
+        notes: 300,
         image_every: 0,
         pdf_every: 0,
     };

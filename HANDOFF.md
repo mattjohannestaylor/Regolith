@@ -21,7 +21,19 @@ agent to. The owner should decide whether to keep the results. What the commands
 If the owner wants the old, unformatted state back, nothing else depends on the formatting; the testkit fix and
 the digests are worth keeping. **Owner decision, 2026-10-21 (D54): never run Rust commands in the agent's sandbox.**
 
-## 0b. State of 0.1.7 (everything type-checks; tests being run)
+## 0b. State of 0.1.8 (716 tests pass; the 8 real failures are fixed, unverified)
+
+**0.1.8** (from the owner's first full test run: 716 passed, 23 stubs, 8 real failures). Fixes, all unverified:
+`[TOC]` is a `TocMarker` node, not a paragraph (mine); the paste tests expected `---` but a numeric table's
+delimiter is `--:` (mine, test only); the CLI test helper read a folder as a file (test bug); the tasks property
+test needed more than 120 notes to reach 100 task lines (test threshold); the index tokenizer split words at a
+combining accent, so `E` + U+0301 became `cafe` (code bug); vcs thinning protected checkpoint-referenced snapshots
+by commit id, which changes when a snapshot is rewritten, so a second thinning dropped one (code bug: now also
+matched by tree); a graph update reheated to a quarter of an edge length, which lets settled nodes slide about 37
+units, now 0.02 (code change in `graph/src/layout.rs`, with a comment). **Not fixed, needs data:** `req_win_4_a_second_launch_is_handed_to_the_running_instance`
+failed once and passed once; see the loop in the reply that came with 0.1.8.
+
+### 0.1.7 (kept for the record)
 
 **0.1.7** (from the owner's fourth run): `cargo check --workspace --all-targets` is clean. `cargo test --workspace`
 began running; the 35 tests of `app-model` pass. Cargo stops at the first failing test binary, and the pending

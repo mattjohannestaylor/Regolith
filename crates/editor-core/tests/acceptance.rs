@@ -647,6 +647,14 @@ fn inv_ed_4_display_lines_tile_the_source_without_gaps() {
 
 // ---- 5.9: smart typing and paste (REQ-XLS-3) -----------------------------------------------------
 
+/// A header row, a delimiter row (`---`, `:--`, `--:` or `:-:` cells) and body rows, all in pipes.
+fn is_pipe_table(text: &str) -> bool {
+    let lines: Vec<&str> = text.lines().collect();
+    lines.len() >= 3
+        && lines.iter().all(|l| l.starts_with('|') && l.ends_with('|'))
+        && lines[1].chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
+}
+
 fn plain_payload(text: &str) -> ClipboardPayload {
     ClipboardPayload {
         plain: Some(text.to_string()),
@@ -663,7 +671,7 @@ fn req_xls_3_the_plain_paste_shortcut_always_bypasses_conversion() {
         .paste(&plain_payload(tsv), PasteMode::Smart, &options)
         .expect("smart paste");
     assert!(matches!(done, PasteResult::Done(_)));
-    assert!(smart.text().contains("---"), "spreadsheet text becomes a table: {:?}", smart.text());
+    assert!(is_pipe_table(&smart.text()), "spreadsheet text becomes a table: {:?}", smart.text());
     let mut plain = editor_with("", caret(0));
     plain
         .paste(&plain_payload(tsv), PasteMode::Plain, &options)
@@ -692,7 +700,7 @@ fn req_xls_3_a_paste_is_one_undo_step_and_large_ones_ask_first() {
     assert_eq!(e.text(), "start ", "asking changes nothing");
     let done = e.paste(&tsv, PasteMode::SmartConfirmed, &options).expect("confirmed");
     assert!(matches!(done, PasteResult::Done(_)));
-    assert!(e.text().contains("---"));
+    assert!(is_pipe_table(&e.text()));
     e.undo().expect("one step");
     assert_eq!(e.text(), "start ", "the whole conversion is one undo step");
     let nothing = e
