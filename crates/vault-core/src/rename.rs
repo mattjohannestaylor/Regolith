@@ -20,7 +20,7 @@ fn io_err(e: std::io::Error) -> VaultError {
     VaultError::Io(e.to_string())
 }
 
-fn folder_of(path: &str) -> &str {
+pub(crate) fn folder_of(path: &str) -> &str {
     path.rfind('/').map_or("", |i| &path[..i])
 }
 
@@ -121,7 +121,7 @@ fn target_span(link: &LinkRef, raw: &str) -> Option<(usize, usize)> {
     }
 }
 
-fn link_name(path: &str) -> &str {
+pub(crate) fn link_name(path: &str) -> &str {
     if is_markdown(path) {
         &path[..path.len() - 3]
     } else {
@@ -158,7 +158,7 @@ fn new_wiki_target(
     full
 }
 
-fn relative_path(from_folder: &str, to_path: &str) -> String {
+pub(crate) fn relative_path(from_folder: &str, to_path: &str) -> String {
     let a: Vec<&str> = from_folder.split('/').filter(|s| !s.is_empty()).collect();
     let b: Vec<&str> = to_path.split('/').collect();
     let b_dirs = &b[..b.len() - 1];
@@ -171,7 +171,7 @@ fn relative_path(from_folder: &str, to_path: &str) -> String {
     parts.join("/")
 }
 
-fn encode_markdown_path(path: &str, wrapped: bool) -> String {
+pub(crate) fn encode_markdown_path(path: &str, wrapped: bool) -> String {
     if wrapped {
         return path.to_string();
     }

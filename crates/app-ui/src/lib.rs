@@ -4,12 +4,37 @@
 //! `ARCHITECTURE_AND_DESIGN.md` and enforced by `scripts/check_arch.py`.
 //! Licence: GPL-3.0-or-later (D9).
 //!
-//! Status: interface contract only (task G0-5). See [`contract`] and
+//! Status: implemented (written, not compiled). See [`contract`] and
 //! `docs/contributor/interfaces/app-ui.md`.
 
 #![forbid(unsafe_code)]
 
 pub mod contract;
+mod catalog;
+mod filetree;
+mod fonts;
+mod i18nscan;
+mod icons;
+mod motion;
+mod outline;
+mod print;
+mod rasterpolicy;
 mod shell;
+mod templates;
+#[cfg(feature = "window")]
+mod window;
 
+pub use catalog::english_catalog;
 pub use contract::*;
+pub use filetree::*;
+pub use fonts::*;
+pub use i18nscan::audit_hardcoded_ui_strings;
+pub use icons::*;
+pub use motion::*;
+pub use outline::*;
+pub use print::*;
+pub use rasterpolicy::*;
+pub use templates::*;
+
+#[cfg(feature = "window")]
+pub use window::{LaunchOptions, run_window};

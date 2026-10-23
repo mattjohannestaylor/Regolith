@@ -7,5 +7,15 @@ license = "MIT OR Apache-2.0"
 description = "Mermaid and math to SVG and bitmap, with cache"
 publish = false
 
+[features]
+# The real backend (D11, owner approved 2026-10-22). Off by default so the headless build and the
+# tests with a fake backend stay free of it; the window build turns it on.
+default = []
+mermaid = ["dep:mermaid-rs-renderer"]
+
+[dependencies]
+# MIT. Without its default features: no command line, no bitmap output (REQ-DGM-1: SVG only).
+mermaid-rs-renderer = { version = "0.3", default-features = false, optional = true }
+
 [dev-dependencies]
 regolith-markdown-testkit = { path = "../testkit" }

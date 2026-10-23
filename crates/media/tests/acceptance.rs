@@ -718,3 +718,40 @@ fn req_img_4_a_fixed_aspect_crop_is_the_largest_centered_rectangle() {
         }
     );
 }
+
+// ---- REQ-IMG-5: thumbnails are cached under .regolith/cache/ ------------------------------------------
+
+#[test]
+fn req_img_5_thumbnails_are_made_once_cached_by_content_and_never_enlarged() {
+    use regolith_markdown_media::{Raster, ThumbnailCache, content_hash, encode_png, thumbnail_rel_path};
+    use regolith_markdown_testkit::tempdir::TempDir;
+    let dir = TempDir::new("thumbs").expect("tempdir");
+    let cache = ThumbnailCache::new(dir.path());
+    let big = Raster::from_fn(200, 100, |x, y| [(x % 256) as u8, (y % 256) as u8, 40, 255]);
+    let source = encode_png(&big);
+    let path = cache.get_or_create(&source, 50).expect("thumbnail");
+    let rel = thumbnail_rel_path(&content_hash(&source), 50);
+    assert!(rel.starts_with(".regolith/cache/"), "the cache lives under .regolith/cache/");
+    assert_eq!(path, dir.path().join(&rel));
+    let made = std::fs::read(&path).expect("file");
+    let thumb = regolith_markdown_media::decode_png(&made).expect("png");
+    assert_eq!((thumb.width, thumb.height), (50, 25), "the long edge is 50 and the aspect is kept");
+    // A second call serves the file without making it again.
+    std::fs::write(&path, &made).expect("same bytes");
+    let again = cache.get_or_create(&source, 50).expect("cached");
+    assert_eq!(again, path);
+    // A changed image has its own thumbnail; the old one is not served for it.
+    let changed = encode_png(&Raster::from_fn(200, 100, |_, _| [1, 2, 3, 255]));
+    assert_ne!(cache.path_for(&changed, 50), path);
+    // Small images are never enlarged.
+    let tiny = encode_png(&Raster::from_fn(10, 10, |_, _| [9, 9, 9, 255]));
+    let t = cache.get_or_create(&tiny, 50).expect("tiny");
+    let t = regolith_markdown_media::decode_png(&std::fs::read(t).expect("file")).expect("png");
+    assert_eq!((t.width, t.height), (10, 10));
+    // Pruning removes thumbnails whose source is gone and keeps the live ones.
+    let live: std::collections::BTreeSet<String> = [content_hash(&source)].into_iter().collect();
+    assert_eq!(cache.prune(&live).expect("prune"), 1);
+    assert!(path.is_file());
+    // Anything that is not an image is refused, and nothing is written for it.
+    assert!(cache.get_or_create(b"not an image", 50).is_err());
+}

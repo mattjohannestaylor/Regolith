@@ -11,10 +11,11 @@
 
 use std::time::{Duration, Instant};
 
-use regolith_markdown_syntax::{LinkKind, LinkRef};
+use regolith_markdown_syntax::{LinkFragment, LinkKind, LinkRef, scan};
 use regolith_markdown_testkit::tempdir::{TempDir, tree_digest};
 use regolith_markdown_vault_core::{
-    CivilDate, CivilDateTime, DailySettings, DayDirection, FileKind, LinkCandidate,
+    CivilDate, CivilDateTime, DailySettings, DayDirection, FileKind, LinkCandidate, NewLinkFormat, NewLinkPath,
+    NewLinkSyntax, format_new_link, NameProblem, name_collisions, portable_name_problems,
     RecoveryRelation, Resolution, SaveOutcome, TemplateContext, Vault, VaultError, VaultEvent,
     VaultOptions, VaultPath, daily_note_path, expand_template, folder_page,
     merge_template_frontmatter, neighbour_daily_note, open_vault, open_vault_with,
@@ -1072,4 +1073,228 @@ fn req_vlt_3_a_crash_at_every_step_of_a_save_leaves_the_file_entirely_old_or_ent
             );
         }
     }
+}
+
+// ---- REQ-LNK-4: the format of new links ---------------------------------------------------------
+
+fn link_fixture() -> Vec<LinkCandidate> {
+    [
+        "a.md",
+        "x/a.md",
+        "x/b.md",
+        "x/deep/b.md",
+        "x/deep/c.md",
+        "img/pic.png",
+        "Notes/My Note.md",
+        "Notes/\u{dc}n\u{ef}.md",
+    ]
+    .iter()
+    .map(|p| LinkCandidate {
+        path: vp(p),
+        aliases: Vec::new(),
+    })
+    .collect()
+}
+
+fn fmt(syntax: NewLinkSyntax, path: NewLinkPath) -> NewLinkFormat {
+    NewLinkFormat { syntax, path }
+}
+
+#[test]
+fn req_lnk_4_the_default_is_a_wikilink_with_the_shortest_path() {
+    assert_eq!(NewLinkFormat::default(), fmt(NewLinkSyntax::Wikilink, NewLinkPath::Shortest));
+}
+
+#[test]
+fn req_lnk_4_every_format_resolves_back_to_its_target() {
+    let all = link_fixture();
+    for syntax in [NewLinkSyntax::Wikilink, NewLinkSyntax::Markdown] {
+        for path in [NewLinkPath::Shortest, NewLinkPath::Relative, NewLinkPath::Absolute] {
+            for from in all.iter().filter(|c| c.path.as_str().ends_with(".md")) {
+                for target in &all {
+                    for embed in [false, true] {
+                        let text = format_new_link(&fmt(syntax, path), &from.path, &target.path, None, None, embed, &all);
+                        let found = scan(&text).links;
+                        assert_eq!(found.len(), 1, "{text:?} is one link ({syntax:?} {path:?})");
+                        assert_eq!(
+                            resolve_link_among(&from.path, &found[0], &all),
+                            Resolution::Resolved(target.path.clone()),
+                            "{text:?} written in {} for {} ({syntax:?} {path:?})",
+                            from.path.as_str(),
+                            target.path.as_str()
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn req_lnk_4_wikilink_styles_golden() {
+    let all = link_fixture();
+    let f = |syntax, path, from: &str, to: &str| format_new_link(&fmt(syntax, path), &vp(from), &vp(to), None, None, false, &all);
+    use NewLinkPath::{Absolute, Shortest};
+    use NewLinkSyntax::Wikilink;
+    assert_eq!(f(Wikilink, Shortest, "a.md", "Notes/My Note.md"), "[[My Note]]");
+    assert_eq!(f(Wikilink, Absolute, "a.md", "Notes/My Note.md"), "[[Notes/My Note]]");
+    assert_eq!(f(Wikilink, Shortest, "x/deep/c.md", "x/b.md"), "[[x/b]]", "two files are called b: one more part");
+    assert_eq!(f(Wikilink, Shortest, "x/b.md", "x/b.md"), "[[b]]");
+}
+
+#[test]
+fn req_lnk_4_markdown_styles_golden() {
+    let all = link_fixture();
+    let f = |path, from: &str, to: &str| format_new_link(&fmt(NewLinkSyntax::Markdown, path), &vp(from), &vp(to), None, None, false, &all);
+    use NewLinkPath::{Absolute, Relative, Shortest};
+    assert_eq!(f(Shortest, "a.md", "Notes/My Note.md"), "[My Note](My%20Note.md)");
+    assert_eq!(f(Relative, "x/b.md", "x/deep/c.md"), "[c](deep/c.md)");
+    assert_eq!(f(Relative, "x/deep/c.md", "a.md"), "[a](../../a.md)");
+    assert_eq!(f(Absolute, "x/b.md", "a.md"), "[a](/a.md)");
+}
+
+#[test]
+fn req_lnk_4_a_wikilink_that_cannot_say_which_file_becomes_an_absolute_markdown_link() {
+    let all = link_fixture();
+    let text = format_new_link(&NewLinkFormat::default(), &vp("x/b.md"), &vp("a.md"), None, None, false, &all);
+    assert_eq!(text, "[a](/a.md)", "a and x/a share a name and the nearer one would win");
+}
+
+#[test]
+fn req_lnk_4_fragments_aliases_and_embeds() {
+    let all = link_fixture();
+    let wiki = NewLinkFormat::default();
+    let md = fmt(NewLinkSyntax::Markdown, NewLinkPath::Shortest);
+    let note = vp("Notes/My Note.md");
+    let from = vp("a.md");
+    let heading = LinkFragment::Heading(vec!["Intro".to_string(), "Sub".to_string()]);
+    assert_eq!(
+        format_new_link(&wiki, &from, &note, Some(&heading), Some("see"), false, &all),
+        "[[My Note#Intro#Sub|see]]"
+    );
+    assert_eq!(
+        format_new_link(&wiki, &from, &note, Some(&LinkFragment::Block("abc".to_string())), None, false, &all),
+        "[[My Note#^abc]]"
+    );
+    assert_eq!(
+        format_new_link(&md, &from, &note, Some(&LinkFragment::Heading(vec!["Intro Sub".to_string()])), None, false, &all),
+        "[My Note](My%20Note.md#Intro%20Sub)"
+    );
+    let pic = vp("img/pic.png");
+    assert_eq!(
+        format_new_link(&wiki, &from, &pic, Some(&LinkFragment::Page(3)), None, true, &all),
+        "![[pic.png#page=3]]"
+    );
+    assert_eq!(
+        format_new_link(&md, &from, &pic, None, Some("a picture"), true, &all),
+        "![a picture](pic.png)"
+    );
+}
+
+// ---- REQ-VLT-8: path edge cases (the parts that run on any system) -------------------------------------
+
+#[test]
+fn req_vlt_8_windows_reserved_names_trailing_dots_and_illegal_characters_are_reported() {
+    let problems = |p: &str| portable_name_problems(&vp(p));
+    assert_eq!(problems("notes/a.md"), vec![]);
+    assert_eq!(problems("CON.md"), vec![NameProblem::ReservedName("CON.md".to_string())]);
+    assert_eq!(problems("x/aux.txt"), vec![NameProblem::ReservedName("aux.txt".to_string())]);
+    assert_eq!(problems("lpt1"), vec![NameProblem::ReservedName("lpt1".to_string())]);
+    assert_eq!(problems("COM10.md"), vec![], "only COM1 to COM9 are devices");
+    assert_eq!(problems("console.md"), vec![]);
+    assert_eq!(problems("x/name."), vec![NameProblem::TrailingDotOrSpace("name.".to_string())]);
+    assert_eq!(problems("x/name "), vec![NameProblem::TrailingDotOrSpace("name ".to_string())]);
+    assert_eq!(
+        problems("x/a:b.md"),
+        vec![NameProblem::IllegalCharacter { part: "a:b.md".to_string(), ch: ':' }]
+    );
+    let long_part = format!("{}.md", "a".repeat(256));
+    assert_eq!(problems(&long_part), vec![NameProblem::ComponentTooLong(long_part.clone())]);
+    let long_path = vec!["abcdefghi"; 30].join("/");
+    assert_eq!(problems(&long_path), vec![NameProblem::PathTooLong]);
+}
+
+#[test]
+fn req_vlt_8_names_that_differ_only_by_case_or_normalization_are_reported_with_their_real_names() {
+    let files = vec![
+        vp("Notes/A.md"),
+        vp("notes/a.md"),
+        vp("Caf\u{e9}.md"),
+        vp("Cafe\u{301}.md"),
+        vp("z.md"),
+        vp("Z2.md"),
+    ];
+    let found: Vec<(String, String)> = name_collisions(&files)
+        .into_iter()
+        .map(|(a, b)| (a.as_str().to_string(), b.as_str().to_string()))
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            ("Cafe\u{301}.md".to_string(), "Caf\u{e9}.md".to_string()),
+            ("Notes/A.md".to_string(), "notes/a.md".to_string()),
+        ],
+        "both spellings are kept as they are"
+    );
+    assert_eq!(name_collisions(&[vp("a.md"), vp("a.md")]), vec![], "the same path twice is not a collision");
+}
+
+#[cfg(unix)]
+#[test]
+fn req_vlt_8_a_symlink_loop_does_not_hang_the_listing() {
+    let dir = TempDir::new("loop").expect("tempdir");
+    dir.write("a.md", b"x\n").expect("write");
+    dir.write("sub/b.md", b"x\n").expect("write");
+    std::os::unix::fs::symlink(dir.path(), dir.path().join("sub/loop")).expect("symlink");
+    std::os::unix::fs::symlink(dir.path().join("sub"), dir.path().join("sub2")).expect("symlink");
+    let vault = open_vault(dir.path(), &VaultOptions { ignore_globs: vec![] }).expect("open");
+    let listed = paths(&vault.list().expect("the listing ends"));
+    assert!(listed.contains(&"a.md".to_string()) && listed.contains(&"sub/b.md".to_string()), "{listed:?}");
+    assert!(
+        !listed.iter().any(|p| p.contains("loop/") || p.starts_with("sub2/")),
+        "nothing is listed through a symlinked folder: {listed:?}"
+    );
+}
+
+// ---- the test vault in the repository ---------------------------------------------------------------------
+
+#[test]
+fn the_test_vault_opens_and_exactly_one_link_in_it_is_broken() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vault");
+    let vault = open_vault(&root, &VaultOptions { ignore_globs: vec![] }).expect("the test vault opens");
+    let entries = vault.list().expect("listing");
+    let notes: Vec<_> = entries.iter().filter(|e| e.path.as_str().ends_with(".md")).collect();
+    assert!(notes.len() >= 15, "the vault has its notes: {}", notes.len());
+    let mut broken: Vec<(String, String)> = Vec::new();
+    for e in &notes {
+        let file = vault.read(&e.path).expect("read");
+        let text = String::from_utf8(file.bytes).expect("every note is UTF-8");
+        for link in scan(&text).links {
+            if link.target.is_empty() || link.target.starts_with("http") {
+                continue;
+            }
+            if !matches!(vault.resolve_link(&e.path, &link), Resolution::Resolved(_)) {
+                broken.push((e.path.as_str().to_string(), link.target.clone()));
+            }
+        }
+    }
+    assert_eq!(
+        broken,
+        vec![("Welcome.md".to_string(), "Does not exist yet".to_string())],
+        "the one broken link is on purpose"
+    );
+}
+
+#[test]
+fn the_test_vault_keeps_its_edge_case_files_exactly_as_written() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vault");
+    let vault = open_vault(&root, &VaultOptions { ignore_globs: vec![] }).expect("opens");
+    let bytes = |p: &str| vault.read(&vp(p)).expect("read").bytes;
+    let crlf = bytes("edge/CRLF.md");
+    assert!(crlf.windows(2).any(|w| w == b"\r\n"), "CRLF line endings survive checkout");
+    assert!(!crlf.iter().enumerate().any(|(i, b)| *b == b'\n' && (i == 0 || crlf[i - 1] != b'\r')), "no bare LF in it");
+    assert!(!bytes("edge/No final newline.md").ends_with(b"\n"));
+    assert_eq!(bytes("edge/Empty.md"), Vec::<u8>::new());
+    assert!(bytes("attachments/sample.pdf").starts_with(b"%PDF-"));
+    assert!(String::from_utf8(bytes("edge/Dollars and tabs.md")).expect("utf-8").contains("$$ not math"));
 }

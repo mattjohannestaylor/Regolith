@@ -1,5 +1,6 @@
 //! PNG reading and writing, with the zlib inflater it needs. Reading handles every colour type and bit
-//! depth except interlaced images; writing uses stored blocks (valid, lossless, not small) `[A]`.
+//! depth except interlaced images; writing filters each row (the filter with the smallest sum of absolute
+//! values wins) and compresses with LZ77 and the fixed Huffman code of RFC 1951 `[U]`.
 
 use crate::contract::{MediaError, Raster};
 
@@ -414,6 +415,187 @@ fn chunk(out: &mut Vec<u8>, table: &[u32; 256], kind: &[u8; 4], body: &[u8]) {
     out.extend_from_slice(&crc32(table, &[kind, body]).to_be_bytes());
 }
 
+fn paeth(a: u8, b: u8, c: u8) -> u8 {
+    let (ia, ib, ic) = (i32::from(a), i32::from(b), i32::from(c));
+    let p = ia + ib - ic;
+    let (pa, pb, pc) = ((p - ia).abs(), (p - ib).abs(), (p - ic).abs());
+    if pa <= pb && pa <= pc {
+        a
+    } else if pb <= pc {
+        b
+    } else {
+        c
+    }
+}
+
+/// Apply PNG filter `kind` (0 none, 1 sub, 2 up, 3 average, 4 Paeth) to one row.
+fn filter_row(kind: u8, row: &[u8], prev: &[u8], bpp: usize, out: &mut Vec<u8>) {
+    for i in 0..row.len() {
+        let a = if i >= bpp { row[i - bpp] } else { 0 };
+        let b = prev[i];
+        let c = if i >= bpp { prev[i - bpp] } else { 0 };
+        let predicted = match kind {
+            0 => 0,
+            1 => a,
+            2 => b,
+            3 => ((u16::from(a) + u16::from(b)) / 2) as u8,
+            _ => paeth(a, b, c),
+        };
+        out.push(row[i].wrapping_sub(predicted));
+    }
+}
+
+/// Filter every row, choosing per row the filter whose output has the smallest sum of absolute values.
+fn filter_image(raw: &[u8], stride: usize, height: usize, bpp: usize) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::with_capacity(height * (stride + 1));
+    let zero = vec![0u8; stride];
+    let mut candidate: Vec<u8> = Vec::with_capacity(stride);
+    for y in 0..height {
+        let row = &raw[y * stride..(y + 1) * stride];
+        let prev: &[u8] = if y == 0 { &zero } else { &raw[(y - 1) * stride..y * stride] };
+        let mut best_kind = 0u8;
+        let mut best_cost = u64::MAX;
+        for kind in 0..5u8 {
+            candidate.clear();
+            filter_row(kind, row, prev, bpp, &mut candidate);
+            let cost: u64 = candidate.iter().map(|&v| u64::from((v as i8).unsigned_abs())).sum();
+            if cost < best_cost {
+                best_cost = cost;
+                best_kind = kind;
+            }
+        }
+        candidate.clear();
+        filter_row(best_kind, row, prev, bpp, &mut candidate);
+        out.push(best_kind);
+        out.extend_from_slice(&candidate);
+    }
+    out
+}
+
+struct BitWriter {
+    out: Vec<u8>,
+    acc: u32,
+    count: u32,
+}
+
+impl BitWriter {
+    /// Append `bits` (at most 16) low bits of `value`, least significant first.
+    fn put(&mut self, value: u32, bits: u32) {
+        self.acc |= value << self.count;
+        self.count += bits;
+        while self.count >= 8 {
+            self.out.push(self.acc as u8);
+            self.acc >>= 8;
+            self.count -= 8;
+        }
+    }
+
+    /// Append a Huffman code, most significant bit first.
+    fn put_code(&mut self, code: u32, len: u32) {
+        let mut reversed = 0u32;
+        for i in 0..len {
+            if (code >> i) & 1 == 1 {
+                reversed |= 1 << (len - 1 - i);
+            }
+        }
+        self.put(reversed, len);
+    }
+
+    /// A literal or length symbol of the fixed Huffman code.
+    fn put_symbol(&mut self, sym: u32) {
+        match sym {
+            0..=143 => self.put_code(0x30 + sym, 8),
+            144..=255 => self.put_code(0x190 + (sym - 144), 9),
+            256..=279 => self.put_code(sym - 256, 7),
+            _ => self.put_code(0xC0 + (sym - 280), 8),
+        }
+    }
+
+    fn finish(mut self) -> Vec<u8> {
+        if self.count > 0 {
+            self.out.push(self.acc as u8);
+        }
+        self.out
+    }
+}
+
+const LENGTH_BASE: [u32; 29] = [
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
+];
+const LENGTH_EXTRA: [u32; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+const DIST_BASE: [u32; 30] = [
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145,
+    8193, 12289, 16385, 24577,
+];
+const DIST_EXTRA: [u32; 30] = [
+    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
+];
+
+const WINDOW: usize = 32_768;
+const MAX_MATCH: usize = 258;
+const MAX_CHAIN: usize = 48;
+const HASH_BITS: usize = 15;
+
+fn hash3(data: &[u8], i: usize) -> usize {
+    (((data[i] as usize) << 10) ^ ((data[i + 1] as usize) << 5) ^ (data[i + 2] as usize)) & ((1 << HASH_BITS) - 1)
+}
+
+/// Compress to a raw deflate stream: one final block, fixed Huffman codes, hash-chain LZ77.
+fn deflate(data: &[u8]) -> Vec<u8> {
+    let mut w = BitWriter { out: Vec::with_capacity(data.len() / 2 + 16), acc: 0, count: 0 };
+    w.put(1, 1); // final block
+    w.put(1, 2); // fixed Huffman codes
+    let n = data.len();
+    let mut head = vec![usize::MAX; 1 << HASH_BITS];
+    let mut prev = vec![usize::MAX; n];
+    let mut i = 0usize;
+    while i < n {
+        let mut best_len = 0usize;
+        let mut best_dist = 0usize;
+        if i + 2 < n {
+            let mut cand = head[hash3(data, i)];
+            let mut chain = 0usize;
+            while cand != usize::MAX && i - cand <= WINDOW && chain < MAX_CHAIN {
+                let mut l = 0usize;
+                while l < MAX_MATCH && i + l < n && data[cand + l] == data[i + l] {
+                    l += 1;
+                }
+                if l > best_len {
+                    best_len = l;
+                    best_dist = i - cand;
+                    if l == MAX_MATCH {
+                        break;
+                    }
+                }
+                cand = prev[cand];
+                chain += 1;
+            }
+        }
+        let step = if best_len >= 3 {
+            let li = (0..29).rev().find(|&k| best_len as u32 >= LENGTH_BASE[k]).unwrap_or(0);
+            w.put_symbol(257 + li as u32);
+            w.put(best_len as u32 - LENGTH_BASE[li], LENGTH_EXTRA[li]);
+            let di = (0..30).rev().find(|&k| best_dist as u32 >= DIST_BASE[k]).unwrap_or(0);
+            w.put_code(di as u32, 5);
+            w.put(best_dist as u32 - DIST_BASE[di], DIST_EXTRA[di]);
+            best_len
+        } else {
+            w.put_symbol(u32::from(data[i]));
+            1
+        };
+        for j in i..i + step {
+            if j + 2 < n {
+                let h = hash3(data, j);
+                prev[j] = head[h];
+                head[h] = j;
+            }
+        }
+        i += step;
+    }
+    w.put_symbol(256);
+    w.finish()
+}
+
 /// Encode a raster as a PNG: grey if every pixel is grey and opaque, RGB if opaque, else RGBA.
 pub(crate) fn encode(raster: &Raster) -> Vec<u8> {
     let opaque = raster.rgba.chunks_exact(4).all(|p| p[3] == 255);
@@ -425,29 +607,21 @@ pub(crate) fn encode(raster: &Raster) -> Vec<u8> {
     } else {
         (6, 4)
     };
-    let mut scan: Vec<u8> = Vec::with_capacity(raster.height as usize * (raster.width as usize * channels + 1));
+    let stride = raster.width as usize * channels;
+    let mut raw: Vec<u8> = Vec::with_capacity(raster.height as usize * stride);
     for y in 0..raster.height as usize {
-        scan.push(0);
         for x in 0..raster.width as usize {
             let i = (y * raster.width as usize + x) * 4;
             match color {
-                0 => scan.push(raster.rgba[i]),
-                2 => scan.extend_from_slice(&raster.rgba[i..i + 3]),
-                _ => scan.extend_from_slice(&raster.rgba[i..i + 4]),
+                0 => raw.push(raster.rgba[i]),
+                2 => raw.extend_from_slice(&raster.rgba[i..i + 3]),
+                _ => raw.extend_from_slice(&raster.rgba[i..i + 4]),
             }
         }
     }
-    let mut z: Vec<u8> = vec![0x78, 0x01];
-    let mut chunks = scan.chunks(65_535).peekable();
-    if chunks.peek().is_none() {
-        z.extend_from_slice(&[1, 0, 0, 0xFF, 0xFF]);
-    }
-    while let Some(c) = chunks.next() {
-        z.push(u8::from(chunks.peek().is_none()));
-        z.extend_from_slice(&(c.len() as u16).to_le_bytes());
-        z.extend_from_slice(&(!(c.len() as u16)).to_le_bytes());
-        z.extend_from_slice(c);
-    }
+    let scan = filter_image(&raw, stride, raster.height as usize, channels);
+    let mut z: Vec<u8> = vec![0x78, 0x9C];
+    z.extend_from_slice(&deflate(&scan));
     z.extend_from_slice(&adler32(&scan).to_be_bytes());
     let table = crc_table();
     let mut ihdr = Vec::with_capacity(13);
@@ -491,5 +665,32 @@ mod tests {
     fn inflate_reads_a_fixed_block() {
         // "a" compressed with fixed Huffman codes.
         assert_eq!(inflate(&[0x4B, 0x04, 0x00]).expect("inflates"), b"a");
+    }
+
+    #[test]
+    fn deflate_round_trips_through_the_inflater() {
+        let mut data: Vec<u8> = Vec::new();
+        for i in 0..5000u32 {
+            data.push((i % 7) as u8);
+            data.push((i / 13) as u8);
+        }
+        data.extend_from_slice(&[9u8; 700]);
+        let packed = deflate(&data);
+        assert!(packed.len() < data.len());
+        assert_eq!(inflate(&packed).expect("inflates"), data);
+        assert_eq!(inflate(&deflate(b"")).expect("inflates"), b"");
+        assert_eq!(inflate(&deflate(b"a")).expect("inflates"), b"a");
+    }
+
+    #[test]
+    fn every_row_filter_round_trips_and_flat_images_get_small() {
+        let gradient = Raster::from_fn(64, 48, |x, y| [(x * 4) as u8, (y * 5) as u8, ((x + y) * 2) as u8, 255]);
+        assert_eq!(decode(&encode(&gradient)).expect("decodes"), gradient);
+        let flat = Raster::from_fn(200, 200, |_, _| [10, 20, 30, 255]);
+        let png = encode(&flat);
+        assert!(png.len() < 2000, "flat image encoded to {} bytes", png.len());
+        assert_eq!(decode(&png).expect("decodes"), flat);
+        let alpha = Raster::from_fn(17, 9, |x, y| [(x * 9) as u8, (y * 9) as u8, 77, (x * y) as u8]);
+        assert_eq!(decode(&encode(&alpha)).expect("decodes"), alpha);
     }
 }

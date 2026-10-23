@@ -8,11 +8,14 @@ use regolith_markdown_syntax::{
     ByteRange, NodeKind, ParseOptions, SyntaxService, SyntaxSnapshot, parse,
 };
 use regolith_markdown_text_buffer::{TextBuffer, TextSource, open};
-use regolith_markdown_transforms::{Command, TransformContext, apply as apply_command};
+use regolith_markdown_transforms::{
+    ClipboardPayload, Command, Key, PasteOptions, PasteOutcome, TransformContext, TransformError,
+    apply as apply_command, apply_key, convert_paste,
+};
 
 use crate::contract::{
     Applied, Change, Decoration, DisplayMap, Editor, EditorError, EditorMode, FindQuery, OpenError,
-    Origin, OverlayKind, Selection, Transaction, Version,
+    Origin, OverlayKind, PasteMode, PasteResult, Selection, Transaction, Version,
 };
 use crate::decor::{self, Inputs};
 use crate::display::DisplayMapImpl;
@@ -237,6 +240,81 @@ impl Editor for EditorImpl {
             apply_command(command, &ctx).map_err(EditorError::Transform)?
         };
         self.apply(tx)
+    }
+
+    fn type_key(&mut self, key: Key) -> Result<Option<Applied>, EditorError> {
+        if self.mode == EditorMode::Reading {
+            return Err(EditorError::ReadOnly);
+        }
+        if self.frozen.is_some() {
+            // Composition is active: smart typing is off (R4).
+            return Ok(None);
+        }
+        let tx = {
+            let ctx = TransformContext {
+                text: self.buffer.as_source(),
+                syntax: self.snapshot.as_ref(),
+                selections: &self.selections,
+                newline: self.buffer.format().dominant_newline,
+            };
+            match apply_key(key, &ctx) {
+                Ok(tx) => tx,
+                Err(TransformError::NotApplicable) => return Ok(None),
+                Err(e) => return Err(EditorError::Transform(e)),
+            }
+        };
+        self.apply(tx).map(Some)
+    }
+
+    fn paste(
+        &mut self,
+        payload: &ClipboardPayload,
+        mode: PasteMode,
+        options: &PasteOptions,
+    ) -> Result<PasteResult, EditorError> {
+        if self.mode == EditorMode::Reading {
+            return Err(EditorError::ReadOnly);
+        }
+        let primary = self.selections.first().copied().unwrap_or_else(|| Selection::caret(0));
+        let replacement: String = match mode {
+            PasteMode::Plain => match &payload.plain {
+                Some(p) => p.clone(),
+                None => return Ok(PasteResult::NothingToPaste),
+            },
+            PasteMode::Smart | PasteMode::SmartConfirmed => {
+                let selected = self.copy(primary);
+                let options = if mode == PasteMode::SmartConfirmed {
+                    PasteOptions {
+                        confirm_above_cells: usize::MAX,
+                        ..*options
+                    }
+                } else {
+                    *options
+                };
+                match convert_paste(payload, &selected, &options) {
+                    PasteOutcome::Converted(text) => text,
+                    PasteOutcome::NeedsConfirmation { cells } => {
+                        return Ok(PasteResult::NeedsConfirmation { cells });
+                    }
+                    PasteOutcome::Plain => match &payload.plain {
+                        Some(p) => p.clone(),
+                        None => return Ok(PasteResult::NothingToPaste),
+                    },
+                }
+            }
+        };
+        let range = primary.range();
+        let caret = range.start + replacement.len();
+        let tx = Transaction {
+            changes: vec![Change {
+                range,
+                insert: replacement,
+            }],
+            selection_before: self.selections.clone(),
+            selection_after: vec![Selection::caret(caret)],
+            origin: Origin::Paste,
+        };
+        self.apply(tx).map(PasteResult::Done)
     }
 
     fn toggle_task(&mut self, checkbox_offset: usize) -> Result<Applied, EditorError> {

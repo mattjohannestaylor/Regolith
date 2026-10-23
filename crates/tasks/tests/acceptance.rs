@@ -1850,3 +1850,36 @@ fn req_task_7_quick_add_only_inserts_at_the_end() {
         "an insertion at the end touches no existing byte"
     );
 }
+
+// ---- REQ-TASK-8: no query language inside note bodies (P4, D27) ----------------------------------------
+
+fn code_lines_of_src(dir: &std::path::Path) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).expect("src folder").flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "rs") {
+            let text = std::fs::read_to_string(&path).expect("source");
+            for line in text.lines() {
+                if !line.trim_start().starts_with("//") {
+                    out.push((path.file_name().expect("name").to_string_lossy().into_owned(), line.to_string()));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn req_task_8_note_bodies_are_never_read_as_queries() {
+    // A fence that looks like a query block in another tool is ordinary text here: no source line of
+    // this crate recognizes one, and the lines such a block holds are not tasks.
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for (file, line) in code_lines_of_src(&src) {
+        for marker in ["```tasks", "```dataview", "```query", "```dataviewjs"] {
+            assert!(!line.contains(marker), "{file} reads a query fence: {line}");
+        }
+    }
+    for line in ["not done", "due before tomorrow", "sort by due", "group by folder", "path includes notes"] {
+        assert!(parse_task_line(line).is_none(), "{line:?} is not a task");
+    }
+}

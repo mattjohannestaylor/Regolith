@@ -2,7 +2,7 @@
 
 # Standing instruction: do not run Rust or cargo
 
-**Do not run `cargo`, `rustc`, `rustfmt`, `clippy`, `rustdoc`, `cargo-deny` or any Rust build, test or lint command unless the owner has explicitly approved it in that conversation.** Running them wastes a large number of tokens. The owner runs them on their own machine and reports the results.
+**Do not run `cargo`, `rustc`, `rustfmt`, `clippy`, `rustdoc`, `cargo-deny` or any Rust build, test or lint command in the agent's sandbox, ever. The owner decided this on 2026-10-21 (D54); an approval in one conversation is not a standing exception.** Running them wastes a large number of tokens. The owner runs them on their own machine and reports the results.
 
 This also covers anything that calls them. `scripts/check_arch.py` runs `cargo metadata` and `scripts/check-licenses.sh` runs `cargo deny`, so both count. Do not install a Rust toolchain or fetch crates to work around the rule.
 
@@ -27,7 +27,7 @@ Read ARCHITECTURE_AND_DESIGN.md first. It is the specification.
 7. A new dependency needs a license check and a reason recorded in DECISIONS.md.
 8. If reality contradicts the spec, stop and record a decision before continuing.
 9. Stop-the-line conditions are in section 8.3.
-10. Do not run Rust or cargo commands without explicit owner approval (see the standing instruction at the top).
+10. Never run Rust or cargo commands in the agent's sandbox (see the standing instruction at the top, D54).
 11. Acceptance tests are named `req_<area>_<n>_<what>` in `crates/<crate>/tests/`. Never `#[ignore]` or weaken one; if one looks wrong, ask the owner. Stubs live in `acceptance_pending.rs` and fail on purpose; when a contract exists, write the real test in `acceptance.rs` and delete the stub. Run `python3 scripts/check_traceability.py` after any change to tests or to requirement IDs (it does not use Rust, so you may run it).
 
 ## Facts to keep in mind

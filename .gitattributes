@@ -1,1 +1,4 @@
 fixtures/f6-roundtrip/* -text
+
+# The test vault is data; never rewrite its line endings.
+test-vault/** -text

@@ -12,6 +12,8 @@
 pub mod contract;
 mod dates;
 mod glob;
+mod newlink;
+mod portable;
 mod normalize;
 mod recovery;
 mod rename;
@@ -20,6 +22,7 @@ mod stdfs;
 mod vault_impl;
 
 pub use contract::*;
+pub use portable::{NameProblem, name_collisions, portable_name_problems};
 
 /// Whether a vault-relative path is ignored by the built-in rules or by `ignore_globs` (REQ-VLT-9). For
 /// code that walks the folder itself and must agree with the vault about what a vault holds.

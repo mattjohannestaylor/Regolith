@@ -47,11 +47,3 @@ fn req_img_4_annotation_tools_and_free_rotation_match_golden_images() {
         r##"Image editor: free rotation, arrow, line, rectangle, ellipse, text, pen, highlighter, blur or pixelate and numbered markers match golden images; replace takes a snapshot. The exact pixel operations (crop, quarter turns, flips, resize) are tested in acceptance.rs."##,
     );
 }
-
-#[test]
-fn req_img_5_pending() {
-    pending(
-        "REQ-IMG-5",
-        r##"Thumbnails are cached under `.regolith/cache/`.  ACCEPTANCE: Golden outputs for the pipeline (dimension and size tolerances), EXIF orientation fixtures, dedupe test, batch dry-run equals batch result, link updates after extension change, image-editor operations as golden images, SVG render goldens, draw.io detection fixtures."##,
-    );
-}

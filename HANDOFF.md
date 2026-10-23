@@ -19,7 +19,50 @@ agent to. The owner should decide whether to keep the results. What the commands
 - Not run: `cargo clippy` (no matching package), `cargo-deny`, CI itself.
 
 If the owner wants the old, unformatted state back, nothing else depends on the formatting; the testkit fix and
-the digests are worth keeping. **From now on follow the rule: do not run Rust commands without approval.**
+the digests are worth keeping. **Owner decision, 2026-10-21 (D54): never run Rust commands in the agent's sandbox.**
+
+## 0b. State of 0.1.3 (written, not compiled)
+
+No `cargo`, `rustc`, `rustfmt` or `clippy` was run, and none ever will be in the agent's sandbox (D54). Everything
+below was written by reading the tests, the code and, for the window, the published API notes of zorite-editor 0.11.2
+(docs.rs `API.md`). The first `cargo check --workspace --all-targets` will find errors; the newest files are the
+likeliest. The window is a separate build: `cargo run -p regolith-markdown-app --features window`.
+
+**Done in 0.1.3**
+
+- `md-transforms`: smart typing (`Key`, `apply_key`; Enter, Shift-Enter, Backspace, header growth, list
+  continuation and renumbering). `editor-core`: `type_key`, `paste` with `PasteMode::Plain` (REQ-XLS-3), the
+  `[TOC]` widget decoration (REQ-TOC-2), and the REQ-ED-14 benchmark (runs only with `REGOLITH_BENCH=1`, in release mode).
+- `vault-core`: `format_new_link` (REQ-LNK-4), `portable_name_problems` and `name_collisions` (REQ-VLT-8 part).
+- `media`: PNG filtering and compression (D53); the thumbnail cache (REQ-IMG-5).
+- `app-ui` models: outline (REQ-TOC-1), file tree (REQ-FOLD-2), print layout and command (REQ-CMD-6), motion,
+  icons as path data (REQ-VIS-4), fonts and line length (REQ-VIS-3, REQ-SET-3), raster policy (REQ-VIS-1, 7), the
+  hard-coded-string scan (REQ-SET-3), template picker and local clock with `jiff` (REQ-TPL-5), English catalog.
+- Tests for REQ-TASK-8 and REQ-GIT-9 (source scans), and `scripts/check_raster.py` with its allowlist.
+- Window: `app-ui/src/window.rs` (file tree, note editor on zorite-editor, outline, save, wiki-link navigation),
+  `editor-ui/src/zorite.rs` (palette to `SyntaxStyle`), `app/src/main.rs`. D55.
+
+**Not done, and why**
+
+- Mermaid and PDF in the window (D56): the adapters `MermaidBackend` (`render-diagrams`, feature `mermaid`) and
+  `HayroBackend` (`pdf-core`, feature `hayro`) are written, with gated tests. They are not shown in the window:
+  zorite-editor's Mermaid, math and image providers take a decoded bitmap, which needs resvg, an `image` version that
+  matches gpui, and your ruling on D31 (rasterize only at the final GPU stage). It also has no PDF pane hook, and hayro
+  has no text layer, outline or links. Math has no backend.
+- Print has no dialog: GPUI has no print API that was found, so the layout model and command exist and nothing calls
+  the system dialog. Options: hand a print-styled HTML file to the system browser, or a toolkit print path.
+- `[TOC]` is decided in `editor-core` but zorite-editor has no hook to draw it (its providers cover images, chips,
+  `![[embeds]]`, mermaid and math), so the window does not draw it.
+- JPEG, WebP and lossy encoding in `media` (REQ-IMG-1, 2, 4, DRAW-1 parts).
+- Month and weekday names by locale (REQ-TPL-5, REQ-SET-4): locale data not chosen.
+- Needs your machine: the rest of REQ-VLT-8 (Windows, case-insensitive file systems, kill-injection), REQ-ED-9
+  (after the rest, as you said), REQ-WIN-11 (after the smoke test), DGM-5 (your diagrams), PDF corpora, OCR.
+- Window gaps: no spell-check, no image or math providers, no tabs or panes, no settings screen. The window reads
+  the file as UTF-8 and saves what zorite-editor holds; byte-exact round trip of CRLF and unusual notes is unverified
+  (ZG1 and its relatives).
+
+**Next:** you run `cargo check --workspace --all-targets`, `cargo fmt --all`, `cargo test --workspace` and
+`cargo deny check`, then send the errors. Then `cargo check -p regolith-markdown-app --features window`.
 
 ## 1. Rules that matter most
 
@@ -28,7 +71,7 @@ the digests are worth keeping. **From now on follow the rule: do not run Rust co
   (or, if it is your own recent test and plainly wrong, fix it and say so).
 - If reality contradicts the specification, stop and record a decision in section 10 of
   `ARCHITECTURE_AND_DESIGN.md` **and** `DECISIONS.md` before continuing. Keep section numbers and IDs
-  stable; grep before adding an ID (the last decision is **D49**; D46 and D48 are the owner's).
+  stable; grep before adding an ID (the last decision is **D55**; D46 and D48 are the owner's).
 - Edit the specification with a script: backup first, match on the **start of a line** or a unique string,
   assert each match is unique, diff against the backup. Keep the copy in the repository identical to the
   presented copy.

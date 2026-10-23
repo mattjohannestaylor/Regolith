@@ -17,8 +17,8 @@ use regolith_markdown_testkit::notes::f1;
 use regolith_markdown_testkit::rng::{DEFAULT_SEED, Rng};
 use regolith_markdown_text_buffer::Selection;
 use regolith_markdown_transforms::{
-    ClipboardPayload, Command, InlineFormat, ListKind, Move, PasteOptions, PasteOutcome,
-    TableCommand, TableCopyFormat, TransformError, apply_to_str, convert_paste, copy_table,
+    ClipboardPayload, Command, InlineFormat, Key, ListKind, Move, PasteOptions, PasteOutcome,
+    TableCommand, TableCopyFormat, TransformError, apply_key_to_str, apply_to_str, convert_paste, copy_table,
 };
 
 // ---- helpers ------------------------------------------------------------------------------------
@@ -954,4 +954,232 @@ fn req_xls_1_a_url_over_a_selection_becomes_a_link() {
         convert_paste(&payload, "my site", &PasteOptions::default()),
         PasteOutcome::Converted("[my site](https://example.com/page)".to_string())
     );
+}
+
+// ---- smart typing: REQ-TBL-2 (Enter, Shift-Enter), REQ-TBL-3, REQ-CMD-3 (lists) ------------------------
+
+fn key(k: Key, text: &str, selection: Selection) -> (String, Selection) {
+    match apply_key_to_str(k, text, selection) {
+        Ok(result) => result,
+        Err(e) => panic!("{k:?} on {text:?} failed: {e:?}"),
+    }
+}
+
+fn not_applicable(k: Key, text: &str, selection: Selection) {
+    match apply_key_to_str(k, text, selection) {
+        Err(TransformError::NotApplicable) => {}
+        other => panic!("{k:?} on {text:?} should have no smart meaning: {other:?}"),
+    }
+}
+
+/// Type `s` at `at` the way the editor does: smart behaviour where the key has it, else the plain insertion.
+fn type_text(text: &str, at: usize, s: &str) -> (String, Selection) {
+    let mut text = text.to_string();
+    let mut caret = Selection::caret(at);
+    for c in s.chars() {
+        match apply_key_to_str(Key::Char(c), &text, caret) {
+            Ok((t, sel)) => {
+                text = t;
+                caret = sel;
+            }
+            Err(TransformError::NotApplicable) => {
+                text.insert(caret.head, c);
+                caret = Selection::caret(caret.head + c.len_utf8());
+            }
+            Err(e) => panic!("typing {c:?} failed: {e:?}"),
+        }
+    }
+    (text, caret)
+}
+
+#[test]
+fn req_tbl_2_enter_moves_down_a_row() {
+    let (text, s) = key(Key::Enter, T, caret_in_cell(T, 1, 1));
+    assert_eq!(text, T, "moving does not edit");
+    assert_eq!(cell_at(&text, s.head), (2, 1), "same column, next row");
+    let (text, s) = key(Key::Enter, T, caret_in_cell(T, 0, 0));
+    assert_eq!(text, T);
+    assert_eq!(cell_at(&text, s.head), (1, 0), "from the header into the first body row");
+}
+
+#[test]
+fn req_tbl_2_enter_on_the_last_row_appends_one() {
+    let (text, s) = key(Key::Enter, T, caret_in_cell(T, 2, 1));
+    assert_eq!(
+        grid(&text),
+        g(&[&["A", "B"], &["1", "2"], &["3", "4"], &["", ""]])
+    );
+    assert_eq!(cell_at(&text, s.head), (3, 1));
+}
+
+#[test]
+fn req_tbl_2_shift_enter_scaffolds_the_delimiter_and_a_body_row() {
+    let typed = "| Name | Age |\n";
+    let (text, s) = key(Key::ShiftEnter, typed, Selection::caret(8));
+    assert_eq!(grid(&text), g(&[&["Name", "Age"], &["", ""]]));
+    assert_eq!(parse_table(&text).delimiter.map(|d| d.len()), Some(2));
+    assert_eq!(cell_at(&text, s.head), (1, 0), "the caret lands in the first body cell");
+    // A header typed without outer pipes works too.
+    let (text, _) = key(Key::ShiftEnter, "Name | Age", Selection::caret(2));
+    assert_eq!(grid(&text), g(&[&["Name", "Age"], &["", ""]]));
+    // A following paragraph is kept apart from the new table by a blank line.
+    let (text, _) = key(Key::ShiftEnter, "| a | b |\nnext\n", Selection::caret(3));
+    assert!(text.contains("|\n\nnext\n"), "got {text:?}");
+}
+
+#[test]
+fn req_tbl_2_shift_enter_has_no_smart_meaning_elsewhere() {
+    not_applicable(Key::ShiftEnter, T, caret_in_cell(T, 1, 0));
+    not_applicable(Key::ShiftEnter, "plain text\n", Selection::caret(3));
+    not_applicable(Key::ShiftEnter, "\n", Selection::caret(0));
+    not_applicable(Key::Enter, "plain text\n", Selection::caret(3));
+}
+
+#[test]
+fn req_tbl_3_typing_a_header_cell_grows_the_delimiter_and_body_rows() {
+    let at = T.find('\n').expect("header line") ;
+    // A space after the closing pipe adds no cell: the character is inserted as usual.
+    not_applicable(Key::Char(' '), T, Selection::caret(at));
+    let (text, s) = type_text(T, at, " C");
+    assert_eq!(
+        grid(&text),
+        g(&[&["A", "B", "C"], &["1", "2", ""], &["3", "4", ""]])
+    );
+    assert_eq!(parse_table(&text).delimiter.map(|d| d.len()), Some(3));
+    assert_eq!(s.head, at + 2, "the caret stays after the typed text");
+    // Closing the cell with a pipe changes nothing more.
+    let (closed, _) = type_text(&text, s.head, " |");
+    assert_eq!(grid(&closed), grid(&text));
+}
+
+#[test]
+fn req_tbl_3_a_pipe_typed_inside_the_header_makes_a_new_cell_everywhere() {
+    let (text, _) = type_text(T, 4, "|");
+    for row in grid(&text) {
+        assert_eq!(row.len(), 3, "every row has three cells in {text:?}");
+    }
+    assert_eq!(parse_table(&text).delimiter.map(|d| d.len()), Some(3));
+}
+
+#[test]
+fn req_tbl_3_growing_by_any_number_of_cells_keeps_the_grid_rectangular() {
+    let mut text = T.to_string();
+    let mut expected = 2;
+    for _ in 0..5 {
+        let at = text.find('\n').expect("header line");
+        text = type_text(&text, at, " X |").0;
+        expected += 1;
+        let rows = grid(&text);
+        assert!(rows.iter().all(|r| r.len() == expected), "{text:?}");
+        assert_eq!(parse_table(&text).delimiter.map(|d| d.len()), Some(expected));
+        assert_eq!(rows[1][..2], ["1".to_string(), "2".to_string()], "body cells survive");
+    }
+}
+
+#[test]
+fn req_tbl_3_typing_outside_a_header_has_no_smart_meaning() {
+    not_applicable(Key::Char('x'), T, caret_in_cell(T, 1, 0));
+    not_applicable(Key::Char('|'), "no table here", Selection::caret(3));
+}
+
+#[test]
+fn req_tbl_3_backspace_on_a_fresh_empty_row_removes_it() {
+    let with_empty = "| A | B |\n|---|---|\n| 1 | 2 |\n|   |   |\n";
+    let (text, s) = key(Key::Backspace, with_empty, caret_in_cell(with_empty, 2, 1));
+    assert_eq!(text, "| A | B |\n|---|---|\n| 1 | 2 |\n");
+    assert_eq!(cell_at(&text, s.head), (1, 1), "the caret goes to the row above");
+    // Without a final line break the break before the row goes instead.
+    let bare = "| A | B |\n|---|---|\n| 1 | 2 |\n|   |   |";
+    let (text, _) = key(Key::Backspace, bare, caret_in_cell(bare, 2, 0));
+    assert_eq!(text, "| A | B |\n|---|---|\n| 1 | 2 |");
+    // A row with content, the header and a selection are left to the ordinary Backspace.
+    not_applicable(Key::Backspace, T, caret_in_cell(T, 1, 0));
+    not_applicable(Key::Backspace, T, caret_in_cell(T, 0, 0));
+    not_applicable(Key::Backspace, with_empty, sel(10, 40));
+}
+
+#[test]
+fn req_cmd_3_smart_enter_continues_and_ends_lists() {
+    let (text, s) = key(Key::Enter, "- a", Selection::caret(3));
+    assert_eq!((text.as_str(), s.head), ("- a\n- ", 6));
+    let (text, s) = key(Key::Enter, "- [x] a", Selection::caret(7));
+    assert_eq!((text.as_str(), s.head), ("- [x] a\n- [ ] ", 14));
+    let (text, s) = key(Key::Enter, "- ab", Selection::caret(3));
+    assert_eq!((text.as_str(), s.head), ("- a\n- b", 6), "the text after the caret moves down");
+    let (text, s) = key(Key::Enter, "- a\n- ", Selection::caret(6));
+    assert_eq!((text.as_str(), s.head), ("- a\n", 4), "an empty top-level item drops its marker");
+    let (text, s) = key(Key::Enter, "- a\n  - ", Selection::caret(8));
+    assert_eq!((text.as_str(), s.head), ("- a\n- ", 6), "an empty nested item outdents");
+    let (text, s) = key(Key::Enter, "  * a", Selection::caret(5));
+    assert_eq!((text.as_str(), s.head), ("  * a\n  * ", 10), "indent and marker character are kept");
+}
+
+#[test]
+fn req_cmd_3_smart_enter_renumbers_the_items_after_the_new_one() {
+    let (text, s) = key(Key::Enter, "1. a\n2. b\n3. c", Selection::caret(4));
+    assert_eq!((text.as_str(), s.head), ("1. a\n2. \n3. b\n4. c", 8));
+    // A list numbered 1. 1. 1. keeps its style.
+    let (text, _) = key(Key::Enter, "1. a\n1. b", Selection::caret(4));
+    assert_eq!(text, "1. a\n1. \n1. b");
+    // Renumbering stops at the end of the list level.
+    let (text, _) = key(Key::Enter, "1. a\n2. b\n\n5. z", Selection::caret(4));
+    assert_eq!(text, "1. a\n2. \n3. b\n\n5. z");
+    // Children are skipped over, not renumbered.
+    let (text, _) = key(Key::Enter, "1. a\n2. b\n   1. x\n3. c", Selection::caret(4));
+    assert_eq!(text, "1. a\n2. \n3. b\n   1. x\n4. c");
+}
+
+#[test]
+fn req_cmd_3_smart_enter_leaves_code_and_markers_alone() {
+    let fenced = "```\n- a\n```";
+    not_applicable(Key::Enter, fenced, Selection::caret(7));
+    not_applicable(Key::Enter, "- a", Selection::caret(1));
+    not_applicable(Key::Enter, "- a", sel(0, 3));
+}
+
+#[test]
+fn req_cmd_3_smart_typing_keeps_the_text_outside_its_edit() {
+    let note = "intro\n\n- a\n- b\n\ntail\n";
+    let at = note.find("- a").expect("item") + 3;
+    let (text, _) = key(Key::Enter, note, Selection::caret(at));
+    assert!(text.starts_with("intro\n\n- a\n- \n- b\n"));
+    assert!(text.ends_with("\ntail\n"));
+}
+
+// ---- REQ-TBL-8: formulas are out (D10) -------------------------------------------------------------
+
+#[test]
+fn req_tbl_8_formula_text_is_never_evaluated_or_rewritten() {
+    // D10: there is no formula engine. A cell that looks like a formula is ordinary text and every
+    // table operation leaves it exactly as typed.
+    let sheet = "| Item | Cost |\n|---|---|\n| a | 3 |\n| b | 4 |\n| Total | =SUM(B2:B3) |\n";
+    let at = caret_in_cell(sheet, 3, 0);
+    for command in [
+        TableCommand::Format,
+        TableCommand::InsertRow { below: true },
+        TableCommand::InsertColumn { right: true },
+        TableCommand::MoveRow(Move::Backward),
+        TableCommand::Align(Alignment::Right),
+    ] {
+        let (text, _) = table_cmd(sheet, at, command);
+        assert!(
+            grid(&text).iter().any(|row| row.iter().any(|c| c == "=SUM(B2:B3)")),
+            "{command:?} changed the formula cell: {text:?}"
+        );
+        assert!(!text.contains("<!--"), "no formula comment is ever written: {text:?}");
+    }
+    let outcome = convert_paste(
+        &ClipboardPayload {
+            plain: Some("x\ty\n=1+1\t=A1*2".to_string()),
+            html: None,
+        },
+        "",
+        &PasteOptions::default(),
+    );
+    match outcome {
+        PasteOutcome::Converted(table) => {
+            assert!(table.contains("=1+1") && table.contains("=A1*2"), "{table:?}");
+        }
+        other => panic!("expected a table: {other:?}"),
+    }
 }

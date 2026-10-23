@@ -1,0 +1,4 @@
+# Raster files that may exist in the repository (REQ-VIS-1, REQ-VIS-7).
+# One path or one folder (ending in /) per line, relative to the repository root.
+# Only application icons that an operating system requires belong here (REQ-VIS-7 c); they are
+# generated from the vector source at build time and never edited by hand.

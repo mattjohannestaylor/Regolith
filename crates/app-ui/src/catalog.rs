@@ -1,0 +1,36 @@
+//! The English message catalog of the window code (REQ-SET-3, REQ-SET-4). Every string the window
+//! shows comes from here; the scan in `i18nscan.rs` finds literals that bypass it.
+
+use regolith_markdown_app_model::Catalog;
+
+const MESSAGES: &[(&str, &str)] = &[
+    ("editor.placeholder", "Start writing\u{2026}"),
+    ("outline.empty", "No headings"),
+    ("outline.title", "Outline"),
+    ("sidebar.empty", "This folder has no notes"),
+    ("sidebar.files", "Files"),
+    ("status.conflict", "{name} changed on disk. Nothing was saved."),
+    ("status.no_note", "No note is open"),
+    ("status.not_utf8", "{name} is not valid UTF-8 text, so it is not opened"),
+    ("status.opened", "Opened {name}"),
+    ("status.ready", "Ready"),
+    ("status.save_failed", "Could not save {name}: {reason}"),
+    ("status.saved", "Saved {name}"),
+    ("status.unresolved_link", "No note matches the link {target}"),
+    ("status.unsaved_kept", "{name} has unsaved changes; save or resolve before opening another note"),
+    ("status.vault_failed", "Could not open the folder: {reason}"),
+    ("title.unsaved", "unsaved"),
+];
+
+/// The English catalog, sorted by id.
+pub fn english_catalog() -> Catalog {
+    let mut messages: Vec<(String, String)> = MESSAGES
+        .iter()
+        .map(|(id, text)| (id.to_string(), text.to_string()))
+        .collect();
+    messages.sort();
+    Catalog {
+        locale: "en".to_string(),
+        messages,
+    }
+}

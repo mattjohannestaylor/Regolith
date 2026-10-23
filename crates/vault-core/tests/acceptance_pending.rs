@@ -12,7 +12,7 @@ use regolith_markdown_testkit::acceptance::pending;
 fn req_tpl_5_pending() {
     pending(
         "REQ-TPL-5",
-        r##"Dates and times use the local timezone. Month and weekday names follow the locale (REQ-SET-4). The template picker is a searchable list using the quick-switcher matcher (REQ-SRCH-10).  ACCEPTANCE: Golden expansion over a template fixture (every variable, format tokens, bracketed literals, unknown variables, frontmatter merge). Date edge cases: DST changes, leap day, year boundary, midnight rollover while the app stays open, formats containing slashes, characters invalid in paths. AC-DAILY-1: hash the vault tree before and after "Open today's note" followed by closing the untouched buffer; identical. Invoking the command twice opens the same note. Previous and next work across gaps in the dates."##,
+        r##"STILL PENDING (the local time zone and the template picker are written and tested). Month and weekday names follow the locale (REQ-SET-4): they need locale data, decided together with REQ-SET-4 (ICU4X or a catalog of names). ACCEPTANCE: Golden expansion over a template fixture (every variable, format tokens, bracketed literals, unknown variables, frontmatter merge). Date edge cases: DST changes, leap day, year boundary, midnight rollover while the app stays open, formats containing slashes, characters invalid in paths. AC-DAILY-1: hash the vault tree before and after "Open today's note" followed by closing the untouched buffer; identical. Invoking the command twice opens the same note. Previous and next work across gaps in the dates."##,
     );
 }
 
@@ -28,6 +28,6 @@ fn req_vlt_4_a_burst_of_ten_thousand_changes_ends_with_a_consistent_state() {
 fn req_vlt_8_pending() {
     pending(
         "REQ-VLT-8",
-        r##"Path edge cases: case-insensitive filesystems with two names differing by case; Unicode normalization (compare normalized, preserve the actual name); Windows reserved names, trailing dots and spaces, long paths; symlink loops; hidden files.  ACCEPTANCE: AC-VLT-1: hash the vault tree before and after open, index, browse and mode-switch; identical. AC-VLT-2: fault injection kills the process at each step of the save protocol; the file is always entirely old or entirely new. AC-VLT-3: a 10,000-file change burst (a git checkout) does not freeze the UI and ends with a consistent index. AC-VLT-4: rename matrix over link styles, case-insensitive pairs and Unicode names. AC-VLT-5: CI runs the path tests on macOS and Windows."##,
+        r##"STILL PENDING (the Windows-name, collision and symlink-loop checks are written and tested). Case-insensitive and normalizing file systems, long paths on Windows, and the full acceptance run: AC-VLT-1: hash the vault tree before and after open, index, browse and mode-switch; identical. AC-VLT-2: fault injection kills the process at each step of the save protocol; the file is always entirely old or entirely new. AC-VLT-3: a 10,000-file change burst (a git checkout) does not freeze the UI and ends with a consistent index. AC-VLT-4: rename matrix over link styles, case-insensitive pairs and Unicode names. AC-VLT-5: CI runs the path tests on macOS and Windows."##,
     );
 }

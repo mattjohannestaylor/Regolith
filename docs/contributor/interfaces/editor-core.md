@@ -52,3 +52,10 @@ The contract re-exports the `text-buffer` types that appear in its signatures (`
 not on `text-buffer` can name them. The `Editor` trait gains `to_bytes`, `is_dirty`, `mark_saved` and
 `reload`, which a document needs to save exact bytes, know whether it is dirty and reload from disk
 (REQ-VLT-5), and there is a constructor `open_editor(bytes)`.
+
+## Smart typing and paste (0.1.3, D51)
+
+`Editor::type_key(Key)` returns `Ok(None)` when the key has no smart meaning at the caret or a composition is
+active. `Editor::paste(payload, mode, options)` replaces the primary selection as one undo step. `PasteMode::Smart`
+asks `convert_paste` (a URL over a selection, spreadsheet data, HTML); `SmartConfirmed` is the same after the user
+confirmed a large conversion; `Plain` inserts `text/plain` untouched and never consults conversion (REQ-XLS-3).

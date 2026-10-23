@@ -41,6 +41,11 @@ pub(crate) fn apply(command: &Command, ctx: &TransformContext<'_>) -> Result<Tra
         .copied()
         .unwrap_or_else(|| Selection::caret(0));
     let outcome = run(command, &text, primary, ctx.newline.as_str())?;
+    Ok(to_transaction(outcome, ctx, &text, Origin::Command))
+}
+
+/// Turn an outcome into a transaction: map the non-primary selections through the edits.
+pub(crate) fn to_transaction(outcome: Outcome, ctx: &TransformContext<'_>, text: &str, origin: Origin) -> Transaction {
     let edits = normalize(outcome.edits);
     let mut after = vec![outcome.selection];
     for other in ctx.selections.iter().skip(1) {
@@ -54,7 +59,7 @@ pub(crate) fn apply(command: &Command, ctx: &TransformContext<'_>) -> Result<Tra
             Selection { anchor: e, head: s }
         });
     }
-    Ok(Transaction {
+    Transaction {
         changes: edits
             .into_iter()
             .map(|e| Change {
@@ -64,8 +69,8 @@ pub(crate) fn apply(command: &Command, ctx: &TransformContext<'_>) -> Result<Tra
             .collect(),
         selection_before: ctx.selections.to_vec(),
         selection_after: after,
-        origin: Origin::Command,
-    })
+        origin,
+    }
 }
 
 pub(crate) fn apply_to_str(

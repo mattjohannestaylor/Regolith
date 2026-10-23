@@ -10,7 +10,12 @@
 #![forbid(unsafe_code)]
 
 pub mod contract;
+#[cfg(feature = "hayro")]
+mod hayro_backend;
 mod json;
 mod logic;
 
 pub use contract::*;
+
+#[cfg(feature = "hayro")]
+pub use hayro_backend::HayroBackend;

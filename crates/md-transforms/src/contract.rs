@@ -175,6 +175,35 @@ pub fn apply_to_str(
     crate::run::apply_to_str(command, text, selection)
 }
 
+/// A key the smart-typing layer may handle (5.9, REQ-TBL-2, REQ-TBL-3, AC-ED-5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    /// Enter: continues or ends a list item; moves down a table row (appending one on the last row).
+    Enter,
+    /// Shift-Enter: on a typed header row, scaffolds the delimiter row and one body row.
+    ShiftEnter,
+    /// Backspace: removes a table body row whose cells are all empty.
+    Backspace,
+    /// A typed character; a new header cell grows the delimiter row and every body row in place.
+    Char(char),
+}
+
+/// Handle a key with smart behaviour and return the transaction that performs it (origin
+/// `Typing`, one undo step).
+///
+/// [`TransformError::NotApplicable`] means "no smart behaviour here": the caller performs the
+/// ordinary action for the key (insert the character, break the line, delete backwards).
+/// Nothing is smart inside a fenced code block, and the caller must not call this during IME
+/// composition (R4).
+pub fn apply_key(key: Key, ctx: &TransformContext<'_>) -> Result<Transaction, TransformError> {
+    crate::typing::apply_key(key, ctx)
+}
+
+/// The test-friendly form of [`apply_key`]: `(text, selection)` in, `(text, selection)` out.
+pub fn apply_key_to_str(key: Key, text: &str, selection: Selection) -> Result<(String, Selection), TransformError> {
+    crate::typing::apply_key_to_str(key, text, selection)
+}
+
 /// What a paste offers (REQ-XLS-1): plain text, and HTML when the source provides it.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct ClipboardPayload {

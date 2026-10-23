@@ -37,3 +37,9 @@ resize and aspect crop on tiny bitmaps with exact pixels.
 
 EXIF orientation and location stripping (needs JPEG fixtures), lossy encoders, SVG render goldens
 (resvg), annotation tools and free rotation, thumbnails (REQ-IMG-5), applying a batch.
+
+## PNG output (0.1.3, D53)
+
+PNG is written with an adaptive row filter (smallest sum of absolute values per row) and LZ77 with the fixed
+Huffman code. It is lossless and valid, and a round trip through the decoder in this crate is tested. JPEG, WebP
+and lossy encoding are not written.

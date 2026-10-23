@@ -11,6 +11,12 @@ publish = false
 name = "regolith"
 path = "src/main.rs"
 
+[features]
+# `cargo run -p regolith-markdown-app --features window` opens the window; without it the binary
+# stays headless so `cargo test --workspace` needs no graphics libraries.
+default = []
+window = ["regolith-markdown-app-ui/window"]
+
 [dependencies]
 regolith-markdown-text-buffer = { path = "../text-buffer" }
 regolith-markdown-syntax = { path = "../md-syntax" }

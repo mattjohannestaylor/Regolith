@@ -1170,3 +1170,28 @@ fn req_git_12_the_snapshot_ref_is_pushed_only_on_request() {
         "and it is still not a branch"
     );
 }
+
+// ---- REQ-GIT-9: authentication is git's own ------------------------------------------------------------
+
+#[test]
+fn req_git_9_credentials_are_never_stored_or_prompted_for_by_regolith() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut code = String::new();
+    for entry in std::fs::read_dir(&src).expect("src folder").flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "rs") {
+            for line in std::fs::read_to_string(&path).expect("source").lines() {
+                if !line.trim_start().starts_with("//") {
+                    code.push_str(&line.to_lowercase());
+                    code.push('\n');
+                }
+            }
+        }
+    }
+    for word in ["credential", "askpass", "password", "passphrase", "keyring", "ssh_auth_sock"] {
+        assert!(!code.contains(word), "the vcs crate must not handle `{word}`: git does");
+    }
+    // Git is told not to ask on a terminal Regolith cannot answer, so a missing credential is git's own
+    // error text in the log panel instead of a hang.
+    assert!(code.contains("git_terminal_prompt"), "prompts are switched off");
+}

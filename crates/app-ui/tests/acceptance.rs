@@ -544,3 +544,411 @@ fn req_vis_2_4_6_this_repository_passes_its_own_audit() {
         "no Material dependency, no raster asset, no blur, shadow or gradient effect"
     );
 }
+
+// ---- REQ-TOC-1, REQ-FOLD-2, REQ-CMD-6, REQ-VIS-1/3/4/6/7, REQ-SET-3: the models behind the window ----
+
+use regolith_markdown_app_model::{SettingsDoc, Value, default_settings, parse_chord};
+use regolith_markdown_app_ui::{
+    FileTreeState, ICON_GRID, ICONS, MAX_MOTION_MS, PRINT_BINDING, PathSeg, PrintBlock, PrintKind,
+    PrintSetup, RowKind, TreeAction, audit_hardcoded_ui_strings, build_outline, code_font_stack,
+    current_section, icon, is_raster_path, line_length_chars, motion_duration_ms, outline_rows,
+    paginate, parse_allowlist, parse_path, print_command_spec, print_palette, prose_font_stack,
+    raster_allowed, toggle_collapsed, ui_font_stack,
+};
+use regolith_markdown_syntax::scan;
+use regolith_markdown_vault_core::VaultPath;
+
+fn repo_root() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
+}
+
+const OUTLINE_NOTE: &str = "# A\ntext\n## B\nmore\n### C\n## D\n# E\nend\n";
+
+#[test]
+fn req_toc_1_headings_form_a_tree_with_sections_and_jump_targets() {
+    let o = build_outline(&scan(OUTLINE_NOTE).headings, OUTLINE_NOTE.len());
+    assert_eq!(o.nodes.len(), 2);
+    let a = &o.nodes[0];
+    assert_eq!((a.text.as_str(), a.level, a.children.len()), ("A", 1, 2));
+    assert_eq!(a.children[0].text, "B");
+    assert_eq!(a.children[0].children[0].text, "C");
+    assert_eq!(a.children[1].text, "D");
+    assert_eq!(o.nodes[1].text, "E");
+    let at = |needle: &str| OUTLINE_NOTE.find(needle).expect("in the note");
+    assert_eq!(a.children[0].offset, at("## B"), "a click jumps to the heading line");
+    assert_eq!(a.end, at("# E"), "a section ends where the next one of its level starts");
+    assert_eq!(a.children[0].end, at("## D"));
+    assert_eq!(o.nodes[1].end, OUTLINE_NOTE.len());
+    // A skipped level still nests.
+    let skip = "# A\n### C\n";
+    let o = build_outline(&scan(skip).headings, skip.len());
+    assert_eq!((o.nodes.len(), o.nodes[0].children.len()), (1, 1));
+}
+
+#[test]
+fn req_toc_1_the_current_section_follows_the_caret() {
+    let o = build_outline(&scan(OUTLINE_NOTE).headings, OUTLINE_NOTE.len());
+    let at = |needle: &str| OUTLINE_NOTE.find(needle).expect("in the note");
+    assert_eq!(current_section(&o, at("text")), Some(vec![0]));
+    assert_eq!(current_section(&o, at("more")), Some(vec![0, 0]));
+    assert_eq!(current_section(&o, at("### C") + 2), Some(vec![0, 0, 0]));
+    assert_eq!(current_section(&o, at("end")), Some(vec![1]));
+    assert_eq!(current_section(&o, OUTLINE_NOTE.len()), Some(vec![1]));
+    let intro = "intro\n# A\n";
+    let o = build_outline(&scan(intro).headings, intro.len());
+    assert_eq!(current_section(&o, 0), None, "before the first heading");
+}
+
+#[test]
+fn req_toc_1_the_tree_collapses_and_the_collapsed_node_carries_the_highlight() {
+    let o = build_outline(&scan(OUTLINE_NOTE).headings, OUTLINE_NOTE.len());
+    let in_c = OUTLINE_NOTE.find("### C").expect("heading") + 2;
+    let mut collapsed = BTreeSet::new();
+    let open = outline_rows(&o, &collapsed, in_c);
+    assert_eq!(open.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["A", "B", "C", "D", "E"]);
+    assert_eq!(open.iter().filter(|r| r.current).map(|r| r.text.as_str()).collect::<Vec<_>>(), ["C"]);
+    assert_eq!(open[2].depth, 2);
+    toggle_collapsed(&mut collapsed, &[0]);
+    let rows = outline_rows(&o, &collapsed, in_c);
+    assert_eq!(rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["A", "E"]);
+    assert!(rows[0].collapsed && rows[0].has_children && rows[0].current, "A stands for the hidden C");
+    toggle_collapsed(&mut collapsed, &[0]);
+    assert!(collapsed.is_empty());
+    toggle_collapsed(&mut collapsed, &[0, 0]);
+    let rows = outline_rows(&o, &collapsed, in_c);
+    assert_eq!(rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["A", "B", "D", "E"]);
+    assert!(rows[1].current, "B is collapsed over the caret's section");
+}
+
+fn vault_paths(list: &[&str]) -> Vec<VaultPath> {
+    list.iter().map(|p| VaultPath::new(p).expect("path")).collect()
+}
+
+#[test]
+fn req_fold_2_clicking_a_folder_opens_its_page_without_collapsing_it() {
+    let files = vault_paths(&["notes/index.md", "notes/a.md", "other/b.md", "z.md"]);
+    let mut tree = FileTreeState::default();
+    tree.expanded.insert("notes".to_string());
+    let action = tree.click_folder("notes", &files);
+    assert_eq!(action, TreeAction::OpenFolderPage("notes/index.md".to_string()));
+    assert!(tree.expanded.contains("notes"), "an open folder stays open");
+    tree.expanded.clear();
+    tree.click_folder("notes", &files);
+    assert!(tree.expanded.contains("notes"), "a closed folder opens");
+    assert_eq!(tree.click_chevron("notes"), TreeAction::None);
+    assert!(!tree.expanded.contains("notes"), "the chevron toggles");
+    tree.click_chevron("notes");
+    assert!(tree.expanded.contains("notes"));
+    // No page: nothing to open, so a click toggles.
+    assert_eq!(tree.click_folder("other", &files), TreeAction::None);
+    assert!(tree.expanded.contains("other"));
+    tree.click_folder("other", &files);
+    assert!(!tree.expanded.contains("other"));
+    assert_eq!(tree.click_file("z.md"), TreeAction::OpenFile("z.md".to_string()));
+}
+
+#[test]
+fn req_fold_2_the_folder_page_can_be_hidden_from_the_file_list() {
+    let files = vault_paths(&["notes/index.md", "notes/b.md", "notes/A.md", "other/x.md", "z.md"]);
+    let mut tree = FileTreeState::default();
+    tree.expanded.insert("notes".to_string());
+    let names = |t: &FileTreeState| t.rows(&files).into_iter().map(|r| (r.depth, r.name)).collect::<Vec<_>>();
+    let strings = |v: &[(usize, &str)]| v.iter().map(|(d, n)| (*d, n.to_string())).collect::<Vec<_>>();
+    assert_eq!(
+        names(&tree),
+        strings(&[(0, "notes"), (1, "A.md"), (1, "b.md"), (1, "index.md"), (0, "other"), (0, "z.md")]),
+        "folders first, then files, without regard to case"
+    );
+    tree.hide_folder_pages = true;
+    assert_eq!(
+        names(&tree),
+        strings(&[(0, "notes"), (1, "A.md"), (1, "b.md"), (0, "other"), (0, "z.md")])
+    );
+    let rows = tree.rows(&files);
+    assert_eq!(
+        rows[0].kind,
+        RowKind::Folder { expanded: true, page: Some("notes/index.md".to_string()) }
+    );
+}
+
+#[test]
+fn req_cmd_6_print_has_a_command_a_binding_that_does_not_clash_and_light_paper_colors() {
+    let spec = print_command_spec();
+    assert_eq!(spec.default_binding.as_deref(), Some(PRINT_BINDING));
+    assert!(parse_chord(PRINT_BINDING).is_ok());
+    assert_ne!(parse_chord(PRINT_BINDING).expect("chord"), parse_chord("Mod+Shift+P").expect("chord"), "the palette keeps its chord");
+    let mut registry = new_registry();
+    assert!(registry.register(spec.clone(), Box::new(|_| {})).is_ok());
+    assert!(!registry.is_enabled(&spec.id, &Context::with(&[])), "no note, no print");
+    assert!(registry.is_enabled(&spec.id, &Context::with(&["note.open"])));
+    let p = print_palette();
+    assert!(p.background.r >= 250 && p.background.g >= 250 && p.background.b >= 250, "paper is light");
+    assert!(regolith_markdown_app_model::contrast_ratio(p.text, p.background) >= 7.0);
+}
+
+struct Lcg(u64);
+
+impl Lcg {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 33) % n
+    }
+}
+
+fn random_blocks(rng: &mut Lcg) -> Vec<PrintBlock> {
+    let count = 1 + rng.below(40) as usize;
+    (0..count)
+        .map(|_| match rng.below(6) {
+            0 => PrintBlock::new(PrintKind::Heading, vec![24.0]),
+            1 => PrintBlock::new(PrintKind::Paragraph, vec![14.0; 1 + rng.below(12) as usize]),
+            2 => PrintBlock::new(PrintKind::ListItem, vec![14.0; 1 + rng.below(3) as usize]),
+            3 => PrintBlock::new(PrintKind::TableRow, vec![18.0]),
+            4 => PrintBlock::new(PrintKind::Image, vec![60.0 + rng.below(140) as f32]),
+            _ => PrintBlock::new(PrintKind::Code, vec![12.0; 1 + rng.below(30) as usize]),
+        })
+        .collect()
+}
+
+#[test]
+fn req_cmd_6_pages_never_split_a_line_and_keep_headings_with_what_follows() {
+    let setup = PrintSetup { page_height: 600.0, margin_top: 40.0, margin_bottom: 40.0 };
+    let mut rng = Lcg(7);
+    for round in 0..300 {
+        let blocks = random_blocks(&mut rng);
+        let pages = paginate(&blocks, &setup);
+        let mut placed: Vec<(usize, usize)> = Vec::new();
+        for page in &pages {
+            assert!(!page.items.is_empty(), "round {round}: no empty page");
+            let used: f32 = page
+                .items
+                .iter()
+                .map(|it| blocks[it.block].line_heights[it.lines.clone()].iter().sum::<f32>())
+                .sum();
+            assert!(used <= setup.usable() + 0.001 || page.overflow, "round {round}: a page overflows");
+            for it in &page.items {
+                for l in it.lines.clone() {
+                    placed.push((it.block, l));
+                }
+            }
+            let last = page.items.last().expect("not empty");
+            let is_final_block = last.block + 1 == blocks.len();
+            if blocks[last.block].kind == PrintKind::Heading && !is_final_block {
+                panic!("round {round}: a heading is alone at the foot of a page");
+            }
+        }
+        let expected: Vec<(usize, usize)> = blocks
+            .iter()
+            .enumerate()
+            .flat_map(|(i, b)| (0..b.line_heights.len()).map(move |l| (i, l)))
+            .collect();
+        assert_eq!(placed, expected, "round {round}: every line appears once, in order");
+    }
+}
+
+#[test]
+fn req_cmd_6_an_image_that_does_not_fit_moves_whole_and_a_huge_one_sits_alone() {
+    let setup = PrintSetup { page_height: 300.0, margin_top: 20.0, margin_bottom: 20.0 };
+    let blocks = vec![
+        PrintBlock::new(PrintKind::Paragraph, vec![14.0; 15]),
+        PrintBlock::new(PrintKind::Image, vec![120.0]),
+        PrintBlock::new(PrintKind::Image, vec![900.0]),
+    ];
+    let pages = paginate(&blocks, &setup);
+    assert_eq!(pages.len(), 3);
+    assert_eq!(pages[1].items[0].block, 1, "the image starts a page instead of being cut");
+    assert!(pages[2].overflow && pages[2].items.len() == 1);
+}
+
+#[test]
+fn req_vis_1_no_raster_file_exists_outside_the_allowlist() {
+    let root = repo_root();
+    let allow = parse_allowlist(&std::fs::read_to_string(root.join("scripts/raster-allowlist.txt")).unwrap_or_default());
+    fn walk(dir: &Path, root: &Path, allow: &[String], bad: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if p.file_name().is_some_and(|n| n == "target" || n == ".git") {
+                    continue;
+                }
+                walk(&p, root, allow, bad);
+            } else {
+                let rel = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+                if !raster_allowed(&rel, allow) {
+                    bad.push(rel);
+                }
+            }
+        }
+    }
+    let mut bad = Vec::new();
+    for top in ["crates", "assets"] {
+        walk(&root.join(top), &root, &allow, &mut bad);
+    }
+    assert!(bad.is_empty(), "raster files outside the allowlist: {bad:?}");
+    assert!(root.join("scripts/check_raster.py").exists(), "the CI check exists");
+}
+
+#[test]
+fn req_vis_7_raster_is_allowed_only_in_caches_and_on_the_allowlist() {
+    let allow = parse_allowlist("# comment\nassets/icons/app.ico  # the Windows icon\n\nassets/generated/\n");
+    assert_eq!(allow, vec!["assets/icons/app.ico".to_string(), "assets/generated/".to_string()]);
+    assert!(is_raster_path("a/b.PNG") && is_raster_path("x.webp") && !is_raster_path("x.svg") && !is_raster_path("png"));
+    assert!(raster_allowed(".regolith/cache/thumbs/ab.png", &allow), "derived thumbnails");
+    assert!(raster_allowed("assets/icons/app.ico", &allow));
+    assert!(raster_allowed("assets/generated/x/y.png", &allow));
+    assert!(raster_allowed("crates/app/src/main.rs", &allow), "not a raster file");
+    assert!(!raster_allowed("assets/logo.png", &allow), "a hand-made bitmap is refused");
+    assert!(!raster_allowed("crates/app-ui/icons/close.png", &allow));
+}
+
+#[test]
+fn req_vis_4_icons_are_vector_path_data_with_a_text_stand_in() {
+    assert!(ICONS.len() >= 10);
+    let mut names = BTreeSet::new();
+    for ic in ICONS {
+        assert!(names.insert(ic.name), "unique name {}", ic.name);
+        assert!(!ic.glyph.is_empty(), "{} has a text glyph", ic.name);
+        let segs = parse_path(ic.path).unwrap_or_else(|e| panic!("{}: {e}", ic.name));
+        assert!(matches!(segs.first(), Some(PathSeg::Move(..))), "{} starts with a move", ic.name);
+        for seg in segs {
+            let points: Vec<f32> = match seg {
+                PathSeg::Move(x, y) | PathSeg::Line(x, y) => vec![x, y],
+                PathSeg::Cubic(v) => v.to_vec(),
+                PathSeg::Close => vec![],
+            };
+            assert!(points.iter().all(|p| (0.0..=ICON_GRID).contains(p)), "{} stays on the grid", ic.name);
+        }
+    }
+    assert!(icon("close").is_some() && icon("nope").is_none());
+    assert!(parse_path("M 1 1 Q 2 2").is_err() && parse_path("L 1").is_err());
+}
+
+#[test]
+fn req_vis_6_motion_is_short_and_off_when_reduced() {
+    assert_eq!(motion_duration_ms(150, false), 150);
+    assert_eq!(motion_duration_ms(5000, false), MAX_MOTION_MS);
+    assert_eq!(motion_duration_ms(150, true), 0, "reduced motion means none");
+    assert!(MAX_MOTION_MS <= 250, "short");
+    let defaults = default_settings();
+    assert_eq!(defaults.get("appearance.reduced_motion"), Some(Value::Bool(false)));
+}
+
+#[test]
+fn req_vis_3_the_default_interface_font_is_proportional_and_the_three_fonts_are_independent() {
+    let mono = ["mono", "monospace", "courier"];
+    let stack = ui_font_stack("");
+    assert!(!stack.is_empty());
+    assert!(!stack[0].to_lowercase().contains("mono"), "the first choice is proportional: {stack:?}");
+    assert!(stack.iter().any(|f| f == "sans-serif"));
+    // The user can still choose a monospace interface.
+    assert_eq!(ui_font_stack("JetBrains Mono")[0], "JetBrains Mono");
+    assert!(code_font_stack("")[0].to_lowercase().contains(mono[0]), "code defaults to monospace");
+    assert!(!prose_font_stack("")[0].to_lowercase().contains(mono[0]));
+    let mut doc = default_settings();
+    assert_eq!(doc.get("fonts.ui"), Some(Value::Str(String::new())), "empty means the system default");
+    doc.set("fonts.prose", Value::Str("Charter".to_string()));
+    assert_eq!(doc.get("fonts.ui"), Some(Value::Str(String::new())));
+    assert_eq!(doc.get("fonts.code"), Some(Value::Str(String::new())));
+    assert_eq!(doc.get("fonts.prose"), Some(Value::Str("Charter".to_string())));
+}
+
+#[test]
+fn req_set_3_the_readable_line_length_has_a_default_a_limit_and_an_off_switch() {
+    assert_eq!(default_settings().get("editor.line_length"), Some(Value::Int(80)));
+    assert_eq!(line_length_chars(80), Some(80));
+    assert_eq!(line_length_chars(0), None);
+    assert_eq!(line_length_chars(-5), None);
+    assert_eq!(line_length_chars(9000), Some(400));
+}
+
+#[test]
+fn req_set_3_window_code_has_no_hard_coded_interface_strings() {
+    assert_eq!(audit_hardcoded_ui_strings(&repo_root()), vec![]);
+    let dir = TempDir::new("i18n").expect("tempdir");
+    let src = dir.path().join("crates/app-ui/src");
+    std::fs::create_dir_all(&src).expect("mkdir");
+    std::fs::write(
+        src.join("bad.rs"),
+        "fn f() {\n    div().child(\"Hello\");\n    div().child(msg(\"x\")); \n    div().child(\"ok\"); // i18n-ok: a glyph\n}\n",
+    )
+    .expect("write");
+    let found = audit_hardcoded_ui_strings(dir.path());
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].path, "crates/app-ui/src/bad.rs");
+}
+
+#[test]
+fn req_tpl_5_the_picker_uses_the_quick_switcher_matcher() {
+    use regolith_markdown_app_ui::template_choices;
+    use regolith_markdown_index::switch_match_score;
+    let templates: Vec<String> = ["Templates/Meeting notes.md", "Templates/Daily.md", "Templates/weekly review.md"]
+        .iter()
+        .map(|t| t.to_string())
+        .collect();
+    let all = template_choices(&templates, "");
+    assert_eq!(
+        all.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+        ["Daily", "Meeting notes", "weekly review"],
+        "an empty query lists everything by name"
+    );
+    let hits = template_choices(&templates, "mtg");
+    assert_eq!(hits.len(), 1, "a subsequence match, as the quick switcher does it");
+    assert_eq!(hits[0].path, "Templates/Meeting notes.md");
+    assert_eq!(Some(hits[0].score), switch_match_score("mtg", "Meeting notes"), "the very same matcher");
+    assert!(template_choices(&templates, "zzz").is_empty());
+    let day = template_choices(&templates, "DAI");
+    assert_eq!(day[0].name, "Daily", "case does not matter");
+}
+
+#[test]
+fn req_tpl_5_dates_come_from_the_local_time_zone() {
+    use regolith_markdown_app_ui::{civil_from_zoned, local_now};
+    let at = |hours: i8| {
+        let tz = jiff::tz::TimeZone::fixed(jiff::tz::offset(hours));
+        jiff::Timestamp::from_second(0).expect("timestamp").to_zoned(tz)
+    };
+    let tokyo = civil_from_zoned(&at(9));
+    assert_eq!((tokyo.date.year, tokyo.date.month, tokyo.date.day, tokyo.hour, tokyo.minute), (1970, 1, 1, 9, 0));
+    let new_york = civil_from_zoned(&at(-5));
+    assert_eq!(
+        (new_york.date.year, new_york.date.month, new_york.date.day, new_york.hour),
+        (1969, 12, 31, 19),
+        "the same instant is the previous evening west of Greenwich"
+    );
+    let now = local_now();
+    assert!((1..=12).contains(&now.date.month) && (1..=31).contains(&now.date.day));
+    assert!(now.hour < 24 && now.minute < 60 && now.second < 60);
+}
+
+#[test]
+fn req_set_4_the_window_uses_only_messages_the_catalog_has() {
+    use regolith_markdown_app_model::{lookup, pseudo_localize};
+    let catalog = regolith_markdown_app_ui::english_catalog();
+    let mut ids: Vec<&str> = catalog.messages.iter().map(|(id, _)| id.as_str()).collect();
+    let sorted = {
+        let mut copy = ids.clone();
+        copy.sort();
+        copy
+    };
+    assert_eq!(ids, sorted, "the catalog is sorted by id");
+    ids.dedup();
+    assert_eq!(ids.len(), catalog.messages.len(), "no id twice");
+    let source = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/window.rs")).expect("window source");
+    let mut used: Vec<String> = Vec::new();
+    for marker in ["msg(\"", "msgf(\"", "lookup(&catalog, \""] {
+        for (at, _) in source.match_indices(marker) {
+            let rest = &source[at + marker.len()..];
+            used.push(rest[..rest.find('"').expect("closing quote")].to_string());
+        }
+    }
+    assert!(used.len() >= 10, "the scan finds the window's messages: {used:?}");
+    for id in &used {
+        assert!(lookup(&catalog, id).is_some(), "the window asks for `{id}`, which the catalog lacks");
+    }
+    let pseudo = pseudo_localize(&catalog);
+    assert_eq!(pseudo.messages.len(), catalog.messages.len());
+    assert!(
+        pseudo.messages.iter().all(|(_, text)| text.starts_with('[') && text.ends_with(']')),
+        "the pseudo-locale wraps every message"
+    );
+}

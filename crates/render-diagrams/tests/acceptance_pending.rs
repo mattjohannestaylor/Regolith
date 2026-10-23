@@ -12,7 +12,7 @@ use regolith_markdown_testkit::acceptance::pending;
 fn req_dgm_1_pending() {
     pending(
         "REQ-DGM-1",
-        r##"Mermaid fences render natively to SVG and are displayed as vector content (HC-9, D31: the toolkit may rasterize at the final GPU stage). Pre-rendered bitmap caches of diagrams are not allowed. `[V]` Several pure-Rust renderers now exist: mermaid-rs-renderer (claims 23 diagram types), ariel-rs (28), rusty-mermaid (25), mmdflux. writ uses mermaid-rs-renderer. Fidelity is unmeasured (D11)."##,
+        r##"PARTLY DONE: `MermaidBackend` renders to SVG (run `cargo test -p regolith-markdown-render-diagrams --features mermaid`); showing it in the editor needs the bitmap ruling of D56. Mermaid fences render natively to SVG and are displayed as vector content (HC-9, D31: the toolkit may rasterize at the final GPU stage). Pre-rendered bitmap caches of diagrams are not allowed. `[V]` Several pure-Rust renderers now exist: mermaid-rs-renderer (claims 23 diagram types), ariel-rs (28), rusty-mermaid (25), mmdflux. writ uses mermaid-rs-renderer. Fidelity is unmeasured (D11)."##,
     );
 }
 

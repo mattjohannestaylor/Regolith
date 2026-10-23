@@ -288,6 +288,63 @@ pub fn resolve_link_among(
     crate::resolve::resolve(from, link, candidates)
 }
 
+/// Which syntax a new link is written in (REQ-LNK-4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NewLinkSyntax {
+    /// `[[target]]`
+    Wikilink,
+    /// `[text](target)`
+    Markdown,
+}
+
+/// How much of the path a new link carries (REQ-LNK-4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NewLinkPath {
+    /// The fewest trailing path parts that still reach the file.
+    Shortest,
+    /// Relative to the note that holds the link.
+    Relative,
+    /// From the vault root.
+    Absolute,
+}
+
+/// The setting that decides how new links are written (REQ-LNK-4). Default: wikilink, shortest path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NewLinkFormat {
+    /// Wikilink or markdown link.
+    pub syntax: NewLinkSyntax,
+    /// Path style.
+    pub path: NewLinkPath,
+}
+
+impl Default for NewLinkFormat {
+    fn default() -> Self {
+        NewLinkFormat {
+            syntax: NewLinkSyntax::Wikilink,
+            path: NewLinkPath::Shortest,
+        }
+    }
+}
+
+/// The text of a new link from `from` to `target` (REQ-LNK-4). `embed` writes `![[...]]` or
+/// `![...](...)`. The result always resolves back to `target` among `candidates` (which must
+/// contain it): the configured style is used when it can say which file is meant, and otherwise an
+/// absolute markdown link is written `[A]`. Notes lose `.md` in a wikilink and keep it in a
+/// markdown link.
+///
+/// Implemented in `src/newlink.rs`. Written, not compiled.
+pub fn format_new_link(
+    format: &NewLinkFormat,
+    from: &VaultPath,
+    target: &VaultPath,
+    fragment: Option<&LinkFragment>,
+    alias: Option<&str>,
+    embed: bool,
+    candidates: &[LinkCandidate],
+) -> String {
+    crate::newlink::format(format, from, target, fragment, alias, embed, candidates)
+}
+
 /// A vault: files, links, safety.
 pub trait Vault {
     /// The vault root on disk.

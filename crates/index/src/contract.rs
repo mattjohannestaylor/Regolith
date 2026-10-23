@@ -217,6 +217,15 @@ impl Default for SearchOptions {
     }
 }
 
+/// Score `pattern` against `text` with the quick switcher's matcher (REQ-SRCH-10, REQ-TPL-5): both are
+/// folded first (Unicode normalization, case). `None` is no match; larger is better. Pure.
+///
+/// Implemented in `src/fuzzy.rs`. Written, not compiled.
+pub fn switch_match_score(pattern: &str, text: &str) -> Option<u32> {
+    use regolith_markdown_vault_core::fold_name;
+    crate::fuzzy::subsequence_score(&fold_name(pattern.trim()), &fold_name(text))
+}
+
 /// What a quick-switcher candidate matched on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SwitchField {

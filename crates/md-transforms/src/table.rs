@@ -439,6 +439,125 @@ pub(crate) fn command(
     })
 }
 
+/// Enter inside a table: move down a row; on the last row append one (REQ-TBL-2).
+pub(crate) fn enter(text: &str, sel: Selection, nl: &str) -> Result<Outcome, TransformError> {
+    let loc = locate(text, sel.head).ok_or(TransformError::NotApplicable)?;
+    let (r, c) = loc.caret;
+    if r + 1 < loc.starts.len() {
+        return Ok(Outcome::unchanged(Selection::caret(loc.starts[r + 1][c])));
+    }
+    command(text, sel, TableCommand::InsertRow { below: true }, nl)
+}
+
+/// Shift-Enter on a typed header row that is not yet a table: scaffold the delimiter row and one
+/// empty body row, and put the caret in the first body cell (REQ-TBL-2).
+pub(crate) fn shift_enter(text: &str, sel: Selection, nl: &str) -> Result<Outcome, TransformError> {
+    if locate(text, sel.head).is_some() {
+        return Err(TransformError::NotApplicable);
+    }
+    let lines = lines_of(text);
+    let i = line_index_at(&lines, sel.head);
+    let l = lines[i];
+    let line = &text[l.start..l.end];
+    if line.trim().is_empty() || !has_pipe(line) {
+        return Err(TransformError::NotApplicable);
+    }
+    let headers = split_cells(line);
+    if headers.is_empty() {
+        return Err(TransformError::NotApplicable);
+    }
+    let n = headers.len();
+    let table = Table::new(headers, vec![empty_row(n)]);
+    let rendered = table.render(nl);
+    let mut new_text = rendered.text.clone();
+    let next_has_text = lines
+        .get(i + 1)
+        .is_some_and(|nx| !text[nx.start..nx.end].trim().is_empty());
+    if next_has_text {
+        new_text.push_str(nl);
+    }
+    let edits: Vec<Edit> = minimal_replace(text, l.start..l.end, &new_text).into_iter().collect();
+    Ok(Outcome {
+        edits,
+        selection: Selection::caret(l.start + rendered.cell_starts[1][0]),
+    })
+}
+
+/// Backspace in a body row whose cells are all empty removes the row; the caret goes to the row
+/// above in the same column (REQ-TBL-3).
+pub(crate) fn backspace(text: &str, sel: Selection) -> Result<Outcome, TransformError> {
+    let loc = locate(text, sel.head).ok_or(TransformError::NotApplicable)?;
+    let (r, c) = loc.caret;
+    if r == 0 || !loc.table.rows[r - 1].iter().all(String::is_empty) {
+        return Err(TransformError::NotApplicable);
+    }
+    let lines = lines_of(text);
+    let idx = line_index_at(&lines, sel.head);
+    let l = lines[idx];
+    let range = if l.full_end > l.end {
+        l.start..l.full_end
+    } else {
+        lines[idx - 1].end..l.end
+    };
+    Ok(Outcome {
+        edits: vec![Edit::delete(range)],
+        selection: Selection::caret(loc.starts[r - 1][c]),
+    })
+}
+
+/// Typing `c` over the selection. If the character lands in a header row and makes it wider than
+/// the delimiter row or a body row, those rows grow in place by the missing cells (REQ-TBL-3).
+/// Otherwise nothing special happens and the caller inserts the character itself.
+pub(crate) fn grow_on_char(text: &str, sel: Selection, c: char) -> Result<Outcome, TransformError> {
+    let r = sel.range();
+    let mut new_text = String::with_capacity(text.len() + 8);
+    new_text.push_str(&text[..r.start]);
+    new_text.push(c);
+    new_text.push_str(&text[r.end..]);
+    let caret_new = r.start + c.len_utf8();
+    let loc = locate(&new_text, caret_new).ok_or(TransformError::NotApplicable)?;
+    if loc.caret.0 != 0 {
+        return Err(TransformError::NotApplicable);
+    }
+    let lines = lines_of(&new_text);
+    let head = line_index_at(&lines, loc.range.start);
+    let last = line_index_at(&lines, loc.range.end);
+    if head != line_index_at(&lines, caret_new) {
+        return Err(TransformError::NotApplicable);
+    }
+    let wanted = split_cells(&new_text[lines[head].start..lines[head].end]).len();
+    let delta = c.len_utf8() as isize - (r.end - r.start) as isize;
+    let mut edits = vec![Edit::replace(r.clone(), &c.to_string())];
+    let mut grown = false;
+    for (j, line) in lines.iter().enumerate().take(last + 1).skip(head + 1) {
+        let row = &new_text[line.start..line.end];
+        let have = split_cells(row).len();
+        if have >= wanted {
+            continue;
+        }
+        let trimmed = row.trim_end();
+        let ends_with_pipe = trimmed.ends_with('|') && !trimmed.ends_with("\\|");
+        let mut suffix = String::new();
+        if !ends_with_pipe {
+            suffix.push_str(" |");
+        }
+        let unit = if j == head + 1 { " --- |" } else { " |" };
+        for _ in have..wanted {
+            suffix.push_str(unit);
+        }
+        let at_new = line.start + trimmed.len();
+        edits.push(Edit::insert((at_new as isize - delta) as usize, &suffix));
+        grown = true;
+    }
+    if !grown {
+        return Err(TransformError::NotApplicable);
+    }
+    Ok(Outcome {
+        edits,
+        selection: Selection::caret(caret_new),
+    })
+}
+
 fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")

@@ -10,6 +10,11 @@
 #![forbid(unsafe_code)]
 
 pub mod contract;
+#[cfg(feature = "mermaid")]
+mod mermaid_backend;
 mod service;
 
 pub use contract::*;
+
+#[cfg(feature = "mermaid")]
+pub use mermaid_backend::MermaidBackend;

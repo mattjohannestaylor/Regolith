@@ -50,3 +50,12 @@ Pure helpers for daily notes, templates and folder pages are here too (`daily_no
   a burst too large sets `NeedsReconcile`. The tests wait up to 5 seconds, so two of them are slow.
 - **Creating a file creates its missing parent folders** (REQ-DAILY-1: a slash in the date format makes
   subfolders on demand); nothing else is created if the save fails. Added while writing `workspace`, with a test.
+
+## New links (0.1.3, REQ-LNK-4, D52)
+
+`format_new_link(format, from, target, fragment, alias, embed, candidates)` writes a link in the configured
+syntax (`Wikilink` or `Markdown`) and path style (`Shortest`, `Relative`, `Absolute`). Each candidate text is
+probed with `resolve_link_among`; the first that resolves to the target wins. If none does (a wikilink cannot
+name the vault root), an absolute markdown link is written `[A]`. Notes lose `.md` in a wikilink and keep it in a
+markdown link. Default: wikilink, shortest path. A property test checks every syntax, style, pair of notes and
+embed flag against the real resolver.

@@ -12,5 +12,7 @@
 pub mod contract;
 mod ops;
 mod png;
+mod thumbnail;
 
 pub use contract::*;
+pub use thumbnail::*;

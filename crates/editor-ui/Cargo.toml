@@ -10,8 +10,17 @@ publish = false
 [dependencies]
 regolith-markdown-editor-core = { path = "../editor-core" }
 
-# The GUI toolkit is added after Gate 1 validates D1 and D2:
-# gpui = { version = "=0.3.8", package = "gpui-pre" }   (R2: pinned snapshot)
+# The window toolkit (D1, D2), opt-in so every other build and test stays headless (INV-ARCH-1).
+# Owner approved the dependencies on 2026-10-22. Licences per crates.io: gpui-pre Apache-2.0,
+# zorite-editor MIT; confirm with `cargo deny` (the owner runs it, D54).
+# R2: gpui-pre is pinned to the exact snapshot that gpui-component 0.7 and 0.8 also require (=0.3.9;
+# the specification's earlier =0.3.8 cannot be combined with them).
+gpui = { version = "=0.3.9", package = "gpui-pre", optional = true }
+zorite-editor = { version = "0.11", optional = true }
+
+[features]
+default = []
+window = ["dep:gpui", "dep:zorite-editor"]
 
 [dev-dependencies]
 regolith-markdown-testkit = { path = "../testkit" }

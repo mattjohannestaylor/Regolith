@@ -178,3 +178,27 @@ mod tests {
         assert_ne!(FontRole::Code, FontRole::Ui);
     }
 }
+
+// ---- the palette the editor view is styled from (REQ-ED-4, REQ-SET-2) -----------------------------------
+
+/// The colors the editor view needs, as `0xRRGGBB`. `editor-ui` depends on `editor-core` only, so the
+/// shell fills this from its theme tokens instead of this crate reading a theme.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EditorPalette {
+    /// Page background.
+    pub background: u32,
+    /// A raised surface (menus, code).
+    pub surface: u32,
+    /// Body text.
+    pub text: u32,
+    /// Secondary text and syntax markers.
+    pub muted: u32,
+    /// Accent.
+    pub accent: u32,
+    /// Lines and borders.
+    pub border: u32,
+    /// Links.
+    pub link: u32,
+    /// Errors and destructive actions.
+    pub error: u32,
+}

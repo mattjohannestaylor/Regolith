@@ -9,8 +9,8 @@
 //! in `docs/contributor/interfaces/editor-core.md`.
 
 use regolith_markdown_editor_core::{
-    Affinity, DecorationKind, Editor, EditorError, EditorMode, FindQuery, Segment, WidgetKind,
-    concealed_ranges, new_editor,
+    Affinity, ClipboardPayload, DecorationKind, Editor, EditorError, EditorMode, FindQuery, Key, PasteMode,
+    PasteOptions, PasteResult, Segment, WidgetKind, concealed_ranges, new_editor,
 };
 use regolith_markdown_testkit::rng::{DEFAULT_SEED, Rng};
 use regolith_markdown_testkit::roundtrip::load_corpus;
@@ -643,4 +643,151 @@ fn inv_ed_4_display_lines_tile_the_source_without_gaps() {
             );
         }
     }
+}
+
+// ---- 5.9: smart typing and paste (REQ-XLS-3) -----------------------------------------------------
+
+fn plain_payload(text: &str) -> ClipboardPayload {
+    ClipboardPayload {
+        plain: Some(text.to_string()),
+        html: None,
+    }
+}
+
+#[test]
+fn req_xls_3_the_plain_paste_shortcut_always_bypasses_conversion() {
+    let tsv = "a\tb\n1\t2";
+    let options = PasteOptions::default();
+    let mut smart = editor_with("", caret(0));
+    let done = smart
+        .paste(&plain_payload(tsv), PasteMode::Smart, &options)
+        .expect("smart paste");
+    assert!(matches!(done, PasteResult::Done(_)));
+    assert!(smart.text().contains("---"), "spreadsheet text becomes a table: {:?}", smart.text());
+    let mut plain = editor_with("", caret(0));
+    plain
+        .paste(&plain_payload(tsv), PasteMode::Plain, &options)
+        .expect("plain paste");
+    assert_eq!(plain.text(), tsv, "the plain-paste shortcut inserts the text untouched");
+    // A URL over a selection: smart makes a link, plain replaces the selection.
+    let url = plain_payload("https://example.com");
+    let mut e = editor_with("see text here", sel(4, 8));
+    e.paste(&url, PasteMode::Smart, &options).expect("smart paste");
+    assert!(e.text().contains("](https://example.com)"), "got {:?}", e.text());
+    let mut e = editor_with("see text here", sel(4, 8));
+    e.paste(&url, PasteMode::Plain, &options).expect("plain paste");
+    assert_eq!(e.text(), "see https://example.com here");
+}
+
+#[test]
+fn req_xls_3_a_paste_is_one_undo_step_and_large_ones_ask_first() {
+    let options = PasteOptions {
+        confirm_above_cells: 2,
+        ..PasteOptions::default()
+    };
+    let tsv = plain_payload("a\tb\n1\t2");
+    let mut e = editor_with("start ", caret(6));
+    let asked = e.paste(&tsv, PasteMode::Smart, &options).expect("paste");
+    assert_eq!(asked, PasteResult::NeedsConfirmation { cells: 4 });
+    assert_eq!(e.text(), "start ", "asking changes nothing");
+    let done = e.paste(&tsv, PasteMode::SmartConfirmed, &options).expect("confirmed");
+    assert!(matches!(done, PasteResult::Done(_)));
+    assert!(e.text().contains("---"));
+    e.undo().expect("one step");
+    assert_eq!(e.text(), "start ", "the whole conversion is one undo step");
+    let nothing = e
+        .paste(&ClipboardPayload::default(), PasteMode::Plain, &options)
+        .expect("paste");
+    assert_eq!(nothing, PasteResult::NothingToPaste);
+    e.set_mode(EditorMode::Reading);
+    assert_eq!(
+        e.paste(&tsv, PasteMode::Plain, &options),
+        Err(EditorError::ReadOnly)
+    );
+}
+
+#[test]
+fn req_cmd_3_smart_keys_are_one_undo_step_and_off_while_composing() {
+    let mut e = editor_with("- a", caret(3));
+    let applied = e.type_key(Key::Enter).expect("enter");
+    assert!(applied.is_some());
+    assert_eq!(e.text(), "- a\n- ");
+    assert_eq!(e.selections()[0], caret(6));
+    assert!(e.type_key(Key::Char('x')).expect("char").is_none(), "no smart meaning: caller inserts");
+    assert_eq!(e.text(), "- a\n- ");
+    e.undo().expect("undo");
+    assert_eq!(e.text(), "- a", "continuing a list is one undo step");
+    e.set_selections(vec![caret(3)]);
+    e.set_composition(true);
+    assert!(e.type_key(Key::Enter).expect("enter").is_none());
+    assert_eq!(e.text(), "- a", "R4: smart typing is off during composition");
+    e.set_composition(false);
+    e.set_mode(EditorMode::Reading);
+    assert_eq!(e.type_key(Key::Enter), Err(EditorError::ReadOnly));
+}
+
+// ---- REQ-TOC-2: `[TOC]` is a live table of contents, never generated text ----------------------------
+
+#[test]
+fn req_toc_2_a_toc_line_is_a_widget_outside_and_source_inside_and_the_text_never_changes() {
+    let text = "# A\n\n[TOC]\n\n## B\n\nbody\n";
+    let at = text.find("[TOC]").expect("the line");
+    let toc = |e: &dyn Editor| {
+        e.decorations(0..text.len())
+            .iter()
+            .filter(|d| d.kind == DecorationKind::BlockWidget(WidgetKind::Toc))
+            .map(|d| d.range.clone())
+            .collect::<Vec<_>>()
+    };
+    let outside = editor_with(text, caret(0));
+    assert_eq!(toc(outside.as_ref()), vec![at..at + 5], "drawn while the caret is elsewhere");
+    assert_eq!(outside.text(), text, "drawing it generates no text");
+    let inside = editor_with(text, caret(at + 2));
+    assert!(toc(inside.as_ref()).is_empty(), "the source shows while the caret is in the line");
+    // Not inside code, and not when other text shares the paragraph.
+    let fenced = "```\n[TOC]\n```\n";
+    assert!(toc(editor_with(fenced, caret(fenced.len())).as_ref()).is_empty());
+    let mixed = "see [TOC] here\n";
+    assert!(toc(editor_with(mixed, caret(mixed.len())).as_ref()).is_empty());
+}
+
+// ---- REQ-ED-14: the benchmark (run by the owner; thresholds are the budgets of 7.5) --------------------
+
+#[test]
+fn req_ed_14_a_5_mb_note_opens_and_edits_within_budget() {
+    use std::time::Instant;
+    // A benchmark, not a unit test: it measures only when asked, because debug builds are many times
+    // slower than the budgets assume. Run it with
+    //   REGOLITH_BENCH=1 cargo test --release -p regolith-markdown-editor-core req_ed_14 -- --nocapture
+    if std::env::var_os("REGOLITH_BENCH").is_none() {
+        println!("REQ-ED-14 benchmark skipped: set REGOLITH_BENCH=1 and run in release mode");
+        return;
+    }
+    let note = regolith_markdown_testkit::notes::f3(DEFAULT_SEED);
+    let lines = note.text.lines().count();
+    let bytes = note.text.len();
+
+    let t = Instant::now();
+    let mut e = new_editor(&note.text);
+    let open_ms = t.elapsed().as_secs_f64() * 1000.0;
+
+    // Edit in the middle, 300 single-character edits, timing each one together with the decorations of
+    // a screenful around the caret: what a keystroke costs before the toolkit paints.
+    let mid = note.text[..bytes / 2].rfind('\n').map_or(0, |i| i + 1);
+    let mut at = mid;
+    let mut samples: Vec<f64> = Vec::with_capacity(300);
+    for _ in 0..300 {
+        let t = Instant::now();
+        e.apply(Transaction::single(at..at, "x", caret(at + 1), Origin::Typing)).expect("typing");
+        let view_end = (at + 4000).min(e.text().len());
+        let _ = e.decorations(at.saturating_sub(2000)..view_end);
+        samples.push(t.elapsed().as_secs_f64() * 1000.0);
+        at += 1;
+    }
+    samples.sort_by(|a, b| a.partial_cmp(b).expect("no NaN"));
+    let p99 = samples[(samples.len() * 99) / 100];
+    println!("REQ-ED-14: {bytes} bytes, {lines} lines; open {open_ms:.1} ms; edit p50 {:.2} ms, p99 {p99:.2} ms", samples[samples.len() / 2]);
+    // Budgets of 7.5: a 1 MB note opens in 300 ms, so 5 MB gets 5x that [A]; a keystroke has 16 ms [A].
+    assert!(open_ms <= 1500.0, "opening {bytes} bytes took {open_ms:.1} ms");
+    assert!(p99 <= 16.0, "edit p99 {p99:.2} ms");
 }

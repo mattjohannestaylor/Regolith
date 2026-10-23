@@ -16,5 +16,6 @@ mod inline;
 mod paste;
 mod run;
 mod table;
+mod typing;
 
 pub use contract::*;

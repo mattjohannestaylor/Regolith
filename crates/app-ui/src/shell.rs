@@ -354,7 +354,7 @@ pub(crate) fn audit(root: &Path) -> Vec<Violation> {
                 found.push(Violation {
                     rule: "REQ-VIS-2".to_string(),
                     path: rel.clone(),
-                    detail: "the source mentions a Material component".to_string(),
+                    detail: "the source mentions a component of the excluded design system".to_string(),
                 });
             }
         }

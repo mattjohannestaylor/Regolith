@@ -295,6 +295,13 @@ pub(crate) fn compute(inp: &Inputs<'_>) -> Vec<Decoration> {
                     out.push(widget(r.clone(), DecorationKind::BlockWidget(WidgetKind::Table)));
                 }
             }
+            NodeKind::Paragraph => {
+                // A `[TOC]` line alone in its paragraph is drawn as a table of contents while no
+                // endpoint is in it; the text itself is never changed (REQ-TOC-2).
+                if !touches(&r) && inp.text.slice(r.clone()).trim() == "[TOC]" {
+                    out.push(widget(r.clone(), DecorationKind::BlockWidget(WidgetKind::Toc)));
+                }
+            }
             NodeKind::MathBlock => {
                 if !touches(&r) {
                     out.push(widget(r.clone(), DecorationKind::BlockWidget(WidgetKind::Math)));

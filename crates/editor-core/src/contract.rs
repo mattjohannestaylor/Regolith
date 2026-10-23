@@ -21,6 +21,35 @@ pub use regolith_markdown_text_buffer::{
     Selection, Transaction, Version,
 };
 use regolith_markdown_transforms::{Command, TransformError};
+// The smart-input types that appear in this crate's signatures (5.9).
+pub use regolith_markdown_transforms::{ClipboardPayload, Key, PasteOptions};
+
+/// How a paste is performed (5.9, REQ-XLS-1 to REQ-XLS-3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PasteMode {
+    /// Convert where a conversion applies: a URL over a selection, spreadsheet data, HTML.
+    Smart,
+    /// The user confirmed a large conversion that [`PasteResult::NeedsConfirmation`] asked about.
+    SmartConfirmed,
+    /// The plain-paste shortcut: the `text/plain` payload is inserted as it is. Conversion is never
+    /// consulted (REQ-XLS-3).
+    Plain,
+}
+
+/// What a paste did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PasteResult {
+    /// The text was inserted, converted or not. One undo step.
+    Done(Applied),
+    /// A conversion exists but is large; nothing changed. Ask, then paste with
+    /// [`PasteMode::SmartConfirmed`] (REQ-XLS-2).
+    NeedsConfirmation {
+        /// Number of cells.
+        cells: usize,
+    },
+    /// The payload had nothing this mode can insert (no `text/plain`).
+    NothingToPaste,
+}
 
 /// The three modes of REQ-ED-1. Switching keeps caret, selection, scroll and undo history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +116,9 @@ pub enum WidgetKind {
     Properties,
     /// A footnote definition area.
     Footnote,
+    /// A `[TOC]` line drawn as a live, clickable table of contents (REQ-TOC-2). The source line is
+    /// never replaced by generated text; the entries come from the note's headings.
+    Toc,
 }
 
 /// Identifies a widget instance for the providers (images, diagrams).
@@ -319,6 +351,20 @@ pub trait Editor {
     /// A widget edit (REQ-ED-6): toggle the task box whose `[` is at `checkbox_offset`. The edit
     /// replaces exactly the one status character and nothing else, as one undo step. A space becomes
     /// `x`; `x` and `X` become a space; any other status becomes `x` `[A]`.
+    /// Handle a key that has smart behaviour here (list continuation, table Enter, Shift-Enter,
+    /// Backspace and header growth, 5.9). `Ok(None)` means the key has no smart meaning at the caret,
+    /// or a composition is active (R4): the caller does the ordinary thing. One undo step.
+    fn type_key(&mut self, key: Key) -> Result<Option<Applied>, EditorError>;
+
+    /// Paste over the primary selection as one undo step (5.9). `PasteMode::Plain` never converts
+    /// (REQ-XLS-3).
+    fn paste(
+        &mut self,
+        payload: &ClipboardPayload,
+        mode: PasteMode,
+        options: &PasteOptions,
+    ) -> Result<PasteResult, EditorError>;
+
     fn toggle_task(&mut self, checkbox_offset: usize) -> Result<Applied, EditorError>;
 
     /// Undo one step, restoring the selection.
