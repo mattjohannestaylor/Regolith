@@ -21,7 +21,15 @@ agent to. The owner should decide whether to keep the results. What the commands
 If the owner wants the old, unformatted state back, nothing else depends on the formatting; the testkit fix and
 the digests are worth keeping. **Owner decision, 2026-10-21 (D54): never run Rust commands in the agent's sandbox.**
 
-## 0b. State of 0.1.3 (written, not compiled)
+## 0b. State of 0.1.4 (written, barely compiled)
+
+**0.1.4:** the owner's first `cargo check` stopped at `crates/app-ui/Cargo.toml`: the `jiff` line had been put under
+`[features]` instead of `[dependencies]`. Fixed. Every manifest was then parsed with Python's `tomllib` and each
+feature entry checked against the dependencies it names (no cargo needed). Cargo got no further than manifest
+loading, so no Rust source has been type-checked yet. `cargo deny` is not installed on the owner's machine:
+`cargo install cargo-deny` first.
+
+### What 0.1.3 added (the rest of this section)
 
 No `cargo`, `rustc`, `rustfmt` or `clippy` was run, and none ever will be in the agent's sandbox (D54). Everything
 below was written by reading the tests, the code and, for the window, the published API notes of zorite-editor 0.11.2

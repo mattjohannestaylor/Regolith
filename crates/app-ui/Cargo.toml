@@ -31,12 +31,12 @@ gpui = { version = "=0.3.9", package = "gpui-pre", optional = true }
 gpui_platform = { version = "=0.3.9", package = "gpui-pre-platform", optional = true, features = ["wayland", "x11", "font-kit", "runtime_shaders"] }
 zorite-editor = { version = "0.11", optional = true }
 
+# Local time zone for templates (REQ-TPL-5): jiff is MIT OR Unlicense (owner approved 2026-10-22).
+jiff = "0.2"
+
 [features]
 default = []
 window = ["dep:gpui", "dep:gpui_platform", "dep:zorite-editor", "regolith-markdown-editor-ui/window", "regolith-markdown-render-diagrams/mermaid", "regolith-markdown-pdf-core/hayro"]
-
-# Local time zone for templates (REQ-TPL-5): jiff is MIT OR Unlicense (owner approved 2026-10-22).
-jiff = "0.2"
 
 [dev-dependencies]
 regolith-markdown-testkit = { path = "../testkit" }
