@@ -5,7 +5,7 @@
 #   scripts/rlog.sh test cargo test --workspace --no-fail-fast
 #
 # The log goes to the folder that holds the repository (override with REGOLITH_LOG_DIR) as
-# NAME-YYYY-MM-DD_HHMMSS.txt, and NAME-latest.txt points at the newest one. Colour codes are
+# NAME-YYYY-MM-DD_HHMMSS.txt. One plain file per run; nothing else is created. Colour codes are
 # stripped, a header records the command and the version, and the exit status is the last line.
 # The command's own exit status is returned, so it can sit in a script or a `&&` chain.
 set -uo pipefail
@@ -34,6 +34,5 @@ file="$dir/${name}-$(date +%Y-%m-%d_%H%M%S).txt"
 status=${PIPESTATUS[0]}
 
 echo "# exit status: $status" | tee -a "$file"
-ln -sf "$file" "$dir/${name}-latest.txt"
 echo "log written: $file" >&2
 exit "$status"

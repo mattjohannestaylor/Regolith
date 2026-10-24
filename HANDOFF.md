@@ -21,7 +21,16 @@ agent to. The owner should decide whether to keep the results. What the commands
 If the owner wants the old, unformatted state back, nothing else depends on the formatting; the testkit fix and
 the digests are worth keeping. **Owner decision, 2026-10-21 (D54): never run Rust commands in the agent's sandbox.**
 
-## 0b. State of 0.1.10 (723 tests pass; `cargo deny`: bans, licences and sources ok, advisories failing)
+## 0b. State of 0.1.11 (724 tests pass, 0 real failures; window feature compiles; `cargo deny`: advisories failing)
+
+**0.1.11:** `scripts/rlog.sh` no longer makes a `-latest` symlink; one plain file per run. From the owner's logs of
+2026-10-24: `cargo check --workspace --all-targets` and `cargo check -p regolith-markdown-app --features window`
+both exit 0; 724 tests pass with no real failures (23 stubs). **Still unverified:** the gated integration tests
+`tests/mermaid_backend.rs` and `tests/hayro_backend.rs` never ran, because cargo stops after the failing
+`acceptance_pending` binary; run them with `--test mermaid_backend` and `--test hayro_backend`. `cargo deny` still
+reports RUSTSEC-2026-0009, 0194 and 0195 (the `--ignore-rust-version` update was not run, or did not help).
+
+### 0.1.10 (kept for the record)
 
 **0.1.10:** `scripts/rlog.sh NAME COMMAND...` keeps a run's whole output in a text file beside the repository.
 `cargo deny check` now reports `bans ok, licenses ok, sources ok`; only advisories fail: `quick-xml 0.38.4`
