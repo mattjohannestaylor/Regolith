@@ -21,7 +21,15 @@ agent to. The owner should decide whether to keep the results. What the commands
 If the owner wants the old, unformatted state back, nothing else depends on the formatting; the testkit fix and
 the digests are worth keeping. **Owner decision, 2026-10-21 (D54): never run Rust commands in the agent's sandbox.**
 
-## 0b. State of 0.1.8 (716 tests pass; the 8 real failures are fixed, unverified)
+## 0b. State of 0.1.9 (723 tests pass; 1 test fixed, unverified)
+
+**0.1.9** (from the owner's second full test run: 723 passed, 23 stubs, 1 real failure). The last failure was
+`req_xls_3_a_paste_is_one_undo_step...`: the test pasted a table after the text `start `, so the first line did
+not begin with a pipe; the test now looks at the table part only. All seven code fixes of 0.1.8 passed their tests,
+and `req_win_4_a_second_launch...` passed on both runs (still flaky until measured). Not yet run: the two
+feature-gated backend tests, `cargo check --features window`, `cargo deny`.
+
+### 0.1.8 (kept for the record)
 
 **0.1.8** (from the owner's first full test run: 716 passed, 23 stubs, 8 real failures). Fixes, all unverified:
 `[TOC]` is a `TocMarker` node, not a paragraph (mine); the paste tests expected `---` but a numeric table's

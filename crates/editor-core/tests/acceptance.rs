@@ -700,7 +700,10 @@ fn req_xls_3_a_paste_is_one_undo_step_and_large_ones_ask_first() {
     assert_eq!(e.text(), "start ", "asking changes nothing");
     let done = e.paste(&tsv, PasteMode::SmartConfirmed, &options).expect("confirmed");
     assert!(matches!(done, PasteResult::Done(_)));
-    assert!(is_pipe_table(&e.text()));
+    // The table goes in where the caret was, after the text already on the line.
+    let pasted = e.text();
+    let table = pasted.strip_prefix("start ").unwrap_or(&pasted);
+    assert!(is_pipe_table(table), "got {pasted:?}");
     e.undo().expect("one step");
     assert_eq!(e.text(), "start ", "the whole conversion is one undo step");
     let nothing = e
