@@ -21,7 +21,15 @@ agent to. The owner should decide whether to keep the results. What the commands
 If the owner wants the old, unformatted state back, nothing else depends on the formatting; the testkit fix and
 the digests are worth keeping. **Owner decision, 2026-10-21 (D54): never run Rust commands in the agent's sandbox.**
 
-## 0b. State of 0.1.9 (723 tests pass; 1 test fixed, unverified)
+## 0b. State of 0.1.10 (723 tests pass; `cargo deny`: bans, licences and sources ok, advisories failing)
+
+**0.1.10:** `scripts/rlog.sh NAME COMMAND...` keeps a run's whole output in a text file beside the repository.
+`cargo deny check` now reports `bans ok, licenses ok, sources ok`; only advisories fail: `quick-xml 0.38.4`
+(RUSTSEC-2026-0194 and 0195, via zbus_xml in the Linux window build) and `time 0.3.45` (RUSTSEC-2026-0009). `cargo
+update` could not move them because the workspace says `rust-version = "1.85"` and the fixed releases need Rust
+1.87 or 1.88; `cargo update --ignore-rust-version -p time -p zbus_xml` is the fix to try.
+
+### 0.1.9 (kept for the record)
 
 **0.1.9** (from the owner's second full test run: 723 passed, 23 stubs, 1 real failure). The last failure was
 `req_xls_3_a_paste_is_one_undo_step...`: the test pasted a table after the text `start `, so the first line did
