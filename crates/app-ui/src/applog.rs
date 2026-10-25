@@ -1,0 +1,168 @@
+//! The application's own log: one file per run, in a `logs` folder, written as things happen.
+//!
+//! It records what the window cannot show you: every keystroke that reaches the app and the action it
+//! resolved to (or that it resolved to none), every click that does something, every open, save and
+//! error, and a panic with its place. Typed characters are never recorded, only that one was typed, so
+//! the log never holds the text of a note. A line is flushed as it is written, so a crash leaves the log
+//! complete up to the last event.
+//!
+//! Where: `REGOLITH_LOG_DIR` if set, otherwise the platform's state folder, `<state>/regolith/logs` on
+//! Linux (`$XDG_STATE_HOME` or `~/.local/state`), `%LOCALAPPDATA%\Regolith\logs` on Windows and
+//! `~/Library/Application Support/Regolith/logs` on macOS. The newest [`KEEP_RUNS`] files are kept.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use jiff::Zoned;
+
+/// How many run logs are kept; older ones are deleted when a new run starts.
+pub const KEEP_RUNS: usize = 20;
+
+/// One run's log file.
+#[derive(Debug)]
+pub struct AppLog {
+    path: PathBuf,
+    file: Mutex<File>,
+}
+
+#[cfg(target_os = "windows")]
+fn state_dir() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Regolith"))
+}
+
+#[cfg(target_os = "macos")]
+fn state_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library").join("Application Support").join("Regolith"))
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn state_dir() -> Option<PathBuf> {
+    std::env::var_os("XDG_STATE_HOME")
+        .filter(|d| !d.is_empty())
+        .map(|d| PathBuf::from(d).join("regolith"))
+        .or_else(|| {
+            std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("state").join("regolith"))
+        })
+}
+
+/// The folder the logs go to when nothing else is said.
+pub fn default_log_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("REGOLITH_LOG_DIR").filter(|d| !d.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    state_dir()
+        .unwrap_or_else(|| std::env::temp_dir().join("regolith"))
+        .join("logs")
+}
+
+fn civil_now() -> (String, String) {
+    let z = Zoned::now();
+    let dt = z.datetime();
+    let day = format!("{:04}-{:02}-{:02}", dt.year(), dt.month(), dt.day());
+    let time = format!(
+        "{:02}:{:02}:{:02}.{:03}",
+        dt.hour(),
+        dt.minute(),
+        dt.second(),
+        dt.subsec_nanosecond() / 1_000_000
+    );
+    (day, time)
+}
+
+/// Delete the oldest `regolith-*.log` files in `dir` until at most `keep` remain.
+fn prune(dir: &Path, keep: usize) -> io::Result<()> {
+    let mut logs: Vec<PathBuf> = fs::read_dir(dir)?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("regolith-") && n.ends_with(".log"))
+        })
+        .collect();
+    logs.sort();
+    while logs.len() > keep {
+        let oldest = logs.remove(0);
+        let _ = fs::remove_file(oldest);
+    }
+    Ok(())
+}
+
+impl AppLog {
+    /// Start this run's log in `dir` (created if missing), after trimming old runs. The file is named
+    /// `regolith-YYYY-MM-DD_HHMMSS.log`, with `-2`, `-3`... if two runs start in the same second.
+    pub fn open(dir: &Path) -> io::Result<AppLog> {
+        fs::create_dir_all(dir)?;
+        prune(dir, KEEP_RUNS.saturating_sub(1))?;
+        let (day, time) = civil_now();
+        let stem = format!("regolith-{day}_{}", time[..8].replace(':', ""));
+        let mut last_error = None;
+        for n in 0..100 {
+            let name = if n == 0 { format!("{stem}.log") } else { format!("{stem}-{}.log", n + 1) };
+            let path = dir.join(name);
+            match OpenOptions::new().create_new(true).append(true).open(&path) {
+                Ok(file) => {
+                    let log = AppLog {
+                        path,
+                        file: Mutex::new(file),
+                    };
+                    log.event(
+                        "start",
+                        &format!(
+                            "regolith {} pid {} args {:?}",
+                            env!("CARGO_PKG_VERSION"),
+                            std::process::id(),
+                            std::env::args().skip(1).collect::<Vec<_>>()
+                        ),
+                    );
+                    return Ok(log);
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => last_error = Some(e),
+                Err(e) => return Err(e),
+            }
+        }
+        Err(last_error.unwrap_or_else(|| io::Error::other("no free log file name")))
+    }
+
+    /// Where this run's log is.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Append one line: the time, a short kind and the detail. A newline in the detail is written as
+    /// `\n` so a line is always one event. Never fails the caller; a write error goes to stderr.
+    pub fn event(&self, kind: &str, detail: &str) {
+        let (day, time) = civil_now();
+        let detail = detail.replace('\r', "\\r").replace('\n', "\\n");
+        let line = format!("{day} {time} {kind:<8} {detail}\n");
+        match self.file.lock() {
+            Ok(mut file) => {
+                if let Err(e) = file.write_all(line.as_bytes()).and_then(|()| file.flush()) {
+                    eprintln!("regolith: could not write the log: {e}");
+                }
+            }
+            Err(_) => eprintln!("regolith: the log is locked by a failed writer"),
+        }
+    }
+}
+
+/// Make a panic land in the log (with its place) before the process reports it.
+pub fn install_panic_hook(log: Arc<AppLog>) {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log.event("PANIC", &info.to_string());
+        previous(info);
+    }));
+}
+
+/// A keystroke as the log writes it. A plain typed character is not written, only that one was typed;
+/// anything with a modifier, and every named key (enter, backspace, arrows...), is.
+pub fn describe_key(key: &str, control: bool, alt: bool, platform: bool, function: bool, unparsed: &str) -> String {
+    if !(control || alt || platform || function) && key.chars().count() == 1 {
+        "(a character)".to_string()
+    } else {
+        unparsed.to_string()
+    }
+}

@@ -8,9 +8,11 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, ClickEvent, Context, Entity, IntoElement, KeyBinding, ParentElement, Render, ScrollHandle,
+    App, Bounds, ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyBinding, KeyDownEvent, ParentElement,
+    Render, ScrollHandle,
     Styled, Window, WindowBounds, WindowOptions, actions, div, point, prelude::*, px, rgb, size,
 };
 use regolith_markdown_app_model::{Catalog, Theme, ThemeKind, builtin_themes, format_message, lookup};
@@ -21,6 +23,7 @@ use regolith_markdown_vault_core::{
 };
 use zorite_editor::{EditorEvent, EditorState};
 
+use crate::applog::{AppLog, default_log_dir, describe_key, install_panic_hook};
 use crate::catalog::english_catalog;
 use crate::filetree::{FileTreeState, RowKind, TreeAction};
 use crate::icons::icon;
@@ -30,6 +33,8 @@ actions!(regolith, [SaveNote]);
 
 /// What the window needs to start.
 pub struct LaunchOptions {
+    /// Where this run's log goes; `None` means [`default_log_dir`].
+    pub log_dir: Option<PathBuf>,
     /// The folder that is the vault.
     pub vault_root: PathBuf,
     /// Use the dark theme.
@@ -87,10 +92,22 @@ struct RootView {
     catalog: Catalog,
     status: String,
     dirty: bool,
+    log: Arc<AppLog>,
+    focus: FocusHandle,
+}
+
+fn event_name(event: &EditorEvent) -> &'static str {
+    match event {
+        EditorEvent::Changed => "Changed",
+        EditorEvent::SelectionChanged => "SelectionChanged",
+        EditorEvent::OpenWikiLink(_) => "OpenWikiLink",
+        EditorEvent::OpenLink(_) => "OpenLink",
+        _ => "other",
+    }
 }
 
 impl RootView {
-    fn new(options: LaunchOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(options: LaunchOptions, log: Arc<AppLog>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let catalog = english_catalog();
         let themes = builtin_themes();
         let wanted = if options.dark { ThemeKind::Dark } else { ThemeKind::Light };
@@ -118,7 +135,9 @@ impl RootView {
         );
         let editor = cx.new(|cx| EditorState::new(window, cx).with_placeholder(placeholder));
         editor.update(cx, |ed, cx| ed.set_markdown_style(style, cx));
-        cx.subscribe(&editor, |this: &mut RootView, _editor, event: &EditorEvent, cx| match event {
+        cx.subscribe(&editor, |this: &mut RootView, _editor, event: &EditorEvent, cx| {
+            this.log.event("editor", event_name(event));
+            match event {
             EditorEvent::Changed => {
                 this.dirty = true;
                 cx.notify();
@@ -135,6 +154,7 @@ impl RootView {
                 }
             }
             _ => {}
+            }
         })
         .detach();
 
@@ -150,8 +170,16 @@ impl RootView {
             catalog,
             status: String::new(),
             dirty: false,
+            log,
+            focus: cx.focus_handle(),
         };
         view.status = view.msg("status.ready");
+        view.log.event(
+            "start",
+            &format!("vault {} theme {}", options.vault_root.display(), if options.dark { "dark" } else { "light" }),
+        );
+        let log_path = view.log.path().display().to_string();
+        view.status = view.msgf("status.log", &[("path", &log_path)]);
         match open_vault(&options.vault_root, &VaultOptions::default()) {
             Ok(vault) => {
                 view.files = vault
@@ -164,10 +192,16 @@ impl RootView {
                             .collect()
                     })
                     .unwrap_or_default();
+                view.log.event("vault", &format!("opened, {} files", view.files.len()));
                 view.vault = Some(vault);
             }
-            Err(e) => view.status = view.msgf("status.vault_failed", &[("reason", &format!("{e:?}"))]),
+            Err(e) => {
+                view.log.event("error", &format!("vault did not open: {e:?}"));
+                view.status = view.msgf("status.vault_failed", &[("reason", &format!("{e:?}"))]);
+            }
         }
+        // The editor takes the keyboard from the start, so Ctrl+S and typing work before any click.
+        view.editor.update(cx, |ed, cx| ed.focus(window, cx));
         view
     }
 
@@ -193,6 +227,7 @@ impl RootView {
             return;
         };
         let name = path.file_name().to_string();
+        self.log.event("open", path.as_str());
         match vault.read(path) {
             Ok(file) => match String::from_utf8(file.bytes) {
                 Ok(text) => {
@@ -204,10 +239,15 @@ impl RootView {
                     self.dirty = false;
                     self.collapsed.clear();
                     self.status = self.msgf("status.opened", &[("name", &name)]);
+                    self.log.event("open", &format!("ok {name}"));
                 }
-                Err(_) => self.status = self.msgf("status.not_utf8", &[("name", &name)]),
+                Err(_) => {
+                    self.log.event("error", &format!("{name} is not valid UTF-8"));
+                    self.status = self.msgf("status.not_utf8", &[("name", &name)]);
+                }
             },
             Err(e) => {
+                self.log.event("error", &format!("reading {name}: {e:?}"));
                 self.status = self.msgf("status.save_failed", &[("name", &name), ("reason", &format!("{e:?}"))]);
             }
         }
@@ -216,13 +256,16 @@ impl RootView {
 
     fn save(&mut self, cx: &mut Context<Self>) {
         let Some((path, fingerprint)) = self.open.as_ref().map(|o| (o.path.clone(), o.fingerprint.clone())) else {
+            self.log.event("save", "nothing to save: no note is open");
             self.status = self.msg("status.no_note");
             cx.notify();
             return;
         };
         let name = path.file_name().to_string();
         let text = self.editor.read(cx).text().to_string();
+        self.log.event("save", &format!("{} : {} bytes, dirty {}", path.as_str(), text.len(), self.dirty));
         let Some(vault) = self.vault.as_mut() else {
+            self.log.event("error", "save: no vault is open");
             return;
         };
         match vault.save(&path, text.as_bytes(), Some(&fingerprint)) {
@@ -231,10 +274,15 @@ impl RootView {
                     open.fingerprint = new_fingerprint;
                 }
                 self.dirty = false;
+                self.log.event("save", &format!("saved {name}"));
                 self.status = self.msgf("status.saved", &[("name", &name)]);
             }
-            Ok(SaveOutcome::Conflict { .. }) => self.status = self.msgf("status.conflict", &[("name", &name)]),
+            Ok(SaveOutcome::Conflict { .. }) => {
+                self.log.event("save", &format!("conflict on {name}: nothing written"));
+                self.status = self.msgf("status.conflict", &[("name", &name)]);
+            }
             Err(e) => {
+                self.log.event("error", &format!("saving {name}: {e:?}"));
                 self.status = self.msgf("status.save_failed", &[("name", &name), ("reason", &format!("{e:?}"))]);
             }
         }
@@ -345,6 +393,7 @@ impl Render for RootView {
                                 .cursor_pointer()
                                 .text_color(rgb(p.muted))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    this.log.event("click", &format!("chevron {chev_path}"));
                                     this.tree.click_chevron(&chev_path);
                                     cx.notify();
                                 }))
@@ -355,6 +404,7 @@ impl Render for RootView {
                                 .id(("tree-folder", i))
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    this.log.event("click", &format!("folder {name_path}"));
                                     this.click_folder(&name_path, cx);
                                 }))
                                 .child(row.name),
@@ -366,6 +416,7 @@ impl Render for RootView {
                             .cursor_pointer()
                             .text_color(rgb(if path.ends_with(".md") { p.text } else { p.muted }))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.log.event("click", &format!("file {path}"));
                                 this.click_file(&path, cx);
                             }))
                             .child(row.name),
@@ -432,6 +483,7 @@ impl Render for RootView {
                                     .cursor_pointer()
                                     .text_color(rgb(p.muted))
                                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                        this.log.event("click", &format!("outline fold {path:?}"));
                                         toggle_collapsed(&mut this.collapsed, &path);
                                         cx.notify();
                                     }))
@@ -442,6 +494,7 @@ impl Render for RootView {
                                     .id(("outline-text", i))
                                     .cursor_pointer()
                                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                        this.log.event("click", &format!("outline jump to {offset}"));
                                         this.jump_to(offset, window, cx);
                                     }))
                                     .child(row.text),
@@ -453,13 +506,47 @@ impl Render for RootView {
 
         div()
             .key_context("Root")
-            .on_action(cx.listener(|this, _: &SaveNote, _window, cx| this.save(cx)))
+            .track_focus(&self.focus)
+            .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, _window, _cx| {
+                let k = &ev.keystroke;
+                let m = &k.modifiers;
+                let shown = describe_key(&k.key, m.control, m.alt, m.platform, m.function, &k.unparse());
+                this.log.event("key", &format!("{shown} held {}", ev.is_held));
+            }))
+            .on_action(cx.listener(|this, _: &SaveNote, _window, cx| {
+                this.log.event("action", "SaveNote");
+                this.save(cx);
+            }))
             .size_full()
             .flex()
             .flex_col()
             .bg(rgb(p.background))
             .text_color(rgb(p.text))
-            .child(div().px(px(12.)).py(px(6.)).border_b_1().border_color(rgb(p.border)).child(title))
+            .child(
+                div()
+                    .px(px(12.))
+                    .py(px(6.))
+                    .border_b_1()
+                    .border_color(rgb(p.border))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .child(div().flex_1().child(title))
+                    .child(
+                        div()
+                            .id("save-button")
+                            .px(px(10.))
+                            .py(px(2.))
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.log.event("click", "save button");
+                                this.save(cx);
+                            }))
+                            .child(self.msg("action.save")),
+                    ),
+            )
             .child(div().flex_1().flex().flex_row().overflow_hidden().child(sidebar).child(center).child(outline_panel))
             .child(
                 div()
@@ -475,8 +562,28 @@ impl Render for RootView {
 
 /// Open the window and run until it closes.
 pub fn run_window(options: LaunchOptions) {
+    let dir = options.log_dir.clone().unwrap_or_else(default_log_dir);
+    let log = match AppLog::open(&dir) {
+        Ok(log) => Arc::new(log),
+        Err(e) => {
+            eprintln!("regolith: cannot write logs in {}: {e}", dir.display());
+            return;
+        }
+    };
+    eprintln!("regolith: log {}", log.path().display());
+    install_panic_hook(log.clone());
     gpui_platform::application().run(move |cx: &mut App| {
         zorite_editor::bind_keys(cx);
+        let key_log = log.clone();
+        // Every keystroke that reaches the app, with the action it resolved to, or none.
+        cx.observe_keystrokes(move |ev, _window, _cx| {
+            let k = &ev.keystroke;
+            let m = &k.modifiers;
+            let shown = describe_key(&k.key, m.control, m.alt, m.platform, m.function, &k.unparse());
+            let action = ev.action.as_ref().map_or("no action", |a| a.name());
+            key_log.event("resolved", &format!("{shown} -> {action}"));
+        })
+        .detach();
         cx.bind_keys([KeyBinding::new("ctrl-s", SaveNote, None), KeyBinding::new("cmd-s", SaveNote, None)]);
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
         cx.open_window(
@@ -484,7 +591,7 @@ pub fn run_window(options: LaunchOptions) {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            move |window, cx| cx.new(|cx| RootView::new(options, window, cx)),
+            move |window, cx| cx.new(|cx| RootView::new(options, log, window, cx)),
         )
         .expect("the window opens");
         cx.activate(true);

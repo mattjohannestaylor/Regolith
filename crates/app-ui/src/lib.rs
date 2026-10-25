@@ -10,6 +10,7 @@
 #![forbid(unsafe_code)]
 
 pub mod contract;
+mod applog;
 mod catalog;
 mod filetree;
 mod fonts;
@@ -24,6 +25,7 @@ mod templates;
 #[cfg(feature = "window")]
 mod window;
 
+pub use applog::{AppLog, KEEP_RUNS, default_log_dir, describe_key, install_panic_hook};
 pub use catalog::english_catalog;
 pub use contract::*;
 pub use filetree::*;

@@ -4,6 +4,7 @@
 use regolith_markdown_app_model::Catalog;
 
 const MESSAGES: &[(&str, &str)] = &[
+    ("action.save", "Save"),
     ("editor.placeholder", "Start writing\u{2026}"),
     ("outline.empty", "No headings"),
     ("outline.title", "Outline"),
@@ -13,6 +14,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("status.no_note", "No note is open"),
     ("status.not_utf8", "{name} is not valid UTF-8 text, so it is not opened"),
     ("status.opened", "Opened {name}"),
+    ("status.log", "Log: {path}"),
     ("status.ready", "Ready"),
     ("status.save_failed", "Could not save {name}: {reason}"),
     ("status.saved", "Saved {name}"),

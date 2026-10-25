@@ -235,6 +235,10 @@ Informational: which test files mention each AC or INV ID in a name, comment or 
 
 Contract-level tests (the marker contract of 5.4, display-map invariants, Appendix A) are named for what they check, not for a REQ ID:
 
+- `app-ui`: `app_log_default_folder_is_called_logs`
+- `app-ui`: `app_log_keeps_the_newest_runs_and_never_overwrites_a_file`
+- `app-ui`: `app_log_never_records_what_is_typed`
+- `app-ui`: `app_log_writes_one_flushed_line_per_event_in_a_logs_folder`
 - `cli`: `cli_a_bad_command_line_is_a_usage_error_with_a_reason`
 - `cli`: `cli_a_usage_error_exits_2_and_a_missing_vault_exits_3`
 - `cli`: `cli_every_command_is_parsed`

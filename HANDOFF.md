@@ -21,7 +21,18 @@ agent to. The owner should decide whether to keep the results. What the commands
 If the owner wants the old, unformatted state back, nothing else depends on the formatting; the testkit fix and
 the digests are worth keeping. **Owner decision, 2026-10-21 (D54): never run Rust commands in the agent's sandbox.**
 
-## 0b. State of 0.1.11 (724 tests pass, 0 real failures; window feature compiles; `cargo deny`: advisories failing)
+## 0b. State of 0.1.12 (the window runs; it now keeps its own log)
+
+**0.1.12:** the application writes its own log, one file per run, to a `logs` folder (`crates/app-ui/src/applog.rs`):
+`$XDG_STATE_HOME/regolith/logs` or `~/.local/state/regolith/logs` on Linux, overridden by `REGOLITH_LOG_DIR` or
+`--log-dir DIR`; the path is printed on start and shown in the status bar; the newest 20 runs are kept. It records every
+keystroke that reaches the app *and the action it resolved to or "no action"*, clicks, opens, saves, errors, editor
+events and panics; typed characters are never recorded. The window also gets a **Save button** and the editor is
+focused at start. Why: the owner pressed Ctrl+S, nothing was written, and nothing could say why; the cause is not
+known yet and the log is how it will be found. The earlier byte-exact check (`sha256sum` after open and save) proved
+nothing, because no save happened. From the log of 2026-10-24: 724 tests pass, window feature compiles and runs.
+
+### 0.1.11 (kept for the record)
 
 **0.1.11:** `scripts/rlog.sh` no longer makes a `-latest` symlink; one plain file per run. From the owner's logs of
 2026-10-24: `cargo check --workspace --all-targets` and `cargo check -p regolith-markdown-app --features window`

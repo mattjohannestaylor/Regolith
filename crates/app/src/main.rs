@@ -4,7 +4,9 @@
 //! `ARCHITECTURE_AND_DESIGN.md` and enforced by `scripts/check_arch.py`.
 //! Licence: GPL-3.0-or-later (D9).
 //!
-//! `regolith [FOLDER] [--dark]` opens the window on a folder (the current folder by default). The
+//! `regolith [FOLDER] [--dark] [--log-dir DIR]` opens the window on a folder (the current folder by default).
+//! Every run writes its own log file (keys, actions, clicks, opens, saves, errors) to a `logs` folder: see
+//! `crates/app-ui/src/applog.rs` for where; the path is printed when the window opens. The
 //! window is an opt-in build: `cargo run -p regolith-markdown-app --features window`. Without that
 //! feature the binary is headless, so the test suite needs no graphics libraries (INV-ARCH-1).
 
@@ -17,17 +19,26 @@ fn main() {
         println!("Regolith {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    let root: PathBuf = args
-        .iter()
-        .find(|a| !a.starts_with("--"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::current_dir().expect("the current folder is readable"));
-    let dark = args.iter().any(|a| a == "--dark");
+    // `regolith [FOLDER] [--dark] [--log-dir DIR]`
+    let mut root: Option<PathBuf> = None;
+    let mut dark = false;
+    let mut log_dir: Option<PathBuf> = None;
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--dark" => dark = true,
+            "--log-dir" => log_dir = rest.next().map(PathBuf::from),
+            other if !other.starts_with("--") && root.is_none() => root = Some(PathBuf::from(other)),
+            _ => {}
+        }
+    }
+    let root: PathBuf = root.unwrap_or_else(|| std::env::current_dir().expect("the current folder is readable"));
 
     #[cfg(feature = "window")]
     regolith_markdown_app_ui::run_window(regolith_markdown_app_ui::LaunchOptions {
         vault_root: root,
         dark,
+        log_dir,
     });
 
     #[cfg(not(feature = "window"))]

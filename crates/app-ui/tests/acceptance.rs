@@ -952,3 +952,67 @@ fn req_set_4_the_window_uses_only_messages_the_catalog_has() {
         "the pseudo-locale wraps every message"
     );
 }
+
+// ---- the application's own log: one file per run -------------------------------------------------------
+
+#[test]
+fn app_log_writes_one_flushed_line_per_event_in_a_logs_folder() {
+    use regolith_markdown_app_ui::AppLog;
+    let dir = TempDir::new("applog").expect("tempdir");
+    let logs = dir.path().join("deep").join("logs");
+    let log = AppLog::open(&logs).expect("opens and creates the folder");
+    let name = log.path().file_name().expect("name").to_string_lossy().into_owned();
+    assert!(name.starts_with("regolith-") && name.ends_with(".log"), "{name}");
+    log.event("key", "ctrl-s");
+    log.event("save", "two\nlines");
+    // Read while the log is still open: every line is on disk as it is written.
+    let text = std::fs::read_to_string(log.path()).expect("readable");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "the start line and two events: {text}");
+    assert!(lines[0].contains("start"), "{}", lines[0]);
+    assert!(lines[1].contains("key") && lines[1].ends_with("ctrl-s"), "{}", lines[1]);
+    assert!(lines[2].ends_with("two\\nlines"), "a newline never splits an event: {}", lines[2]);
+}
+
+#[test]
+fn app_log_keeps_the_newest_runs_and_never_overwrites_a_file() {
+    use regolith_markdown_app_ui::{AppLog, KEEP_RUNS};
+    let dir = TempDir::new("applog-prune").expect("tempdir");
+    for n in 1..=25 {
+        std::fs::write(dir.path().join(format!("regolith-2026-01-01_0000{n:02}.log")), "old\n").expect("write");
+    }
+    std::fs::write(dir.path().join("notes.txt"), "not a log\n").expect("write");
+    let first = AppLog::open(dir.path()).expect("opens");
+    let second = AppLog::open(dir.path()).expect("opens again in the same second");
+    assert_ne!(first.path(), second.path(), "two runs never share a file");
+    let logs: Vec<String> = std::fs::read_dir(dir.path())
+        .expect("list")
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("regolith-") && n.ends_with(".log"))
+        .collect();
+    assert!(logs.len() <= KEEP_RUNS + 1, "old runs are trimmed: {} files", logs.len());
+    assert!(!logs.iter().any(|n| n.ends_with("_000001.log")), "the oldest run is gone");
+    assert!(logs.iter().any(|n| n.ends_with("_000025.log")), "recent runs stay");
+    assert!(dir.path().join("notes.txt").exists(), "files that are not logs are never touched");
+}
+
+#[test]
+fn app_log_never_records_what_is_typed() {
+    use regolith_markdown_app_ui::describe_key;
+    assert_eq!(describe_key("a", false, false, false, false, "a"), "(a character)");
+    assert_eq!(describe_key("A", false, false, false, false, "shift-a"), "(a character)");
+    assert_eq!(describe_key("s", true, false, false, false, "ctrl-s"), "ctrl-s");
+    assert_eq!(describe_key("s", false, false, true, false, "cmd-s"), "cmd-s");
+    assert_eq!(describe_key("enter", false, false, false, false, "enter"), "enter");
+    assert_eq!(describe_key("backspace", false, false, false, false, "backspace"), "backspace");
+}
+
+#[test]
+fn app_log_default_folder_is_called_logs() {
+    let dir = regolith_markdown_app_ui::default_log_dir();
+    assert!(
+        dir.file_name().is_some_and(|n| n == "logs") || std::env::var_os("REGOLITH_LOG_DIR").is_some(),
+        "{dir:?}"
+    );
+}
