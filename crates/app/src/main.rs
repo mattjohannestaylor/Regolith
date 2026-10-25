@@ -5,14 +5,23 @@
 //! Licence: GPL-3.0-or-later (D9).
 //!
 //! `regolith [FOLDER] [--dark] [--log-dir DIR]` opens the window on a folder (the current folder by default).
-//! Every run writes its own log file (keys, actions, clicks, opens, saves, errors) to a `logs` folder: see
-//! `crates/app-ui/src/applog.rs` for where; the path is printed when the window opens. The
+//! Every run writes its own log file (keys, actions, clicks, opens, saves, errors) to the `Logs` folder in
+//! the repository root (see `repo_logs`); the path is printed when the window opens. The
 //! window is an opt-in build: `cargo run -p regolith-markdown-app --features window`. Without that
 //! feature the binary is headless, so the test suite needs no graphics libraries (INV-ARCH-1).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-#[cfg_attr(not(feature = "window"), allow(unused_variables))]
+/// The `Logs` folder at the root of the source tree this binary was built from, if that tree is still
+/// there. A binary that has left its source tree (an installed one) gets `None` and logs to the
+/// platform's state folder instead.
+#[cfg(feature = "window")]
+fn repo_logs() -> Option<PathBuf> {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").canonicalize().ok()?;
+    (repo.join("Cargo.toml").is_file() && repo.join("crates").is_dir()).then(|| repo.join("Logs"))
+}
+
+#[cfg_attr(not(feature = "window"), allow(unused_variables, unused_imports))]
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") {
@@ -33,6 +42,12 @@ fn main() {
         }
     }
     let root: PathBuf = root.unwrap_or_else(|| std::env::current_dir().expect("the current folder is readable"));
+    // Where this run's log goes: --log-dir, then REGOLITH_LOG_DIR, then `Logs` in the repository root,
+    // then the platform's state folder (chosen inside the window crate).
+    #[cfg(feature = "window")]
+    let log_dir = log_dir
+        .or_else(|| std::env::var_os("REGOLITH_LOG_DIR").filter(|d| !d.is_empty()).map(PathBuf::from))
+        .or_else(repo_logs);
 
     #[cfg(feature = "window")]
     regolith_markdown_app_ui::run_window(regolith_markdown_app_ui::LaunchOptions {

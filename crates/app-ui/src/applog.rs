@@ -6,9 +6,11 @@
 //! the log never holds the text of a note. A line is flushed as it is written, so a crash leaves the log
 //! complete up to the last event.
 //!
-//! Where: `REGOLITH_LOG_DIR` if set, otherwise the platform's state folder, `<state>/regolith/logs` on
-//! Linux (`$XDG_STATE_HOME` or `~/.local/state`), `%LOCALAPPDATA%\Regolith\logs` on Windows and
-//! `~/Library/Application Support/Regolith/logs` on macOS. The newest [`KEEP_RUNS`] files are kept.
+//! Where: the binary chooses (`--log-dir`, then `REGOLITH_LOG_DIR`, then the `Logs` folder in the repository
+//! root; see `crates/app/src/main.rs`). Only when none applies, [`default_log_dir`] gives the platform's state
+//! folder: `<state>/regolith/logs` on Linux (`$XDG_STATE_HOME` or `~/.local/state`),
+//! `%LOCALAPPDATA%\Regolith\logs` on Windows, `~/Library/Application Support/Regolith/logs` on macOS. The
+//! newest [`KEEP_RUNS`] files are kept.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
