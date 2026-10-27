@@ -11,6 +11,7 @@
 
 pub mod contract;
 mod keymap;
+mod locale;
 mod messages;
 mod registry;
 mod settings;
@@ -18,3 +19,4 @@ mod theme;
 mod tomlite;
 
 pub use contract::*;
+pub use locale::{EN_CA, EN_GB, EN_US, Locale, PluralCategory, locale};

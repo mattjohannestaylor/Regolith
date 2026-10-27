@@ -31,6 +31,12 @@ struct HayroDocument {
     sizes: Vec<(f32, f32)>,
 }
 
+/// Run `f`; if the renderer panics on a damaged file, answer `Damaged` instead of taking the app down.
+fn guarded<T>(what: &str, f: impl FnOnce() -> Result<T, PdfError>) -> Result<T, PdfError> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .unwrap_or_else(|_| Err(PdfError::Damaged(format!("the renderer failed while {what}"))))
+}
+
 fn open_error(detail: &str) -> PdfError {
     let lower = detail.to_lowercase();
     if lower.contains("decrypt") || lower.contains("password") || lower.contains("encrypt") {
@@ -50,8 +56,10 @@ impl PdfBackend for HayroBackend {
             return Err(PdfError::Unsupported("opening with a password".to_string()));
         }
         let data = Arc::new(bytes.to_vec());
-        let pdf = Pdf::new(data.clone()).map_err(|e| open_error(&format!("{e:?}")))?;
-        let sizes: Vec<(f32, f32)> = pdf.pages().iter().map(|page| page.render_dimensions()).collect();
+        let sizes = guarded("opening the file", || {
+            let pdf = Pdf::new(data.clone()).map_err(|e| open_error(&format!("{e:?}")))?;
+            Ok(pdf.pages().iter().map(|page| page.render_dimensions()).collect::<Vec<(f32, f32)>>())
+        })?;
         Ok(Box::new(HayroDocument { data, sizes }))
     }
 }
@@ -77,24 +85,26 @@ impl PdfDocument for HayroDocument {
         }
         // The document is parsed again for each page: `Pdf` is not known to be `Send`, and this
         // keeps `PdfDocument: Send` true. Parsing is small next to rendering `[A]`.
-        let pdf = Pdf::new(self.data.clone()).map_err(|e| open_error(&format!("{e:?}")))?;
-        let pages = pdf.pages();
-        let target = pages
-            .get(page as usize)
-            .ok_or_else(|| PdfError::Damaged(format!("page {page} does not exist")))?;
-        let cache = RenderCache::new();
-        let settings = RenderSettings {
-            x_scale: zoom,
-            y_scale: zoom,
-            bg_color: WHITE,
-            ..Default::default()
-        };
-        let pixmap = render(target, &cache, &InterpreterSettings::default(), &settings);
-        Ok(PageImage {
-            width: u32::from(pixmap.width()),
-            height: u32::from(pixmap.height()),
-            // The page is drawn on an opaque base, so premultiplied and straight alpha are the same.
-            rgba: pixmap.data_as_u8_slice().to_vec(),
+        guarded("drawing the page", || {
+            let pdf = Pdf::new(self.data.clone()).map_err(|e| open_error(&format!("{e:?}")))?;
+            let pages = pdf.pages();
+            let target = pages
+                .get(page as usize)
+                .ok_or_else(|| PdfError::Damaged(format!("page {page} does not exist")))?;
+            let cache = RenderCache::new();
+            let settings = RenderSettings {
+                x_scale: zoom,
+                y_scale: zoom,
+                bg_color: WHITE,
+                ..Default::default()
+            };
+            let pixmap = render(target, &cache, &InterpreterSettings::default(), &settings);
+            Ok(PageImage {
+                width: u32::from(pixmap.width()),
+                height: u32::from(pixmap.height()),
+                // The page is drawn on an opaque base, so premultiplied and straight alpha are the same.
+                rgba: pixmap.data_as_u8_slice().to_vec(),
+            })
         })
     }
 

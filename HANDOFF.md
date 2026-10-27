@@ -21,7 +21,17 @@ agent to. The owner should decide whether to keep the results. What the commands
 If the owner wants the old, unformatted state back, nothing else depends on the formatting; the testkit fix and
 the digests are worth keeping. **Owner decision, 2026-10-21 (D54): never run Rust commands in the agent's sandbox.**
 
-## 0b. State of 0.1.13 (the window runs; it keeps its own log in `Logs/`)
+## 0b. State of 0.1.14 (decisions D57 to D63; corpora; English locale; autosave)
+
+**0.1.14** (owner's answers of 2026-10-25): D17 closed, zorite-editor validated (D59); in-memory pictures allowed
+(D57); English only, US/UK/Canada (D58); autosave 2 s, on (D60); Rust 1.92 (D61); public test corpora (D62);
+rich blocks, scripting in notes and the print pipeline are the one OPEN decision (D63). Written, not compiled:
+`app-model/src/locale.rs`; autosave in `window.rs`; `fixtures/{ocr,pdf}-corpus` and `fixtures/mermaid-official`;
+the gated tests `render-diagrams/tests/mermaid_corpus.rs` and `pdf-core/tests/hayro_corpus.rs`, which write their
+baselines on the first run (commit them); a panic guard in the hayro adapter. Stubs removed: REQ-SET-3, REQ-SET-4,
+REQ-DGM-5 (now a gated test); REQ-TPL-5 narrowed to the daylight-saving case.
+
+### 0.1.13 (kept for the record)
 
 **0.1.13:** the log folder is `Logs/` in the repository root (git-ignored), chosen by the binary from where it was
 built (`repo_logs` in `crates/app/src/main.rs`); `--log-dir` and `REGOLITH_LOG_DIR` still override it, and a binary

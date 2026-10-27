@@ -755,3 +755,26 @@ fn req_img_5_thumbnails_are_made_once_cached_by_content_and_never_enlarged() {
     // Anything that is not an image is refused, and nothing is written for it.
     assert!(cache.get_or_create(b"not an image", 50).is_err());
 }
+
+// ---- the OCR test images (fixtures/ocr-corpus, from the Tesseract project; D8, REQ-OCR-2) -----------------
+
+#[test]
+fn the_ocr_corpus_images_decode_and_their_known_text_is_there() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ocr-corpus");
+    for (image, truth) in [
+        ("phototest.png", Some("phototest.truth.txt")),
+        ("eurotext.png", Some("eurotext.truth.txt")),
+        ("HelloGoogle.png", None),
+    ] {
+        let bytes = std::fs::read(dir.join(image)).expect("image");
+        let raster = regolith_markdown_media::decode_png(&bytes).expect("decodes");
+        assert!(raster.width >= 200 && raster.height >= 100, "{image}: {}x{}", raster.width, raster.height);
+        let ink = raster.rgba.chunks(4).filter(|p| p[0] < 100).count();
+        let paper = raster.rgba.chunks(4).filter(|p| p[0] > 200).count();
+        assert!(ink > 200 && paper > 200, "{image}: ink {ink}, paper {paper}");
+        if let Some(truth) = truth {
+            let text = std::fs::read_to_string(dir.join(truth)).expect("truth text");
+            assert!(text.split_whitespace().count() >= 20, "{truth} holds real text");
+        }
+    }
+}

@@ -9,6 +9,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     App, Bounds, ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyBinding, KeyDownEvent, ParentElement,
@@ -30,6 +31,10 @@ use crate::icons::icon;
 use crate::outline::{build_outline, outline_rows, toggle_collapsed};
 
 actions!(regolith, [SaveNote]);
+
+/// How long the keyboard must rest before an edited note is written (D60). Autosave is on by default; a
+/// setting for it comes with the settings screen.
+const AUTOSAVE_MS: u64 = 2000;
 
 /// What the window needs to start.
 pub struct LaunchOptions {
@@ -94,6 +99,8 @@ struct RootView {
     dirty: bool,
     log: Arc<AppLog>,
     focus: FocusHandle,
+    /// Counts edits, so a pending autosave can tell whether anything changed after it was scheduled.
+    edit_seq: u64,
 }
 
 fn event_name(event: &EditorEvent) -> &'static str {
@@ -140,6 +147,7 @@ impl RootView {
             match event {
             EditorEvent::Changed => {
                 this.dirty = true;
+                this.schedule_autosave(cx);
                 cx.notify();
             }
             EditorEvent::SelectionChanged => cx.notify(),
@@ -172,6 +180,7 @@ impl RootView {
             dirty: false,
             log,
             focus: cx.focus_handle(),
+            edit_seq: 0,
         };
         view.status = view.msg("status.ready");
         view.log.event(
@@ -203,6 +212,24 @@ impl RootView {
         // The editor takes the keyboard from the start, so Ctrl+S and typing work before any click.
         view.editor.update(cx, |ed, cx| ed.focus(window, cx));
         view
+    }
+
+    /// Write the note once the keyboard has rested for [`AUTOSAVE_MS`]. Each edit starts a new wait and makes
+    /// the earlier one do nothing; a note that was only opened is never written (nothing changed it).
+    fn schedule_autosave(&mut self, cx: &mut Context<Self>) {
+        self.edit_seq += 1;
+        let seq = self.edit_seq;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(AUTOSAVE_MS)).await;
+            this.update(cx, |this, cx| {
+                if this.edit_seq == seq && this.dirty {
+                    this.log.event("autosave", "the keyboard rested; saving");
+                    this.save(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn msg(&self, id: &str) -> String {

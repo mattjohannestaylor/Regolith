@@ -803,3 +803,49 @@ fn req_set_4_right_to_left_locales_are_recognized() {
         assert!(!is_rtl(ltr), "{ltr:?}");
     }
 }
+
+// ---- REQ-SET-4: English locale data (D58) --------------------------------------------------------------
+
+#[test]
+fn req_set_4_dates_numbers_and_plurals_follow_the_english_locale() {
+    use regolith_markdown_app_model::{EN_CA, EN_GB, EN_US, PluralCategory, locale};
+    assert_eq!(locale("en-US"), Some(EN_US));
+    assert_eq!(locale("EN_gb"), Some(EN_GB));
+    assert_eq!(locale(" en-ca "), Some(EN_CA));
+    assert_eq!(locale("en"), Some(EN_US), "plain English is US English");
+    assert_eq!(locale("fr-FR"), None, "version 1 ships English only");
+    // Dates.
+    assert_eq!(EN_US.short_date(2026, 10, 25), "10/25/2026");
+    assert_eq!(EN_GB.short_date(2026, 10, 25), "25/10/2026");
+    assert_eq!(EN_CA.short_date(2026, 10, 25), "2026-10-25");
+    assert_eq!(EN_US.long_date(2026, 10, 5), "October 5, 2026");
+    assert_eq!(EN_GB.long_date(2026, 10, 5), "5 October 2026");
+    assert_eq!(EN_CA.long_date(2026, 10, 5), "October 5, 2026");
+    // Time.
+    assert_eq!(EN_US.time(15, 5), "3:05 PM");
+    assert_eq!(EN_US.time(0, 7), "12:07 AM");
+    assert_eq!(EN_US.time(12, 0), "12:00 PM");
+    assert_eq!(EN_CA.time(15, 5), "3:05 p.m.");
+    assert_eq!(EN_GB.time(15, 5), "15:05");
+    assert_eq!(EN_GB.time(0, 7), "00:07");
+    // The week and the names.
+    assert_eq!((EN_US.first_weekday, EN_GB.first_weekday, EN_CA.first_weekday), (0, 1, 0));
+    assert_eq!(EN_GB.month_name(1), Some("January"));
+    assert_eq!(EN_US.month_name(12), Some("December"));
+    assert_eq!((EN_US.month_name(0), EN_US.month_name(13)), (None, None));
+    assert_eq!(EN_CA.weekday_name(0), Some("Sunday"));
+    assert_eq!(EN_CA.weekday_name(6), Some("Saturday"));
+    assert_eq!(EN_CA.weekday_name(7), None);
+    // Numbers.
+    assert_eq!(EN_US.number(1_234_567), "1,234,567");
+    assert_eq!(EN_GB.number(-1234), "-1,234");
+    assert_eq!(EN_CA.number(12), "12");
+    assert_eq!(EN_US.decimal(1234.5678, 2), "1,234.57");
+    assert_eq!(EN_US.decimal(-1234.5, 1), "-1,234.5");
+    assert_eq!(EN_US.decimal(7.0, 0), "7");
+    // Plurals.
+    assert_eq!(EN_US.plural(1), PluralCategory::One);
+    for n in [0, 2, 5, 100] {
+        assert_eq!(EN_GB.plural(n), PluralCategory::Other);
+    }
+}

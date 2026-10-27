@@ -12,7 +12,7 @@ use regolith_markdown_testkit::acceptance::pending;
 fn req_tpl_5_pending() {
     pending(
         "REQ-TPL-5",
-        r##"STILL PENDING (the local time zone and the template picker are written and tested). Month and weekday names follow the locale (REQ-SET-4): they need locale data, decided together with REQ-SET-4 (ICU4X or a catalog of names). ACCEPTANCE: Golden expansion over a template fixture (every variable, format tokens, bracketed literals, unknown variables, frontmatter merge). Date edge cases: DST changes, leap day, year boundary, midnight rollover while the app stays open, formats containing slashes, characters invalid in paths. AC-DAILY-1: hash the vault tree before and after "Open today's note" followed by closing the untouched buffer; identical. Invoking the command twice opens the same note. Previous and next work across gaps in the dates."##,
+        r##"STILL PENDING, one item: the date edge case of a daylight-saving change, which needs a time-zone database in the test (bundled or system). English month and weekday names follow the locale through the locale data of app-model (D58), and the rest of the acceptance (golden expansion, leap day, year boundary, midnight rollover, daily-note commands) is tested by req_tpl_* and req_daily_* in vault-core and workspace."##,
     );
 }
 
