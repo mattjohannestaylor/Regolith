@@ -21,6 +21,13 @@ agent to. The owner should decide whether to keep the results. What the commands
 If the owner wants the old, unformatted state back, nothing else depends on the formatting; the testkit fix and
 the digests are worth keeping. **Owner decision, 2026-10-21 (D54): never run Rust commands in the agent's sandbox.**
 
+## NEXT SESSION: build rich blocks and query blocks
+
+Read section 6.18 of the specification (and D64 to D71, REQ-BLK-1 to 17, REQ-QRY-1 to 14), then
+`docs/contributor/interfaces/blocks.md`. Work packages 0 to 13 are in 6.18.12; do them in order. The empty crate
+`crates/blocks` and its failing stubs exist; `test-vault/blocks/` has example notes. The agent never runs cargo (D54):
+the owner runs it and sends logs (`scripts/rlog.sh`). Level 3 (scripts) is out of scope.
+
 ## 0b. State of 0.1.14 (decisions D57 to D63; corpora; English locale; autosave)
 
 **0.1.14** (owner's answers of 2026-10-25): D17 closed, zorite-editor validated (D59); in-memory pictures allowed

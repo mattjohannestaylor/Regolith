@@ -10,6 +10,8 @@
 | **Release model** | One complete release. No user-facing tiers. The build gates in section 8 order the work; they are not releases. |
 | **Provenance** | Written from a design brainstorm and a Rust-ecosystem survey, both done on 2026-10-09. On 2026-10-10 the owner made the decisions recorded in section 10 (D9, D12, D18, D29 to D40 among them), the survey was re-verified, and the git spike in `docs/evidence/d6-git/` was run |
 
+**Revision of 2026-10-29.** Rich blocks and query blocks are in scope (levels 1 and 2 of 6.18); scripts and plugins stay out. This revises P4, adds P12, amends D20, D27 and D50, closes D63, and adds D64 to D71, section 6.18, REQ-BLK-1 to REQ-BLK-17 and REQ-QRY-1 to REQ-QRY-14. REQ-TASK-8 is replaced. The next session's work packages are in 6.18.12.
+
 ## Contents
 
 0. How to use this document
@@ -88,7 +90,7 @@ Obsidian minus the plugin runtime, plus the features everyone installs anyway: n
 | HC-4 | Free and open source software. |
 | HC-5 | One complete release. Every feature in section 3 ships together. Shipping something that "only half works" is not acceptable. |
 | HC-6 | Git versioning, ranked search and an editing toolbar are built in, not plugins. |
-| HC-7 | No plugin runtime that can render into note bodies. |
+| HC-7 | No plugin runtime that can render into note bodies. Declarative blocks and query blocks (6.18) are not code and are in scope; scripts, macros and user-defined block kinds are level 3 and out of scope (D65). |
 | HC-8 | Visual language: modern, terminal-inspired, simple and lightweight. Material Design and its derivatives are excluded. See 6.14. |
 | HC-9 | Vector-only UI. Every element the application draws itself (icons, shapes, borders, controls, logo, empty states) is vector paths or text in outline fonts. No bitmap assets ship in the application. The only raster content on screen is images that live in or are attached to the user's vault (and derived caches of them). Exact boundaries are in 6.14 and D31, D32. |
 
@@ -110,7 +112,7 @@ Obsidian minus the plugin runtime, plus the features everyone installs anyway: n
 | Full GUI editors for Mermaid diagrams `[D]` | A product in itself. | See D11. A snippet palette is in scope. |
 | PDF editing, form filling, exporting annotated PDFs `[A]` | Not requested. | Annotations live in a sidecar (6.8). |
 | Audio and video playback | Owner decision (D39): keeps the application lean and avoids a media stack. | File card; open externally. |
-| Rich-text color and font via inline HTML | Breaks P4. | None. |
+| Rich-text color and font via inline HTML | Breaks P4. | None. HTML is interpreted only inside an `rg-html` block, through the allowlist of 6.18.4. |
 
 ### 1.6 Definition of done (release gate)
 
@@ -136,7 +138,7 @@ Obsidian minus the plugin runtime, plus the features everyone installs anyway: n
 | P1 | **Files are the database.** | Derived data (index, caches) is disposable and rebuildable. Deleting `.regolith/cache/` loses nothing. |
 | P2 | **The buffer is truth; rendering is decoration.** | No code path parses a note and serializes it back. Edits are text edits. This is what keeps diffs clean and files unmolested. |
 | P3 | **Never rewrite what you do not understand or were not asked to touch.** | Unknown syntax is text. Edits are targeted. Opening a note never writes to it (INV-NOWRITE). |
-| P4 | **No plugin dialect inside notes.** | A note renders sensibly in any markdown viewer. Features that need queries (tasks, search) live in app UI, not in note bodies. |
+| P4 | **No plugin dialect, no executable content inside notes.** A note is plain Markdown. It may also carry *declarative blocks* and *query blocks* (6.18): text in a fenced block that any viewer shows as code and that this application draws. Blocks never run code, reach the network or write (P12). | A note renders sensibly in any markdown viewer, and opening one from anyone is safe: blocks can only draw. |
 | P5 | **Obsidian vaults open as-is.** | Support the markdown-adjacent Obsidian dialect; preserve the rest; never touch `.obsidian/`. |
 | P6 | **Native and lean.** | No web view. Budgets are release criteria, not aspirations. |
 | P7 | **Verifiable headlessly.** | Core crates have no GUI dependency. The editor model is testable without a window. A software-rendered golden-image harness exists. |
@@ -144,6 +146,7 @@ Obsidian minus the plugin runtime, plus the features everyone installs anyway: n
 | P9 | **Core is UI-free; UI is replaceable.** | The editor engine sits behind an adapter (5.11). A CLI exists because the core is a library. |
 | P10 | **Accessibility, bidi, IME and i18n are requirements.** | They are bake-off MUSTs (5.12), not polish. |
 | P11 | **Terminal-inspired, vector-only UI.** | Flat, text-led, dense and quiet. Never Material Design. Icons and chrome are vector; bitmaps appear only for the user's own images (HC-8, HC-9, 6.14). |
+| P12 | **A block is data, never code.** Everything a block shows is computed from its own text, the vault index and the clock, by code that ships with the application. | A note can come from anyone; opening it must not be able to do anything but draw. |
 
 ---
 
@@ -169,6 +172,7 @@ Not on the owner's plugin list, but any Obsidian replacement needs them. Confirm
 | BV-12 | Daily notes (Obsidian-compatible, daily only) and templates (6.15). |
 | BV-13 | Graph view: global and local (6.16). |
 | BV-14 | Multiple windows, including several on one vault, and multiple vaults (6.17). |
+| BV-15 | Rich blocks and query blocks (6.18): charts, SVG, a safe HTML subset, and live queries over notes, tasks, links, tags and headings, written as fenced `rg-*` blocks. Added 2026-10-29 (D65). |
 
 ### 3.2 The reference-plugin feature set
 
@@ -266,6 +270,7 @@ Crate boundaries matter more than directory names. The names in this table are d
 | `workspace` | Vault sessions, shared document models, window and pane layout model, single-instance handoff, recent vaults | `vault-core`, `editor-core`, `index`, `vcs` |
 | `media` | Image pipeline, SVG and draw.io detection, thumbnails | none |
 | `render-diagrams` | Mermaid and math to SVG and bitmap, with cache | none |
+| `blocks` | Block registry use, chart-to-SVG, SVG and HTML sanitizers, query language (parse, plan, evaluate, results) for the rich and query blocks of 6.18 | `md-syntax`, `index`, `tasks`, `render-diagrams` (D64) |
 | `pdf-core` | PDF document abstraction, rendering backend trait, annotation store | none |
 | `app-model` | Command registry, keymaps, settings, theme tokens, i18n catalogs, event bus | none |
 | `editor-ui` | Adapter implementing the editor-engine boundary (5.11) | toolkit, `editor-core` |
@@ -486,6 +491,8 @@ The display map turns buffer plus decorations into display lines made of segment
 | Footnote | Reference with hover preview; definitions at foot | Source edit. |
 | Properties (frontmatter) | Typed property rows | **Targeted span edits.** Edit only the changed key's lines. Never parse-and-dump YAML. Preserve comments, key order and unknown formatting. |
 | HTML | Safe subset rendered; unsupported shown as source | Source edit. Never executes scripts. |
+
+**Rich blocks and query blocks (6.18)** are block widgets too: `rg-svg`, `rg-html`, `rg-chart` and `rg-query` follow rule R3 exactly like Mermaid, math and `[TOC]`, through the fenced-block provider of D68.
 
 ### 5.9 Input handling
 
@@ -719,7 +726,7 @@ Principle: present *versions*, not git. Underneath, it is real git, so power use
 | REQ-TASK-5 | A task panel with filters (status, due ranges, tags, path, priority), grouping, sorting and limits. Saved views are TOML files in `.regolith/views/` (tracked). Clicking jumps to the line; the checkbox toggles in place. |
 | REQ-TASK-6 | In-place toggles from the panel use a verified targeted edit: re-read the file, locate the line by number and text hash, and abort and re-index if it changed. |
 | REQ-TASK-7 | Quick-add captures a task into a configured inbox note. |
-| REQ-TASK-8 | No query DSL inside note bodies (P4). Embedding a saved view in a note is a conscious trade-off and is out by default (D27). |
+| REQ-TASK-8 | Task queries exist only as `rg-query` blocks (6.18.7), written in the declarative YAML of REQ-QRY-1. No other part of a note body is read as a query: Dataview, Tasks and Obsidian `query` fences stay code (A.8). Saved views stay in `.regolith/views/` and can be used by a block (REQ-QRY-11). *Replaces the earlier rule that note bodies hold no query language (D27, superseded by D65 and D66).* |
 
 **Acceptance.** Parser golden tests over both syntaxes and custom statuses; recurrence table tests (month ends, leap years, DST); toggle round-trip tests proving only the target line changes.
 
@@ -908,6 +915,238 @@ The application is one process. It can hold several vaults open, and each vault 
 | REQ-WIN-11 | Every window has its own focus, IME context, accessibility tree and scale factor, and can sit on a monitor with a different scale from another window (7.7). All windows are driven by the one UI thread and one event loop `[U]`; verify in the bake-off (E18). |
 
 **Acceptance.** AC-WIN-1: a headless model test attaches N views to one document; edits, undo and dirty state agree at every step. AC-WIN-2: a second launch for an already open vault produces no second watcher or index and focuses or opens a window. AC-WIN-3: memory with 1, 2 and 5 windows on one vault stays within budget, and closing the last window returns the session's memory. AC-WIN-4: git snapshot triggers over scripted focus changes between three windows of one vault produce no snapshot until all lose focus. AC-WIN-5: layout round trip restores windows, panes and tabs. AC-WIN-6: a rename with link updates seen from two windows shows one consistent result. Manual: mixed-scale monitors, window restore, closing windows in every order.
+
+### 6.18 Rich blocks and query blocks
+
+Added 2026-10-29 at the owner's direction (D64 to D71). It reverses P4 and D27 in one narrow way: a note may carry *declarative blocks* and *query blocks*, rendered by the application from plain-text fenced code. It does not reverse the ban on executable content.
+
+#### 6.18.1 Scope: three levels, two of them in
+
+| Level | What | Status |
+|---|---|---|
+| 1 | **Declarative blocks:** diagrams, math, SVG, a safe HTML subset and charts, written as text in a fenced block and drawn by the application | **In (this release)** |
+| 2 | **Query blocks:** a declarative query over the vault's index, shown live as a list, table, count, chart or task list | **In (this release)** |
+| 3 | **Scripts, macros, user-defined block kinds, plugins** that run code | **Out of scope.** Not planned. Reopening it needs a new decision and a sandbox design first (D65) |
+
+The rule that holds all of it together is **P12: a block is data, never code.** Nothing in a block runs, fetches from the network, reads a file outside the vault, or writes anything. Everything a block shows is computed from its own text, the vault index and the clock.
+
+#### 6.18.2 What a block is
+
+A block is a fenced code block (three or more backticks or tildes, at any container depth the Markdown parser accepts) whose **info string starts with a registered kind**. The note stays valid Markdown: every other viewer shows the fence as code, labelled with the kind.
+
+| Kind | Source language | What it draws | Level | Notes |
+|---|---|---|---|---|
+| `mermaid` | Mermaid | SVG diagram | 1 | REQ-DGM-1 to REQ-DGM-5; already built |
+| `$$ ... $$` | LaTeX math | SVG | 1 | REQ-DGM-4; not a fence |
+| `[TOC]` | a line | live table of contents | 1 | REQ-TOC-2; already built in the model |
+| `rg-svg` | SVG markup | sanitized SVG | 1 | 6.18.5 |
+| `rg-html` | the HTML subset of 6.18.4 | a laid-out page fragment | 1 | D67 |
+| `rg-chart` | YAML (6.18.6) | SVG chart | 1 | bar, line, area, pie, scatter |
+| `rg-query` | YAML (6.18.7) | list, table, count, chart or task rows | 2 | D66 |
+
+- **The `rg-` prefix is on purpose (D64).** A reader who fences real HTML or SVG to *show* the markup must keep seeing code. Only `rg-` kinds, plus `mermaid`, are interpreted. The prefix also keeps Obsidian's own `query` and `dataview` fences meaning what they mean there (A.8: they are not interpreted).
+- The registry is closed: built-in kinds only. An unknown `rg-*` kind is shown as code with a small "unknown block" badge and is never run (D20 stands).
+- After the kind, the info string may carry nothing else in this release; extra words are ignored and flagged. All options live in the block's YAML.
+
+#### 6.18.3 Requirements
+
+| ID | Requirement |
+|---|---|
+| REQ-BLK-1 | A fenced block whose info string starts with a registered kind (`mermaid`, `rg-svg`, `rg-html`, `rg-chart`, `rg-query`) is a block, at any container depth. Any other fence, including `html`, `svg`, `query` and unknown `rg-*` kinds, stays code. The note's bytes are never changed by recognizing or drawing a block. |
+| REQ-BLK-2 | Reveal follows R3: with no selection endpoint inside the block, the editor shows the drawn output; with the caret or an endpoint inside, it shows the source. Output and results are never written into the note (INV-NOWRITE, INV-BLK-1). |
+| REQ-BLK-3 | Blocks are drawn off the UI thread through the render service of 6.10: a request returns at once, the result arrives later, results are cached by (kind, content hash, theme, width bucket, and for queries the index version and the date), a slow block times out (default 2 s, a setting) and cancels, and a stale result stays visible with a "refreshing" mark until the new one arrives. |
+| REQ-BLK-4 | Block output is vector: SVG text or a vector scene (HC-9, D31). A decoded bitmap may exist in memory while a block is on screen or being printed (D57). Nothing bitmap is stored in the cache, in the note or in the vault. |
+| REQ-BLK-5 | The registry is closed (D20). There are no user-defined kinds, no includes, no imports, no expressions that call code, and no templating inside a block. |
+| REQ-BLK-6 | A block's source is untrusted input. Limits: 16 KB for `rg-chart`, `rg-query` and `rg-svg`, 64 KB for `rg-html`, nesting depth 32, 2,000 elements for HTML, 5,000 data points for a chart. A block over its limit shows an error and draws nothing. |
+| REQ-BLK-7 | A block never touches the network. It reads no file except images in the vault that a block names, and `data:` images within the limits of 6.18.4. External `http`, `https` and `mailto` links are drawn as links and open in the system handler only on a user click, showing the address first. |
+| REQ-BLK-8 | `rg-html` is sanitized against the allowlist of 6.18.4 before it is laid out. Disallowed elements, attributes, CSS properties and URL schemes are removed, never repaired into something else, and the block shows a count of what was removed. |
+| REQ-BLK-9 | `rg-svg` is sanitized against 6.18.5 before it is drawn: no scripts, no animation, no `foreignObject`, no external references. |
+| REQ-BLK-10 | `rg-chart` takes the YAML of 6.18.6 and produces a deterministic SVG: the same input and theme give the same bytes. Colors come from the theme's terminal palette (REQ-VIS-5). |
+| REQ-BLK-11 | The YAML used by blocks is the strict subset of 6.18.6: block and flow collections, plain and quoted scalars, comments. Anchors, aliases, tags, merge keys, multiple documents, tab indentation, duplicate keys, depth over 8 and size over 16 KB are errors with a line and column. |
+| REQ-BLK-12 | Every block that fails shows its error where the block would be: a message, the line and column, and the source, so the user can fix it without leaving the note. A failing block never stops the note from opening or editing. |
+| REQ-BLK-13 | Every block has a text alternative for assistive technology: a `title` or `alt` key if given, otherwise a generated summary ("Chart: bar, 3 series, 12 points"). Query results are exposed as a list or a table with roles, not as a picture. |
+| REQ-BLK-14 | Printing draws blocks at print size with the same renderers (D69). A block that fits on a page is not split; a wider one is scaled to the page width. `rg-html` may be a bitmap at print resolution (D57); charts, SVG and diagrams stay vector. |
+| REQ-BLK-15 | The parsers and sanitizers of blocks (YAML subset, SVG, HTML, query, chart) never panic and finish in bounded time on any input. They are fuzzed, and they are property-tested against the invariants of 6.18.8. |
+| REQ-BLK-16 | The slash menu offers each block kind with a small valid starter (like REQ-DGM-3), and a command "Insert block" exists for each kind. |
+| REQ-BLK-17 | The editor engine adapter exposes a **fenced-block provider** hook (D68): given the kind and source, the width and the theme, it returns a view and its height, or `None` to leave the fence as code. |
+
+#### 6.18.4 The safe HTML subset (`rg-html`)
+
+The allowlist below is the whole of what is accepted. Anything not listed is removed. It is enforced by our own sanitizer after a standards-compliant HTML parser (candidate: `ammonia`, built on html5ever; D67), never by the layout backend.
+
+| Part | Allowed |
+|---|---|
+| Elements | `div span p br hr h1 h2 h3 h4 h5 h6 ul ol li dl dt dd table caption colgroup col thead tbody tfoot tr th td strong b em i u s code kbd samp pre blockquote sub sup small mark abbr a img figure figcaption details summary` |
+| Removed with their content | `script style iframe object embed applet form input button select textarea label link meta base template noscript svg math audio video source track canvas` |
+| Attributes | `title lang dir id` on any element; `colspan rowspan scope` on `td th`; `start reversed` on `ol`; `href` on `a`; `src alt width height` on `img`; `open` on `details`; `style` (filtered below). No `class`, no `on*` attribute, no `data-*`, no `srcset`. |
+| `style` properties | `color background-color border border-width border-style border-color border-radius padding margin` (and the side variants), `width min-width max-width height min-height`, `display` (`block inline inline-block flex none`), `flex flex-direction flex-wrap flex-grow flex-shrink gap justify-content align-items align-self`, `font-size font-weight font-style font-family` (generic families only: `serif sans-serif monospace`, and `inherit`), `line-height letter-spacing text-align text-decoration text-transform white-space vertical-align`, `overflow` (`visible hidden`), `opacity`. |
+| Values | lengths in `px em rem % pt`; colors as `#rgb #rrggbb rgb() hsl()` or a named color; the theme variables `var(--rg-bg)`, `--rg-fg`, `--rg-muted`, `--rg-accent`, `--rg-border`. No `url()`, no `calc()`, no `!important`, no other `var()`, no `@` rules, no `expression`. |
+| `a[href]` | `#anchor`; a vault-relative path (resolves like a Markdown link); `http`, `https`, `mailto` (REQ-BLK-7). No `javascript:`, no `data:`, no other scheme. |
+| `img[src]` | a vault-relative path to a PNG, JPEG, WebP, GIF or SVG file; or `data:image/png`, `jpeg`, `webp`, `gif`, `svg+xml` up to 512 KB each, 4 MB per block. No `http` images: no tracking pixels. SVG images go through the sanitizer of 6.18.5. |
+| Default look | The block inherits the theme: text color, font, link color and background come from the tokens. A block draws on the note's background and never paints outside its box. |
+
+#### 6.18.5 SVG sanitization (`rg-svg` and SVG images)
+
+Allowed elements: `svg g defs title desc path rect circle ellipse line polyline polygon text tspan textPath linearGradient radialGradient stop clipPath mask pattern symbol use marker image`. Removed with content: `script foreignObject animate animateMotion animateTransform set style a switch`. Attributes: presentation attributes and geometry only; no `on*`; `href` only as `#id` (for `use`, gradients, clip and mask) or, on `image`, a vault path or a permitted `data:` URI. `style` attributes follow the CSS filter of 6.18.4. Text uses theme fonts: no `@font-face`, no external fonts. Size limit 16 KB for the block; decoded size and element count are bounded as in REQ-BLK-6.
+
+#### 6.18.6 The chart block (`rg-chart`) and the YAML subset
+
+```yaml
+type: bar                  # bar | line | area | pie | scatter
+title: Notes per month
+x: { label: Month }
+y: { label: Notes, min: 0 }
+labels: [Jan, Feb, Mar]
+series:
+  - name: 2026
+    values: [12, 18, 15]
+```
+
+- Keys: `type` (required), `title`, `alt` (the text alternative), `x` and `y` (`label`, `min`, `max`, `ticks`, `format`: `number`, `percent`, `date`), `labels` for the category axis, `series` (a list of `name` and `values`, or for `scatter` `points: [[x, y], ...]`), `legend` (`auto`, `top`, `bottom`, `none`), `height` (120 to 800, default 240), `stacked` (bar and area).
+- Axis ticks use "nice" numbers: the step is 1, 2 or 5 times a power of ten, giving 4 to 8 ticks. Number formats follow the locale (D58).
+- Colors cycle through the terminal palette tokens (REQ-VIS-5). The SVG has a `<title>` and `<desc>` from the text alternative.
+- **The YAML subset** (REQ-BLK-11) is the same for `rg-chart` and `rg-query`: block mappings and sequences by two-space or deeper indentation (never tabs), flow `[a, b]` and `{k: v}`, plain, single- and double-quoted scalars, `#` comments. Scalars are string, integer, float, `true` and `false` only (no `yes` or `no`), and `null` or `~`. Dates are strings, read by the field that expects a date. It lives in `md-syntax` next to the frontmatter reader and returns line and column in every error.
+
+#### 6.18.7 The query block (`rg-query`)
+
+```yaml
+from: tasks
+where:
+  status: open
+  due: { before: today+7d }
+  tags: { contains: work }
+sort: [due, -priority]
+group: due:week
+limit: 100
+view: tasks
+```
+
+A query is **data**: a source, a filter, an order, a grouping and a view. It has no variables, no functions, no loops and no user-defined fields (P12, D66). It is evaluated by `blocks::query` over the index; it reads nothing else.
+
+**Keys.** `from` (required), `where`, `sort`, `group`, `limit`, `columns`, `view`, `chart`, `title`, `alt`, `empty` (text shown when nothing matches). An unknown key is an error that names the closest known key.
+
+**Sources and fields.** Fields marked [A] may need an extension of the index; the next session checks the index before promising them.
+
+| `from` | One row per | Fields |
+|---|---|---|
+| `notes` | note | `path name folder title ext modified size tags aliases props.<key> links_out links_in orphan headings open_tasks unresolved_links words`[A] |
+| `tasks` | task line | `text status done open due start scheduled created done_date priority tags recurrence path name folder line heading`[A] |
+| `links` | link | `source target resolved kind embed fragment broken` |
+| `tags` | tag | `tag count notes` |
+| `headings` | heading | `text level path` |
+| `view:<name>` | row of a saved task view | the fields of `tasks`; the saved view of REQ-TASK-5 is the filter, and the block's own keys refine it |
+
+**Predicates.** `where` is a mapping of field to condition; all conditions must hold (and). A condition is a bare value (equals) or a one-key mapping `{op: value}`: `is not in not_in contains starts_with ends_with matches lt lte gt gte between before after exists empty`. `contains` on a list tests membership; on text, a substring. Text comparison folds case and Unicode normalization (the quick switcher's folding). `matches` takes a regular expression of the index's own engine (bounded, no backtracking explosion). Combinators: `and:`, `or:` and `not:`, each taking a list of conditions (or one condition for `not`).
+
+**Dates.** A date is an ISO date (`2026-10-29`), or `today`, `tomorrow`, `yesterday`, `now`, optionally with an offset (`today+7d`, `today-2w`, `today+1m`, `today+1y`), or `start_of_week`, `end_of_week`, `start_of_month`, `end_of_month`, `start_of_year`, `end_of_year` (the week starts per the locale, D58). The time zone is local. Dates are resolved once per evaluation from one clock reading.
+
+**Order, grouping, aggregates.** `sort` is a list of fields, `-` for descending, stable, missing values last, text by the folded order. `group` takes one field, with a date bucket as `field:day|week|month|year`. Aggregates are exactly `count`, and `sum`, `min`, `max`, `avg` of one numeric field; they are allowed in `view: table` and `view: chart` with `group`, and in `view: count`. There is nothing else.
+
+**Views.** `list` (default: one line per row, notes as links, tasks as text), `table` (`columns:` a list of fields or aggregates, with optional `{field: due, label: Due}`), `count` (one number), `chart` (`chart:` takes `type`, `x` and `y` as in 6.18.6; `x` is the group, `y` an aggregate), `tasks` (task rows with checkboxes). Every view that truncates says so: "Showing 200 of 1,432".
+
+**Bounds.** `limit` defaults to 200 and is at most 5,000. Evaluation scans at most 200,000 rows and has a time budget of 250 ms on the 10,000-note fixture; past either, it returns what it has and says "partial result". Evaluation is cancelable and runs off the UI thread.
+
+**Where it lives.** `blocks::query` parses the YAML, checks every field and type against the source, plans a scan (using index tables and, for tasks, the saved-view filter code of `tasks`), and returns a `QueryResult` of typed rows plus the truncation facts. `app-ui` draws it with native widgets: results are text and controls, not a picture.
+
+**Interaction.** Clicking a note opens it; clicking a task or a heading opens the note at that line. In `tasks` view the checkbox toggles the task by the verified one-line edit of REQ-TASK-6, the only write a block can cause, and only on an explicit click. Everything else is read-only.
+
+**Compatibility.** Dataview, Tasks and Obsidian `query` fences are not interpreted (A.8). There is no importer in this release.
+
+| ID | Requirement |
+|---|---|
+| REQ-QRY-1 | A fenced block `rg-query` holds a query in the YAML subset (REQ-BLK-11). The keys are `from where sort group limit columns view chart title alt empty`; an unknown key is an error naming the closest known key; `from` is required. |
+| REQ-QRY-2 | The sources are `notes`, `tasks`, `links`, `tags`, `headings` and `view:<name>`, with the fields of 6.18.7. A field that does not exist for the source, or a value of the wrong type for a field, is an error at the key, with the line and column. |
+| REQ-QRY-3 | `where` accepts a bare value or `{op: value}` with the operators `is not in not_in contains starts_with ends_with matches lt lte gt gte between before after exists empty`, combined by `and`, `or` and `not`. Text comparison folds case and Unicode normalization. |
+| REQ-QRY-4 | Date values accept ISO dates and the relative forms of 6.18.7, resolved once per evaluation in the local time zone, with the week start of the locale. |
+| REQ-QRY-5 | `sort` is stable with ascending and descending keys and missing values last; `group` takes one field or a date bucket; the aggregates are `count`, `sum`, `min`, `max`, `avg` and nothing else. |
+| REQ-QRY-6 | The views are `list`, `table`, `count`, `chart` and `tasks`. A truncated result says how much was shown out of how much. An empty result shows the `empty` text or a default sentence. |
+| REQ-QRY-7 | `limit` defaults to 200 and cannot exceed 5,000. An evaluation that exceeds its scan or time budget returns a partial result and says so. Evaluation is cancelable and never blocks the UI thread. |
+| REQ-QRY-8 | A query result is a pure function of the query text, the index version and the clock reading. The same inputs give the same rows in the same order. |
+| REQ-QRY-9 | Results update when the index changes (debounced 250 ms) and when the date changes, without the user doing anything and without writing to the note. |
+| REQ-QRY-10 | Clicking a row opens its note at the right place. In `tasks` view the checkbox toggles the task by the verified edit of REQ-TASK-6; no other action in a block writes. |
+| REQ-QRY-11 | `from: view:<name>` uses a saved task view (REQ-TASK-5) as the filter, so the saved views panel and the query block share one engine. A missing view is an error that lists the saved views. |
+| REQ-QRY-12 | A query reads only the index. It reads no note body at evaluation, no file, no network, and it cannot reach any value outside the fields of its source. |
+| REQ-QRY-13 | The query parser and evaluator agree with a naive reference implementation on generated vaults and generated queries (differential test), and never panic or exceed their budgets on any input. |
+| REQ-QRY-14 | Query results are exposed to assistive technology as a list or a table with roles, with the row and column counts announced. |
+
+#### 6.18.8 Threat model and invariants
+
+Notes arrive by sync, git, shared folders and downloads, so every block is written by someone who may not be the user. The defence is that blocks cannot *do* anything.
+
+| Threat | Defence |
+|---|---|
+| Script or event handler in HTML or SVG | Allowlist sanitizer; the layout backend never receives a script, an `on*` attribute or a disallowed element (REQ-BLK-8, REQ-BLK-9) |
+| Tracking or data leak through an image, link prefetch or font | No network at all; `http` images are removed; links open only on a click, with the address shown (REQ-BLK-7) |
+| Reading private files | Only vault images named by a block; paths are resolved inside the vault; no `file:` scheme |
+| Denial of service through a huge or hostile block | Size, depth, element and point limits; time budgets; cancellation; parsers fuzzed (REQ-BLK-6, REQ-BLK-15, REQ-QRY-7) |
+| YAML tricks (anchors, aliases, tags, merge keys) | Rejected by the subset parser (REQ-BLK-11) |
+| A query that changes data | There are no write operations; the one write is a user-clicked task toggle by the verified edit (REQ-QRY-10) |
+| Query as a covert reader of other notes' text | Queries see index fields only, never note bodies (REQ-QRY-12) |
+
+- **INV-BLK-1.** Recognizing, drawing, caching or printing a block never writes a file and never opens a network connection. A test hashes the vault tree and counts sockets across a session that draws every block kind.
+- **INV-BLK-2.** For every input, the output of the HTML and SVG sanitizers contains only allowlisted elements, attributes, properties, values and URL schemes. A property test over generated and fuzzed input checks the output against the allowlist.
+- **INV-QRY-1.** `evaluate(query, index_version, clock)` is deterministic, performs no I/O, and respects its budgets; with no budget hit, it equals the naive reference.
+
+#### 6.18.9 Editor integration
+
+- **`editor-core`** gets one decoration per block, in the pattern of `[TOC]`: `DecorationKind::BlockWidget(WidgetKind::Svg | Html | Chart | Query)`, with `Mermaid` already there. The `[TOC]` line, `$$` math and the `rg-*` fences all follow R3. Whether a fence is a block is decided by the registry constant in `md-syntax` (the editor core has no dependency on `blocks`).
+- **The engine gap (D68).** zorite-editor 0.11 has providers for Mermaid, math, images, chips and `![[embeds]]`, and none for an arbitrary fenced block, so `rg-chart`, `rg-html`, `rg-svg`, `rg-query` and `[TOC]` cannot be drawn by it today. The remedy is a small hook: `set_block_provider(kind, |source, width, theme| -> Option<(AnyView, Pixels)>)`. It is carried as a patch against the pinned zorite-editor release, vendored under `third_party/`, and offered upstream. Returning an `AnyView` (not a bitmap) lets query results be native, interactive widgets.
+- **`app-ui`** implements the provider for each kind: charts, SVG and HTML as pictures held in memory (D57); queries as native views built from `QueryResult`.
+- **`editor-ui`** carries the hook through its adapter and keeps the headless accessibility description (REQ-BLK-13) for tests.
+
+#### 6.18.10 Printing (REQ-CMD-6, REQ-BLK-14, D69)
+
+The print pipeline is: the note's blocks and text are laid out into pages by the pagination model of `app-ui` (`paginate`, already built); each page becomes PDF content; the PDF goes to the system print dialog. Blocks are drawn at print size by the same renderers. The choice of PDF writer, `typst` or `krilla`, is a bake-off (E-PRINT) with a fixed test note (a table, code, a Mermaid diagram, a chart, an `rg-html` block, a query result). On Linux the dialog is the XDG print portal through `ashpd`, which is already in the dependency tree; Windows follows the platform plan of D48. HTML to a browser is not used (D50).
+
+#### 6.18.11 Performance budgets and acceptance
+
+| Budget | Value |
+|---|---|
+| `rg-query` on the 10,000-note fixture | cold ≤ 250 ms (p95); warm (cached) ≤ 20 ms |
+| `rg-chart` with 1,000 points to SVG | ≤ 50 ms |
+| `rg-html` sanitize and lay out, a typical block (2 KB) | ≤ 100 ms |
+| A note with 20 blocks | opens to first paint within the budget of REQ-ED-9; blocks fill in as they finish |
+| Sanitizer or parser on a 64 KB hostile input | ≤ 200 ms and no panic |
+
+- **AC-BLK-1:** golden tests per kind: a fixture note with one block of each kind produces the expected SVG (charts, SVG) or the expected sanitized tree (HTML); text after the sanitizer matches the allowlist (INV-BLK-2).
+- **AC-BLK-2:** the hostile corpus, a folder of hand-written and fuzz-found inputs (script tags, `javascript:` links, `url()` in CSS, `data:` bombs, deep nesting, YAML anchors, huge numbers, invalid UTF-8), is drawn without a panic, a write, a network call or a budget overrun.
+- **AC-BLK-3:** hash the vault tree and the note before and after drawing every kind; identical (INV-BLK-1).
+- **AC-BLK-4:** drawing the same block twice, and after a restart, gives the same bytes (REQ-BLK-10); a theme change redraws every block (REQ-DGM-2 pattern).
+- **AC-BLK-5:** the screen-reader walkthrough (7.3) gains steps for a chart, a table result and a task result.
+- **AC-QRY-1:** a query corpus (`fixtures/queries/`): each file holds a query, a vault name and the expected rows; the evaluator matches on the generated vault of `testkit`.
+- **AC-QRY-2:** differential test: for random vaults and random queries from the grammar, the evaluator equals a naive reference that scans every row with plain Rust predicates (as `req_grph_1_filters_match_a_naive_reference` does for graph filters).
+- **AC-QRY-3:** error corpus: every kind of mistake (unknown key, wrong type, bad date, missing `from`, deep YAML) gives one stable message with the right line and column.
+- **AC-QRY-4:** task toggle from a result row changes exactly one line of exactly one note (REQ-TASK-6's test, driven from a result).
+- **AC-QRY-5:** a midnight rollover with the app open refreshes a `today` query (REQ-QRY-9), tested with a fake clock.
+
+#### 6.18.12 Work packages for the next session
+
+The next session codes from this section, `docs/contributor/interfaces/blocks.md`, and the pending stubs (`crates/blocks/tests/acceptance_pending.rs`). It follows AGENTS.md: the agent never runs cargo (D54); the owner runs `cargo` and sends logs. Do the packages in order; each ends with its tests passing on the owner's machine before the next starts.
+
+| WP | Work | Where | Done when |
+|---|---|---|---|
+| 0 | Skeleton and rules. The crate `blocks` exists empty (`crates/blocks`). Add its row to the allowed-dependency table in `scripts/check_arch.py`; confirm `scripts/gen_pending_stubs.py` maps `BLK` and `QRY` to `blocks`; add `test-vault/blocks/` notes | `scripts/`, `crates/blocks` | `check_arch.py` and `check_traceability.py` pass |
+| 1 | The YAML subset: `parse_yaml(text) -> Result<Yaml, YamlError>` with line and column, the limits of REQ-BLK-11, and the block-kind registry constant `BLOCK_KINDS` and `block_kind(info) -> Option<&'static str>` | `md-syntax` | REQ-BLK-1 (recognition), REQ-BLK-11 tests; a fuzz target; the frontmatter reader reuses nothing that changes its spans |
+| 2 | `rg-chart`: spec types, validation, deterministic SVG with nice ticks, palette from tokens | `blocks::chart` | REQ-BLK-10, AC-BLK-1 chart goldens |
+| 3 | Sanitizers: SVG (6.18.5) and HTML (6.18.4, parser plus our CSS filter); the hostile corpus | `blocks::sanitize` | REQ-BLK-8, REQ-BLK-9, INV-BLK-2, AC-BLK-2 |
+| 4 | Query front end: spec types, parser from YAML, validation of fields and types per source, date expressions, error messages with suggestions | `blocks::query::{spec,parse,dates}` | REQ-QRY-1 to REQ-QRY-4, AC-QRY-3 |
+| 5 | Evaluator: a `QuerySource` trait over the index and tasks tables; adapters in `blocks` using `index` and `tasks` (and any new index accessors, added in `index` with their own tests); scan and time budgets; cancellation | `blocks::query::eval`, `index` | REQ-QRY-5, REQ-QRY-7, REQ-QRY-8, REQ-QRY-12, REQ-QRY-13, AC-QRY-1, AC-QRY-2 |
+| 6 | Result model and views: list, table, count, chart (reusing WP 2), tasks; truncation facts; text alternatives | `blocks::query::result` | REQ-QRY-6, REQ-QRY-14, REQ-BLK-13 |
+| 7 | Editor core: `WidgetKind::{Svg, Html, Chart, Query}`; decorations for registry fences (the `[TOC]` code in `decor.rs` is the pattern); reveal rules; no change to text | `editor-core` | REQ-BLK-2 tests, in the pattern of `req_toc_2_*` |
+| 8 | Engine hook: the patch for `set_block_provider`, vendored and pinned; adapter in `editor-ui`; the block provider in `app-ui`; connection to the render service (6.10); the `[TOC]` widget through the same hook | `third_party/`, `editor-ui`, `app-ui` | REQ-BLK-3, REQ-BLK-17; the owner sees a chart, a query and a TOC in the window |
+| 9 | Live results: index version subscription, 250 ms debounce, midnight refresh; click-through; task toggle through REQ-TASK-6 | `app-ui`, `blocks` | REQ-QRY-9, REQ-QRY-10, REQ-QRY-11, AC-QRY-4, AC-QRY-5 |
+| 10 | HTML layout backend bake-off E-HTML: Blitz against a minimal own layout of the subset, on the same 20 sample blocks; pick, record in D67, implement behind the `HtmlRenderer` trait | `render-diagrams` | REQ-BLK-8 end to end; D67 decided |
+| 11 | Insert commands and slash starters for every kind; settings (`blocks.timeout_ms`, `blocks.query.limit_default`) | `app-model`, `app-ui` | REQ-BLK-16 |
+| 12 | Print bake-off E-PRINT (`typst` against `krilla`), then the pipeline and the Linux portal dialog | `app-ui` | REQ-CMD-6, REQ-BLK-14; D69 decided |
+| 13 | Performance, fuzz and invariant suites; the screen-reader walkthrough steps; user guide pages for each kind | `testkit`, `docs/` | 6.18.11 budgets met; INV-BLK-1; AC-BLK-3 to AC-BLK-5 |
+
+**Things the next session must know.**
+- `render-diagrams` already has the `Renderer` trait, the caching service, `MermaidBackend` (feature `mermaid`) and fixtures in `fixtures/mermaid-official/`. Charts and sanitized SVG do not need a backend: they are our own code producing SVG text.
+- `editor-core` already draws `[TOC]` as `WidgetKind::Toc` from the `TocMarker` node (`decor.rs`); that is the template for WP 7.
+- The window is `crates/app-ui/src/window.rs` (feature `window`); the app writes its own per-run log to `Logs/` (`applog.rs`); every new window action should log through it.
+- zorite-editor 0.11.2 exposes `set_block_mermaid_provider`, `set_embed_provider` (returns an `AnyView` and a height), image, chip and math providers; read its `API.md` on docs.rs before WP 8.
+- `tasks` already has the filter, group and sort of saved views (TOML in `.regolith/views/`) and the verified one-line toggle (REQ-TASK-6). Reuse them; do not write a second task engine.
+- The pending stubs fail by design (`ACCEPTANCE PENDING`); `scripts/test_summary.py` separates them from real failures.
 
 ---
 
@@ -1192,6 +1431,11 @@ Stop-the-line (8.3) applies: if the engine fails a MUST beyond D41, feature work
 | R21 | The vector-only rule (HC-9) may still be stricter than what the chosen toolkit offers for custom chrome and icons `[U]`. SVG and text rasterization at the GPU stage is allowed (D31) and PDF pages are exempt (D32) | Low | Medium | Add E17 to the bake-off; keep vector assets as the single source for everything else |
 | R22 | **Closed by D46: macOS is dropped (2026-10-12).** No macOS hardware for manual QA. DOD-5 needs VoiceOver, IME and scale-factor checks on macOS, and DOD-9 needs signed and notarized builds | Certain | High | Run macOS automated tests on CI runners. Find a macOS tester or borrow hardware before Gate 3. If neither is possible, the owner decides under D19 whether macOS ships (HC-5 means the release cannot ship it half-tested) |
 | R23 | zorite-editor is a single-author project that we depend on, and the work builds on a pre-1.0 GPUI snapshot (D1, ZG5) | Medium | High | Pin exact versions. Keep the editor behind the adapter boundary (`editor-core` and `editor-ui`) so the engine can be replaced. Contribute small fixes upstream. Vendor a fork if upstream stalls |
+| R24 | zorite-editor has no fenced-block provider, so blocks cannot be drawn until the hook of D68 exists | Certain | High | WP 8 carries a small patch against the pinned release, vendored and offered upstream. If upstream or the patch fails, the fallback is D17(a): extend the engine in our own tree |
+| R25 | The query language grows toward Dataview (expressions, functions, joins) and becomes a second programming language to secure and support | Likely | High | The grammar of 6.18.7 is closed. A new operator needs an owner decision and a differential test. The language has no expressions, variables or functions by design (D66) |
+| R26 | HTML in notes is a classic attack surface; one sanitizer bug is a security bug | Possible | High | Allowlist, not blocklist; sanitizer owned by us and independent of the layout backend; fuzzing and the hostile corpus in CI; the block cannot reach the network or write even if the sanitizer fails (P12, REQ-BLK-7) |
+| R27 | The HTML layout backend (Blitz) is beta and may not meet fidelity or print needs | Likely | Medium | Bake-off E-HTML before committing (WP 10); the subset is small enough for a minimal own layout as the fallback; the `HtmlRenderer` trait isolates the choice (D67) |
+| R28 | Blocks make notes slow to open (many diagrams, queries) | Possible | Medium | Off-thread drawing with caching and timeouts (REQ-BLK-3); budgets in 6.18.11; blocks fill in after first paint |
 
 ---
 
@@ -1220,14 +1464,14 @@ Status values: OPEN, DEFAULTED (default adopted until the owner decides), DECIDE
 | D17 | Fallback if validation of D1 fails | (a) extend the best candidate; (b) custom engine; (c) web-view editor pane only | No default. Next candidate in line is C2 (5.12, Order). (c) breaks HC-1 and needs explicit owner sign-off | DECIDED 2026-10-25: validated, see D59 |
 | D18 | Baseline features | Confirm or strike each `[A]` in 3.1 | All of BV-1 to BV-14 are in. BV-12 to BV-14 are drafted in 6.15 to 6.17 | DECIDED 2026-10-10 |
 | D19 | Target platforms | Linux (Wayland, X11), Windows 10 21H2+ and 11, macOS 11+ (arm64, x64) | All of these | DEFAULTED 2026-10-10; macOS dropped by D46; narrowed to Linux first, Windows 11 later by D48 |
-| D20 | Extensibility | None; sandboxed WASM that cannot paint into notes | None in this release | DEFAULTED |
+| D20 | Extensibility | None; sandboxed WASM that cannot paint into notes | None in this release | DEFAULTED *Amended by D65 (2026-10-29).* |
 | D21 | Line-break semantics | Obsidian-compatible (single newline shows as a break) vs CommonMark-strict | Obsidian-compatible, setting available `[U]` | DEFAULTED |
 | D22 | Network policy | Remote images load on click; update check off by default | As stated | DEFAULTED |
 | D23 | Git cadence | Manual checkpoints with optional daily and on-close; snapshots local-only | As stated | DEFAULTED |
 | D24 | Task writer format | Emoji tokens; inline fields | Emoji tokens, for compatibility with existing vaults `[U]` | DEFAULTED |
 | D25 | Editing inside embeds (`![[note]]`) | Read-only with open affordance; edit in place | Read-only | DEFAULTED |
 | D26 | Callout fold chevron | Clicking edits the `+`/`-` suffix in the file; or changes view state only (stored in `state.toml`) | View state only, so reading never dirties a note. A "set default fold" command edits the file explicitly | DEFAULTED |
-| D27 | Embedding saved task views inside notes | Out; or a fenced block referencing a saved view | Out (P4). Use the task panel and a dashboard instead | DEFAULTED |
+| D27 | Embedding saved task views inside notes | Out; or a fenced block referencing a saved view | Out (P4). Use the task panel and a dashboard instead | DEFAULTED *Amended by D65 (2026-10-29).* |
 | D28 | Project name | Regolith; others | Regolith. Inspired by Obsidian. Names the app, the in-vault directory `.regolith/` and the hidden git ref namespace `refs/regolith/` | DECIDED 2026-10-10 |
 | D29 | Crate naming | Short unprefixed names; `regolith-<crate>`; `regolith-markdown-<crate>` | `regolith-markdown-<crate>` for every package. Directories under `crates/` keep short names. Redundant `md-` is dropped. All 18 names were unclaimed on crates.io on 2026-10-10 `[V]`. The bare name `regolith` is taken on crates.io (v0.1.0) | DECIDED 2026-10-10 |
 | D30 | Visual language | Material-style; web-style; terminal-inspired | Terminal-inspired, flat, simple and lightweight. Material Design excluded (HC-8, 6.14). UI font is proportional with terminal styling (REQ-VIS-3, confirmed). The palette, no-effects and motion rules are still `[A]` | DECIDED 2026-10-10 |
@@ -1250,7 +1494,7 @@ Status values: OPEN, DEFAULTED (default adopted until the owner decides), DECIDE
 | D47 | `index` depends on `md-syntax` | Keep `index` to `vault-core` only and re-export `md-syntax` from it; add the edge `index` to `md-syntax` | Add the edge (2026-10-12). `index` calls `scan` and stores `LinkRef`, `LinkFragment` and `PropertyValue`; a re-export would hide a real dependency from `scripts/check_arch.py`. Found while writing the `index` contract (G0-5). Link resolution, which both `index` and `vault-core`'s rename need, is one pure function in `vault-core` (`resolve_link_among`) | DEFAULTED 2026-10-12 |
 | D48 | Platform scope of the first release | Linux and Windows together; Linux first and Windows 11 later; Linux only, ever | **Linux first, Windows 11 later (owner, 2026-10-17).** The first release targets Linux (Wayland and X11), developed and tested on Fedora 44 KDE. Windows 11 is a later target and is not promised for the first release. Windows 10 is no longer a target `[A]`: the owner named Windows 11 only. Code stays portable and the Windows CI job keeps running as an early warning, but DOD-1 for the first release needs Linux only. macOS stays dropped (D46). Narrows D19; the Windows 11 VM of D37 becomes a later check, not a release gate | DECIDED 2026-10-17 |
 | D49 | How `workspace` reaches the buffer | Add edges `workspace` to `text-buffer` and `editor-ui` to `text-buffer`; put the missing buffer operations on `Editor` and re-export the buffer types from `editor-core` | **Re-export and extend (2026-10-17).** `workspace` owns documents (4.5): it must write exact bytes, know whether a document is dirty and reload it from disk (REQ-VLT-5), and `editor-core` is its only way to the buffer (4.2). `editor-core` now re-exports the `text-buffer` types in its signatures and the `Editor` trait gains `to_bytes`, `is_dirty`, `mark_saved` and `reload`, with a constructor `open_editor(bytes)`. No new edge, so `scripts/check_arch.py` and the 4.2 table are unchanged. Found while writing the `workspace` contract (G0-5) | DEFAULTED 2026-10-17 |
-| D50 | Export and print | An export command (HTML, PDF or Markdown copy); a print function; both; neither | **No export; a print function (owner, 2026-10-17).** Notes are already plain Markdown, so there is nothing to export. HTML pages are not wanted. PDF output is the operating system's "Print to PDF", not ours. Regolith provides a Print command (REQ-CMD-6) that prints through the system dialog. The `cli` has no `export` command and the `export` mention in section 8.2 is removed | DECIDED 2026-10-17 |
+| D50 | Export and print | An export command (HTML, PDF or Markdown copy); a print function; both; neither | **No export; a print function (owner, 2026-10-17).** Notes are already plain Markdown, so there is nothing to export. HTML pages are not wanted. PDF output is the operating system's "Print to PDF", not ours. Regolith provides a Print command (REQ-CMD-6) that prints through the system dialog. The `cli` has no `export` command and the `export` mention in section 8.2 is removed | DECIDED 2026-10-17 *Amended by D65 (2026-10-29).* |
 | D51 | Smart-typing API | Smart keys as `Command` variants; a separate `Key` input API in `md-transforms`, reached through `Editor::type_key` | **Separate input API (2026-10-21).** `md-transforms` gains `Key` (`Enter`, `ShiftEnter`, `Backspace`, `Char`), `apply_key` and `apply_key_to_str`. `NotApplicable` means "no smart meaning here": the caller does the ordinary action. Off inside fenced code and while composing (R4). `Editor` gains `type_key` and `paste(payload, PasteMode, options)`; `PasteMode::Plain` never reaches `convert_paste` (REQ-XLS-3). Enter on a table's last row appends a row `[A]`; Enter in a list whose next sibling repeats the number (1. 1. 1.) keeps that style `[A]`. Found while replacing the pending stubs of REQ-TBL-2, REQ-TBL-3 and REQ-XLS-3 | DEFAULTED 2026-10-21 |
 | D52 | New links that the chosen style cannot express | Refuse; write the nearest style anyway; fall back to an absolute markdown link | **Fall back (2026-10-21).** `vault-core::format_new_link` probes each candidate text with the real resolver and uses the first that resolves to the target. A wikilink has no way to name the vault root, so when a root file shares its name with a nearer file the link is written as `[name](/path.md)`. A link written is therefore always a link that resolves `[A]` (REQ-LNK-4) | DEFAULTED 2026-10-21 |
 | D53 | PNG compression in `media` | Stored blocks only; fixed Huffman with LZ77; dynamic Huffman | **Fixed Huffman with LZ77 and adaptive row filters (2026-10-21).** Lossless, valid, typically a fraction of the stored size on flat and synthetic images; photographs compress little. Dynamic Huffman is a later size optimization `[A]`. JPEG, WebP and lossy encoding are still not written | DEFAULTED 2026-10-21 |
@@ -1263,7 +1507,15 @@ Status values: OPEN, DEFAULTED (default adopted until the owner decides), DECIDE
 | D60 | Autosave | Manual only; autosave on idle | **Autosave, on by default (owner, 2026-10-25, recommendation accepted):** two seconds after the last keystroke. A note that was only opened is never written. A setting comes with the settings screen | DECIDED 2026-10-25 |
 | D61 | Rust version | 1.85 for everything; 1.92 | **1.92 (owner, 2026-10-25, recommendation accepted).** The window build already needs it, and newer releases of dependencies that fix advisories need 1.87 or 1.88 | DECIDED 2026-10-25 |
 | D62 | Test corpora | Own files; a public library | **Public corpora with licences recorded (owner, 2026-10-25).** `fixtures/ocr-corpus` (Tesseract test images with known text, Apache-2.0), `fixtures/pdf-corpus` (PDFium test PDFs, BSD-3-Clause, plus one scanned page made here), `fixtures/mermaid-official` (official Mermaid examples only, MIT). Each folder has `SOURCES.md` with the commit | DECIDED 2026-10-25 |
-| D63 | Rich blocks, scripting in notes and the print pipeline | See the table in the conversation of 2026-10-25 | **OPEN.** The owner's idea: one HTML-and-style renderer for printing and for rich blocks inside notes, perhaps with code that runs in a note. It meets P4 (no plugin dialect in notes), D20 (no extensibility this release), D27 and D50 (no HTML pages; print through the system dialog). My earlier recommendation of an HTML file opened in a browser is withdrawn for that reason | OPEN |
+| D63 | Rich blocks, scripting in notes and the print pipeline | Levels 1 to 3 of 6.18.1; HTML to a browser; typst; krilla | **Closed (owner, 2026-10-29): levels 1 and 2 in (D64 to D71), level 3 out of scope, printing by D69.** The earlier recommendation of an HTML file in a browser is withdrawn (D50) | DECIDED 2026-10-29 |
+| D64 | Syntax of blocks | Any language name; a prefix; a custom marker | **Fenced code with the info string `mermaid` or `rg-<kind>` (owner, 2026-10-29).** The prefix cannot collide with a real language, so real `html` and `svg` fences stay code; non-Regolith viewers show a labelled code block. Kinds: `rg-svg`, `rg-html`, `rg-chart`, `rg-query`. The registry is closed | DECIDED 2026-10-29 |
+| D65 | Scope of blocks | Levels 1 and 2 only; with scripts | **Levels 1 and 2 are in, level 3 (scripts, macros, user-defined kinds, plugins) is out of scope (owner, 2026-10-29).** This amends P4 (declarative blocks are allowed, executable content is not) and D20 (still no extensibility), and supersedes D27 for query blocks. Level 3 needs a new decision and a sandbox design first | DECIDED 2026-10-29 |
+| D66 | The query language | Dataview-compatible; a new expression language; declarative YAML | **A declarative YAML language with no expressions, variables or functions (owner chose levels 1 and 2; design `[A]`).** Closed grammar of 6.18.7, evaluated over the index only, bounded, deterministic. Not Dataview-compatible; Dataview fences stay code. Growth needs an owner decision (R-risk on scope) | DEFAULTED 2026-10-29 |
+| D67 | The safe HTML subset and its layout | Own parser; `ammonia`; a web view; Blitz; our own minimal layout | **Sanitize with an allowlist (candidate: `ammonia` on html5ever, plus our own CSS and URL filters), then lay out through the `HtmlRenderer` trait. The backend is chosen by bake-off E-HTML (Blitz, beta, MIT or Apache-2.0, against a minimal own layout of the subset); the sanitizer is ours and independent of it `[A]`.** No web view (P6) | DEFAULTED 2026-10-29 |
+| D68 | Drawing a block inside the editor | Wait for upstream; patch zorite-editor; render outside the text | **Add a fenced-block provider hook to zorite-editor as a small patch against the pinned release, vendored under `third_party/` and offered upstream (D17(a) path) `[A]`.** The hook returns a view and a height, so query results can be native widgets | DEFAULTED 2026-10-29 |
+| D69 | The print pipeline (closes D63's print part) | HTML to a browser; typst; krilla; wait for GPUI | **Note to pages (the existing pagination model) to PDF to the system print dialog; the PDF writer is chosen by bake-off E-PRINT (`typst` against `krilla`); the Linux dialog is the XDG print portal through `ashpd` `[A]`.** HTML to a browser is withdrawn (D50) | DEFAULTED 2026-10-29 |
+| D70 | What a query may read | Notes' text too; the index only | **The index only: note metadata, tags, links, headings, tasks, properties; never note bodies, files or the network (REQ-QRY-12).** Full-text search stays the search panel's job | DEFAULTED 2026-10-29 |
+| D71 | YAML for blocks | A YAML crate; our own strict subset | **Our own strict subset in `md-syntax`, with line and column errors (REQ-BLK-11) `[A]`.** No anchors, aliases, tags, merge keys, multiple documents; small enough to fuzz and to reason about. No new dependency | DEFAULTED 2026-10-29 |
 
 ---
 

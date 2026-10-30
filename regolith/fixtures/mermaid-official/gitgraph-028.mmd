@@ -2,15 +2,11 @@
 config:
   logLevel: 'debug'
   theme: 'default'
-  themeVariables:
-    commitLabelColor: '#ff0000'
-    commitLabelBackground: '#00ff00'
-    tagLabelFontSize: '16px'
 ---
        gitGraph
        commit
        branch develop
-       commit tag:"v1.0.0"
+       commit tag:"v0.5.9"
        commit
        checkout main
        commit type: HIGHLIGHT
@@ -19,4 +15,3 @@ config:
        commit
        branch featureA
        commit
-
