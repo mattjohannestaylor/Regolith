@@ -1,0 +1,8 @@
+vault: sample
+expect:
+Café.md
+Inbox.md
+---
+from: notes
+where:
+  orphan: true

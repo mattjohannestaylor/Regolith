@@ -1,0 +1,9 @@
+vault: sample
+expect:
+Projects/Alpha.md:4
+Zed.md:3
+---
+from: tasks
+where:
+  status: open
+  due: { before: today+7d }

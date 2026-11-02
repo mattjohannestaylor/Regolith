@@ -64,6 +64,8 @@ enum Node {
 pub(crate) struct Regex {
     root: Node,
     icase: bool,
+    /// Steps left before matching gives up (`u64::MAX` for no limit). Used by `TextPattern`.
+    fuel: std::cell::Cell<u64>,
 }
 
 struct Parser {
@@ -322,7 +324,7 @@ impl Regex {
         if parser.pos != parser.chars.len() {
             return Err("unmatched closing parenthesis".to_string());
         }
-        Ok(Regex { root, icase })
+        Ok(Regex { root, icase, fuel: std::cell::Cell::new(u64::MAX) })
     }
 
     fn eq(&self, a: char, b: char) -> bool {
@@ -330,6 +332,11 @@ impl Regex {
     }
 
     fn step(&self, node: &Node, input: &[char], pos: usize, k: &mut dyn FnMut(usize) -> bool) -> bool {
+        let left = self.fuel.get();
+        if left == 0 {
+            return false;
+        }
+        self.fuel.set(left - 1);
         match node {
             Node::Empty => k(pos),
             Node::Char(c) => pos < input.len() && self.eq(input[pos], *c) && k(pos + 1),
@@ -404,6 +411,12 @@ impl Regex {
                     self.rep(node, min, max, greedy, count + 1, input, p, k)
                 })
         }
+    }
+
+    /// Limit the work of the next matches to `steps` steps in total; `find_from` then stops
+    /// searching when they are used up. Deterministic: the same pattern and text use the same steps.
+    pub(crate) fn set_fuel(&self, steps: u64) {
+        self.fuel.set(steps);
     }
 
     /// The first match at or after `from`, as a character range.

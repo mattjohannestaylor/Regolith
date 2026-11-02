@@ -1,0 +1,5 @@
+error: 3:11: `contains` does not apply to number fields
+---
+from: notes
+where:
+  size: { contains: 3 }

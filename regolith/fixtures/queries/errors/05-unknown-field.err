@@ -1,0 +1,5 @@
+error: 3:3: notes has no field `due`
+---
+from: notes
+where:
+  due: today

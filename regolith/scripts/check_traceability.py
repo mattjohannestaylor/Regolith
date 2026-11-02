@@ -25,7 +25,7 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SPEC = ROOT / "ARCHITECTURE_AND_DESIGN.md"
+SPEC = next((p for p in (ROOT / "ARCHITECTURE_AND_DESIGN.md", ROOT.parent / "ARCHITECTURE_AND_DESIGN.md") if p.exists()), ROOT / "ARCHITECTURE_AND_DESIGN.md")
 TABLE = ROOT / "docs" / "contributor" / "traceability.md"
 
 REQ_RE = re.compile(r"\bREQ-([A-Z]+)-(\d+)")  # a trailing clause letter (REQ-VIS-7c) is not part of the ID

@@ -12,8 +12,12 @@
 mod blocks;
 pub mod contract;
 mod inline;
+mod registry;
 mod scanner;
 mod tree;
 mod util;
+mod yaml;
 
 pub use contract::*;
+pub use registry::*;
+pub use yaml::*;

@@ -1148,6 +1148,29 @@ The next session codes from this section, `docs/contributor/interfaces/blocks.md
 - `tasks` already has the filter, group and sort of saved views (TOML in `.regolith/views/`) and the verified one-line toggle (REQ-TASK-6). Reuse them; do not write a second task engine.
 - The pending stubs fail by design (`ACCEPTANCE PENDING`); `scripts/test_summary.py` separates them from real failures.
 
+#### 6.18.13 State after the implementation session of 2026-11-02
+
+Written by the agent that did the work packages of 6.18.12 without running cargo (D54). Everything below is **written, not compiled** (`[U]`): the owner runs `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`, and sends the logs. Expect compile errors; they are mechanical.
+
+| WP | State | Where |
+|---|---|---|
+| 0 | Done. `blocks` is in `crate-graph.toml` (dependencies: `md-syntax`, `index`, `tasks`, `render-diagrams`; used by `app-ui` and `app`), `gen_pending_stubs.py` maps `BLK` and `QRY`, the three scripts find the specification in the repository root or its parent, `test-vault/blocks/` exists | `scripts/`, `docs/contributor/` |
+| 1 | Done. `parse_yaml`, `BLOCK_KINDS`, `block_kind`, `block_info`, `find_blocks`, `block_source`. The fuzz target is a seeded mutation test; a cargo-fuzz target is not written | `md-syntax` (`yaml.rs`, `registry.rs`) |
+| 2 | Done. Chart goldens are compared when `crates/blocks/tests/golden/chart_bar.svg` exists; create it once with `REGOLITH_UPDATE_GOLDEN=1` and commit it | `blocks::chart` |
+| 3 | Done, with D72 (own tokenizer). The hostile corpus is in the tests | `blocks::sanitize` |
+| 4 | Done. Corpus: `fixtures/queries/errors/` | `blocks::query::{spec,dates,schema}` |
+| 5 | Done. `QueryData` trait, `IndexData` over `&dyn Index`, `MemoryData`; D74 | `blocks::query::{data,eval}`, `index` |
+| 6 | Done. Result model, views, truncation notice, text alternatives, announcements. Corpus: `fixtures/queries/` | `blocks::query::eval`, `blocks::block` |
+| 7 | Done with D75. `WidgetKind::Block(kind)` for the registry's kinds | `editor-core` |
+| 8 | **Not done.** The patch of zorite-editor for `set_block_provider` needs its source and a build | `third_party/`, `editor-ui`, `app-ui` |
+| 9 | Logic done: `RefreshPlan`, row targets, the verified toggle driven from a result, saved views. Subscription to index versions, click-through and the checkbox in the window are not done | `blocks`; `app-ui` |
+| 10 | **Not done.** The bake-off E-HTML needs a build and the 20 sample blocks rendered by two backends. D67 stays open for the layout; the sanitizer part of D67 is decided as D72 | `render-diagrams` |
+| 11 | Done for commands and starters (`block_insert_commands`, `block_insert_text`, `STARTERS`). The settings `blocks.timeout_ms` and `blocks.query.limit_default` are not added to `app-model` | `app-ui`, `blocks` |
+| 12 | **Not done.** The bake-off E-PRINT needs a build. `plan_print` (placement) is done and tested | `app-ui` |
+| 13 | Partly done: property and hostile-corpus tests, the invariants INV-BLK-1 and INV-BLK-2, the performance guard in the tests. The benchmark runs of 6.18.11, the screen-reader steps and the user guide pages are not done | `blocks`, `docs/` |
+
+What is left is listed in `HANDOFF.md`: each pending stub (`acceptance_pending.rs`) says what remains of its requirement.
+
 ---
 
 ## 7. Quality, testing and verification
@@ -1516,6 +1539,10 @@ Status values: OPEN, DEFAULTED (default adopted until the owner decides), DECIDE
 | D69 | The print pipeline (closes D63's print part) | HTML to a browser; typst; krilla; wait for GPUI | **Note to pages (the existing pagination model) to PDF to the system print dialog; the PDF writer is chosen by bake-off E-PRINT (`typst` against `krilla`); the Linux dialog is the XDG print portal through `ashpd` `[A]`.** HTML to a browser is withdrawn (D50) | DEFAULTED 2026-10-29 |
 | D70 | What a query may read | Notes' text too; the index only | **The index only: note metadata, tags, links, headings, tasks, properties; never note bodies, files or the network (REQ-QRY-12).** Full-text search stays the search panel's job | DEFAULTED 2026-10-29 |
 | D71 | YAML for blocks | A YAML crate; our own strict subset | **Our own strict subset in `md-syntax`, with line and column errors (REQ-BLK-11) `[A]`.** No anchors, aliases, tags, merge keys, multiple documents; small enough to fuzz and to reason about. No new dependency | DEFAULTED 2026-10-29 |
+| D72 | The tokenizer of the HTML and SVG sanitizers (narrows D67) | `ammonia` on html5ever; an own tolerant tokenizer with a canonical serializer | **An own tokenizer (`blocks::sanitize::markup`), no new dependency (agent, 2026-11-02, awaiting the owner).** A sanitizer here never passes the source on: it keeps only allowlisted parts while it builds a tree, and writes that tree in one canonical form, so a difference between this tokenizer and a browser's parser cannot let anything through. Output is idempotent and is checked again by an independent verifier (INV-BLK-2). Chosen because the agent cannot run cargo to resolve and license-check a new dependency (D54). `ammonia` remains an option for the owner; the output contract does not change | DEFAULTED 2026-11-02 |
+| D73 | Query details that 6.18.7 leaves open | See 6.18.13 | **Adopted `[A]`:** on a list field (tags, aliases) a bare value, `is` and `contains` test membership and a nested tag counts under its parent; a bare YAML list is `in`; `not:` with a list means not all of them; aggregates are written `count`, `sum(field)`, `min(field)`, `max(field)`, `avg(field)` (`count()` in the `tags` source, which has a field `count`); `priority` is a number, 5 for highest to 1 for lowest, and names are accepted; `status` of a task is `open` (not done, not cancelled), `done` or `cancelled`; `line` is 1-based; a missing value is last in both sort directions and matches only `not`, `not_in`, `exists: false` and `empty: true`; dates compare by the local day, except `now`; a date bucket names its first day (`Week of 2026-10-26`, `2026-10`, `2026`); `view: chart` takes `chart: { type, x, y, title, legend, height }` where the groups are the categories and the first aggregate is the series | DEFAULTED 2026-11-02 |
+| D74 | What the index gives query blocks | New accessors in `index`; a second source of rows | **Added to `index`, each with tests (agent, 2026-11-02):** `Index::version()` (rises on every update, reconcile and rebuild; part of the cache key), `Index::notes()` with `NoteInfo` (path, size, mtime, title, aliases, tags, words), `TextPattern` (the index's regex engine with a step limit, so `matches` cannot hang) and `fold_text`. Queries read nothing else (REQ-QRY-12) | DEFAULTED 2026-11-02 |
+| D75 | Block widgets in the editor core | `WidgetKind::{Svg, Html, Chart, Query}`; one variant carrying the registry's kind | **One variant, `WidgetKind::Block(&'static str)` (agent, 2026-11-02).** The editor core asks the registry in `md-syntax` and does not need to know the kinds; a new kind needs no change there. `Mermaid` keeps its own variant | DEFAULTED 2026-11-02 |
 
 ---
 

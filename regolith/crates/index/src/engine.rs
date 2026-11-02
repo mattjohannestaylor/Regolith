@@ -9,7 +9,7 @@ use regolith_markdown_vault_core::{LinkCandidate, Resolution, VaultPath, fold_na
 
 use crate::contract::{
     Backlink, BlockIdRow, Change, Field, Filter, HeadingRow, Index, IndexError, IndexOptions,
-    IndexSource, LinkRow, Mention, PropertyRow, Query, SearchHit, SearchOptions, Snippet,
+    IndexSource, LinkRow, Mention, NoteInfo, PropertyRow, Query, SearchHit, SearchOptions, Snippet,
     SwitchField, SwitchHit, TagCount, TaskRow, UpdateReport,
 };
 use crate::fuzzy::{bounded_distance, max_edits, subsequence_score};
@@ -66,6 +66,7 @@ pub(crate) struct IndexImpl {
     opens: HashMap<String, (u32, u64)>,
     tick: u64,
     unsaved: usize,
+    version: u64,
 }
 
 pub(crate) fn open(
@@ -84,6 +85,7 @@ pub(crate) fn open(
         opens: HashMap::new(),
         tick: 0,
         unsaved: 0,
+        version: 0,
     };
     if let Some(dir) = options.cache_dir.clone() {
         // A cache that cannot be read is discarded; it never stops the application.
@@ -528,7 +530,29 @@ fn pick_snippets(text: &str, ranges: Vec<Range<usize>>, count: usize, fallback: 
 }
 
 impl Index for IndexImpl {
+    fn version(&self) -> u64 {
+        self.version
+    }
+
+    fn notes(&self) -> Vec<NoteInfo> {
+        self.by_path
+            .values()
+            .filter_map(|&id| self.doc(id))
+            .filter(|d| d.kind == Kind::Note)
+            .map(|d| NoteInfo {
+                path: d.path.clone(),
+                size: d.size,
+                mtime_ns: d.mtime_ns,
+                title: d.title.clone(),
+                aliases: d.aliases.clone(),
+                tags: d.tags.clone(),
+                words: d.text.split_whitespace().count(),
+            })
+            .collect()
+    }
+
     fn update(&mut self, changes: &[Change]) -> Result<UpdateReport, IndexError> {
+        self.version += 1;
         let mut report = UpdateReport::default();
         let listing: HashMap<String, (u64, i128)> = self
             .source
@@ -569,6 +593,7 @@ impl Index for IndexImpl {
     }
 
     fn reconcile(&mut self) -> Result<UpdateReport, IndexError> {
+        self.version += 1;
         let mut report = UpdateReport::default();
         let files = self.source.files()?;
         let listed: HashSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
@@ -610,6 +635,7 @@ impl Index for IndexImpl {
     }
 
     fn rebuild(&mut self) -> Result<UpdateReport, IndexError> {
+        self.version += 1;
         self.docs.clear();
         self.by_path.clear();
         self.vocab.clear();

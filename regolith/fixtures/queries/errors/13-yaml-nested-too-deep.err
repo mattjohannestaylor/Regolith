@@ -1,0 +1,11 @@
+error: 9:9: nesting is deeper than 8 levels
+---
+a:
+ b:
+  c:
+   d:
+    e:
+     f:
+      g:
+       h:
+        i: 1

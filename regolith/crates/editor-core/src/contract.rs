@@ -110,6 +110,10 @@ pub enum WidgetKind {
     CodeBlock,
     /// A Mermaid diagram.
     Mermaid,
+    /// A registered rich block (6.18.3): `rg-chart`, `rg-query`, `rg-svg` or `rg-html`. The kind
+    /// is the registry's word. The fence is replaced by the drawn block unless a selection
+    /// endpoint is inside it; the note's text is never changed (REQ-BLK-2).
+    Block(&'static str),
     /// An embedded note, heading or block.
     Embed,
     /// The frontmatter properties panel.

@@ -1,0 +1,11 @@
+vault: sample
+expect:
+Projects/Alpha.md:4
+Projects/Beta.md:2
+Inbox.md:0
+Zed.md:3
+---
+from: tasks
+view: tasks
+where:
+  open: true

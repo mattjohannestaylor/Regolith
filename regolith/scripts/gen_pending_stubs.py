@@ -11,7 +11,8 @@ requirement, and EXTRA for pending tests of sub-aspects of requirements that are
 import subprocess
 import re, pathlib, collections
 root = pathlib.Path(__file__).resolve().parent.parent
-spec = (root/"ARCHITECTURE_AND_DESIGN.md").read_text().split("\n")
+SPEC = next((p for p in (root/"ARCHITECTURE_AND_DESIGN.md", root.parent/"ARCHITECTURE_AND_DESIGN.md") if p.exists()), root/"ARCHITECTURE_AND_DESIGN.md")
+spec = SPEC.read_text().split("\n")
 
 # ---- requirement definitions and their acceptance paragraphs ----
 idpat = re.compile(r'\bREQ-[A-Z]+-\d+')
@@ -31,7 +32,7 @@ def acceptance_after(n):
     return ""
 
 # ---- which crate owns each requirement ----
-AREA = {'BUF':'text-buffer','CMD':'md-transforms','DAILY':'vault-core','DGM':'render-diagrams','DRAW':'media',
+AREA = {'BLK':'blocks','QRY':'blocks','BUF':'text-buffer','CMD':'md-transforms','DAILY':'vault-core','DGM':'render-diagrams','DRAW':'media',
  'ED':'editor-core','FOLD':'vault-core','GIT':'vcs','GRPH':'graph','IMG':'media','LNK':'vault-core','OCR':'extract',
  'PDF':'pdf-core','PERF':'app-ui','SET':'app-model','SRCH':'index','TASK':'tasks','TBL':'md-transforms','TOC':'md-syntax',
  'TPL':'vault-core','VIS':'app-ui','VLT':'vault-core','WIN':'workspace','XLS':'md-transforms'}

@@ -1,0 +1,9 @@
+vault: sample
+expect:
+(empty)
+Daily
+Projects
+---
+from: notes
+view: table
+group: folder

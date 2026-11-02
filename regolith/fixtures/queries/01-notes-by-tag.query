@@ -1,0 +1,9 @@
+vault: sample
+expect:
+Inbox.md
+Projects/Alpha.md
+Projects/Beta.md
+---
+from: notes
+where:
+  tags: work

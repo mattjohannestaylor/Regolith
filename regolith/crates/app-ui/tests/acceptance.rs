@@ -16,7 +16,8 @@ use regolith_markdown_app_model::{
     new_registry,
 };
 use regolith_markdown_app_ui::{
-    AdapterInfo, AdapterKind, ToolbarConfig, ToolbarItem, audit_visual_constraints, bubble_visible,
+    AdapterInfo, AdapterKind, ToolbarConfig, ToolbarItem, audit_visual_constraints, block_insert_commands,
+    block_insert_text, bubble_visible,
     choose_adapter, graph_list_view, graph_scene, missing_palette_tokens, node_radius, slash_items,
     toolbar_items,
 };
@@ -1015,4 +1016,40 @@ fn app_log_default_folder_is_called_logs() {
         dir.file_name().is_some_and(|n| n == "logs") || std::env::var_os("REGOLITH_LOG_DIR").is_some(),
         "{dir:?}"
     );
+}
+
+// ---- REQ-BLK-16: every kind of rich block can be inserted from the slash menu and by a command -------------
+
+#[test]
+fn req_blk_16_the_slash_menu_and_the_insert_commands_offer_each_block_kind_with_a_valid_starter() {
+    let mut specs = block_insert_commands();
+    specs.push(spec("block.quote", "Quote", None, &[]));
+    let registry = registry_with(&specs);
+    let keymap = new_keymap(&specs, &[]);
+    let ctx = Context::default();
+    let labels = |q: &str| slash_items(q, &*registry, &*keymap, &ctx).into_iter().map(|i| i.label).collect::<Vec<_>>();
+    assert_eq!(labels(""), vec!["Chart", "HTML block", "Query", "Quote", "SVG drawing"]);
+    assert_eq!(labels("chart"), vec!["Chart"]);
+    assert_eq!(labels("svg"), vec!["SVG drawing"]);
+    // Each command inserts a fenced starter that is a block of its kind and renders without an error.
+    let theme = regolith_markdown_blocks::chart::ChartTheme::default();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let data = regolith_markdown_blocks::query::MemoryData::default();
+    let ctx = regolith_markdown_blocks::RenderContext {
+        theme: &theme,
+        width: 600,
+        data: Some(&data),
+        clock: regolith_markdown_blocks::query::Clock::from_unix(1_790_000_000, 0, regolith_markdown_tasks::Weekday::Monday),
+        budget: regolith_markdown_blocks::query::Budget::scan_only(1000),
+        cancel: &cancel,
+    };
+    for (id, kind) in [("block.chart", "rg-chart"), ("block.query", "rg-query"), ("block.svg", "rg-svg"), ("block.html", "rg-html")] {
+        let text = block_insert_text(id).expect("an insert command");
+        assert!(text.starts_with(&format!("```{kind}\n")) && text.ends_with("```\n"), "{id}");
+        let body = &text[text.find('\n').expect("fence") + 1..text.len() - 4];
+        let out = regolith_markdown_blocks::render_block(kind, body, &ctx);
+        assert!(!matches!(out, regolith_markdown_blocks::BlockOutput::Error(_)), "{id}: {out:?}");
+        assert_eq!(regolith_markdown_syntax::block_kind(kind), Some(kind));
+    }
+    assert_eq!(block_insert_text("block.quote"), None);
 }

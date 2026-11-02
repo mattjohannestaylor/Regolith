@@ -1,0 +1,4 @@
+error: 1:1: `from` is required
+---
+where:
+  name: x

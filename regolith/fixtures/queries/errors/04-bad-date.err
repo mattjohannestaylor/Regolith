@@ -1,0 +1,5 @@
+error: 3:8: `soon` is not a date
+---
+from: tasks
+where:
+  due: soon

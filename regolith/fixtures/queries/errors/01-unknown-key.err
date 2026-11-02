@@ -1,0 +1,5 @@
+error: 2:1: unknown key `wher`; did you mean `where`?
+---
+from: notes
+wher:
+  name: x

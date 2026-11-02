@@ -321,11 +321,21 @@ pub(crate) fn compute(inp: &Inputs<'_>) -> Vec<Decoration> {
                     ..
                 } = &node.attrs
                 {
-                    if inp.text.slice(lang.clone()).eq_ignore_ascii_case("mermaid") && !touches(&r) {
-                        out.push(widget(
-                            r.clone(),
-                            DecorationKind::BlockWidget(WidgetKind::Mermaid),
-                        ));
+                    // The registry decides what is a block (REQ-BLK-1); this is the reveal rule R3
+                    // (REQ-BLK-2): the drawn block while no selection endpoint is inside the fence.
+                    let word = inp.text.slice(lang.clone());
+                    if !touches(&r) {
+                        match regolith_markdown_syntax::block_kind(&word) {
+                            Some("mermaid") => out.push(widget(
+                                r.clone(),
+                                DecorationKind::BlockWidget(WidgetKind::Mermaid),
+                            )),
+                            Some(kind) => out.push(widget(
+                                r.clone(),
+                                DecorationKind::BlockWidget(WidgetKind::Block(kind)),
+                            )),
+                            None => {}
+                        }
                     }
                 }
             }

@@ -1,0 +1,8 @@
+vault: sample
+expect:
+Projects/Alpha.md:6
+Inbox.md:0
+---
+from: tasks
+where:
+  due: { exists: false }

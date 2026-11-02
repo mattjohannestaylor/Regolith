@@ -80,6 +80,42 @@ pub fn slash_items(
     crate::shell::slash(query, registry, keymap, ctx)
 }
 
+// ---- insert commands for rich blocks (REQ-BLK-16) ----------------------------------------------------
+
+/// The `Insert block` commands, one per kind of rich block (6.18.3, REQ-BLK-16): ids start with
+/// `block.` so the slash menu lists them, and each is enabled everywhere a block can be written.
+/// The labels are what the slash menu filters on.
+pub fn block_insert_commands() -> Vec<regolith_markdown_app_model::CommandSpec> {
+    [
+        ("block.chart", "Chart"),
+        ("block.query", "Query"),
+        ("block.svg", "SVG drawing"),
+        ("block.html", "HTML block"),
+    ]
+    .iter()
+    .map(|(id, label)| regolith_markdown_app_model::CommandSpec {
+        id: (*id).to_string(),
+        label: (*label).to_string(),
+        default_binding: None,
+        enabled_when: regolith_markdown_app_model::EnabledWhen { requires: vec![], excludes: vec![] },
+    })
+    .collect()
+}
+
+/// The text an insert command puts at the caret: a fenced block holding a small valid starter, or
+/// `None` for a command that is not a block insert. The text is the same as the starters of the
+/// `blocks` crate, so what the menu inserts always renders.
+pub fn block_insert_text(command_id: &str) -> Option<String> {
+    let kind = match command_id {
+        "block.chart" => "rg-chart",
+        "block.query" => "rg-query",
+        "block.svg" => "rg-svg",
+        "block.html" => "rg-html",
+        _ => return None,
+    };
+    regolith_markdown_blocks::starter_block(kind)
+}
+
 // ---- the graph view (REQ-GRPH-5, 6, 8) -------------------------------------------------------------------
 
 /// A filled circle.

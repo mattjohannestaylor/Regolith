@@ -54,6 +54,10 @@ depends_on = []
 license = "MIT OR Apache-2.0"
 depends_on = []
 
+[crate.blocks]
+license = "MIT OR Apache-2.0"
+depends_on = ["md-syntax", "index", "tasks", "render-diagrams"]
+
 [crate.pdf-core]
 license = "MIT OR Apache-2.0"
 depends_on = []
@@ -68,11 +72,11 @@ depends_on = ["editor-core"]
 
 [crate.app-ui]
 license = "GPL-3.0-or-later"
-depends_on = ["text-buffer", "md-syntax", "md-transforms", "editor-core", "vault-core", "index", "extract", "vcs", "tasks", "graph", "workspace", "media", "render-diagrams", "pdf-core", "app-model", "editor-ui"]
+depends_on = ["text-buffer", "md-syntax", "md-transforms", "editor-core", "vault-core", "index", "extract", "vcs", "tasks", "graph", "workspace", "media", "render-diagrams", "blocks", "pdf-core", "app-model", "editor-ui"]
 
 [crate.app]
 license = "GPL-3.0-or-later"
-depends_on = ["text-buffer", "md-syntax", "md-transforms", "editor-core", "vault-core", "index", "extract", "vcs", "tasks", "graph", "workspace", "media", "render-diagrams", "pdf-core", "app-model", "editor-ui", "app-ui", "cli", "testkit"]
+depends_on = ["text-buffer", "md-syntax", "md-transforms", "editor-core", "vault-core", "index", "extract", "vcs", "tasks", "graph", "workspace", "media", "render-diagrams", "blocks", "pdf-core", "app-model", "editor-ui", "app-ui", "cli", "testkit"]
 
 [crate.cli]
 license = "MIT OR Apache-2.0"

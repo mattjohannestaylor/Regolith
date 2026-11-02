@@ -1,0 +1,4 @@
+error: 2:1: duplicate key `from`
+---
+from: notes
+from: tasks

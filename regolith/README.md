@@ -2,7 +2,7 @@
 
 A native, local-first markdown vault in Rust, inspired by Obsidian. Plain `.md` files in a folder, live-preview editing, links, tasks, search, git-backed history, PDFs and images. No web view. Terminal-inspired look, vector-only interface.
 
-**Status: Gate 0 (foundations). There is no application yet.** This repository holds the specification, the decision log, the crate skeleton and the checks that keep the design honest.
+**Status: Gate 0 (foundations). There is no application yet.** Rich blocks and query blocks (section 6.18) are written as a library (`crates/blocks`) and are not wired into the window yet; see `HANDOFF.md`. This repository holds the specification, the decision log, the crate skeleton and the checks that keep the design honest.
 
 ## Read this first
 1. `ARCHITECTURE_AND_DESIGN.md`: the specification. Section 8.5 is the roadmap and the next steps.
@@ -14,7 +14,7 @@ A native, local-first markdown vault in Rust, inspired by Obsidian. Plain `.md` 
 ARCHITECTURE_AND_DESIGN.md   the specification
 DECISIONS.md                 decision log (mirrors section 10)
 AGENTS.md                    context file for people and coding tools
-crates/                      20 crates (directory names are short; packages are regolith-markdown-<name>)
+crates/                      21 crates (directory names are short; packages are regolith-markdown-<name>)
 fixtures/                    test inputs; f6-roundtrip/ is the committed corpus, the rest is generated (see fixtures/README.md)
 docs/                        bakeoff/ evidence/ user/ contributor/
 scripts/                     check_arch.py, check_traceability.py, check-licenses.sh

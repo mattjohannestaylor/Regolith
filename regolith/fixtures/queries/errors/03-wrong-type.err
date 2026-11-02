@@ -1,0 +1,5 @@
+error: 3:9: `size` takes a number, not text
+---
+from: notes
+where:
+  size: big

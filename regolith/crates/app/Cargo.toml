@@ -31,6 +31,7 @@ regolith-markdown-graph = { path = "../graph" }
 regolith-markdown-workspace = { path = "../workspace" }
 regolith-markdown-media = { path = "../media" }
 regolith-markdown-render-diagrams = { path = "../render-diagrams" }
+regolith-markdown-blocks = { path = "../blocks" }
 regolith-markdown-pdf-core = { path = "../pdf-core" }
 regolith-markdown-app-model = { path = "../app-model" }
 regolith-markdown-editor-ui = { path = "../editor-ui" }

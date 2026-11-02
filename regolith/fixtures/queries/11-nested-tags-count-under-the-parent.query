@@ -1,0 +1,7 @@
+vault: sample
+expect:
+Projects/Alpha.md
+---
+from: notes
+where:
+  tags: work/alpha

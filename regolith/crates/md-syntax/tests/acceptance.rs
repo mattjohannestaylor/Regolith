@@ -8,8 +8,9 @@
 use std::sync::Arc;
 
 use regolith_markdown_syntax::{
-    Alignment, Attrs, ByteRange, Fold, LinkFragment, LinkKind, Node, NodeId, NodeKind,
-    ParseOptions, PropertyValue, SyntaxSnapshot, parse, scan,
+    Alignment, Attrs, BLOCK_KINDS, ByteRange, Fold, LinkFragment, LinkKind, Node, NodeId, NodeKind,
+    ParseOptions, PropertyValue, SyntaxSnapshot, YAML_MAX_BYTES, Yaml, block_kind, block_source,
+    find_blocks, line_start, parse, parse_yaml, scan,
 };
 use regolith_markdown_testkit::rng::DEFAULT_SEED;
 use regolith_markdown_testkit::roundtrip::{EditOp, generate_script, load_corpus};
@@ -813,4 +814,126 @@ fn req_tbl_6_ragged_rows_are_reported_as_they_are() {
         }
         other => panic!("table attrs: {other:?}"),
     }
+}
+
+
+// ---- REQ-BLK-1 and REQ-BLK-11 (6.18, WP 1): the block registry and the YAML subset ---------------
+
+#[test]
+fn req_blk_1_registered_kinds_are_blocks_at_any_depth_and_every_other_fence_stays_code() {
+    let text = "```rg-chart\ntype: bar\n```\n\n\
+                > ```rg-query\n> from: notes\n> ```\n\n\
+                - item\n\n  ~~~mermaid\n  graph TD\n  ~~~\n\n\
+                ```html\n<b>x</b>\n```\n\n\
+                ```svg\n<svg/>\n```\n\n\
+                ```query\nfrom: notes\n```\n\n\
+                ```rg-widget\nx\n```\n\n\
+                ````rg-svg\n<svg/>\n````\n\n\
+                ```rg-html wide\n<p>x</p>\n```\n";
+    let snap = tree(text);
+    let found = find_blocks(text, snap.as_ref());
+    let kinds: Vec<&str> = found.iter().map(|b| b.kind).collect();
+    assert_eq!(kinds, vec!["rg-chart", "rg-query", "mermaid", "rg-svg", "rg-html"]);
+    assert!(found.iter().all(|b| b.closed));
+    assert!(!found[3].extra_words && found[4].extra_words, "extra words are flagged");
+    for k in BLOCK_KINDS {
+        assert_eq!(block_kind(k), Some(k));
+    }
+    for not in ["html", "svg", "query", "dataview", "rg-widget"] {
+        assert_eq!(block_kind(not), None);
+    }
+}
+
+#[test]
+fn req_blk_1_recognizing_a_block_never_changes_the_note_and_its_source_is_the_text_between_the_fences() {
+    let text = "intro\n\n> ```rg-chart\n> type: bar\n> title: T\n> ```\n\ntail\n";
+    let before = text.to_string();
+    let snap = tree(text);
+    let found = find_blocks(text, snap.as_ref());
+    assert_eq!(found.len(), 1);
+    assert_eq!(text, before, "recognition reads only");
+    let b = &found[0];
+    let src = block_source(text, b, line_start(text, b.range.start));
+    assert_eq!(src, "type: bar\ntitle: T\n");
+    let plain = "```rg-chart\ntype: bar\n```\n";
+    let snap = tree(plain);
+    let found = find_blocks(plain, snap.as_ref());
+    assert_eq!(block_source(plain, &found[0], 0), "type: bar\n");
+    let unclosed = "```rg-chart\ntype: bar\n";
+    let snap = tree(unclosed);
+    let found = find_blocks(unclosed, snap.as_ref());
+    assert_eq!(found.len(), 1);
+    assert!(!found[0].closed, "an unclosed fence is still a block, and says so");
+}
+
+#[test]
+fn req_blk_11_the_yaml_subset_accepts_the_documented_forms() {
+    let y = parse_yaml(
+        "type: bar\ntitle: 'Notes: per month'\nx: { label: Month }\nlabels: [Jan, Feb, Mar]\n\
+         series:\n  - name: 2026\n    values: [12, 18, 15]\nflag: true\nnone: ~\nratio: 0.5 # comment\n",
+    )
+    .expect("valid");
+    assert_eq!(y.get("title").and_then(Yaml::as_str), Some("Notes: per month"));
+    assert_eq!(y.get("ratio").and_then(Yaml::as_f64), Some(0.5));
+    assert_eq!(y.get("flag").and_then(Yaml::as_bool), Some(true));
+    assert!(y.get("none").is_some_and(Yaml::is_null));
+    // yes and no are text, dates are text, read by the field that expects a date.
+    let y = parse_yaml("a: yes\nb: no\nc: 2026-10-29\n").expect("valid");
+    assert_eq!(y.get("a").and_then(Yaml::as_str), Some("yes"));
+    assert_eq!(y.get("b").and_then(Yaml::as_str), Some("no"));
+    assert_eq!(y.get("c").and_then(Yaml::as_str), Some("2026-10-29"));
+}
+
+#[test]
+fn req_blk_11_anchors_aliases_tags_merge_keys_documents_tabs_duplicates_depth_and_size_are_errors_with_a_line_and_column() {
+    let deep = {
+        let mut s = String::new();
+        for i in 0..9 {
+            s.push_str(&format!("{}k{i}:\n", " ".repeat(i * 2)));
+        }
+        s.push_str(&format!("{}v: 1\n", " ".repeat(18)));
+        s
+    };
+    let cases: Vec<(String, u32, u32)> = vec![
+        ("a: &x 1\n".into(), 1, 4),
+        ("a: *x\n".into(), 1, 4),
+        ("a: !!str 1\n".into(), 1, 4),
+        ("<<: {a: 1}\n".into(), 1, 1),
+        ("a: 1\n---\nb: 2\n".into(), 2, 1),
+        ("a:\n\tb: 1\n".into(), 2, 1),
+        ("a: 1\nb: 2\na: 3\n".into(), 3, 1),
+        (format!("a: {}\n", "x".repeat(YAML_MAX_BYTES)), 1, 1),
+        ("a: [1, 2\n".into(), 1, 4),
+    ];
+    for (src, line, col) in cases {
+        let e = parse_yaml(&src).expect_err(&format!("{:?} must fail", &src[..src.len().min(30)]));
+        assert_eq!((e.line, e.col), (line, col), "{}: {}", &src[..src.len().min(30)], e.message);
+        assert!(!e.message.is_empty());
+    }
+    let e = parse_yaml(&deep).expect_err("nine levels");
+    assert!(e.line >= 9 && e.message.contains("deeper than 8"), "{e}");
+}
+
+#[test]
+fn req_blk_11_hostile_yaml_never_panics_and_finishes_quickly() {
+    use regolith_markdown_testkit::rng::{DEFAULT_SEED, Rng};
+    let pieces = [
+        "a", ": ", "- ", "[", "]", "{", "}", ",", "\"", "'", "#", "&", "*", "!", "|", ">", "\t", "\n", "  ", "---",
+        "<<", "\\", "\u{e9}", "9", ".", "e", "-", "~", " ", "\u{0}", "\r\n",
+    ];
+    let mut rng = Rng::new(DEFAULT_SEED);
+    let started = std::time::Instant::now();
+    for _ in 0..2000 {
+        let n = rng.range_inclusive(1, 60);
+        let mut s = String::new();
+        for _ in 0..n {
+            s.push_str(rng.pick(&pieces));
+        }
+        let _ = parse_yaml(&s);
+    }
+    let big = "- [".repeat(5000);
+    let _ = parse_yaml(&big);
+    let wide = format!("k: [{}]\n", "1, ".repeat(5000));
+    let _ = parse_yaml(&wide);
+    assert!(started.elapsed().as_secs() < 20, "bounded time");
 }

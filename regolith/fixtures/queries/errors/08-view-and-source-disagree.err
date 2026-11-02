@@ -1,0 +1,4 @@
+error: 2:7: view: tasks needs `from: tasks`
+---
+from: notes
+view: tasks

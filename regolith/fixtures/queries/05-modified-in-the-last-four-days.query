@@ -1,0 +1,9 @@
+vault: sample
+expect:
+Daily/2026-10-29.md
+Inbox.md
+Projects/Alpha.md
+---
+from: notes
+where:
+  modified: { after: today-4d }

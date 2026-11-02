@@ -1,0 +1,5 @@
+error: 3:20: bad pattern
+---
+from: notes
+where:
+  name: { matches: '(unclosed' }

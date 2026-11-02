@@ -1,0 +1,7 @@
+vault: sample
+expect:
+Café.md
+---
+from: notes
+where:
+  name: "CAFE\u0301"

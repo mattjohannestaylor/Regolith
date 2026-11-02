@@ -1,0 +1,7 @@
+vault: sample
+expect:
+Zed.md
+---
+from: notes
+where:
+  props.rating: { gte: 3 }

@@ -802,3 +802,35 @@ fn req_ed_14_a_5_mb_note_opens_and_edits_within_budget() {
     assert!(open_ms <= 1500.0, "opening {bytes} bytes took {open_ms:.1} ms");
     assert!(p99 <= 16.0, "edit p99 {p99:.2} ms");
 }
+
+// ---- REQ-BLK-2: a registered block is drawn in place of its fence, and its source shows when the selection is in it
+
+#[test]
+fn req_blk_2_a_block_is_a_widget_outside_and_source_inside_and_the_text_never_changes() {
+    let text = "# T\n\n```rg-chart\ntype: bar\nseries:\n  - values: [1]\n```\n\n> ```rg-query\n> from: notes\n> ```\n\n```html\n<b>x</b>\n```\n\n```rg-widget\nx\n```\n\n```mermaid\ngraph TD\n```\n";
+    let blocks = |e: &dyn Editor| {
+        e.decorations(0..text.len())
+            .iter()
+            .filter_map(|d| match &d.kind {
+                DecorationKind::BlockWidget(WidgetKind::Block(k)) => Some((*k, d.range.clone())),
+                DecorationKind::BlockWidget(WidgetKind::Mermaid) => Some(("mermaid", d.range.clone())),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let outside = editor_with(text, caret(0));
+    let kinds: Vec<&str> = blocks(outside.as_ref()).iter().map(|(k, _)| *k).collect();
+    assert_eq!(kinds, vec!["rg-chart", "rg-query", "mermaid"], "html, rg-widget and plain code stay code");
+    assert_eq!(outside.text(), text, "drawing a block changes no text");
+    // A caret inside the first fence shows its source and only its source.
+    let at = text.find("type: bar").expect("inside the fence");
+    let inside = editor_with(text, caret(at + 2));
+    let kinds: Vec<&str> = blocks(inside.as_ref()).iter().map(|(k, _)| *k).collect();
+    assert_eq!(kinds, vec!["rg-query", "mermaid"]);
+    assert_eq!(inside.text(), text);
+    // A selection whose end is in the block also reveals it; one that only passes by does not.
+    let range = editor_with(text, Selection { anchor: 0, head: at + 1 });
+    assert!(!blocks(range.as_ref()).iter().any(|(k, _)| *k == "rg-chart"));
+    let before = editor_with(text, Selection { anchor: 0, head: 2 });
+    assert!(blocks(before.as_ref()).iter().any(|(k, _)| *k == "rg-chart"));
+}

@@ -1,7 +1,7 @@
 # HANDOFF: how to continue this work
 
-Written at the end of the session that finished Gate 0 task G0-5. Repository version **0.1.2**, Gate 0.
-Read this file, then `AGENTS.md`, then continue at section 4.
+Repository version **0.2.0**. The newest section is "0.2.0: rich blocks and query blocks" below; the rest is older and kept for the record.
+Read this file, then `AGENTS.md`.
 
 ## 0. Read this first: a rule was broken in this session
 
@@ -21,12 +21,66 @@ agent to. The owner should decide whether to keep the results. What the commands
 If the owner wants the old, unformatted state back, nothing else depends on the formatting; the testkit fix and
 the digests are worth keeping. **Owner decision, 2026-10-21 (D54): never run Rust commands in the agent's sandbox.**
 
-## NEXT SESSION: build rich blocks and query blocks
+## 0.2.0: rich blocks and query blocks are written (not compiled, not run)
 
-Read section 6.18 of the specification (and D64 to D71, REQ-BLK-1 to 17, REQ-QRY-1 to 14), then
-`docs/contributor/interfaces/blocks.md`. Work packages 0 to 13 are in 6.18.12; do them in order. The empty crate
-`crates/blocks` and its failing stubs exist; `test-vault/blocks/` has example notes. The agent never runs cargo (D54):
-the owner runs it and sends logs (`scripts/rlog.sh`). Level 3 (scripts) is out of scope.
+The session of 2026-11-02 did work packages 0 to 7 of 6.18.12 and the logic of 9, 11 and 13, **without running cargo**
+(D54). The specification is `../ARCHITECTURE_AND_DESIGN.md`, one level above this folder in the archive; the three
+scripts find it there or in the repository root. Section 6.18.13 of the specification says what is done and what is
+not; the interface is in `docs/contributor/interfaces/blocks.md`; D72 to D75 in `DECISIONS.md` are the choices this
+session made and the owner should review them (D64 to D71 were missing from `DECISIONS.md` and are now copied from
+section 10).
+
+### What to run, in this order
+
+1. `cargo fmt --all`, then `cargo check --workspace --all-targets`. Expect compile errors: several thousand lines were
+   written blind. The riskiest files, where to look first: `crates/blocks/src/query/eval.rs` (borrows and closures),
+   `crates/blocks/src/chart.rs`, `crates/blocks/src/sanitize/{html,svg}.rs`, `crates/md-syntax/src/yaml.rs`,
+   `crates/index/src/{contract,engine,regex}.rs` (new `Index` methods, the step limit of the regex).
+2. `cargo test -p regolith-markdown-syntax -p regolith-markdown-index -p regolith-markdown-blocks -p regolith-markdown-editor-core -p regolith-markdown-app-ui`
+   The unit tests inside the new modules (`yaml.rs`, `registry.rs`, `chart.rs`, `sanitize/*`, `query/*`, `block.rs`) run
+   with `--lib`. Acceptance tests are in `crates/blocks/tests/{acceptance,query_reference}.rs`,
+   `crates/md-syntax/tests/acceptance.rs`, `crates/editor-core/tests/acceptance.rs` (REQ-BLK-2) and
+   `crates/app-ui/tests/acceptance.rs` (REQ-BLK-16). The remaining stubs in `crates/blocks/tests/acceptance_pending.rs`
+   fail on purpose.
+3. Once, create the chart golden: `REGOLITH_UPDATE_GOLDEN=1 cargo test -p regolith-markdown-blocks req_blk_10`, read
+   `crates/blocks/tests/golden/chart_bar.svg` (it should look like a bar chart with six bars in two colors), commit it.
+   Until it exists the golden comparison is skipped, not failed.
+4. `python3 scripts/check_arch.py` (needs cargo, so the owner runs it) and `python3 scripts/check_traceability.py`
+   (passes now; the table `docs/contributor/traceability.md` was regenerated).
+5. Send the logs with `scripts/rlog.sh`. A failing *test* may be my wrong expectation rather than wrong code: every
+   expected value was worked out by hand. Say which, and fix the cheaper one.
+
+### Assumptions about existing code that I could not check by running it
+
+`parse_task_line` reads the emoji syntax (due, high priority, low priority and done markers) the way the tests expect;
+`Date::parse` rejects impossible dates; `verified_toggle(...)` returns a `TextEdit` with a `range` and `text`; the index
+reads frontmatter `tags`, `status`, `rating` as properties and inline `#a/b` tags; `HeadingRow.range` starts at the
+heading line; `Index` had no implementer other than `IndexImpl`; the regex engine accepts `^ $ . * [] | ()` and `(?i)`;
+`Rng::derive` and `TempDir::new(label)` exist as used; an NFC `Café` in the test sources.
+
+### Changed outside `crates/blocks`
+
+`md-syntax` (new `yaml.rs`, `registry.rs`, exports); `index` (`Index::version`, `Index::notes`, `NoteInfo`,
+`TextPattern`, `fold_text`, a step limit in `regex.rs`, a version counter in `engine.rs`); `editor-core`
+(`WidgetKind::Block`, `decor.rs` asks the registry); `app-ui` (`block_insert_commands`, `block_insert_text`);
+`app` and `app-ui` manifests (dependency on `blocks`); `docs/contributor/crate-graph.toml`; the scripts (spec path,
+`BLK` and `QRY` in the stub generator); `fixtures/queries/` (new corpus); `Cargo.toml` (version 0.2.0).
+`Cargo.lock` was **not** touched: it was already behind the manifests (it has no `blocks` package), so cargo will
+rewrite it on the first build.
+
+### Not done (each pending stub says what is left of its requirement)
+
+- WP 8: the zorite-editor patch (`set_block_provider`, REQ-BLK-17), the adapter in `editor-ui` and the block provider
+  in `app-ui`. It needs the zorite-editor source and a build. The blocks crate is ready to be called from it:
+  `render_block`, `BlockKey`, `BlockCache`.
+- WP 10: the HTML layout bake-off (D67). The sanitizer produces a tree (`SanitizedHtml.nodes`) for a layout backend.
+- WP 12: the print bake-off (D69). `plan_print` is done.
+- WP 9, window part: subscribing to index versions, click-through, the checkbox.
+- WP 11: the settings `blocks.timeout_ms` and `blocks.query.limit_default` in `app-model`.
+- WP 13: the benchmark runs of 6.18.11 (run the `req_blk_*` and `req_qry_*` tests with `--release`), the screen-reader
+  steps of 7.3 for a chart, a table result and a task result, a cargo-fuzz target, goldens for sanitized SVG and HTML
+  (`verify_output` and idempotence are tested instead).
+- The removal badge, the render service with its timeout, the "refreshing" mark.
 
 ## 0b. State of 0.1.14 (decisions D57 to D63; corpora; English locale; autosave)
 

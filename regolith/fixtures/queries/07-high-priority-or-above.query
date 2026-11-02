@@ -1,0 +1,7 @@
+vault: sample
+expect:
+Projects/Alpha.md:4
+---
+from: tasks
+where:
+  priority: { gte: high }

@@ -344,8 +344,77 @@ pub struct TaskRow {
     pub text: String,
 }
 
+/// What the index knows about one note, for query blocks (6.18.7). Everything here was read when
+/// the note was indexed; asking for it reads no file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoteInfo {
+    /// The path in the vault.
+    pub path: String,
+    /// Size in bytes.
+    pub size: u64,
+    /// Modification time, nanoseconds since the Unix epoch.
+    pub mtime_ns: i128,
+    /// The title the index uses (first heading or file name).
+    pub title: String,
+    /// Aliases from the frontmatter.
+    pub aliases: Vec<String>,
+    /// Tags from the frontmatter and the text, without `#`, nested with `/`.
+    pub tags: Vec<String>,
+    /// Words in the note: runs of non-white-space characters.
+    pub words: usize,
+}
+
+/// Fold text for comparison: case and Unicode normalization, the folding of the quick switcher.
+/// Query blocks compare text with it (REQ-QRY-3).
+pub fn fold_text(s: &str) -> String {
+    regolith_markdown_vault_core::fold_name(s)
+}
+
+/// A compiled regular expression with a work limit, for the `matches` condition of query blocks
+/// (REQ-QRY-3). It uses the index's own engine. A pattern that would take too long stops and
+/// reports no match; it can never hang.
+#[derive(Clone, Debug)]
+pub struct TextPattern {
+    re: crate::regex::Regex,
+}
+
+/// Longest pattern accepted by [`TextPattern::compile`], in characters.
+pub const MAX_PATTERN_CHARS: usize = 200;
+/// Longest text examined by [`TextPattern::is_match`], in characters; the rest is ignored.
+pub const MAX_MATCH_CHARS: usize = 1_024;
+/// Matching steps allowed per call of [`TextPattern::is_match`].
+pub const MATCH_STEPS: u64 = 200_000;
+
+impl TextPattern {
+    /// Compile `pattern`. `(?i)` at the start makes it case-insensitive. Errors are short
+    /// messages that name the problem.
+    pub fn compile(pattern: &str) -> Result<TextPattern, String> {
+        if pattern.chars().count() > MAX_PATTERN_CHARS {
+            return Err(format!("the pattern is longer than {MAX_PATTERN_CHARS} characters"));
+        }
+        Ok(TextPattern { re: crate::regex::Regex::new(pattern)? })
+    }
+
+    /// Whether the pattern matches anywhere in the first [`MAX_MATCH_CHARS`] characters of `text`.
+    /// Gives up (false) after [`MATCH_STEPS`] steps.
+    pub fn is_match(&self, text: &str) -> bool {
+        let chars: Vec<char> = text.chars().take(MAX_MATCH_CHARS).collect();
+        self.re.set_fuel(MATCH_STEPS);
+        let found = self.re.find_from(&chars, 0).is_some();
+        self.re.set_fuel(u64::MAX);
+        found
+    }
+}
+
 /// The index.
 pub trait Index {
+    /// Changes whenever the indexed content changes: a number that goes up with every `update`,
+    /// `reconcile` and `rebuild`. Part of the cache key of query results (REQ-BLK-3, REQ-QRY-8).
+    fn version(&self) -> u64;
+
+    /// Every note (not other files), in path order, with what a query block may read.
+    fn notes(&self) -> Vec<NoteInfo>;
+
     /// Apply watcher changes (REQ-SRCH-7).
     fn update(&mut self, changes: &[Change]) -> Result<UpdateReport, IndexError>;
 

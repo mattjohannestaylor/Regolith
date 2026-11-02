@@ -1,29 +1,77 @@
-# blocks (new crate, section 6.18)
+# Interface: `blocks` (section 6.18)
 
-A sketch, not code that compiles. The next session turns it into `contract.rs` and `src/` one work package at a
-time (6.18.12). Where this file and the specification differ, the specification wins.
+This describes the crate as it was written on 2026-11-02 (version 0.2.0). Written, not compiled: names may
+change when the owner's first build reports errors. Where this file and the specification differ, the
+specification wins; the differences are decisions D72 to D75 in `DECISIONS.md`.
 
-## md-syntax additions (WP 1)
-- `pub const BLOCK_KINDS: [&str; 5] = ["mermaid", "rg-svg", "rg-html", "rg-chart", "rg-query"];`
-- `pub fn block_kind(info: &str) -> Option<&'static str>`: the first word of a fence's info string, if registered.
-- `pub fn parse_yaml(text: &str) -> Result<Yaml, YamlError>` with `Yaml::{Null, Bool, Int, Float, Str, List, Map}`
-  (maps keep key order) and `YamlError { line, column, message }`. Limits: depth 8, 16 KB; no anchors, aliases, tags,
-  merge keys, tabs or duplicate keys.
+The crate depends on `md-syntax`, `index`, `tasks` and `render-diagrams`. It runs no code of the note, opens no
+network connection, reads no file and writes none (P12, INV-BLK-1); a test scans its sources for the std modules
+that would allow it.
 
-## blocks (WP 2 to 6)
-- `chart`: `ChartSpec::from_yaml(&Yaml) -> Result<ChartSpec, BlockError>`; `render_chart(&ChartSpec, &Theme, width) -> Svg`.
-- `sanitize`: `sanitize_svg(&str) -> Sanitized`; `sanitize_html(&str) -> Sanitized`, with `Sanitized { output: String,
-  removed: Vec<Removed> }`. The output only contains the allowlist of 6.18.4 and 6.18.5.
-- `query`: `Query::parse(&str) -> Result<Query, QueryError>` (`QueryError { line, column, message, suggestion }`);
-  `evaluate(&Query, &dyn QuerySource, &Clock, &Budget, &CancelToken) -> QueryResult`.
-- `trait QuerySource`: `rows(&self, from: Source) -> Box<dyn Iterator<Item = Row> + '_>`, `saved_view(&self, name) -> Option<TaskView>`,
-  `version(&self) -> u64`. Adapters over `index` and `tasks` live in this crate.
-- `QueryResult { rows: Vec<Row>, groups: Vec<Group>, shown: usize, total: usize, partial: bool, view: View, alt: String }`.
+## What lives where
 
-## Editor hook (WP 8)
-`set_block_provider(kind: &str, f: impl Fn(&BlockSource, Pixels, &Theme) -> Option<(AnyView, Pixels)>)` on the engine
-adapter. `BlockSource { kind, text, range }`. `None` leaves the fence as code.
+| Piece | Crate and module |
+|---|---|
+| YAML subset: `parse_yaml`, `Yaml`, `YamlValue`, `YamlEntry`, `YamlError`, `YAML_MAX_BYTES`, `YAML_MAX_DEPTH` | `md-syntax::yaml` |
+| Registry and discovery: `BLOCK_KINDS`, `block_kind`, `block_info`, `is_unknown_rg_kind`, `fence_info`, `find_blocks`, `block_source`, `line_start`, `FoundBlock` | `md-syntax::registry` |
+| Charts: `parse_chart`, `chart_from_yaml`, `ChartSpec`, `ChartTheme`, `render_chart`, `ChartSvg`, `summary`, `nice_step` | `blocks::chart` |
+| Sanitizers: `sanitize_html`, `sanitize_svg`, `sanitize_svg_image`, `SanitizeReport`, `verify_html_output`, `verify_svg_output`, `filter_style` | `blocks::sanitize` |
+| Queries: `parse_query`, `Query`, `evaluate`, `QueryResult`, `QueryData`, `IndexData`, `MemoryData`, `Clock`, `Budget` | `blocks::query` |
+| One call per block, cache key and cache, print placement, starters, refresh plan | `blocks::block` (re-exported at the root) |
+| Index accessors: `Index::version`, `Index::notes`, `NoteInfo`, `TextPattern`, `fold_text` | `index` |
+| `WidgetKind::Block(kind)` | `editor-core` |
+| `block_insert_commands`, `block_insert_text` | `app-ui` |
 
-## Tests
-`crates/blocks/tests/acceptance_pending.rs` holds one failing stub per requirement. Fixtures to add: `fixtures/queries/`,
-`fixtures/blocks/hostile/`, `test-vault/blocks/`.
+## The one call
+
+```rust
+pub fn render_block(kind: &str, source: &str, ctx: &RenderContext<'_>) -> BlockOutput;
+
+pub struct RenderContext<'a> {
+    pub theme: &'a ChartTheme,       // colors and font; its id is part of the cache key
+    pub width: u32,
+    pub data: Option<&'a dyn QueryData>,
+    pub clock: Clock,                // one reading per render (REQ-QRY-4)
+    pub budget: Budget,              // scan and time limits of a query
+    pub cancel: &'a AtomicBool,
+}
+
+pub enum BlockOutput {
+    Chart(ChartSvg),                                   // rg-chart
+    Svg { svg: String, report: SanitizeReport, alt: String },   // rg-svg
+    Html(SanitizedHtml),                               // rg-html: a tree and its canonical text
+    Query(Box<QueryOutput>),                           // rg-query: typed rows, and the drawn chart of view: chart
+    Error(BlockFailure),                               // kind, BlockError { line, col, message }, the source
+}
+```
+
+`BlockOutput::alt()` is the text alternative; `BlockOutput::removed()` is the count to show with the block.
+`mermaid` is not drawn here; it is an `Error` from this call and goes to the diagram service.
+
+## Caching (REQ-BLK-3)
+
+`BlockKey::new(kind, source, theme_id, width)` plus `.with_query(index_version, today)` for queries.
+`BlockCache::lookup` answers `Fresh`, `Stale` (same kind and source, another theme, width, version or day: keep
+showing it with a "refreshing" mark) or `Miss`. Widths are bucketed to multiples of 32 (`width_bucket`).
+`RefreshPlan` says when queries are evaluated again: 250 ms after the last change of the index, and when the date
+changes (REQ-QRY-9). `DEFAULT_BLOCK_TIMEOUT` is 2 s; the render service that applies it is not written.
+
+## The query language, as implemented
+
+Keys: `from where sort group limit columns view chart title alt empty`. Sources: `notes tasks links tags headings
+view:<name>`. Fields are in `query::schema` (`NOTE_FIELDS` and the others) and in 6.18.7. Operators: `is not in
+not_in contains starts_with ends_with matches lt lte gt gte between before after exists empty`. Combinators:
+`and`, `or`, `not`. `evaluate` returns `Result<QueryResult, BlockError>`; the only error is a `view:<name>` that is
+not saved. Details the specification left open are in D73.
+
+`QueryResult` carries typed rows in groups (`ResultGroup`, `ResultRow`, `Cell`, `RowTarget`), the column headings,
+`total`, `shown`, `truncated`, `partial`, `canceled`, a one-line `notice`, `alt` and `announcement`. A task row's
+`RowTarget::Task` holds the `IndexedTask`; the checkbox calls `tasks::verified_toggle` on the file as just read
+(REQ-TASK-6). Nothing in `blocks` writes.
+
+## Not written
+
+The render service (off-thread, timeout, placeholder), the fenced-block provider hook of zorite-editor (WP 8,
+REQ-BLK-17), the HTML layout backend (WP 10, D67), the print pipeline (WP 12, D69), the settings
+`blocks.timeout_ms` and `blocks.query.limit_default`, and the window parts of the pending stubs in
+`crates/blocks/tests/acceptance_pending.rs`.
