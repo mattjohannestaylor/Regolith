@@ -1,0 +1,9 @@
+[workspace]
+members = ["crates/*"]
+exclude = ["docs/evidence", "third_party", "fuzz"]   # throwaway spike code, vendored source and fuzz targets are built separately
+resolver = "3"
+
+[workspace.package]
+version = "0.2.8"
+edition = "2024"
+rust-version = "1.92"   # the window build needs it (D61); raise only when a dependency needs more

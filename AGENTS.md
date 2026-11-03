@@ -1,0 +1,71 @@
+**Continuing earlier work? Read `HANDOFF.md` first.** It says what exists, what is unverified, and what to do next.
+
+# Standing instruction: do not run Rust or cargo
+
+**Do not run `cargo`, `rustc`, `rustfmt`, `clippy`, `rustdoc`, `cargo-deny` or any Rust build, test or lint command in the agent's sandbox, ever. The owner decided this on 2026-10-21 (D54); an approval in one conversation is not a standing exception.** Running them wastes a large number of tokens. The owner runs them on their own machine and reports the results.
+
+This also covers anything that calls them. `scripts/check_arch.py` runs `cargo metadata` and `scripts/check-licenses.sh` runs `cargo deny`, so both count. Do not install a Rust toolchain or fetch crates to work around the rule.
+
+Your job is the code, the tests and the architecture. Write them carefully by reading and reasoning, then hand the owner the exact commands to run (see Commands below) and wait for the output.
+
+- Approval is per request. "Go ahead and run the tests" approves that run, not later ones.
+- Never claim code compiles, passes tests or is clippy-clean unless the owner has pasted a result that shows it. Say "written, not compiled" and mark it [U] (unverified) in documents.
+- Reading files, editing files, and running non-Rust tools (grep, python scripts that do not call cargo, zip, diff) are fine.
+- If you cannot tell whether a command invokes Rust, ask first.
+
+# Project context
+
+Read ARCHITECTURE_AND_DESIGN.md first. It is the specification.
+
+## Rules
+1. Work from requirement IDs. Every change names the IDs it advances.
+2. Write acceptance tests first. Never weaken a test to make it pass; ask the owner.
+3. Core crates have no GUI or GPU dependency (INV-ARCH-1). Check before adding a dependency. `scripts/check_arch.py` enforces it.
+4. Never add a path that parses a note and serializes it back (P2).
+5. Never write to a note the user did not edit (INV-NOWRITE).
+6. Use the headless harness to look at rendering. Attach evidence to any claim that UI works.
+7. A new dependency needs a license check and a reason recorded in DECISIONS.md.
+8. If reality contradicts the spec, stop and record a decision before continuing.
+9. Stop-the-line conditions are in section 8.3.
+10. Never run Rust or cargo commands in the agent's sandbox (see the standing instruction at the top, D54).
+11. Acceptance tests are named `req_<area>_<n>_<what>` in `crates/<crate>/tests/`. Never `#[ignore]` or weaken one; if one looks wrong, ask the owner. Stubs live in `acceptance_pending.rs` and fail on purpose; when a contract exists, write the real test in `acceptance.rs` and delete the stub. Run `python3 scripts/check_traceability.py` after any change to tests or to requirement IDs (it does not use Rust, so you may run it).
+
+## Facts to keep in mind
+- Name: Regolith. Crates are `regolith-markdown-<crate>`; directories under `crates/` are short (D29).
+- Licenses: `app`, `app-ui`, `editor-ui` are GPL-3.0-or-later; every other crate is MIT OR Apache-2.0. A permissive crate never depends on a GPL crate (D9, 11.1).
+- Visual language: terminal-inspired, flat, never Material Design. Vector-only UI; raster only for vault images, PDF pages and caches of them (HC-8, HC-9, 6.14).
+- Engine: zorite-editor on GPUI is the provisional choice (D1, D2). Its known gaps are ZG1 to ZG6 in section 5.12.
+- Reference machine: Fedora 44 KDE, NVIDIA RTX 3060 Mobile plus Intel iGPU, 32 GB RAM. Windows 11 runs in a GPU-passthrough VM. macOS is not a supported target (D46).
+
+## Commands (for the owner to run, not the agent)
+After a change, list which of these the owner should run and what you expect each to show. Do not run them yourself.
+```
+cargo check --workspace
+cargo test --workspace
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+python3 scripts/check_arch.py        # dependency edges, names, licenses, INV-ARCH-1
+scripts/check-licenses.sh            # cargo-deny: needs `cargo install cargo-deny`
+```
+```
+cargo test --workspace --lib         # unit tests: expected to pass
+cargo test --workspace --tests --no-fail-fast   # at Gate 0: the acceptance tests are expected to FAIL
+cargo run -p regolith-markdown-testkit --bin regolith-fixtures -- digests --write   # once, then commit fixtures/DIGESTS.txt
+```
+Checks the agent may run, because they do not use Rust:
+```
+python3 scripts/check_traceability.py          # every REQ ID has a named test; the table is current
+python3 scripts/check_traceability.py --write  # regenerate docs/contributor/traceability.md
+```
+Golden harness, benchmarks and fuzzing: not set up yet (Gate 1).
+
+## Current gate
+Gate 0 (foundations), in progress. See section 8.5 and docs/contributor/gate0-checklist.md.
+
+## Logging (every cargo, rustc, rustfmt, clippy and script run)
+
+All cargo and rust commands and all script runs that check the code are recorded in `Logs/` at the repo root,
+through `cargo xtask logged`. Example: `cargo xtask logged cargo clippy --workspace --all-targets -- -D warnings`,
+or `cargo xtask logged python3 scripts/check_arch.py` for a script. The task is `crates/xtask` (standard library only).
+Each log begins with the command, the working directory, rustc and cargo versions, the git commit and the number of
+changed paths, and ends with the exit code. A failure is reported by sending the log file. Logs are not committed.

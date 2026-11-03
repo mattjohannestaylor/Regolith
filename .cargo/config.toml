@@ -1,0 +1,3 @@
+# `cargo xtask <task>` runs the repository tasks in crates/xtask (see crates/xtask/src/main.rs).
+[alias]
+xtask = "run --quiet --package regolith-markdown-xtask --"

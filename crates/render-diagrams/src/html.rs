@@ -1,0 +1,1004 @@
+//! The layout of the safe HTML subset (`rg-html`, 6.18.4; D67 layout part, DEFAULTED to own layout).
+//!
+//! The sanitizer of `blocks` produces a tree of allowlisted elements. This module turns such a tree
+//! into positioned drawing operations through the [`HtmlRenderer`] trait. The one implementation
+//! here, [`OwnLayout`], is a minimal block-and-inline flow with no new dependency: paragraphs,
+//! headings, lists, tables with grid lines, quotes, rules, and the text styles of the subset.
+//!
+//! Text is measured with a fixed estimate of glyph widths (about 0.52 em per character in the
+//! proportional face and 0.6 em in the monospace face). That makes the layout deterministic across
+//! machines, so it can be golden-tested, and it means the drawn text may differ slightly in width
+//! from the window's font. The window and the PDF writer draw the operations as they are given.
+//!
+//! The input types here are plain data, so this crate keeps no dependency on `blocks`
+//! (`docs/contributor/crate-graph.toml`). The conversion from the sanitizer's tree is in `blocks`.
+//!
+//! Nothing here runs code, opens the network or reads and writes files (P12). Layout is bounded:
+//! depth, and a cap on the number of drawing operations, after which `truncated` is set.
+//!
+//! Written, not compiled (D54).
+
+use crate::contract::Theme;
+
+/// Font size of text with no size of its own, in layout units (1 unit is 1 px at 100 %).
+pub const BASE_SIZE: f32 = 14.0;
+/// Line height as a multiple of the largest font size on the line.
+pub const LINE_GAP: f32 = 1.35;
+/// Most drawing operations one layout may produce; beyond it the rest is dropped and `truncated` is set.
+pub const MAX_OPS: usize = 50_000;
+/// Deepest element nesting the layout follows.
+const MAX_DEPTH: usize = 64;
+
+/// An sRGB color.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Color {
+    /// Red.
+    pub r: u8,
+    /// Green.
+    pub g: u8,
+    /// Blue.
+    pub b: u8,
+}
+
+impl Color {
+    /// `#rrggbb`, lower case.
+    pub fn hex(self) -> String {
+        format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
+    }
+}
+
+/// Parse `#rgb`, `#rrggbb` or one of a few names. Anything else (such as `var(--x)`) is `None`, and
+/// the caller keeps the inherited color.
+pub fn parse_color(value: &str) -> Option<Color> {
+    let v = value.trim().to_ascii_lowercase();
+    if let Some(hex) = v.strip_prefix('#') {
+        if !hex.is_ascii() {
+            return None;
+        }
+        return match hex.len() {
+            3 => {
+                let d: Vec<u8> = hex.chars().map(|c| c.to_digit(16).map(|d| d as u8 * 17)).collect::<Option<_>>()?;
+                Some(Color { r: d[0], g: d[1], b: d[2] })
+            }
+            6 => {
+                let p = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+                Some(Color { r: p(0)?, g: p(2)?, b: p(4)? })
+            }
+            _ => None,
+        };
+    }
+    let (r, g, b) = match v.as_str() {
+        "black" => (0, 0, 0),
+        "white" => (255, 255, 255),
+        "gray" | "grey" => (128, 128, 128),
+        "silver" => (192, 192, 192),
+        "red" => (220, 38, 38),
+        "green" => (22, 163, 74),
+        "blue" => (37, 99, 235),
+        "orange" => (234, 88, 12),
+        "yellow" => (234, 179, 8),
+        _ => return None,
+    };
+    Some(Color { r, g, b })
+}
+
+/// A node of the input tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HtmlNode {
+    /// Decoded text.
+    Text(String),
+    /// An element.
+    Element(HtmlElement),
+}
+
+/// An element with its attributes (other than `style`) and its canonical `style` string.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HtmlElement {
+    /// The tag name.
+    pub tag: String,
+    /// Attributes in source order.
+    pub attrs: Vec<(String, String)>,
+    /// The `style` attribute, `prop: value; ...`, or empty.
+    pub style: String,
+    /// Children.
+    pub children: Vec<HtmlNode>,
+}
+
+impl HtmlElement {
+    /// The value of an attribute.
+    pub fn attr(&self, name: &str) -> Option<&str> {
+        self.attrs.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    }
+}
+
+/// A whole input tree.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HtmlDocument {
+    /// Top-level nodes.
+    pub nodes: Vec<HtmlNode>,
+}
+
+/// The font face of a text operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    /// Proportional, upright.
+    Regular,
+    /// Proportional, bold.
+    Bold,
+    /// Proportional, italic.
+    Italic,
+    /// Proportional, bold and italic.
+    BoldItalic,
+    /// Monospace.
+    Mono,
+}
+
+/// One drawing operation, in layout units from the top left of the layout.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DrawOp {
+    /// A filled rectangle.
+    Rect {
+        /// Left.
+        x: f32,
+        /// Top.
+        y: f32,
+        /// Width.
+        w: f32,
+        /// Height.
+        h: f32,
+        /// Fill color.
+        fill: Color,
+    },
+    /// A run of text placed on its baseline.
+    Text {
+        /// Left edge.
+        x: f32,
+        /// Baseline.
+        y: f32,
+        /// Font size.
+        size: f32,
+        /// Face.
+        face: Face,
+        /// Color.
+        color: Color,
+        /// The text, with no line breaks.
+        text: String,
+        /// Underlined.
+        underline: bool,
+        /// Struck through.
+        strike: bool,
+    },
+    /// A straight line.
+    Line {
+        /// Start x.
+        x1: f32,
+        /// Start y.
+        y1: f32,
+        /// End x.
+        x2: f32,
+        /// End y.
+        y2: f32,
+        /// Stroke width.
+        width: f32,
+        /// Stroke color.
+        color: Color,
+    },
+}
+
+/// The laid-out block: its size and what to draw.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HtmlLayout {
+    /// Width used.
+    pub width: f32,
+    /// Height used.
+    pub height: f32,
+    /// The drawing operations, in paint order.
+    pub ops: Vec<DrawOp>,
+    /// Whether the operation cap cut the layout short.
+    pub truncated: bool,
+}
+
+impl HtmlLayout {
+    /// The layout as a deterministic SVG document, used for golden tests and for the PDF writer's
+    /// vector check. Not an output format of the product.
+    pub fn svg(&self) -> String {
+        let mut out = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\">",
+            n(self.width),
+            n(self.height),
+            n(self.width),
+            n(self.height)
+        );
+        for op in &self.ops {
+            match op {
+                DrawOp::Rect { x, y, w, h, fill } => out.push_str(&format!(
+                    "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\"/>",
+                    n(*x),
+                    n(*y),
+                    n(*w),
+                    n(*h),
+                    fill.hex()
+                )),
+                DrawOp::Line { x1, y1, x2, y2, width, color } => out.push_str(&format!(
+                    "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"{}\"/>",
+                    n(*x1),
+                    n(*y1),
+                    n(*x2),
+                    n(*y2),
+                    color.hex(),
+                    n(*width)
+                )),
+                DrawOp::Text { x, y, size, face, color, text, underline, strike } => {
+                    let (family, weight, style) = match face {
+                        Face::Regular => ("sans-serif", "normal", "normal"),
+                        Face::Bold => ("sans-serif", "bold", "normal"),
+                        Face::Italic => ("sans-serif", "normal", "italic"),
+                        Face::BoldItalic => ("sans-serif", "bold", "italic"),
+                        Face::Mono => ("monospace", "normal", "normal"),
+                    };
+                    let deco = match (underline, strike) {
+                        (true, true) => "underline line-through",
+                        (true, false) => "underline",
+                        (false, true) => "line-through",
+                        _ => "none",
+                    };
+                    out.push_str(&format!(
+                        "<text x=\"{}\" y=\"{}\" font-size=\"{}\" font-family=\"{}\" font-weight=\"{}\" font-style=\"{}\" text-decoration=\"{}\" fill=\"{}\">{}</text>",
+                        n(*x),
+                        n(*y),
+                        n(*size),
+                        family,
+                        weight,
+                        style,
+                        deco,
+                        color.hex(),
+                        escape(text)
+                    ));
+                }
+            }
+        }
+        out.push_str("</svg>");
+        out
+    }
+}
+
+fn n(v: f32) -> String {
+    format!("{v:.2}")
+}
+
+fn escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// A layout backend (D67, 6.18.9). Implementations must be pure: the same tree, width and theme give
+/// the same operations, and no implementation may read files, open the network or run code.
+pub trait HtmlRenderer: Send + Sync {
+    /// A stable name and version, part of the cache key so that changing the backend redraws.
+    fn name(&self) -> String;
+
+    /// Lay out a tree within `width` layout units, with the colors of `theme`.
+    fn layout(&self, doc: &HtmlDocument, width: f32, theme: &Theme) -> HtmlLayout;
+}
+
+/// The minimal own layout of the safe subset (D67 layout part, DEFAULTED).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OwnLayout;
+
+impl HtmlRenderer for OwnLayout {
+    fn name(&self) -> String {
+        "own-layout-1".to_string()
+    }
+
+    fn layout(&self, doc: &HtmlDocument, width: f32, theme: &Theme) -> HtmlLayout {
+        let w = if width.is_finite() && width >= 1.0 { width.min(4000.0) } else { 1.0 };
+        let fg = parse_color(&theme.foreground).unwrap_or(Color { r: 0, g: 0, b: 0 });
+        let base = Style {
+            size: BASE_SIZE,
+            bold: false,
+            italic: false,
+            mono: false,
+            underline: false,
+            strike: false,
+            color: fg,
+            align: Align::Left,
+        };
+        let mut ctx = Ctx { ops: Vec::new(), truncated: false };
+        let height = layout_children(&mut ctx, &doc.nodes, 0.0, 0.0, w, base, None, 0);
+        HtmlLayout { width: w, height, ops: ctx.ops, truncated: ctx.truncated }
+    }
+}
+
+// ---- internals ------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Style {
+    size: f32,
+    bold: bool,
+    italic: bool,
+    mono: bool,
+    underline: bool,
+    strike: bool,
+    color: Color,
+    align: Align,
+}
+
+impl Style {
+    fn face(&self) -> Face {
+        if self.mono {
+            return Face::Mono;
+        }
+        match (self.bold, self.italic) {
+            (true, true) => Face::BoldItalic,
+            (true, false) => Face::Bold,
+            (false, true) => Face::Italic,
+            _ => Face::Regular,
+        }
+    }
+
+    fn char_w(&self) -> f32 {
+        let base = if self.mono { 0.6 } else { 0.52 };
+        base * self.size * if self.bold { 1.06 } else { 1.0 }
+    }
+
+    fn text_w(&self, text: &str) -> f32 {
+        text.chars().count() as f32 * self.char_w()
+    }
+
+    fn space_w(&self) -> f32 {
+        if self.mono { 0.6 * self.size } else { 0.28 * self.size }
+    }
+}
+
+struct Ctx {
+    ops: Vec<DrawOp>,
+    truncated: bool,
+}
+
+impl Ctx {
+    fn push(&mut self, op: DrawOp) {
+        if self.ops.len() >= MAX_OPS {
+            self.truncated = true;
+        } else {
+            self.ops.push(op);
+        }
+    }
+}
+
+/// Box properties of one block element.
+#[derive(Clone, Debug)]
+struct Boxy {
+    /// top, right, bottom, left.
+    pad: [f32; 4],
+    /// top, bottom.
+    margin: [f32; 2],
+    bg: Option<Color>,
+    border: Option<(f32, Color)>,
+    indent: f32,
+}
+
+impl Default for Boxy {
+    fn default() -> Self {
+        Boxy { pad: [0.0; 4], margin: [0.0; 2], bg: None, border: None, indent: 0.0 }
+    }
+}
+
+fn is_inline(tag: &str) -> bool {
+    matches!(
+        tag,
+        "span" | "strong" | "b" | "em" | "i" | "u" | "s" | "code" | "kbd" | "samp" | "small" | "sub" | "sup" | "mark"
+            | "abbr" | "a" | "img" | "br"
+    )
+}
+
+fn tag_style(tag: &str, parent: Style) -> Style {
+    let mut s = parent;
+    match tag {
+        "h1" => { s.size = parent.size * 2.0; s.bold = true }
+        "h2" => { s.size = parent.size * 1.6; s.bold = true }
+        "h3" => { s.size = parent.size * 1.35; s.bold = true }
+        "h4" => { s.size = parent.size * 1.15; s.bold = true }
+        "h5" | "th" | "strong" | "b" | "dt" | "summary" => s.bold = true,
+        "h6" => { s.size = parent.size * 0.9; s.bold = true }
+        "em" | "i" | "caption" | "figcaption" => s.italic = true,
+        "u" | "a" => s.underline = true,
+        "s" => s.strike = true,
+        "code" | "kbd" | "samp" | "pre" => s.mono = true,
+        "small" => s.size = parent.size * 0.85,
+        "sub" | "sup" => s.size = parent.size * 0.75,
+        _ => {}
+    }
+    s
+}
+
+fn default_margin(tag: &str, size: f32) -> [f32; 2] {
+    let half = 0.5 * size;
+    match tag {
+        "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "ul" | "ol" | "pre" | "blockquote" | "table" | "figure"
+        | "dl" | "details" | "hr" => [half, half],
+        "li" | "dt" | "dd" => [0.15 * size, 0.15 * size],
+        _ => [0.0, 0.0],
+    }
+}
+
+fn declarations(style: &str) -> Vec<(String, String)> {
+    style
+        .split(';')
+        .filter_map(|d| {
+            let (k, v) = d.split_once(':')?;
+            Some((k.trim().to_ascii_lowercase(), v.trim().to_string()))
+        })
+        .collect()
+}
+
+fn px(v: &str) -> Option<f32> {
+    let t = v.trim().trim_end_matches("px").trim();
+    let n: f32 = t.parse().ok()?;
+    (n.is_finite() && (0.0..=2000.0).contains(&n)).then_some(n)
+}
+
+fn four(v: &str) -> Option<[f32; 4]> {
+    let vals: Vec<f32> = v.split_whitespace().map(px).collect::<Option<Vec<f32>>>()?;
+    Some(match vals.as_slice() {
+        [a] => [*a; 4],
+        [a, b] => [*a, *b, *a, *b],
+        [a, b, c] => [*a, *b, *c, *b],
+        [a, b, c, d] => [*a, *b, *c, *d],
+        _ => return None,
+    })
+}
+
+fn apply(decls: &[(String, String)], st: &mut Style, bx: &mut Boxy) {
+    for (k, v) in decls {
+        match k.as_str() {
+            "color" => {
+                if let Some(c) = parse_color(v) {
+                    st.color = c;
+                }
+            }
+            "background-color" | "background" => {
+                if let Some(c) = parse_color(v) {
+                    bx.bg = Some(c);
+                }
+            }
+            "font-weight" => {
+                st.bold = matches!(v.as_str(), "bold" | "bolder") || v.parse::<u32>().is_ok_and(|n| n >= 600);
+            }
+            "font-style" => st.italic = matches!(v.as_str(), "italic" | "oblique"),
+            "text-decoration" | "text-decoration-line" => {
+                st.underline = v.contains("underline");
+                st.strike = v.contains("line-through");
+            }
+            "text-align" => {
+                st.align = match v.as_str() {
+                    "center" => Align::Center,
+                    "right" => Align::Right,
+                    _ => Align::Left,
+                }
+            }
+            "font-size" => {
+                if let Some(p) = px(v).filter(|p| *p > 0.0) {
+                    st.size = p.min(72.0);
+                }
+            }
+            "padding" => {
+                if let Some(f) = four(v) {
+                    bx.pad = f;
+                }
+            }
+            "padding-top" => set1(&mut bx.pad[0], v),
+            "padding-right" => set1(&mut bx.pad[1], v),
+            "padding-bottom" => set1(&mut bx.pad[2], v),
+            "padding-left" => set1(&mut bx.pad[3], v),
+            "margin-top" => set1(&mut bx.margin[0], v),
+            "margin-bottom" => set1(&mut bx.margin[1], v),
+            "border" => {
+                let mut width = None;
+                let mut color = None;
+                for tok in v.split_whitespace() {
+                    if width.is_none() {
+                        width = px(tok);
+                    }
+                    if color.is_none() {
+                        color = parse_color(tok);
+                    }
+                }
+                if let Some(w) = width {
+                    bx.border = Some((w.max(1.0), color.unwrap_or(Color { r: 153, g: 153, b: 153 })));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn set1(slot: &mut f32, v: &str) {
+    if let Some(p) = px(v) {
+        *slot = p;
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Piece {
+    Chunk { text: String, style: Style, space: bool },
+    Break,
+}
+
+/// Collects inline pieces. `pending` is whether whitespace ended the last text, so the next word
+/// gets a space before it even when it starts another element.
+#[derive(Default)]
+struct Collector {
+    pieces: Vec<Piece>,
+    pending: bool,
+}
+
+impl Collector {
+    fn text(&mut self, t: &str, style: Style) {
+        let mut space = self.pending;
+        let mut word = String::new();
+        for ch in t.chars() {
+            if ch.is_whitespace() {
+                if !word.is_empty() {
+                    self.pieces.push(Piece::Chunk { text: std::mem::take(&mut word), style, space });
+                }
+                space = true;
+            } else {
+                word.push(ch);
+            }
+        }
+        if !word.is_empty() {
+            self.pieces.push(Piece::Chunk { text: word, style, space });
+            space = false;
+        }
+        self.pending = space;
+    }
+
+    fn brk(&mut self) {
+        self.pieces.push(Piece::Break);
+        self.pending = false;
+    }
+
+    fn is_empty(&self) -> bool {
+        self.pieces.is_empty()
+    }
+
+    fn take(&mut self) -> Vec<Piece> {
+        self.pending = false;
+        std::mem::take(&mut self.pieces)
+    }
+}
+
+fn collect(node: &HtmlNode, style: Style, col: &mut Collector, depth: usize) {
+    if depth > MAX_DEPTH {
+        return;
+    }
+    match node {
+        HtmlNode::Text(t) => col.text(t, style),
+        HtmlNode::Element(e) => match e.tag.as_str() {
+            "br" => col.brk(),
+            "img" => {
+                let alt = e.attr("alt").filter(|a| !a.trim().is_empty()).unwrap_or("image");
+                col.text(&format!("[{alt}]"), style);
+            }
+            _ => {
+                let mut s = tag_style(&e.tag, style);
+                let mut bx = Boxy::default();
+                apply(&declarations(&e.style), &mut s, &mut bx);
+                for c in &e.children {
+                    collect(c, s, col, depth + 1);
+                }
+            }
+        },
+    }
+}
+
+#[derive(Default)]
+struct Line {
+    items: Vec<Placed>,
+    width: f32,
+    size: f32,
+}
+
+struct Placed {
+    text: String,
+    style: Style,
+    x: f32,
+}
+
+/// Greedy word wrap of `pieces` within `w`, drawn from `(x, y)`. Returns the height used.
+fn flow(ctx: &mut Ctx, pieces: Vec<Piece>, x: f32, y: f32, w: f32, style: Style) -> f32 {
+    let mut lines: Vec<Line> = Vec::new();
+    let mut cur = Line { items: Vec::new(), width: 0.0, size: style.size };
+    for p in pieces {
+        match p {
+            Piece::Break => lines.push(std::mem::replace(&mut cur, Line { items: Vec::new(), width: 0.0, size: style.size })),
+            Piece::Chunk { text, style: s, space } => {
+                let tw = s.text_w(&text);
+                let sp = if space && !cur.items.is_empty() { s.space_w() } else { 0.0 };
+                if !cur.items.is_empty() && cur.width + sp + tw > w {
+                    lines.push(std::mem::replace(&mut cur, Line { items: Vec::new(), width: 0.0, size: style.size }));
+                    cur.size = cur.size.max(s.size);
+                    cur.items.push(Placed { text, style: s, x: 0.0 });
+                    cur.width = tw;
+                } else {
+                    let x0 = cur.width + sp;
+                    cur.size = cur.size.max(s.size);
+                    cur.items.push(Placed { text, style: s, x: x0 });
+                    cur.width = x0 + tw;
+                }
+            }
+        }
+    }
+    if !cur.items.is_empty() {
+        lines.push(cur);
+    }
+    let mut cy = y;
+    for line in lines {
+        let shift = match style.align {
+            Align::Left => 0.0,
+            Align::Center => ((w - line.width) / 2.0).max(0.0),
+            Align::Right => (w - line.width).max(0.0),
+        };
+        let baseline = cy + line.size;
+        for it in line.items {
+            ctx.push(DrawOp::Text {
+                x: x + shift + it.x,
+                y: baseline,
+                size: it.style.size,
+                face: it.style.face(),
+                color: it.style.color,
+                text: it.text,
+                underline: it.style.underline,
+                strike: it.style.strike,
+            });
+        }
+        cy += line.size * LINE_GAP;
+    }
+    cy - y
+}
+
+/// Lay out a run of sibling nodes. Inline nodes are gathered into one flow; block elements break
+/// the flow. `prefix` is a list marker placed before the first text.
+#[allow(clippy::too_many_arguments)]
+fn layout_children(
+    ctx: &mut Ctx,
+    nodes: &[HtmlNode],
+    x: f32,
+    y: f32,
+    w: f32,
+    style: Style,
+    prefix: Option<String>,
+    depth: usize,
+) -> f32 {
+    if depth > MAX_DEPTH {
+        return 0.0;
+    }
+    let mut cy = y;
+    let mut col = Collector::default();
+    if let Some(p) = prefix {
+        col.text(&p, style);
+    }
+    for n in nodes {
+        match n {
+            HtmlNode::Element(e) if !is_inline(&e.tag) => {
+                if !col.is_empty() {
+                    let pieces = col.take();
+                    cy += flow(ctx, pieces, x, cy, w, style);
+                }
+                cy += layout_block(ctx, e, x, cy, w, style, None, depth + 1);
+            }
+            other => collect(other, style, &mut col, depth + 1),
+        }
+    }
+    if !col.is_empty() {
+        let pieces = col.take();
+        cy += flow(ctx, pieces, x, cy, w, style);
+    }
+    cy - y
+}
+
+/// Lay out one block element at `(x, y)` within `w`. Returns its full height, margins included.
+#[allow(clippy::too_many_arguments)]
+fn layout_block(
+    ctx: &mut Ctx,
+    e: &HtmlElement,
+    x: f32,
+    y: f32,
+    w: f32,
+    parent: Style,
+    prefix: Option<String>,
+    depth: usize,
+) -> f32 {
+    if depth > MAX_DEPTH {
+        return 0.0;
+    }
+    let mut st = tag_style(&e.tag, parent);
+    let mut bx = Boxy { margin: default_margin(&e.tag, st.size), ..Boxy::default() };
+    if matches!(e.tag.as_str(), "ul" | "ol" | "dd" | "blockquote") {
+        bx.indent = if e.tag == "blockquote" { 1.2 * st.size } else { 2.0 * st.size };
+    }
+    if e.tag == "pre" {
+        bx.pad = [0.5 * st.size; 4];
+        bx.bg = Some(Color { r: 240, g: 240, b: 240 });
+    }
+    apply(&declarations(&e.style), &mut st, &mut bx);
+    let top = y + bx.margin[0];
+
+    match e.tag.as_str() {
+        "hr" => {
+            let rule_y = top + 0.5;
+            let color = bx.border.map(|b| b.1).unwrap_or(Color { r: 153, g: 153, b: 153 });
+            ctx.push(DrawOp::Line { x1: x, y1: rule_y, x2: x + w, y2: rule_y, width: 1.0, color });
+            return bx.margin[0] + 1.0 + bx.margin[1];
+        }
+        "table" => {
+            let h = layout_table(ctx, e, x + bx.indent, top, w - bx.indent, st, depth + 1);
+            return bx.margin[0] + h + bx.margin[1];
+        }
+        _ => {}
+    }
+
+    let inner_x = x + bx.indent + bx.pad[3];
+    let inner_w = (w - bx.indent - bx.pad[1] - bx.pad[3]).max(1.0);
+    let content_top = top + bx.pad[0];
+    let idx = ctx.ops.len();
+    let content_h = if matches!(e.tag.as_str(), "ul" | "ol") {
+        let ordered = e.tag == "ol";
+        let mut cy = content_top;
+        let mut count = 0usize;
+        for c in &e.children {
+            match c {
+                HtmlNode::Element(li) if li.tag == "li" => {
+                    count += 1;
+                    let marker = if ordered { format!("{count}. ") } else { "\u{2022} ".to_string() };
+                    cy += layout_block(ctx, li, inner_x, cy, inner_w, st, Some(marker), depth + 1);
+                }
+                other => {
+                    cy += layout_children(ctx, std::slice::from_ref(other), inner_x, cy, inner_w, st, None, depth + 1);
+                }
+            }
+        }
+        cy - content_top
+    } else {
+        layout_children(ctx, &e.children, inner_x, content_top, inner_w, st, prefix, depth + 1)
+    };
+    let box_h = bx.pad[0] + content_h + bx.pad[2];
+    // Backgrounds and borders are drawn first, behind the content they enclose.
+    let mut under = Vec::new();
+    if let Some(bg) = bx.bg {
+        under.push(DrawOp::Rect { x: x + bx.indent, y: top, w: (w - bx.indent).max(1.0), h: box_h, fill: bg });
+    }
+    if let Some((bw, color)) = bx.border {
+        let (bx0, by0, bw_total, bh) = (x + bx.indent, top, (w - bx.indent).max(1.0), box_h);
+        under.push(DrawOp::Rect { x: bx0, y: by0, w: bw_total, h: bw, fill: color });
+        under.push(DrawOp::Rect { x: bx0, y: by0 + bh - bw, w: bw_total, h: bw, fill: color });
+        under.push(DrawOp::Rect { x: bx0, y: by0, w: bw, h: bh, fill: color });
+        under.push(DrawOp::Rect { x: bx0 + bw_total - bw, y: by0, w: bw, h: bh, fill: color });
+    }
+    if e.tag == "blockquote" {
+        under.push(DrawOp::Rect {
+            x: x + 0.5 * bx.indent,
+            y: top,
+            w: 3.0,
+            h: box_h,
+            fill: Color { r: 153, g: 153, b: 153 },
+        });
+    }
+    if !under.is_empty() {
+        let tail = ctx.ops.split_off(idx.min(ctx.ops.len()));
+        for op in under {
+            ctx.push(op);
+        }
+        for op in tail {
+            ctx.push(op);
+        }
+    }
+    bx.margin[0] + box_h + bx.margin[1]
+}
+
+/// A table: rows from `tr` (directly or inside `thead`, `tbody`, `tfoot`), columns of equal width,
+/// a grid of thin lines. Returns the height of the table, without its margins.
+fn layout_table(ctx: &mut Ctx, e: &HtmlElement, x: f32, y: f32, w: f32, st: Style, depth: usize) -> f32 {
+    if depth > MAX_DEPTH {
+        return 0.0;
+    }
+    let mut rows: Vec<&HtmlElement> = Vec::new();
+    for c in &e.children {
+        if let HtmlNode::Element(r) = c {
+            match r.tag.as_str() {
+                "tr" => rows.push(r),
+                "thead" | "tbody" | "tfoot" => {
+                    for cc in &r.children {
+                        if let HtmlNode::Element(tr) = cc
+                            && tr.tag == "tr"
+                        {
+                            rows.push(tr);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let cells: Vec<Vec<&HtmlElement>> = rows
+        .iter()
+        .map(|r| {
+            r.children
+                .iter()
+                .filter_map(|c| match c {
+                    HtmlNode::Element(cell) if cell.tag == "td" || cell.tag == "th" => Some(cell),
+                    _ => None,
+                })
+                .take(64)
+                .collect()
+        })
+        .collect();
+    let ncols = cells.iter().map(|r| r.len()).max().unwrap_or(0).max(1);
+    let col_w = w / ncols as f32;
+    let mut cy = y;
+    for row in &cells {
+        let mut row_h = 0.0f32;
+        for (ci, cell) in row.iter().enumerate() {
+            let mut cst = st;
+            if cell.tag == "th" {
+                cst.bold = true;
+            }
+            let mut dummy = Boxy::default();
+            apply(&declarations(&cell.style), &mut cst, &mut dummy);
+            let cx = x + ci as f32 * col_w;
+            let content = layout_children(ctx, &cell.children, cx + 4.0, cy + 4.0, (col_w - 8.0).max(1.0), cst, None, depth + 1);
+            row_h = row_h.max(content + 8.0);
+        }
+        let grid = Color { r: 153, g: 153, b: 153 };
+        for ci in 0..ncols {
+            let x0 = x + ci as f32 * col_w;
+            let x1 = x0 + col_w;
+            ctx.push(DrawOp::Line { x1: x0, y1: cy, x2: x1, y2: cy, width: 1.0, color: grid });
+            ctx.push(DrawOp::Line { x1: x0, y1: cy + row_h, x2: x1, y2: cy + row_h, width: 1.0, color: grid });
+            ctx.push(DrawOp::Line { x1: x0, y1: cy, x2: x0, y2: cy + row_h, width: 1.0, color: grid });
+        }
+        cy += row_h;
+    }
+    if !cells.is_empty() {
+        let x_end = x + ncols as f32 * col_w;
+        ctx.push(DrawOp::Line { x1: x_end, y1: y, x2: x_end, y2: cy, width: 1.0, color: Color { r: 153, g: 153, b: 153 } });
+    }
+    cy - y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn theme() -> Theme {
+        Theme { id: "light".into(), foreground: "#111111".into(), background: "#ffffff".into() }
+    }
+
+    fn el(tag: &str, style: &str, children: Vec<HtmlNode>) -> HtmlNode {
+        HtmlNode::Element(HtmlElement { tag: tag.into(), attrs: Vec::new(), style: style.into(), children })
+    }
+
+    fn txt(s: &str) -> HtmlNode {
+        HtmlNode::Text(s.into())
+    }
+
+    fn texts(l: &HtmlLayout) -> Vec<String> {
+        l.ops
+            .iter()
+            .filter_map(|op| if let DrawOp::Text { text, .. } = op { Some(text.clone()) } else { None })
+            .collect()
+    }
+
+    #[test]
+    fn colors_parse_in_three_forms_and_refuse_the_rest() {
+        assert_eq!(parse_color("#fff"), Some(Color { r: 255, g: 255, b: 255 }));
+        assert_eq!(parse_color("#1A2b3c"), Some(Color { r: 0x1a, g: 0x2b, b: 0x3c }));
+        assert_eq!(parse_color("Red").map(|c| c.hex()), Some("#dc2626".to_string()));
+        assert_eq!(parse_color("var(--rg-border)"), None);
+        assert_eq!(parse_color("#zz0000"), None);
+        assert_eq!(parse_color("#é00"), None, "non-ASCII is refused, not sliced");
+    }
+
+    #[test]
+    fn words_wrap_within_the_width_and_keep_their_order() {
+        let doc = HtmlDocument { nodes: vec![el("p", "", vec![txt("one two three four five six seven eight nine ten")])] };
+        let narrow = OwnLayout.layout(&doc, 80.0, &theme());
+        let wide = OwnLayout.layout(&doc, 2000.0, &theme());
+        let t = texts(&narrow);
+        assert_eq!(t.join(" "), "one two three four five six seven eight nine ten");
+        assert!(narrow.height > wide.height, "narrow wraps to more lines");
+        let baselines: std::collections::BTreeSet<u32> = narrow
+            .ops
+            .iter()
+            .filter_map(|op| if let DrawOp::Text { y, .. } = op { Some((*y * 100.0) as u32) } else { None })
+            .collect();
+        assert!(baselines.len() > 1);
+    }
+
+    #[test]
+    fn inline_styles_keep_the_space_rule_of_html() {
+        let doc = HtmlDocument {
+            nodes: vec![el("p", "", vec![txt("a "), el("strong", "", vec![txt("b")]), txt("c"), txt(" d")])],
+        };
+        let l = OwnLayout.layout(&doc, 500.0, &theme());
+        assert_eq!(texts(&l), vec!["a", "b", "c", "d"]);
+        let faces: Vec<Face> = l.ops.iter().filter_map(|op| if let DrawOp::Text { face, .. } = op { Some(*face) } else { None }).collect();
+        assert_eq!(faces, vec![Face::Regular, Face::Bold, Face::Regular, Face::Regular]);
+        let xs: Vec<f32> = l.ops.iter().filter_map(|op| if let DrawOp::Text { x, .. } = op { Some(*x) } else { None }).collect();
+        assert!(xs[1] > xs[0] && xs[2] > xs[1], "b comes after a, c right after b with no space");
+    }
+
+    #[test]
+    fn lists_get_markers_and_tables_get_grid_lines() {
+        let li = |s: &str| el("li", "", vec![txt(s)]);
+        let doc = HtmlDocument {
+            nodes: vec![
+                el("ol", "", vec![li("first"), li("second")]),
+                el("table", "", vec![el("tr", "", vec![el("th", "", vec![txt("h")]), el("td", "", vec![txt("v")])])]),
+            ],
+        };
+        let l = OwnLayout.layout(&doc, 400.0, &theme());
+        let t = texts(&l);
+        assert!(t.contains(&"1.".to_string()) && t.contains(&"2.".to_string()), "{t:?}");
+        assert!(t.contains(&"h".to_string()) && t.contains(&"v".to_string()));
+        let lines = l.ops.iter().filter(|op| matches!(op, DrawOp::Line { .. })).count();
+        assert_eq!(lines, 7, "three lines per cell for two cells, and one right edge");
+    }
+
+    #[test]
+    fn a_background_is_drawn_behind_its_text() {
+        let doc = HtmlDocument {
+            nodes: vec![el("div", "background-color: #ff0000; padding: 4px", vec![txt("x")])],
+        };
+        let l = OwnLayout.layout(&doc, 200.0, &theme());
+        let rect_at = l.ops.iter().position(|op| matches!(op, DrawOp::Rect { .. })).expect("rect");
+        let text_at = l.ops.iter().position(|op| matches!(op, DrawOp::Text { .. })).expect("text");
+        assert!(rect_at < text_at);
+    }
+
+    #[test]
+    fn layout_is_deterministic_and_svg_escapes_text() {
+        let doc = HtmlDocument { nodes: vec![el("p", "", vec![txt("a < b & \"c\"")])] };
+        let a = OwnLayout.layout(&doc, 300.0, &theme());
+        let b = OwnLayout.layout(&doc, 300.0, &theme());
+        assert_eq!(a, b);
+        assert_eq!(a.svg(), b.svg());
+        // Words are separate text elements, so each escaped character is checked on its own.
+        assert!(a.svg().contains("&lt;") && a.svg().contains("&amp;") && a.svg().contains("&quot;c&quot;"));
+        assert!(!a.svg().contains("<b "));
+    }
+
+    #[test]
+    fn the_operation_cap_truncates_instead_of_growing() {
+        let words: String = (0..(MAX_OPS + 10)).map(|_| "w ").collect();
+        let doc = HtmlDocument { nodes: vec![el("p", "", vec![txt(&words)])] };
+        let l = OwnLayout.layout(&doc, 100_000.0, &theme());
+        assert!(l.ops.len() <= MAX_OPS);
+        assert!(l.truncated);
+    }
+
+    #[test]
+    fn the_name_and_the_bad_width_are_safe() {
+        assert_eq!(OwnLayout.name(), "own-layout-1");
+        let doc = HtmlDocument { nodes: vec![txt("x")] };
+        let l = OwnLayout.layout(&doc, f32::NAN, &theme());
+        assert_eq!(l.width, 1.0);
+        assert!(l.height.is_finite());
+    }
+}

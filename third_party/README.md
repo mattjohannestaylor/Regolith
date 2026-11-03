@@ -1,0 +1,33 @@
+# third_party: vendored code
+
+## zorite-editor 0.11.2 with the fenced-block provider (D68, REQ-BLK-17)
+
+- `zorite-editor-0.11.2-regolith/`: the published crate `zorite-editor` version **0.11.2** (MIT,
+  https://crates.io/crates/zorite-editor), with one small patch applied. Everything else is unchanged.
+- `patches/regolith-block-provider.patch`: the patch, as a unified diff (`diff -ruN -x Cargo.toml.orig`).
+  To check it, unpack the pristine crate (`curl -L https://static.crates.io/crates/zorite-editor/zorite-editor-0.11.2.crate`,
+  then `tar xzf`), and from the folder that contains `zorite-editor-0.11.2/` run `patch -p1 < patches/regolith-block-provider.patch`.
+  The result's `src/` must equal the `src/` folder here. This was checked by copying the pristine tree and applying the patch.
+
+### What the patch adds
+
+- `EditorState::set_block_provider(f)`, where `f(kind, source, wrap_width) -> Option<(AnyView, height)>`.
+  It is asked about every fence that has an info string and is closed. `None` leaves the fence as code.
+- Layout: a fence the provider draws reserves its height on its first line and collapses the rest, the same
+  way a ready mermaid block does. The caret inside the fence shows the source, as it does for mermaid.
+- Paint: the returned view is overlaid on the reserved gap, the same way `![[embed]]` views are.
+- `block_width`: the wrap width of the last layout, read by the overlay.
+
+### Why
+
+zorite-editor 0.11 has providers for Mermaid, math, images, chips and `![[embeds]]`, but none for an arbitrary
+fenced block, so `rg-chart`, `rg-svg`, `rg-html` and `rg-query` could not be drawn in place (6.18.9). The
+hook returns a view, not a bitmap, so a query result can be a native, interactive widget.
+
+### Status
+
+**Written, not compiled (D54).** The patch was produced by reading the 0.11.2 source. The owner must build it
+(`cargo check -p regolith-markdown-editor-ui --features window`) and check it in the window. The patch is meant
+to be offered upstream (D17(a)). When upstream ships the hook, drop this folder and the `path` dependency.
+
+Licence of the upstream crate: MIT (see `zorite-editor-0.11.2-regolith/LICENSE`).

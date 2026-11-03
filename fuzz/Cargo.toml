@@ -1,0 +1,48 @@
+# cargo-fuzz targets for the parsers and sanitizers of 6.18 (AC-BLK-2, 6.18.12 WP 13).
+# Not a workspace member (the root manifest excludes `fuzz`). Run with `cargo fuzz run <target>` after
+# `cargo install cargo-fuzz`. Written, not compiled (D54). libfuzzer-sys is a new dependency: its licence
+# must be checked against deny.toml by the owner before the first run (see DECISIONS.md, D82).
+[package]
+name = "regolith-markdown-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+regolith-markdown-syntax = { path = "../crates/md-syntax" }
+regolith-markdown-blocks = { path = "../crates/blocks" }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "parse_yaml"
+path = "fuzz_targets/parse_yaml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sanitize_html"
+path = "fuzz_targets/sanitize_html.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sanitize_svg"
+path = "fuzz_targets/sanitize_svg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_query"
+path = "fuzz_targets/parse_query.rs"
+test = false
+doc = false
+bench = false

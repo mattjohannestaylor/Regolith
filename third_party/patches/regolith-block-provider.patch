@@ -1,0 +1,226 @@
+diff -ruN -x Cargo.toml.orig old/zorite-editor-0.11.2/src/element.rs new/zorite-editor-0.11.2/src/element.rs
+--- a/zorite-editor-0.11.2/src/element.rs	2026-11-02 16:11:33.893529215 +0000
++++ b/zorite-editor-0.11.2/src/element.rs	2026-11-02 16:11:33.898723455 +0000
+@@ -186,6 +186,8 @@
+                     editor.block_image.as_ref(),
+                     editor.block_chip.as_ref(),
+                     editor.embed_view.as_ref(),
++
++                    editor.block_view.as_ref(),
+                     editor.block_mermaid.as_ref(),
+                     editor.block_math.as_ref(),
+                     editor.code_highlight.as_ref(),
+@@ -407,6 +409,8 @@
+                 editor.block_image.as_ref(),
+                 editor.block_chip.as_ref(),
+                 editor.embed_view.as_ref(),
++
++                editor.block_view.as_ref(),
+                 editor.block_mermaid.as_ref(),
+                 editor.block_math.as_ref(),
+                 editor.code_highlight.as_ref(),
+@@ -2735,6 +2739,8 @@
+     block_image: Option<&BlockImageFn>,
+     block_chip: Option<&BlockChipFn>,
+     embed_view: Option<&EmbedViewFn>,
++    // Regolith patch (D68): the host's fenced-block provider.
++    block_view: Option<&BlockViewFn>,
+     block_mermaid: Option<&BlockMermaidFn>,
+     block_math: Option<&BlockMathFn>,
+     code_highlight: Option<&CodeHighlightFn>,
+@@ -3045,6 +3051,13 @@
+             }
+             _ => std::collections::HashMap::new(),
+         };
++    // Regolith patch (D68, REQ-BLK-17): the host's fenced blocks, decided once per layout.
++    let width_px = wrap_width.map_or(gpui::px(600.), |w| w);
++    caches.block_width.set(f32::from(width_px));
++    let view_blocks: Vec<(std::ops::Range<usize>, gpui::AnyView, Pixels)> = match block_view.filter(|_| md.is_some()) {
++        Some(provider) => crate::view_fences(&lines, provider, width_px),
++        None => Vec::new(),
++    };
+     let mut line_start = 0;
+     let mut in_fence = false;
+     // Active GitHub alert run (`> [!NOTE]` …): set by a marker line, carried
+@@ -3061,6 +3074,21 @@
+             y_acc += tp + bp + out.heights[idx - 1] * out.wrap_rows[idx - 1] as f32;
+         }
+ 
++        // Regolith patch (D68): a fence the host draws reserves its height on its first line and
++        // collapses the rest, like a ready mermaid block. The caret inside shows the source.
++        if let Some((range, _, height)) = view_blocks.iter().find(|(r, _, _)| r.contains(&idx))
++            && caret_row.is_none_or(|cr| !range.contains(&cr))
++        {
++            if line.trim_start().starts_with("```") {
++                in_fence = !in_fence;
++            }
++            let h = if idx == range.start { *height } else { px(0.) };
++            out.push_placeholder(window, base_font_size, wrap_width, h, None, None, 1);
++            line_start = line_end + 1;
++            alert_run = None;
++            continue;
++        }
++
+         // A ready mermaid block renders as its diagram (on the first line) with the
+         // rest of the block collapsed — bypassing the normal per-line handling. Its
+         // ``` fences still toggle `in_fence` so later code blocks track correctly.
+diff -ruN -x Cargo.toml.orig old/zorite-editor-0.11.2/src/lib.rs new/zorite-editor-0.11.2/src/lib.rs
+--- a/zorite-editor-0.11.2/src/lib.rs	2026-11-02 16:11:33.894199542 +0000
++++ b/zorite-editor-0.11.2/src/lib.rs	2026-11-02 16:11:33.899197367 +0000
+@@ -605,6 +605,12 @@
+ /// [`EditorState::set_auto_replace`].
+ type AutoReplaceFn = Box<dyn Fn(&str) -> Option<(Range<usize>, String)>>;
+ 
++/// Regolith patch (D68, REQ-BLK-17): resolves a fenced block of a kind the host draws to a view and
++/// its height. Arguments: the kind (the info string), the source between the fences, and the wrap
++/// width. Returns `None` to leave the fence as code. The view is painted over the height the
++/// fence reserves, the same way `![[embed]]` views are.
++type BlockViewFn = Box<dyn Fn(&str, &str, Pixels) -> Option<(gpui::AnyView, Pixels)>>;
++
+ /// The diagram sources of every ` ```mermaid ` block in `content`, so a host can
+ /// pre-render them (the editor's mermaid provider then finds the ready bitmap).
+ pub fn mermaid_sources(content: &str) -> Vec<SharedString> {
+@@ -873,6 +879,8 @@
+     /// Resolves a ` ```mermaid ` block's source to a rendered diagram; set by the
+     /// host via [`Self::set_block_mermaid_provider`].
+     block_mermaid: Option<BlockMermaidFn>,
++    /// Regolith patch: host views for fenced blocks (see [`BlockViewFn`]).
++    block_view: Option<BlockViewFn>,
+     /// Resolves a `$$…$$` block's LaTeX to a typeset equation; set by the host via
+     /// [`Self::set_block_math_provider`].
+     block_math: Option<BlockMathFn>,
+@@ -1097,6 +1105,7 @@
+             block_chip: None,
+             embed_view: None,
+             block_mermaid: None,
++            block_view: None,
+             block_math: None,
+             block_math_em: None,
+             code_highlight: None,
+@@ -1318,6 +1327,15 @@
+         self.block_mermaid = Some(Box::new(provider));
+     }
+ 
++    /// Regolith patch (D68, REQ-BLK-17): install the provider for fenced blocks the host draws
++    /// (`rg-chart`, `rg-svg`, `rg-html`, `rg-query`). Returns `None` for every other fence.
++    pub fn set_block_provider(
++        &mut self,
++        provider: impl Fn(&str, &str, Pixels) -> Option<(gpui::AnyView, Pixels)> + 'static,
++    ) {
++        self.block_view = Some(Box::new(provider));
++    }
++
+     /// Install the provider that resolves a `$$…$$` block's LaTeX to a typeset
+     /// equation: the bitmap plus its logical (display) px size — see
+     /// [`BlockMathFn`] for why the host supplies the size. With it, such a block
+@@ -1607,6 +1625,44 @@
+         }
+     }
+ 
++    /// Regolith patch (D68): the host's block views, each positioned in the gap its fence reserved
++    /// (from the last paint's line tops). The caret's own block shows its source instead.
++    fn block_overlays(&self, window: &Window) -> Vec<gpui::Div> {
++        let Some(provider) = &self.block_view else {
++            return Vec::new();
++        };
++        if self.markdown_style.is_none() {
++            return Vec::new();
++        }
++        let caret_row = self
++            .focus_handle
++            .is_focused(window)
++            .then(|| self.row_col(self.cursor_offset()).0);
++        let lines: Vec<&str> = self.content.split('\n').collect();
++        let stored = self.shape_caches.block_width.get();
++        let width = gpui::px(if stored > 0.0 { stored } else { 600.0 });
++        let mut out = Vec::new();
++        for (range, view, height) in view_fences(&lines, provider, width) {
++            if caret_row.is_some_and(|cr| range.contains(&cr)) {
++                continue;
++            }
++            let Some(top) = self.line_tops.get(range.start) else {
++                continue;
++            };
++            out.push(
++                div()
++                    .absolute()
++                    .top(*top)
++                    .left(px(0.))
++                    .w_full()
++                    .h(height)
++                    .occlude()
++                    .child(view),
++            );
++        }
++        out
++    }
++
+     /// The host-supplied embed views, each positioned in the gap its
+     /// `![[target]]` line reserved (from the last paint's line tops) — the
+     /// editing-block overlay generalized to N transclusions. Absolute children
+@@ -5287,6 +5343,7 @@
+                 editor: cx.entity(),
+             })
+             .children(self.embed_overlays(window))
++            .children(self.block_overlays(window))
+             .children(self.editing_block_overlay())
+             .children(self.editing_inline_overlay())
+             // Right-click suggestions menu, absolutely positioned over the
+@@ -6802,6 +6859,48 @@
+ /// The measured table column widths cache: one keyed entry for the doc.
+ type RegionCols = Option<(u64, std::rc::Rc<Vec<Vec<Pixels>>>)>;
+ 
++/// Regolith patch (D68, D85): the fenced blocks and `[TOC]` lines of `lines` that `provider` draws. Each entry is the
++/// row range (the two fence lines included), the view and its height. An unclosed fence is not a
++/// block; a fence without a kind is code.
++pub(crate) fn view_fences(
++    lines: &[&str],
++    provider: &BlockViewFn,
++    width: Pixels,
++) -> Vec<(std::ops::Range<usize>, gpui::AnyView, Pixels)> {
++    let mut out = Vec::new();
++    let mut i = 0;
++    while i < lines.len() {
++        // Regolith patch (D85): a `[TOC]` line is a one-line block of kind `toc`, with no source.
++        if lines[i].trim() == "[TOC]" {
++            if let Some((view, height)) = provider("toc", "", width) {
++                out.push((i..i + 1, view, height));
++            }
++            i += 1;
++            continue;
++        }
++        let Some(info) = lines[i].trim_start().strip_prefix("```") else {
++            i += 1;
++            continue;
++        };
++        let kind = info.trim();
++        let mut j = i + 1;
++        while j < lines.len() && !lines[j].trim_start().starts_with("```") {
++            j += 1;
++        }
++        if j >= lines.len() {
++            break;
++        }
++        if !kind.is_empty() && !kind.contains(char::is_whitespace) {
++            let source = lines[i + 1..j].join("\n");
++            if let Some((view, height)) = provider(kind, &source, width) {
++                out.push((i..j + 1, view, height));
++            }
++        }
++        i = j + 1;
++    }
++    out
++}
++
+ /// The editor-owned caches `shape_document` reads and writes (interior-
+ /// mutable — shaping runs under a read borrow of the editor):
+ /// - `line_runs`: each markdown line's built display + runs (cross-frame).
+@@ -6823,6 +6922,8 @@
+     /// hashes three u64s per line instead of every line's bytes. Diagnostics
+     /// changes invalidate explicitly (see `set_diagnostics`).
+     row_keys: std::cell::RefCell<RowKeys>,
++    /// Regolith patch: the wrap width of the last layout, for the block overlays.
++    block_width: std::cell::Cell<f32>,
+ }
+ 
+ /// A hash of the inputs shared by every line's run build (font + palette) —
