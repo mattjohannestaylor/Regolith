@@ -507,3 +507,80 @@ fn req_pdf_8_the_same_page_at_two_zooms_is_two_entries() {
         })
     );
 }
+
+// ---- REQ-PDF-2: the rendering backend sits behind a trait (0.2.30) ---------------------------------
+
+/// A second backend, written only against the trait. It shows that the app may hold any backend as
+/// `Box<dyn PdfBackend>` and that a backend which asks for a password says so through the same errors.
+struct FakeBackend;
+
+struct FakeDocument {
+    pages: u32,
+}
+
+impl regolith_markdown_pdf_core::PdfDocument for FakeDocument {
+    fn page_count(&self) -> usize {
+        self.pages as usize
+    }
+    fn page_size(&self, page: u32) -> Option<(f32, f32)> {
+        (page < self.pages).then_some((612.0, 792.0))
+    }
+    fn render(&self, page: u32, zoom: f32) -> Result<PageImage, PdfError> {
+        if page >= self.pages {
+            return Err(PdfError::Damaged(format!("page {page} is not in the document")));
+        }
+        let (w, h) = ((612.0 * zoom).round() as u32, (792.0 * zoom).round() as u32);
+        Ok(PageImage {
+            width: w,
+            height: h,
+            rgba: vec![255; (w * h * 4) as usize],
+        })
+    }
+    fn text_layer(&self, _page: u32) -> Result<Vec<TextRun>, PdfError> {
+        Ok(Vec::new())
+    }
+    fn outline(&self) -> Vec<regolith_markdown_pdf_core::OutlineItem> {
+        Vec::new()
+    }
+    fn links(&self, _page: u32) -> Vec<regolith_markdown_pdf_core::PageLink> {
+        Vec::new()
+    }
+}
+
+impl regolith_markdown_pdf_core::PdfBackend for FakeBackend {
+    fn name(&self) -> String {
+        "fake 1.0".to_string()
+    }
+    fn open(
+        &self,
+        bytes: &[u8],
+        password: Option<&str>,
+    ) -> Result<Box<dyn regolith_markdown_pdf_core::PdfDocument>, PdfError> {
+        if bytes.is_empty() {
+            return Err(PdfError::Damaged("no bytes".to_string()));
+        }
+        if bytes.starts_with(b"LOCKED") && password.is_none() {
+            return Err(PdfError::PasswordRequired);
+        }
+        Ok(Box::new(FakeDocument { pages: 3 }))
+    }
+}
+
+#[test]
+fn req_pdf_2_a_backend_is_chosen_behind_the_trait() {
+    use regolith_markdown_pdf_core::{PdfBackend, PdfDocument};
+    // The app holds the backend as a trait object, so swapping one for another changes nothing else.
+    let backend: Box<dyn PdfBackend> = Box::new(FakeBackend);
+    assert_eq!(backend.name(), "fake 1.0");
+    let doc: Box<dyn PdfDocument> = backend.open(b"%PDF", None).expect("opens");
+    assert_eq!(doc.page_count(), 3);
+    assert_eq!(doc.page_size(0), Some((612.0, 792.0)));
+    assert_eq!(doc.page_size(9), None, "a page that is not there has no size");
+    let picture = doc.render(1, 2.0).expect("renders at zoom 2");
+    assert_eq!((picture.width, picture.height), (1224, 1584));
+    assert!(doc.render(3, 1.0).is_err(), "a page past the end is an error, not a panic");
+    assert!(matches!(backend.open(b"", None), Err(PdfError::Damaged(_))));
+    assert!(matches!(backend.open(b"LOCKED", None), Err(PdfError::PasswordRequired)));
+    assert!(backend.open(b"LOCKED", Some("pw")).is_ok(), "the password opens it");
+}
+

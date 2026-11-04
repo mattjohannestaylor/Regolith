@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod budgets;
 pub mod contract;
 mod keymap;
 mod locale;
@@ -18,5 +19,6 @@ mod settings;
 mod theme;
 mod tomlite;
 
+pub use budgets::{BUDGETS, Bound, Budget, Unit, budget, within_budget};
 pub use contract::*;
 pub use locale::{EN_CA, EN_GB, EN_US, Locale, PluralCategory, locale};

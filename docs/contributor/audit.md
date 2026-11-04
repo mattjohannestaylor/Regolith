@@ -16,7 +16,7 @@ Requirement rows: 189
 | REQ-ED-6 | 2 | no | no | tests named |
 | REQ-ED-7 | 3 | no | no | tests named |
 | REQ-ED-8 | 3 | no | no | tests named |
-| REQ-ED-9 | 0 | yes | no | no test |
+| REQ-ED-9 | 1 | yes | no | stub open |
 | REQ-ED-10 | 3 | no | no | tests named |
 | REQ-ED-11 | 2 | no | no | tests named |
 | REQ-ED-12 | 2 | no | no | tests named |
@@ -99,7 +99,7 @@ Requirement rows: 189
 | REQ-DRAW-3 | 1 | no | no | tests named |
 | REQ-DRAW-4 | 1 | no | no | tests named |
 | REQ-PDF-1 | 6 | yes | no | stub open |
-| REQ-PDF-2 | 0 | yes | no | no test |
+| REQ-PDF-2 | 1 | yes | no | stub open |
 | REQ-PDF-3 | 2 | no | no | tests named |
 | REQ-PDF-4 | 4 | no | no | tests named |
 | REQ-PDF-5 | 1 | no | no | tests named |
@@ -200,7 +200,7 @@ Requirement rows: 189
 
 ## Totals
 
-- no test: 3
-- stub open: 13
+- no test: 1
+- stub open: 15
 - benchmark only: 1
 - tests named: 172

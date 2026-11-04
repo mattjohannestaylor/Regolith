@@ -869,3 +869,26 @@ fn req_blk_16_the_block_settings_are_known_bounded_and_settable() {
     let issues = doc.validate();
     assert_eq!(issues.len(), 2, "{issues:?}");
 }
+
+// ---- REQ-ED-9: the performance budgets of 7.5 (0.2.30) ----------------------------------------------
+
+#[test]
+fn req_ed_9_the_budgets_of_section_7_5_are_one_table() {
+    use regolith_markdown_app_model::{BUDGETS, Bound, Unit, budget, within_budget};
+    // The table has the 19 metrics of the specification, and four of them are assumptions (`[A]`).
+    assert_eq!(BUDGETS.len(), 19, "every metric of 7.5 is in the table");
+    assert_eq!(BUDGETS.iter().filter(|b| b.assumed).count(), 4, "the four [A] budgets are marked");
+    // The numbers the specification gives.
+    assert_eq!(budget("open_note_1mb").map(|b| (b.limit, b.unit)), Some((300.0, Unit::Milliseconds)));
+    assert_eq!(budget("key_latency_p99_1mb").map(|b| b.limit), Some(16.0));
+    assert_eq!(budget("idle_rss_10k").map(|b| (b.limit, b.unit)), Some((150.0, Unit::Megabytes)));
+    assert_eq!(budget("scroll_fps").map(|b| b.bound), Some(Bound::AtLeast), "scroll is a frame-rate floor");
+    // Measurements are compared with the right bound.
+    assert_eq!(within_budget("open_note_1mb", 250.0), Some(true));
+    assert_eq!(within_budget("open_note_1mb", 320.0), Some(false));
+    assert_eq!(within_budget("scroll_fps", 59.0), Some(false), "below 60 fps is a miss");
+    assert_eq!(within_budget("scroll_fps", 60.0), Some(true));
+    assert_eq!(within_budget("open_note_1mb", f64::NAN), None, "a measurement that is not a number is not judged");
+    assert_eq!(within_budget("no_such_metric", 1.0), None);
+}
+
