@@ -1359,3 +1359,15 @@ fn req_blk_8b_an_svg_embedded_in_img_counts_what_its_nested_sanitizer_removed() 
     assert!(!r.html.contains("onload"), "{}", r.html);
     assert!(r.report.total() >= 1, "the onload removed inside the image is counted: {:?}", r.report);
 }
+
+#[test]
+fn req_blk_13b_a_title_or_alt_key_replaces_the_generated_summary() {
+    // REQ-BLK-13: `alt` wins, then `title`, then the summary the chart generates from its data.
+    let with_alt = with_ctx(None, |c| render_block("rg-chart", "type: bar\nalt: Monthly notes\ntitle: Ignored\nseries:\n  - values: [1]\n", c));
+    assert_eq!(with_alt.alt(), "Monthly notes");
+    let with_title = with_ctx(None, |c| render_block("rg-chart", "type: bar\ntitle: Notes per month\nseries:\n  - values: [1]\n", c));
+    assert_eq!(with_title.alt(), "Notes per month", "a title is the text alternative when there is no alt");
+    let plain = with_ctx(None, |c| render_block("rg-chart", "type: bar\nlabels: [a, b]\nseries:\n  - values: [1, 2]\n", c));
+    assert_eq!(plain.alt(), "Chart: bar, 1 series, 2 points");
+}
+

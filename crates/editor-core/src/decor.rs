@@ -85,6 +85,14 @@ fn depth_of(syntax: &dyn SyntaxSnapshot, node: &Node, kinds: &[NodeKind]) -> u8 
 
 /// Compute every decoration, sorted for a stable order.
 pub(crate) fn compute(inp: &Inputs<'_>) -> Vec<Decoration> {
+    compute_in(inp, None)
+}
+
+/// Compute the decorations that can touch `view`, sorted for a stable order (REQ-ED-14). With `None`, every
+/// decoration is computed. With a view, only the syntax nodes that overlap it are visited, and folds and overlays
+/// are kept when they overlap it. Every decoration this returns for the view is the same one `compute` would give.
+pub(crate) fn compute_in(inp: &Inputs<'_>, view: Option<ByteRange>) -> Vec<Decoration> {
+    let in_view = |r: &ByteRange| view.as_ref().is_none_or(|v| r.start < v.end && v.start < r.end);
     let mut out: Vec<Decoration> = Vec::new();
     let len = inp.text.len_bytes();
     let reading = inp.mode == EditorMode::Reading;
@@ -98,8 +106,14 @@ pub(crate) fn compute(inp: &Inputs<'_>) -> Vec<Decoration> {
         endpoints.iter().any(|&e| line_of(e) == l)
     };
 
-    for index in 0..inp.syntax.node_count() {
-        let node = inp.syntax.node(regolith_markdown_syntax::NodeId(index as u32));
+    let ids: Vec<regolith_markdown_syntax::NodeId> = match &view {
+        Some(v) => inp.syntax.nodes_in(v.clone()),
+        None => (0..inp.syntax.node_count())
+            .map(|i| regolith_markdown_syntax::NodeId(i as u32))
+            .collect(),
+    };
+    for id in ids {
+        let node = inp.syntax.node(id);
         if node.range.start > node.range.end || node.range.end > len {
             continue;
         }
@@ -344,7 +358,7 @@ pub(crate) fn compute(inp: &Inputs<'_>) -> Vec<Decoration> {
     }
 
     for fold in inp.folds {
-        if fold.start < fold.end && fold.end <= len {
+        if fold.start < fold.end && fold.end <= len && in_view(fold) {
             out.push(Decoration {
                 range: fold.clone(),
                 kind: DecorationKind::Fold,
@@ -355,7 +369,7 @@ pub(crate) fn compute(inp: &Inputs<'_>) -> Vec<Decoration> {
     }
     for (kind, ranges) in inp.overlays {
         for range in ranges {
-            if range.start <= range.end && range.end <= len {
+            if range.start <= range.end && range.end <= len && in_view(range) {
                 out.push(Decoration {
                     range: range.clone(),
                     kind: if *kind == OverlayKind::GitDiff {

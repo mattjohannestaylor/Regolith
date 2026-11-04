@@ -405,9 +405,24 @@ impl Editor for EditorImpl {
     }
 
     fn decorations(&self, range: ByteRange) -> Vec<Decoration> {
-        self.all_decorations()
+        let overlaps = |d: &&Decoration| d.range.start < range.end && d.range.end > range.start;
+        // A full set that is already built is filtered. Otherwise only the syntax nodes that touch the range are
+        // decorated, so a keystroke in a long note does not decorate the whole note (REQ-ED-14).
+        if let Some(all) = self.decorations.get() {
+            return all.iter().filter(overlaps).cloned().collect();
+        }
+        let reveal: &[Selection] = self.frozen.as_deref().unwrap_or(&self.selections);
+        let inputs = Inputs {
+            text: self.buffer.as_source(),
+            syntax: self.snapshot.as_ref(),
+            reveal,
+            mode: self.mode,
+            overlays: &self.overlays,
+            folds: &self.folds,
+        };
+        decor::compute_in(&inputs, Some(range.clone()))
             .iter()
-            .filter(|d| d.range.start < range.end && d.range.end > range.start)
+            .filter(overlaps)
             .cloned()
             .collect()
     }

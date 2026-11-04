@@ -29,7 +29,7 @@ fn next_id() -> u64 {
 }
 
 /// What the index reads: the folder itself, with the vault's ignore rules.
-pub(crate) struct FsSource {
+pub struct FsSource {
     pub root: PathBuf,
     pub globs: Vec<String>,
 }

@@ -14,6 +14,8 @@ default = []
 mermaid = ["dep:mermaid-rs-renderer"]
 
 [dependencies]
+# The picture a diagram is shown as (REQ-DGM-1, D31, D57): the SVG rasterized in memory at its shown size.
+regolith-markdown-media = { path = "../media" }
 # MIT. Without its default features: no command line, no bitmap output (REQ-DGM-1: SVG only).
 mermaid-rs-renderer = { version = "0.3", default-features = false, optional = true }
 

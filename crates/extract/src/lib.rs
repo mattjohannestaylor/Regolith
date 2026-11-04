@@ -10,6 +10,8 @@
 #![forbid(unsafe_code)]
 
 pub mod contract;
+mod ocrs_engine;
 mod queue;
 
 pub use contract::*;
+pub use ocrs_engine::OcrsEngine;

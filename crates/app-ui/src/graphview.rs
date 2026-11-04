@@ -249,6 +249,11 @@ pub fn fit(positions: &Positions, width: f32, height: f32, margin: f32) -> Fit {
 }
 
 impl Fit {
+    /// Pixels per layout unit at zoom 1 (REQ-GRPH-6: a drag moves a node by pixels divided by this).
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+
     /// The view position of a layout point, in pixels from the view's top left.
     pub fn to_view(&self, p: Point) -> (f32, f32) {
         (

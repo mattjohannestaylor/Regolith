@@ -18,6 +18,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("graph.local", "Local"),
     ("graph.map", "Map"),
     ("graph.more", "More"),
+    ("graph.node_name", "{name}, {n} links"),
     ("graph.outgoing", "Outgoing"),
     ("graph.pin", "Pin"),
     ("graph.title", "Graph"),

@@ -18,3 +18,4 @@ mod session;
 mod workspace_impl;
 
 pub use contract::*;
+pub use session::FsSource;

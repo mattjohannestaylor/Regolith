@@ -403,3 +403,25 @@ fn req_dgm_3_the_palette_has_a_starter_for_each_major_diagram_type() {
         );
     }
 }
+
+// ---- REQ-DGM-1: the picture of a diagram, in memory (0.2.28) ---------------------------------------
+
+#[test]
+fn req_dgm_1_a_diagram_is_rasterized_in_memory_at_its_shown_size() {
+    use regolith_markdown_render_diagrams::{Rendered, display_size, rasterize_for_display};
+    // A plain SVG stands in for a rendered diagram, so this runs without the Mermaid backend.
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 40 20"><rect x="0" y="0" width="40" height="20" fill="#2a6fdb"/></svg>"##;
+    let r = Rendered {
+        svg: svg.to_string(),
+        width: 40.0,
+        height: 20.0,
+        baseline: None,
+    };
+    assert_eq!(display_size(&r, 2.0), Some((80, 40)), "shown at twice its size");
+    assert_eq!(display_size(&r, 0.0), None, "a zero scale is refused");
+    assert_eq!(display_size(&r, f32::NAN), None, "a NaN scale is refused");
+    let picture = rasterize_for_display(&r, 2.0).expect("the picture is made");
+    assert_eq!((picture.width, picture.height), (80, 40));
+    assert_eq!(picture.pixel(40, 20), [42, 111, 219, 255], "the fill is drawn at the shown size");
+}
+

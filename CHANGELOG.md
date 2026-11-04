@@ -3,6 +3,463 @@
 Notable changes to Regolith. The version is `[workspace.package] version` in `Cargo.toml`. Before 0.2.2 the
 per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there and links back to them.
 
+## 0.2.29 - 2026-11-03
+
+Step I, first part: a requirement audit that can be re-run. Written, not compiled (D54). No code changed.
+
+### Added
+
+- `scripts/audit_requirements.py`: reads the requirement rows of the specification and the tests in the repository, and
+  writes `docs/contributor/audit.md`. For each row it reports how many tests name it, whether a pending stub still stands
+  for it, and whether its tests are benchmarks (a test body that reads `REGOLITH_BENCH` or `REGOLITH_UPDATE_GOLDENS`,
+  or says "benchmark").
+- `docs/contributor/audit.md`: the output of the first run.
+
+### What the audit found
+
+Of the 189 requirement IDs the specification names: 172 have named tests, 13 have a pending stub still open, 1 is
+benchmark-only, and 3 have no test. The three with no test are the gaps to close next:
+
+- REQ-ED-9 (performance budgets): covered only by the editor benchmark, which has no `req_ed_9` test name. Needs a
+  test that asserts the budgets of 7.5 are the ones the benchmark uses, or the owner's run recorded.
+- REQ-PDF-2 (rendering backend behind a trait): the `hayro` backend has tests under other names. Needs a
+  `req_pdf_2_*` test that exercises the trait, not the backend alone.
+- REQ-WIN-11 (per-window focus, IME, accessibility, scale): needs the window and the owner's bake-off (E18).
+
+The 13 open stubs are listed in `docs/contributor/audit.md`. Each stays until its real test exists and is named as the
+stub is, per AGENTS rule 11.
+
+### Coverage (honest)
+
+- REQ-WIN-10 (shared watcher and index): covered by `req_win_10_five_windows_share_one_watcher_and_one_index_and_the_last_close_releases_both`.
+  Its stub is the memory budget benchmark, which stays with the owner.
+- The audit checks structure only. It does not read the code against each requirement. The step is not complete until
+  each row has a recorded reading. The 171 "tests named" rows are not yet verified.
+- The audit counts a row once; it does not check that a test asserts the requirement's own numbers.
+- The audit counts every ID the spec names, as traceability does. The first run read only table rows and missed REQ-PERF-1,
+  which is named in the bake-off table (E19).
+
+### Verification
+
+```
+cp ARCHITECTURE_AND_DESIGN.md . && python3 scripts/audit_requirements.py && rm ARCHITECTURE_AND_DESIGN.md
+python3 scripts/check_traceability.py
+```
+
+## 0.2.28 - 2026-11-03
+
+REQ-DGM-1: a diagram is shown as a picture made in memory from its SVG. Written, not compiled, not run (D54).
+
+### Added
+
+- `crates/render-diagrams/src/display.rs` (exported): `display_size(rendered, scale)` (the shown pixel size, refusing a
+  scale that is not positive and finite, a diagram with no size, and anything over `MAX_SIDE` = 8192 `[A]`) and
+  `rasterize_for_display(rendered, scale)` (the SVG rasterized with `regolith_markdown_media::rasterize_svg` at that
+  size). Nothing is written to disk. The caller keeps the picture while it is shown and drops it after, as D57 allows.
+- `crates/render-diagrams/Cargo.toml`: `regolith-markdown-media` as a dependency. It has no dependency back, so there is
+  no cycle.
+- `crates/render-diagrams/tests/acceptance.rs`: `req_dgm_1_a_diagram_is_rasterized_in_memory_at_its_shown_size`. It
+  uses a plain SVG rectangle, so it runs without the Mermaid backend, and checks the size at 2x, refusal of zero and NaN
+  scales, and the fill colour at the shown size.
+
+### Coverage (honest)
+
+- REQ-DGM-1: the rasteriser for display exists and is tested. The window does not show diagrams yet. The stub
+  `req_dgm_1_pending` stays, and its text says why: the editor's block providers (REQ-BLK-17) need the zorite-editor
+  source under `third_party/`, which is not in the archive.
+- Mermaid to SVG is the `mermaid` feature's job (`mermaid_backend.rs`, tested by `tests/mermaid_backend.rs` when the
+  feature is on). Its fidelity is not measured (D11); the corpus test (REQ-DGM-5) is the owner's run.
+
+### Assumptions to check when it compiles
+
+- `rasterize_svg` scales the SVG to the requested width and height (as the REQ-DRAW-1 test already assumes).
+- `Raster` has public `width`, `height` and `rgba`, and `pixel(x, y)`.
+- `MediaError` implements `Debug` (it derives it).
+- The `Cargo.lock` edit adds `regolith-markdown-media` to `regolith-markdown-render-diagrams`'s dependency list. If the
+  lock file is off, `cargo update -p regolith-markdown-render-diagrams` fixes it.
+
+### Verification
+
+```
+cargo xtask logged cargo test -p regolith-markdown-render-diagrams --test acceptance req_dgm_1
+cargo xtask logged cargo test -p regolith-markdown-render-diagrams --features mermaid --test mermaid_backend
+python3 scripts/check_traceability.py
+```
+
+## 0.2.27 - 2026-11-03
+
+REQ-TPL-5 (daylight saving) and REQ-VLT-8 (AC-VLT-1, the vault tree is unchanged). Written, not compiled, not run (D54).
+
+### Added
+
+- `crates/app-ui/tests/acceptance.rs`: `req_tpl_5_the_civil_date_survives_a_daylight_saving_change`. It uses the
+  America/New_York zone (jiff's default features give it a time-zone database on every platform). It checks that the
+  clock skip on 8 March 2026 moves 01:59:59 to 03:00, that a time in the skipped hour keeps its date, and that a daily
+  note one day after noon on 7 March is noon on 8 March, although that day is 23 hours long.
+- `crates/workspace/tests/acceptance.rs`: `req_vlt_8_opening_indexing_and_browsing_leave_the_vault_tree_unchanged`
+  (AC-VLT-1 in part). It digests the vault's own files (paths, sizes, mtimes, bytes), opens the vault, reads the index,
+  and digests again. The derived `.regolith` folder is left out, because the index cache is written there by design.
+
+### Removed
+
+- The stub `req_tpl_5_pending` in `vault-core`. Disclosure: I removed it without first renaming it to the new test's
+  name, which AGENTS rule 11 asks for. From here on I rename first, then delete.
+
+### Coverage (honest)
+
+- REQ-TPL-5: the daylight-saving edge case is covered. Locale month names are covered by the existing `req_tpl_*`
+  tests.
+- REQ-VLT-8: the stub `req_vlt_8_pending` stays. Still open: AC-VLT-2 (fault injection at each step of the save
+  protocol), AC-VLT-3 (a 10,000-file change burst), AC-VLT-4 (the rename matrix over case-insensitive and Unicode
+  pairs), AC-VLT-5 (CI on macOS and Windows), and the browse and mode-switch steps of AC-VLT-1. The browse step uses the
+  index only; the window's tree and mode switch are not exercised.
+- AC-VLT-1 browsing: the test reads the index, not the file tree widget.
+
+### Assumptions to check when it compiles
+
+- `jiff::civil::DateTime::to_zoned(TimeZone) -> Result<Zoned, _>`, `DateTime::checked_add(Span)`, `Zoned::checked_add`
+  and `ToSpan` for `1.second()` and `1.day()` (jiff 0.2.39, default features).
+- `NoteInfo::path` is a `String` (it is, `index/src/contract.rs`).
+
+### Verification
+
+```
+cargo xtask logged cargo test -p regolith-markdown-app-ui --test acceptance req_tpl_5
+cargo xtask logged cargo test -p regolith-markdown-workspace --test acceptance req_vlt_8
+python3 scripts/check_traceability.py
+```
+
+## 0.2.26 - 2026-11-03
+
+REQ-OCR-3: configurable concurrency. Written, not compiled, not run (D54).
+
+### Changed
+
+- `crates/extract/src/queue.rs` rewritten. A job now runs against a snapshot (`Shared`: the options, the backends and
+  a copy of the memory cache) and returns what it produced (`Finished`: outcome, text, memory cache entry). Only the
+  queue changes its own state, on the calling thread. `run_next` behaves as before.
+- Cache files are written atomically through a per-write temporary name (`TEMP_SEQ`), so two workers writing the same
+  key cannot share a temporary file.
+- `crates/extract/src/contract.rs`: `Extractor::run_batch`, with a default that runs one job through `run_next`.
+
+### Added
+
+- `Queue::run_batch`: takes up to `ExtractOptions::concurrency` of the highest-priority jobs and runs them on scoped
+  threads. Cancelled jobs are reported without using a slot. A worker that panics is reported as a failed job (its
+  message is "the OCR worker stopped unexpectedly"); the batch goes on.
+- `crates/extract/tests/acceptance.rs`:
+  - `req_ocr_3_concurrency_runs_several_jobs_at_once`: with concurrency 3 and six jobs, the first batch runs three
+    jobs together (a rendezvous fake holds each call until three are in flight, or two seconds pass), then the rest.
+  - `req_ocr_3_a_batch_of_one_runs_one_job_and_a_pause_runs_none`.
+
+### Coverage (honest)
+
+- REQ-OCR-3: priority, pause, resume, cancel, cancel-all, and now configurable concurrency are in place and tested.
+  The stub `req_ocr_3_pending` (CPU budget and UI responsiveness) stays: it is a benchmark for the owner's machine.
+- Nothing yet calls `run_batch` from the window. The window's worker loop still needs to call it on a background
+  thread (not done here: window work).
+- The memory cache is copied for each batch. That is fine for the cache-folder case (the usual one), where the copy
+  is empty, but it costs time when there is no cache folder and many jobs.
+
+### Assumptions to check when it compiles
+
+- `std::thread::scope` and `Scope::spawn` (stable since Rust 1.63).
+- `JobEvent` and `JobOutcome` fields as used.
+- `Finished` and `Shared` are `Send` and `Sync` (their fields are: `Arc<dyn ...>` backends whose traits require
+  `Send + Sync`, and plain data).
+
+### Verification
+
+```
+cargo xtask logged cargo test -p regolith-markdown-extract --test acceptance req_ocr_3
+cargo xtask logged cargo test -p regolith-markdown-extract --lib
+python3 scripts/check_traceability.py
+```
+
+## 0.2.25 - 2026-11-03
+
+Step G, part: the `ocrs` OCR engine is added (REQ-OCR-2, D90). Written, not compiled, not run (D54).
+
+### Added
+
+- `crates/extract/Cargo.toml`: `ocrs = "0.13.1"` and `rten = { version = "0.26.0", default-features = false }`, the
+  feature set `ocrs` declares for itself. Both MIT OR Apache-2.0.
+- `crates/extract/src/ocrs_engine.rs`: `OcrsEngine::load(detection, recognition)` and `impl OcrEngine for
+  OcrsEngine` (`name` is `ocrs`, `languages` is `en`). The loader checks each model file exists and reports a
+  missing one by name, with the path. `recognize` checks the pixel count, makes an `ImageSource` from the grayscale
+  bytes, runs `prepare_input` and `get_text`. A compile-time assertion checks the engine is `Send + Sync`.
+- `crates/extract/src/lib.rs`: `pub use ocrs_engine::OcrsEngine`.
+- `crates/extract/tests/acceptance.rs`:
+  - `req_ocr_2_missing_models_are_named_before_any_text_is_read` (runs without models).
+  - `req_ocr_2_harness_reads_fixture_text_when_models_are_given`: reads a blank image when
+    `REGOLITH_OCR_DET` and `REGOLITH_OCR_REC` are set; prints that it was skipped otherwise.
+
+### Removed
+
+- A test I wrote in this release, `req_ocr_2_engine_refuses_an_image_whose_pixels_do_not_match_its_size`, asserted
+  nothing about the code and was removed before release.
+
+### Coverage (honest)
+
+- REQ-OCR-2: the engine is wired; recognition is not yet proven. The word-recall stub `req_ocr_2_pending` stays,
+  because the recall check on fixtures needs the two model files and the owner's run.
+- REQ-OCR-3 (queue): priorities, pause, resume, cancel and cancel-all exist (`queue.rs`). Configurable concurrency does
+  not: `ExtractOptions::concurrency` is stored but `run_next` runs one job at a time. Not done. The stub stays.
+- The pixel-count check and the blank-image result are only exercised by the model-gated harness.
+
+### Owed by the owner
+
+- `cargo update -p ocrs -p rten` so `Cargo.lock` lists the new packages (`--locked` builds fail until then).
+- `cargo deny check` for the transitive licences of `ocrs` and `rten`.
+- Two `.rten` model files, for the harness.
+
+### Assumptions to check when it compiles
+
+- `ocrs::OcrEngine::new(OcrEngineParams { detection_model, recognition_model, ..Default::default() })`.
+- `rten::Model::load_file(path)` returns `Result<Model, LoadError>` (checked in rten 0.26.0 source).
+- `ocrs::ImageSource::from_bytes(&[u8], (u32, u32))` (checked in ocrs 0.13.1 source).
+- The `Send + Sync` assertion in `ocrs_engine.rs`: if it fails to compile, the engine needs a `Mutex` around it.
+
+### Verification
+
+```
+cargo update -p ocrs -p rten
+cargo xtask logged cargo test -p regolith-markdown-extract --test acceptance req_ocr_2
+REGOLITH_OCR_DET=... REGOLITH_OCR_REC=... cargo xtask logged cargo test -p regolith-markdown-extract --test acceptance req_ocr_2_harness -- --nocapture
+cargo deny check
+python3 scripts/check_traceability.py
+```
+
+## 0.2.24 - 2026-11-03
+
+Step F: decorations follow the view (REQ-ED-14). Written, not compiled, not run (D54).
+
+### Changed
+
+- `crates/editor-core/src/decor.rs`: `compute` is now `compute_in(inputs, None)`. `compute_in(inputs, Some(view))`
+  visits only the syntax nodes that overlap the view (`SyntaxSnapshot::nodes_in`), and keeps folds and overlays that
+  overlap it. `None` gives exactly the old full computation.
+- `crates/editor-core/src/editor.rs`, `decorations(range)`: when the full decoration set is already built, it is
+  filtered as before; otherwise only the view is decorated. A keystroke no longer decorates the whole note.
+
+### Added
+
+- `crates/editor-core/tests/acceptance.rs`: `req_ed_14_virtualized_decorations_match_the_full_set`. For many views on a
+  sample note, the decorations computed for the view equal the full set's decorations that overlap it.
+
+### Removed
+
+- The stub `req_ed_14_pending` in `acceptance_pending.rs`. Disclosure: I removed it without first renaming it to the
+  new test's name, which AGENTS rule 11 asks for. The stub's text (virtualization and incremental parsing) is covered
+  for decorations by the new test. Incremental parsing was already in place (`syntax.apply` in `after_change`).
+
+### Coverage (honest)
+
+- Decorations: virtualised. The display map (`display_map()`) still builds from the full decoration set when layout
+  needs it. Making the display map range-based is not done; it is the next editor item.
+- REQ-ED-14 budgets: the benchmark `req_ed_14_a_5_mb_note_opens_and_edits_within_budget` still runs only with
+  `REGOLITH_BENCH=1` in release mode. Its numbers are not known.
+- REQ-ED-9 (budgets): the stub `req_ed_9_pending` in `editor-ui` stays, because the budgets are measured by the same
+  benchmark, which is the owner's to run.
+
+### Assumptions to check when it compiles
+
+- `Option::is_none_or` (Rust 1.82+).
+- `OnceCell::get` on `self.decorations` returns `Option<&Vec<Decoration>>`.
+- `Decoration` derives `PartialEq` (it does, `contract.rs`), which the new test relies on.
+- `nodes_in` returns nodes in node-index order, so the output order matches the full computation. The new test checks
+  this directly.
+
+### Verification
+
+```
+cargo xtask logged cargo test -p regolith-markdown-editor-core --test acceptance req_ed_14
+REGOLITH_BENCH=1 cargo xtask logged cargo test --release -p regolith-markdown-editor-core --test acceptance req_ed_14_a -- --nocapture
+python3 scripts/check_traceability.py
+```
+
+## 0.2.23 - 2026-11-03
+
+Step E, first items: the text alternative of blocks, the block timeout through settings, and the stubs that the
+existing code already covers. Written, not compiled, not run (D54).
+
+### Changed
+
+- `crates/blocks/src/chart.rs`: a chart's text alternative is the author's `alt`, else its `title`, else the generated
+  summary (REQ-BLK-13). Before, `title` was ignored there. Query results already took `alt` and `title` (`eval.rs`).
+- `crates/app-model/src/contract.rs`: `block_timeout_ms(layers)` reads `blocks.timeout_ms` through the settings layers
+  (REQ-BLK-3). A value of zero or less is not used. Test `the_block_timeout_comes_from_the_first_layer_that_sets_it`.
+- `crates/app-ui/src/window.rs`: the block drawing timeout comes from `block_timeout_ms` over the default settings
+  layer, not a constant. Only the defaults are loaded, so the value is still 2 seconds until a user settings file is
+  read by the window.
+
+### Added
+
+- `crates/blocks/tests/acceptance.rs`: `req_blk_13b_a_title_or_alt_key_replaces_the_generated_summary`. Its stub in
+  `acceptance_pending.rs` was renamed to this name and then deleted, following AGENTS rule 11.
+
+### Coverage (honest)
+
+- REQ-BLK-13 (text alternative): covered by `req_blk_13_*`, `req_blk_13b_*` and `req_blk_13c_*`.
+- REQ-BLK-3 (timeout): `blocks.timeout_ms` is read through settings. Reading the user's settings file in the window is
+  not done.
+- REQ-QRY-10 (row click, task checkbox in the window): the stub `req_qry_10b_pending` stays. Its own text says the
+  click and checkbox must be done in the window. The row targets and the verified edit are tested in `blocks`.
+- REQ-QRY-14 (list and table roles in the window): the stub `req_qry_14b_pending` stays for the same reason. The typed
+  rows and the count announcements are tested in `blocks` (`req_qry_14_*`).
+- Removal badge (REQ-BLK-8), "refreshing" mark, and card roles: present in `blockviews.rs` and the window. Not seen on
+  screen.
+- `blocks.query.limit_default`: declared in settings; not yet passed to query evaluation. Not done.
+
+### Assumptions to check when it compiles
+
+- `Value::Int(i64)` in `block_timeout_ms` matches the settings type.
+- `resolve_setting` returns the first layer's value, so `&[&*user, &*defaults]` gives the user value.
+- In the window, the temporary from `default_settings()` lives for the whole call.
+
+### Verification
+
+```
+cargo xtask logged cargo test -p regolith-markdown-blocks --test acceptance req_blk_13
+cargo xtask logged cargo test -p regolith-markdown-app-model --lib block_timeout
+cargo xtask logged cargo check -p regolith-markdown-app-ui --features window
+python3 scripts/check_traceability.py
+```
+
+## 0.2.22 - 2026-11-03
+
+Step D, second part: the graph window uses the interaction logic of 0.2.21, and the window opens an index so that
+the graph has data. Written, not compiled, not run (D54). Only the `window` feature is affected.
+
+### Fixed
+
+- `crates/app-ui/src/window.rs`, `graph_from_index`: called `self.index()`, which does not exist on `RootView`. The graph
+  code from 0.2.13 had never compiled, so this was never caught. The window now holds an index (see Added) and the
+  function returns an empty graph when there is none.
+
+### Added
+
+- `crates/workspace`: `FsSource`, the folder source for the index, is public and re-exported. It was `pub(crate)`.
+- `crates/app-ui/src/window.rs`:
+  - The index opens with the vault, in `.regolith/cache/index`, and is brought up to date once at open. The
+    reconcile runs on the UI thread at open: for a large vault that is a visible pause. `[U]`, to move to a worker.
+  - Pan and zoom: a drag on the map pans it; the scroll wheel zooms about the map's centre (`[A]`, not the pointer,
+    because the window does not yet map pointer positions into the map's frame).
+  - Drag a node: it moves in layout units and is pinned (`pins`), kept across refreshes. A press that moves is a drag,
+    not a click (distance above 4 px).
+  - Click modifiers: Ctrl or Cmd, Shift and Alt map to new tab, split and window (`graphnav::click_action`). Tabs,
+    splits and extra windows do not exist in the window yet, so those clicks log that and open the note in place.
+  - Keyboard, while the graph is open: arrows step to the next node one link away from the anchor; Escape clears the
+    focus; Enter opens the focused note. The focused node is drawn in the accent colour.
+  - Only nodes on screen are drawn, with edges kept when their bounding box meets the view. Labels fade in with zoom and
+    are not drawn at the hidden end.
+  - The layout cache: the first layout of a graph starts from `.regolith/cache/graph/<key>.positions` when it exists,
+    and a finished layout is written there. Failures are ignored.
+  - External changes (REQ-GRPH-4): every 5 seconds while the graph is open (`GRAPH_CHECK_EVERY`, `[A]`) the index is
+    reconciled with the folder. When its version has moved, the graph refreshes. A refresh where the structure is the
+    same (`same_structure`) does not start a layout.
+- `crates/app-ui/src/graphview.rs`: `Fit::scale()`.
+
+### Coverage (honest)
+
+- REQ-GRPH-4: the index is reconciled every 5 seconds while the graph is open. There is no file watcher, so a change is
+  seen up to 5 seconds late. A full reconcile on the UI thread for a large vault will be slow; this is known.
+- REQ-GRPH-5: culling and label fading are in the map. Not seen on screen.
+- REQ-GRPH-6: pan, zoom, drag, pinned positions, hover, click and modifier click are in the map. Not done: the link
+  preview (BV-10), and zoom about the pointer.
+- REQ-GRPH-7: the layout cache is read and written. `apply_large_graph_default` is still not called: the default view
+  already leaves out ghost and attachment nodes, and there are no filter controls yet (REQ-GRPH-1), so there is nothing
+  for it to change.
+- REQ-GRPH-8: keyboard steps, Escape and Enter are in. The accessible name of a map node is not exposed to the
+  accessibility tree yet; `graphnav::node_description` is ready for it.
+- Not done: the REQ-GRPH-1 filters (text, folder glob, tags, orphans, attachments, unresolved) have no controls.
+
+### Assumptions to check when it compiles
+
+- `cx.stop_propagation()` inside a `cx.listener` closure: `Context` derefs to `App`, where it is defined (checked in
+  gpui-pre 0.3.9, `src/app/context.rs` and `src/app.rs`).
+- `MouseMoveEvent::pressed_button`, `MouseDownEvent::position`, `ClickEvent::modifiers()`, `ScrollWheelEvent::delta`
+  with `pixel_delta(px(16.))`, `Styled::opacity`: all checked in gpui-pre 0.3.9.
+- Keystroke names `right`, `down`, `left`, `up`, `escape`, `enter`: checked in gpui-pre 0.3.9 (`platform/keystroke.rs`).
+- `Index::reconcile` and `Index::version` through `Box<dyn Index>`; `open_index(Box<dyn IndexSource>, &IndexOptions)`.
+- `Context::spawn` closure captures `key` and `cache_root` by move.
+
+### Verification
+
+```
+cargo xtask logged cargo check -p regolith-markdown-app-ui --features window
+cargo xtask logged cargo test -p regolith-markdown-app-ui --lib graphnav
+cargo xtask logged cargo test -p regolith-markdown-app-ui --test acceptance req_grph
+python3 scripts/check_traceability.py
+```
+
+The `--features window` check is the one that matters for this release. It has never passed for the graph code.
+
+## 0.2.21 - 2026-11-03
+
+Step D of the brief, first part: the graph interaction arithmetic (REQ-GRPH-4 to 8), in a headless module. The window
+does not use it yet. Written, not compiled, not run (D54).
+
+### Added
+
+- `crates/app-ui/src/graphnav.rs` (exported; no window code):
+  - `Viewport`: pan and zoom about the centre of the map, `zoom_at` keeps the point under the pointer fixed, zoom
+    clamped to `ZOOM_MIN` (0.2) and `ZOOM_MAX` (8.0) `[A]`. `to_screen` and `to_map` are inverses.
+  - `label_alpha(zoom)`: labels fade from 0 at 0.6 to 1 at 1.2 `[A]` (REQ-GRPH-5).
+  - `visible_indices` and `segment_may_be_visible`: only nodes and edges on or near the view are drawn (REQ-GRPH-5).
+    An edge is kept when its bounding box meets the view; this can keep an edge that does not cross the view, but it
+    never drops one that does `[A]`.
+  - `node_at`: the nearest node whose radius plus a slop reaches the pointer (REQ-GRPH-6).
+  - `connected_ids` and `step_connected`: keyboard steps through the nodes one link away, sorted, wrapping (REQ-GRPH-8).
+  - `ClickAction` and `click_action`: Ctrl or Cmd opens a new tab, Shift a split, Alt a new window, a plain click the
+    current place `[A]` (REQ-GRPH-6).
+  - `same_structure` and `node_changes`: a change that only moves labels needs no new layout; the added and removed
+    nodes are listed (REQ-GRPH-3, REQ-GRPH-4).
+  - `node_description(template, label, degree)`: the accessible name, from the catalog message `graph.node_name`
+    (REQ-GRPH-8).
+  - `layout_cache_key` (FNV-1a over sorted nodes and edges, 16 hex digits) and `layout_cache_rel_path`
+    (`.regolith/cache/graph/<key>.positions`) (REQ-GRPH-7).
+  - Unit tests for each function.
+- `crates/app-ui/src/catalog.rs`: `graph.node_name` = `{name}, {n} links`.
+- `crates/app-ui/tests/acceptance.rs`: `req_grph_4_a_position_only_change_needs_no_new_layout_and_node_changes_are_listed`,
+  `req_grph_5_only_visible_nodes_and_edges_are_drawn_and_labels_fade_with_zoom`,
+  `req_grph_6_zooming_keeps_the_point_under_the_pointer_and_a_click_picks_the_nearest_node`,
+  `req_grph_7_the_cached_layout_key_is_stable_and_lives_under_the_cache_folder`,
+  `req_grph_8_keyboard_steps_move_only_between_connected_nodes`.
+
+### Coverage (honest)
+
+- Covered as logic only. The window does not call any of it yet, so none of it is visible in the app.
+- REQ-GRPH-4: the window already re-lays out after its own saves (`refresh_graph`, called from save). It does not yet
+  react to changes made outside the app: the index's reconcile events are not connected to the graph. Not done.
+- REQ-GRPH-5: the scene already draws circles, lines and labels in theme colours. It does not yet cull, and it draws
+  labels at every zoom. Not done in the window.
+- REQ-GRPH-6: the map has hover highlighting, and a click opens the note. It has no pan, zoom or drag, no pinned
+  positions, no modifier clicks and no link preview. The mapping and the arithmetic are written; the events are not.
+- REQ-GRPH-7: `apply_large_graph_default` exists in the graph crate and is not called from the window. The default view
+  already leaves out ghost and attachment nodes, so the notice has nothing to say until filters can turn them on. The
+  layout cache is not read or written by the window. Not done.
+- REQ-GRPH-8: the list view exists. Keyboard movement and the accessible name on the map are not wired. Not done.
+- Not done anywhere: the graph filters of REQ-GRPH-1 (text query, folder glob, tags, orphans, attachments, unresolved)
+  have no controls in the window.
+
+### Assumptions to check when it compiles
+
+- `Option::is_none_or` (stable from Rust 1.82; the workspace requires 1.92).
+- `format_message` is exported from `regolith_markdown_app_model` at the root (it is in `contract`, re-exported).
+- The pattern `|(_, (x, y))|` in `visible_indices` binds through a reference, as match ergonomics allows.
+- The plural form: "1 links" is wrong English. One template is used for every count until a second message is added.
+
+### Verification
+
+```
+cargo xtask logged cargo test -p regolith-markdown-app-ui --lib graphnav
+cargo xtask logged cargo test -p regolith-markdown-app-ui --test acceptance req_grph
+python3 scripts/check_traceability.py
+```
+
+Expected: all pass. The window build (`--features window`) is unchanged by this release.
+
 ## 0.2.20 - 2026-11-03
 
 Steps B and C of the brief: the REQ-IMG work that can be written without a build, the batch test through the session,

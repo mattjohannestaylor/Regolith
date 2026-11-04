@@ -1307,3 +1307,151 @@ fn req_blk_10d_an_html_block_is_a_picture_of_its_layout_and_its_removals_are_bad
     assert!(card.picture.as_deref().is_some_and(|s| s.contains("Status") && !s.contains("x()")));
     assert!(card.badge.is_some());
 }
+
+// ---- REQ-GRPH-4 to 8: interaction (0.2.21, graphnav.rs) ----------------------------------------------
+
+fn nav_node(id: &str) -> Node {
+    Node {
+        id: id.to_string(),
+        kind: NodeKind::Note,
+        label: id.to_string(),
+        tags: Vec::new(),
+    }
+}
+
+fn nav_edge(from: &str, to: &str) -> Edge {
+    Edge {
+        from: from.to_string(),
+        to: to.to_string(),
+        kind: EdgeKind::Wikilink,
+    }
+}
+
+#[test]
+fn req_grph_5_only_visible_nodes_and_edges_are_drawn_and_labels_fade_with_zoom() {
+    use regolith_markdown_app_ui::{label_alpha, segment_may_be_visible, visible_indices};
+    let points = [(10.0, 10.0), (-400.0, 10.0), (50.0, 50.0), (900.0, 900.0)];
+    assert_eq!(visible_indices(&points, 100.0, 100.0, 4.0), vec![0, 2]);
+    assert!(
+        segment_may_be_visible((-40.0, 50.0), (140.0, 50.0), 100.0, 100.0, 0.0),
+        "an edge that crosses the view is kept"
+    );
+    assert!(!segment_may_be_visible((-80.0, -80.0), (-20.0, -20.0), 100.0, 100.0, 0.0));
+    assert_eq!(label_alpha(0.5), 0.0, "labels are hidden when zoomed out");
+    assert_eq!(label_alpha(2.0), 1.0, "labels are shown when zoomed in");
+}
+
+#[test]
+fn req_grph_6_zooming_keeps_the_point_under_the_pointer_and_a_click_picks_the_nearest_node() {
+    use regolith_markdown_app_ui::{ClickAction, Viewport, click_action, node_at};
+    let (w, h) = (400.0, 300.0);
+    let mut v = Viewport::default();
+    v.pan(25.0, -10.0);
+    let under = v.to_map(220.0, 130.0, w, h);
+    v.zoom_at(1.5, 220.0, 130.0, w, h);
+    let now = v.to_screen(under.0, under.1, w, h);
+    assert!((now.0 - 220.0).abs() < 1e-3 && (now.1 - 130.0).abs() < 1e-3);
+    let points = [(100.0, 100.0), (106.0, 100.0)];
+    let radii = [5.0, 5.0];
+    assert_eq!(node_at(&points, &radii, 105.0, 100.0, 0.0), Some(1));
+    assert_eq!(node_at(&points, &radii, 300.0, 20.0, 2.0), None);
+    assert_eq!(click_action(false, false, false), ClickAction::Open);
+    assert_eq!(click_action(true, false, false), ClickAction::NewTab, "command opens a new tab");
+    assert_eq!(click_action(false, true, false), ClickAction::Split, "shift opens a split");
+    assert_eq!(click_action(false, false, true), ClickAction::NewWindow, "alt opens a window");
+}
+
+#[test]
+fn req_grph_8_keyboard_steps_move_only_between_connected_nodes() {
+    use regolith_markdown_app_ui::{connected_ids, node_description, step_connected};
+    let data = GraphData {
+        nodes: vec![nav_node("a.md"), nav_node("b.md"), nav_node("c.md"), nav_node("d.md")],
+        edges: vec![nav_edge("a.md", "c.md"), nav_edge("d.md", "a.md")],
+    };
+    let around_a = connected_ids(&data, "a.md");
+    assert_eq!(around_a, vec!["c.md".to_string(), "d.md".to_string()]);
+    let mut focus: Option<String> = None;
+    let mut visited = Vec::new();
+    for _ in 0..3 {
+        focus = step_connected(&around_a, focus.as_deref(), 1);
+        visited.push(focus.clone().expect("a neighbour"));
+    }
+    assert_eq!(visited, vec!["c.md", "d.md", "c.md"], "steps go round the connected nodes only");
+    assert!(!visited.iter().any(|v| v == "b.md"), "an unconnected node is never focused");
+    assert_eq!(
+        node_description("{name}, {n} links", "Ideas", 2),
+        "Ideas, 2 links",
+        "the accessible name carries the degree"
+    );
+}
+
+#[test]
+fn req_grph_4_a_position_only_change_needs_no_new_layout_and_node_changes_are_listed() {
+    use regolith_markdown_app_ui::{node_changes, same_structure};
+    let old = GraphData {
+        nodes: vec![nav_node("a.md"), nav_node("b.md")],
+        edges: vec![nav_edge("a.md", "b.md")],
+    };
+    let mut renamed = old.clone();
+    renamed.nodes[1].label = "Bee".to_string();
+    assert!(same_structure(&old, &renamed), "a label change does not move any node");
+    let grown = GraphData {
+        nodes: vec![nav_node("a.md"), nav_node("b.md"), nav_node("c.md")],
+        edges: vec![nav_edge("a.md", "b.md"), nav_edge("c.md", "a.md")],
+    };
+    assert!(!same_structure(&old, &grown));
+    let changes = node_changes(&old, &grown);
+    assert_eq!(changes.added, vec!["c.md".to_string()], "only the new note needs a place");
+    assert!(changes.removed.is_empty());
+}
+
+#[test]
+fn req_grph_7_the_cached_layout_key_is_stable_and_lives_under_the_cache_folder() {
+    use regolith_markdown_app_ui::{layout_cache_key, layout_cache_rel_path};
+    let a = GraphData {
+        nodes: vec![nav_node("a.md"), nav_node("b.md")],
+        edges: vec![nav_edge("a.md", "b.md")],
+    };
+    let b = GraphData {
+        nodes: vec![nav_node("b.md"), nav_node("a.md")],
+        edges: vec![nav_edge("a.md", "b.md")],
+    };
+    let key = layout_cache_key(&a);
+    assert_eq!(key, layout_cache_key(&b), "the order the notes came in does not matter");
+    let path = layout_cache_rel_path(&key);
+    assert!(path.starts_with(".regolith/cache/"), "the cache is derived data: {path}");
+    assert!(path.ends_with(".positions"));
+}
+
+// ---- REQ-TPL-5: daylight saving (0.2.27) -------------------------------------------------------------
+
+#[test]
+fn req_tpl_5_the_civil_date_survives_a_daylight_saving_change() {
+    use jiff::{ToSpan, civil::DateTime, tz::TimeZone};
+    use regolith_markdown_app_ui::civil_from_zoned;
+    // The bundled or system time-zone database is needed here (jiff's default features provide one).
+    let tz = TimeZone::get("America/New_York").expect("a New York time zone");
+    // Spring forward: on 8 March 2026 the clock goes from 02:00 straight to 03:00.
+    let before: DateTime = "2026-03-08T01:59:59".parse().expect("a local time");
+    let z = before.to_zoned(tz.clone()).expect("a local time that exists");
+    let after = z.checked_add(1.second()).expect("one second later");
+    let c = civil_from_zoned(&after);
+    assert_eq!(
+        (c.date.year, c.date.month, c.date.day, c.hour, c.minute),
+        (2026, 3, 8, 3, 0),
+        "the clock skips 02:00 that day"
+    );
+    // A local time inside the skipped hour resolves forward, and keeps its date.
+    let gap: DateTime = "2026-03-08T02:30:00".parse().expect("a local time");
+    let gz = gap.to_zoned(tz.clone()).expect("a time in the gap resolves");
+    assert_eq!(civil_from_zoned(&gz).date.day, 8, "the date is not moved by the gap");
+    // A daily note is a calendar day, not 24 hours: noon on 7 March plus one day is noon on 8 March, even
+    // though 8 March is only 23 hours long.
+    let noon: DateTime = "2026-03-07T12:00:00".parse().expect("a local time");
+    let next = noon.checked_add(1.day()).expect("one day later");
+    assert_eq!(next.to_string(), "2026-03-08T12:00:00");
+    let next_zoned = next.to_zoned(tz).expect("resolves");
+    let nc = civil_from_zoned(&next_zoned);
+    assert_eq!((nc.date.day, nc.hour), (8, 12), "the daily note keeps its date and time");
+}
+

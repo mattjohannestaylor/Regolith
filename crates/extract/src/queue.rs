@@ -1,7 +1,12 @@
 //! The extraction queue and its content-hash cache (REQ-OCR-1 to REQ-OCR-4).
+//!
+//! A job reads from a snapshot of the queue's settings and cache (`Shared`) and returns what it produced
+//! (`Finished`). Only the queue writes its own state. That is what lets `run_batch` run several jobs at once
+//! (REQ-OCR-3, configurable concurrency) without locks: a worker never touches the queue.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use regolith_markdown_vault_core::VaultPath;
 
@@ -29,6 +34,21 @@ pub(crate) struct Queue {
     progress: Progress,
     texts: HashMap<VaultPath, String>,
     memory_cache: HashMap<String, String>,
+}
+
+/// What a job may read, copied out of the queue so that workers can run without it.
+struct Shared {
+    options: ExtractOptions,
+    backends: Backends,
+    memory: HashMap<String, String>,
+}
+
+/// The result of one job: its outcome, the text it produced (when it produced one), and a cache entry the queue
+/// should keep in memory (when there is no cache folder).
+struct Finished {
+    outcome: JobOutcome,
+    text: Option<String>,
+    memory_entry: Option<(String, String)>,
 }
 
 pub(crate) fn create(options: ExtractOptions, backends: Backends) -> Result<Box<dyn Extractor>, ExtractError> {
@@ -66,93 +86,151 @@ fn digest(parts: &[&[u8]]) -> String {
     format!("{a:016x}{b:016x}")
 }
 
+fn ocr_active(options: &ExtractOptions) -> bool {
+    options.ocr_enabled && !options.languages.is_empty()
+}
+
+fn cache_file(options: &ExtractOptions, key: &str) -> Option<PathBuf> {
+    options.cache_dir.as_ref().map(|d| d.join(format!("{key}.txt")))
+}
+
+fn cache_get(shared: &Shared, key: &str) -> Option<String> {
+    if let Some(t) = shared.memory.get(key) {
+        return Some(t.clone());
+    }
+    let file = cache_file(&shared.options, key)?;
+    std::fs::read_to_string(file).ok()
+}
+
+/// A counter so that two workers writing the same key never share a temporary file name.
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Store a result on disk when there is a cache folder, atomically: write a temporary file, then rename it.
+/// Without a cache folder the entry is returned, to be kept in memory by the queue.
+fn cache_put(options: &ExtractOptions, key: &str, text: &str) -> Option<(String, String)> {
+    let Some(file) = cache_file(options, key) else {
+        return Some((key.to_string(), text.to_string()));
+    };
+    if let Some(dir) = file.parent() {
+        if std::fs::create_dir_all(dir).is_ok() {
+            let n = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let tmp = dir.join(format!(".{key}.{n}.tmp"));
+            if std::fs::write(&tmp, text).is_ok() {
+                let _ = std::fs::rename(&tmp, &file);
+            }
+        }
+    }
+    None
+}
+
+fn engine_key(options: &ExtractOptions, backends: &Backends, bytes: &[u8], kind: SourceKind) -> String {
+    let langs = options.languages.join(",");
+    let engine = backends.ocr.name();
+    let flags = format!("{kind:?}:{}:{}", ocr_active(options), options.render_dpi);
+    digest(&[bytes, engine.as_bytes(), langs.as_bytes(), flags.as_bytes()])
+}
+
+/// Run one job against a snapshot. Reads and recognizes; writes only the cache file, and only through an atomic
+/// rename, so it is safe to call from several threads at once.
+fn process(shared: &Shared, job: &Job) -> Finished {
+    let fail = |outcome: JobOutcome| Finished {
+        outcome,
+        text: None,
+        memory_entry: None,
+    };
+    let options = &shared.options;
+    let backends = &shared.backends;
+    if job.kind == SourceKind::Image && !ocr_active(options) {
+        return fail(JobOutcome::Skipped(SkipReason::OcrDisabled));
+    }
+    let bytes = match backends.files.read(&job.path) {
+        Ok(b) => b,
+        Err(e) => return fail(JobOutcome::Failed(e)),
+    };
+    let key = engine_key(options, backends, &bytes, job.kind);
+    if let Some(text) = cache_get(shared, &key) {
+        return Finished {
+            outcome: JobOutcome::Done(TextSource::Cache),
+            text: Some(text),
+            memory_entry: None,
+        };
+    }
+    let langs = options.languages.clone();
+    let result: Result<(String, TextSource), ExtractError> = match job.kind {
+        SourceKind::Image => backends
+            .images
+            .decode(&bytes)
+            .and_then(|img| backends.ocr.recognize(&img, &langs))
+            .map(|t| (t, TextSource::Ocr)),
+        SourceKind::Pdf => (|| {
+            let layer = backends.pdf.text_layer(&bytes)?;
+            let mut used_ocr = false;
+            let mut pages: Vec<String> = Vec::with_capacity(layer.len());
+            for (i, text) in layer.into_iter().enumerate() {
+                if text.trim().is_empty() && ocr_active(options) {
+                    let img = backends.pdf.render_page(&bytes, i, options.render_dpi)?;
+                    pages.push(backends.ocr.recognize(&img, &langs)?);
+                    used_ocr = true;
+                } else {
+                    pages.push(text);
+                }
+            }
+            Ok((
+                pages.join("\n"),
+                if used_ocr { TextSource::Ocr } else { TextSource::TextLayer },
+            ))
+        })(),
+    };
+    match result {
+        Ok((text, source)) => {
+            let memory_entry = cache_put(options, &key, &text);
+            Finished {
+                outcome: JobOutcome::Done(source),
+                text: Some(text),
+                memory_entry,
+            }
+        }
+        Err(e) => fail(JobOutcome::Failed(e)),
+    }
+}
+
 impl Queue {
-    fn ocr_active(&self) -> bool {
-        self.options.ocr_enabled && !self.options.languages.is_empty()
-    }
-
-    fn cache_file(&self, key: &str) -> Option<PathBuf> {
-        self.options.cache_dir.as_ref().map(|d| d.join(format!("{key}.txt")))
-    }
-
-    fn cache_get(&self, key: &str) -> Option<String> {
-        if let Some(t) = self.memory_cache.get(key) {
-            return Some(t.clone());
-        }
-        let file = self.cache_file(key)?;
-        std::fs::read_to_string(file).ok()
-    }
-
-    fn cache_put(&mut self, key: &str, text: &str) {
-        if let Some(file) = self.cache_file(key) {
-            if let Some(dir) = file.parent() {
-                if std::fs::create_dir_all(dir).is_ok() {
-                    let tmp = dir.join(format!(".{key}.tmp"));
-                    if std::fs::write(&tmp, text).is_ok() {
-                        let _ = std::fs::rename(&tmp, &file);
-                    }
-                }
-            }
-        } else {
-            self.memory_cache.insert(key.to_string(), text.to_string());
+    fn shared(&self) -> Shared {
+        Shared {
+            options: self.options.clone(),
+            backends: self.backends.clone(),
+            memory: self.memory_cache.clone(),
         }
     }
 
-    fn engine_key(&self, bytes: &[u8], kind: SourceKind) -> String {
-        let langs = self.options.languages.join(",");
-        let engine = self.backends.ocr.name();
-        let flags = format!("{kind:?}:{}:{}", self.ocr_active(), self.options.render_dpi);
-        digest(&[bytes, engine.as_bytes(), langs.as_bytes(), flags.as_bytes()])
+    /// Remove and return the job that runs next: the highest priority, then the one queued first.
+    fn take_next(&mut self) -> Option<Job> {
+        let at = self
+            .jobs
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, j)| (std::cmp::Reverse(j.priority), j.seq))
+            .map(|(i, _)| i)?;
+        Some(self.jobs.remove(at))
     }
 
-    fn work(&mut self, job: &Job) -> JobOutcome {
-        if job.kind == SourceKind::Image && !self.ocr_active() {
-            return JobOutcome::Skipped(SkipReason::OcrDisabled);
+    /// Record a finished job: its text, its memory cache entry and the progress counts. Returns the outcome.
+    fn apply(&mut self, path: &VaultPath, finished: Finished) -> JobOutcome {
+        if let Some((key, text)) = finished.memory_entry {
+            self.memory_cache.insert(key, text);
         }
-        let bytes = match self.backends.files.read(&job.path) {
-            Ok(b) => b,
-            Err(e) => return JobOutcome::Failed(e),
-        };
-        let key = self.engine_key(&bytes, job.kind);
-        if let Some(text) = self.cache_get(&key) {
-            self.texts.insert(job.path.clone(), text);
-            return JobOutcome::Done(TextSource::Cache);
+        let done = matches!(finished.outcome, JobOutcome::Done(_));
+        if let (true, Some(text)) = (done, finished.text) {
+            self.texts.insert(path.clone(), text);
         }
-        let langs = self.options.languages.clone();
-        let result: Result<(String, TextSource), ExtractError> = match job.kind {
-            SourceKind::Image => self
-                .backends
-                .images
-                .decode(&bytes)
-                .and_then(|img| self.backends.ocr.recognize(&img, &langs))
-                .map(|t| (t, TextSource::Ocr)),
-            SourceKind::Pdf => (|| {
-                let layer = self.backends.pdf.text_layer(&bytes)?;
-                let mut used_ocr = false;
-                let mut pages: Vec<String> = Vec::with_capacity(layer.len());
-                for (i, text) in layer.into_iter().enumerate() {
-                    if text.trim().is_empty() && self.ocr_active() {
-                        let img = self.backends.pdf.render_page(&bytes, i, self.options.render_dpi)?;
-                        pages.push(self.backends.ocr.recognize(&img, &langs)?);
-                        used_ocr = true;
-                    } else {
-                        pages.push(text);
-                    }
-                }
-                Ok((
-                    pages.join("\n"),
-                    if used_ocr { TextSource::Ocr } else { TextSource::TextLayer },
-                ))
-            })(),
-        };
-        match result {
-            Ok((text, source)) => {
-                self.cache_put(&key, &text);
-                self.texts.insert(job.path.clone(), text);
-                JobOutcome::Done(source)
-            }
-            Err(e) => JobOutcome::Failed(e),
+        match &finished.outcome {
+            JobOutcome::Done(TextSource::Cache) => self.progress.from_cache += 1,
+            JobOutcome::Done(_) => self.progress.done += 1,
+            JobOutcome::Skipped(_) => self.progress.skipped += 1,
+            JobOutcome::Failed(_) => self.progress.failed += 1,
+            JobOutcome::Cancelled => {}
         }
+        finished.outcome
     }
 }
 
@@ -188,32 +266,76 @@ impl Extractor for Queue {
         if self.paused {
             return None;
         }
-        let at = self
-            .jobs
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, j)| (std::cmp::Reverse(j.priority), j.seq))
-            .map(|(i, _)| i)?;
-        let job = self.jobs.remove(at);
+        let job = self.take_next()?;
         let outcome = if job.cancelled {
             JobOutcome::Cancelled
         } else {
             self.progress.queued -= 1;
-            let outcome = self.work(&job);
-            match &outcome {
-                JobOutcome::Done(TextSource::Cache) => self.progress.from_cache += 1,
-                JobOutcome::Done(_) => self.progress.done += 1,
-                JobOutcome::Skipped(_) => self.progress.skipped += 1,
-                JobOutcome::Failed(_) => self.progress.failed += 1,
-                JobOutcome::Cancelled => {}
-            }
-            outcome
+            let shared = self.shared();
+            let finished = process(&shared, &job);
+            self.apply(&job.path, finished)
         };
         Some(JobEvent {
             id: job.id,
             path: job.path,
             outcome,
         })
+    }
+
+    fn run_batch(&mut self) -> Vec<JobEvent> {
+        if self.paused {
+            return Vec::new();
+        }
+        let slots = self.options.concurrency.max(1);
+        let mut events = Vec::new();
+        let mut picked: Vec<Job> = Vec::new();
+        while picked.len() < slots {
+            let Some(job) = self.take_next() else { break };
+            if job.cancelled {
+                events.push(JobEvent {
+                    id: job.id,
+                    path: job.path,
+                    outcome: JobOutcome::Cancelled,
+                });
+                continue;
+            }
+            self.progress.queued -= 1;
+            picked.push(job);
+        }
+        if picked.is_empty() {
+            return events;
+        }
+        let shared = self.shared();
+        let finished: Vec<Finished> = std::thread::scope(|scope| {
+            let handles: Vec<_> = picked
+                .iter()
+                .map(|job| {
+                    let shared = &shared;
+                    scope.spawn(move || process(shared, job))
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join().unwrap_or_else(|_| Finished {
+                        outcome: JobOutcome::Failed(ExtractError::Engine(
+                            "the OCR worker stopped unexpectedly".to_string(),
+                        )),
+                        text: None,
+                        memory_entry: None,
+                    })
+                })
+                .collect()
+        });
+        for (job, done) in picked.into_iter().zip(finished) {
+            let outcome = self.apply(&job.path, done);
+            events.push(JobEvent {
+                id: job.id,
+                path: job.path,
+                outcome,
+            });
+        }
+        events
     }
 
     fn pause(&mut self) {

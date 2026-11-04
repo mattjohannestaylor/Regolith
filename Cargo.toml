@@ -4,6 +4,6 @@ exclude = ["docs/evidence", "third_party", "fuzz"]   # throwaway spike code, ven
 resolver = "3"
 
 [workspace.package]
-version = "0.2.20"
+version = "0.2.29"
 edition = "2024"
 rust-version = "1.92"   # the window build needs it (D61); raise only when a dependency needs more

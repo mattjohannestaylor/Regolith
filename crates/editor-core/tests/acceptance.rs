@@ -834,3 +834,26 @@ fn req_blk_2_a_block_is_a_widget_outside_and_source_inside_and_the_text_never_ch
     let before = editor_with(text, Selection { anchor: 0, head: 2 });
     assert!(blocks(before.as_ref()).iter().any(|(k, _)| *k == "rg-chart"));
 }
+
+#[test]
+fn req_ed_14_virtualized_decorations_match_the_full_set() {
+    // For any view, the decorations computed for it are exactly the full set's decorations that overlap it.
+    // That is what lets a keystroke decorate only what is on screen.
+    let text = "# Title\n\nSome **bold** and *em* text with [a link](https://e.x).\n\n- item one\n- item two\n\n\
+```rust\nfn x() {}\n```\n\n[[Other note]] end\n\n> quoted line\n";
+    let e = new_editor(text);
+    let full = e.decorations(0..text.len());
+    assert!(!full.is_empty(), "the sample has decorations to compare");
+    for start in (0..text.len()).step_by(7) {
+        for len in [1usize, 5, 20, 60] {
+            let r = start..(start + len).min(text.len());
+            let expected: Vec<_> = full
+                .iter()
+                .filter(|d| d.range.start < r.end && d.range.end > r.start)
+                .cloned()
+                .collect();
+            assert_eq!(e.decorations(r.clone()), expected, "view {r:?}");
+        }
+    }
+}
+

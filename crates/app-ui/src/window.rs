@@ -33,9 +33,12 @@ use zorite_editor::{EditorEvent, EditorState};
 use crate::applog::{AppLog, default_log_dir, describe_key, install_panic_hook};
 use crate::blockviews::{BlockViews, CardAction, CardState, toggle_task_bytes, visible_rows};
 use crate::graphview::{self, LinkTo, NoteEntry};
+use crate::graphnav::{self, ClickAction, Viewport};
+use regolith_markdown_index::{Index, IndexOptions, open_index};
+use regolith_markdown_workspace::FsSource;
 use crate::shell::{list_view, radius};
-use regolith_markdown_graph::{CancelToken, Direction, GraphData, Layout, LayoutOptions, NodeKind, Point, Positions, new_layout};
-use gpui::{Image, ImageFormat, MouseButton, ObjectFit, img};
+use regolith_markdown_graph::{CancelToken, Direction, GraphData, Layout, LayoutOptions, NodeKind, Point, Positions, new_layout, positions_from_text, positions_to_text};
+use gpui::{Image, ImageFormat, MouseButton, MouseDownEvent, MouseUpEvent, ObjectFit, ScrollWheelEvent, img};
 use regolith_markdown_blocks::TocEntry;
 use regolith_markdown_blocks::query::{Clock, RowTarget};
 use regolith_markdown_tasks::{IndexedTask, Weekday};
@@ -233,6 +236,8 @@ struct OpenNote {
 
 /// The steps a graph is laid out with when it opens (REQ-GRPH-3).
 const GRAPH_STEPS: u32 = 300;
+/// How often an open graph brings the index up to date with the folder (REQ-GRPH-4). `[A]`.
+const GRAPH_CHECK_EVERY: Duration = Duration::from_secs(5);
 /// The map's size in pixels, and the margin kept around the nodes.
 const MAP_WIDTH: f32 = 960.0;
 const MAP_HEIGHT: f32 = 640.0;
@@ -254,6 +259,14 @@ fn graph_registry() -> (Box<dyn Registry>, Arc<AtomicUsize>) {
     (registry, requests)
 }
 
+/// What a pointer drag over the graph map is doing (REQ-GRPH-6). `last` is the pointer's last window position.
+/// `moved` says whether it has moved, which tells a drag from a click.
+#[derive(Clone, Debug, PartialEq)]
+enum GraphDrag {
+    Pan { last: (f32, f32), moved: bool },
+    Node { id: String, last: (f32, f32), moved: bool },
+}
+
 /// The open graph view (REQ-GRPH-1 to 8): its data, the layout of its nodes, the node under the pointer and
 /// whether the list is shown rather than the map.
 struct GraphView {
@@ -270,6 +283,17 @@ struct GraphView {
     cancel: CancelToken,
     /// A layout is running on a worker thread (REQ-GRPH-3).
     pending: bool,
+    /// Pan and zoom of the map (REQ-GRPH-6).
+    viewport: Viewport,
+    /// Nodes the user dragged, in layout units. They are kept across refreshes (REQ-GRPH-6).
+    pins: std::collections::BTreeMap<String, Point>,
+    /// The node the keyboard steps around, and the node it is on (REQ-GRPH-8).
+    anchor: Option<String>,
+    focus: Option<String>,
+    /// The drag in progress, if any (REQ-GRPH-6).
+    drag: Option<GraphDrag>,
+    /// The index version the graph was last built from (REQ-GRPH-4).
+    index_version: u64,
 }
 
 /// Lays a graph out from the previous positions, so nodes that stay keep their place (REQ-GRPH-3, REQ-GRPH-4).
@@ -281,8 +305,122 @@ fn layout_positions(data: &GraphData, previous: &Positions, cancel: &CancelToken
     layout.positions()
 }
 
+/// The cached layout of a graph (REQ-GRPH-7), or `None` when there is none or it is damaged. It is derived data
+/// under `.regolith/cache/`, so it is only ever a starting point for the layout.
+fn read_layout_cache(root: &std::path::Path, key: &str) -> Option<Positions> {
+    let text = std::fs::read_to_string(root.join(graphnav::layout_cache_rel_path(key))).ok()?;
+    let positions = positions_from_text(&text);
+    (!positions.is_empty()).then_some(positions)
+}
+
+/// Writes a finished layout to the cache (REQ-GRPH-7). A failure is ignored: the cache is disposable.
+fn write_layout_cache(root: &std::path::Path, key: &str, positions: &Positions) {
+    let path = root.join(graphnav::layout_cache_rel_path(key));
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(&path, positions_to_text(positions));
+}
+
+/// A window point as plain pixels.
+fn window_point(p: gpui::Point<gpui::Pixels>) -> (f32, f32) {
+    (f32::from(p.x), f32::from(p.y))
+}
+
+impl RootView {
+    /// Starts a drag of the map or of a node (REQ-GRPH-6).
+    fn start_drag(&mut self, drag: GraphDrag) {
+        if let Some(g) = self.graph.as_mut() {
+            g.drag = Some(drag);
+        }
+    }
+
+    /// Moves the map, or the dragged node, to the pointer (REQ-GRPH-6). When the left button is no longer down,
+    /// the drag ends instead. A moved node is pinned where it lands.
+    fn drag_move(&mut self, at: (f32, f32), pressed: bool, cx: &mut Context<Self>) {
+        let Some(g) = self.graph.as_mut() else {
+            return;
+        };
+        let Some(drag) = g.drag.take() else {
+            return;
+        };
+        if !pressed {
+            cx.notify();
+            return;
+        }
+        let next = match drag {
+            GraphDrag::Pan { last, moved } => {
+                let (dx, dy) = (at.0 - last.0, at.1 - last.1);
+                g.viewport.pan(dx, dy);
+                GraphDrag::Pan {
+                    last: at,
+                    moved: moved || dx != 0.0 || dy != 0.0,
+                }
+            }
+            GraphDrag::Node { id, last, moved } => {
+                let fit = graphview::fit(&g.positions, MAP_WIDTH, MAP_HEIGHT, MAP_MARGIN);
+                let scale = fit.scale() * g.viewport.zoom;
+                let (dx, dy) = ((at.0 - last.0) / scale, (at.1 - last.1) / scale);
+                if let Some(slot) = g.positions.iter_mut().find(|(i, _)| *i == id) {
+                    slot.1.x += dx;
+                    slot.1.y += dy;
+                    g.pins.insert(id.clone(), slot.1);
+                }
+                GraphDrag::Node {
+                    id,
+                    last: at,
+                    moved: moved || dx != 0.0 || dy != 0.0,
+                }
+            }
+        };
+        g.drag = Some(next);
+        cx.notify();
+    }
+
+    /// Ends the drag in progress (REQ-GRPH-6).
+    fn end_drag(&mut self, cx: &mut Context<Self>) {
+        if let Some(g) = self.graph.as_mut() {
+            g.drag = None;
+        }
+        cx.notify();
+    }
+
+    /// Zooms the map by `factor` about its centre (REQ-GRPH-6). `[A]` the zoom is about the centre, not the
+    /// pointer: the window does not yet map pointer positions into the map's own frame.
+    fn graph_zoom(&mut self, factor: f32, cx: &mut Context<Self>) {
+        if let Some(g) = self.graph.as_mut() {
+            g.viewport.zoom_at(factor, MAP_WIDTH / 2.0, MAP_HEIGHT / 2.0, MAP_WIDTH, MAP_HEIGHT);
+        }
+        cx.notify();
+    }
+
+    /// Moves the keyboard focus to the next node one link away from the anchor (REQ-GRPH-8). With no anchor
+    /// yet, the anchor is the local graph's centre, or the first note of a whole-vault graph.
+    fn graph_step(&mut self, step: isize, cx: &mut Context<Self>) {
+        let Some(g) = self.graph.as_mut() else {
+            return;
+        };
+        if g.anchor.is_none() {
+            g.anchor = match &g.scope {
+                graphview::Scope::Local { centre, .. } => Some(centre.clone()),
+                graphview::Scope::Global => g.data.nodes.first().map(|n| n.id.clone()),
+            };
+        }
+        let Some(anchor) = g.anchor.clone() else {
+            return;
+        };
+        let neighbours = graphnav::connected_ids(&g.data, &anchor);
+        g.focus = graphnav::step_connected(&neighbours, g.focus.as_deref(), step);
+        cx.notify();
+    }
+}
+
 struct RootView {
     vault: Option<Box<dyn Vault>>,
+    /// The index of the vault, which the graph reads (REQ-GRPH-1). `None` when it did not open.
+    index: Option<Box<dyn Index>>,
+    /// When the index was last brought up to date with the folder (REQ-GRPH-4).
+    index_checked: Instant,
     files: Vec<VaultPath>,
     tree: FileTreeState,
     open: Option<OpenNote>,
@@ -378,9 +516,11 @@ impl RootView {
         .detach();
 
         // The editor asks for block views while it lays out; the first request queues the drawing and
-        // the view appears on a later tick (the code shows until then). The timeout is the default
-        // of REQ-BLK-3 until the settings are read here.
-        let blocks = Rc::new(RefCell::new(BlockViews::new("light", DEFAULT_BLOCK_TIMEOUT, 64)));
+        // the view appears on a later tick (the code shows until then).
+        // The drawing timeout comes from the settings layers (REQ-BLK-3). Only the defaults are loaded so far.
+        let timeout = regolith_markdown_app_model::block_timeout_ms(&[&*regolith_markdown_app_model::default_settings()])
+            .map_or(DEFAULT_BLOCK_TIMEOUT, Duration::from_millis);
+        let blocks = Rc::new(RefCell::new(BlockViews::new("light", timeout, 64)));
         let (registry, graph_requests) = graph_registry();
         let block_views: Rc<RefCell<HashMap<String, (AnyView, f32)>>> = Rc::new(RefCell::new(HashMap::new()));
         let block_actions = blocks.borrow().actions();
@@ -396,6 +536,8 @@ impl RootView {
         }
         let mut view = RootView {
             vault: None,
+            index: None,
+            index_checked: Instant::now(),
             files: Vec::new(),
             tree: FileTreeState::default(),
             open: None,
@@ -438,6 +580,20 @@ impl RootView {
                     .unwrap_or_default();
                 view.log.event("vault", &format!("opened, {} files", view.files.len()));
                 view.vault = Some(vault);
+                // The index is what the graph reads. It lives in the vault's `.regolith/cache/index`, derived data.
+                let root = options.vault_root.clone();
+                match open_index(
+                    Box::new(FsSource { root: root.clone(), globs: Vec::new() }),
+                    &IndexOptions { cache_dir: Some(root.join(".regolith/cache/index")) },
+                ) {
+                    Ok(mut index) => {
+                        if let Err(e) = index.reconcile() {
+                            view.log.event("error", &format!("index update failed: {e:?}"));
+                        }
+                        view.index = Some(index);
+                    }
+                    Err(e) => view.log.event("error", &format!("index did not open: {e:?}")),
+                }
             }
             Err(e) => {
                 view.log.event("error", &format!("vault did not open: {e:?}"));
@@ -488,7 +644,9 @@ impl RootView {
     /// Open the note of a query row, at its heading or its task (REQ-QRY-10).
     /// The notes, their links and their tags from the index, in the default view (REQ-GRPH-1).
     fn graph_from_index(&self) -> GraphData {
-        let index = self.index();
+        let Some(index) = self.index.as_deref() else {
+            return GraphData::default();
+        };
         let notes: Vec<NoteEntry> = index
             .notes()
             .into_iter()
@@ -524,6 +682,12 @@ impl RootView {
             generation: 0,
             cancel: CancelToken::new(),
             pending: false,
+            viewport: Viewport::default(),
+            pins: std::collections::BTreeMap::new(),
+            anchor: None,
+            focus: None,
+            drag: None,
+            index_version: 0,
         });
         self.refresh_graph(cx);
     }
@@ -533,6 +697,7 @@ impl RootView {
     /// applied when it finishes, unless a newer request has been made since.
     fn refresh_graph(&mut self, cx: &mut Context<Self>) {
         let full = self.graph_from_index();
+        let version = self.index.as_ref().map_or(0, |i| i.version());
         let Some(g) = self.graph.as_mut() else {
             return;
         };
@@ -544,6 +709,13 @@ impl RootView {
                 direction,
             } => graphview::local_view(&full, centre, *depth, *direction),
         };
+        g.index_version = version;
+        if !g.positions.is_empty() && graphnav::same_structure(&g.data, &data) {
+            // Only labels or tags changed: no node moved, so no layout runs (REQ-GRPH-3, REQ-GRPH-4).
+            g.data = data;
+            cx.notify();
+            return;
+        }
         g.data = data.clone();
         g.generation += 1;
         g.cancel.cancel();
@@ -551,13 +723,29 @@ impl RootView {
         let token = g.cancel.clone();
         g.pending = true;
         let generation = g.generation;
-        let previous = g.positions.clone();
+        let key = graphnav::layout_cache_key(&data);
+        let root: Option<std::path::PathBuf> = self.vault.as_ref().map(|v| v.root().to_path_buf());
+        // The first layout of a graph starts from its cached positions when there are some (REQ-GRPH-7).
+        let mut previous = if g.positions.is_empty() {
+            root.as_deref().and_then(|r| read_layout_cache(r, &key)).unwrap_or_default()
+        } else {
+            g.positions.clone()
+        };
+        for (id, pinned) in &g.pins {
+            if let Some(slot) = previous.iter_mut().find(|(i, _)| i == id) {
+                slot.1 = *pinned;
+            }
+        }
         cx.notify();
         let task = cx
             .background_executor()
             .spawn(async move { layout_positions(&data, &previous, &token) });
+        let cache_root = root;
         cx.spawn(async move |this, cx| {
             let positions = task.await;
+            if let Some(r) = cache_root.as_deref() {
+                write_layout_cache(r, &key, &positions);
+            }
             this.update(cx, |this, cx| {
                 if let Some(g) = this.graph.as_mut()
                     && g.generation == generation
@@ -889,11 +1077,39 @@ impl RootView {
         let at: std::collections::HashMap<&str, Point> =
             positions.iter().map(|(id, pt)| (id.as_str(), *pt)).collect();
         let fit = graphview::fit(positions, MAP_WIDTH, MAP_HEIGHT, MAP_MARGIN);
+        let vp = view.viewport;
+        // Where every node is on the map, after the pan and zoom (REQ-GRPH-6). None for a node with no position.
+        let screen: Vec<Option<(f32, f32)>> = data
+            .nodes
+            .iter()
+            .map(|n| {
+                at.get(n.id.as_str()).map(|pt| {
+                    let (x, y) = fit.to_view(*pt);
+                    vp.to_screen(x, y, MAP_WIDTH, MAP_HEIGHT)
+                })
+            })
+            .collect();
+        let index: std::collections::HashMap<&str, usize> =
+            data.nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
         let mut degree: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
         for e in &data.edges {
             *degree.entry(e.from.as_str()).or_default() += 1;
             *degree.entry(e.to.as_str()).or_default() += 1;
         }
+        let radii: Vec<f32> = data
+            .nodes
+            .iter()
+            .map(|n| radius(degree.get(n.id.as_str()).copied().unwrap_or(0)))
+            .collect();
+        // Only the nodes on screen are drawn (REQ-GRPH-5). A node is kept when its circle can reach the view.
+        let placed: Vec<usize> = (0..data.nodes.len()).filter(|&i| screen[i].is_some()).collect();
+        let placed_pts: Vec<(f32, f32)> = placed.iter().filter_map(|&i| screen[i]).collect();
+        let pad = radii.iter().copied().fold(0.0_f32, f32::max) + 4.0;
+        let shown: std::collections::HashSet<usize> =
+            graphnav::visible_indices(&placed_pts, MAP_WIDTH, MAP_HEIGHT, pad)
+                .into_iter()
+                .map(|k| placed[k])
+                .collect();
         let hovered = view.hovered.as_deref();
         let near: std::collections::HashSet<&str> = match hovered {
             Some(h) => std::iter::once(h)
@@ -909,16 +1125,20 @@ impl RootView {
                 .collect(),
             None => std::collections::HashSet::new(),
         };
-        // The links, in view pixels, with the colour each is drawn in.
+        // The links, in map pixels, that may be on screen, with the colour each is drawn in.
         let mut lines: Vec<(f32, f32, f32, f32, u32)> = Vec::new();
         for e in &data.edges {
-            let (Some(&a), Some(&b)) = (at.get(e.from.as_str()), at.get(e.to.as_str())) else {
+            let (Some(ia), Some(ib)) = (index.get(e.from.as_str()), index.get(e.to.as_str())) else {
                 continue;
             };
-            let (x1, y1) = fit.to_view(a);
-            let (x2, y2) = fit.to_view(b);
+            let (Some(a), Some(b)) = (screen[*ia], screen[*ib]) else {
+                continue;
+            };
+            if !graphnav::segment_may_be_visible(a, b, MAP_WIDTH, MAP_HEIGHT, 0.0) {
+                continue;
+            }
             let lit = hovered.is_some_and(|h| e.from == h || e.to == h);
-            lines.push((x1, y1, x2, y2, if lit { p.accent } else { p.border }));
+            lines.push((a.0, a.1, b.0, b.1, if lit { p.accent } else { p.border }));
         }
         let links = canvas(
             |_bounds, _window, _cx| (),
@@ -936,22 +1156,34 @@ impl RootView {
         .absolute()
         .size_full();
         let mut layer: Vec<AnyElement> = vec![links.into_any_element()];
+        // Labels fade in with zoom (REQ-GRPH-5). At the hidden end they are not drawn at all.
+        let label_opacity = graphnav::label_alpha(vp.zoom);
         for (i, node) in data.nodes.iter().enumerate() {
-            let Some(&pt) = at.get(node.id.as_str()) else {
+            let Some((sx, sy)) = screen[i] else {
                 continue;
             };
-            let (sx, sy) = fit.to_view(pt);
-            let r = radius(degree.get(node.id.as_str()).copied().unwrap_or(0));
+            if !shown.contains(&i) {
+                continue;
+            }
+            let r = radii[i];
             let base = match node.kind {
                 NodeKind::Note => p.text,
                 NodeKind::Attachment | NodeKind::Ghost => p.muted,
                 NodeKind::Tag => p.link,
             };
-            let dimmed = hovered.is_some() && !near.contains(node.id.as_str());
-            let colour = if dimmed { p.border } else { base };
+            let focused = view.focus.as_deref() == Some(node.id.as_str());
+            let dimmed = hovered.is_some() && !near.contains(node.id.as_str()) && !focused;
+            let colour = if focused {
+                p.accent
+            } else if dimmed {
+                p.border
+            } else {
+                base
+            };
             let label_colour = if dimmed { p.muted } else { p.text };
             let click_id = node.id.clone();
             let hover_id = node.id.clone();
+            let down_id = node.id.clone();
             layer.push(
                 div()
                     .id(("graph-node", i))
@@ -963,6 +1195,16 @@ impl RootView {
                     .rounded_full()
                     .bg(rgb(colour))
                     .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                        // A press on a node drags that node, and does not also drag the map.
+                        cx.stop_propagation();
+                        this.start_drag(GraphDrag::Node {
+                            id: down_id.clone(),
+                            last: window_point(ev.position),
+                            moved: false,
+                        });
+                        cx.notify();
+                    }))
                     .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _window, cx| {
                         if let Some(g) = this.graph.as_mut()
                             && g.hovered.as_deref() != Some(hover_id.as_str())
@@ -971,25 +1213,60 @@ impl RootView {
                             cx.notify();
                         }
                     }))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.open_graph_node(&click_id, window, cx);
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                        // A press that moved is the end of a drag, not a click.
+                        if let ClickEvent::Mouse(m) = ev {
+                            let (a, b) = (window_point(m.down.position), window_point(m.up.position));
+                            if (a.0 - b.0).hypot(a.1 - b.1) > 4.0 {
+                                return;
+                            }
+                        }
+                        let m = ev.modifiers();
+                        match graphnav::click_action(m.control || m.platform, m.shift, m.alt) {
+                            ClickAction::Open => this.open_graph_node(&click_id, window, cx),
+                            other => {
+                                // Tabs, splits and extra windows are not built yet: the note opens in place.
+                                this.log.event("graph", &format!("{other:?} is not built yet; the note opens in place"));
+                                this.open_graph_node(&click_id, window, cx);
+                            }
+                        }
                     }))
                     .into_any_element(),
             );
-            layer.push(
-                div()
-                    .absolute()
-                    .left(px(sx + r + 4.0))
-                    .top(px(sy - 8.0))
-                    .text_color(rgb(label_colour))
-                    .whitespace_nowrap()
-                    .child(node.label.clone())
-                    .into_any_element(),
-            );
+            if label_opacity > 0.0 {
+                layer.push(
+                    div()
+                        .absolute()
+                        .left(px(sx + r + 4.0))
+                        .top(px(sy - 8.0))
+                        .text_color(rgb(label_colour))
+                        .whitespace_nowrap()
+                        .opacity(label_opacity)
+                        .child(node.label.clone())
+                        .into_any_element(),
+                );
+            }
         }
         div()
             .flex_1()
             .overflow_hidden()
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, _window, _cx| {
+                this.start_drag(GraphDrag::Pan {
+                    last: window_point(ev.position),
+                    moved: false,
+                });
+            }))
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _window, cx| {
+                this.drag_move(window_point(ev.position), ev.pressed_button == Some(MouseButton::Left), cx);
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                this.end_drag(cx);
+            }))
+            .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _window, cx| {
+                // Scrolling up zooms in. A line is treated as 16 pixels.
+                let dy = f32::from(ev.delta.pixel_delta(px(16.)).y);
+                this.graph_zoom((1.0 + dy * 0.002).clamp(0.5, 2.0), cx);
+            }))
             .child(div().relative().w(px(MAP_WIDTH)).h(px(MAP_HEIGHT)).children(layer))
             .into_any_element()
     }
@@ -1100,7 +1377,26 @@ impl RootView {
     }
 
     /// Start new block drawings, create their card views, and move finished drawings into the cards.
+    /// Brings an open graph up to date with the folder (REQ-GRPH-4). While the graph is open, the index is
+    /// brought up to date every few seconds, so a note changed outside the app shows in the graph. The graph is
+    /// laid out again only when the index changed.
+    fn poll_graph_index(&mut self, cx: &mut Context<Self>) {
+        if self.graph.is_none() || self.index.is_none() || self.index_checked.elapsed() < GRAPH_CHECK_EVERY {
+            return;
+        }
+        self.index_checked = Instant::now();
+        if let Some(index) = self.index.as_mut() {
+            let _ = index.reconcile();
+        }
+        let version = self.index.as_ref().map_or(0, |i| i.version());
+        let stale = self.graph.as_ref().is_some_and(|g| g.index_version != version);
+        if stale {
+            self.refresh_graph(cx);
+        }
+    }
+
     fn tick_blocks(&mut self, cx: &mut Context<Self>) {
+        self.poll_graph_index(cx);
         let new = self.blocks.borrow_mut().take_new_requests();
         let had_new = !new.is_empty();
         let refreshing_label = lookup(&self.catalog, "blocks.refreshing").unwrap_or("").to_string();
@@ -1486,11 +1782,30 @@ impl Render for RootView {
         div()
             .key_context("Root")
             .track_focus(&self.focus)
-            .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, _window, _cx| {
+            .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let k = &ev.keystroke;
                 let m = &k.modifiers;
                 let shown = describe_key(&k.key, m.control, m.alt, m.platform, m.function, &k.unparse());
                 this.log.event("key", &format!("{shown} held {}", ev.is_held));
+                if this.graph.is_some() && !(m.control || m.platform || m.alt) {
+                    match k.key.as_str() {
+                        "right" | "down" => this.graph_step(1, cx),
+                        "left" | "up" => this.graph_step(-1, cx),
+                        "escape" => {
+                            if let Some(g) = this.graph.as_mut() {
+                                g.focus = None;
+                            }
+                            cx.notify();
+                        }
+                        "enter" => {
+                            let focus = this.graph.as_ref().and_then(|g| g.focus.clone());
+                            if let Some(id) = focus {
+                                this.open_graph_node(&id, window, cx);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
             }))
             .on_action(cx.listener(|this, _: &SaveNote, _window, cx| {
                 this.log.event("action", "SaveNote");

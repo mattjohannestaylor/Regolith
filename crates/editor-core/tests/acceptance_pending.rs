@@ -8,11 +8,3 @@
 
 use regolith_markdown_testkit::acceptance::pending;
 
-#[test]
-fn req_ed_14_pending() {
-    pending(
-        "REQ-ED-14",
-        r##"Notes up to 5 MB or 100k lines open and edit within budget via virtualization and incremental parsing."##,
-    );
-}
-

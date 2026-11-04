@@ -213,6 +213,12 @@ pub trait Extractor {
     /// were enqueued. `None` when the queue is empty or paused.
     fn run_next(&mut self) -> Option<JobEvent>;
 
+    /// Run up to `ExtractOptions::concurrency` of the highest priority jobs at once (REQ-OCR-3). Returns their
+    /// events, cancelled jobs included; empty when paused or when nothing is queued. The default runs one job.
+    fn run_batch(&mut self) -> Vec<JobEvent> {
+        self.run_next().into_iter().collect()
+    }
+
     /// Stop starting jobs. A running job finishes.
     fn pause(&mut self);
 

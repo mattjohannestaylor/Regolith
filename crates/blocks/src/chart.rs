@@ -395,7 +395,7 @@ pub struct ChartSvg {
     pub width: u32,
     /// Height in px.
     pub height: u32,
-    /// The text alternative: the author's `alt`, else the generated summary (REQ-BLK-13).
+    /// The text alternative: the author's `alt`, else the `title`, else the generated summary (REQ-BLK-13).
     pub alt: String,
 }
 
@@ -588,7 +588,8 @@ pub fn render_chart(spec: &ChartSpec, theme: &ChartTheme, width: u32) -> ChartSv
     let width = width.clamp(240, 2000);
     let w = width as f64;
     let h = spec.height as f64;
-    let alt = spec.alt.clone().unwrap_or_else(|| summary(spec));
+    // REQ-BLK-13: the author's `alt`, else the `title`, else the generated summary.
+    let alt = spec.alt.clone().or_else(|| spec.title.clone()).unwrap_or_else(|| summary(spec));
     let mut out = Out { s: String::new() };
     out.push(&format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {width} {}\" width=\"{width}\" height=\"{}\" role=\"img\" font-family=\"{}\">",

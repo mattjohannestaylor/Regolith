@@ -467,3 +467,132 @@ fn req_ocr_4_a_failing_file_does_not_block_the_rest() {
     let p = x.progress();
     assert_eq!((p.failed, p.done, p.queued), (3, 1, 0));
 }
+
+// ---- REQ-OCR-2: the ocrs engine (D90) ---------------------------------------------------------------
+
+#[test]
+fn req_ocr_2_missing_models_are_named_before_any_text_is_read() {
+    // The loader checks the files first, so a user who has not put the models in place is told where they go.
+    let missing = std::path::Path::new("/nonexistent/regolith-test/detection.rten");
+    let err = match regolith_markdown_extract::OcrsEngine::load(missing, missing) {
+        Ok(_) => panic!("loading without models must fail"),
+        Err(e) => e,
+    };
+    match err {
+        regolith_markdown_extract::ExtractError::Io(msg) => {
+            assert!(msg.contains("detection model"), "names the model: {msg}");
+            assert!(msg.contains("/nonexistent/regolith-test/detection.rten"), "names the path: {msg}");
+        }
+        other => panic!("expected an Io error naming the file, got {other:?}"),
+    }
+}
+
+#[test]
+fn req_ocr_2_harness_reads_fixture_text_when_models_are_given() {
+    // Harness: set REGOLITH_OCR_DET and REGOLITH_OCR_REC to the .rten files to run it. Without them it reports
+    // that it was skipped, and the owner's run with the models is the evidence. The stub for REQ-OCR-2 stays
+    // pending until that run has been done and recorded in CHANGELOG.md.
+    let (Some(det), Some(rec)) = (std::env::var_os("REGOLITH_OCR_DET"), std::env::var_os("REGOLITH_OCR_REC")) else {
+        println!("REQ-OCR-2 harness skipped: set REGOLITH_OCR_DET and REGOLITH_OCR_REC to the .rten models");
+        return;
+    };
+    let engine = regolith_markdown_extract::OcrsEngine::load(std::path::Path::new(&det), std::path::Path::new(&rec))
+        .expect("the models load");
+    // A white image with no text reads as nothing; the recall check on real fixtures is the owner's run.
+    let blank = regolith_markdown_extract::OcrImage { width: 64, height: 32, gray: vec![255; 64 * 32] };
+    let text = regolith_markdown_extract::OcrEngine::recognize(&engine, &blank, &["en".to_string()])
+        .expect("a blank image is recognized");
+    assert!(text.trim().is_empty(), "a blank image has no text, got {text:?}");
+}
+
+// ---- REQ-OCR-3: configurable concurrency (0.2.26) ---------------------------------------------------
+
+/// An OCR engine that holds each call until `wanted` calls are in flight together, so a test can see that the
+/// batch really runs them at the same time. It gives up after two seconds so a broken build cannot hang the test.
+struct RendezvousOcr {
+    in_flight: Arc<AtomicUsize>,
+    peak: Arc<AtomicUsize>,
+    wanted: usize,
+}
+
+impl OcrEngine for RendezvousOcr {
+    fn name(&self) -> String {
+        "rendezvous".to_string()
+    }
+    fn languages(&self) -> Vec<String> {
+        vec!["en".to_string()]
+    }
+    fn recognize(&self, image: &OcrImage, _languages: &[String]) -> Result<String, ExtractError> {
+        let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+        self.peak.fetch_max(now, Ordering::SeqCst);
+        let started = std::time::Instant::now();
+        while self.in_flight.load(Ordering::SeqCst) < self.wanted
+            && started.elapsed() < std::time::Duration::from_secs(2)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        self.in_flight.fetch_sub(1, Ordering::SeqCst);
+        Ok(String::from_utf8_lossy(&image.gray).to_string())
+    }
+}
+
+#[test]
+fn req_ocr_3_concurrency_runs_several_jobs_at_once() {
+    let names = ["a", "b", "c", "d", "e", "f"];
+    let map: HashMap<String, Vec<u8>> = names
+        .iter()
+        .map(|n| (format!("{n}.png"), n.as_bytes().to_vec()))
+        .collect();
+    let in_flight = Arc::new(AtomicUsize::new(0));
+    let peak = Arc::new(AtomicUsize::new(0));
+    let mut opts = on();
+    opts.concurrency = 3;
+    let backends = Backends {
+        ocr: Arc::new(RendezvousOcr {
+            in_flight: in_flight.clone(),
+            peak: peak.clone(),
+            wanted: 3,
+        }),
+        pdf: Arc::new(FakePdf),
+        images: Arc::new(FakeImages),
+        files: Arc::new(Files(map)),
+    };
+    let mut x = new_extractor(opts, backends).expect("extractor");
+    for n in names {
+        x.enqueue(&vp(&format!("{n}.png")), SourceKind::Image, Priority::Background);
+    }
+    let first = x.run_batch();
+    assert_eq!(first.len(), 3, "a batch of three runs three jobs");
+    assert_eq!(peak.load(Ordering::SeqCst), 3, "the three ran at the same time");
+    assert!(first.iter().all(|e| matches!(e.outcome, JobOutcome::Done(TextSource::Ocr))));
+    let rest = x.run_batch();
+    assert_eq!(rest.len(), 3, "the rest follow in the next batch");
+    assert_eq!(x.progress().done, 6, "all six are done");
+}
+
+#[test]
+fn req_ocr_3_a_batch_of_one_runs_one_job_and_a_pause_runs_none() {
+    let map: HashMap<String, Vec<u8>> = [("a.png".to_string(), b"a".to_vec()), ("b.png".to_string(), b"b".to_vec())]
+        .into_iter()
+        .collect();
+    let mut opts = on();
+    opts.concurrency = 1;
+    let backends = Backends {
+        ocr: Arc::new(FakeOcr {
+            name: "alpha",
+            calls: Arc::new(AtomicUsize::new(0)),
+            upper: false,
+        }),
+        pdf: Arc::new(FakePdf),
+        images: Arc::new(FakeImages),
+        files: Arc::new(Files(map)),
+    };
+    let mut x = new_extractor(opts, backends).expect("extractor");
+    x.enqueue(&vp("a.png"), SourceKind::Image, Priority::Background);
+    x.enqueue(&vp("b.png"), SourceKind::Image, Priority::Background);
+    x.pause();
+    assert!(x.run_batch().is_empty(), "a paused queue starts nothing");
+    x.resume();
+    assert_eq!(x.run_batch().len(), 1, "one slot, one job");
+}
+

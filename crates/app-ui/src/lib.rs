@@ -24,6 +24,7 @@ pub mod printing;
 mod rasterpolicy;
 mod shell;
 mod graphview;
+mod graphnav;
 mod templates;
 #[cfg(feature = "window")]
 mod window;
@@ -33,6 +34,7 @@ pub use catalog::english_catalog;
 pub use contract::*;
 pub use filetree::*;
 pub use fonts::*;
+pub use graphnav::*;
 pub use i18nscan::audit_hardcoded_ui_strings;
 pub use icons::*;
 pub use motion::*;

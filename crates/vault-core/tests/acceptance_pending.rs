@@ -8,14 +8,6 @@
 
 use regolith_markdown_testkit::acceptance::pending;
 
-#[test]
-fn req_tpl_5_pending() {
-    pending(
-        "REQ-TPL-5",
-        r##"STILL PENDING, one item: the date edge case of a daylight-saving change, which needs a time-zone database in the test (bundled or system). English month and weekday names follow the locale through the locale data of app-model (D58), and the rest of the acceptance (golden expansion, leap day, year boundary, midnight rollover, daily-note commands) is tested by req_tpl_* and req_daily_* in vault-core and workspace."##,
-    );
-}
-
 
 #[test]
 fn req_vlt_8_pending() {

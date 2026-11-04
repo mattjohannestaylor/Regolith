@@ -9,14 +9,6 @@
 use regolith_markdown_testkit::acceptance::pending;
 
 #[test]
-fn req_blk_13b_pending() {
-    pending(
-        "REQ-BLK-13",
-        r##"Every block has a text alternative for assistive technology: a title or alt key if given, otherwise a generated summary ("Chart: bar, 3 series, 12 points"). Query results are exposed as a list or a table with roles, not as a picture. Acceptance: see 6.18.11 (AC-BLK, AC-QRY). Left to do here: exposing `BlockOutput::alt()` and the result roles to the platform accessibility tree, and the focus order inside a rendered block. The text alternatives are tested in `acceptance.rs`."##,
-    );
-}
-
-#[test]
 fn req_qry_10b_pending() {
     pending(
         "REQ-QRY-10",

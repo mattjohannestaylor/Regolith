@@ -529,3 +529,27 @@ mod tests {
         assert_eq!(set.len(), REQUIRED_COLOR_TOKENS.len());
     }
 }
+
+/// The block drawing timeout in milliseconds from the settings layers (REQ-BLK-3, `blocks.timeout_ms`): the
+/// first layer that has the key wins. `None` when no layer gives a usable number. Pure.
+pub fn block_timeout_ms(layers: &[&dyn SettingsDoc]) -> Option<u64> {
+    match resolve_setting(layers, "blocks.timeout_ms")? {
+        Value::Int(ms) if ms > 0 => Some(ms as u64),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod block_timeout_tests {
+    use super::*;
+
+    #[test]
+    fn the_block_timeout_comes_from_the_first_layer_that_sets_it() {
+        let defaults = default_settings();
+        assert_eq!(block_timeout_ms(&[&*defaults]), Some(2000), "the default is two seconds");
+        let user = parse_settings("[blocks]\ntimeout_ms = 5000\n").expect("the user layer parses");
+        assert_eq!(block_timeout_ms(&[&*user, &*defaults]), Some(5000), "the user layer wins");
+        let broken = parse_settings("[blocks]\ntimeout_ms = 0\n").expect("parses");
+        assert_eq!(block_timeout_ms(&[&*broken]), None, "zero is not a usable timeout");
+    }
+}

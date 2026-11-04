@@ -9,6 +9,9 @@ publish = false
 
 [dependencies]
 regolith-markdown-vault-core = { path = "../vault-core" }
+# D88, D90: the pure-Rust OCR engine (REQ-OCR-2). rten is the runtime ocrs declares, with the same features.
+ocrs = "0.13.1"
+rten = { version = "0.26.0", default-features = false }
 
 [dev-dependencies]
 regolith-markdown-testkit = { path = "../testkit" }

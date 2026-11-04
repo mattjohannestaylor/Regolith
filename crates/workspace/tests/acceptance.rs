@@ -1734,3 +1734,65 @@ fn req_img_2_a_batch_run_equals_its_dry_run_and_links_follow_extension_changes()
     assert_eq!(before, png, "the snapshot holds the PNG exactly as it was");
 }
 
+// ---- REQ-VLT-8, AC-VLT-1: opening, indexing and browsing leave the vault unchanged (0.2.27) -----------
+
+/// A digest of the vault's own files: paths, sizes, modification times and bytes. The derived folder
+/// `.regolith` is left out, because the index writes its cache there by design (REQ-WIN-6).
+fn user_tree_digest(root: &Path) -> u64 {
+    fn gather(dir: &Path, root: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(read) = std::fs::read_dir(dir) else { return };
+        for entry in read.flatten() {
+            let path = entry.path();
+            if path.strip_prefix(root).ok().and_then(|p| p.components().next()).is_some_and(|c| c.as_os_str() == ".regolith") {
+                continue;
+            }
+            if path.is_dir() {
+                gather(&path, root, out);
+            } else {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    gather(root, root, &mut files);
+    files.sort();
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |bytes: &[u8]| {
+        for b in bytes {
+            hash ^= u64::from(*b);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    for path in &files {
+        feed(path.strip_prefix(root).unwrap_or(path).to_string_lossy().as_bytes());
+        let meta = std::fs::metadata(path).expect("metadata");
+        feed(&meta.len().to_be_bytes());
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        feed(&mtime.to_be_bytes());
+        feed(&std::fs::read(path).expect("read"));
+    }
+    hash
+}
+
+#[test]
+fn req_vlt_8_opening_indexing_and_browsing_leave_the_vault_tree_unchanged() {
+    use regolith_markdown_index::Index;
+    let dir = vault_with(&[
+        ("a.md", "# Alpha\n\nSee [[b]].\n"),
+        ("b.md", "Bravo\n"),
+        ("folder/c.md", "Charlie #tag\n"),
+    ]);
+    let before = user_tree_digest(dir.path());
+    let mut e = env();
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let names: Vec<String> = s.index().notes().iter().map(|n| n.path.as_str().to_string()).collect();
+    assert!(names.iter().any(|n| n == "a.md") && names.iter().any(|n| n == "folder/c.md"), "the index sees the notes: {names:?}");
+    assert_eq!(user_tree_digest(dir.path()), before, "the vault's own files are not changed by opening or indexing");
+}
+
