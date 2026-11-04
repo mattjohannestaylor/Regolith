@@ -416,16 +416,12 @@ pub trait Editor {
 }
 
 /// Create an editor for `text` (byte-exact, REQ-ED-3: creating one never changes anything).
-///
-/// Not implemented yet: the editor tier follows the engine validation (D1, Gate 1 track A).
 pub fn new_editor(text: &str) -> Box<dyn Editor> {
     crate::editor::new_editor(text)
 }
 
 /// Create an editor from file bytes: keeps a byte order mark and every line break as read, and
 /// fails on bytes that are not UTF-8 (REQ-BUF-3). `workspace` opens documents with this. D49.
-///
-/// Not implemented yet: the editor tier follows the engine validation (D1, Gate 1 track A).
 pub fn open_editor(bytes: &[u8]) -> Result<Box<dyn Editor>, OpenError> {
     crate::editor::open_editor(bytes)
 }

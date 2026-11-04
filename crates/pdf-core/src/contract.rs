@@ -145,8 +145,6 @@ pub trait PdfBackend: Send + Sync {
 /// `overscan` pages on each side, as a half-open range of 0-based indices. `page_heights` are the
 /// pages' heights at the current zoom; pages are separated by `gap`. The cost depends on the
 /// viewport, not on the page count. Pure.
-///
-/// Not implemented yet: Gate 1 task B11.
 pub fn visible_pages(
     page_heights: &[f32],
     gap: f32,
@@ -168,8 +166,6 @@ pub enum FitMode {
 
 /// The zoom that fits a page of `page_width` by `page_height` points into the viewport (pixels per
 /// point). Pure.
-///
-/// Not implemented yet: Gate 1 task B11.
 pub fn fit_zoom(
     page_width: f32,
     page_height: f32,
@@ -215,8 +211,6 @@ pub trait PageCache {
 }
 
 /// Create a cache that holds at most `capacity_bytes` of pixel data.
-///
-/// Not implemented yet: Gate 1 task B11.
 pub fn new_page_cache(capacity_bytes: usize) -> Box<dyn PageCache> {
     crate::logic::new_cache(capacity_bytes)
 }
@@ -226,16 +220,12 @@ pub fn new_page_cache(capacity_bytes: usize) -> Box<dyn PageCache> {
 /// The rectangles of a selection, by character offsets into the concatenated text of `runs` (offsets
 /// count characters, not bytes). One rectangle per run touched, narrowed to the selected characters
 /// of that run. Empty or reversed ranges give nothing. Pure.
-///
-/// Not implemented yet: Gate 1 task B11.
 pub fn selection_rects(runs: &[TextRun], range: Range<usize>) -> Vec<RectF> {
     crate::logic::selection(runs, range)
 }
 
 /// Every occurrence of `query` in the concatenated text of `runs`, as character ranges. Case is
 /// ignored. A match does not span runs `[A]`. Pure.
-///
-/// Not implemented yet: Gate 1 task B11.
 pub fn find_in_text_layer(runs: &[TextRun], query: &str) -> Vec<Range<usize>> {
     crate::logic::find(runs, query)
 }
@@ -261,15 +251,11 @@ pub struct PdfLink {
 /// fragment parts such as PDF++'s `selection=` and `color=` are ignored; only the page counts
 /// (REQ-PDF-7). A page that is not a positive number is ignored. `None` if the target is not a PDF
 /// or the text is not a wikilink. Pure.
-///
-/// Not implemented yet: Gate 1 task B11.
 pub fn parse_pdf_link(text: &str) -> Option<PdfLink> {
     crate::logic::parse_link(text)
 }
 
 /// Write a link to a page: `[[file.pdf#page=3]]`, or `![[file.pdf#page=3]]` for an embed. Pure.
-///
-/// Not implemented yet: Gate 1 task B11.
 pub fn format_pdf_link(file: &str, page: u32, embed: bool) -> String {
     crate::logic::format_link(file, page, embed)
 }
@@ -277,8 +263,6 @@ pub fn format_pdf_link(file: &str, page: u32, embed: bool) -> String {
 /// "Copy selection as a quote" (REQ-PDF-5): a blockquote of `text` (each line prefixed `> `), a blank
 /// line, and the link `[[file.pdf#annot=<id>|<stem>, p. <page>]]`, then a line break `[A]`. `file` is
 /// the vault path; the label uses the file name without its extension. Pure.
-///
-/// Not implemented yet: Gate 1 task B11.
 pub fn quote_with_backlink(text: &str, file: &str, page: u32, annotation_id: &str) -> String {
     crate::logic::quote_text(text, file, page, annotation_id)
 }
@@ -286,8 +270,6 @@ pub fn quote_with_backlink(text: &str, file: &str, page: u32, annotation_id: &st
 /// The side panel (REQ-PDF-6): notes that reference a PDF, grouped by page. `references` are
 /// (note path, link) pairs already filtered to this PDF. Groups come in page order with links that
 /// name no page first (`None`); notes within a group are sorted and appear once. Pure.
-///
-/// Not implemented yet: Gate 1 task B11.
 pub fn group_references_by_page(
     references: &[(String, PdfLink)],
 ) -> Vec<(Option<u32>, Vec<String>)> {
@@ -330,16 +312,12 @@ pub struct Annotation {
 
 /// The sidecar path for a PDF: the PDF's path plus `.annotations.json`, next to it (D14) `[A]`. The
 /// PDF itself is never modified. Pure.
-///
-/// Not implemented yet: Gate 1 task B11.
 pub fn sidecar_path(pdf_path: &str) -> String {
     format!("{pdf_path}.annotations.json")
 }
 
 /// The next unused annotation id: `a` followed by one more than the largest number among ids of that
 /// form. Ids of other forms are ignored; a deleted id is not reused while a larger one exists. Pure.
-///
-/// Not implemented yet: Gate 1 task B11.
 pub fn next_annotation_id(existing: &[Annotation]) -> String {
     crate::logic::next_id(existing)
 }
@@ -347,16 +325,12 @@ pub fn next_annotation_id(existing: &[Annotation]) -> String {
 /// Write the sidecar as JSON: plain, versioned, deterministic (same input, same text), annotations
 /// in the order given. The top level is an object with `version` (the number 1) and `annotations` (an
 /// array), so a person can read and repair it (D14).
-///
-/// Not implemented yet: Gate 1 task B11.
 pub fn annotations_to_json(annotations: &[Annotation]) -> String {
     crate::logic::to_json(annotations)
 }
 
 /// Read a sidecar. Damaged text or an unknown version is an error, never a panic and never a silent
 /// loss; fields this version does not know are ignored.
-///
-/// Not implemented yet: Gate 1 task B11.
 pub fn annotations_from_json(text: &str) -> Result<Vec<Annotation>, PdfError> {
     crate::logic::from_json(text)
 }

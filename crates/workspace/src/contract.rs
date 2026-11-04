@@ -703,8 +703,6 @@ pub struct VaultLayout {
 }
 
 /// Write a layout as TOML (the format of `state.toml`).
-///
-/// Not implemented yet: Gate 1 task B8.
 pub fn layout_to_toml(layout: &VaultLayout) -> String {
     crate::layout::to_toml(layout)
 }
@@ -712,8 +710,6 @@ pub fn layout_to_toml(layout: &VaultLayout) -> String {
 /// Read a layout from TOML. Empty text is an empty layout. Keys this version does not know are
 /// ignored, so a newer file still loads `[A]`. Text that is not valid TOML, or a known key with a
 /// wrong type, is `WorkspaceError::Layout`, never a panic.
-///
-/// Not implemented yet: Gate 1 task B8.
 pub fn layout_from_toml(text: &str) -> Result<VaultLayout, WorkspaceError> {
     crate::layout::from_toml(text)
 }
@@ -737,8 +733,6 @@ pub enum Merge3 {
 /// once; changes to different, non-adjacent lines are both taken; a change to the same or to
 /// adjacent lines on both sides, when they differ, is a conflict `[A]` (git's rule). Line breaks
 /// are kept as they are, so CRLF text stays CRLF. Pure.
-///
-/// Not implemented yet: Gate 1 task B8.
 pub fn merge3(base: &str, mine: &str, theirs: &str) -> Merge3 {
     crate::merge::merge(base, mine, theirs)
 }
@@ -775,16 +769,12 @@ pub enum Instance {
 /// The name of the endpoint for `user`: deterministic, no path separators, short enough for a Unix
 /// socket path, different for different users. One endpoint per user; the vault's canonical path
 /// travels in the request, so one process serves every vault `[A]`.
-///
-/// Not implemented yet: Gate 1 task B8.
 pub fn endpoint_name(user: &str) -> String {
     crate::instance::endpoint_name(user)
 }
 
 /// Become the running instance, or send `request` to the one that is running. Writes only inside
 /// `options.runtime_dir`, never inside a vault (REQ-VLT-1, INV-NOWRITE).
-///
-/// Not implemented yet: Gate 1 task B8.
 pub fn acquire_instance(
     options: &InstanceOptions,
     request: &LaunchRequest,
@@ -795,8 +785,6 @@ pub fn acquire_instance(
 // ---- entry point -------------------------------------------------------------------------------
 
 /// Create the process-level object. Creates nothing on disk until a vault is opened.
-///
-/// Not implemented yet: Gate 1 task B8.
 pub fn new_workspace(options: WorkspaceOptions) -> Result<Box<dyn Workspace>, WorkspaceError> {
     crate::workspace_impl::create(options)
 }

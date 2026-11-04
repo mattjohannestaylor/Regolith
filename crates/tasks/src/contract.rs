@@ -49,22 +49,16 @@ pub enum Weekday {
 
 impl Date {
     /// This date moved by `days` calendar days (negative goes back). Pure calendar arithmetic.
-    ///
-    /// Not implemented yet: Gate 1 task B6.
     pub fn add_days(self, days: i64) -> Date {
         crate::dates::from_days(crate::dates::to_days(self) + days)
     }
 
     /// The day of the week.
-    ///
-    /// Not implemented yet: Gate 1 task B6.
     pub fn weekday(self) -> Weekday {
         crate::dates::weekday(self)
     }
 
     /// Parse `YYYY-MM-DD`; `None` for anything else, including impossible dates.
-    ///
-    /// Not implemented yet: Gate 1 task B6.
     pub fn parse(text: &str) -> Option<Date> {
         crate::dates::parse_date(text)
     }
@@ -126,8 +120,6 @@ pub struct Recurrence {
 }
 
 /// Parse the text after 🔁 or `recurrence::`. `None` if it is not in the supported subset.
-///
-/// Not implemented yet: Gate 1 task B6.
 pub fn parse_recurrence(text: &str) -> Option<Recurrence> {
     crate::dates::parse_rule(text)
 }
@@ -136,8 +128,6 @@ pub fn parse_recurrence(text: &str) -> Option<Recurrence> {
 /// after `anchor` (the task's due date); `when_done` rules count from `completed_on` instead.
 /// Month ends are clamped (31 January plus one month is 28 or 29 February); a year rule on 29
 /// February gives 28 February in a common year.
-///
-/// Not implemented yet: Gate 1 task B6.
 pub fn next_occurrence(rule: &Recurrence, anchor: Date, completed_on: Date) -> Date {
     crate::dates::next(rule, anchor, completed_on)
 }
@@ -200,8 +190,6 @@ impl Task {
 /// Parse a line as a task (REQ-TASK-1, REQ-TASK-2). The line is a list item (`-`, `*`, `+` or `1.`)
 /// with `[c]` and a space after it, where `c` is one character. A date token with an impossible date
 /// is not metadata and stays in the description `[A]`. Both syntaxes are read, and may be mixed.
-///
-/// Not implemented yet: Gate 1 task B6.
 pub fn parse_task_line(line: &str) -> Option<Task> {
     crate::parse::parse_task(line)
 }
@@ -248,8 +236,6 @@ pub enum TaskError {
 /// Change one piece of metadata in a task line and nothing else. An existing token is replaced in
 /// place, keeping its syntax; a missing one is appended at the end of the line in `writer`'s syntax;
 /// `None` removes the token and one adjoining space (REQ-TASK-2).
-///
-/// Not implemented yet: Gate 1 task B6.
 pub fn set_metadata(
     line: &str,
     change: &MetadataChange,
@@ -288,8 +274,6 @@ pub struct Toggled {
 /// date; any other status becomes `x` `[A]`. Completing a task with a recurrence rule and at least
 /// one date adds the next occurrence with start, scheduled and due moved by the same distance as the
 /// due date (or the first date present); without a date there is no next occurrence `[A]`.
-///
-/// Not implemented yet: Gate 1 task B6.
 pub fn toggle(line: &str, today: Date, options: &ToggleOptions) -> Result<Toggled, TaskError> {
     crate::parse::toggle_line(line, today, options)
 }
@@ -305,8 +289,6 @@ pub struct TextEdit {
 
 /// A hash of a line's text, used to find it again (REQ-TASK-6). It is deterministic across runs and
 /// machines.
-///
-/// Not implemented yet: Gate 1 task B6.
 pub fn line_hash(line: &str) -> u64 {
     crate::parse::hash_line(line)
 }
@@ -316,8 +298,6 @@ pub fn line_hash(line: &str) -> u64 {
 /// number no longer has that hash, the result is `TaskError::Changed` and the caller re-indexes. The
 /// edit covers only that line, without its line break; a second line for a recurrence is added with
 /// the file's own line-break style.
-///
-/// Not implemented yet: Gate 1 task B6.
 pub fn verified_toggle(
     file_text: &str,
     line: usize,
@@ -340,8 +320,6 @@ pub struct QuickAddOptions {
 /// The edit that captures a task into the inbox note: append `- [ ] text` at the end of the file,
 /// starting a new line if the file does not end with one and using the file's own line-break style
 /// (REQ-TASK-7, REQ-BUF-2).
-///
-/// Not implemented yet: Gate 1 task B6.
 pub fn quick_add(
     inbox_text: &str,
     task_text: &str,
@@ -369,8 +347,6 @@ pub struct IndexedTask {
 }
 
 /// Turn index rows into tasks, skipping rows that no longer parse.
-///
-/// Not implemented yet: Gate 1 task B6.
 pub fn tasks_from_rows(rows: &[TaskRow]) -> Vec<IndexedTask> {
     rows.iter()
         .filter_map(|r| {
@@ -479,22 +455,16 @@ pub struct Group {
 }
 
 /// Write a view as TOML.
-///
-/// Not implemented yet: Gate 1 task B6.
 pub fn view_to_toml(view: &View) -> String {
     crate::views::to_toml(view)
 }
 
 /// Read a view from TOML. The inverse of `view_to_toml`: `view_from_toml(&view_to_toml(v)) == v`.
-///
-/// Not implemented yet: Gate 1 task B6.
 pub fn view_from_toml(name: &str, text: &str) -> Result<View, TaskError> {
     crate::views::from_toml(name, text)
 }
 
 /// Run a view over tasks: filter, group, sort, limit (the limit applies to the total).
-///
-/// Not implemented yet: Gate 1 task B6.
 pub fn apply_view(view: &View, tasks: &[IndexedTask], today: Date) -> Vec<Group> {
     crate::views::apply(view, tasks, today)
 }

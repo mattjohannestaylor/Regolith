@@ -171,16 +171,12 @@ pub trait DiagramService {
 }
 
 /// Create the service around a backend.
-///
-/// Not implemented yet: Gate 1 task B10.
 pub fn new_service(backend: Arc<dyn Renderer>, options: ServiceOptions) -> Box<dyn DiagramService> {
     crate::service::create(backend, options)
 }
 
 /// The cache key of a source under a theme with a backend: 16 lowercase hex characters, the same
 /// for the same inputs, different when the source, the theme id or the backend name differ. Pure.
-///
-/// Not implemented yet: Gate 1 task B10.
 pub fn cache_key(source: &DiagramSource, theme: &Theme, backend_name: &str) -> String {
     crate::service::key_of(source, theme, backend_name)
 }
@@ -197,8 +193,6 @@ pub struct Snippet {
 /// The palette: a starter for each major Mermaid type, in a fixed order (REQ-DGM-3): flowchart,
 /// sequence, class, state, entity-relationship, gantt, pie, user journey, git graph, mindmap,
 /// timeline. Pure.
-///
-/// Not implemented yet: Gate 1 task B10.
 pub fn snippets() -> Vec<Snippet> {
     crate::service::palette()
 }

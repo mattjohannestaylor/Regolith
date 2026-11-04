@@ -143,8 +143,6 @@ pub trait Graph {
 }
 
 /// Build the model.
-///
-/// Not implemented yet: Gate 1 task B6.
 pub fn build_graph(data: GraphData) -> Box<dyn Graph> {
     crate::model::build(data)
 }
@@ -263,8 +261,6 @@ pub trait Layout {
 
 /// Start a layout. `previous` supplies starting positions, by id, such as a cached layout
 /// (REQ-GRPH-7): those nodes start there, so the first frame needs no simulation.
-///
-/// Not implemented yet: Gate 1 task B6.
 pub fn new_layout(
     data: &GraphData,
     previous: Option<&Positions>,
@@ -275,16 +271,12 @@ pub fn new_layout(
 
 /// Write positions as text for the disposable cache under `.regolith/cache/` (REQ-GRPH-7), one node
 /// per line. Reading it back gives the same numbers exactly.
-///
-/// Not implemented yet: Gate 1 task B6.
 pub fn positions_to_text(positions: &Positions) -> String {
     crate::text::to_text(positions)
 }
 
 /// Read positions written by [`positions_to_text`]. Damaged lines are skipped: a cache is only ever
 /// a hint.
-///
-/// Not implemented yet: Gate 1 task B6.
 pub fn positions_from_text(text: &str) -> Positions {
     crate::text::from_text(text)
 }

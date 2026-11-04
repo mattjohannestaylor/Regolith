@@ -47,8 +47,6 @@ pub enum ToolbarItem {
 /// What the toolbar shows for `config` now: every configured command that exists, in order, with
 /// its shortcut and whether it is enabled in `ctx`. Unknown ids are left out `[A]`. Consecutive,
 /// leading and trailing separators are collapsed so the toolbar never starts, ends or doubles one.
-///
-/// Not implemented yet: Gate 1 task B14.
 pub fn toolbar_items(
     config: &ToolbarConfig,
     registry: &dyn Registry,
@@ -60,8 +58,6 @@ pub fn toolbar_items(
 
 /// Whether the floating bubble shows: there is a selection, the pointer is no longer dragging it,
 /// and the mode is not Reading (nothing can be formatted there). Pure.
-///
-/// Not implemented yet: Gate 1 task B14.
 pub fn bubble_visible(selection_is_empty: bool, mode: EditorMode, pointer_down: bool) -> bool {
     crate::shell::bubble(selection_is_empty, mode, pointer_down)
 }
@@ -69,8 +65,6 @@ pub fn bubble_visible(selection_is_empty: bool, mode: EditorMode, pointer_down: 
 /// The slash menu for what was typed after `/`: enabled block-insertion commands (ids starting with
 /// `block.` `[A]`) whose label contains the query, ignoring case, sorted by label, each with its
 /// shortcut.
-///
-/// Not implemented yet: Gate 1 task B14.
 pub fn slash_items(
     query: &str,
     registry: &dyn Registry,
@@ -166,8 +160,6 @@ pub struct GraphScene {
 }
 
 /// A node's radius from its degree: `4 + 1.5 * sqrt(degree)` `[A]`. Pure.
-///
-/// Not implemented yet: Gate 1 task B14.
 pub fn node_radius(degree: usize) -> f32 {
     crate::shell::radius(degree)
 }
@@ -177,8 +169,6 @@ pub fn node_radius(degree: usize) -> f32 {
 /// attachments `text-muted`, tags `link`, ghosts `border`, lines `border`; the active note is
 /// `accent`. With a hovered node (REQ-GRPH-6) its edges are `accent`, its neighbors keep their
 /// color, and every other node and edge is drawn `border` so the neighborhood stands out `[A]`.
-///
-/// Not implemented yet: Gate 1 task B14.
 pub fn graph_scene(
     data: &GraphData,
     positions: &Positions,
@@ -206,8 +196,6 @@ pub struct GraphListRow {
 
 /// The list view of the same filtered data (REQ-GRPH-8): one row per node, most connected first,
 /// then by label, then by id. Edges to unknown nodes are ignored. Pure.
-///
-/// Not implemented yet: Gate 1 task B14.
 pub fn graph_list_view(data: &GraphData) -> Vec<GraphListRow> {
     crate::shell::list_view(data)
 }
@@ -241,8 +229,6 @@ pub struct AdapterInfo {
 /// Choose the adapter: the low-power one (REQ-PERF-1). Order of preference: integrated, discrete,
 /// virtual, other, software; the first of the best kind wins. The index into `adapters`, `None` if
 /// the list is empty. Pure.
-///
-/// Not implemented yet: Gate 1 task B14.
 pub fn choose_adapter(adapters: &[AdapterInfo]) -> Option<usize> {
     crate::shell::adapter(adapters)
 }
@@ -251,8 +237,6 @@ pub fn choose_adapter(adapters: &[AdapterInfo]) -> Option<usize> {
 
 /// The color tokens a terminal-style theme adds to the required ones (REQ-VIS-5): `cursor` and
 /// `ansi-0` to `ansi-15`. What is missing from `theme`, as token names, in that order. Pure.
-///
-/// Not implemented yet: Gate 1 task B14.
 pub fn missing_palette_tokens(theme: &Theme) -> Vec<String> {
     crate::shell::missing_tokens(theme)
 }
@@ -276,8 +260,6 @@ pub struct Violation {
 /// a raster extension (png, jpg, jpeg, gif, bmp, webp, ico, icns); `REQ-VIS-6`: a Rust source line
 /// that is not a comment and mentions `blur`, `backdrop`, `drop_shadow`, `box_shadow` or `gradient`,
 /// ignoring case. Sorted by (rule, path, detail). Reads files; writes nothing.
-///
-/// Not implemented yet: Gate 1 task B14.
 pub fn audit_visual_constraints(root: &Path) -> Vec<Violation> {
     crate::shell::audit(root)
 }

@@ -80,31 +80,23 @@ pub struct Output {
 }
 
 /// The usage text: names every command. Pure.
-///
-/// Not implemented yet: Gate 1 task B15.
 pub fn usage_text() -> String {
     crate::commands::usage()
 }
 
 /// Read a command line (without the program name). `help`, `--help` and `-h` give `Help`;
 /// `--version` and `-V` give `Version`. No arguments at all is a usage error. Pure.
-///
-/// Not implemented yet: Gate 1 task B15.
 pub fn parse_args(args: &[String]) -> Result<Invocation, UsageError> {
     crate::commands::parse(args)
 }
 
 /// Run a parsed command line.
-///
-/// Not implemented yet: Gate 1 task B15.
 pub fn run(invocation: &Invocation) -> Output {
     crate::commands::run(invocation)
 }
 
 /// Parse and run: a usage error becomes exit 2 with the message and the usage text on standard
 /// error. This is all `main` does.
-///
-/// Not implemented yet: Gate 1 task B15.
 pub fn run_args(args: &[String]) -> Output {
     crate::commands::run_args(args)
 }

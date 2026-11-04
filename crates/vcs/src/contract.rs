@@ -357,22 +357,16 @@ pub trait Vcs {
 
 /// Find the repository at or above `vault_root`. `Ok(None)` means there is none: the caller offers
 /// init, clone or "no git" (REQ-GIT-1).
-///
-/// Not implemented yet: Gate 1 task B7.
 pub fn detect(vault_root: &Path, options: &VcsOptions) -> Result<Option<Box<dyn Vcs>>, VcsError> {
     crate::repo::detect(vault_root, options)
 }
 
 /// Create a repository in `vault_root`.
-///
-/// Not implemented yet: Gate 1 task B7.
 pub fn init(vault_root: &Path, options: &VcsOptions) -> Result<Box<dyn Vcs>, VcsError> {
     crate::repo::init(vault_root, options)
 }
 
 /// Clone `url` into `destination` with the `git` binary.
-///
-/// Not implemented yet: Gate 1 task B7.
 pub fn clone_repo(
     url: &str,
     destination: &Path,

@@ -234,8 +234,6 @@ pub trait Extractor {
 }
 
 /// Create an extractor. Writes nothing until a job completes, and then only inside `cache_dir`.
-///
-/// Not implemented yet: Gate 1 task B5.
 pub fn new_extractor(
     options: ExtractOptions,
     backends: Backends,

@@ -85,8 +85,6 @@ pub enum MediaError {
 /// ignored). An SVG whose root element carries a `content` attribute that holds a draw.io diagram
 /// (`mxfile`, plain or XML-escaped) is `DrawioSvg`; `content` anywhere else, or holding something
 /// else, does not count (REQ-DRAW-2 `[U]`). HEIC is `Unknown`.
-///
-/// Not implemented yet: Gate 1 task B9.
 pub fn detect_kind(file_name: &str, bytes: &[u8]) -> MediaKind {
     crate::ops::detect(file_name, bytes)
 }
@@ -95,8 +93,6 @@ pub fn detect_kind(file_name: &str, bytes: &[u8]) -> MediaKind {
 
 /// The size after the resize step (REQ-IMG-1 step 3): the long edge becomes `max_long_edge`, the
 /// aspect ratio is kept, nothing is ever enlarged, and no side drops below 1. Pure.
-///
-/// Not implemented yet: Gate 1 task B9.
 pub fn target_size(width: u32, height: u32, max_long_edge: u32) -> (u32, u32) {
     crate::ops::target(width, height, max_long_edge)
 }
@@ -163,8 +159,6 @@ impl Raster {
 }
 
 /// Flat or photo, by counting distinct colors: at most 1,024 is `Flat` `[A]`. Pure.
-///
-/// Not implemented yet: Gate 1 task B9.
 pub fn classify_image(raster: &Raster) -> ImageClass {
     crate::ops::classify(raster)
 }
@@ -191,8 +185,6 @@ pub struct NameContext<'a> {
 /// run of characters that are not letters or digits becomes one `-`, no leading or trailing `-`),
 /// `{date}`, `{date:FORMAT}`, `{n}`, `{hash8}`, `{original}`, `{ext}`. Unknown `{...}` stays as written.
 /// Characters a file name cannot hold (`/ \ : * ? " < > |`) in the result become `-` `[A]`. Pure.
-///
-/// Not implemented yet: Gate 1 task B9.
 pub fn expand_name(template: &str, ctx: &NameContext<'_>) -> String {
     crate::ops::expand(template, ctx)
 }
@@ -212,8 +204,6 @@ pub enum StoragePolicy {
 
 /// The vault path of an attachment called `file_name` for the note at `note_path` under `policy`
 /// (`/`-separated, no leading slash; no empty segment when the folder is the vault root). Pure.
-///
-/// Not implemented yet: Gate 1 task B9.
 pub fn attachment_path(policy: &StoragePolicy, note_path: &str, file_name: &str) -> String {
     crate::ops::attachment(policy, note_path, file_name)
 }
@@ -230,8 +220,6 @@ pub enum LinkStyle {
 /// The link text for an image (REQ-IMG-1 step 8, REQ-IMG-3, D15). Wikilink: `![[target]]` or
 /// `![[target|300]]`. Markdown: `![alt](target)` or `![alt|300](target)`, with spaces in `target`
 /// written `%20` `[A]`. Pure.
-///
-/// Not implemented yet: Gate 1 task B9.
 pub fn image_link(style: LinkStyle, target: &str, alt: &str, width: Option<u32>) -> String {
     crate::ops::link(style, target, alt, width)
 }
@@ -239,24 +227,18 @@ pub fn image_link(style: LinkStyle, target: &str, alt: &str, width: Option<u32>)
 /// Set the display width in an existing image link (REQ-IMG-3, drag-resize). A trailing size
 /// suffix is replaced; otherwise one is added. A wikilink `![[a.webp|my alt|120]]` keeps its alias.
 /// `None` when `link` is not an image link. Pure.
-///
-/// Not implemented yet: Gate 1 task B9.
 pub fn set_link_width(link: &str, width: u32) -> Option<String> {
     crate::ops::set_width(link, width)
 }
 
 /// A stable hash of content as 16 lowercase hex characters (64 bits): the same bytes always give the
 /// same text; used for `{hash8}` and for deduplication (REQ-IMG-1 step 7). Pure.
-///
-/// Not implemented yet: Gate 1 task B9.
 pub fn content_hash(bytes: &[u8]) -> String {
     crate::ops::hash(bytes)
 }
 
 /// The path of an existing attachment with the same hash, to offer reuse instead of a copy
 /// (REQ-IMG-1 step 7). `existing` is (path, hash) pairs. Pure.
-///
-/// Not implemented yet: Gate 1 task B9.
 pub fn find_duplicate<'a>(existing: &'a [(String, String)], hash: &str) -> Option<&'a str> {
     crate::ops::duplicate(existing, hash)
 }
@@ -310,8 +292,6 @@ pub struct Ingested {
 /// Run decode, orientation, resize and encode on one input (REQ-IMG-1). Flat images stay lossless
 /// (PNG); photographs become lossy WebP or JPEG. SVG is returned byte for byte. Unsupported formats
 /// (HEIC) are `Unsupported`; damaged input is `Decode`.
-///
-/// Not implemented yet: Gate 1 task B9.
 pub fn ingest(bytes: &[u8], options: &IngestOptions) -> Result<Ingested, MediaError> {
     crate::ops::ingest(bytes, options)
 }
@@ -360,8 +340,6 @@ pub struct BatchPlan {
 /// non-raster files, are skipped. A new name that is taken (by an existing file or by an earlier
 /// step) gets `-1`, `-2`, and so on before the extension `[A]`. Extensions are lowercase. `existing`
 /// lists every path in the vault, so collisions are found. Pure.
-///
-/// Not implemented yet: Gate 1 task B9.
 pub fn plan_batch(items: &[BatchItem], existing: &[String], op: &BatchOp) -> BatchPlan {
     crate::ops::plan(items, existing, op)
 }
@@ -391,38 +369,28 @@ pub enum Axis {
 }
 
 /// Cut out a rectangle. `OutOfBounds` if it is empty or leaves the image. Pure.
-///
-/// Not implemented yet: Gate 1 task B9.
 pub fn crop(raster: &Raster, rect: Rect) -> Result<Raster, MediaError> {
     crate::ops::crop(raster, rect)
 }
 
 /// Rotate clockwise by `quarter_turns` times 90 degrees (any number; it wraps at 4). Pure.
-///
-/// Not implemented yet: Gate 1 task B9.
 pub fn rotate90(raster: &Raster, quarter_turns: u32) -> Raster {
     crate::ops::rotate(raster, quarter_turns)
 }
 
 /// Mirror the image. Pure.
-///
-/// Not implemented yet: Gate 1 task B9.
 pub fn flip(raster: &Raster, axis: Axis) -> Raster {
     crate::ops::flip(raster, axis)
 }
 
 /// Scale to exactly `width` by `height` (at least 1 each). The filter is the implementation's
 /// choice; a solid-color image stays solid. Pure.
-///
-/// Not implemented yet: Gate 1 task B9.
 pub fn resize(raster: &Raster, width: u32, height: u32) -> Raster {
     crate::ops::resize(raster, width, height)
 }
 
 /// The largest centered rectangle of a `ratio_w : ratio_h` aspect inside `width` by `height`
 /// (fixed-aspect crop). Sides are rounded down; ties favor the left and top. Pure.
-///
-/// Not implemented yet: Gate 1 task B9.
 pub fn fixed_aspect_rect(width: u32, height: u32, ratio_w: u32, ratio_h: u32) -> Rect {
     crate::ops::fixed_aspect(width, height, ratio_w, ratio_h)
 }

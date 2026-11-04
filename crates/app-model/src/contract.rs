@@ -136,8 +136,6 @@ pub trait Registry {
 }
 
 /// Create an empty registry.
-///
-/// Not implemented yet: Gate 1 task B12.
 pub fn new_registry() -> Box<dyn Registry> {
     crate::registry::create()
 }
@@ -175,16 +173,12 @@ pub enum KeymapError {
 /// Read a chord: parts joined by `+`, modifiers in any order and any case (`ctrl`, `alt`, `shift`,
 /// `super`, `mod`), then the key. `Mod+b` is Ctrl and `B`. Exactly one key; a chord with no key or
 /// two keys is an error. Pure.
-///
-/// Not implemented yet: Gate 1 task B12.
 pub fn parse_chord(text: &str) -> Result<Chord, KeymapError> {
     crate::keymap::parse_chord(text)
 }
 
 /// Write a chord canonically: `Ctrl+Alt+Shift+Super+Key`, only the modifiers that are held, in that
 /// order, so equal chords have equal text. Pure.
-///
-/// Not implemented yet: Gate 1 task B12.
 pub fn chord_text(chord: &Chord) -> String {
     crate::keymap::chord_to_text(chord)
 }
@@ -231,8 +225,6 @@ pub trait Keymap {
 
 /// Build a keymap. Overrides for unknown commands are kept but have no effect `[A]`. A default
 /// binding that does not parse is ignored.
-///
-/// Not implemented yet: Gate 1 task B12.
 pub fn new_keymap(
     commands: &[CommandSpec],
     overrides: &[(String, Option<Chord>)],
@@ -242,15 +234,11 @@ pub fn new_keymap(
 
 /// Write overrides as `hotkeys.toml`: a `[bindings]` table with `"command.id" = "Ctrl+K"`, and an
 /// empty string for an unbound command. Pure.
-///
-/// Not implemented yet: Gate 1 task B12.
 pub fn overrides_to_toml(overrides: &[(String, Option<Chord>)]) -> String {
     crate::keymap::to_toml(overrides)
 }
 
 /// Read `hotkeys.toml`. Pure.
-///
-/// Not implemented yet: Gate 1 task B12.
 pub fn overrides_from_toml(text: &str) -> Result<Vec<(String, Option<Chord>)>, KeymapError> {
     crate::keymap::from_toml(text)
 }
@@ -310,15 +298,11 @@ pub trait SettingsDoc {
 }
 
 /// Read a settings layer from TOML.
-///
-/// Not implemented yet: Gate 1 task B12.
 pub fn parse_settings(text: &str) -> Result<Box<dyn SettingsDoc>, SettingsError> {
     crate::settings::parse(text)
 }
 
 /// The built-in defaults as a layer: every key of [`known_settings`] with its default.
-///
-/// Not implemented yet: Gate 1 task B12.
 pub fn default_settings() -> Box<dyn SettingsDoc> {
     crate::settings::defaults()
 }
@@ -326,8 +310,6 @@ pub fn default_settings() -> Box<dyn SettingsDoc> {
 /// The effective value of `key`: the highest layer that sets it. `layers` run from lowest to highest
 /// precedence: defaults, user-global, vault (REQ-SET-1). A layer with a value of the wrong type for a
 /// known key is skipped for that key `[A]`.
-///
-/// Not implemented yet: Gate 1 task B12.
 pub fn resolve_setting(layers: &[&dyn SettingsDoc], key: &str) -> Option<Value> {
     crate::settings::resolve(layers, key)
 }
@@ -350,8 +332,6 @@ pub struct SettingSpec {
 /// `fonts.code` and `fonts.ui` (each `""`, meaning the system default, and independent of each
 /// other), and `editor.line_length` (80 characters, 0 for no limit, up to 400). More follow with
 /// their features. Pure.
-///
-/// Not implemented yet: Gate 1 task B12.
 pub fn known_settings() -> Vec<SettingSpec> {
     crate::settings::known()
 }
@@ -451,31 +431,23 @@ pub enum ThemeProblem {
 }
 
 /// The WCAG contrast ratio of two opaque colors, from 1.0 to 21.0. Pure.
-///
-/// Not implemented yet: Gate 1 task B12.
 pub fn contrast_ratio(a: Rgba, b: Rgba) -> f64 {
     crate::theme::contrast(a, b)
 }
 
 /// Check a theme (REQ-SET-2: theme token validation). Empty means valid. Pure.
-///
-/// Not implemented yet: Gate 1 task B12.
 pub fn validate_theme(theme: &Theme) -> Vec<ThemeProblem> {
     crate::theme::validate(theme)
 }
 
 /// Read a theme from its token file: `id`, `kind` (`light`, `dark`, `high-contrast`), `code_theme`,
 /// `type_scale`, `spacing_scale`, and a `[colors]` table of `name = "#rrggbb"` or `"#rrggbbaa"`.
-///
-/// Not implemented yet: Gate 1 task B12.
 pub fn theme_from_toml(text: &str) -> Result<Theme, ThemeError> {
     crate::theme::from_toml(text)
 }
 
 /// The themes that ship: light, dark and high contrast, in that order (REQ-SET-2). Each is valid and
 /// also defines the terminal-style palette tokens `cursor` and `ansi-0` to `ansi-15` (REQ-VIS-5).
-///
-/// Not implemented yet: Gate 1 task B12.
 pub fn builtin_themes() -> Vec<Theme> {
     crate::theme::builtin()
 }
@@ -483,8 +455,6 @@ pub fn builtin_themes() -> Vec<Theme> {
 /// Pick the theme to show. A system high-contrast request wins over the mode; otherwise `Light` and
 /// `Dark` pick the first built-in of that kind and `Auto` follows `system_dark`. `themes` is searched
 /// in order. `None` if no theme has the kind needed.
-///
-/// Not implemented yet: Gate 1 task B12.
 pub fn select_theme(
     mode: ThemeMode,
     system_dark: bool,
@@ -507,15 +477,11 @@ pub struct Catalog {
 
 /// Fill in a message: each `{name}` is replaced by the argument of that name; a placeholder with no
 /// argument stays as written; `{{` and `}}` are literal braces `[A]`. Pure.
-///
-/// Not implemented yet: Gate 1 task B12.
 pub fn format_message(template: &str, args: &[(&str, &str)]) -> String {
     crate::messages::format(template, args)
 }
 
 /// The message for `id`, `None` if the catalog lacks it. Pure.
-///
-/// Not implemented yet: Gate 1 task B12.
 pub fn lookup<'a>(catalog: &'a Catalog, id: &str) -> Option<&'a str> {
     crate::messages::lookup(catalog, id)
 }
@@ -523,23 +489,17 @@ pub fn lookup<'a>(catalog: &'a Catalog, id: &str) -> Option<&'a str> {
 /// The pseudo-locale (`en-XA`) of a catalog: every letter of the text becomes an accented lookalike,
 /// the text is wrapped in `[` and `]`, and placeholders such as `{name}` are untouched. A string in
 /// the interface that does not look like this was hard-coded (REQ-SET-4). Pure.
-///
-/// Not implemented yet: Gate 1 task B12.
 pub fn pseudo_localize(catalog: &Catalog) -> Catalog {
     crate::messages::pseudo_localize(catalog)
 }
 
 /// The ids `base` has that `other` lacks, sorted. Pure.
-///
-/// Not implemented yet: Gate 1 task B12.
 pub fn missing_messages(base: &Catalog, other: &Catalog) -> Vec<String> {
     crate::messages::missing(base, other)
 }
 
 /// Whether a locale is written right to left, so the interface mirrors (Arabic, Hebrew, Persian and
 /// Urdu; the region and script parts of the tag are ignored). Pure.
-///
-/// Not implemented yet: Gate 1 task B12.
 pub fn is_rtl(locale: &str) -> bool {
     crate::messages::is_rtl(locale)
 }

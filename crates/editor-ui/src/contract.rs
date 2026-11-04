@@ -66,8 +66,6 @@ pub struct AccessTree {
 
 /// Build the accessibility tree from an editor's display map, decorations and selections. Pure in
 /// the sense that it changes nothing.
-///
-/// Not implemented yet: Gate 1 task B13.
 pub fn access_tree(editor: &dyn Editor) -> AccessTree {
     crate::a11y::tree(editor)
 }
@@ -100,8 +98,6 @@ pub trait ImeSession {
 }
 
 /// Start a session.
-///
-/// Not implemented yet: Gate 1 task B13.
 pub fn new_ime_session() -> Box<dyn ImeSession> {
     crate::a11y::new_ime()
 }
@@ -119,8 +115,6 @@ pub trait SpellChecker: Send + Sync {
 /// sent to the checker: code spans, code blocks, URLs and link destinations, frontmatter, math,
 /// HTML and wikilink targets are skipped, while the text of a link and of a wikilink alias is
 /// checked `[A]`. The checker sees each piece of prose separately, so a word is never cut by markup.
-///
-/// Not implemented yet: Gate 1 task B13.
 pub fn spell_issues(editor: &dyn Editor, checker: &dyn SpellChecker) -> Vec<Range<usize>> {
     crate::a11y::spell_issues(editor, checker)
 }
@@ -140,8 +134,6 @@ pub enum FontRole {
 
 /// The font role of text with this style in the editor: `Code` if the style is code, `Prose`
 /// otherwise. Interface chrome is `Ui`, and is chosen by the caller, never by this function. Pure.
-///
-/// Not implemented yet: Gate 1 task B13.
 pub fn editor_font_role(style: &MarkStyle) -> FontRole {
     crate::a11y::font_role(style)
 }
