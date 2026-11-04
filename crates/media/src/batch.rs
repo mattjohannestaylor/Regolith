@@ -4,8 +4,9 @@
 use std::io::Cursor;
 
 use image::codecs::jpeg::{JpegDecoder, JpegEncoder};
+use image::codecs::webp::{WebPDecoder, WebPEncoder};
 use image::metadata::Orientation;
-use image::{DynamicImage, ImageDecoder, RgbaImage};
+use image::{DynamicImage, ExtendedColorType, ImageDecoder, RgbaImage};
 
 use crate::contract::{BatchOp, BatchPlan, BatchStep, MediaError, Raster, RasterFormat};
 use crate::photo::normalize_jpeg;
@@ -39,6 +40,8 @@ fn sniff(bytes: &[u8]) -> Option<RasterFormat> {
         Some(RasterFormat::Png)
     } else if bytes.starts_with(&[0xFF, 0xD8]) {
         Some(RasterFormat::Jpeg)
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some(RasterFormat::WebP)
     } else {
         None
     }
@@ -57,12 +60,32 @@ fn decode_jpeg(bytes: &[u8]) -> Result<Raster, MediaError> {
     Raster::new(width, height, rgba.into_raw()).ok_or_else(|| MediaError::Decode("bad frame".into()))
 }
 
+/// A WebP (lossless or lossy, as the `image` crate reads it) as pixels.
+fn decode_webp(bytes: &[u8]) -> Result<Raster, MediaError> {
+    let decoder =
+        WebPDecoder::new(Cursor::new(bytes)).map_err(|e| MediaError::Decode(e.to_string()))?;
+    let image = DynamicImage::from_decoder(decoder).map_err(|e| MediaError::Decode(e.to_string()))?;
+    let rgba = image.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    Raster::new(width, height, rgba.into_raw()).ok_or_else(|| MediaError::Decode("bad frame".into()))
+}
+
 fn decode(bytes: &[u8]) -> Result<Raster, MediaError> {
     match sniff(bytes) {
         Some(RasterFormat::Png) => crate::png::decode(bytes),
         Some(RasterFormat::Jpeg) => decode_jpeg(bytes),
-        _ => Err(MediaError::Unsupported("a batch run reads only PNG and JPEG".into())),
+        Some(RasterFormat::WebP) => decode_webp(bytes),
+        _ => Err(MediaError::Unsupported("a batch run reads only PNG, JPEG and WebP".into())),
     }
+}
+
+/// Lossless WebP (VP8L). The `image` crate's encoder has no lossy mode (D89), so the quality does not apply.
+fn encode_webp_lossless(raster: &Raster) -> Result<Vec<u8>, MediaError> {
+    let mut out = Vec::new();
+    WebPEncoder::new_lossless(&mut out)
+        .encode(&raster.rgba, raster.width, raster.height, ExtendedColorType::Rgba8)
+        .map_err(|e| MediaError::Encode(e.to_string()))?;
+    Ok(out)
 }
 
 fn encode_jpeg(raster: &Raster, quality: u8) -> Result<Vec<u8>, MediaError> {
@@ -81,6 +104,7 @@ fn encode(raster: &Raster, target: RasterFormat, quality: u8) -> Result<Vec<u8>,
     match target {
         RasterFormat::Png => Ok(crate::png::encode(raster)),
         RasterFormat::Jpeg => encode_jpeg(raster, quality),
+        RasterFormat::WebP => encode_webp_lossless(raster),
         other => Err(MediaError::Unsupported(format!("{other:?} output is not built yet"))),
     }
 }
@@ -93,8 +117,10 @@ fn convert_step(op: &BatchOp, bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
             // A JPEG is re-encoded at the new quality with its orientation applied and its metadata gone.
             Some(RasterFormat::Jpeg) => normalize_jpeg(bytes, quality),
             // PNG is lossless: the quality does not apply, the file is simply encoded again.
+            // PNG and WebP here are lossless too: the quality does not apply, the file is encoded again.
             Some(RasterFormat::Png) => encode(&decode(bytes)?, RasterFormat::Png, quality),
-            _ => Err(MediaError::Unsupported("a batch run reads only PNG and JPEG".into())),
+            Some(RasterFormat::WebP) => encode(&decode(bytes)?, RasterFormat::WebP, quality),
+            _ => Err(MediaError::Unsupported("a batch run reads only PNG, JPEG and WebP".into())),
         },
     }
 }

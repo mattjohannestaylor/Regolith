@@ -1687,3 +1687,50 @@ fn req_tpl_3_a_new_note_from_a_template_is_written_with_the_expanded_text() {
         "[A] an existing note is never overwritten"
     );
 }
+
+// ---- REQ-IMG-2: a batch run through the session (D89) ----------------------------------------------
+
+#[test]
+fn req_img_2_a_batch_run_equals_its_dry_run_and_links_follow_extension_changes() {
+    use regolith_markdown_media::{BatchItem, BatchOp, Raster, RasterFormat, encode_png, plan_batch};
+    let mut e = env();
+    // A PNG and a note that embeds it. The vault is a repository, so the batch takes a snapshot first.
+    let png = encode_png(&Raster::from_fn(8, 6, |x, y| [x as u8 * 30, y as u8 * 40, 90, 255]));
+    let dir = git_vault(&[("ref.md", "see ![[pic.png]] here\n")]);
+    dir.write("pic.png", &png).expect("write the image");
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let op = BatchOp::Convert(RasterFormat::WebP);
+    // The dry run: the same plan the session builds from the vault's files.
+    let existing: Vec<String> = vec!["pic.png".to_string(), "ref.md".to_string()];
+    let items: Vec<BatchItem> = existing.iter().map(|p| BatchItem { path: p.clone() }).collect();
+    let plan = plan_batch(&items, &existing, &op);
+    let planned: Vec<(String, String)> = plan
+        .steps
+        .iter()
+        .map(|st| (st.path.clone(), st.new_path.clone().expect("a conversion renames the file")))
+        .collect();
+    let report = s.image_batch(&op).expect("the batch runs");
+    assert!(report.failed.is_empty(), "no step fails: {:?}", report.failed);
+    assert_eq!(report.converted, planned, "the run does exactly what the dry run listed");
+    assert!(dir.path().join("pic.webp").exists(), "the converted file exists");
+    assert!(!dir.path().join("pic.png").exists(), "the old file is gone");
+    assert_eq!(
+        dir.read("ref.md").expect("read"),
+        b"see ![[pic.webp]] here\n",
+        "the link follows the extension change"
+    );
+    let vcs = s.vcs().expect("the vault is in a repository");
+    let snapshots = vcs.snapshots().expect("snapshots");
+    assert_eq!(snapshots.len(), 1, "one snapshot, taken before the batch");
+    assert_eq!(
+        snapshots[0].trigger,
+        SnapshotTrigger::BeforeBulk("image batch".to_string())
+    );
+    let before = vcs
+        .file_at(&snapshots[0].commit, &vp("pic.png"))
+        .expect("file_at")
+        .expect("the PNG was in the snapshot");
+    assert_eq!(before, png, "the snapshot holds the PNG exactly as it was");
+}
+

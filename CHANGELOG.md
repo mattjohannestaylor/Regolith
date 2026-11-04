@@ -3,6 +3,87 @@
 Notable changes to Regolith. The version is `[workspace.package] version` in `Cargo.toml`. Before 0.2.2 the
 per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there and links back to them.
 
+## 0.2.20 - 2026-11-03
+
+Steps B and C of the brief: the REQ-IMG work that can be written without a build, the batch test through the session,
+and the SVG golden checks. Written, not compiled, not run (D54). The golden images are not generated; see
+`crates/media/tests/golden/README.md`.
+
+### Added
+
+- `crates/media/Cargo.toml`: the `image` crate's `webp` feature. Lossless WebP only (D89): the crate's encoder has no
+  lossy mode, and `image-webp` 0.2.4 (the version `Cargo.lock` already lists) has no lossy encoder either.
+- `crates/media/src/batch.rs`: WebP is read (lossless or lossy, as the crate reads it) and written lossless, for
+  `Convert(WebP)`. `Compress` re-encodes a WebP losslessly, as it does a PNG.
+- `crates/media/src/edit.rs` (exported; D89):
+  - `rotate_free(raster, degrees, background)`: nearest-neighbour rotation on a grown canvas; whole quarter turns call
+    `rotate90`, so they are exact.
+  - `Annotation` (line, rectangle, ellipse, pen, highlighter, blur, pixelate, numbered marker) and `draw` and
+    `apply_annotations`.
+  - `EditSession`: undo and redo, one step per change, a new change clears the redo steps. It has `apply`, `commit`,
+    `annotate`, `rotate_free`, `flip` and `resize`.
+  - Unit tests for each operation in the module.
+- `crates/media/tests/acceptance.rs`:
+  - `req_img_1_photographs_become_lossy_webp_or_jpeg_within_the_size_tolerance` (replaces the stub of that name).
+  - `req_img_1_flat_images_stay_lossless_as_webp`: PNG to WebP to PNG, pixel-exact.
+  - `req_img_4_a_quarter_turn_given_as_an_angle_is_the_exact_quarter_turn`.
+  - `req_img_4_undo_and_redo_restore_each_step_and_a_new_change_clears_redo`.
+  - `req_img_4_editor_annotations_are_pixel_stable` and `req_img_4_free_rotation_is_pixel_stable`: golden checks.
+  - `req_draw_1_the_drawing_keeps_its_colours_at_two_sizes`: a real check, not a golden.
+  - `req_draw_1_svg_golden_scene_is_pixel_stable`: a golden check.
+- `crates/media/tests/golden/README.md`: how the goldens are made and checked by eye.
+- `crates/workspace/tests/acceptance.rs`: `req_img_2_a_batch_run_equals_its_dry_run_and_links_follow_extension_changes`
+  (the stub of that name in `media` is deleted). It builds a git vault with a PNG and a note that embeds it, plans the
+  batch with `plan_batch`, runs `Session::image_batch`, and checks that the report equals the plan, the file is renamed,
+  the embed link now reads `pic.webp`, and the snapshot holds the original PNG bytes.
+- `DECISIONS.md` D89.
+- `.gitignore`: `golden-failures/`, where the golden harness writes failure images.
+
+### Changed
+
+- Removed the stub `req_img_1_photographs_...` from `crates/media/tests/acceptance_pending.rs` (a real test of that name
+  now exists) and the stub `req_img_2_a_batch_run_equals_...` from the same file.
+
+### Coverage (honest)
+
+- REQ-IMG-1 (lossy size tolerance): JPEG only. WebP output is lossless, so the spec's "lossy WebP or JPEG" is met
+  with JPEG. The 75% size bound is `[A]`: it is a guess at what a noisy 160 by 120 photograph does at quality 90, and
+  it has not been measured.
+- REQ-IMG-2: the dry-run equality, the link update and the snapshot have a test each. The workspace test runs in a git
+  repository; a vault without git skips the snapshot, as the code does.
+- REQ-IMG-4: the operations exist and have unit tests. The annotation and rotation golden images do not exist yet, so
+  the stub `req_img_4_annotation_tools_and_free_rotation_match_golden_images` stays pending until they are generated and
+  committed. The stub is deleted then, not before.
+- REQ-DRAW-1: the colour check is a real test. The SVG golden does not exist yet; the stub
+  `req_draw_1_svg_renders_match_golden_images` stays pending for the same reason.
+- Not done, REQ-IMG-4: the text annotation (needs an outline font; the bundled test fonts arrive with `editor-ui`),
+  "replace takes a snapshot" and "save as new" (window work, step E).
+- Not done, REQ-IMG-1: lossy WebP. It needs a libwebp binding, which is not approved (D89).
+
+### Assumptions to check when it compiles
+
+- `image::codecs::webp::WebPEncoder::new_lossless(&mut out).encode(&buf, w, h, ExtendedColorType::Rgba8)` takes the
+  buffer by reference and `self` by value, as read in the published 0.25.10 source.
+- `image::codecs::webp::WebPDecoder::new(Cursor)` and `DynamicImage::from_decoder` for WebP, as above.
+- `normalize_jpeg(&bytes, 40)` in the lower-quality check returns `Result<Vec<u8>, MediaError>`.
+- The golden tests use `Tolerance::SMALL`. If a golden is ever off by more than that on another machine, it is a real
+  change to explain, not a tolerance to widen.
+- The `draw` function name does not clash with anything the crate re-exports (checked by grep; none found).
+
+### Verification
+
+```
+cargo xtask logged cargo test -p regolith-markdown-media --test acceptance req_img
+cargo xtask logged cargo test -p regolith-markdown-media --lib edit
+cargo xtask logged cargo test -p regolith-markdown-workspace --test acceptance req_img_2
+python3 scripts/check_traceability.py
+```
+
+Expected before the goldens exist: the four `req_img_4_*` and `req_draw_1_svg_golden*` golden tests fail with
+`golden ... is missing`; everything else passes. Then generate the goldens as `crates/media/tests/golden/README.md`
+says, review them by eye, and rerun. `check_arch.py` should still pass: the only new edge is in `media`'s own
+dependencies, which are unchanged apart from the feature.
+
 ## 0.2.19 - 2026-11-03
 
 Step A of the 0.2.18 handover brief: the stale "Not implemented yet" doc comments are removed. Written, not compiled,

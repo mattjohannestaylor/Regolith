@@ -9,3 +9,6 @@
 
 # run logs (cargo xtask logged)
 Logs/
+
+# golden-image failure artifacts (testkit GoldenStore writes them here)
+golden-failures/

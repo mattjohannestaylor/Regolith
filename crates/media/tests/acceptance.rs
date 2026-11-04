@@ -17,6 +17,13 @@ use regolith_markdown_media::{
     image_link, ingest, plan_batch, resize, rotate90, set_link_width, target_size,
 };
 use regolith_markdown_testkit::images::encode_png_gray;
+use regolith_markdown_testkit::golden::{GoldenStore, Image as GoldenImage, Tolerance};
+
+// Items added for D89 (lossless WebP, editor operations, golden images).
+use regolith_markdown_media::{
+    Annotation, EditSession, apply_annotations, decode_png, encode_png, normalize_jpeg, rasterize_svg,
+    rotate_free, run_batch,
+};
 
 // ---- detection (REQ-DRAW-2 to 4, REQ-IMG-1 step 1) --------------------------------------------------
 
@@ -909,5 +916,192 @@ fn req_img_2_a_batch_run_does_exactly_the_steps_of_its_dry_run() {
         plan.steps.iter().all(|s| s.new_path.as_deref() != Some("a/photo.png")),
         "the plan does not write over a taken name"
     );
+}
+
+// ---- REQ-IMG-1: encoding by policy (D89) ------------------------------------------------------------
+
+/// A deterministic photograph: a smooth gradient with a little noise, so it is neither flat colour nor
+/// random. The noise comes from a fixed linear congruential generator, so every run sees the same pixels.
+fn photo_fixture(w: u32, h: u32) -> Raster {
+    let mut state: u32 = 0x9e37_79b9;
+    let noise: Vec<i32> = (0..w * h)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 29) as i32 - 4
+        })
+        .collect();
+    Raster::from_fn(w, h, |x, y| {
+        let n = noise[(y * w + x) as usize];
+        let r = (x * 255 / w) as i32 + n;
+        let g = (y * 255 / h) as i32 + n;
+        let b = ((x + y) * 127 / (w + h)) as i32 + n;
+        [
+            r.clamp(0, 255) as u8,
+            g.clamp(0, 255) as u8,
+            b.clamp(0, 255) as u8,
+            255,
+        ]
+    })
+}
+
+/// Run a one-file batch on `bytes` named `name`, converting to `target`, and return the output bytes.
+/// Conversions to JPEG use the batch's fixed quality.
+fn convert_one(name: &str, bytes: Vec<u8>, target: RasterFormat) -> Vec<u8> {
+    let items = [BatchItem { path: name.to_string() }];
+    let existing = vec![name.to_string()];
+    let op = BatchOp::Convert(target);
+    let plan = plan_batch(&items, &existing, &op);
+    let run = run_batch(&plan, &op, |p| (p == name).then(|| bytes.clone()));
+    assert!(run.failed.is_empty(), "the batch failed: {:?}", run.failed);
+    assert_eq!(run.done.len(), 1, "one file was converted");
+    run.done[0].bytes.clone()
+}
+
+#[test]
+fn req_img_1_photographs_become_lossy_webp_or_jpeg_within_the_size_tolerance() {
+    // D89: the lossy output is JPEG. The image crate's WebP encoder is lossless only, so WebP output is
+    // lossless here. The size tolerance [A] is: a photograph becomes JPEG at most 75% of its PNG size, and
+    // a lower quality is never larger than a higher one.
+    let photo = photo_fixture(160, 120);
+    let png = encode_png(&photo);
+    let jpeg = convert_one("photo.png", png.clone(), RasterFormat::Jpeg);
+    assert!(
+        jpeg.len() * 100 <= png.len() * 75,
+        "the JPEG is {} bytes, the PNG {} bytes; allowed: 75%",
+        jpeg.len(),
+        png.len()
+    );
+    assert!(jpeg.starts_with(&[0xFF, 0xD8]), "the output is a JPEG");
+    let lower = normalize_jpeg(&jpeg, 40).expect("a JPEG re-encodes at quality 40");
+    assert!(
+        lower.len() <= jpeg.len(),
+        "quality 40 ({} bytes) is not larger than the batch's quality ({} bytes)",
+        lower.len(),
+        jpeg.len()
+    );
+}
+
+#[test]
+fn req_img_1_flat_images_stay_lossless_as_webp() {
+    // A flat screenshot-like image goes PNG to WebP to PNG and comes back with the same pixels.
+    let flat = Raster::from_fn(64, 48, |x, y| {
+        if (x / 8 + y / 8) % 2 == 0 {
+            [255, 255, 255, 255]
+        } else {
+            [30, 90, 200, 255]
+        }
+    });
+    let webp = convert_one("flat.png", encode_png(&flat), RasterFormat::WebP);
+    assert!(
+        webp.len() >= 12 && &webp[0..4] == b"RIFF" && &webp[8..12] == b"WEBP",
+        "the output is a WebP container"
+    );
+    let back = convert_one("flat.webp", webp, RasterFormat::Png);
+    let decoded = decode_png(&back).expect("a PNG the crate wrote decodes");
+    assert_eq!(decoded, flat, "WebP is lossless here: the pixels round-trip exactly");
+}
+
+// ---- REQ-IMG-4: editor operations (D89) -------------------------------------------------------------
+
+/// Compare a raster with a golden image (PNG under `tests/golden/`). Update with
+/// `REGOLITH_UPDATE_GOLDENS=1 cargo test -p regolith-markdown-media --test acceptance`, then review.
+fn golden_check(name: &str, raster: &Raster) {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    let store = GoldenStore::new(&dir);
+    let image = GoldenImage {
+        width: raster.width,
+        height: raster.height,
+        rgba: raster.rgba.clone(),
+    };
+    if let Err(e) = store.check(name, &image, &Tolerance::SMALL) {
+        panic!("{e}");
+    }
+}
+
+#[test]
+fn req_img_4_a_quarter_turn_given_as_an_angle_is_the_exact_quarter_turn() {
+    let r = Raster::from_fn(3, 2, |x, y| [x as u8, y as u8, 7, 255]);
+    assert_eq!(rotate_free(&r, 90.0, [0; 4]), rotate90(&r, 1));
+    assert_eq!(rotate_free(&r, 270.0, [0; 4]), rotate90(&r, 3));
+    assert_eq!(rotate_free(&r, -90.0, [0; 4]), rotate90(&r, 3));
+}
+
+#[test]
+fn req_img_4_undo_and_redo_restore_each_step_and_a_new_change_clears_redo() {
+    let base = Raster::from_fn(4, 4, |x, _| [x as u8 * 60, 0, 0, 255]);
+    let mut s = EditSession::new(base.clone());
+    s.flip(Axis::Horizontal);
+    let flipped = s.current().clone();
+    s.annotate(&[Annotation::Marker { center: (2.0, 2.0), number: 3, radius: 2.0, color: [0, 0, 255, 255] }]);
+    let marked = s.current().clone();
+    assert!(s.undo());
+    assert_eq!(s.current(), &flipped, "undo goes back one step");
+    assert!(s.redo());
+    assert_eq!(s.current(), &marked, "redo goes forward one step");
+    assert!(s.undo());
+    s.resize(2, 2);
+    assert!(!s.can_redo(), "a new change after an undo clears the redo steps");
+    assert!(s.undo(), "the resize can be undone");
+    assert_eq!(s.current(), &flipped, "and that goes back to the flipped image");
+    assert!(s.undo());
+    assert_eq!(s.current(), &base, "the start is restored");
+}
+
+#[test]
+fn req_img_4_editor_annotations_are_pixel_stable() {
+    // Golden: tests/golden/img/editor_annotations.png. Written and not yet generated (see CHANGELOG 0.2.20).
+    let base = Raster::from_fn(120, 90, |x, y| [(x * 2) as u8, (y * 2) as u8, 128, 255]);
+    let scene = apply_annotations(
+        &base,
+        &[
+            Annotation::Rectangle { rect: Rect { x: 6, y: 6, width: 40, height: 24 }, width: 2.0, color: [220, 30, 30, 255] },
+            Annotation::Ellipse { rect: Rect { x: 56, y: 6, width: 40, height: 24 }, width: 2.0, color: [30, 160, 30, 255] },
+            Annotation::Line { from: (6.5, 40.5), to: (110.5, 40.5), width: 3.0, color: [0, 0, 0, 255] },
+            Annotation::Pen { points: vec![(10.0, 60.0), (30.0, 50.0), (50.0, 70.0), (70.0, 55.0)], width: 2.0, color: [255, 255, 255, 255] },
+            Annotation::Highlighter { points: vec![(60.0, 75.0), (110.0, 75.0)], width: 8.0, color: [255, 230, 0, 110] },
+            Annotation::Blur { rect: Rect { x: 90, y: 50, width: 20, height: 20 }, radius: 3 },
+            Annotation::Pixelate { rect: Rect { x: 0, y: 80, width: 30, height: 10 }, block: 4 },
+            Annotation::Marker { center: (100.0, 20.0), number: 12, radius: 9.0, color: [20, 20, 200, 255] },
+        ],
+    );
+    golden_check("img/editor_annotations", &scene);
+}
+
+#[test]
+fn req_img_4_free_rotation_is_pixel_stable() {
+    // Golden: tests/golden/img/free_rotation_30.png.
+    let src = Raster::from_fn(40, 30, |x, y| {
+        if (x / 5 + y / 5) % 2 == 0 { [250, 250, 250, 255] } else { [10, 40, 90, 255] }
+    });
+    golden_check("img/free_rotation_30", &rotate_free(&src, 30.0, [255, 255, 255, 0]));
+}
+
+// ---- REQ-DRAW-1: SVG golden images (D89, step C of the 0.2.18 brief) -------------------------------
+
+/// A drawing with rectangles, a circle, a filled and stroked path, and a dashed line. No text: text
+/// needs fonts, and the golden must not depend on the machine's fonts.
+const GOLDEN_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60" viewBox="0 0 80 60">
+<rect x="4" y="4" width="32" height="20" fill="#2a6fdb"/>
+<circle cx="56" cy="16" r="12" fill="#e0a000"/>
+<path d="M4 56 L24 36 L36 48 L48 30 L76 56 Z" fill="#3c9a3c" stroke="#103010" stroke-width="2"/>
+<line x1="4" y1="44" x2="76" y2="44" stroke="#c02020" stroke-width="1.5" stroke-dasharray="3 2"/>
+</svg>"##;
+
+#[test]
+fn req_draw_1_the_drawing_keeps_its_colours_at_two_sizes() {
+    // The centre of the blue rectangle is the same colour at 1x and at 2x: scaling changes the size of the
+    // drawing, not its colours. The centres are well inside the shape, so antialiasing does not reach them.
+    let small = rasterize_svg(GOLDEN_SVG, 80, 60).expect("the drawing renders at 80 by 60");
+    let large = rasterize_svg(GOLDEN_SVG, 160, 120).expect("the drawing renders at 160 by 120");
+    assert_eq!(small.pixel(20, 14), [42, 111, 219, 255], "blue at 1x");
+    assert_eq!(large.pixel(40, 28), [42, 111, 219, 255], "blue at 2x");
+    assert_eq!(large.pixel(112, 32), [224, 160, 0, 255], "the circle's centre is amber at 2x");
+}
+
+#[test]
+fn req_draw_1_svg_golden_scene_is_pixel_stable() {
+    // Golden: tests/golden/svg/shapes_160x120.png. See tests/golden/README.md for how it is made.
+    let r = rasterize_svg(GOLDEN_SVG, 160, 120).expect("the drawing renders at 160 by 120");
+    golden_check("svg/shapes_160x120", &r);
 }
 

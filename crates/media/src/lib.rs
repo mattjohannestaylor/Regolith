@@ -11,6 +11,7 @@
 
 pub mod contract;
 mod batch;
+mod edit;
 mod ops;
 mod photo;
 mod png;
@@ -18,6 +19,7 @@ mod svg;
 mod thumbnail;
 
 pub use batch::*;
+pub use edit::*;
 pub use contract::*;
 pub use photo::*;
 pub use svg::*;
