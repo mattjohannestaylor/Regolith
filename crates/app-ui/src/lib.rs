@@ -29,7 +29,7 @@ mod templates;
 #[cfg(feature = "window")]
 mod window;
 
-pub use applog::{AppLog, KEEP_RUNS, default_log_dir, describe_key, install_panic_hook};
+pub use applog::{AppLog, KEEP_RUNS, default_log_dir, describe_key, install_panic_hook, user_settings_path};
 pub use catalog::english_catalog;
 pub use contract::*;
 pub use filetree::*;

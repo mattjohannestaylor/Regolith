@@ -253,12 +253,21 @@ pub struct BlockViews {
     cards: HashMap<String, Card>,
     outline: Vec<TocEntry>,
     actions: Rc<RefCell<Vec<CardAction>>>,
+    /// Rows a query block shows when it gives no `limit` (REQ-QRY-7). Set from the settings by `configure`.
+    query_limit: usize,
 }
 
 impl BlockViews {
     /// Views that draw with `timeout` (`blocks.timeout_ms`) and remember `capacity` drawings.
+    /// Apply the block settings (REQ-BLK-3, REQ-QRY-7): the drawing timeout and the default row limit.
+    pub fn configure(&mut self, timeout: Duration, query_limit: usize) {
+        self.renderer.set_timeout(timeout);
+        self.query_limit = query_limit;
+    }
+
     pub fn new(theme_id: &str, timeout: Duration, capacity: usize) -> BlockViews {
         BlockViews {
+            query_limit: regolith_markdown_blocks::query::DEFAULT_LIMIT,
             renderer: BlockRenderer::new(timeout, capacity),
             theme_id: theme_id.to_string(),
             queue: Vec::new(),
@@ -334,6 +343,7 @@ impl BlockViews {
             );
             let (kind, source, width) = (req.kind.clone(), req.source.clone(), req.width);
             let key = req.key.clone();
+            let query_limit = self.query_limit;
             self.renderer.want(key, &req.kind, &req.source, move |cancel: &AtomicBool| {
                 let theme = ChartTheme::default();
                 let now = std::time::SystemTime::now()
@@ -341,7 +351,7 @@ impl BlockViews {
                     .map(|d| d.as_secs() as i64)
                     .unwrap_or(0);
                 // Queries read the index the window supplies; until it is connected they report that.
-                let ctx = RenderContext { query_limit_default: regolith_markdown_blocks::query::DEFAULT_LIMIT, 
+                let ctx = RenderContext { query_limit_default: query_limit, 
                     theme: &theme,
                     width,
                     data: None,

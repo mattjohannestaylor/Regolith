@@ -30,7 +30,7 @@ use regolith_markdown_vault_core::{
 };
 use zorite_editor::{EditorEvent, EditorState};
 
-use crate::applog::{AppLog, default_log_dir, describe_key, install_panic_hook};
+use crate::applog::{AppLog, default_log_dir, describe_key, install_panic_hook, user_settings_path};
 use crate::blockviews::{BlockViews, CardAction, CardState, toggle_task_bytes, visible_rows};
 use crate::graphview::{self, LinkTo, NoteEntry};
 use crate::graphnav::{self, ClickAction, Viewport};
@@ -322,6 +322,29 @@ fn write_layout_cache(root: &std::path::Path, key: &str, positions: &Positions) 
     let _ = std::fs::write(&path, positions_to_text(positions));
 }
 
+/// The block settings for a vault (REQ-BLK-3, REQ-QRY-7): the drawing timeout and the default row limit. The vault's
+/// `.regolith/settings.toml` is read first, then the user's `settings.toml`, then the defaults. A file that is absent is
+/// normal; a file that does not parse is logged and skipped.
+fn load_block_settings(root: &std::path::Path, log: &AppLog) -> (Duration, usize) {
+    let mut layers: Vec<Box<dyn regolith_markdown_app_model::SettingsDoc>> = Vec::new();
+    let paths = [Some(root.join(".regolith").join("settings.toml")), user_settings_path()];
+    for path in paths.into_iter().flatten() {
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        match regolith_markdown_app_model::parse_settings(&text) {
+            Ok(doc) => layers.push(doc),
+            Err(e) => log.event("settings", &format!("{} was not read: {e:?}", path.display())),
+        }
+    }
+    layers.push(regolith_markdown_app_model::default_settings());
+    let refs: Vec<&dyn regolith_markdown_app_model::SettingsDoc> = layers.iter().map(|l| l.as_ref()).collect();
+    let timeout = regolith_markdown_app_model::block_timeout_ms(&refs).map_or(DEFAULT_BLOCK_TIMEOUT, Duration::from_millis);
+    let limit = regolith_markdown_app_model::query_limit_default(&refs)
+        .unwrap_or(regolith_markdown_blocks::query::DEFAULT_LIMIT);
+    (timeout, limit)
+}
+
 /// A window point as plain pixels.
 fn window_point(p: gpui::Point<gpui::Pixels>) -> (f32, f32) {
     (f32::from(p.x), f32::from(p.y))
@@ -580,7 +603,10 @@ impl RootView {
                     .unwrap_or_default();
                 view.log.event("vault", &format!("opened, {} files", view.files.len()));
                 view.vault = Some(vault);
-                // The index is what the graph reads. It lives in the vault's `.regolith/cache/index`, derived data.
+                // The block settings (REQ-BLK-3, REQ-QRY-7): the vault's settings file and the user's, over the defaults.
+        let (timeout, query_limit) = load_block_settings(&options.vault_root, &view.log);
+        view.blocks.borrow_mut().configure(timeout, query_limit);
+        // The index is what the graph reads. It lives in the vault's `.regolith/cache/index`, derived data.
                 let root = options.vault_root.clone();
                 match open_index(
                     Box::new(FsSource { root: root.clone(), globs: Vec::new() }),

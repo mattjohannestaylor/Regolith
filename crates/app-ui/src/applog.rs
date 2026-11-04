@@ -49,6 +49,11 @@ fn state_dir() -> Option<PathBuf> {
         })
 }
 
+/// The user's settings file (REQ-SET-1): `settings.toml` in the state folder. `None` when there is no state folder.
+pub fn user_settings_path() -> Option<PathBuf> {
+    state_dir().map(|d| d.join("settings.toml"))
+}
+
 /// The folder the logs go to when nothing else is said.
 pub fn default_log_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("REGOLITH_LOG_DIR").filter(|d| !d.is_empty()) {

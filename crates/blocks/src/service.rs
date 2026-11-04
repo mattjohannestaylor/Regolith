@@ -209,6 +209,11 @@ impl BlockRenderer {
         BlockRenderer { service: RenderService::new(timeout), cache: BlockCache::new(capacity), waiting: HashMap::new() }
     }
 
+    /// Change the drawing timeout, for the next render. Used when the settings are read after the window opens.
+    pub fn set_timeout(&mut self, timeout: Duration) {
+        self.service.set_timeout(timeout);
+    }
+
     /// Ask for the block once. Returns true when a job was started. Nothing is started for a key
     /// that is cached, or that is already being drawn.
     pub fn want(
