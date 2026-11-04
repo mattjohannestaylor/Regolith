@@ -1057,3 +1057,43 @@ fn req_ed_9_search_p95_at_50k_notes_is_within_budget() {
     );
 }
 
+// ---- REQ-ED-9: the quick switcher budget at 50k notes (0.2.33, benchmark) ----------------------------
+
+/// Benchmark: times each keystroke of the quick switcher over 50,000 note names. A keystroke does the work the
+/// switcher does: score every name against what is typed, keep the matches, and sort them best first. Run with
+/// `REGOLITH_BENCH=1 cargo test --release -p regolith-markdown-index --test acceptance req_ed_9_switcher -- --nocapture`.
+/// It prints and skips otherwise. The limit is the `switcher_p95_50k` budget of 7.5.
+#[test]
+fn req_ed_9_switcher_p95_at_50k_names_is_within_budget() {
+    if std::env::var_os("REGOLITH_BENCH").is_none() {
+        println!("REQ-ED-9 switcher benchmark skipped: set REGOLITH_BENCH=1 and run in release mode");
+        return;
+    }
+    let names: Vec<String> = (0..50_000u64)
+        .map(|i| format!("note {i} topic{}", i % 997))
+        .collect();
+    let typed = "note 4123 topic5";
+    let mut samples_ms: Vec<f64> = Vec::new();
+    for _round in 0..5 {
+        for end in 1..=typed.len() {
+            let prefix = &typed[..end];
+            let started = std::time::Instant::now();
+            let mut rows: Vec<(u32, &str)> = names
+                .iter()
+                .filter_map(|n| regolith_markdown_index::switch_match_score(prefix, n).map(|s| (s, n.as_str())))
+                .collect();
+            rows.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+            let _shown = rows.len().min(50);
+            samples_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+    samples_ms.sort_by(|a, b| a.partial_cmp(b).expect("no NaN in timings"));
+    let p95 = samples_ms[((samples_ms.len() as f64) * 0.95) as usize - 1];
+    let limit = regolith_markdown_app_model::budget("switcher_p95_50k").expect("the switcher budget is in the table").limit;
+    println!("switcher p95 over {} keystrokes: {p95:.2} ms (budget {limit:.0} ms)", samples_ms.len());
+    assert!(
+        regolith_markdown_app_model::within_budget("switcher_p95_50k", p95) == Some(true),
+        "switcher p95 {p95:.2} ms is over the {limit:.0} ms budget"
+    );
+}
+
