@@ -3,6 +3,41 @@
 Notable changes to Regolith. The version is `[workspace.package] version` in `Cargo.toml`. Before 0.2.2 the
 per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there and links back to them.
 
+## 0.2.39 - 2026-11-03
+
+The first step I reading of requirement text against code: the editor rows, starting with REQ-ED-1 and REQ-ED-3.
+Written, not compiled, not run (D54).
+
+### Added
+
+- `docs/contributor/reading-editor.md`: the reading. For REQ-ED-3 every write of a note in the window was located by
+  search, and each clause has a verdict. For REQ-ED-1 the verdict is "not implemented": the window has no editing-mode
+  switch, and `EditorMode` in `editor-core` is not reachable from the UI.
+
+### Changed
+
+- `crates/app-ui/src/window.rs`, SaveNote action: saves only when the note is dirty. A clean note is not rewritten with
+  the same bytes, which would touch its modification time. The action logs "nothing to save" otherwise.
+
+### Coverage (honest)
+
+- Step I covers the editor rows that this reading touched: REQ-ED-1 and REQ-ED-3. The other editor rows (ED-2, ED-4 to
+  ED-8, ED-10 to ED-14) are not yet read against their text. They are the next part of the reading.
+- REQ-ED-3 scrolling and mode switching have no test. Scrolling has no write path. Mode switching is not in the window,
+  so the clause is vacuous until it is.
+- The SaveNote guard is untested: it is window code.
+
+### Assumptions to check when it compiles
+
+- `this.dirty` is the field the save path already uses (it is, in `schedule_autosave` and `open_note`).
+
+### Verification
+
+```
+cargo xtask logged cargo check -p regolith-markdown-app-ui --features window
+python3 scripts/check_traceability.py
+```
+
 ## 0.2.38 - 2026-11-03
 
 The window reads the settings files, so the block timeout and the query row limit come from the user's settings. Written,

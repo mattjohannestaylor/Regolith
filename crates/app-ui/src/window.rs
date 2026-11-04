@@ -1835,7 +1835,12 @@ impl Render for RootView {
             }))
             .on_action(cx.listener(|this, _: &SaveNote, _window, cx| {
                 this.log.event("action", "SaveNote");
-                this.save(cx);
+                // A clean note is not written again: the same bytes would only touch its modification time (REQ-ED-3).
+                if this.dirty {
+                    this.save(cx);
+                } else {
+                    this.log.event("save", "nothing to save: the note has no changes");
+                }
             }))
             .on_action(cx.listener(|this, _: &ShowLocalGraph, _window, cx| {
                 this.log.event("action", "ShowLocalGraph");
