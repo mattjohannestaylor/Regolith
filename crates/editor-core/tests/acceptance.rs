@@ -798,9 +798,21 @@ fn req_ed_14_a_5_mb_note_opens_and_edits_within_budget() {
     samples.sort_by(|a, b| a.partial_cmp(b).expect("no NaN"));
     let p99 = samples[(samples.len() * 99) / 100];
     println!("REQ-ED-14: {bytes} bytes, {lines} lines; open {open_ms:.1} ms; edit p50 {:.2} ms, p99 {p99:.2} ms", samples[samples.len() / 2]);
-    // Budgets of 7.5: a 1 MB note opens in 300 ms, so 5 MB gets 5x that [A]; a keystroke has 16 ms [A].
-    assert!(open_ms <= 1500.0, "opening {bytes} bytes took {open_ms:.1} ms");
-    assert!(p99 <= 16.0, "edit p99 {p99:.2} ms");
+    // The budgets of 7.5 come from the table in app-model (REQ-ED-9). The table gives them for a 1 MB note. This
+    // benchmark runs on the 5 MB note, so the opening budget scales with size: 300 ms per MB. That scaling is an
+    // assumption [A], not a number the specification gives, and it is named here so that it can be changed.
+    let open_limit = regolith_markdown_app_model::budget("open_note_1mb")
+        .expect("the 1 MB budget is in the table")
+        .limit
+        * (bytes as f64 / 1_000_000.0).max(1.0);
+    let edit_limit = regolith_markdown_app_model::budget("key_latency_p99_1mb")
+        .expect("the keystroke budget is in the table")
+        .limit;
+    assert!(
+        open_ms <= open_limit,
+        "opening {bytes} bytes took {open_ms:.1} ms; the budget at this size is {open_limit:.0} ms"
+    );
+    assert!(p99 <= edit_limit, "edit p99 {p99:.2} ms; the budget is {edit_limit:.0} ms");
 }
 
 // ---- REQ-BLK-2: a registered block is drawn in place of its fence, and its source shows when the selection is in it

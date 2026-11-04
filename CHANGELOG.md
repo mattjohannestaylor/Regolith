@@ -3,6 +3,43 @@
 Notable changes to Regolith. The version is `[workspace.package] version` in `Cargo.toml`. Before 0.2.2 the
 per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there and links back to them.
 
+## 0.2.31 - 2026-11-03
+
+The editor benchmark reads its limits from the budget table of section 7.5. Written, not compiled, not run (D54).
+
+### Changed
+
+- `crates/editor-core/tests/acceptance.rs`, `req_ed_14_a_5_mb_note_opens_and_edits_within_budget`: the opening limit
+  and the keystroke limit come from `regolith_markdown_app_model::budget(...)`, not from numbers written in the test.
+  Before, the opening limit was a fixed 1500 ms and the keystroke limit a fixed 16 ms.
+- The opening limit scales with the note's size: 300 ms per megabyte of the 1 MB budget, so the 5 MB note gets
+  1500 ms. The specification gives the 1 MB number and says the budgets hold at 5 MB (AC-ED-7), but not how the
+  opening budget scales. The scaling is an assumption `[A]`, written in the test, so it can be changed.
+- `crates/editor-core/Cargo.toml`: `regolith-markdown-app-model` as a dev-dependency. `app-model` depends only on
+  `testkit`, so there is no cycle. `Cargo.lock` lists it for `editor-core`.
+
+### Coverage (honest)
+
+- REQ-ED-9 and REQ-ED-14: the benchmark now fails when it misses a budget from the table. It runs only with
+  `REGOLITH_BENCH=1` in release mode, so the numbers are the owner's to record.
+- Of the 19 budgets, only two have a benchmark (the 5 MB open and the keystroke). The other 17 have no benchmark code in
+  the repository yet: cold start, search, the switcher, the index build, the file-change-to-searchable time, idle memory
+  and CPU, the graph, the extra window, open today, git status and autosave. Each needs its benchmark written, or a
+  decision that it is measured outside the repository.
+- The stub `req_ed_9_pending` stays in `editor-ui`, for the same reason.
+
+### Assumptions to check when it compiles
+
+- `regolith_markdown_app_model::budget` returns `Option<&'static Budget>`, and `.limit` is `f64`.
+- `bytes` in the benchmark is the note's byte length (it is, `note.text.len()`).
+
+### Verification
+
+```
+REGOLITH_BENCH=1 cargo xtask logged cargo test --release -p regolith-markdown-editor-core --test acceptance req_ed_14_a -- --nocapture
+python3 scripts/check_traceability.py
+```
+
 ## 0.2.30 - 2026-11-03
 
 Closes two of the three requirements the audit found with no test. Written, not compiled, not run (D54).

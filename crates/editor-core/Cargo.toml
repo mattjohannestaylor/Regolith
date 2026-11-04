@@ -14,3 +14,5 @@ regolith-markdown-transforms = { path = "../md-transforms" }
 
 [dev-dependencies]
 regolith-markdown-testkit = { path = "../testkit" }
+# The budgets of 7.5 (REQ-ED-9) are read from the table in app-model; app-model depends only on testkit.
+regolith-markdown-app-model = { path = "../app-model" }
