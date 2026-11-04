@@ -778,3 +778,136 @@ fn the_ocr_corpus_images_decode_and_their_known_text_is_there() {
         }
     }
 }
+
+// ---- REQ-DRAW-1: SVG through resvg (D88) ----------------------------------------------------------------
+
+#[test]
+fn req_draw_1_a_simple_svg_rasterises_to_the_requested_size_and_colour() {
+    use regolith_markdown_media::rasterize_svg;
+    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10"><rect x="0" y="0" width="10" height="10" fill="#ff0000"/></svg>"##;
+    let r = rasterize_svg(svg, 20, 20).expect("a valid SVG renders");
+    assert_eq!((r.width, r.height), (20, 20));
+    let centre: usize = (10 * 20 + 10) * 4;
+    assert_eq!(&r.rgba[centre..centre + 4], &[255, 0, 0, 255], "the filled rectangle is red and opaque");
+    assert!(rasterize_svg(b"not an svg", 4, 4).is_err(), "damaged input is an error, not a blank image");
+    assert!(rasterize_svg(svg, 0, 4).is_err(), "an empty frame is out of bounds");
+}
+
+// ---- REQ-IMG-1 step 2: EXIF orientation applied, location removed (D88) -----------------------------------
+
+/// A JPEG of a left-to-right, top-to-bottom gradient. Red grows with x.
+fn gradient_jpeg(width: u32, height: u32) -> Vec<u8> {
+    use image::codecs::jpeg::JpegEncoder;
+    use image::{DynamicImage, Rgb, RgbImage};
+    let img = DynamicImage::ImageRgb8(RgbImage::from_fn(width, height, |x, y| {
+        Rgb([(x * 40) as u8, (y * 40) as u8, 0])
+    }));
+    let mut out = Vec::new();
+    JpegEncoder::new(&mut out).encode_image(&img).expect("encode the test photo");
+    out
+}
+
+/// An EXIF block: a little-endian TIFF with the orientation, and optionally a GPS pointer to a latitude
+/// reference, which is where a location lives.
+fn exif_block(orientation: u16, with_gps: bool) -> Vec<u8> {
+    let mut t: Vec<u8> = b"II".to_vec();
+    t.extend(42u16.to_le_bytes());
+    t.extend(8u32.to_le_bytes());
+    let entries: u16 = if with_gps { 2 } else { 1 };
+    t.extend(entries.to_le_bytes());
+    // Orientation: tag 0x0112, SHORT, count 1, value in the first two bytes of the field.
+    t.extend(0x0112u16.to_le_bytes());
+    t.extend(3u16.to_le_bytes());
+    t.extend(1u32.to_le_bytes());
+    t.extend(orientation.to_le_bytes());
+    t.extend([0, 0]);
+    let gps_offset = 8 + 2 + 12 * entries as u32 + 4;
+    if with_gps {
+        // GPS IFD pointer: tag 0x8825, LONG, count 1.
+        t.extend(0x8825u16.to_le_bytes());
+        t.extend(4u16.to_le_bytes());
+        t.extend(1u32.to_le_bytes());
+        t.extend(gps_offset.to_le_bytes());
+    }
+    t.extend(0u32.to_le_bytes()); // no next IFD
+    if with_gps {
+        // GPS IFD: GPSLatitudeRef = "N", ASCII, count 2, value inline.
+        t.extend(1u16.to_le_bytes());
+        t.extend(0x0001u16.to_le_bytes());
+        t.extend(2u16.to_le_bytes());
+        t.extend(2u32.to_le_bytes());
+        t.extend(b"N\0\0\0");
+        t.extend(0u32.to_le_bytes());
+    }
+    let mut out = b"Exif\0\0".to_vec();
+    out.extend(t);
+    out
+}
+
+/// Inserts an APP1 segment with `payload` right after the start-of-image marker.
+fn with_app1(jpeg: &[u8], payload: &[u8]) -> Vec<u8> {
+    let mut out = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    out.extend(((payload.len() + 2) as u16).to_be_bytes());
+    out.extend(payload);
+    out.extend(&jpeg[2..]);
+    out
+}
+
+#[test]
+fn req_img_1_exif_orientation_is_applied_and_location_is_stripped_from_jpeg() {
+    use regolith_markdown_media::{jpeg_exif_orientation, normalize_jpeg, strip_metadata};
+    use image::GenericImageView;
+    let (w, h) = (4u32, 2u32);
+    for orientation in 1..=8u16 {
+        let src = with_app1(&gradient_jpeg(w, h), &exif_block(orientation, true));
+        assert_eq!(jpeg_exif_orientation(&src), Some(orientation), "the test photo carries its orientation");
+        let out = normalize_jpeg(&src, 95).expect("a photo with orientation normalizes");
+        let (ow, oh) = image::load_from_memory(&out).expect("the output is a JPEG").dimensions();
+        let (ew, eh) = if orientation >= 5 { (h, w) } else { (w, h) };
+        assert_eq!((ow, oh), (ew, eh), "orientation {orientation} turns the pixels");
+        assert_eq!(jpeg_exif_orientation(&out), None, "orientation {orientation}: the tag is gone");
+        assert!(!out.windows(4).any(|x| x == b"Exif"), "orientation {orientation}: no EXIF block is left");
+        assert!(!out.windows(2).any(|x| x == [0xFF, 0xE1]), "orientation {orientation}: no APP1 segment is left");
+    }
+    // 180 degrees: the top-left of the output is the bottom-right of the input. Red there is 3 * 40.
+    let src = with_app1(&gradient_jpeg(w, h), &exif_block(3, false));
+    let out = image::load_from_memory(&normalize_jpeg(&src, 95).expect("normalize")).expect("decode").to_rgb8();
+    let red = out.get_pixel(0, 0).0[0] as i32;
+    assert!((red - 120).abs() < 40, "the top-left pixel moved: red {red}, want about 120");
+    // Metadata stripping alone removes the segments and leaves a decodable picture.
+    let stripped = strip_metadata(&src).expect("a JPEG");
+    assert!(!stripped.windows(4).any(|x| x == b"Exif"));
+    assert!(image::load_from_memory(&stripped).is_ok());
+}
+
+// ---- REQ-IMG-2: a batch run does exactly its dry run (D88) ----------------------------------------------
+
+#[test]
+fn req_img_2_a_batch_run_does_exactly_the_steps_of_its_dry_run() {
+    use regolith_markdown_media::{BatchItem, BatchOp, RasterFormat, plan_batch, run_batch};
+    let photo = gradient_jpeg(8, 8);
+    let items: Vec<BatchItem> = ["a/photo.jpg", "b/notes.md", "c/pic.jpeg"]
+        .iter()
+        .map(|p| BatchItem { path: p.to_string() })
+        .collect();
+    let existing: Vec<String> = ["a/photo.jpg", "b/notes.md", "c/pic.jpeg", "a/photo.png"]
+        .iter()
+        .map(|p| p.to_string())
+        .collect();
+    let op = BatchOp::Convert(RasterFormat::Png);
+    let plan = plan_batch(&items, &existing, &op);
+    let run = run_batch(&plan, &op, |_| Some(photo.clone()));
+    assert!(run.failed.is_empty(), "every step ran: {:?}", run.failed);
+    assert_eq!(run.done.len(), plan.steps.len(), "one result per planned step");
+    for (out, step) in run.done.iter().zip(&plan.steps) {
+        assert_eq!(out.path, step.path, "the result is for the planned file");
+        assert_eq!(out.write_to, step.new_path.clone().unwrap_or_else(|| step.path.clone()));
+        assert_eq!(&out.bytes[..4], &[0x89, b'P', b'N', b'G'], "the output is a PNG");
+    }
+    assert!(run.done.iter().all(|o| o.path != "b/notes.md"), "a note is not a raster: the plan skips it");
+    assert!(
+        plan.steps.iter().all(|s| s.new_path.as_deref() != Some("a/photo.png")),
+        "the plan does not write over a taken name"
+    );
+}
+

@@ -3,68 +3,90 @@
 # Directory names; package names are regolith-markdown-<name> (D29, md- dropped).
 
 [crate.text-buffer]
+license = "MIT OR Apache-2.0"
 depends_on = []
 
 [crate.md-syntax]
+license = "MIT OR Apache-2.0"
 depends_on = ["text-buffer"]
 
 [crate.md-transforms]
+license = "MIT OR Apache-2.0"
 depends_on = ["text-buffer", "md-syntax"]
 
 [crate.editor-core]
+license = "MIT OR Apache-2.0"
 depends_on = ["text-buffer", "md-syntax", "md-transforms"]
 
 [crate.vault-core]
+license = "MIT OR Apache-2.0"
 depends_on = ["md-syntax"]
 
 [crate.index]
+license = "MIT OR Apache-2.0"
 depends_on = ["vault-core", "md-syntax"]
 
 [crate.extract]
+license = "MIT OR Apache-2.0"
 depends_on = ["vault-core"]
 
 [crate.vcs]
+license = "MIT OR Apache-2.0"
 depends_on = ["vault-core"]
 
 [crate.tasks]
+license = "MIT OR Apache-2.0"
 depends_on = ["md-syntax", "index"]
 
 [crate.graph]
+license = "MIT OR Apache-2.0"
 depends_on = []
 
 [crate.workspace]
-depends_on = ["vault-core", "editor-core", "index", "vcs"]
+license = "MIT OR Apache-2.0"
+depends_on = ["vault-core", "editor-core", "index", "vcs", "media"]
 
 [crate.media]
+license = "MIT OR Apache-2.0"
 depends_on = []
 
 [crate.render-diagrams]
+license = "MIT OR Apache-2.0"
 depends_on = []
 
 [crate.blocks]
+license = "MIT OR Apache-2.0"
 depends_on = ["md-syntax", "index", "tasks", "render-diagrams"]
 
 [crate.pdf-core]
+license = "MIT OR Apache-2.0"
 depends_on = []
 
 [crate.app-model]
+license = "MIT OR Apache-2.0"
 depends_on = []
 
 [crate.editor-ui]
+license = "GPL-3.0-or-later"
 depends_on = ["editor-core"]
 
 [crate.app-ui]
+license = "GPL-3.0-or-later"
 depends_on = ["text-buffer", "md-syntax", "md-transforms", "editor-core", "vault-core", "index", "extract", "vcs", "tasks", "graph", "workspace", "media", "render-diagrams", "blocks", "pdf-core", "app-model", "editor-ui"]
 
 [crate.app]
+license = "GPL-3.0-or-later"
 depends_on = ["text-buffer", "md-syntax", "md-transforms", "editor-core", "vault-core", "index", "extract", "vcs", "tasks", "graph", "workspace", "media", "render-diagrams", "blocks", "pdf-core", "app-model", "editor-ui", "app-ui", "cli", "testkit"]
 
 [crate.cli]
+license = "MIT OR Apache-2.0"
 depends_on = ["text-buffer", "md-syntax", "md-transforms", "editor-core", "vault-core", "index", "extract", "vcs", "tasks", "graph", "workspace", "media", "render-diagrams", "pdf-core", "app-model"]
 
 [crate.testkit]
+license = "MIT OR Apache-2.0"
 depends_on = ["text-buffer", "md-syntax", "md-transforms", "editor-core", "vault-core", "index", "extract", "vcs", "tasks", "graph", "workspace", "media", "render-diagrams", "pdf-core", "app-model"]
 
 
 [crate.xtask]
+license = "MIT OR Apache-2.0"
 depends_on = []

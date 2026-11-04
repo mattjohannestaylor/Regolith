@@ -598,3 +598,28 @@ fn req_grph_7_a_layout_started_from_the_cache_shows_it_before_any_step() {
     let p = layout.positions();
     assert_eq!((p.len(), &p[..25]), (26, &cached[..]));
 }
+
+// ---- REQ-GRPH-7: the large-graph default -------------------------------------------------------------
+
+#[test]
+fn req_grph_7_above_the_node_limit_the_default_hides_ghosts_attachments_and_tags_and_says_so() {
+    use regolith_markdown_graph::{LARGE_GRAPH_NODES, apply_large_graph_default};
+    let mut f = Filter::default();
+    f.show_unresolved = true;
+    f.show_attachments = true;
+    f.show_tags = true;
+    // At the limit nothing changes and nothing is said.
+    let (same, notice) = apply_large_graph_default(&f, LARGE_GRAPH_NODES, LARGE_GRAPH_NODES);
+    assert_eq!(same, f);
+    assert!(notice.is_none());
+    // Above the limit the three kinds are off and the notice names what was hidden.
+    let (big, notice) = apply_large_graph_default(&f, 12_000, LARGE_GRAPH_NODES);
+    assert!(!big.show_unresolved && !big.show_attachments && !big.show_tags);
+    let notice = notice.expect("a notice above the limit");
+    assert_eq!(notice.nodes, 12_000);
+    assert_eq!(notice.threshold, LARGE_GRAPH_NODES);
+    assert_eq!(notice.hidden, vec!["ghost", "attachment", "tag"]);
+    // Kinds that were already off are not reported as hidden.
+    let (_, notice) = apply_large_graph_default(&Filter::default(), 12_000, LARGE_GRAPH_NODES);
+    assert!(notice.expect("notice").hidden.is_empty());
+}

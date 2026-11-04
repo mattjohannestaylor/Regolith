@@ -1298,3 +1298,37 @@ fn the_test_vault_keeps_its_edge_case_files_exactly_as_written() {
     assert!(bytes("attachments/sample.pdf").starts_with(b"%PDF-"));
     assert!(String::from_utf8(bytes("edge/Dollars and tabs.md")).expect("utf-8").contains("$$ not math"));
 }
+
+#[test]
+fn req_vlt_4_a_burst_of_ten_thousand_changes_ends_with_a_consistent_state() {
+    // AC-VLT-3: a burst larger than the scan limit is reported as NeedsReconcile, not as thousands of
+    // events, and the listing afterwards holds every file exactly once.
+    let (dir, mut vault) = vault_with(&[("seed.md", "seed\n")]);
+    const COUNT: usize = 10_000;
+    for i in 0..COUNT {
+        dir.write(&format!("burst/{i:05}.md"), format!("note {i}\n").as_bytes())
+            .expect("write a burst file");
+    }
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut seen: Vec<VaultEvent> = Vec::new();
+    while Instant::now() < deadline && !seen.contains(&VaultEvent::NeedsReconcile) {
+        seen.extend(vault.poll_events());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        seen.contains(&VaultEvent::NeedsReconcile),
+        "a burst over the scan limit must end in NeedsReconcile; got {} events",
+        seen.len()
+    );
+    let listed = vault.list().expect("list the vault");
+    let burst = listed
+        .iter()
+        .filter(|f| f.path.as_str().starts_with("burst/"))
+        .count();
+    assert_eq!(burst, COUNT, "the listing holds every file of the burst exactly once");
+    let mut paths: Vec<&str> = listed.iter().map(|f| f.path.as_str()).collect();
+    let before = paths.len();
+    paths.sort();
+    paths.dedup();
+    assert_eq!(paths.len(), before, "no path appears twice in the listing");
+}

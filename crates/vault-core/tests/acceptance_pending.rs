@@ -16,13 +16,6 @@ fn req_tpl_5_pending() {
     );
 }
 
-#[test]
-fn req_vlt_4_a_burst_of_ten_thousand_changes_ends_with_a_consistent_state() {
-    pending(
-        "REQ-VLT-4",
-        r##"AC-VLT-3: a 10,000-file change burst (a git checkout) does not freeze the UI, overflow is handled with a reconcile scan (VaultEvent::NeedsReconcile), and the vault ends with a consistent listing."##,
-    );
-}
 
 #[test]
 fn req_vlt_8_pending() {

@@ -3,6 +3,7 @@ name = "regolith-markdown-cli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license = "MIT OR Apache-2.0"
 description = "Headless binary"
 publish = false
 

@@ -3,6 +3,7 @@ name = "regolith-markdown-xtask"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license = "MIT OR Apache-2.0"
 description = "Repository tasks: `cargo xtask logged COMMAND` keeps a complete log of a command in Logs/ (dev-only)"
 publish = false
 

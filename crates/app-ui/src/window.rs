@@ -16,10 +16,12 @@ use std::time::{Duration, Instant};
 use gpui::AnyView;
 use gpui::{
     App, Bounds, ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyBinding, KeyDownEvent, ParentElement,
-    Render, ScrollHandle,
-    Styled, Window, WindowBounds, WindowOptions, actions, div, point, prelude::*, px, rgb, size,
+    AnyElement, MouseMoveEvent, PathBuilder, Render, Role, ScrollHandle, SharedString,
+    Styled, Window, WindowBounds, WindowOptions, actions, canvas, div, point, prelude::*, px, rgb, size,
 };
-use regolith_markdown_app_model::{Catalog, Theme, ThemeKind, builtin_themes, format_message, lookup};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use regolith_markdown_app_model::{Catalog, Registry, Surface, Theme, ThemeKind, builtin_themes, format_message, lookup, new_registry};
 use regolith_markdown_blocks::DEFAULT_BLOCK_TIMEOUT;
 use regolith_markdown_editor_ui::{EditorPalette, syntax_style};
 use regolith_markdown_syntax::scan;
@@ -30,6 +32,9 @@ use zorite_editor::{EditorEvent, EditorState};
 
 use crate::applog::{AppLog, default_log_dir, describe_key, install_panic_hook};
 use crate::blockviews::{BlockViews, CardAction, CardState, toggle_task_bytes, visible_rows};
+use crate::graphview::{self, LinkTo, NoteEntry};
+use crate::shell::{list_view, radius};
+use regolith_markdown_graph::{CancelToken, Direction, GraphData, Layout, LayoutOptions, NodeKind, Point, Positions, new_layout};
 use gpui::{Image, ImageFormat, MouseButton, ObjectFit, img};
 use regolith_markdown_blocks::TocEntry;
 use regolith_markdown_blocks::query::{Clock, RowTarget};
@@ -39,7 +44,7 @@ use crate::filetree::{FileTreeState, RowKind, TreeAction};
 use crate::icons::icon;
 use crate::outline::{build_outline, outline_rows, toggle_collapsed};
 
-actions!(regolith, [SaveNote]);
+actions!(regolith, [SaveNote, ShowLocalGraph]);
 
 /// How long the keyboard must rest before an edited note is written (D60). Autosave is on by default; a
 /// setting for it comes with the settings screen.
@@ -92,6 +97,8 @@ fn palette_of(theme: &Theme) -> Palette {
 /// A block's card in the note (6.18.12 WP 8, REQ-BLK-13, REQ-BLK-8): its text alternative, its
 /// removal badge and a refreshing mark while a newer drawing is on its way.
 struct BlockCard {
+    /// The card's stable id: its element id and its key in the accessibility tree (REQ-QRY-14).
+    id: SharedString,
     state: CardState,
     /// The "refreshing" mark, from the message catalog (REQ-SET-4).
     refreshing_label: String,
@@ -99,9 +106,35 @@ struct BlockCard {
     actions: Rc<RefCell<Vec<CardAction>>>,
 }
 
+/// The accessibility role of a card (REQ-BLK-13, REQ-QRY-14), from the role word `BlockOutput::role`
+/// gives: a query list is a list, a query table is a table, a count is a status, a failed block is an
+/// alert, and a picture is an image with its text alternative as its label.
+fn accessible_role(role: &str) -> Role {
+    match role {
+        "list" => Role::List,
+        "table" => Role::Table,
+        "status" => Role::Status,
+        "alert" => Role::Alert,
+        "document" => Role::Document,
+        _ => Role::Image,
+    }
+}
+
 impl Render for BlockCard {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let mut card = div().flex().flex_col().gap_1().p_2();
+        let is_table = self.state.role == "table";
+        let is_list = self.state.role == "list";
+        // Every element that carries a role needs a stable id (gpui's StatefulInteractiveElement). The
+        // card's label is its text alternative, which already says the counts ("Table with 4 rows and
+        // 4 columns"), so a screen reader announces them before the rows.
+        let mut card = div()
+            .id(self.id.clone())
+            .role(accessible_role(self.state.role))
+            .aria_label(self.state.alt.clone())
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2();
         // A picture is drawn as an image (SVG, 6.18.9); the text alternative stays for screen readers.
         match &self.state.picture {
             Some(svg) => {
@@ -119,11 +152,43 @@ impl Render for BlockCard {
         if self.state.refreshing {
             card = card.child(self.refreshing_label.clone());
         }
-        if !self.state.columns.is_empty() {
+        // Element ids only need to be unique among siblings of this card; a running number does that.
+        let mut serial = 0usize;
+        if is_table && !self.state.columns.is_empty() {
+            serial += 1;
+            let mut header = div()
+                .id((self.id.clone(), serial))
+                .role(Role::Row)
+                .flex()
+                .flex_row()
+                .gap_2();
+            for name in &self.state.columns {
+                serial += 1;
+                header = header.child(
+                    div()
+                        .id((self.id.clone(), serial))
+                        .role(Role::ColumnHeader)
+                        .child(name.clone()),
+                );
+            }
+            card = card.child(header);
+        } else if !self.state.columns.is_empty() {
             card = card.child(self.state.columns.join("  ·  "));
         }
         for row in self.state.rows.iter().take(visible_rows(self.state.height)) {
-            let mut line = div().flex().flex_row().gap_2();
+            serial += 1;
+            let mut line = div()
+                .id((self.id.clone(), serial))
+                .role(if is_table {
+                    Role::Row
+                } else if is_list {
+                    Role::ListItem
+                } else {
+                    Role::Group
+                })
+                .flex()
+                .flex_row()
+                .gap_2();
             if let Some(action) = &row.toggle {
                 let queue = Rc::clone(&self.actions);
                 let action = action.clone();
@@ -134,7 +199,22 @@ impl Render for BlockCard {
                         .on_mouse_down(MouseButton::Left, move |_, _, _| queue.borrow_mut().push(action.clone())),
                 );
             }
-            let mut text = div().child(row.cells.join("  ·  "));
+            let mut text = if is_table && row.cells.len() > 1 {
+                // A table row: one cell per column, each a cell of the row for assistive technology.
+                let mut cells = div().flex().flex_row().gap_2();
+                for cell in &row.cells {
+                    serial += 1;
+                    cells = cells.child(
+                        div()
+                            .id((self.id.clone(), serial))
+                            .role(Role::Cell)
+                            .child(cell.clone()),
+                    );
+                }
+                cells
+            } else {
+                div().child(row.cells.join("  ·  "))
+            };
             if let Some(action) = &row.open {
                 let queue = Rc::clone(&self.actions);
                 let action = action.clone();
@@ -149,6 +229,56 @@ impl Render for BlockCard {
 struct OpenNote {
     path: VaultPath,
     fingerprint: Fingerprint,
+}
+
+/// The steps a graph is laid out with when it opens (REQ-GRPH-3).
+const GRAPH_STEPS: u32 = 300;
+/// The map's size in pixels, and the margin kept around the nodes.
+const MAP_WIDTH: f32 = 960.0;
+const MAP_HEIGHT: f32 = 640.0;
+const MAP_MARGIN: f32 = 40.0;
+
+/// The window's command registry with the local-graph command registered (REQ-GRPH-2, REQ-CMD-1). The handler
+/// counts dispatches; the window reads the count right after dispatching, so the work stays on the UI thread.
+fn graph_registry() -> (Box<dyn Registry>, Arc<AtomicUsize>) {
+    let requests = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&requests);
+    let mut registry = new_registry();
+    // The registry refuses a duplicate id; this command is registered once, so the result is ignored.
+    let _ = registry.register(
+        graphview::local_graph_command_spec(),
+        Box::new(move |_surface| {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }),
+    );
+    (registry, requests)
+}
+
+/// The open graph view (REQ-GRPH-1 to 8): its data, the layout of its nodes, the node under the pointer and
+/// whether the list is shown rather than the map.
+struct GraphView {
+    data: GraphData,
+    /// Where each node is, from the last layout that finished (REQ-GRPH-3).
+    positions: Positions,
+    hovered: Option<String>,
+    list: bool,
+    /// Which notes the graph shows: the whole vault or the neighbourhood of one (REQ-GRPH-2).
+    scope: graphview::Scope,
+    /// Counts layout requests, so a layout that finishes late is not applied over a newer one (REQ-GRPH-4).
+    generation: u64,
+    /// Stops the layout that is running, when a newer one starts or the graph closes (REQ-GRPH-3).
+    cancel: CancelToken,
+    /// A layout is running on a worker thread (REQ-GRPH-3).
+    pending: bool,
+}
+
+/// Lays a graph out from the previous positions, so nodes that stay keep their place (REQ-GRPH-3, REQ-GRPH-4).
+/// Runs on a worker thread; the layout object is created and dropped there.
+fn layout_positions(data: &GraphData, previous: &Positions, cancel: &CancelToken) -> Positions {
+    let previous = if previous.is_empty() { None } else { Some(previous) };
+    let mut layout = new_layout(data, previous, &LayoutOptions::default());
+    layout.run(cancel, GRAPH_STEPS);
+    layout.positions()
 }
 
 struct RootView {
@@ -175,6 +305,12 @@ struct RootView {
     cards: HashMap<String, Entity<BlockCard>>,
     /// The clicks the block cards queued, performed in `render`.
     block_actions: Rc<RefCell<Vec<CardAction>>>,
+    /// The graph view, when it is open (REQ-GRPH-1 to 8). It replaces the note in the middle of the window.
+    graph: Option<GraphView>,
+    /// The command registry; the local-graph command is registered in it (REQ-GRPH-2, REQ-CMD-1).
+    registry: Box<dyn Registry>,
+    /// Counts dispatches of the local-graph command (see `graph_registry`).
+    graph_requests: Arc<AtomicUsize>,
 }
 
 fn event_name(event: &EditorEvent) -> &'static str {
@@ -245,6 +381,7 @@ impl RootView {
         // the view appears on a later tick (the code shows until then). The timeout is the default
         // of REQ-BLK-3 until the settings are read here.
         let blocks = Rc::new(RefCell::new(BlockViews::new("light", DEFAULT_BLOCK_TIMEOUT, 64)));
+        let (registry, graph_requests) = graph_registry();
         let block_views: Rc<RefCell<HashMap<String, (AnyView, f32)>>> = Rc::new(RefCell::new(HashMap::new()));
         let block_actions = blocks.borrow().actions();
         {
@@ -274,6 +411,9 @@ impl RootView {
             edit_seq: 0,
             blocks: blocks.clone(),
             block_views: block_views.clone(),
+            graph: None,
+            registry,
+            graph_requests,
             cards: HashMap::new(),
             block_actions: block_actions.clone(),
         };
@@ -346,6 +486,551 @@ impl RootView {
     }
 
     /// Open the note of a query row, at its heading or its task (REQ-QRY-10).
+    /// The notes, their links and their tags from the index, in the default view (REQ-GRPH-1).
+    fn graph_from_index(&self) -> GraphData {
+        let index = self.index();
+        let notes: Vec<NoteEntry> = index
+            .notes()
+            .into_iter()
+            .map(|info| {
+                let links = index
+                    .links_from(&info.path)
+                    .into_iter()
+                    .map(|row| LinkTo {
+                        target: row.target,
+                        target_text: row.target_text,
+                        kind: row.kind,
+                    })
+                    .collect();
+                NoteEntry {
+                    path: info.path,
+                    title: info.title,
+                    tags: info.tags,
+                    links,
+                }
+            })
+            .collect();
+        graphview::default_view(&graphview::graph_from_notes(&notes))
+    }
+
+    /// Opens the graph on the whole vault (REQ-GRPH-1).
+    fn open_graph(&mut self, cx: &mut Context<Self>) {
+        self.graph = Some(GraphView {
+            data: GraphData::default(),
+            positions: Vec::new(),
+            hovered: None,
+            list: false,
+            scope: graphview::Scope::Global,
+            generation: 0,
+            cancel: CancelToken::new(),
+            pending: false,
+        });
+        self.refresh_graph(cx);
+    }
+
+    /// Reads the index and lays the open graph out again from its previous positions (REQ-GRPH-3, REQ-GRPH-4).
+    /// The index is read here, on the UI thread. The layout runs on a worker thread, and its positions are
+    /// applied when it finishes, unless a newer request has been made since.
+    fn refresh_graph(&mut self, cx: &mut Context<Self>) {
+        let full = self.graph_from_index();
+        let Some(g) = self.graph.as_mut() else {
+            return;
+        };
+        let data = match &g.scope {
+            graphview::Scope::Global => full,
+            graphview::Scope::Local {
+                centre,
+                depth,
+                direction,
+            } => graphview::local_view(&full, centre, *depth, *direction),
+        };
+        g.data = data.clone();
+        g.generation += 1;
+        g.cancel.cancel();
+        g.cancel = CancelToken::new();
+        let token = g.cancel.clone();
+        g.pending = true;
+        let generation = g.generation;
+        let previous = g.positions.clone();
+        cx.notify();
+        let task = cx
+            .background_executor()
+            .spawn(async move { layout_positions(&data, &previous, &token) });
+        cx.spawn(async move |this, cx| {
+            let positions = task.await;
+            this.update(cx, |this, cx| {
+                if let Some(g) = this.graph.as_mut()
+                    && g.generation == generation
+                {
+                    g.positions = positions;
+                    g.pending = false;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Switches the graph between the whole vault and the neighbourhood of the open note (REQ-GRPH-2).
+    fn toggle_local(&mut self, cx: &mut Context<Self>) {
+        let centre = self.open.as_ref().map(|o| o.path.as_str().to_string());
+        let Some(g) = self.graph.as_mut() else {
+            return;
+        };
+        let next = match g.scope.clone() {
+            graphview::Scope::Local { .. } => graphview::Scope::Global,
+            graphview::Scope::Global => match centre {
+                Some(centre) => graphview::Scope::Local {
+                    centre,
+                    depth: 1,
+                    direction: Direction::Both,
+                    pinned: false,
+                },
+                None => return,
+            },
+        };
+        g.scope = next;
+        self.refresh_graph(cx);
+    }
+
+    /// A local graph follows the open note: when another note opens, its neighbourhood is laid out (REQ-GRPH-2).
+    fn follow_active_note(&mut self, cx: &mut Context<Self>) {
+        let Some(centre) = self.open.as_ref().map(|o| o.path.as_str().to_string()) else {
+            return;
+        };
+        let Some(g) = self.graph.as_mut() else {
+            return;
+        };
+        let graphview::Scope::Local {
+            centre: current,
+            pinned,
+            ..
+        } = &mut g.scope
+        else {
+            return;
+        };
+        if *pinned || *current == centre {
+            return;
+        }
+        *current = centre;
+        self.refresh_graph(cx);
+    }
+
+    /// Opens the note a graph node stands for and closes the graph. Ghosts and attachments open nothing.
+    fn open_graph_node(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let is_note = self
+            .graph
+            .as_ref()
+            .and_then(|g| g.data.nodes.iter().find(|n| n.id == id))
+            .is_some_and(|n| n.kind == NodeKind::Note);
+        if is_note {
+            self.close_graph();
+            self.open_target(&RowTarget::Note { path: id.to_string() }, window, cx);
+        } else {
+            self.log.event("graph", "node is not a note; nothing opens");
+        }
+        cx.notify();
+    }
+
+    /// Closes the graph and stops any layout still running (REQ-GRPH-3).
+    fn close_graph(&mut self) {
+        if let Some(g) = self.graph.take() {
+            g.cancel.cancel();
+        }
+    }
+
+    /// Changes the local graph's depth, direction or pin, then lays it out again (REQ-GRPH-2).
+    fn change_local(&mut self, cx: &mut Context<Self>, change: fn(&mut graphview::Scope)) {
+        if let Some(g) = self.graph.as_mut() {
+            change(&mut g.scope);
+        }
+        self.refresh_graph(cx);
+    }
+
+    /// Runs the local-graph command through the registry (REQ-CMD-1). It is enabled while a note is open.
+    fn run_graph_command(&mut self, cx: &mut Context<Self>) {
+        let flags: &[&str] = if self.open.is_some() { &["note.open"] } else { &[] };
+        let context = regolith_markdown_app_model::Context::with(flags);
+        let before = self.graph_requests.load(Ordering::SeqCst);
+        if self
+            .registry
+            .dispatch(graphview::LOCAL_GRAPH_COMMAND, &context, Surface::Hotkey)
+            .is_err()
+        {
+            self.log.event("command", "the local graph needs an open note");
+            return;
+        }
+        if self.graph_requests.load(Ordering::SeqCst) != before {
+            self.show_local_graph(cx);
+        }
+    }
+
+    /// Shows the local graph of the open note, opening the graph first if it is closed (REQ-GRPH-2).
+    fn show_local_graph(&mut self, cx: &mut Context<Self>) {
+        if self.graph.is_none() {
+            self.open_graph(cx);
+        }
+        let whole_vault = matches!(self.graph.as_ref().map(|g| &g.scope), Some(graphview::Scope::Global));
+        if whole_vault {
+            self.toggle_local(cx);
+        }
+    }
+
+    /// The depth, direction and pin controls of a local graph (REQ-GRPH-2). None for the whole vault.
+    fn local_controls(&self, view: &GraphView, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = self.palette;
+        let graphview::Scope::Local {
+            depth,
+            direction,
+            pinned,
+            ..
+        } = &view.scope
+        else {
+            return None;
+        };
+        let (depth, direction, pinned) = (*depth, *direction, *pinned);
+        let less = div()
+            .id("graph-less")
+            .px(px(10.))
+            .py(px(2.))
+            .border_1()
+            .border_color(rgb(p.border))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.change_local(cx, |s| {
+                    if let graphview::Scope::Local { depth, .. } = s {
+                        *depth = depth.saturating_sub(1).max(1);
+                    }
+                });
+            }))
+            .child(self.msg("graph.less"));
+        let more = div()
+            .id("graph-more")
+            .px(px(10.))
+            .py(px(2.))
+            .border_1()
+            .border_color(rgb(p.border))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.change_local(cx, |s| {
+                    if let graphview::Scope::Local { depth, .. } = s {
+                        *depth = (*depth + 1).min(graphview::MAX_DEPTH);
+                    }
+                });
+            }))
+            .child(self.msg("graph.more"));
+        let depth_label = self.msgf("graph.depth", &[("n", &depth.to_string())]);
+        let direction_key = match direction {
+            Direction::Both => "graph.both",
+            Direction::Outgoing => "graph.outgoing",
+            Direction::Incoming => "graph.incoming",
+        };
+        let direction_button = div()
+            .id("graph-direction")
+            .px(px(10.))
+            .py(px(2.))
+            .border_1()
+            .border_color(rgb(p.border))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.change_local(cx, |s| {
+                    if let graphview::Scope::Local { direction, .. } = s {
+                        *direction = match *direction {
+                            Direction::Both => Direction::Outgoing,
+                            Direction::Outgoing => Direction::Incoming,
+                            Direction::Incoming => Direction::Both,
+                        };
+                    }
+                });
+            }))
+            .child(self.msg(direction_key));
+        let pin_button = div()
+            .id("graph-pin")
+            .px(px(10.))
+            .py(px(2.))
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(if pinned { p.border } else { p.surface }))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.change_local(cx, |s| {
+                    if let graphview::Scope::Local { pinned, .. } = s {
+                        *pinned = !*pinned;
+                    }
+                });
+            }))
+            .child(self.msg(if pinned { "graph.unpin" } else { "graph.pin" }));
+        Some(
+            div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .child(less)
+                .child(div().px(px(6.)).child(depth_label))
+                .child(more)
+                .child(direction_button)
+                .child(pin_button)
+                .into_any_element(),
+        )
+    }
+
+    /// The graph in place of the note (REQ-GRPH-3 to 8): a header with the map and list switch and close,
+    /// then the view.
+    fn graph_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let Some(view) = self.graph.as_ref() else {
+            return div().into_any_element();
+        };
+        let list = view.list;
+        let map_button = div()
+            .id("graph-map")
+            .px(px(10.))
+            .py(px(2.))
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(if list { p.surface } else { p.border }))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                if let Some(g) = this.graph.as_mut() {
+                    g.list = false;
+                }
+                cx.notify();
+            }))
+            .child(self.msg("graph.map"));
+        let list_button = div()
+            .id("graph-list")
+            .px(px(10.))
+            .py(px(2.))
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(if list { p.border } else { p.surface }))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                if let Some(g) = this.graph.as_mut() {
+                    g.list = true;
+                }
+                cx.notify();
+            }))
+            .child(self.msg("graph.list"));
+        let close_button = div()
+            .id("graph-close")
+            .px(px(10.))
+            .py(px(2.))
+            .border_1()
+            .border_color(rgb(p.border))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.close_graph();
+                cx.notify();
+            }))
+            .child(self.msg("graph.close"));
+        let local = matches!(view.scope, graphview::Scope::Local { .. });
+        let local_button = div()
+            .id("graph-local")
+            .px(px(10.))
+            .py(px(2.))
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(if local { p.border } else { p.surface }))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.toggle_local(cx);
+            }))
+            .child(self.msg(if local { "graph.whole" } else { "graph.local" }));
+        let status = if view.pending {
+            self.msg("graph.laying_out")
+        } else {
+            String::new()
+        };
+        let controls = self.local_controls(view, cx);
+        let header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px(px(12.))
+            .py(px(6.))
+            .border_b_1()
+            .border_color(rgb(p.border))
+            .child(div().flex_1().child(self.msg("graph.title")))
+            .child(div().child(status))
+            .children(controls)
+            .child(map_button)
+            .child(list_button)
+            .child(local_button)
+            .child(close_button);
+        let body = if list {
+            self.graph_list(cx)
+        } else {
+            self.graph_map(cx)
+        };
+        div()
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .text_color(rgb(p.text))
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
+    /// The map (REQ-GRPH-4 to 7): the links as lines on a canvas, then a circle and a label for each node.
+    /// Hovering a node lights its links and dims the rest; a click on a note opens it.
+    fn graph_map(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let Some(view) = self.graph.as_ref() else {
+            return div().into_any_element();
+        };
+        let data = &view.data;
+        let positions: &Positions = &view.positions;
+        let at: std::collections::HashMap<&str, Point> =
+            positions.iter().map(|(id, pt)| (id.as_str(), *pt)).collect();
+        let fit = graphview::fit(positions, MAP_WIDTH, MAP_HEIGHT, MAP_MARGIN);
+        let mut degree: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        for e in &data.edges {
+            *degree.entry(e.from.as_str()).or_default() += 1;
+            *degree.entry(e.to.as_str()).or_default() += 1;
+        }
+        let hovered = view.hovered.as_deref();
+        let near: std::collections::HashSet<&str> = match hovered {
+            Some(h) => std::iter::once(h)
+                .chain(data.edges.iter().filter_map(|e| {
+                    if e.from == h {
+                        Some(e.to.as_str())
+                    } else if e.to == h {
+                        Some(e.from.as_str())
+                    } else {
+                        None
+                    }
+                }))
+                .collect(),
+            None => std::collections::HashSet::new(),
+        };
+        // The links, in view pixels, with the colour each is drawn in.
+        let mut lines: Vec<(f32, f32, f32, f32, u32)> = Vec::new();
+        for e in &data.edges {
+            let (Some(&a), Some(&b)) = (at.get(e.from.as_str()), at.get(e.to.as_str())) else {
+                continue;
+            };
+            let (x1, y1) = fit.to_view(a);
+            let (x2, y2) = fit.to_view(b);
+            let lit = hovered.is_some_and(|h| e.from == h || e.to == h);
+            lines.push((x1, y1, x2, y2, if lit { p.accent } else { p.border }));
+        }
+        let links = canvas(
+            |_bounds, _window, _cx| (),
+            move |_bounds, _state, window, _cx| {
+                for (x1, y1, x2, y2, colour) in lines {
+                    let mut path = PathBuilder::stroke(px(1.));
+                    path.move_to(point(px(x1), px(y1)));
+                    path.line_to(point(px(x2), px(y2)));
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, rgb(colour));
+                    }
+                }
+            },
+        )
+        .absolute()
+        .size_full();
+        let mut layer: Vec<AnyElement> = vec![links.into_any_element()];
+        for (i, node) in data.nodes.iter().enumerate() {
+            let Some(&pt) = at.get(node.id.as_str()) else {
+                continue;
+            };
+            let (sx, sy) = fit.to_view(pt);
+            let r = radius(degree.get(node.id.as_str()).copied().unwrap_or(0));
+            let base = match node.kind {
+                NodeKind::Note => p.text,
+                NodeKind::Attachment | NodeKind::Ghost => p.muted,
+                NodeKind::Tag => p.link,
+            };
+            let dimmed = hovered.is_some() && !near.contains(node.id.as_str());
+            let colour = if dimmed { p.border } else { base };
+            let label_colour = if dimmed { p.muted } else { p.text };
+            let click_id = node.id.clone();
+            let hover_id = node.id.clone();
+            layer.push(
+                div()
+                    .id(("graph-node", i))
+                    .absolute()
+                    .left(px(sx - r))
+                    .top(px(sy - r))
+                    .w(px(2.0 * r))
+                    .h(px(2.0 * r))
+                    .rounded_full()
+                    .bg(rgb(colour))
+                    .cursor_pointer()
+                    .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _window, cx| {
+                        if let Some(g) = this.graph.as_mut()
+                            && g.hovered.as_deref() != Some(hover_id.as_str())
+                        {
+                            g.hovered = Some(hover_id.clone());
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.open_graph_node(&click_id, window, cx);
+                    }))
+                    .into_any_element(),
+            );
+            layer.push(
+                div()
+                    .absolute()
+                    .left(px(sx + r + 4.0))
+                    .top(px(sy - 8.0))
+                    .text_color(rgb(label_colour))
+                    .whitespace_nowrap()
+                    .child(node.label.clone())
+                    .into_any_element(),
+            );
+        }
+        div()
+            .flex_1()
+            .overflow_hidden()
+            .child(div().relative().w(px(MAP_WIDTH)).h(px(MAP_HEIGHT)).children(layer))
+            .into_any_element()
+    }
+
+    /// The list (REQ-GRPH-8): each node with its count of links and the notes it links to, most linked first.
+    fn graph_list(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(view) = self.graph.as_ref() else {
+            return div().into_any_element();
+        };
+        let rows: Vec<AnyElement> = list_view(&view.data)
+            .into_iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let id = row.id.clone();
+                div()
+                    .id(("graph-row", i))
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .px(px(12.))
+                    .py(px(3.))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.open_graph_node(&id, window, cx);
+                    }))
+                    .child(div().flex_1().child(row.label.clone()))
+                    .child(div().child(row.degree.to_string()))
+                    .children(row.neighbors.iter().map(|n| div().child(n.clone())))
+                    .into_any_element()
+            })
+            .collect();
+        div()
+            .id("graph-list")
+            .flex_1()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .children(rows)
+            .into_any_element()
+    }
+
     fn open_target(&mut self, target: &RowTarget, window: &mut Window, cx: &mut Context<Self>) {
         match target {
             RowTarget::Note { path } => self.click_file(path, cx),
@@ -427,7 +1112,8 @@ impl RootView {
                 .cloned()
                 .unwrap_or_else(|| CardState::placeholder(req.height));
             let actions = Rc::clone(&self.block_actions);
-            let entity = cx.new(|_| BlockCard { state, actions, refreshing_label: refreshing_label.clone() });
+            let card_id = SharedString::from(req.id.clone());
+            let entity = cx.new(|_| BlockCard { id: card_id, state, actions, refreshing_label: refreshing_label.clone() });
             let height = req.height;
             self.block_views
                 .borrow_mut()
@@ -501,6 +1187,7 @@ impl RootView {
                     });
                     self.dirty = false;
                     self.collapsed.clear();
+                    self.follow_active_note(cx);
                     self.status = self.msgf("status.opened", &[("name", &name)]);
                     self.log.event("open", &format!("ok {name}"));
                 }
@@ -538,6 +1225,9 @@ impl RootView {
                 }
                 self.dirty = false;
                 self.log.event("save", &format!("saved {name}"));
+                if self.graph.is_some() {
+                    self.refresh_graph(cx);
+                }
                 self.status = self.msgf("status.saved", &[("name", &name)]);
             }
             Ok(SaveOutcome::Conflict { .. }) => {
@@ -768,6 +1458,31 @@ impl Render for RootView {
                     .collect()
             });
 
+        let graph_open = self.graph.is_some();
+        let graph_button = div()
+            .id("graph-button")
+            .px(px(10.))
+            .py(px(2.))
+            .mr(px(8.))
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(if graph_open { p.border } else { p.surface }))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.log.event("click", "graph button");
+                if this.graph.is_some() {
+                    this.close_graph();
+                    cx.notify();
+                } else {
+                    this.open_graph(cx);
+                }
+            }))
+            .child(self.msg("action.graph"));
+        let middle = if self.graph.is_some() {
+            self.graph_pane(cx)
+        } else {
+            center.into_any_element()
+        };
         div()
             .key_context("Root")
             .track_focus(&self.focus)
@@ -780,6 +1495,10 @@ impl Render for RootView {
             .on_action(cx.listener(|this, _: &SaveNote, _window, cx| {
                 this.log.event("action", "SaveNote");
                 this.save(cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowLocalGraph, _window, cx| {
+                this.log.event("action", "ShowLocalGraph");
+                this.run_graph_command(cx);
             }))
             .size_full()
             .flex()
@@ -795,7 +1514,7 @@ impl Render for RootView {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .child(div().flex_1().child(title))
+                    .child(div().flex_1().child(title)).child(graph_button)
                     .child(
                         div()
                             .id("save-button")
@@ -811,7 +1530,7 @@ impl Render for RootView {
                             .child(self.msg("action.save")),
                     ),
             )
-            .child(div().flex_1().flex().flex_row().overflow_hidden().child(sidebar).child(center).child(outline_panel))
+            .child(div().flex_1().flex().flex_row().overflow_hidden().child(sidebar).child(middle).child(outline_panel))
             .child(
                 div()
                     .px(px(12.))
@@ -848,7 +1567,7 @@ pub fn run_window(options: LaunchOptions) {
             key_log.event("resolved", &format!("{shown} -> {action}"));
         })
         .detach();
-        cx.bind_keys([KeyBinding::new("ctrl-s", SaveNote, None), KeyBinding::new("cmd-s", SaveNote, None)]);
+        cx.bind_keys([KeyBinding::new("ctrl-s", SaveNote, None), KeyBinding::new("cmd-s", SaveNote, None), KeyBinding::new("ctrl-alt-g", ShowLocalGraph, None), KeyBinding::new("cmd-alt-g", ShowLocalGraph, None)]);
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
         cx.open_window(
             WindowOptions {
@@ -860,4 +1579,20 @@ pub fn run_window(options: LaunchOptions) {
         .expect("the window opens");
         cx.activate(true);
     });
+}
+
+#[cfg(test)]
+mod accessibility_tests {
+    use super::*;
+
+    /// REQ-QRY-14, REQ-BLK-13: a query list is a list, a query table is a table, a count is a status,
+    /// a failed block is an alert and a picture is an image.
+    #[test]
+    fn req_qry_14_query_cards_take_list_and_table_roles() {
+        assert_eq!(accessible_role("list"), Role::List);
+        assert_eq!(accessible_role("table"), Role::Table);
+        assert_eq!(accessible_role("status"), Role::Status);
+        assert_eq!(accessible_role("alert"), Role::Alert);
+        assert_eq!(accessible_role("img"), Role::Image);
+    }
 }

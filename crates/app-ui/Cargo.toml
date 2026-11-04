@@ -3,6 +3,7 @@ name = "regolith-markdown-app-ui"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license = "GPL-3.0-or-later"
 description = "Shell and viewers"
 publish = false
 
@@ -36,12 +37,12 @@ gpui_platform = { version = "=0.3.9", package = "gpui-pre-platform", optional = 
 # Regolith patch (D68): the vendored copy, with set_block_provider. See third_party/README.md.
 zorite-editor = { version = "0.11", path = "../../third_party/zorite-editor-0.11.2-regolith", optional = true }
 
-# Local time zone for templates (REQ-TPL-5). Owner approved 2026-10-22.
+# Local time zone for templates (REQ-TPL-5): jiff is MIT OR Unlicense (owner approved 2026-10-22).
 jiff = "0.2"
 
 [features]
 print-portal = ["dep:ashpd", "dep:futures-lite"]
-default = ["window", "print-portal"]
+default = []
 window = ["dep:gpui", "dep:gpui_platform", "dep:zorite-editor", "regolith-markdown-editor-ui/window", "regolith-markdown-render-diagrams/mermaid", "regolith-markdown-pdf-core/hayro"]
 
 [dev-dependencies]

@@ -16,13 +16,6 @@ fn req_draw_1_svg_renders_match_golden_images() {
     );
 }
 
-#[test]
-fn req_img_1_exif_orientation_is_applied_and_location_is_stripped_from_jpeg() {
-    pending(
-        "REQ-IMG-1",
-        r##"Step 2 of the pipeline: EXIF orientation fixtures (all eight orientations) come out with the pixels turned and the orientation tag gone; location (GPS) metadata is removed by default. Needs a JPEG decoder and fixtures the testkit cannot generate yet (F5 JPEG)."##,
-    );
-}
 
 #[test]
 fn req_img_1_photographs_become_lossy_webp_or_jpeg_within_the_size_tolerance() {

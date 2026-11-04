@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use regolith_markdown_editor_core::{
     Applied, Change, Editor, EditorMode, Origin, Selection, Transaction, new_editor, open_editor,
 };
+use regolith_markdown_media::{BatchItem, BatchOp, plan_batch, run_batch};
 use regolith_markdown_index::{
     Change as IndexChange, Index, IndexError, IndexOptions, IndexSource, SourceFile, open_index,
 };
@@ -902,6 +903,98 @@ impl Session for SessionImpl {
 
     fn plan_rename(&self, from: &VaultPath, to: &VaultPath) -> Result<RenamePlan, WorkspaceError> {
         self.vault.plan_rename(from, to).map_err(WorkspaceError::Vault)
+    }
+
+    fn image_batch(&mut self, op: &BatchOp) -> Result<ImageBatchReport, WorkspaceError> {
+        let entries = self.vault.list().map_err(WorkspaceError::Vault)?;
+        let existing: Vec<String> = entries.iter().map(|e| e.path.as_str().to_string()).collect();
+        let items: Vec<BatchItem> = existing.iter().map(|p| BatchItem { path: p.clone() }).collect();
+        let plan = plan_batch(&items, &existing, op);
+        let dirty: Vec<VaultPath> = plan
+            .steps
+            .iter()
+            .filter_map(|s| VaultPath::new(&s.path).ok())
+            .filter(|p| self.docs.values().any(|d| &d.path == p && d.editor.is_dirty()))
+            .collect();
+        if !dirty.is_empty() {
+            return Err(WorkspaceError::DirtyDocuments(dirty));
+        }
+        if let Some(v) = self.vcs.as_mut() {
+            v.snapshot(&SnapshotRequest {
+                trigger: SnapshotTrigger::BeforeBulk("image batch".to_string()),
+                changed_paths: None,
+                time: None,
+            })
+            .map_err(WorkspaceError::Vcs)?;
+        }
+        let vault = &self.vault;
+        let run = run_batch(&plan, op, |p| {
+            let path = VaultPath::new(p).ok()?;
+            vault.read(&path).ok().map(|f| f.bytes)
+        });
+        let mut report = ImageBatchReport {
+            converted: Vec::new(),
+            failed: run.failed,
+            skipped: plan.skipped.clone(),
+        };
+        let mut changes: Vec<IndexChange> = Vec::new();
+        for out in run.done {
+            let from = match VaultPath::new(&out.path) {
+                Ok(p) => p,
+                Err(_) => {
+                    report.failed.push((out.path.clone(), "not a vault path".to_string()));
+                    continue;
+                }
+            };
+            let current = match self.vault.read(&from) {
+                Ok(f) => f,
+                Err(e) => {
+                    report.failed.push((out.path.clone(), format!("{e:?}")));
+                    continue;
+                }
+            };
+            match self.vault.save(&from, &out.bytes, Some(&current.fingerprint)) {
+                Ok(SaveOutcome::Saved(_)) => {}
+                Ok(SaveOutcome::Conflict { .. }) => {
+                    report.failed.push((out.path.clone(), "changed on disk; nothing written".to_string()));
+                    continue;
+                }
+                Err(e) => {
+                    report.failed.push((out.path.clone(), format!("{e:?}")));
+                    continue;
+                }
+            }
+            if out.write_to != out.path {
+                let to = match VaultPath::new(&out.write_to) {
+                    Ok(p) => p,
+                    Err(_) => {
+                        report.failed.push((out.path.clone(), "the new name is not a vault path".to_string()));
+                        continue;
+                    }
+                };
+                let rename = self
+                    .vault
+                    .plan_rename(&from, &to)
+                    .and_then(|plan| self.vault.apply_rename(&plan));
+                match rename {
+                    Ok(r) => {
+                        changes.push(IndexChange::Remove(out.path.clone()));
+                        changes.push(IndexChange::Upsert(out.write_to.clone()));
+                        changes.extend(r.edited.iter().map(|p| IndexChange::Upsert(p.as_str().to_string())));
+                    }
+                    Err(e) => {
+                        report.failed.push((out.path.clone(), format!("written, but not renamed: {e:?}")));
+                        continue;
+                    }
+                }
+            } else {
+                changes.push(IndexChange::Upsert(out.path.clone()));
+            }
+            report.converted.push((out.path, out.write_to));
+        }
+        let _ = self.index.update(&changes);
+        let _ = self.index.reconcile();
+        Ok(report)
     }
 
     fn rename(&mut self, from: &VaultPath, to: &VaultPath) -> Result<RenameReport, WorkspaceError> {

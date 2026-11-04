@@ -28,6 +28,7 @@ use regolith_markdown_vault_core::{
     RenameReport, VaultError, VaultOptions, VaultPath,
 };
 use regolith_markdown_vcs::{CommitId, SnapshotTrigger, Vcs, VcsError, VcsOptions};
+use regolith_markdown_media::BatchOp;
 
 // ---- identifiers ----------------------------------------------------------------------------------
 
@@ -546,6 +547,12 @@ pub trait Session {
     /// its id and changes path), update the index, publish one `BulkApplied` event.
     fn rename(&mut self, from: &VaultPath, to: &VaultPath) -> Result<RenameReport, WorkspaceError>;
 
+    /// Run an image batch over the whole vault (REQ-IMG-2): plan it, refuse if an affected document has
+    /// unsaved changes, take a snapshot first (trigger `BeforeBulk("image batch")`), then for each step
+    /// write the new bytes and move the file to its new name with `plan_rename`, so links follow. Files
+    /// the plan skips are reported, not touched. The index is updated once at the end.
+    fn image_batch(&mut self, op: &BatchOp) -> Result<ImageBatchReport, WorkspaceError>;
+
     /// Restore the note shown in `view` to its text at `commit` (REQ-GIT-6): take a snapshot first
     /// (`BeforeBulk("restore")`), then replace the whole buffer in one undoable transaction. The
     /// file is not written until the user saves.
@@ -845,4 +852,16 @@ mod tests {
         };
         assert_eq!(vcs_options_for(&o).device, "laptop");
     }
+}
+
+/// What an image batch did (REQ-IMG-2): the files converted or renamed, the steps that failed, and the
+/// files skipped by the plan. Each pair is `(from, to)` for `converted`, `(path, reason)` otherwise.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct ImageBatchReport {
+    /// Converted, with the path they were written to.
+    pub converted: Vec<(String, String)>,
+    /// Failed, with the reason.
+    pub failed: Vec<(String, String)>,
+    /// Left alone by the plan, with the reason.
+    pub skipped: Vec<(String, String)>,
 }

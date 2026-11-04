@@ -3,14 +3,15 @@ name = "regolith-markdown-pdf-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license = "MIT OR Apache-2.0"
 description = "PDF document abstraction, rendering backend trait, annotation store"
 publish = false
 
 [features]
-# The default backend (D7, owner approved 2026-10-22): pure-Rust hayro, Apache-2.0 OR MIT. On by
-# default so the tests cover it; `--no-default-features` builds without it. Pinned to 0.6, the
+# The default backend (D7, owner approved 2026-10-22): pure-Rust hayro, Apache-2.0 OR MIT. Off by
+# default so the headless build stays free of it; the window build turns it on. Pinned to 0.6, the
 # release whose API this adapter was written against (0.8 exists).
-default = ["hayro"]
+default = []
 hayro = ["dep:hayro"]
 
 [dependencies]

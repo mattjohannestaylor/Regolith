@@ -3,6 +3,7 @@ name = "regolith-markdown-vcs"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license = "MIT OR Apache-2.0"
 description = "Git integration: snapshots, checkpoints, history, sync"
 publish = false
 

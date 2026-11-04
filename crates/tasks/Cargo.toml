@@ -3,6 +3,7 @@ name = "regolith-markdown-tasks"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license = "MIT OR Apache-2.0"
 description = "Task parsing, recurrence, queries, saved views"
 publish = false
 

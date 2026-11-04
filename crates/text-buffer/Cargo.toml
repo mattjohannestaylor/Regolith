@@ -3,6 +3,7 @@ name = "regolith-markdown-text-buffer"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license = "MIT OR Apache-2.0"
 description = "Rope, line index, grapheme and word boundaries, transactions, undo/redo"
 publish = false
 
