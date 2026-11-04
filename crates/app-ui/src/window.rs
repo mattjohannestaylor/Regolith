@@ -47,7 +47,7 @@ use crate::filetree::{FileTreeState, RowKind, TreeAction};
 use crate::icons::icon;
 use crate::outline::{build_outline, outline_rows, toggle_collapsed};
 
-actions!(regolith, [SaveNote, ShowLocalGraph]);
+actions!(regolith, [SaveNote, ShowLocalGraph, CycleEditorMode]);
 
 /// How long the keyboard must rest before an edited note is written (D60). Autosave is on by default; a
 /// setting for it comes with the settings screen.
@@ -400,6 +400,39 @@ impl RootView {
         cx.notify();
     }
 
+    /// Moves to the next editing mode: live preview, source, reading, live preview (REQ-ED-1, D91).
+    fn cycle_editor_mode(&mut self, cx: &mut Context<Self>) {
+        use regolith_markdown_editor_core::EditorMode;
+        let next = match self.editor_mode {
+            EditorMode::LivePreview => EditorMode::Source,
+            EditorMode::Source => EditorMode::Reading,
+            EditorMode::Reading => EditorMode::LivePreview,
+        };
+        self.apply_editor_mode(next, cx);
+    }
+
+    /// Applies an editing mode to the editor (REQ-ED-1, D91). Live preview turns the editor's inline styling on;
+    /// source turns it off, leaving the plain text with its markers. Reading mode is not built (the editor has no
+    /// read-only editing), so it shows source and the status line says so. Text, caret and undo history are not
+    /// touched by either call.
+    fn apply_editor_mode(&mut self, mode: regolith_markdown_editor_core::EditorMode, cx: &mut Context<Self>) {
+        use regolith_markdown_editor_core::EditorMode;
+        let style = self.markdown_style.clone();
+        let shown = if mode == EditorMode::Reading { EditorMode::Source } else { mode };
+        self.editor.update(cx, |ed, cx| match shown {
+            EditorMode::LivePreview => ed.set_markdown_style(style, cx),
+            _ => ed.clear_markdown_style(cx),
+        });
+        self.editor_mode = mode;
+        self.log.event("mode", &format!("{mode:?}"));
+        self.status = if mode == EditorMode::Reading {
+            self.msg("status.reading_unbuilt")
+        } else {
+            format!("{mode:?}")
+        };
+        cx.notify();
+    }
+
     /// Ends the drag in progress (REQ-GRPH-6).
     fn end_drag(&mut self, cx: &mut Context<Self>) {
         if let Some(g) = self.graph.as_mut() {
@@ -448,6 +481,10 @@ struct RootView {
     tree: FileTreeState,
     open: Option<OpenNote>,
     editor: Entity<EditorState>,
+    /// The editing mode (REQ-ED-1, D91).
+    editor_mode: regolith_markdown_editor_core::EditorMode,
+    /// The inline-styling palette, kept so that live preview can be turned back on (REQ-ED-1).
+    markdown_style: zorite_editor::SyntaxStyle,
     scroll: ScrollHandle,
     collapsed: BTreeSet<Vec<usize>>,
     palette: Palette,
@@ -512,6 +549,7 @@ impl RootView {
             "monospace",
         );
         let editor = cx.new(|cx| EditorState::new(window, cx).with_placeholder(placeholder));
+        let markdown_style = style.clone();
         editor.update(cx, |ed, cx| ed.set_markdown_style(style, cx));
         cx.subscribe(&editor, |this: &mut RootView, _editor, event: &EditorEvent, cx| {
             this.log.event("editor", event_name(event));
@@ -558,6 +596,8 @@ impl RootView {
             });
         }
         let mut view = RootView {
+            editor_mode: regolith_markdown_editor_core::EditorMode::LivePreview,
+            markdown_style,
             vault: None,
             index: None,
             index_checked: Instant::now(),
@@ -1842,6 +1882,9 @@ impl Render for RootView {
                     this.log.event("save", "nothing to save: the note has no changes");
                 }
             }))
+            .on_action(cx.listener(|this, _: &CycleEditorMode, _window, cx| {
+                this.cycle_editor_mode(cx);
+            }))
             .on_action(cx.listener(|this, _: &ShowLocalGraph, _window, cx| {
                 this.log.event("action", "ShowLocalGraph");
                 this.run_graph_command(cx);
@@ -1913,6 +1956,7 @@ pub fn run_window(options: LaunchOptions) {
             key_log.event("resolved", &format!("{shown} -> {action}"));
         })
         .detach();
+        cx.bind_keys([KeyBinding::new("ctrl-alt-m", CycleEditorMode, None)]);
         cx.bind_keys([KeyBinding::new("ctrl-s", SaveNote, None), KeyBinding::new("cmd-s", SaveNote, None), KeyBinding::new("ctrl-alt-g", ShowLocalGraph, None), KeyBinding::new("cmd-alt-g", ShowLocalGraph, None)]);
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
         cx.open_window(

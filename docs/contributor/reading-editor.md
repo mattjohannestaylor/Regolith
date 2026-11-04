@@ -91,3 +91,14 @@ high contrast, reduced motion), REQ-ED-11 (undo coalescing), REQ-ED-14 (large fi
   `(kind, source, width)` to an optional `(AnyView, height)`. The adapter has to create GPUI views inside that closure,
   which needs a `Context`. Not written in this release: it cannot be compiled or tested here, so it should be done with
   the build in front of us.
+
+## Updates (0.2.42)
+
+- **REQ-BLK-17 (block provider): the adapter exists in the code.** `window.rs` installs `set_block_provider` on the
+  editor (the closure looks up a drawn card by its request id), and card entities are stored in `block_views` when they
+  are created. My earlier notes listed this as open; that was wrong. It is written, not compiled, not run.
+- **REQ-ED-1 (editing modes): partly built.** Live preview is the default (the editor starts with its styling on).
+  Source mode is built: ctrl-alt-m cycles the modes, and source turns the inline styling off through
+  `clear_markdown_style`. Reading mode is not built: the editor has no read-only editing. The decision and the route
+  for it are D91 in `DECISIONS.md`. Not checked: that caret, selection, scroll and undo survive a mode switch in the
+  running app; the editor-core tests cover the model, not the window.

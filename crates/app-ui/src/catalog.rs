@@ -29,6 +29,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("sidebar.empty", "This folder has no notes"),
     ("sidebar.files", "Files"),
     ("status.conflict", "{name} changed on disk. Nothing was saved."),
+    ("status.reading_unbuilt", "Reading mode is not built yet. Showing source."),
     ("status.no_note", "No note is open"),
     ("status.not_utf8", "{name} is not valid UTF-8 text, so it is not opened"),
     ("status.opened", "Opened {name}"),

@@ -3,6 +3,48 @@
 Notable changes to Regolith. The version is `[workspace.package] version` in `Cargo.toml`. Before 0.2.2 the
 per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there and links back to them.
 
+## 0.2.42 - 2026-11-03
+
+Editing modes (REQ-ED-1) in the window, as far as the editor allows; decision D91. Written, not compiled, not run (D54).
+
+### Added
+
+- `crates/app-ui/src/window.rs`:
+  - `CycleEditorMode` action, bound to ctrl-alt-m. It cycles live preview, source, reading.
+  - `RootView::cycle_editor_mode` and `RootView::apply_editor_mode`. Live preview calls the editor's
+    `set_markdown_style` with the palette the window created the editor with. Source calls `clear_markdown_style`.
+    Reading is not built: it applies source and sets the status line to a catalog message.
+  - Fields `editor_mode` and `markdown_style` on `RootView`.
+- `crates/app-ui/src/catalog.rs`: `status.reading_unbuilt`.
+- `DECISIONS.md` D91: how the modes are built on the third-party editor, and why reading mode waits for a read-only
+  patch to the vendored editor, which needs the owner's sign-off.
+
+### Corrected
+
+- REQ-BLK-17: an earlier note said the block adapter was not written. It is: `set_block_provider` is installed in
+  `window.rs`, and card entities are stored for it when created. Recorded in `docs/contributor/reading-editor.md`.
+
+### Coverage (honest)
+
+- REQ-ED-1: live preview is the default and source is built. Reading is not built (D91).
+- Not checked in the running app: caret, selection, scroll and undo across a mode switch. The editor-core tests cover
+  the model, not the window.
+- The mode is not saved between sessions.
+
+### Assumptions to check when it compiles
+
+- `zorite_editor::SyntaxStyle` is re-exported at the crate root (checked: `pub use markdown_syntax::{..., SyntaxStyle}`).
+- `EditorMode` derives `Clone, Copy, Debug, PartialEq, Eq` (checked in `editor-core/src/contract.rs`).
+- `ed.clear_markdown_style(cx)` and `ed.set_markdown_style(style, cx)` return `()` inside `editor.update`.
+- `self.msg` is callable from `apply_editor_mode`, which takes `&mut self` (it is a `&self` method).
+
+### Verification
+
+```
+cargo xtask logged cargo check -p regolith-markdown-app-ui --features window
+python3 scripts/check_traceability.py
+```
+
 ## 0.2.41 - 2026-11-03
 
 Correction of an earlier error, and two findings about the editor. Documentation only; no code changed. Written, not
