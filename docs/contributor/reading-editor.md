@@ -76,3 +76,18 @@ high contrast, reduced motion), REQ-ED-11 (undo coalescing), REQ-ED-14 (large fi
 1. REQ-ED-1: no editing modes in the window (live preview, source, reading).
 2. REQ-ED-13: no folding in the window, though the storage is there.
 3. REQ-ED-6: widget edits other than the task checkbox are not yet read.
+
+## Correction and findings from the third-party editor (0.2.41)
+
+- **The zorite-editor source is present** at `third_party/zorite-editor-0.11.2-regolith`. Earlier notes in this
+  archive said it was missing. That was wrong, and those notes are corrected here.
+- **The window's editor is `zorite_editor::EditorState`**, not `editor-ui`. The window never calls the modes of
+  `editor-core`.
+- **REQ-ED-1 is blocked by a design decision, not by wiring.** The third-party editor is a live-preview (WYSIWYG)
+  editor. Its API has no source mode and no reading mode (`API.md` mentions "edit mode" only). Source and reading modes
+  would have to be built on top of it: for example, source mode turns off the decorations, and reading mode makes the
+  buffer read-only and draws the document. That needs an owner decision on how far each mode goes.
+- **REQ-BLK-17 (block provider) is possible.** `EditorState::set_block_provider(provider)` takes a closure from
+  `(kind, source, width)` to an optional `(AnyView, height)`. The adapter has to create GPUI views inside that closure,
+  which needs a `Context`. Not written in this release: it cannot be compiled or tested here, so it should be done with
+  the build in front of us.

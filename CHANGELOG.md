@@ -3,6 +3,36 @@
 Notable changes to Regolith. The version is `[workspace.package] version` in `Cargo.toml`. Before 0.2.2 the
 per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there and links back to them.
 
+## 0.2.41 - 2026-11-03
+
+Correction of an earlier error, and two findings about the editor. Documentation only; no code changed. Written, not
+compiled (D54).
+
+### Corrected
+
+- Earlier notes (0.3.2x and the brief's status) said the zorite-editor source was not in the archive. It is:
+  `third_party/zorite-editor-0.11.2-regolith`, with `API.md`. Items that were blocked on it are not blocked by the
+  source's absence.
+
+### Findings (recorded in `docs/contributor/reading-editor.md`)
+
+- REQ-ED-1 needs an owner decision. The window's editor is `zorite_editor::EditorState`, a live-preview (WYSIWYG)
+  editor with no source or reading mode in its API. Those modes must be built on top of it, and how far each goes is a
+  design decision.
+- REQ-BLK-17 is possible. `EditorState::set_block_provider` accepts a closure from `(kind, source, width)` to an
+  optional `(AnyView, height)`. The adapter needs GPUI views created inside it; not written here, because it cannot be
+  compiled or tested in this environment.
+
+### Coverage (honest)
+
+- No code change. The two items above are open, and the first needs a decision.
+
+### Verification
+
+```
+python3 scripts/check_traceability.py
+```
+
 ## 0.2.40 - 2026-11-03
 
 Step I reading, continued through the editor rows. Documentation only: no code changed. Written, not compiled (D54).
