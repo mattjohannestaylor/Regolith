@@ -3,6 +3,29 @@
 Notable changes to Regolith. The version is `[workspace.package] version` in `Cargo.toml`. Before 0.2.2 the
 per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there and links back to them.
 
+## 0.2.40 - 2026-11-03
+
+Step I reading, continued through the editor rows. Documentation only: no code changed. Written, not compiled (D54).
+
+### Changed
+
+- `docs/contributor/reading-editor.md`: verdicts for REQ-ED-2 (holds), REQ-ED-6 (holds for the task checkbox; other
+  widgets not read), REQ-ED-10 (tests named; code not read), REQ-ED-12 (holds), and REQ-ED-13 (storage holds; folding
+  not in the window). A list of the editor rows not yet read, and the three gaps in order of weight.
+
+### Coverage (honest)
+
+- Read against the code: REQ-ED-2, ED-3, ED-6 (task checkbox), ED-12, ED-13 (storage), and ED-1 (absence).
+- Named tests only: REQ-ED-10. The operating-system spell service was not checked.
+- Not read: REQ-ED-4, ED-5, ED-7, ED-8, ED-11, and the widget edits of ED-6 other than the task checkbox.
+- The reading does not change any verdict in the audit; the audit still counts names.
+
+### Verification
+
+```
+python3 scripts/check_traceability.py
+```
+
 ## 0.2.39 - 2026-11-03
 
 The first step I reading of requirement text against code: the editor rows, starting with REQ-ED-1 and REQ-ED-3.

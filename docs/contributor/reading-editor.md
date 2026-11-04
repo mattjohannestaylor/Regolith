@@ -29,3 +29,50 @@ touching the modification time. It now saves only when `dirty` is set, and logs 
 
 - Verdict: **not implemented** in the window. No mode switch appears in `window.rs`. `editor-core` has the modes and the
   decorations for them; the window does not expose them. This is the largest editor gap found by this reading.
+
+## REQ-ED-2: the buffer is the source of truth; no edit path reserializes a parsed tree
+
+- Verdict: **holds**. Searched editor, transform and app code for reserialisation (`reserial`, `to_markdown`,
+  `render_markdown`, `serialize`, `to_source`). The only hit is `md-transforms/src/paste.rs` `to_markdown`, which turns
+  pasted table rows into new text: an input transform, not a rewrite of the note's parsed tree.
+- Test: `editor-core` `req_ed_2_the_text_is_exactly_what_was_opened`.
+
+## REQ-ED-6: every widget edit maps to a source edit on exactly the intended byte ranges
+
+- Verdict for the **task checkbox**: **holds**. `toggle_task_bytes` (`app-ui/src/blockviews.rs`) first checks a hash of
+  the task's line (`verified_toggle`), so an edit against a changed line is refused, and then splices only the edit's
+  byte range into the text.
+- Tests: `editor-core` `req_ed_6_toggling_a_task_replaces_exactly_the_status_character` and
+  `req_ed_6_a_toggle_is_one_undo_step`; `app-ui` acceptance tests for `toggle_task_bytes`.
+- Not read: other widget edits (table cells, callouts). Their verdict is open.
+
+## REQ-ED-10: spell-check through the operating system; ignores code and URLs
+
+- Verdict: **tests named, code not read**. `editor-ui` `req_ed_10_code_urls_and_link_destinations_are_not_checked_but_link_text_is`,
+  `req_ed_10_frontmatter_math_and_wikilink_targets_are_skipped` and `req_ed_10_a_clean_document_has_no_issues` exist.
+  The operating-system spell service is not checked here (it needs the platform).
+
+## REQ-ED-12: find and replace within a note; replace-all is one undo step
+
+- Verdict: **holds**. `editor.rs` `replace_all` builds one `Transaction` holding every match and applies it once, so it
+  is one undo step. It refuses in reading mode.
+- Test: `editor-core` `req_ed_12_replace_all_is_one_undo_step`.
+
+## REQ-ED-13: folding of headings, list items and callouts; fold state in `state.toml`, never in the note
+
+- Verdict: **storage holds, folding not in the window**. `workspace/src/layout.rs` writes each tab's folds to
+  `.regolith/state.toml`. `editor-core` `req_ed_13_folds_are_kept_beside_the_note_and_never_change_it` checks the note
+  is unchanged. But nothing in `app-ui` calls `set_folds` or reads folds, so a user cannot fold a heading. Not
+  implemented in the window.
+
+## Not yet read in this reading
+
+REQ-ED-4 (fonts), REQ-ED-5 (reveal rules), REQ-ED-7 (IME, bidi, graphemes, emoji, CJK), REQ-ED-8 (accessibility, keyboard,
+high contrast, reduced motion), REQ-ED-11 (undo coalescing), REQ-ED-14 (large files: the decorations part is covered in
+0.2.24; the budget is the owner's run).
+
+## Gaps this reading found, in order of weight
+
+1. REQ-ED-1: no editing modes in the window (live preview, source, reading).
+2. REQ-ED-13: no folding in the window, though the storage is there.
+3. REQ-ED-6: widget edits other than the task checkbox are not yet read.
