@@ -1035,7 +1035,7 @@ fn req_blk_16_the_slash_menu_and_the_insert_commands_offer_each_block_kind_with_
     let theme = regolith_markdown_blocks::chart::ChartTheme::default();
     let cancel = std::sync::atomic::AtomicBool::new(false);
     let data = regolith_markdown_blocks::query::MemoryData::default();
-    let ctx = regolith_markdown_blocks::RenderContext {
+    let ctx = regolith_markdown_blocks::RenderContext { query_limit_default: regolith_markdown_blocks::query::DEFAULT_LIMIT, 
         theme: &theme,
         width: 600,
         data: Some(&data),
@@ -1262,7 +1262,7 @@ fn req_qry_10c_a_row_of_a_query_card_has_an_open_action_for_its_note() {
     let data = MemoryData { version: 1, notes: vec![note], ..Default::default() };
     let theme = ChartTheme::default();
     let cancel = std::sync::atomic::AtomicBool::new(false);
-    let ctx = RenderContext {
+    let ctx = RenderContext { query_limit_default: regolith_markdown_blocks::query::DEFAULT_LIMIT, 
         theme: &theme,
         width: 600,
         data: Some(&data),

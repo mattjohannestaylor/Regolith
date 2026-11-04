@@ -1097,3 +1097,77 @@ fn req_ed_9_switcher_p95_at_50k_names_is_within_budget() {
     );
 }
 
+// ---- REQ-ED-9: the index build budget at 10k notes (0.2.34, benchmark) ------------------------------
+
+/// Benchmark: builds an index over 10,000 generated notes from nothing and times the first reconcile. Run with
+/// `REGOLITH_BENCH=1 cargo test --release -p regolith-markdown-index --test acceptance req_ed_9_index_build -- --nocapture`.
+/// It prints and skips otherwise. The limit is the `index_build_10k` budget of 7.5: 60 seconds. That budget also
+/// says the UI stays responsive during the build; this benchmark does not measure that, only the build's time.
+#[test]
+fn req_ed_9_index_build_at_10k_notes_is_within_budget() {
+    if std::env::var_os("REGOLITH_BENCH").is_none() {
+        println!("REQ-ED-9 index build benchmark skipped: set REGOLITH_BENCH=1 and run in release mode");
+        return;
+    }
+    let source = MemorySource::default();
+    for i in 0..10_000u64 {
+        let text = regolith_markdown_testkit::notes::generate_note(i, 1_200).text;
+        source.set(&format!("n{i:05}.md"), &text);
+    }
+    let started = std::time::Instant::now();
+    let index = index_of(&source);
+    let seconds = started.elapsed().as_secs_f64();
+    let count = index.notes().len();
+    let limit = regolith_markdown_app_model::budget("index_build_10k").expect("the index budget is in the table").limit;
+    println!("index built over {count} notes in {seconds:.2} s (budget {limit:.0} s)");
+    assert_eq!(count, 10_000, "every note is in the index");
+    assert!(
+        regolith_markdown_app_model::within_budget("index_build_10k", seconds) == Some(true),
+        "the build took {seconds:.2} s, over the {limit:.0} s budget"
+    );
+}
+
+// ---- REQ-ED-9: a file change becomes searchable within a second (0.2.35, benchmark) -----------------
+
+/// Benchmark: with 10,000 notes indexed, a file gets a new word; the time from the change to a search that finds
+/// the word is the `file_change_searchable` budget of 7.5 (one second). Run with
+/// `REGOLITH_BENCH=1 cargo test --release -p regolith-markdown-index --test acceptance req_ed_9_file_change -- --nocapture`.
+/// It prints and skips otherwise. The change is made through the source the index reads, and the index is brought up
+/// to date with `reconcile`, as the window does on its timer. A watcher's own latency is not included.
+#[test]
+fn req_ed_9_file_change_is_searchable_within_budget() {
+    if std::env::var_os("REGOLITH_BENCH").is_none() {
+        println!("REQ-ED-9 file change benchmark skipped: set REGOLITH_BENCH=1 and run in release mode");
+        return;
+    }
+    let source = MemorySource::default();
+    for i in 0..10_000u64 {
+        let text = regolith_markdown_testkit::notes::generate_note(i, 1_200).text;
+        source.set(&format!("n{i:05}.md"), &text);
+    }
+    let mut index = index_of(&source);
+    let word = "zyxwvuniquemarker";
+    // A word that no generated note contains, so the search can only find the changed file.
+    let before = index
+        .search(&regolith_markdown_index::parse_query(word), &SearchOptions::default())
+        .expect("the search runs");
+    assert!(before.is_empty(), "the marker is not in the index yet");
+    let started = std::time::Instant::now();
+    source.set("n00042.md", &format!("# Changed\n\nA line with {word} in it.\n"));
+    index.reconcile().expect("the reconcile runs");
+    let hits = index
+        .search(&regolith_markdown_index::parse_query(word), &SearchOptions::default())
+        .expect("the search runs");
+    let seconds = started.elapsed().as_secs_f64();
+    let limit = regolith_markdown_app_model::budget("file_change_searchable").expect("the budget is in the table").limit;
+    println!("change to searchable in {seconds:.3} s (budget {limit:.0} s)");
+    assert!(
+        hits.iter().any(|h| h.path == "n00042.md"),
+        "the changed note is found by the new word"
+    );
+    assert!(
+        regolith_markdown_app_model::within_budget("file_change_searchable", seconds) == Some(true),
+        "the change took {seconds:.3} s to become searchable, over the {limit:.0} s budget"
+    );
+}
+

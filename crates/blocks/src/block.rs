@@ -13,7 +13,7 @@ use regolith_markdown_tasks::Date;
 
 use crate::chart::{ChartSvg, ChartTheme, chart_from_yaml, parse_chart, render_chart, summary};
 use crate::common::BlockError;
-use crate::query::{Budget, Clock, QueryData, QueryResult, ViewKind, evaluate, parse_query};
+use crate::query::{Budget, Clock, QueryData, QueryResult, ViewKind, evaluate, parse_query_with_default};
 use crate::sanitize::{SanitizeReport, SanitizedHtml, SvgNode, sanitize_html, sanitize_svg};
 
 /// A slow block times out after this long unless the setting says otherwise (REQ-BLK-3).
@@ -33,6 +33,8 @@ pub struct RenderContext<'a> {
     pub budget: Budget,
     /// Set to cancel an evaluation.
     pub cancel: &'a AtomicBool,
+    /// Rows a query block shows when it gives no `limit` (`blocks.query.limit_default`, REQ-QRY-7).
+    pub query_limit_default: usize,
 }
 
 /// A query result with the chart it draws, if its view is a chart.
@@ -168,7 +170,7 @@ pub fn render_block(kind: &str, source: &str, ctx: &RenderContext<'_>) -> BlockO
             Err(e) => fail(kind, source, e),
         },
         "rg-query" => {
-            let query = match parse_query(source) {
+            let query = match parse_query_with_default(source, ctx.query_limit_default) {
                 Ok(q) => q,
                 Err(e) => return fail(kind, source, e),
             };
@@ -418,7 +420,7 @@ mod tests {
     use regolith_markdown_tasks::Weekday;
 
     fn ctx<'a>(theme: &'a ChartTheme, data: Option<&'a dyn QueryData>, cancel: &'a AtomicBool) -> RenderContext<'a> {
-        RenderContext {
+        RenderContext { query_limit_default: crate::query::DEFAULT_LIMIT, 
             theme,
             width: 600,
             data,

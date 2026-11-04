@@ -90,7 +90,7 @@ fn req_blk_3d_d_a_query_over_10000_notes_is_within_budget_cold_and_from_the_cach
     let src = "from: notes\nwhere:\n  tags: project\nsort: [-modified]\nlimit: 50\nview: list\n";
     let theme = ChartTheme::default();
     let cancel = std::sync::atomic::AtomicBool::new(false);
-    let ctx = RenderContext {
+    let ctx = RenderContext { query_limit_default: regolith_markdown_blocks::query::DEFAULT_LIMIT, 
         theme: &theme,
         width: 600,
         data: Some(&data),

@@ -136,7 +136,7 @@ fn theme() -> ChartTheme {
 fn with_ctx<T>(data: Option<&dyn QueryData>, f: impl FnOnce(&RenderContext<'_>) -> T) -> T {
     let theme = theme();
     let cancel = AtomicBool::new(false);
-    let ctx = RenderContext { theme: &theme, width: 600, data, clock: clock(), budget: Budget::scan_only(MAX_SCAN), cancel: &cancel };
+    let ctx = RenderContext { query_limit_default: regolith_markdown_blocks::query::DEFAULT_LIMIT,  theme: &theme, width: 600, data, clock: clock(), budget: Budget::scan_only(MAX_SCAN), cancel: &cancel };
     f(&ctx)
 }
 
@@ -523,7 +523,7 @@ fn req_blk_15_parsers_and_sanitizers_never_panic_and_finish_in_bounded_time() {
             s.push_str(*rng.pick(&pieces));
         }
         let _ = regolith_markdown_syntax::parse_yaml(&s);
-        let ctx = RenderContext { theme: &theme, width: 400, data: Some(&data), clock: clock(), budget: Budget::scan_only(1000), cancel: &cancel };
+        let ctx = RenderContext { query_limit_default: regolith_markdown_blocks::query::DEFAULT_LIMIT,  theme: &theme, width: 400, data: Some(&data), clock: clock(), budget: Budget::scan_only(1000), cancel: &cancel };
         for kind in ["rg-chart", "rg-query", "rg-svg", "rg-html"] {
             let out = render_block(kind, &s, &ctx);
             // INV-BLK-2: whatever the sanitizers emit is inside the allowlist.
@@ -1279,7 +1279,7 @@ fn req_blk_13c_each_kind_exposes_the_role_of_its_text_alternative() {
     let theme = ChartTheme::default();
     let cancel = std::sync::atomic::AtomicBool::new(false);
     let data = MemoryData::default();
-    let ctx = RenderContext {
+    let ctx = RenderContext { query_limit_default: regolith_markdown_blocks::query::DEFAULT_LIMIT, 
         theme: &theme,
         width: 600,
         data: Some(&data),
@@ -1369,5 +1369,21 @@ fn req_blk_13b_a_title_or_alt_key_replaces_the_generated_summary() {
     assert_eq!(with_title.alt(), "Notes per month", "a title is the text alternative when there is no alt");
     let plain = with_ctx(None, |c| render_block("rg-chart", "type: bar\nlabels: [a, b]\nseries:\n  - values: [1, 2]\n", c));
     assert_eq!(plain.alt(), "Chart: bar, 1 series, 2 points");
+}
+
+// ---- REQ-QRY-7: the default row limit comes from the setting (0.2.37) ----------------------------------
+
+#[test]
+fn req_qry_7_the_default_limit_follows_the_setting_when_no_limit_is_given() {
+    use regolith_markdown_blocks::query::{parse_query_with_default};
+    // No `limit` in the block: the setting's value is used.
+    let q = parse_query_with_default("from: notes\n", 50).expect("the query parses");
+    assert_eq!(q.limit, 50, "the setting's default is the row limit");
+    // A `limit` in the block wins over the setting.
+    let explicit = parse_query_with_default("from: notes\nlimit: 7\n", 50).expect("the query parses");
+    assert_eq!(explicit.limit, 7, "an explicit limit is not changed by the default");
+    // The plain parser still uses the built-in default.
+    let plain = regolith_markdown_blocks::query::parse_query("from: notes\n").expect("parses");
+    assert_eq!(plain.limit, regolith_markdown_blocks::query::DEFAULT_LIMIT);
 }
 

@@ -341,7 +341,7 @@ impl BlockViews {
                     .map(|d| d.as_secs() as i64)
                     .unwrap_or(0);
                 // Queries read the index the window supplies; until it is connected they report that.
-                let ctx = RenderContext {
+                let ctx = RenderContext { query_limit_default: regolith_markdown_blocks::query::DEFAULT_LIMIT, 
                     theme: &theme,
                     width,
                     data: None,

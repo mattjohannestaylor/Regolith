@@ -339,15 +339,26 @@ pub struct Query {
 
 /// Parse and check the source of an `rg-query` block.
 pub fn parse_query(source: &str) -> Result<Query, BlockError> {
+    parse_query_with_default(source, DEFAULT_LIMIT)
+}
+
+/// As [`parse_query`], with `default_limit` rows shown when the block gives no `limit` (REQ-QRY-7).
+pub fn parse_query_with_default(source: &str, default_limit: usize) -> Result<Query, BlockError> {
     if source.len() > LIMIT_SMALL_BYTES {
         return Err(BlockError::whole("the block is larger than 16 KB"));
     }
     let y = parse_yaml(source)?;
-    query_from_yaml(&y)
+    query_from_yaml_with_default(&y, default_limit)
 }
 
 /// Check a parsed mapping as a query.
 pub fn query_from_yaml(root: &Yaml) -> Result<Query, BlockError> {
+    query_from_yaml_with_default(root, DEFAULT_LIMIT)
+}
+
+/// As [`query_from_yaml`], with `default_limit` rows shown when no `limit` is given. The window passes the
+/// `blocks.query.limit_default` setting here (REQ-QRY-7).
+pub fn query_from_yaml_with_default(root: &Yaml, default_limit: usize) -> Result<Query, BlockError> {
     let YamlValue::Map(entries) = &root.value else {
         return Err(if root.is_null() {
             BlockError::new(1, 1, "a query needs at least `from:`, such as `from: notes`")
@@ -372,7 +383,7 @@ pub fn query_from_yaml(root: &Yaml) -> Result<Query, BlockError> {
         filter: Vec::new(),
         sort: Vec::new(),
         group: None,
-        limit: DEFAULT_LIMIT,
+        limit: default_limit,
         columns: Vec::new(),
         view: ViewKind::List,
         chart: None,

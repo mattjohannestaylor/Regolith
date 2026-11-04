@@ -892,3 +892,16 @@ fn req_ed_9_the_budgets_of_section_7_5_are_one_table() {
     assert_eq!(within_budget("no_such_metric", 1.0), None);
 }
 
+// ---- REQ-QRY-7: the query default limit from settings (0.2.37) ----------------------------------------
+
+#[test]
+fn req_qry_7_the_query_default_limit_is_read_through_the_settings_layers() {
+    use regolith_markdown_app_model::{default_settings, parse_settings, query_limit_default};
+    let defaults = default_settings();
+    assert_eq!(query_limit_default(&[&*defaults]), Some(200), "the default is 200 rows");
+    let user = parse_settings("[blocks.query]\nlimit_default = 40\n").expect("the user layer parses");
+    assert_eq!(query_limit_default(&[&*user, &*defaults]), Some(40), "the user layer wins");
+    let bad = parse_settings("[blocks.query]\nlimit_default = 0\n").expect("parses");
+    assert_eq!(query_limit_default(&[&*bad]), None, "zero is not a usable limit");
+}
+

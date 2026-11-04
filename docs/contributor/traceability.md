@@ -59,7 +59,7 @@ Test names start with `req_<area>_<n>_`; that prefix is what ties a test to its 
 | REQ-ED-6 | executable | editor-core | `req_ed_6_a_toggle_is_one_undo_step`, `req_ed_6_toggling_a_task_replaces_exactly_the_status_character` |
 | REQ-ED-7 | executable | editor-ui | `req_ed_7_a_commit_replaces_the_selection_and_needs_no_preedit`, `req_ed_7_a_preedit_is_not_in_the_buffer_and_a_commit_is_one_undo_step`, `req_ed_7_cancelling_leaves_the_text_version_and_history_untouched` |
 | REQ-ED-8 | executable | editor-ui | `req_ed_8_caret_and_selection_are_reported_in_characters_of_the_shown_text`, `req_ed_8_source_mode_reads_the_markers_and_reading_mode_is_read_only`, `req_ed_8_the_screen_reader_reads_what_is_shown_with_roles` |
-| REQ-ED-9 | executable | app-model, editor-ui, index | `req_ed_9_search_p95_at_50k_notes_is_within_budget`, `req_ed_9_switcher_p95_at_50k_names_is_within_budget`, `req_ed_9_the_budgets_of_section_7_5_are_one_table`, `req_ed_9_pending` |
+| REQ-ED-9 | executable | app-model, editor-ui, index, vcs | `req_ed_9_file_change_is_searchable_within_budget`, `req_ed_9_git_status_at_10k_files_is_within_budget`, `req_ed_9_index_build_at_10k_notes_is_within_budget`, `req_ed_9_search_p95_at_50k_notes_is_within_budget`, `req_ed_9_switcher_p95_at_50k_names_is_within_budget`, `req_ed_9_the_budgets_of_section_7_5_are_one_table`, `req_ed_9_pending` |
 | REQ-ED-10 | executable | editor-ui | `req_ed_10_a_clean_document_has_no_issues`, `req_ed_10_code_urls_and_link_destinations_are_not_checked_but_link_text_is`, `req_ed_10_frontmatter_math_and_wikilink_targets_are_skipped` |
 | REQ-ED-11 | executable | editor-core | `req_ed_11_a_formatting_command_is_one_step_and_undo_restores_the_selection`, `req_ed_11_typing_coalesces_by_word` |
 | REQ-ED-12 | executable | editor-core | `req_ed_12_find_honours_case_whole_word_and_regex`, `req_ed_12_replace_all_is_one_undo_step` |
@@ -119,7 +119,7 @@ Test names start with `req_<area>_<n>_`; that prefix is what ties a test to its 
 | REQ-QRY-4 | executable | blocks | `req_qry_4_dates_resolve_once_in_the_local_zone_with_the_locale_week_start` |
 | REQ-QRY-5 | executable | blocks | `req_qry_5_sort_is_stable_with_missing_values_last_group_buckets_and_five_aggregates` |
 | REQ-QRY-6 | executable | blocks | `req_qry_6_views_truncation_notice_and_the_empty_text` |
-| REQ-QRY-7 | executable | blocks | `req_qry_7_limits_budgets_and_cancellation` |
+| REQ-QRY-7 | executable | app-model, blocks | `req_qry_7_limits_budgets_and_cancellation`, `req_qry_7_the_default_limit_follows_the_setting_when_no_limit_is_given`, `req_qry_7_the_query_default_limit_is_read_through_the_settings_layers` |
 | REQ-QRY-8 | executable | blocks | `req_qry_8_a_result_is_a_pure_function_of_the_query_the_data_and_the_clock` |
 | REQ-QRY-9 | executable | blocks | `req_qry_9_results_refresh_250_ms_after_the_last_index_change_and_when_the_day_changes`, `req_qry_9b_a_midnight_rollover_refreshes_a_today_query_with_a_fake_clock` |
 | REQ-QRY-10 | executable | app-ui, blocks | `req_qry_10_a_row_names_where_a_click_goes_and_a_task_toggle_is_the_verified_edit`, `req_qry_10c_a_row_of_a_query_card_has_an_open_action_for_its_note`, `req_qry_10b_pending` |

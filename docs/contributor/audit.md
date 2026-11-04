@@ -16,7 +16,7 @@ Requirement rows: 189
 | REQ-ED-6 | 2 | no | no | tests named |
 | REQ-ED-7 | 3 | no | no | tests named |
 | REQ-ED-8 | 3 | no | no | tests named |
-| REQ-ED-9 | 1 | yes | no | stub open |
+| REQ-ED-9 | 6 | yes | yes | stub open |
 | REQ-ED-10 | 3 | no | no | tests named |
 | REQ-ED-11 | 2 | no | no | tests named |
 | REQ-ED-12 | 2 | no | no | tests named |
@@ -188,7 +188,7 @@ Requirement rows: 189
 | REQ-QRY-4 | 1 | no | no | tests named |
 | REQ-QRY-5 | 1 | no | no | tests named |
 | REQ-QRY-6 | 1 | no | no | tests named |
-| REQ-QRY-7 | 1 | no | no | tests named |
+| REQ-QRY-7 | 3 | no | no | tests named |
 | REQ-QRY-8 | 1 | no | no | tests named |
 | REQ-QRY-9 | 1 | no | no | tests named |
 | REQ-QRY-10 | 1 | yes | no | stub open |

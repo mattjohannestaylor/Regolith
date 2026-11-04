@@ -5,6 +5,7 @@ mod dates;
 mod eval;
 mod schema;
 mod spec;
+pub use spec::{parse_query_with_default, query_from_yaml_with_default};
 
 pub use data::{
     HeadingItem, IndexData, LinkItem, MemoryData, NoteRow, QueryData, TagItem, TaskItem, is_open, tag_items,

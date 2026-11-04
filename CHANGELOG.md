@@ -3,6 +3,152 @@
 Notable changes to Regolith. The version is `[workspace.package] version` in `Cargo.toml`. Before 0.2.2 the
 per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there and links back to them.
 
+## 0.2.37 - 2026-11-03
+
+`blocks.query.limit_default` is used by query blocks when they give no `limit` (REQ-QRY-7). Written, not compiled,
+not run (D54).
+
+### Added
+
+- `crates/blocks/src/query/spec.rs`: `parse_query_with_default(source, default_limit)` and
+  `query_from_yaml_with_default(root, default_limit)`. `parse_query` and `query_from_yaml` keep their behaviour: they
+  call the new functions with `DEFAULT_LIMIT` (200). Re-exported from `query`.
+- `crates/blocks/src/block.rs`: `RenderContext` has a new field, `query_limit_default: usize`. The `rg-query` renderer
+  parses with it.
+- `crates/app-model/src/contract.rs`: `query_limit_default(layers) -> Option<usize>`, which reads
+  `blocks.query.limit_default` through the settings layers, the same way the block timeout is read. A value of zero or
+  less is not used.
+- Tests: `req_qry_7_the_default_limit_follows_the_setting_when_no_limit_is_given` (blocks) and
+  `req_qry_7_the_query_default_limit_is_read_through_the_settings_layers` (app-model).
+
+### Changed
+
+- Every `RenderContext { ... }` literal in the repository (7 of them, in `blocks` and `app-ui`) sets
+  `query_limit_default`. Each sets `DEFAULT_LIMIT`, so no behaviour changes until a caller passes the setting.
+
+### Coverage (honest)
+
+- The window does not pass the setting yet. `app-ui/src/blockviews.rs` still uses `DEFAULT_LIMIT`, because the window
+  does not load the user's settings file. This is the same gap as the block timeout. The helper exists; loading the
+  file is the missing piece.
+- The app-model test writes the setting as a dotted table, `[blocks.query]` with `limit_default`. I have assumed the
+  settings parser reads that as the key `blocks.query.limit_default`. It is not checked against the parser.
+- REQ-QRY-7 has tests in `blocks` already (for the built-in default and for an explicit `limit`). The new tests add
+  the setting path.
+
+### Assumptions to check when it compiles
+
+- The struct literal insertion (`RenderContext { query_limit_default: ..., ...}`) is valid Rust: field order in a struct
+  literal does not matter.
+- `regolith_markdown_blocks::query::DEFAULT_LIMIT` and `parse_query_with_default` are reachable (checked in
+  `query/mod.rs`).
+- The `[blocks.query]` table is read as a dotted key by `parse_settings`.
+
+### Verification
+
+```
+cargo xtask logged cargo test -p regolith-markdown-blocks --test acceptance req_qry_7
+cargo xtask logged cargo test -p regolith-markdown-app-model --test acceptance req_qry_7
+cargo xtask logged cargo check -p regolith-markdown-app-ui --features window
+python3 scripts/check_traceability.py
+```
+
+## 0.2.36 - 2026-11-03
+
+The git status budget, measured at 10k files. Written, not compiled, not run (D54).
+
+### Added
+
+- `crates/vcs/tests/acceptance.rs`: `req_ed_9_git_status_at_10k_files_is_within_budget`. With `REGOLITH_BENCH=1` in
+  release mode it makes a repository with 10,000 committed notes, changes one, detects the repository and times
+  `status()`, asserting it is within `git_status_10k` (300 ms) from the table in app-model.
+- `crates/vcs/Cargo.toml`: `regolith-markdown-app-model` as a dev-dependency (no cycle: app-model depends only on
+  testkit). `Cargo.lock` lists it for `vcs`.
+
+### Coverage (honest)
+
+- Of the 19 budgets, seven now have a benchmark. Still none: cold start, the autosave snapshot, idle memory and CPU, the
+  two graph budgets, the extra window, and open today.
+- The benchmark needs the `git` binary on the machine, as the other vcs tests already do.
+- The status is timed with one change in 10,000 files. A repository with many changes costs more; the budget does not
+  say which case it means. Recorded here, to confirm.
+
+### Assumptions to check when it compiles
+
+- `regolith_markdown_vcs::Vcs` is the trait with `status`, and `detect` returns `Result<Option<Box<dyn Vcs>>, _>`
+  (checked in `vcs/src/contract.rs`).
+- `options()` and `configure`/`git` helpers already in the file.
+
+### Verification
+
+```
+REGOLITH_BENCH=1 cargo xtask logged cargo test --release -p regolith-markdown-vcs --test acceptance req_ed_9_git_status -- --nocapture
+python3 scripts/check_traceability.py
+```
+
+## 0.2.35 - 2026-11-03
+
+The file-change budget: a change becomes searchable within a second. Written, not compiled, not run (D54).
+
+### Added
+
+- `crates/index/tests/acceptance.rs`: `req_ed_9_file_change_is_searchable_within_budget`. With `REGOLITH_BENCH=1` in release
+  mode it indexes 10,000 generated notes, checks a marker word is absent, changes one note to contain the marker, runs
+  `reconcile`, and times the search that must find that note. It asserts the time is within `file_change_searchable`
+  (1 s) from the table.
+
+### Coverage (honest)
+
+- The time is from the change in the source to a search result. It does not include the file watcher's own delay: the
+  window has no watcher that feeds the index yet (it reconciles on a timer, REQ-GRPH-4). A real change would take the
+  watcher's delay plus this. Not measured.
+- The marker is a letters-only word, so the query parser does not split it.
+- Of the 19 budgets, six now have a benchmark. Still none: cold start, idle memory and CPU, the graph (two budgets), the
+  extra window, open today, git status and autosave.
+
+### Assumptions to check when it compiles
+
+- `SearchHit::path` is a `String`, compared with a `&str` literal.
+- `Index::reconcile` returns a `Result`, as `index_of` already relies on.
+
+### Verification
+
+```
+REGOLITH_BENCH=1 cargo xtask logged cargo test --release -p regolith-markdown-index --test acceptance req_ed_9_file_change -- --nocapture
+python3 scripts/check_traceability.py
+```
+
+## 0.2.34 - 2026-11-03
+
+The index build budget, measured at 10k notes. Written, not compiled, not run (D54).
+
+### Added
+
+- `crates/index/tests/acceptance.rs`: `req_ed_9_index_build_at_10k_notes_is_within_budget`. With `REGOLITH_BENCH=1` in
+  release mode it builds an index over 10,000 generated notes (1,200 bytes each) from nothing, times the first
+  reconcile, checks all 10,000 notes are indexed, and asserts the time is within `index_build_10k` (60 s) from the table.
+
+### Coverage (honest)
+
+- The budget also says the UI stays responsive during the build. This benchmark times the build only. Responsiveness is
+  a window measurement, and it is not made. Not done.
+- Of the 19 budgets, five now have a benchmark: the 5 MB open, the keystroke, search, the switcher, and the index build.
+- Still none: cold start, the file-change time, idle memory and CPU, the graph, the extra window, open today, git status
+  and autosave.
+- The notes are generated with a fixed size (1,200 bytes), which is not a model of a real vault's sizes.
+
+### Assumptions to check when it compiles
+
+- `Index::notes()` returns one entry per indexed note, so the count is 10,000 for these files.
+- `index_of` (the existing test helper) reconciles once, and the timing includes that reconcile.
+
+### Verification
+
+```
+REGOLITH_BENCH=1 cargo xtask logged cargo test --release -p regolith-markdown-index --test acceptance req_ed_9_index_build -- --nocapture
+python3 scripts/check_traceability.py
+```
+
 ## 0.2.33 - 2026-11-03
 
 The quick switcher's keystroke budget, measured at 50k names. Written, not compiled, not run (D54).

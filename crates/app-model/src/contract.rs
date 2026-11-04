@@ -539,6 +539,15 @@ pub fn block_timeout_ms(layers: &[&dyn SettingsDoc]) -> Option<u64> {
     }
 }
 
+/// The default number of rows a query block shows, from the settings layers (REQ-QRY-7,
+/// `blocks.query.limit_default`). The first layer that has the key wins. `None` when no layer gives a usable number.
+pub fn query_limit_default(layers: &[&dyn SettingsDoc]) -> Option<usize> {
+    match resolve_setting(layers, "blocks.query.limit_default")? {
+        Value::Int(n) if n > 0 => Some(n as usize),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod block_timeout_tests {
     use super::*;
