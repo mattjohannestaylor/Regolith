@@ -2,7 +2,7 @@
 //!
 //! Requirements: all. Allowed dependencies are defined in section 4.2 of
 //! `ARCHITECTURE_AND_DESIGN.md` and enforced by `scripts/check_arch.py`.
-//! Licence: GPL-3.0-or-later (D9).
+
 //!
 //! `regolith [FOLDER] [--dark] [--log-dir DIR]` opens the window on a folder (the current folder by default).
 //! Every run writes its own log file (keys, actions, clicks, opens, saves, errors) to the `Logs` folder in

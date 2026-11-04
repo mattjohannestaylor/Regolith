@@ -3,14 +3,13 @@ name = "regolith-markdown-render-diagrams"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "MIT OR Apache-2.0"
 description = "Mermaid and math to SVG and bitmap, with cache"
 publish = false
 
 [features]
-# The real backend (D11, owner approved 2026-10-22). Off by default so the headless build and the
-# tests with a fake backend stay free of it; the window build turns it on.
-default = []
+# The real backend (D11, owner approved 2026-10-22). On by default so the tests cover it;
+# `--no-default-features` builds without it.
+default = ["mermaid"]
 mermaid = ["dep:mermaid-rs-renderer"]
 
 [dependencies]

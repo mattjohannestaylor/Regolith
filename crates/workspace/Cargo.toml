@@ -3,7 +3,6 @@ name = "regolith-markdown-workspace"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "MIT OR Apache-2.0"
 description = "Vault sessions, shared document models, window and pane layout model, single-instance handoff, recent vaults"
 publish = false
 

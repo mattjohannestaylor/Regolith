@@ -3,7 +3,6 @@ name = "regolith-markdown-app-model"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "MIT OR Apache-2.0"
 description = "Command registry, keymaps, settings, theme tokens, i18n catalogs, event bus"
 publish = false
 

@@ -3,7 +3,6 @@ name = "regolith-markdown-syntax"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "MIT OR Apache-2.0"
 description = "Block and inline parsing with the marker contract (5.4), Obsidian extension scanner, incremental update"
 publish = false
 

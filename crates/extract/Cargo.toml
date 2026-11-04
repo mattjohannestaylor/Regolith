@@ -3,7 +3,6 @@ name = "regolith-markdown-extract"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "MIT OR Apache-2.0"
 description = "PDF text extraction, OCR engine trait, job queue"
 publish = false
 

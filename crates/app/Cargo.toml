@@ -3,7 +3,6 @@ name = "regolith-markdown-app"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "GPL-3.0-or-later"
 description = "Binary"
 publish = false
 
@@ -12,9 +11,9 @@ name = "regolith"
 path = "src/main.rs"
 
 [features]
-# `cargo run -p regolith-markdown-app --features window` opens the window; without it the binary
-# stays headless so `cargo test --workspace` needs no graphics libraries.
-default = []
+# The window is on by default, so `cargo run -p regolith-markdown-app` opens it and `cargo test --workspace`
+# runs the GUI code too. `--no-default-features` builds the headless binary.
+default = ["window"]
 window = ["regolith-markdown-app-ui/window"]
 
 [dependencies]

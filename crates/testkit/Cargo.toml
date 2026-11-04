@@ -3,7 +3,6 @@ name = "regolith-markdown-testkit"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "MIT OR Apache-2.0"
 description = "Fixtures, generators, golden harness, fault injection (dev-only)"
 publish = false
 
