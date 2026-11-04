@@ -1006,3 +1006,54 @@ fn req_srch_10_recency_and_frequency_boost_equal_matches() {
     assert_eq!(after[1].path, "alpha two.md", "then opened once");
     assert_eq!(after[2].path, "alpha one.md", "then never opened");
 }
+
+// ---- REQ-ED-9: the search budget at 50k notes (0.2.32, benchmark) ------------------------------------
+
+/// Benchmark, not a unit test: builds an index over 50,000 generated notes and times 200 word searches. Run with
+/// `REGOLITH_BENCH=1 cargo test --release -p regolith-markdown-index --test acceptance req_ed_9_search -- --nocapture`.
+/// It prints and skips otherwise. The limit is the `search_p95_50k` budget of 7.5, read from the table in app-model.
+#[test]
+fn req_ed_9_search_p95_at_50k_notes_is_within_budget() {
+    if std::env::var_os("REGOLITH_BENCH").is_none() {
+        println!("REQ-ED-9 search benchmark skipped: set REGOLITH_BENCH=1 and run in release mode");
+        return;
+    }
+    let notes: Vec<(String, String)> = (0..50_000u64)
+        .map(|i| (format!("n{i:05}.md"), regolith_markdown_testkit::notes::generate_note(i, 600).text))
+        .collect();
+    let source = MemorySource::default();
+    for (path, text) in &notes {
+        source.set(path, text);
+    }
+    let built = std::time::Instant::now();
+    let index = index_of(&source);
+    println!("index built over {} notes in {:.1} s", notes.len(), built.elapsed().as_secs_f64());
+
+    // Words taken from the notes themselves, so that the searches hit something.
+    let terms: Vec<String> = notes
+        .iter()
+        .step_by(250)
+        .take(200)
+        .filter_map(|(_, text)| {
+            text.split_whitespace()
+                .map(|w| w.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase())
+                .find(|w| w.len() >= 4)
+        })
+        .collect();
+    let mut samples_ms: Vec<f64> = Vec::with_capacity(terms.len());
+    for term in &terms {
+        let query = regolith_markdown_index::parse_query(term);
+        let started = std::time::Instant::now();
+        let _hits = index.search(&query, &SearchOptions::default()).expect("the search runs");
+        samples_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples_ms.sort_by(|a, b| a.partial_cmp(b).expect("no NaN in timings"));
+    let p95 = samples_ms[((samples_ms.len() as f64) * 0.95) as usize - 1];
+    let limit = regolith_markdown_app_model::budget("search_p95_50k").expect("the search budget is in the table").limit;
+    println!("search p95 over {} searches: {p95:.2} ms (budget {limit:.0} ms)", samples_ms.len());
+    assert!(
+        regolith_markdown_app_model::within_budget("search_p95_50k", p95) == Some(true),
+        "search p95 {p95:.2} ms is over the {limit:.0} ms budget"
+    );
+}
+

@@ -3,6 +3,44 @@
 Notable changes to Regolith. The version is `[workspace.package] version` in `Cargo.toml`. Before 0.2.2 the
 per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there and links back to them.
 
+## 0.2.32 - 2026-11-03
+
+One more of the section 7.5 benchmarks: search at 50k notes. Written, not compiled, not run (D54).
+
+### Added
+
+- `crates/index/tests/acceptance.rs`: `req_ed_9_search_p95_at_50k_notes_is_within_budget`. With `REGOLITH_BENCH=1`
+  in release mode it builds an index over 50,000 generated notes (`testkit::notes::generate_note`, 600 bytes each),
+  runs 200 word searches taken from the notes, takes the 95th percentile, and asserts it is within the
+  `search_p95_50k` budget of 7.5, read from the table in app-model. It prints and skips otherwise.
+- `crates/index/Cargo.toml`: `regolith-markdown-app-model` as a dev-dependency (no cycle: app-model depends only on
+  testkit). `Cargo.lock` lists it for `index`.
+
+### Coverage (honest)
+
+- Of the 19 budgets, three now have a benchmark: the 5 MB open, the keystroke, and search. The others have none in the
+  repository: cold start, the quick switcher, the index build, the file-change time, idle memory and CPU, the graph, the
+  extra window, open today, git status and autosave.
+- The quick switcher (p95 keystroke at 50k notes) is not measured: its own query path is not in the index crate, and I
+  have not read the window code that drives it. Not done.
+- The benchmark uses a 600-byte note, which is smaller than a typical note. The budget does not say what note size
+  it assumes, so this is a choice to confirm (it is recorded here, not in the budget table).
+- The stub `req_ed_9_pending` stays in `editor-ui`, as before.
+
+### Assumptions to check when it compiles
+
+- `regolith_markdown_testkit::notes::generate_note(seed, target_bytes).text` (checked in the testkit source).
+- `Index::search(&Query, &SearchOptions) -> Result<Vec<SearchHit>, IndexError>`, called on `Box<dyn Index>`.
+- The sample vector is never empty: the generator always gives words of four letters or more for these seeds. If it
+  ever does not, the p95 index underflows, so the benchmark would panic. Check on the first run.
+
+### Verification
+
+```
+REGOLITH_BENCH=1 cargo xtask logged cargo test --release -p regolith-markdown-index --test acceptance req_ed_9_search -- --nocapture
+python3 scripts/check_traceability.py
+```
+
 ## 0.2.31 - 2026-11-03
 
 The editor benchmark reads its limits from the budget table of section 7.5. Written, not compiled, not run (D54).

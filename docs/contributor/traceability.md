@@ -59,7 +59,7 @@ Test names start with `req_<area>_<n>_`; that prefix is what ties a test to its 
 | REQ-ED-6 | executable | editor-core | `req_ed_6_a_toggle_is_one_undo_step`, `req_ed_6_toggling_a_task_replaces_exactly_the_status_character` |
 | REQ-ED-7 | executable | editor-ui | `req_ed_7_a_commit_replaces_the_selection_and_needs_no_preedit`, `req_ed_7_a_preedit_is_not_in_the_buffer_and_a_commit_is_one_undo_step`, `req_ed_7_cancelling_leaves_the_text_version_and_history_untouched` |
 | REQ-ED-8 | executable | editor-ui | `req_ed_8_caret_and_selection_are_reported_in_characters_of_the_shown_text`, `req_ed_8_source_mode_reads_the_markers_and_reading_mode_is_read_only`, `req_ed_8_the_screen_reader_reads_what_is_shown_with_roles` |
-| REQ-ED-9 | executable | app-model, editor-ui | `req_ed_9_the_budgets_of_section_7_5_are_one_table`, `req_ed_9_pending` |
+| REQ-ED-9 | executable | app-model, editor-ui, index | `req_ed_9_search_p95_at_50k_notes_is_within_budget`, `req_ed_9_the_budgets_of_section_7_5_are_one_table`, `req_ed_9_pending` |
 | REQ-ED-10 | executable | editor-ui | `req_ed_10_a_clean_document_has_no_issues`, `req_ed_10_code_urls_and_link_destinations_are_not_checked_but_link_text_is`, `req_ed_10_frontmatter_math_and_wikilink_targets_are_skipped` |
 | REQ-ED-11 | executable | editor-core | `req_ed_11_a_formatting_command_is_one_step_and_undo_restores_the_selection`, `req_ed_11_typing_coalesces_by_word` |
 | REQ-ED-12 | executable | editor-core | `req_ed_12_find_honours_case_whole_word_and_regex`, `req_ed_12_replace_all_is_one_undo_step` |
