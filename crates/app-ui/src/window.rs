@@ -1248,6 +1248,7 @@ impl RootView {
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                 this.edit_graph_filter(|f, _| f.orphans = !f.orphans, cx);
             }))
+            .aria_label(self.msg("graph.filter_orphans"))
             .child(self.msg("graph.filter_orphans"));
         let attachments_button = div()
             .id("graph-filter-attachments")
@@ -1260,6 +1261,7 @@ impl RootView {
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                 this.edit_graph_filter(|f, _| f.attachments = !f.attachments, cx);
             }))
+            .aria_label(self.msg("graph.filter_attachments"))
             .child(self.msg("graph.filter_attachments"));
         let unresolved_button = div()
             .id("graph-filter-unresolved")
@@ -1272,6 +1274,7 @@ impl RootView {
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                 this.edit_graph_filter(|f, _| f.unresolved = !f.unresolved, cx);
             }))
+            .aria_label(self.msg("graph.filter_unresolved"))
             .child(self.msg("graph.filter_unresolved"));
         let folder_button = div()
             .id("graph-filter-folder")
@@ -1284,6 +1287,7 @@ impl RootView {
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                 this.edit_graph_filter(|f, folder| f.folder = if f.folder.is_some() { None } else { folder }, cx);
             }))
+            .aria_label(self.msg("graph.filter_folder"))
             .child(self.msg("graph.filter_folder"));
         let header = div()
             .flex()
@@ -1776,6 +1780,8 @@ impl RootView {
             return div().into_any_element();
         };
         pane.view.set_viewport(f32::from(size.width) * 0.7, f32::from(size.height) - 120.0);
+        // REQ-WIN-11: this window's scale factor, so a page on a HiDPI monitor is drawn sharp.
+        pane.view.set_device_scale(window.scale_factor());
         let name = pane.path.file_name().to_string();
         let header = div()
             .flex()
@@ -1801,6 +1807,7 @@ impl RootView {
                         }
                         cx.notify();
                     }))
+                    .aria_label(zoom_out_label.clone())
                     .child(zoom_out_label),
             )
             .child(
@@ -1817,6 +1824,7 @@ impl RootView {
                         }
                         cx.notify();
                     }))
+                    .aria_label(zoom_in_label.clone())
                     .child(zoom_in_label),
             )
             .child(
@@ -1834,6 +1842,7 @@ impl RootView {
                         }
                         cx.notify();
                     }))
+                    .aria_label(fit_label.clone())
                     .child(fit_label),
             )
             .child(
@@ -1848,6 +1857,7 @@ impl RootView {
                         this.pdf = None;
                         cx.notify();
                     }))
+                    .aria_label(close_label.clone())
                     .child(close_label),
             );
         let body: AnyElement = match pane.view.failure().cloned() {
@@ -1859,7 +1869,8 @@ impl RootView {
             None => {
                 let heights = pane.view.page_heights();
                 let visible = pane.view.visible();
-                let zoom_percent = (pane.view.zoom() * 100.0).round() as u32;
+                let scale = pane.view.device_scale();
+                let zoom_percent = (pane.view.zoom() * scale * 100.0).round() as u32;
                 let top: f32 = heights[..visible.start].iter().sum::<f32>() + PAGE_GAP * visible.start as f32;
                 let mut column = div()
                     .id("pdf-pages")
@@ -1889,7 +1900,12 @@ impl RootView {
                         }
                     }
                     if let Some(drawn) = pane.images.get(&index) {
-                        column = column.child(img(drawn.image.clone()).w(px(drawn.width as f32)).h(px(drawn.height as f32)));
+                        // The picture has `scale` pixels per logical unit, so it is drawn at its logical size.
+                        column = column.child(
+                            img(drawn.image.clone())
+                                .w(px(drawn.width as f32 / scale))
+                                .h(px(drawn.height as f32 / scale)),
+                        );
                     }
                 }
                 column.into_any_element()

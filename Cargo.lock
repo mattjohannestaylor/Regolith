@@ -4547,7 +4547,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "regolith-markdown-app"
-version = "0.2.46"
+version = "0.2.47"
 dependencies = [
  "regolith-markdown-app-model",
  "regolith-markdown-app-ui",
@@ -4573,14 +4573,14 @@ dependencies = [
 
 [[package]]
 name = "regolith-markdown-app-model"
-version = "0.2.46"
+version = "0.2.47"
 dependencies = [
  "regolith-markdown-testkit",
 ]
 
 [[package]]
 name = "regolith-markdown-app-ui"
-version = "0.2.46"
+version = "0.2.47"
 dependencies = [
  "ashpd 0.11.1",
  "futures-lite",
@@ -4611,7 +4611,7 @@ dependencies = [
 
 [[package]]
 name = "regolith-markdown-blocks"
-version = "0.2.46"
+version = "0.2.47"
 dependencies = [
  "regolith-markdown-index",
  "regolith-markdown-render-diagrams",
@@ -4622,7 +4622,7 @@ dependencies = [
 
 [[package]]
 name = "regolith-markdown-cli"
-version = "0.2.46"
+version = "0.2.47"
 dependencies = [
  "regolith-markdown-app-model",
  "regolith-markdown-editor-core",
@@ -4644,7 +4644,7 @@ dependencies = [
 
 [[package]]
 name = "regolith-markdown-editor-core"
-version = "0.2.46"
+version = "0.2.47"
 dependencies = [
  "regolith-markdown-app-model",
  "regolith-markdown-syntax",
@@ -4655,7 +4655,7 @@ dependencies = [
 
 [[package]]
 name = "regolith-markdown-editor-ui"
-version = "0.2.46"
+version = "0.2.47"
 dependencies = [
  "gpui-pre",
  "regolith-markdown-editor-core",
@@ -4665,7 +4665,7 @@ dependencies = [
 
 [[package]]
 name = "regolith-markdown-extract"
-version = "0.2.46"
+version = "0.2.47"
 dependencies = [
  "regolith-markdown-testkit",
  "regolith-markdown-vault-core",
@@ -4673,14 +4673,14 @@ dependencies = [
 
 [[package]]
 name = "regolith-markdown-graph"
-version = "0.2.46"
+version = "0.2.47"
 dependencies = [
  "regolith-markdown-testkit",
 ]
 
 [[package]]
 name = "regolith-markdown-index"
-version = "0.2.46"
+version = "0.2.47"
 dependencies = [
  "regolith-markdown-app-model",
  "regolith-markdown-syntax",
@@ -4690,14 +4690,14 @@ dependencies = [
 
 [[package]]
 name = "regolith-markdown-media"
-version = "0.2.46"
+version = "0.2.47"
 dependencies = [
  "regolith-markdown-testkit",
 ]
 
 [[package]]
 name = "regolith-markdown-pdf-core"
-version = "0.2.46"
+version = "0.2.47"
 dependencies = [
  "hayro",
  "regolith-markdown-testkit",
@@ -4705,7 +4705,7 @@ dependencies = [
 
 [[package]]
 name = "regolith-markdown-render-diagrams"
-version = "0.2.46"
+version = "0.2.47"
 dependencies = [
  "mermaid-rs-renderer",
  "regolith-markdown-media",
@@ -4714,7 +4714,7 @@ dependencies = [
 
 [[package]]
 name = "regolith-markdown-syntax"
-version = "0.2.46"
+version = "0.2.47"
 dependencies = [
  "regolith-markdown-testkit",
  "regolith-markdown-text-buffer",
@@ -4722,7 +4722,7 @@ dependencies = [
 
 [[package]]
 name = "regolith-markdown-tasks"
-version = "0.2.46"
+version = "0.2.47"
 dependencies = [
  "regolith-markdown-index",
  "regolith-markdown-syntax",
@@ -4731,7 +4731,7 @@ dependencies = [
 
 [[package]]
 name = "regolith-markdown-testkit"
-version = "0.2.46"
+version = "0.2.47"
 dependencies = [
  "regolith-markdown-app-model",
  "regolith-markdown-editor-core",
@@ -4752,7 +4752,7 @@ dependencies = [
 
 [[package]]
 name = "regolith-markdown-text-buffer"
-version = "0.2.46"
+version = "0.2.47"
 dependencies = [
  "regolith-markdown-testkit",
  "unicode-segmentation",
@@ -4760,7 +4760,7 @@ dependencies = [
 
 [[package]]
 name = "regolith-markdown-transforms"
-version = "0.2.46"
+version = "0.2.47"
 dependencies = [
  "regolith-markdown-syntax",
  "regolith-markdown-testkit",
@@ -4769,7 +4769,7 @@ dependencies = [
 
 [[package]]
 name = "regolith-markdown-vault-core"
-version = "0.2.46"
+version = "0.2.47"
 dependencies = [
  "regolith-markdown-syntax",
  "regolith-markdown-testkit",
@@ -4777,7 +4777,7 @@ dependencies = [
 
 [[package]]
 name = "regolith-markdown-vcs"
-version = "0.2.46"
+version = "0.2.47"
 dependencies = [
  "regolith-markdown-app-model",
  "regolith-markdown-testkit",
@@ -4786,7 +4786,7 @@ dependencies = [
 
 [[package]]
 name = "regolith-markdown-workspace"
-version = "0.2.46"
+version = "0.2.47"
 dependencies = [
  "regolith-markdown-editor-core",
  "regolith-markdown-index",
@@ -4797,7 +4797,7 @@ dependencies = [
 
 [[package]]
 name = "regolith-markdown-xtask"
-version = "0.2.46"
+version = "0.2.47"
 
 [[package]]
 name = "renderdoc-sys"

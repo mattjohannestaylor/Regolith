@@ -3,6 +3,46 @@
 Notable changes to Regolith. The version is `[workspace.package] version` in `Cargo.toml`. Before 0.2.2 the
 per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there and links back to them.
 
+## 0.2.47 - 2026-11-05
+
+REQ-WIN-11 (focus, IME, accessibility, scale factor): read against the code, with two parts implemented. Written, not
+compiled, not run (D54).
+
+### Added
+
+- `PdfView::set_device_scale` and `device_scale` (headless). Pages are rasterised at zoom times the window's scale
+  factor, clamped to 0.5 to 4, and the page cache keys the raster zoom, so a change of scale is a new picture.
+- Window: `pdf_pane` sets the scale from `window.scale_factor()` each frame, and draws each picture at its logical size.
+- `aria_label` from the catalog on the four PDF buttons and the four graph filter buttons.
+- `docs/contributor/win-11-reading.md`: verdicts for focus, IME, accessibility, scale and the thread model, the gaps
+  WIN11-GAP-1 and WIN11-GAP-2, and what the owner's bake-off must check.
+- Test `req_win_11_pdf_pages_are_rasterised_at_the_window_scale_factor_and_keep_their_logical_size`.
+- The pending stub `req_win_11_pending` stays open. It records AC-WIN-1 to AC-WIN-6, which this release does not
+  build. The new real test covers only the scale factor, so the stub is not deleted (the rule deletes a stub only when a
+  real test with its name exists).
+
+### Coverage (honest)
+
+- Per-window focus: holds by construction (one root view and focus handle per window), but the app opens one window,
+  so it is not exercised. Gap WIN11-GAP-2.
+- IME: holds by construction through gpui's input handling and the editor's `EntityInputHandler`. Untested.
+- Accessibility: partly. Cards and the new buttons carry labels. The editor's text, caret and selection are not in
+  the tree (ED-8-GAP-1, ZG2).
+- Scale: partly. PDF pages follow the scale. Diagrams and math pictures do not (gap WIN11-GAP-1).
+
+### Assumptions to check when it compiles
+
+- `Window::scale_factor(&self) -> f32` (read in gpui-pre 0.3.9 `src/window.rs`).
+- `aria_label` on the chained `Div` after `id(...)` (the same chain the block cards already use).
+
+### Verification
+
+```
+cargo check -p regolith-markdown-app-ui --features window
+cargo test -p regolith-markdown-app-ui --test acceptance req_win_11
+python3 scripts/check_traceability.py
+```
+
 ## 0.2.46 - 2026-11-05
 
 The PDF viewer (REQ-PDF-1, REQ-PDF-2): the viewer state is built over the `pdf-core` trait, and the window has a PDF

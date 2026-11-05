@@ -55,6 +55,9 @@ pub struct PdfView {
     viewport: (f32, f32),
     cache: Box<dyn PageCache>,
     failure: Option<PdfFailure>,
+    /// The window's scale factor (REQ-WIN-11): pages are rasterised at zoom times this, so they stay sharp on a
+    /// HiDPI monitor, and the window draws them at their logical size.
+    device_scale: f32,
 }
 
 impl PdfView {
@@ -68,6 +71,7 @@ impl PdfView {
             viewport: (0.0, 0.0),
             cache: new_page_cache(CACHE_BYTES),
             failure: None,
+            device_scale: 1.0,
         };
         match backend.open(bytes, password) {
             Ok(doc) => {
@@ -84,6 +88,17 @@ impl PdfView {
     /// Why the file is not open, or `None` when it is open.
     pub fn failure(&self) -> Option<&PdfFailure> {
         self.failure.as_ref()
+    }
+
+    /// Sets the scale factor of the window the pages are drawn in, clamped to 0.5 to 4. Changing it changes the
+    /// raster, so the cache keys it through the zoom.
+    pub fn set_device_scale(&mut self, scale: f32) {
+        self.device_scale = scale.clamp(0.5, 4.0);
+    }
+
+    /// The scale factor the pages are rasterised at (REQ-WIN-11).
+    pub fn device_scale(&self) -> f32 {
+        self.device_scale
     }
 
     /// The number of pages.
@@ -164,12 +179,13 @@ impl PdfView {
     /// backend cannot render gives `None`. The dark-mode invert is not applied here, so the cache holds the page
     /// as the backend drew it; the window applies [`dark_invert`] when it draws.
     pub fn page_bitmap(&mut self, page: usize) -> Option<PageImage> {
-        let key = PageKey { page: page as u32, zoom_percent: (self.zoom * 100.0).round() as u32 };
+        let raster = self.zoom * self.device_scale;
+        let key = PageKey { page: page as u32, zoom_percent: (raster * 100.0).round() as u32 };
         if let Some(image) = self.cache.get(key) {
             return Some(image.clone());
         }
         let doc = self.doc.as_ref()?;
-        let image = doc.render(page as u32, self.zoom).ok()?;
+        let image = doc.render(page as u32, raster).ok()?;
         self.cache.put(key, image.clone());
         Some(image)
     }

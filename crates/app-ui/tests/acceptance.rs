@@ -1659,3 +1659,20 @@ fn req_pdf_1_the_outline_and_text_layer_say_so_when_the_backend_cannot_supply_th
     let reason = view.text_unavailable().expect("the text layer is unavailable here");
     assert!(reason.contains("not supported"), "the reason names the limit: {reason}");
 }
+
+// ---- REQ-WIN-11: the window's scale factor reaches the page raster (0.2.47) ---------------------------------------
+
+#[test]
+fn req_win_11_pdf_pages_are_rasterised_at_the_window_scale_factor_and_keep_their_logical_size() {
+    let (backend, _) = fake_backend();
+    let mut view = PdfView::open(&backend, b"%PDF plain", None);
+    view.set_device_scale(2.0);
+    let sharp = view.page_bitmap(0).expect("page 0 renders");
+    assert_eq!(sharp.width, 1200, "a 600 pt page at zoom 1 on a 2x window has 1200 pixels");
+    assert!((view.zoom() - 1.0).abs() < 1e-6, "the zoom stays logical; only the raster is scaled");
+    view.set_device_scale(1.0);
+    let plain = view.page_bitmap(0).expect("page 0 renders again at 1x");
+    assert_eq!(plain.width, 600, "a new scale is a new raster, not the cached 2x picture");
+    view.set_device_scale(100.0);
+    assert_eq!(view.device_scale(), 4.0, "the scale is clamped");
+}

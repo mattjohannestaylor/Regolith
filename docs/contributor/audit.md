@@ -164,7 +164,7 @@ Requirement rows: 189
 | REQ-WIN-8 | 3 | no | no | tests named |
 | REQ-WIN-9 | 2 | no | no | tests named |
 | REQ-WIN-10 | 1 | yes | no | stub open |
-| REQ-WIN-11 | 0 | yes | no | no test |
+| REQ-WIN-11 | 1 | yes | no | stub open |
 | REQ-BLK-1 | 3 | no | no | tests named |
 | REQ-BLK-2 | 1 | no | no | tests named |
 | REQ-BLK-3 | 1 | no | no | tests named |
@@ -200,7 +200,7 @@ Requirement rows: 189
 
 ## Totals
 
-- no test: 1
-- stub open: 15
+- no test: 0
+- stub open: 16
 - benchmark only: 1
 - tests named: 172
