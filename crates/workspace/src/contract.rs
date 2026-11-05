@@ -695,11 +695,37 @@ pub struct WindowLayout {
     pub root: PaneNode,
 }
 
-/// All windows of a vault as stored in `.regolith/state.toml` (REQ-WIN-6).
+/// The folded headings of one note (REQ-ED-13). A heading is kept by its trimmed line text, so a fold survives
+/// edits above it, and it lives in `state.toml`, never in the note. Stored per note, not per tab, so a note keeps
+/// its folds after it is closed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NoteFolds {
+    /// The note.
+    pub path: VaultPath,
+    /// The folded headings, trimmed, without repeats, in the order they were stored.
+    pub headings: Vec<String>,
+    /// The state of callouts the user has set (D92), in the order they were stored.
+    pub callouts: Vec<CalloutFold>,
+}
+
+/// The fold state of one callout (D92). `key` is the callout's first line without its fold character, so the key
+/// does not change when the default does. A callout with no entry follows its marker in the note.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalloutFold {
+    /// The key: the callout's header line without its fold character.
+    pub key: String,
+    /// Whether the callout is collapsed.
+    pub collapsed: bool,
+}
+
+/// All windows of a vault as stored in `.regolith/state.toml` (REQ-WIN-6), and the heading folds of its notes
+/// (REQ-ED-13).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct VaultLayout {
     /// The windows, in the order they were opened.
     pub windows: Vec<WindowLayout>,
+    /// The fold state per note: folded headings and callout states. A note with neither has no entry.
+    pub note_folds: Vec<NoteFolds>,
 }
 
 /// Write a layout as TOML (the format of `state.toml`).

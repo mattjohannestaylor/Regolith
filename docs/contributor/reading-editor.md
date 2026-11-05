@@ -114,3 +114,20 @@ high contrast, reduced motion), REQ-ED-11 (undo coalescing), REQ-ED-14 (large fi
   callout fold therefore writes into the note, which breaks REQ-ED-13's rule that fold state never lives in the note.
   Fixing it means changing how callouts are folded, which is a decision for the owner.
 - List-item folds: not built in the editor, so not in the window.
+
+## Callouts and folds after 0.2.44 (D92, D93, D94)
+
+- **Callout fold state is not in the note.** The chevron sets the host's state for the callout (`callout_folds`).
+  The note's `-`/`+` marker is only the default, changed by the explicit "set default fold" command (ctrl-alt-c to
+  collapse, ctrl-alt-o to open). Clicking a chevron therefore never edits the note.
+- **Key.** A callout is keyed by its header line without the fold character, so changing the default does not change
+  its key.
+- **Limitation (accepted).** Two callouts with the same header line share a key, so they fold together. Stored states
+  for removed callouts stay in `state.toml` until the user changes them.
+- **Where the state lives.** `.regolith/state.toml`, per note, beside the heading folds, and excluded from git (D94).
+- **Saved when.** On note switch, on save and when the window closes (D93). Quitting without closing the window is not
+  covered.
+- **Reading mode.** Folding works in reading mode; the note cannot be changed there.
+
+Verdict for REQ-ED-13 after 0.2.44: heading and callout folds are kept beside the note. Built and written, not compiled
+or run in the window.

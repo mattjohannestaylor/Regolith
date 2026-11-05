@@ -1,0 +1,403 @@
+diff -ruN -x Cargo.toml.orig pa/zorite-editor-0.11.2/src/lib.rs pb/zorite-editor-0.11.2/src/lib.rs
+--- pa/zorite-editor-0.11.2/src/lib.rs	2026-11-05 00:35:40.421665801 +0000
++++ pb/zorite-editor-0.11.2/src/lib.rs	2026-11-05 00:35:40.557497995 +0000
+@@ -750,6 +750,9 @@
+ }
+ 
+ pub struct EditorState {
++    /// When true the user cannot change the text (reading mode, D91). Set through
++    /// [`EditorState::set_read_only`]. Programmatic loads (`set_text`) are still accepted.
++    read_only: bool,
+     focus_handle: FocusHandle,
+     /// The whole document, newline-separated. Byte offsets index into this.
+     content: String,
+@@ -1149,6 +1152,7 @@
+             prop_row_rects: Vec::new(),
+             prop_hover_row: None,
+             folded_headings: std::collections::HashSet::new(),
++            read_only: false,
+             heading_fold_rects: Vec::new(),
+             heading_row_rects: Vec::new(),
+             heading_hover_row: None,
+@@ -1169,6 +1173,21 @@
+         self
+     }
+ 
++    /// Whether the user is refused every edit (reading mode).
++    pub fn is_read_only(&self) -> bool {
++        self.read_only
++    }
++
++    /// Refuse (`true`) or accept (`false`) edits from the user. While read-only, typing, IME
++    /// input, paste, cut, delete, backspace, newline, indent, outdent, toggles, widget edits
++    /// (task checkboxes, fold chevrons, image resize, table edits), undo and redo do nothing.
++    /// Selection, caret movement, copy and scrolling still work. [`EditorState::set_text`] and
++    /// [`EditorState::with_text`] are programmatic loads and are not refused.
++    pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
++        self.read_only = read_only;
++        cx.notify();
++    }
++
+     /// The current document text.
+     pub fn text(&self) -> &str {
+         &self.content
+@@ -1179,6 +1198,9 @@
+     /// undo history, so a host writing back a structural edit (e.g. a committed `$$…$$`
+     /// formula) lands as a normal undo step rather than clobbering the history.
+     pub fn replace_range(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         // Snap to char boundaries (start down, end up) so a stale/shifted range — e.g. one
+         // captured before a prior formula commit moved the bytes — can't panic mid-UTF-8.
+         let len = self.content.len();
+@@ -1429,6 +1451,9 @@
+     /// `boundary` (the byte offset of the char itself). Applies the returned
+     /// replacement as its own undo step and shifts the caret by the growth.
+     fn apply_auto_replace(&mut self, boundary: usize) {
++        if self.read_only {
++            return;
++        }
+         let Some(f) = self.auto_replace.as_ref() else {
+             return;
+         };
+@@ -2292,6 +2317,9 @@
+     // --- Editing -------------------------------------------------------------
+ 
+     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         if self.selected_range.is_empty() {
+             // Word-style image deletion: with the caret on an image row — or at
+             // the start of the line just below one — remove the whole picture
+@@ -2363,6 +2391,9 @@
+     }
+ 
+     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         if self.selected_range.is_empty() {
+             // Word-style, mirroring `backspace`: the caret on an image row — or
+             // at the end of the line just above one — removes the whole picture.
+@@ -2423,6 +2454,9 @@
+     }
+ 
+     fn newline(&mut self, _: &Newline, window: &mut Window, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         // Inside a table, a raw newline would split the row's `| … |` markup.
+         // Enter instead moves to the cell directly below (next row, same column,
+         // spreadsheet-style); from the last row it exits onto a fresh line below
+@@ -2509,6 +2543,9 @@
+     /// Toggle an inline wrapping marker (`**` bold, `*` italic, `` ` `` code)
+     /// around the selection — the symmetric case of [`Self::toggle_wrap_pair`].
+     fn toggle_wrap(&mut self, marker: &str, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         self.toggle_wrap_pair(marker, marker, cx);
+     }
+ 
+@@ -2517,6 +2554,9 @@
+     /// selection is already wrapped (markers just inside or just outside it),
+     /// otherwise wraps — keeping the same text selected so presses toggle.
+     fn toggle_wrap_pair(&mut self, open: &str, close: &str, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         let sel = self.selected_range.clone();
+         if sel.start >= sel.end {
+             return;
+@@ -2554,6 +2594,9 @@
+     /// The edit every wrap/unwrap ends in: replace `range` with `new`, select
+     /// `new_sel`, keep undo and diagnostics in step. Callers emit `Changed`.
+     fn splice(&mut self, range: Range<usize>, new: String, new_sel: Range<usize>) {
++        if self.read_only {
++            return;
++        }
+         self.record_edit(&range, &new);
+         self.content.replace_range(range.clone(), &new);
+         self.selected_range = new_sel;
+@@ -2620,6 +2663,9 @@
+     /// already on it (and, for a highlight, a plain `==…==`); `None` removes
+     /// that color. No-op on an empty selection.
+     pub fn color_selection(&mut self, kind: ColorKind, rgba: Option<u32>, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         if self.selected_range.is_empty() {
+             return;
+         }
+@@ -2784,6 +2830,9 @@
+     /// spaces at the line start, caret shifts with it); elsewhere insert that many
+     /// spaces at the caret (replacing any selection).
+     fn indent(&mut self, _: &Indent, window: &mut Window, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         // In a table, Tab moves to the next cell rather than indenting.
+         if self.caret_in_table() {
+             if let Some(offset) = self.table_cell_nav(true) {
+@@ -2832,6 +2881,9 @@
+     /// Shift+Tab: outdent the caret's line — remove up to `tab_indent` leading
+     /// spaces (or one leading tab) from the line start. No-op if there's none.
+     fn outdent(&mut self, _: &Outdent, _: &mut Window, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         // In a table, Shift+Tab moves to the previous cell rather than outdenting.
+         if self.caret_in_table() {
+             if let Some(offset) = self.table_cell_nav(false) {
+@@ -2866,6 +2918,9 @@
+     }
+ 
+     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         let item = cx.read_from_clipboard();
+         // A copied FILE also carries its path as text; inserting that string
+         // is never what a paste meant. Treat file and image clipboards as
+@@ -2983,6 +3038,9 @@
+     }
+ 
+     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         if !self.selected_range.is_empty() {
+             self.write_clipboard(self.content[self.selected_range.clone()].to_string(), cx);
+             self.replace_text_in_range(None, "", window, cx);
+@@ -3001,6 +3059,9 @@
+     // --- Undo / redo ---------------------------------------------------------
+ 
+     fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         if let Some(prev) = self.undo_stack.pop() {
+             self.redo_stack.push(self.snapshot());
+             self.restore(prev);
+@@ -3010,6 +3071,9 @@
+     }
+ 
+     fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         if let Some(next) = self.redo_stack.pop() {
+             self.undo_stack.push(self.snapshot());
+             self.restore(next);
+@@ -3240,7 +3304,7 @@
+         // precedence over placing the caret on the image row (which the press
+         // would otherwise do). The image keeps its bounds; the drag previews a new
+         // width and release writes `{width=N}` (see on_mouse_move / on_mouse_up).
+-        if let Some((line, width)) = self.grip_at(event.position) {
++        if let Some((line, width)) = self.grip_at(event.position).filter(|_| !self.read_only) {
+             self.image_resize = Some(ImageResize {
+                 line,
+                 start_width: width,
+@@ -3258,7 +3322,7 @@
+         // A press on a task checkbox toggles it (☐↔☑) instead of placing the
+         // caret — the box sits in the gutter, so this never competes with editing
+         // the body text. Same length swap, so the caret/selection stay valid.
+-        if let Some(row) = self.checkbox_at(event.position) {
++        if let Some(row) = self.checkbox_at(event.position).filter(|_| !self.read_only) {
+             let range = self.line_starts()[row]..self.line_end(row);
+             if let Some(new_line) =
+                 markdown_syntax::toggle_task_checkbox(&self.content[range.clone()])
+@@ -3289,7 +3353,7 @@
+         // A press on a foldable callout's chevron flips its `-`/`+` fold char
+         // (folding/unfolding the body) instead of placing the caret — the same
+         // toggle-in-source model as the task checkbox.
+-        if let Some(row) = self.alert_fold_at(event.position) {
++        if let Some(row) = self.alert_fold_at(event.position).filter(|_| !self.read_only) {
+             let start = self.line_starts()[row];
+             let line = &self.content[start..self.line_end(row)];
+             if let Some((at, folded)) = zorite_markdown::syntax::alert_fold_char(line) {
+@@ -3793,6 +3857,9 @@
+     /// isn't an image any more (it shaped to an image last paint, but guard
+     /// anyway), or if the width didn't actually change.
+     fn commit_image_resize(&mut self, resize: ImageResize, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         let starts = self.line_starts();
+         let Some(&start) = starts.get(resize.line) else {
+             return;
+@@ -3846,6 +3913,9 @@
+     /// right-click "Delete property". One undoable edit; deleting the last
+     /// property removes the panel.
+     fn delete_property_row(&mut self, row: usize, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         let Some(&start) = self.line_starts().get(row) else {
+             return;
+         };
+@@ -3858,6 +3928,9 @@
+     /// one undoable edit. Backs the right-click "Delete image" and the
+     /// Word-style Backspace/Delete on an image row.
+     fn delete_image_row(&mut self, row: usize, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         if let Some(range) = self.image_row_range(row) {
+             self.replace_range(range, "", cx);
+             cx.emit(EditorEvent::Changed);
+@@ -4008,6 +4081,9 @@
+     /// `row` (blank-line bounded), splicing only when it changes something.
+     /// One recorded (undoable) edit; the caret shifts with the insertion.
+     fn normalize_math_at(&mut self, row: usize) {
++        if self.read_only {
++            return;
++        }
+         if self.markdown_style.is_none() {
+             return;
+         }
+@@ -4057,6 +4133,9 @@
+         window: &mut Window,
+         cx: &mut Context<Self>,
+     ) {
++        if self.read_only {
++            return;
++        }
+         self.menu = None;
+         self.selected_range = range;
+         self.selection_reversed = false;
+@@ -4372,6 +4451,9 @@
+     /// Land the grabbed block at boundary `t` — one undoable splice of the
+     /// span between the block and the target, caret seated on the block.
+     fn apply_line_drag(&mut self, bs: usize, be: usize, t: usize, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         let starts = self.line_starts();
+         let n = starts.len();
+         if bs >= n || be >= n || (t >= bs && t <= be + 1) {
+@@ -5181,6 +5263,9 @@
+         _: &mut Window,
+         cx: &mut Context<Self>,
+     ) {
++        if self.read_only {
++            return;
++        }
+         let range = range_utf16
+             .as_ref()
+             .map(|r| self.range_from_utf16(r))
+@@ -5216,6 +5301,9 @@
+         _: &mut Window,
+         cx: &mut Context<Self>,
+     ) {
++        if self.read_only {
++            return;
++        }
+         let range = range_utf16
+             .as_ref()
+             .map(|r| self.range_from_utf16(r))
+diff -ruN -x Cargo.toml.orig pa/zorite-editor-0.11.2/src/tables.rs pb/zorite-editor-0.11.2/src/tables.rs
+--- pa/zorite-editor-0.11.2/src/tables.rs	2026-11-05 00:35:40.421804223 +0000
++++ pb/zorite-editor-0.11.2/src/tables.rs	2026-11-05 00:35:52.093792331 +0000
+@@ -454,6 +454,9 @@
+     /// Set the alignment of the caret's table column by rewriting that table's
+     /// `|---|` separator row; the caret stays put. No-op outside a table cell.
+     pub fn set_caret_table_align(&mut self, align: CellAlign, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         let (row, col) = self.row_col(self.cursor_offset());
+         let Some(t) = self.table_rows.get(row).and_then(Option::as_ref) else {
+             return;
+@@ -524,6 +527,9 @@
+     /// Insert an empty row above/below the caret's row (Word-style); the caret
+     /// moves into the new row's first cell. No-op outside a table.
+     pub fn insert_table_row(&mut self, below: bool, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         let (row, _) = self.row_col(self.cursor_offset());
+         let Some((header, sep, _end, cols)) = self.caret_table_block() else {
+             return;
+@@ -553,6 +559,9 @@
+     /// The caret keeps its cell + in-cell offset, landing on the row that takes the
+     /// deleted row's place. No-op outside a table.
+     pub fn delete_table_row(&mut self, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         let Some((row, cell, in_cell)) = self.caret_table_cell_pos() else {
+             return;
+         };
+@@ -593,6 +602,9 @@
+     /// `<!-- table:STYLE -->` marker line directly above — joining the surrounding
+     /// text. The caret lands where the table was.
+     pub fn delete_table(&mut self, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         let Some((header, _sep, end, _cols)) = self.caret_table_block() else {
+             return;
+         };
+@@ -640,6 +652,9 @@
+     /// Duplicate the caret's row below itself (the header duplicates as the
+     /// first body row). The caret lands in the copy, same cell + offset.
+     pub fn duplicate_table_row(&mut self, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         let Some((row, cell, in_cell)) = self.caret_table_cell_pos() else {
+             return;
+         };
+@@ -696,6 +711,9 @@
+         marker: Option<String>,
+         cx: &mut Context<Self>,
+     ) {
++        if self.read_only {
++            return;
++        }
+         let starts = self.line_starts();
+         let (range, new) = match (region.marker_line, marker) {
+             // Marker present → replace its line, or remove it (with the newline).
+@@ -749,6 +767,9 @@
+     /// Set the caret table's visual style (`None` = Grid, the default),
+     /// preserving any drag-resized `cols=` widths in the marker.
+     pub fn set_table_style(&mut self, name: Option<&'static str>, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         let Some(region) = self.caret_table_region() else {
+             return;
+         };
+@@ -895,6 +916,9 @@
+     /// every row; the separator gets a default-left marker). The caret stays in its
+     /// cell. No-op outside a table.
+     pub fn insert_table_column(&mut self, right: bool, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         let Some((row, cell, in_cell)) = self.caret_table_cell_pos() else {
+             return;
+         };
+@@ -913,6 +937,9 @@
+     /// Delete the caret's column from every row; the caret stays near where the
+     /// column was. No-op outside a table, or on the last remaining column.
+     pub fn delete_table_column(&mut self, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
+         let Some((row, cell, in_cell)) = self.caret_table_cell_pos() else {
+             return;
+         };
+@@ -929,6 +956,9 @@
+     /// cell spacing. Returns `false` (no edit) outside a table or when a delete
+     /// would remove the last column; the caller restores the caret.
+     fn rewrite_table_columns(&mut self, edit: ColEdit) -> bool {
++        if self.read_only {
++            return false;
++        }
+         let Some((header, sep, end, _cols)) = self.caret_table_block() else {
+             return false;
+         };

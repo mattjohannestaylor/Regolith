@@ -26,7 +26,7 @@ use regolith_markdown_editor_core::{EditorMode, Selection};
 use regolith_markdown_vault_core::VaultPath;
 
 use crate::contract::{
-    Geometry, PaneLayout, PaneNode, SplitDirection, TabLayout, VaultLayout, WindowLayout,
+    CalloutFold, Geometry, NoteFolds, PaneLayout, PaneNode, SplitDirection, TabLayout, VaultLayout, WindowLayout,
     WorkspaceError,
 };
 
@@ -102,6 +102,26 @@ pub(crate) fn to_toml(layout: &VaultLayout) -> String {
         }
         write_node(&w.root, &mut out);
     }
+    for note in &layout.note_folds {
+        if note.headings.is_empty() && note.callouts.is_empty() {
+            continue;
+        }
+        out.push_str("\n[[fold]]\n");
+        out.push_str(&format!("path = {}\n", quote(note.path.as_str())));
+        if !note.headings.is_empty() {
+            let headings: Vec<String> = note.headings.iter().map(|h| quote(h)).collect();
+            out.push_str(&format!("headings = [{}]\n", headings.join(", ")));
+        }
+        if !note.callouts.is_empty() {
+            // `c` for collapsed, `o` for open, then the key: the order of the list is kept.
+            let items: Vec<String> = note
+                .callouts
+                .iter()
+                .map(|c| quote(&format!("{}{}", if c.collapsed { 'c' } else { 'o' }, c.key)))
+                .collect();
+            out.push_str(&format!("callouts = [{}]\n", items.join(", ")));
+        }
+    }
     out
 }
 
@@ -130,6 +150,53 @@ fn unquote(v: &str) -> Result<String, WorkspaceError> {
         }
     }
     Ok(out)
+}
+
+/// A list of quoted strings, `["a", "b\\"c"]`, as `quote` writes them. A trailing comma is accepted.
+fn unquote_list(v: &str) -> Result<Vec<String>, WorkspaceError> {
+    let v = v.trim();
+    let inner = v
+        .strip_prefix('[')
+        .and_then(|r| r.strip_suffix(']'))
+        .ok_or_else(|| err(format!("a list was expected, found {v}")))?
+        .trim();
+    let mut items = Vec::new();
+    let mut rest = inner;
+    while !rest.is_empty() {
+        let body = rest
+            .strip_prefix('"')
+            .ok_or_else(|| err("a string was expected in a list"))?;
+        let mut end = None;
+        let mut escaped = false;
+        for (i, c) in body.char_indices() {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                end = Some(i);
+                break;
+            }
+        }
+        let end = end.ok_or_else(|| err("an unclosed string in a list"))?;
+        items.push(unquote(&format!("\"{}\"", &body[..end]))?);
+        rest = body[end + 1..].trim_start();
+        if rest.is_empty() {
+            break;
+        }
+        rest = rest
+            .strip_prefix(',')
+            .ok_or_else(|| err("a comma was expected in a list"))?
+            .trim_start();
+    }
+    Ok(items)
+}
+
+#[derive(Default)]
+struct RawFold {
+    path: Option<String>,
+    headings: Vec<String>,
+    callouts: Vec<String>,
 }
 
 #[derive(Default)]
@@ -245,9 +312,11 @@ pub(crate) fn from_toml(text: &str) -> Result<VaultLayout, WorkspaceError> {
         Window,
         Node,
         Tab,
+        Fold,
         Other,
     }
     let mut windows: Vec<RawWindow> = Vec::new();
+    let mut raw_folds: Vec<RawFold> = Vec::new();
     let mut state = In::Top;
     for raw in text.lines() {
         let line = raw.trim();
@@ -271,6 +340,10 @@ pub(crate) fn from_toml(text: &str) -> Result<VaultLayout, WorkspaceError> {
                         .ok_or_else(|| err("a tab outside a node"))?;
                     node.tabs.push(RawTab::default());
                     In::Tab
+                }
+                "[[fold]]" => {
+                    raw_folds.push(RawFold::default());
+                    In::Fold
                 }
                 l if l.starts_with("[[") && l.ends_with("]]") && !l.starts_with("[[[") && l.len() > 4 => In::Other,
                 other => return Err(err(format!("cannot read the line {other:?}"))),
@@ -312,6 +385,15 @@ pub(crate) fn from_toml(text: &str) -> Result<VaultLayout, WorkspaceError> {
                     _ => {}
                 }
             }
+            In::Fold => {
+                let f = raw_folds.last_mut().ok_or_else(|| err("no fold"))?;
+                match key {
+                    "path" => f.path = Some(unquote(value)?),
+                    "headings" => f.headings = unquote_list(value)?,
+                    "callouts" => f.callouts = unquote_list(value)?,
+                    _ => {}
+                }
+            }
             In::Top | In::Other => {}
         }
     }
@@ -324,7 +406,92 @@ pub(crate) fn from_toml(text: &str) -> Result<VaultLayout, WorkspaceError> {
             root,
         });
     }
+    for f in raw_folds {
+        let path = f.path.ok_or_else(|| err("a fold needs a path"))?;
+        let mut callouts = Vec::new();
+        for item in &f.callouts {
+            let (collapsed, key) = if let Some(k) = item.strip_prefix('c') {
+                (true, k)
+            } else if let Some(k) = item.strip_prefix('o') {
+                (false, k)
+            } else {
+                return Err(err("a callout entry starts with c or o"));
+            };
+            callouts.push(CalloutFold { key: key.to_string(), collapsed });
+        }
+        out.note_folds.push(NoteFolds {
+            path: VaultPath::new(&path).map_err(|e| err(format!("{e:?}")))?,
+            headings: f.headings,
+            callouts,
+        });
+    }
     Ok(out)
+}
+
+impl VaultLayout {
+    /// The folded headings stored for `note` (REQ-ED-13); empty when none are stored.
+    pub fn folded_headings(&self, note: &VaultPath) -> &[String] {
+        match self.note_folds.iter().find(|f| &f.path == note) {
+            Some(f) => f.headings.as_slice(),
+            None => &[],
+        }
+    }
+
+    /// The callout states stored for `note` (D92); empty when none are stored.
+    pub fn callout_folds(&self, note: &VaultPath) -> &[CalloutFold] {
+        match self.note_folds.iter().find(|f| &f.path == note) {
+            Some(f) => f.callouts.as_slice(),
+            None => &[],
+        }
+    }
+
+    /// Store `headings` as the folded headings of `note` (REQ-ED-13). Each heading is trimmed; empty headings and
+    /// repeats are dropped, the first kept. A note left with no folds loses its entry.
+    pub fn set_folded_headings(&mut self, note: &VaultPath, headings: Vec<String>) {
+        let mut kept: Vec<String> = Vec::new();
+        for h in headings {
+            let h = h.trim().to_string();
+            if !h.is_empty() && !kept.contains(&h) {
+                kept.push(h);
+            }
+        }
+        self.note_entry(note).headings = kept;
+        self.prune(note);
+    }
+
+    /// Store `callouts` as the callout states of `note` (D92). An empty key is dropped and a repeated key keeps its
+    /// first state. A note left with no folds loses its entry.
+    pub fn set_callout_folds(&mut self, note: &VaultPath, callouts: Vec<CalloutFold>) {
+        let mut kept: Vec<CalloutFold> = Vec::new();
+        for c in callouts {
+            let key = c.key.trim().to_string();
+            if !key.is_empty() && !kept.iter().any(|k| k.key == key) {
+                kept.push(CalloutFold { key, collapsed: c.collapsed });
+            }
+        }
+        self.note_entry(note).callouts = kept;
+        self.prune(note);
+    }
+
+    fn note_entry(&mut self, note: &VaultPath) -> &mut NoteFolds {
+        let index = match self.note_folds.iter().position(|f| &f.path == note) {
+            Some(i) => i,
+            None => {
+                self.note_folds.push(NoteFolds {
+                    path: note.clone(),
+                    headings: Vec::new(),
+                    callouts: Vec::new(),
+                });
+                self.note_folds.len() - 1
+            }
+        };
+        &mut self.note_folds[index]
+    }
+
+    fn prune(&mut self, note: &VaultPath) {
+        self.note_folds
+            .retain(|f| &f.path != note || !(f.headings.is_empty() && f.callouts.is_empty()));
+    }
 }
 
 #[cfg(test)]
@@ -348,7 +515,84 @@ mod tests {
                     active: 0,
                 }),
             }],
+            note_folds: vec![],
         };
         assert_eq!(from_toml(&to_toml(&layout)), Ok(layout));
+    }
+
+    #[test]
+    fn heading_folds_round_trip_with_awkward_text() {
+        // Headings may hold quotes, backslashes, separators and brackets. The list is written with the same escapes
+        // as a string, so none of them can end the value early (REQ-ED-13).
+        let note = VaultPath::new("notes/a b.md").unwrap();
+        let headings = vec![
+            "## Plans; \"quoted\" = 1, [x]".to_string(),
+            "# back\\slash".to_string(),
+            "### tail # with hash".to_string(),
+        ];
+        let mut layout = VaultLayout::default();
+        layout.set_folded_headings(&note, headings.clone());
+        let text = to_toml(&layout);
+        let back = from_toml(&text).unwrap();
+        assert_eq!(back, layout);
+        assert_eq!(back.folded_headings(&note), &headings[..]);
+        assert_eq!(to_toml(&back), text, "the same layout gives the same text");
+    }
+
+    #[test]
+    fn heading_folds_sit_beside_byte_range_folds() {
+        // The byte-range folds of a tab are unchanged by the heading folds of its note.
+        let note = VaultPath::new("a.md").unwrap();
+        let mut layout = VaultLayout {
+            windows: vec![WindowLayout {
+                geometry: None,
+                root: PaneNode::Leaf(PaneLayout {
+                    tabs: vec![TabLayout {
+                        path: note.clone(),
+                        mode: EditorMode::LivePreview,
+                        selections: vec![],
+                        scroll: 0.5,
+                        folds: vec![4..9, 20..31],
+                    }],
+                    active: 0,
+                }),
+            }],
+            note_folds: vec![],
+        };
+        layout.set_folded_headings(&note, vec!["## Intro".to_string()]);
+        let back = from_toml(&to_toml(&layout)).unwrap();
+        assert_eq!(back, layout);
+        match &back.windows[0].root {
+            PaneNode::Leaf(p) => assert_eq!(p.tabs[0].folds, vec![4..9, 20..31]),
+            _ => panic!("expected a leaf"),
+        }
+    }
+
+    #[test]
+    fn callout_states_round_trip_in_order_with_awkward_keys() {
+        let note = VaultPath::new("a.md").unwrap();
+        let mut layout = VaultLayout::default();
+        layout.set_callout_folds(
+            &note,
+            vec![
+                CalloutFold { key: "> [!NOTE] a; \"b\" = c".to_string(), collapsed: true },
+                CalloutFold { key: "> [!TIP] o, [x]".to_string(), collapsed: false },
+                CalloutFold { key: "> [!NOTE] a; \"b\" = c".to_string(), collapsed: false },
+            ],
+        );
+        assert_eq!(layout.callout_folds(&note).len(), 2, "a repeated key keeps its first state");
+        let back = from_toml(&to_toml(&layout)).unwrap();
+        assert_eq!(back, layout);
+        assert!(back.callout_folds(&note)[0].collapsed);
+        assert!(!back.callout_folds(&note)[1].collapsed);
+    }
+
+    #[test]
+    fn a_fold_table_without_a_path_or_with_a_bad_list_is_an_error() {
+        assert!(from_toml("[[fold]]\nheadings = [\"## a\"]\n").is_err());
+        assert!(from_toml("[[fold]]\npath = \"a.md\"\nheadings = nope\n").is_err());
+        assert!(from_toml("[[fold]]\npath = \"a.md\"\nheadings = [\"unclosed]\n").is_err());
+        let ok = from_toml("[[fold]]\npath = \"a.md\"\nheadings = [\"## a\", ]\n").unwrap();
+        assert_eq!(ok.folded_headings(&VaultPath::new("a.md").unwrap()), &["## a".to_string()][..]);
     }
 }

@@ -1715,8 +1715,8 @@ impl Element for EditorElement {
                     ),
                     bar,
                 ));
-                // Foldable callout: a chevron after the label; clicking it flips
-                // the `-`/`+` in the source (rects committed for on_mouse_down).
+                // Foldable callout: a chevron after the label; clicking it toggles the
+                // host's state for the callout, not the note's text (rects committed for on_mouse_down).
                 if let Some(folded) = fold {
                     let glyph: SharedString = if folded { "▸" } else { "▾" }.into();
                     let run = TextRun {
@@ -3394,7 +3394,15 @@ fn shape_document(
             !is_code && table.is_none() && (widget.is_none() || img_inset > px(0.))
         }) {
             if let Some(plen) = markdown_syntax::blockquote_prefix(line) {
-                if let Some((kind, mlen, fold)) = markdown_syntax::alert_prefix(&line[plen..]) {
+                if let Some((kind, mlen, marker_fold)) = markdown_syntax::alert_prefix(&line[plen..]) {
+                    // D92: the chevron shows the state the scan collapses by (the host's, if it set one, else the
+                    // marker's), so the glyph and the body always agree.
+                    let fold = marker_fold.map(|marker| {
+                        scan.alert_folds
+                            .iter()
+                            .find(|(r, _)| r.start == idx)
+                            .map_or(marker, |(_, collapsed)| *collapsed)
+                    });
                     // The alert's marker line: hide `> [!NOTE] ` (the scan
                     // does the same) and paint a bold label in its place; a
                     // same-line body insets past the label's measured width.

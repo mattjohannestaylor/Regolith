@@ -20,6 +20,7 @@ mod motion;
 mod outline;
 mod print;
 pub mod blockviews;
+pub mod foldstore;
 pub mod printing;
 mod rasterpolicy;
 mod shell;

@@ -27,7 +27,7 @@ use regolith_markdown_vcs::{CommitId, SnapshotTrigger};
 use regolith_markdown_workspace::{
     BulkKind, Clock, ConflictChoice, EventSeq, Geometry, Instance, InstanceOptions, LaunchRequest,
     Merge3, OpenedWindow, PaneLayout, PaneNode, SaveResult, Session, SessionEvent, SessionId,
-    SessionOptions, SplitDirection, TabLayout, UnsavedChoice, VaultLayout, ViewClosed, ViewId,
+    SessionOptions, SplitDirection, CalloutFold, NoteFolds, TabLayout, UnsavedChoice, VaultLayout, ViewClosed, ViewId,
     WindowClosed, WindowLayout, Workspace, WorkspaceError, WorkspaceOptions, acquire_instance,
     endpoint_name, layout_from_toml, layout_to_toml, merge3, new_workspace,
 };
@@ -722,6 +722,11 @@ fn sample_layout() -> VaultLayout {
         active: 0,
     });
     VaultLayout {
+        note_folds: vec![NoteFolds {
+            path: vp("a.md"),
+            headings: vec!["## Plans; \"quoted\" = 1".to_string(), "# Back\\slash".to_string()],
+            callouts: vec![CalloutFold { key: "> [!NOTE] Tip; \"x\"".to_string(), collapsed: true }],
+        }],
         windows: vec![
             WindowLayout {
                 geometry: Some(Geometry {
@@ -763,6 +768,23 @@ fn req_win_6_a_layout_survives_a_round_trip_through_toml() {
         text,
         "writing is deterministic, so the file does not churn"
     );
+}
+
+#[test]
+fn req_ed_13_heading_folds_are_kept_per_note_in_state_toml_and_survive_a_round_trip() {
+    // A fold is keyed by the heading line, so it is stored beside the note, never in it.
+    let mut layout = VaultLayout::default();
+    layout.set_folded_headings(&vp("notes/a.md"), vec!["## Intro".to_string(), "  ## Intro  ".to_string()]);
+    assert_eq!(
+        layout.folded_headings(&vp("notes/a.md")),
+        &["## Intro".to_string()][..],
+        "trimmed and without repeats"
+    );
+    assert!(layout.folded_headings(&vp("other.md")).is_empty(), "another note has none");
+    let text = layout_to_toml(&layout);
+    assert_eq!(layout_from_toml(&text), Ok(layout.clone()), "the fold survives a round trip");
+    layout.set_folded_headings(&vp("notes/a.md"), vec![]);
+    assert!(layout.note_folds.is_empty(), "an empty list removes the entry, so the file holds no fold table");
 }
 
 #[test]

@@ -1,0 +1,175 @@
+diff -ruN -x Cargo.toml.orig pc/zorite-editor-0.11.2/src/element.rs pd/zorite-editor-0.11.2/src/element.rs
+--- pc/zorite-editor-0.11.2/src/element.rs	2026-11-05 02:04:30.967113663 +0000
++++ pd/zorite-editor-0.11.2/src/element.rs	2026-11-05 02:05:13.165701848 +0000
+@@ -1715,8 +1715,8 @@
+                     ),
+                     bar,
+                 ));
+-                // Foldable callout: a chevron after the label; clicking it flips
+-                // the `-`/`+` in the source (rects committed for on_mouse_down).
++                // Foldable callout: a chevron after the label; clicking it toggles the
++                // host's state for the callout, not the note's text (rects committed for on_mouse_down).
+                 if let Some(folded) = fold {
+                     let glyph: SharedString = if folded { "▸" } else { "▾" }.into();
+                     let run = TextRun {
+@@ -3394,7 +3394,15 @@
+             !is_code && table.is_none() && (widget.is_none() || img_inset > px(0.))
+         }) {
+             if let Some(plen) = markdown_syntax::blockquote_prefix(line) {
+-                if let Some((kind, mlen, fold)) = markdown_syntax::alert_prefix(&line[plen..]) {
++                if let Some((kind, mlen, marker_fold)) = markdown_syntax::alert_prefix(&line[plen..]) {
++                    // D92: the chevron shows the state the scan collapses by (the host's, if it set one, else the
++                    // marker's), so the glyph and the body always agree.
++                    let fold = marker_fold.map(|marker| {
++                        scan.alert_folds
++                            .iter()
++                            .find(|(r, _)| r.start == idx)
++                            .map_or(marker, |(_, collapsed)| *collapsed)
++                    });
+                     // The alert's marker line: hide `> [!NOTE] ` (the scan
+                     // does the same) and paint a bold label in its place; a
+                     // same-line body insets past the label's measured width.
+diff -ruN -x Cargo.toml.orig pc/zorite-editor-0.11.2/src/lib.rs pd/zorite-editor-0.11.2/src/lib.rs
+--- pc/zorite-editor-0.11.2/src/lib.rs	2026-11-05 02:04:30.965402281 +0000
++++ pd/zorite-editor-0.11.2/src/lib.rs	2026-11-05 02:04:48.597387944 +0000
+@@ -753,6 +753,9 @@
+     /// When true the user cannot change the text (reading mode, D91). Set through
+     /// [`EditorState::set_read_only`]. Programmatic loads (`set_text`) are still accepted.
+     read_only: bool,
++    /// Callout fold states the host set (D92): callout key to collapsed. The key is the callout's first line
++    /// without its fold character, see [`callout_key`]. A callout with no entry uses its marker in the note.
++    callout_folds: std::collections::HashMap<String, bool>,
+     focus_handle: FocusHandle,
+     /// The whole document, newline-separated. Byte offsets index into this.
+     content: String,
+@@ -1153,6 +1156,7 @@
+             prop_hover_row: None,
+             folded_headings: std::collections::HashSet::new(),
+             read_only: false,
++            callout_folds: std::collections::HashMap::new(),
+             heading_fold_rects: Vec::new(),
+             heading_row_rects: Vec::new(),
+             heading_hover_row: None,
+@@ -1188,6 +1192,74 @@
+         cx.notify();
+     }
+ 
++    /// The callout fold states the host has set, as (callout key, collapsed) pairs, sorted by key (D92). Callouts
++    /// with no entry follow their marker in the note.
++    pub fn callout_folds(&self) -> Vec<(String, bool)> {
++        let mut out: Vec<(String, bool)> = self.callout_folds.iter().map(|(k, v)| (k.clone(), *v)).collect();
++        out.sort();
++        out
++    }
++
++    /// Replace the callout fold states with `folds`, keyed as [`EditorState::callout_folds`] returns them. A key whose
++    /// callout is no longer in the text has no effect. The note's text is not changed, so this is not an edit and
++    /// does not emit `Changed`.
++    pub fn set_callout_folds(&mut self, folds: impl IntoIterator<Item = (String, bool)>, cx: &mut Context<Self>) {
++        self.callout_folds = folds.into_iter().collect();
++        self.content_gen += 1;
++        cx.notify();
++    }
++
++    /// The explicit "set default fold" command (D92): writes the fold character of the callout the caret is in, `-`
++    /// for collapsed or `+` for open, into the note. This is a text edit, so it is refused while read-only, and it
++    /// emits `Changed`. The host's state for that callout is cleared, so the new default applies. Does nothing when
++    /// the caret is not in a callout.
++    pub fn set_caret_callout_default(&mut self, collapsed: bool, cx: &mut Context<Self>) {
++        if self.read_only {
++            return;
++        }
++        let caret_row = self.row_col(self.cursor_offset()).0;
++        let regions = markdown_syntax::alert_fold_regions(&self.content);
++        let Some((rows, _)) = regions.into_iter().find(|(r, _)| r.contains(&caret_row)) else {
++            return;
++        };
++        let starts = self.line_starts();
++        let start = starts[rows.start];
++        let line = self.line_str(rows.start).to_string();
++        let Some((at, folded)) = zorite_markdown::syntax::alert_fold_char(&line) else {
++            return;
++        };
++        self.callout_folds.remove(&callout_key(&line, at));
++        if folded != collapsed {
++            let range = start + at..start + at + 1;
++            let repl = if collapsed { "-" } else { "+" };
++            self.record_edit(&range, repl);
++            self.content.replace_range(range.clone(), repl);
++            self.remap_diagnostics(&range, 1);
++            cx.emit(EditorEvent::Changed);
++        }
++        self.content_gen += 1;
++        cx.notify();
++    }
++
++    /// The callout states used by the scan: the host's state where it has one, else the marker's (D92).
++    fn alert_fold_states(&self) -> Vec<(Range<usize>, bool)> {
++        markdown_syntax::alert_fold_regions(&self.content)
++            .into_iter()
++            .map(|(rows, marker_collapsed)| {
++                let line = self.line_str(rows.start);
++                let collapsed = match zorite_markdown::syntax::alert_fold_char(line) {
++                    Some((at, _)) => self
++                        .callout_folds
++                        .get(&callout_key(line, at))
++                        .copied()
++                        .unwrap_or(marker_collapsed),
++                    None => marker_collapsed,
++                };
++                (rows, collapsed)
++            })
++            .collect()
++    }
++
+     /// The current document text.
+     pub fn text(&self) -> &str {
+         &self.content
+@@ -1861,7 +1933,7 @@
+             mermaid: markdown_syntax::mermaid_blocks(&self.content),
+             math: markdown_syntax::math_regions(&self.content),
+             props: markdown_syntax::property_regions(&self.content),
+-            alert_folds: markdown_syntax::alert_fold_regions(&self.content),
++            alert_folds: self.alert_fold_states(),
+             fence_odd,
+         });
+         *self.scan_cache.borrow_mut() = Some((self.content_gen, data.clone()));
+@@ -3353,16 +3425,15 @@
+         // A press on a foldable callout's chevron flips its `-`/`+` fold char
+         // (folding/unfolding the body) instead of placing the caret — the same
+         // toggle-in-source model as the task checkbox.
+-        if let Some(row) = self.alert_fold_at(event.position).filter(|_| !self.read_only) {
+-            let start = self.line_starts()[row];
+-            let line = &self.content[start..self.line_end(row)];
+-            if let Some((at, folded)) = zorite_markdown::syntax::alert_fold_char(line) {
+-                let range = start + at..start + at + 1;
+-                let repl = if folded { "+" } else { "-" };
+-                self.record_edit(&range, repl);
+-                self.content.replace_range(range.clone(), repl);
+-                self.remap_diagnostics(&range, 1);
+-                cx.emit(EditorEvent::Changed);
++        // D92: the chevron changes the host's state for this callout. The note's text is not edited, and folding
++        // works in reading mode too, because it is view state.
++        if let Some(row) = self.alert_fold_at(event.position) {
++            let line = self.line_str(row).to_string();
++            if let Some((at, folded)) = zorite_markdown::syntax::alert_fold_char(&line) {
++                let key = callout_key(&line, at);
++                let collapsed = self.callout_folds.get(&key).copied().unwrap_or(folded);
++                self.callout_folds.insert(key, !collapsed);
++                self.content_gen += 1;
+                 cx.notify();
+             }
+             return;
+@@ -6857,6 +6928,12 @@
+ /// A task row's checkbox x within the content width, mirrored on an RTL row.
+ /// One function so the prepaint hitbox (the hand cursor) and the paint (the
+ /// box, and the rects a click hit-tests) can never land on different sides.
++/// The key of a callout for the host's fold state (D92): its line with the fold character at byte `at` removed, so
++/// the key stays the same when the default changes. Two callouts with the same header share a key.
++pub fn callout_key(line: &str, at: usize) -> String {
++    format!("{}{}", &line[..at], &line[at + 1..]).trim().to_string()
++}
++
+ fn checkbox_x(bullet_x: Pixels, size: Pixels, content_width: Pixels, rtl: bool) -> Pixels {
+     if rtl {
+         rtl_marker_x(content_width, bullet_x, size)

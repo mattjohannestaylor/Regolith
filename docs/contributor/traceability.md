@@ -63,7 +63,7 @@ Test names start with `req_<area>_<n>_`; that prefix is what ties a test to its 
 | REQ-ED-10 | executable | editor-ui | `req_ed_10_a_clean_document_has_no_issues`, `req_ed_10_code_urls_and_link_destinations_are_not_checked_but_link_text_is`, `req_ed_10_frontmatter_math_and_wikilink_targets_are_skipped` |
 | REQ-ED-11 | executable | editor-core | `req_ed_11_a_formatting_command_is_one_step_and_undo_restores_the_selection`, `req_ed_11_typing_coalesces_by_word` |
 | REQ-ED-12 | executable | editor-core | `req_ed_12_find_honours_case_whole_word_and_regex`, `req_ed_12_replace_all_is_one_undo_step` |
-| REQ-ED-13 | executable | editor-core | `req_ed_13_folds_are_kept_beside_the_note_and_never_change_it` |
+| REQ-ED-13 | executable | editor-core, workspace | `req_ed_13_folds_are_kept_beside_the_note_and_never_change_it`, `req_ed_13_heading_folds_are_kept_per_note_in_state_toml_and_survive_a_round_trip` |
 | REQ-ED-14 | executable | editor-core | `req_ed_14_a_5_mb_note_opens_and_edits_within_budget`, `req_ed_14_virtualized_decorations_match_the_full_set` |
 | REQ-FOLD-1 | executable | vault-core | `req_fold_1_a_folders_page_is_found_by_convention_in_order` |
 | REQ-FOLD-2 | executable | app-ui | `req_fold_2_clicking_a_folder_opens_its_page_without_collapsing_it`, `req_fold_2_the_folder_page_can_be_hidden_from_the_file_list` |

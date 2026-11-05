@@ -885,7 +885,7 @@ impl Session for SessionImpl {
             return Ok(0);
         }
         if let Some(v) = self.vcs.as_mut() {
-            let _ = v.ensure_excluded(&["**/.regolith/cache/", "**/.regolith/recovery/"]);
+            let _ = v.ensure_excluded(&["**/.regolith/cache/", "**/.regolith/recovery/", "**/.regolith/state.toml"]);
         }
         let n = dirty.len();
         for (path, bytes, base) in dirty {
@@ -1255,7 +1255,7 @@ impl Session for SessionImpl {
         let text = crate::layout::to_toml(layout);
         let expected = self.vault.read(&path).ok().map(|n| n.fingerprint);
         if let Some(v) = self.vcs.as_mut() {
-            let _ = v.ensure_excluded(&["**/.regolith/cache/", "**/.regolith/recovery/"]);
+            let _ = v.ensure_excluded(&["**/.regolith/cache/", "**/.regolith/recovery/", "**/.regolith/state.toml"]);
         }
         match self
             .vault

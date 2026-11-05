@@ -31,6 +31,9 @@ use regolith_markdown_vault_core::{
 use zorite_editor::{EditorEvent, EditorState};
 
 use crate::applog::{AppLog, default_log_dir, describe_key, install_panic_hook, user_settings_path};
+use crate::foldstore;
+use regolith_markdown_vcs::Vcs;
+use regolith_markdown_workspace::CalloutFold;
 use crate::blockviews::{BlockViews, CardAction, CardState, toggle_task_bytes, visible_rows};
 use crate::graphview::{self, LinkTo, NoteEntry};
 use crate::graphnav::{self, ClickAction, Viewport};
@@ -47,7 +50,7 @@ use crate::filetree::{FileTreeState, RowKind, TreeAction};
 use crate::icons::icon;
 use crate::outline::{build_outline, outline_rows, toggle_collapsed};
 
-actions!(regolith, [SaveNote, ShowLocalGraph, CycleEditorMode]);
+actions!(regolith, [SaveNote, ShowLocalGraph, CycleEditorMode, CalloutCollapsed, CalloutOpen]);
 
 /// How long the keyboard must rest before an edited note is written (D60). Autosave is on by default; a
 /// setting for it comes with the settings screen.
@@ -400,6 +403,15 @@ impl RootView {
         cx.notify();
     }
 
+    /// The explicit "set default fold" command (D92): writes the callout's fold character into the note, so the
+    /// default lives in the file. The editor clears the view state for that callout. The edit marks the note dirty
+    /// like any other, and is refused in reading mode.
+    fn set_callout_default(&mut self, collapsed: bool, cx: &mut Context<Self>) {
+        self.editor.update(cx, |ed, cx| ed.set_caret_callout_default(collapsed, cx));
+        self.log.event("callout", if collapsed { "default collapsed" } else { "default open" });
+        cx.notify();
+    }
+
     /// Moves to the next editing mode: live preview, source, reading, live preview (REQ-ED-1, D91).
     fn cycle_editor_mode(&mut self, cx: &mut Context<Self>) {
         use regolith_markdown_editor_core::EditorMode;
@@ -411,25 +423,32 @@ impl RootView {
         self.apply_editor_mode(next, cx);
     }
 
-    /// Applies an editing mode to the editor (REQ-ED-1, D91). Live preview turns the editor's inline styling on;
-    /// source turns it off, leaving the plain text with its markers. Reading mode is not built (the editor has no
-    /// read-only editing), so it shows source and the status line says so. Text, caret and undo history are not
-    /// touched by either call.
+    /// Applies an editing mode to the editor (REQ-ED-1, D91). Live preview and reading both show the editor's inline
+    /// styling, so the note looks rendered. Source turns the styling off and shows the plain text with its markers.
+    /// Reading also sets the editor read-only (the vendored read-only patch, D91): no typing, paste, cut, undo or
+    /// widget edit can change the note. Selection, caret movement, copy and scrolling still work. Leaving reading
+    /// clears the flag. Text, caret and undo history are not touched by any of these calls.
     fn apply_editor_mode(&mut self, mode: regolith_markdown_editor_core::EditorMode, cx: &mut Context<Self>) {
         use regolith_markdown_editor_core::EditorMode;
         let style = self.markdown_style.clone();
-        let shown = if mode == EditorMode::Reading { EditorMode::Source } else { mode };
-        self.editor.update(cx, |ed, cx| match shown {
-            EditorMode::LivePreview => ed.set_markdown_style(style, cx),
-            _ => ed.clear_markdown_style(cx),
+        let styled = mode != EditorMode::Source;
+        let read_only = mode == EditorMode::Reading;
+        self.editor.update(cx, |ed, cx| {
+            ed.set_read_only(read_only, cx);
+            if styled {
+                ed.set_markdown_style(style, cx);
+            } else {
+                ed.clear_markdown_style(cx);
+            }
         });
         self.editor_mode = mode;
         self.log.event("mode", &format!("{mode:?}"));
-        self.status = if mode == EditorMode::Reading {
-            self.msg("status.reading_unbuilt")
-        } else {
-            format!("{mode:?}")
+        let key = match mode {
+            EditorMode::LivePreview => "status.mode_live_preview",
+            EditorMode::Source => "status.mode_source",
+            EditorMode::Reading => "status.mode_reading",
         };
+        self.status = self.msg(key);
         cx.notify();
     }
 
@@ -471,8 +490,27 @@ impl RootView {
     }
 }
 
+/// Adds `.regolith/state.toml` to the vault's git exclude list when the vault is a repository (decision 2). Folds and
+/// the window layout are per machine, so they should not show as changes to commit. The exclude list only stops new
+/// changes: a file git already tracks stays tracked. The device name passed here is not used by this call, so a
+/// fixed name is safe.
+fn exclude_layout_from_git(root: &std::path::Path, log: &AppLog) {
+    let options = regolith_markdown_vcs::VcsOptions { device: "window".to_string(), git_binary: None };
+    match regolith_markdown_vcs::detect(root, &options) {
+        Ok(Some(mut repo)) => {
+            if let Err(e) = repo.ensure_excluded(&["**/.regolith/state.toml"]) {
+                log.event("error", &format!("could not exclude state.toml from git: {e:?}"));
+            }
+        }
+        Ok(None) => {}
+        Err(e) => log.event("error", &format!("git detection failed: {e:?}")),
+    }
+}
+
 struct RootView {
     vault: Option<Box<dyn Vault>>,
+    /// The vault's folder. `.regolith/state.toml` (REQ-ED-13) is kept beneath it.
+    vault_root: PathBuf,
     /// The index of the vault, which the graph reads (REQ-GRPH-1). `None` when it did not open.
     index: Option<Box<dyn Index>>,
     /// When the index was last brought up to date with the folder (REQ-GRPH-4).
@@ -596,6 +634,7 @@ impl RootView {
             });
         }
         let mut view = RootView {
+            vault_root: options.vault_root.clone(),
             editor_mode: regolith_markdown_editor_core::EditorMode::LivePreview,
             markdown_style,
             vault: None,
@@ -679,6 +718,14 @@ impl RootView {
             }
         })
         .detach();
+        exclude_layout_from_git(&view.vault_root, &view.log);
+        // Folds made just before the window closes are saved (REQ-ED-13, decision 1). The hook runs before the
+        // window closes and returns true, so the close is never blocked.
+        let weak = cx.weak_entity();
+        window.on_window_should_close(cx, move |_window, cx| {
+            weak.update(cx, |this, cx| this.remember_folds(cx)).ok();
+            true
+        });
         view
     }
 
@@ -1523,6 +1570,27 @@ impl RootView {
         format_message(lookup(&self.catalog, id).unwrap_or(id), args)
     }
 
+    /// Keeps the fold state of the open note (headings and callouts) in `.regolith/state.toml` (REQ-ED-13, D92). It runs before the note's
+    /// text is replaced and before the note is saved. Nothing is written when the folds are unchanged. A failure
+    /// is logged and does not stop the note from opening: a fold is view state, not the user's text.
+    fn remember_folds(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.open.as_ref().map(|o| o.path.clone()) else {
+            return;
+        };
+        let editor = self.editor.read(cx);
+        let state = foldstore::NoteFoldState {
+            headings: editor.folded_headings(),
+            callouts: editor
+                .callout_folds()
+                .into_iter()
+                .map(|(key, collapsed)| CalloutFold { key, collapsed })
+                .collect(),
+        };
+        if let Err(reason) = foldstore::save_folds(&self.vault_root, &path, state) {
+            self.log.event("error", &format!("fold state of {} not saved: {reason}", path.as_str()));
+        }
+    }
+
     fn open_note(&mut self, path: &VaultPath, cx: &mut Context<Self>) {
         if self.dirty {
             self.save(cx);
@@ -1541,7 +1609,13 @@ impl RootView {
         match vault.read(path) {
             Ok(file) => match String::from_utf8(file.bytes) {
                 Ok(text) => {
+                    self.remember_folds(cx);
                     self.editor.update(cx, |ed, cx| ed.set_text(text, cx));
+                    let state = foldstore::load_folds(&self.vault_root, path);
+                    self.editor.update(cx, |ed, cx| {
+                        ed.set_folded_headings(state.headings, cx);
+                        ed.set_callout_folds(state.callouts.into_iter().map(|c| (c.key, c.collapsed)), cx);
+                    });
                     self.refresh_outline(cx);
                     self.open = Some(OpenNote {
                         path: path.clone(),
@@ -1567,6 +1641,7 @@ impl RootView {
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
+        self.remember_folds(cx);
         let Some((path, fingerprint)) = self.open.as_ref().map(|o| (o.path.clone(), o.fingerprint.clone())) else {
             self.log.event("save", "nothing to save: no note is open");
             self.status = self.msg("status.no_note");
@@ -1885,6 +1960,12 @@ impl Render for RootView {
             .on_action(cx.listener(|this, _: &CycleEditorMode, _window, cx| {
                 this.cycle_editor_mode(cx);
             }))
+            .on_action(cx.listener(|this, _: &CalloutCollapsed, _window, cx| {
+                this.set_callout_default(true, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CalloutOpen, _window, cx| {
+                this.set_callout_default(false, cx);
+            }))
             .on_action(cx.listener(|this, _: &ShowLocalGraph, _window, cx| {
                 this.log.event("action", "ShowLocalGraph");
                 this.run_graph_command(cx);
@@ -1957,6 +2038,7 @@ pub fn run_window(options: LaunchOptions) {
         })
         .detach();
         cx.bind_keys([KeyBinding::new("ctrl-alt-m", CycleEditorMode, None)]);
+        cx.bind_keys([KeyBinding::new("ctrl-alt-c", CalloutCollapsed, None), KeyBinding::new("ctrl-alt-o", CalloutOpen, None)]);
         cx.bind_keys([KeyBinding::new("ctrl-s", SaveNote, None), KeyBinding::new("cmd-s", SaveNote, None), KeyBinding::new("ctrl-alt-g", ShowLocalGraph, None), KeyBinding::new("cmd-alt-g", ShowLocalGraph, None)]);
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
         cx.open_window(

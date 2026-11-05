@@ -20,7 +20,7 @@ Requirement rows: 189
 | REQ-ED-10 | 3 | no | no | tests named |
 | REQ-ED-11 | 2 | no | no | tests named |
 | REQ-ED-12 | 2 | no | no | tests named |
-| REQ-ED-13 | 1 | no | no | tests named |
+| REQ-ED-13 | 2 | no | no | tests named |
 | REQ-ED-14 | 2 | no | yes | benchmark only |
 | REQ-BUF-1 | 3 | no | no | tests named |
 | REQ-BUF-2 | 4 | no | no | tests named |

@@ -750,6 +750,12 @@ impl Default for Labels {
 }
 
 pub struct EditorState {
+    /// When true the user cannot change the text (reading mode, D91). Set through
+    /// [`EditorState::set_read_only`]. Programmatic loads (`set_text`) are still accepted.
+    read_only: bool,
+    /// Callout fold states the host set (D92): callout key to collapsed. The key is the callout's first line
+    /// without its fold character, see [`callout_key`]. A callout with no entry uses its marker in the note.
+    callout_folds: std::collections::HashMap<String, bool>,
     focus_handle: FocusHandle,
     /// The whole document, newline-separated. Byte offsets index into this.
     content: String,
@@ -1149,6 +1155,8 @@ impl EditorState {
             prop_row_rects: Vec::new(),
             prop_hover_row: None,
             folded_headings: std::collections::HashSet::new(),
+            read_only: false,
+            callout_folds: std::collections::HashMap::new(),
             heading_fold_rects: Vec::new(),
             heading_row_rects: Vec::new(),
             heading_hover_row: None,
@@ -1169,6 +1177,89 @@ impl EditorState {
         self
     }
 
+    /// Whether the user is refused every edit (reading mode).
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    /// Refuse (`true`) or accept (`false`) edits from the user. While read-only, typing, IME
+    /// input, paste, cut, delete, backspace, newline, indent, outdent, toggles, widget edits
+    /// (task checkboxes, fold chevrons, image resize, table edits), undo and redo do nothing.
+    /// Selection, caret movement, copy and scrolling still work. [`EditorState::set_text`] and
+    /// [`EditorState::with_text`] are programmatic loads and are not refused.
+    pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
+        self.read_only = read_only;
+        cx.notify();
+    }
+
+    /// The callout fold states the host has set, as (callout key, collapsed) pairs, sorted by key (D92). Callouts
+    /// with no entry follow their marker in the note.
+    pub fn callout_folds(&self) -> Vec<(String, bool)> {
+        let mut out: Vec<(String, bool)> = self.callout_folds.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        out.sort();
+        out
+    }
+
+    /// Replace the callout fold states with `folds`, keyed as [`EditorState::callout_folds`] returns them. A key whose
+    /// callout is no longer in the text has no effect. The note's text is not changed, so this is not an edit and
+    /// does not emit `Changed`.
+    pub fn set_callout_folds(&mut self, folds: impl IntoIterator<Item = (String, bool)>, cx: &mut Context<Self>) {
+        self.callout_folds = folds.into_iter().collect();
+        self.content_gen += 1;
+        cx.notify();
+    }
+
+    /// The explicit "set default fold" command (D92): writes the fold character of the callout the caret is in, `-`
+    /// for collapsed or `+` for open, into the note. This is a text edit, so it is refused while read-only, and it
+    /// emits `Changed`. The host's state for that callout is cleared, so the new default applies. Does nothing when
+    /// the caret is not in a callout.
+    pub fn set_caret_callout_default(&mut self, collapsed: bool, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
+        let caret_row = self.row_col(self.cursor_offset()).0;
+        let regions = markdown_syntax::alert_fold_regions(&self.content);
+        let Some((rows, _)) = regions.into_iter().find(|(r, _)| r.contains(&caret_row)) else {
+            return;
+        };
+        let starts = self.line_starts();
+        let start = starts[rows.start];
+        let line = self.line_str(rows.start).to_string();
+        let Some((at, folded)) = zorite_markdown::syntax::alert_fold_char(&line) else {
+            return;
+        };
+        self.callout_folds.remove(&callout_key(&line, at));
+        if folded != collapsed {
+            let range = start + at..start + at + 1;
+            let repl = if collapsed { "-" } else { "+" };
+            self.record_edit(&range, repl);
+            self.content.replace_range(range.clone(), repl);
+            self.remap_diagnostics(&range, 1);
+            cx.emit(EditorEvent::Changed);
+        }
+        self.content_gen += 1;
+        cx.notify();
+    }
+
+    /// The callout states used by the scan: the host's state where it has one, else the marker's (D92).
+    fn alert_fold_states(&self) -> Vec<(Range<usize>, bool)> {
+        markdown_syntax::alert_fold_regions(&self.content)
+            .into_iter()
+            .map(|(rows, marker_collapsed)| {
+                let line = self.line_str(rows.start);
+                let collapsed = match zorite_markdown::syntax::alert_fold_char(line) {
+                    Some((at, _)) => self
+                        .callout_folds
+                        .get(&callout_key(line, at))
+                        .copied()
+                        .unwrap_or(marker_collapsed),
+                    None => marker_collapsed,
+                };
+                (rows, collapsed)
+            })
+            .collect()
+    }
+
     /// The current document text.
     pub fn text(&self) -> &str {
         &self.content
@@ -1179,6 +1270,9 @@ impl EditorState {
     /// undo history, so a host writing back a structural edit (e.g. a committed `$$…$$`
     /// formula) lands as a normal undo step rather than clobbering the history.
     pub fn replace_range(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         // Snap to char boundaries (start down, end up) so a stale/shifted range — e.g. one
         // captured before a prior formula commit moved the bytes — can't panic mid-UTF-8.
         let len = self.content.len();
@@ -1429,6 +1523,9 @@ impl EditorState {
     /// `boundary` (the byte offset of the char itself). Applies the returned
     /// replacement as its own undo step and shifts the caret by the growth.
     fn apply_auto_replace(&mut self, boundary: usize) {
+        if self.read_only {
+            return;
+        }
         let Some(f) = self.auto_replace.as_ref() else {
             return;
         };
@@ -1836,7 +1933,7 @@ impl EditorState {
             mermaid: markdown_syntax::mermaid_blocks(&self.content),
             math: markdown_syntax::math_regions(&self.content),
             props: markdown_syntax::property_regions(&self.content),
-            alert_folds: markdown_syntax::alert_fold_regions(&self.content),
+            alert_folds: self.alert_fold_states(),
             fence_odd,
         });
         *self.scan_cache.borrow_mut() = Some((self.content_gen, data.clone()));
@@ -2292,6 +2389,9 @@ impl EditorState {
     // --- Editing -------------------------------------------------------------
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         if self.selected_range.is_empty() {
             // Word-style image deletion: with the caret on an image row — or at
             // the start of the line just below one — remove the whole picture
@@ -2363,6 +2463,9 @@ impl EditorState {
     }
 
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         if self.selected_range.is_empty() {
             // Word-style, mirroring `backspace`: the caret on an image row — or
             // at the end of the line just above one — removes the whole picture.
@@ -2423,6 +2526,9 @@ impl EditorState {
     }
 
     fn newline(&mut self, _: &Newline, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         // Inside a table, a raw newline would split the row's `| … |` markup.
         // Enter instead moves to the cell directly below (next row, same column,
         // spreadsheet-style); from the last row it exits onto a fresh line below
@@ -2509,6 +2615,9 @@ impl EditorState {
     /// Toggle an inline wrapping marker (`**` bold, `*` italic, `` ` `` code)
     /// around the selection — the symmetric case of [`Self::toggle_wrap_pair`].
     fn toggle_wrap(&mut self, marker: &str, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         self.toggle_wrap_pair(marker, marker, cx);
     }
 
@@ -2517,6 +2626,9 @@ impl EditorState {
     /// selection is already wrapped (markers just inside or just outside it),
     /// otherwise wraps — keeping the same text selected so presses toggle.
     fn toggle_wrap_pair(&mut self, open: &str, close: &str, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let sel = self.selected_range.clone();
         if sel.start >= sel.end {
             return;
@@ -2554,6 +2666,9 @@ impl EditorState {
     /// The edit every wrap/unwrap ends in: replace `range` with `new`, select
     /// `new_sel`, keep undo and diagnostics in step. Callers emit `Changed`.
     fn splice(&mut self, range: Range<usize>, new: String, new_sel: Range<usize>) {
+        if self.read_only {
+            return;
+        }
         self.record_edit(&range, &new);
         self.content.replace_range(range.clone(), &new);
         self.selected_range = new_sel;
@@ -2620,6 +2735,9 @@ impl EditorState {
     /// already on it (and, for a highlight, a plain `==…==`); `None` removes
     /// that color. No-op on an empty selection.
     pub fn color_selection(&mut self, kind: ColorKind, rgba: Option<u32>, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         if self.selected_range.is_empty() {
             return;
         }
@@ -2784,6 +2902,9 @@ impl EditorState {
     /// spaces at the line start, caret shifts with it); elsewhere insert that many
     /// spaces at the caret (replacing any selection).
     fn indent(&mut self, _: &Indent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         // In a table, Tab moves to the next cell rather than indenting.
         if self.caret_in_table() {
             if let Some(offset) = self.table_cell_nav(true) {
@@ -2832,6 +2953,9 @@ impl EditorState {
     /// Shift+Tab: outdent the caret's line — remove up to `tab_indent` leading
     /// spaces (or one leading tab) from the line start. No-op if there's none.
     fn outdent(&mut self, _: &Outdent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         // In a table, Shift+Tab moves to the previous cell rather than outdenting.
         if self.caret_in_table() {
             if let Some(offset) = self.table_cell_nav(false) {
@@ -2866,6 +2990,9 @@ impl EditorState {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let item = cx.read_from_clipboard();
         // A copied FILE also carries its path as text; inserting that string
         // is never what a paste meant. Treat file and image clipboards as
@@ -2983,6 +3110,9 @@ impl EditorState {
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         if !self.selected_range.is_empty() {
             self.write_clipboard(self.content[self.selected_range.clone()].to_string(), cx);
             self.replace_text_in_range(None, "", window, cx);
@@ -3001,6 +3131,9 @@ impl EditorState {
     // --- Undo / redo ---------------------------------------------------------
 
     fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         if let Some(prev) = self.undo_stack.pop() {
             self.redo_stack.push(self.snapshot());
             self.restore(prev);
@@ -3010,6 +3143,9 @@ impl EditorState {
     }
 
     fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         if let Some(next) = self.redo_stack.pop() {
             self.undo_stack.push(self.snapshot());
             self.restore(next);
@@ -3240,7 +3376,7 @@ impl EditorState {
         // precedence over placing the caret on the image row (which the press
         // would otherwise do). The image keeps its bounds; the drag previews a new
         // width and release writes `{width=N}` (see on_mouse_move / on_mouse_up).
-        if let Some((line, width)) = self.grip_at(event.position) {
+        if let Some((line, width)) = self.grip_at(event.position).filter(|_| !self.read_only) {
             self.image_resize = Some(ImageResize {
                 line,
                 start_width: width,
@@ -3258,7 +3394,7 @@ impl EditorState {
         // A press on a task checkbox toggles it (☐↔☑) instead of placing the
         // caret — the box sits in the gutter, so this never competes with editing
         // the body text. Same length swap, so the caret/selection stay valid.
-        if let Some(row) = self.checkbox_at(event.position) {
+        if let Some(row) = self.checkbox_at(event.position).filter(|_| !self.read_only) {
             let range = self.line_starts()[row]..self.line_end(row);
             if let Some(new_line) =
                 markdown_syntax::toggle_task_checkbox(&self.content[range.clone()])
@@ -3289,16 +3425,15 @@ impl EditorState {
         // A press on a foldable callout's chevron flips its `-`/`+` fold char
         // (folding/unfolding the body) instead of placing the caret — the same
         // toggle-in-source model as the task checkbox.
+        // D92: the chevron changes the host's state for this callout. The note's text is not edited, and folding
+        // works in reading mode too, because it is view state.
         if let Some(row) = self.alert_fold_at(event.position) {
-            let start = self.line_starts()[row];
-            let line = &self.content[start..self.line_end(row)];
-            if let Some((at, folded)) = zorite_markdown::syntax::alert_fold_char(line) {
-                let range = start + at..start + at + 1;
-                let repl = if folded { "+" } else { "-" };
-                self.record_edit(&range, repl);
-                self.content.replace_range(range.clone(), repl);
-                self.remap_diagnostics(&range, 1);
-                cx.emit(EditorEvent::Changed);
+            let line = self.line_str(row).to_string();
+            if let Some((at, folded)) = zorite_markdown::syntax::alert_fold_char(&line) {
+                let key = callout_key(&line, at);
+                let collapsed = self.callout_folds.get(&key).copied().unwrap_or(folded);
+                self.callout_folds.insert(key, !collapsed);
+                self.content_gen += 1;
                 cx.notify();
             }
             return;
@@ -3793,6 +3928,9 @@ impl EditorState {
     /// isn't an image any more (it shaped to an image last paint, but guard
     /// anyway), or if the width didn't actually change.
     fn commit_image_resize(&mut self, resize: ImageResize, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let starts = self.line_starts();
         let Some(&start) = starts.get(resize.line) else {
             return;
@@ -3846,6 +3984,9 @@ impl EditorState {
     /// right-click "Delete property". One undoable edit; deleting the last
     /// property removes the panel.
     fn delete_property_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let Some(&start) = self.line_starts().get(row) else {
             return;
         };
@@ -3858,6 +3999,9 @@ impl EditorState {
     /// one undoable edit. Backs the right-click "Delete image" and the
     /// Word-style Backspace/Delete on an image row.
     fn delete_image_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         if let Some(range) = self.image_row_range(row) {
             self.replace_range(range, "", cx);
             cx.emit(EditorEvent::Changed);
@@ -4008,6 +4152,9 @@ impl EditorState {
     /// `row` (blank-line bounded), splicing only when it changes something.
     /// One recorded (undoable) edit; the caret shifts with the insertion.
     fn normalize_math_at(&mut self, row: usize) {
+        if self.read_only {
+            return;
+        }
         if self.markdown_style.is_none() {
             return;
         }
@@ -4057,6 +4204,9 @@ impl EditorState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.read_only {
+            return;
+        }
         self.menu = None;
         self.selected_range = range;
         self.selection_reversed = false;
@@ -4372,6 +4522,9 @@ impl EditorState {
     /// Land the grabbed block at boundary `t` — one undoable splice of the
     /// span between the block and the target, caret seated on the block.
     fn apply_line_drag(&mut self, bs: usize, be: usize, t: usize, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let starts = self.line_starts();
         let n = starts.len();
         if bs >= n || be >= n || (t >= bs && t <= be + 1) {
@@ -5181,6 +5334,9 @@ impl EntityInputHandler for EditorState {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.read_only {
+            return;
+        }
         let range = range_utf16
             .as_ref()
             .map(|r| self.range_from_utf16(r))
@@ -5216,6 +5372,9 @@ impl EntityInputHandler for EditorState {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.read_only {
+            return;
+        }
         let range = range_utf16
             .as_ref()
             .map(|r| self.range_from_utf16(r))
@@ -6769,6 +6928,12 @@ fn rtl_marker_x(content_width: Pixels, marker_x: Pixels, marker_width: Pixels) -
 /// A task row's checkbox x within the content width, mirrored on an RTL row.
 /// One function so the prepaint hitbox (the hand cursor) and the paint (the
 /// box, and the rects a click hit-tests) can never land on different sides.
+/// The key of a callout for the host's fold state (D92): its line with the fold character at byte `at` removed, so
+/// the key stays the same when the default changes. Two callouts with the same header share a key.
+pub fn callout_key(line: &str, at: usize) -> String {
+    format!("{}{}", &line[..at], &line[at + 1..]).trim().to_string()
+}
+
 fn checkbox_x(bullet_x: Pixels, size: Pixels, content_width: Pixels, rtl: bool) -> Pixels {
     if rtl {
         rtl_marker_x(content_width, bullet_x, size)

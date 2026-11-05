@@ -454,6 +454,9 @@ impl EditorState {
     /// Set the alignment of the caret's table column by rewriting that table's
     /// `|---|` separator row; the caret stays put. No-op outside a table cell.
     pub fn set_caret_table_align(&mut self, align: CellAlign, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let (row, col) = self.row_col(self.cursor_offset());
         let Some(t) = self.table_rows.get(row).and_then(Option::as_ref) else {
             return;
@@ -524,6 +527,9 @@ impl EditorState {
     /// Insert an empty row above/below the caret's row (Word-style); the caret
     /// moves into the new row's first cell. No-op outside a table.
     pub fn insert_table_row(&mut self, below: bool, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let (row, _) = self.row_col(self.cursor_offset());
         let Some((header, sep, _end, cols)) = self.caret_table_block() else {
             return;
@@ -553,6 +559,9 @@ impl EditorState {
     /// The caret keeps its cell + in-cell offset, landing on the row that takes the
     /// deleted row's place. No-op outside a table.
     pub fn delete_table_row(&mut self, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let Some((row, cell, in_cell)) = self.caret_table_cell_pos() else {
             return;
         };
@@ -593,6 +602,9 @@ impl EditorState {
     /// `<!-- table:STYLE -->` marker line directly above — joining the surrounding
     /// text. The caret lands where the table was.
     pub fn delete_table(&mut self, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let Some((header, _sep, end, _cols)) = self.caret_table_block() else {
             return;
         };
@@ -640,6 +652,9 @@ impl EditorState {
     /// Duplicate the caret's row below itself (the header duplicates as the
     /// first body row). The caret lands in the copy, same cell + offset.
     pub fn duplicate_table_row(&mut self, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let Some((row, cell, in_cell)) = self.caret_table_cell_pos() else {
             return;
         };
@@ -696,6 +711,9 @@ impl EditorState {
         marker: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        if self.read_only {
+            return;
+        }
         let starts = self.line_starts();
         let (range, new) = match (region.marker_line, marker) {
             // Marker present → replace its line, or remove it (with the newline).
@@ -749,6 +767,9 @@ impl EditorState {
     /// Set the caret table's visual style (`None` = Grid, the default),
     /// preserving any drag-resized `cols=` widths in the marker.
     pub fn set_table_style(&mut self, name: Option<&'static str>, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let Some(region) = self.caret_table_region() else {
             return;
         };
@@ -895,6 +916,9 @@ impl EditorState {
     /// every row; the separator gets a default-left marker). The caret stays in its
     /// cell. No-op outside a table.
     pub fn insert_table_column(&mut self, right: bool, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let Some((row, cell, in_cell)) = self.caret_table_cell_pos() else {
             return;
         };
@@ -913,6 +937,9 @@ impl EditorState {
     /// Delete the caret's column from every row; the caret stays near where the
     /// column was. No-op outside a table, or on the last remaining column.
     pub fn delete_table_column(&mut self, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let Some((row, cell, in_cell)) = self.caret_table_cell_pos() else {
             return;
         };
@@ -929,6 +956,9 @@ impl EditorState {
     /// cell spacing. Returns `false` (no edit) outside a table or when a delete
     /// would remove the last column; the caller restores the caret.
     fn rewrite_table_columns(&mut self, edit: ColEdit) -> bool {
+        if self.read_only {
+            return false;
+        }
         let Some((header, sep, end, _cols)) = self.caret_table_block() else {
             return false;
         };
