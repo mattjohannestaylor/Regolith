@@ -27,6 +27,7 @@ regolith-markdown-media = { path = "../media" }
 regolith-markdown-render-diagrams = { path = "../render-diagrams" }
 regolith-markdown-blocks = { path = "../blocks" }
 regolith-markdown-pdf-core = { path = "../pdf-core" }
+image = { version = "0.25", default-features = false }   # D87: the window draws RGBA page bitmaps (REQ-PDF-1)
 regolith-markdown-app-model = { path = "../app-model" }
 regolith-markdown-editor-ui = { path = "../editor-ui" }
 

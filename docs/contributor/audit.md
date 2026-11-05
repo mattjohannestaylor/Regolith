@@ -98,8 +98,8 @@ Requirement rows: 189
 | REQ-DRAW-2 | 1 | no | no | tests named |
 | REQ-DRAW-3 | 1 | no | no | tests named |
 | REQ-DRAW-4 | 1 | no | no | tests named |
-| REQ-PDF-1 | 6 | yes | no | stub open |
-| REQ-PDF-2 | 1 | yes | no | stub open |
+| REQ-PDF-1 | 12 | yes | no | stub open |
+| REQ-PDF-2 | 2 | yes | no | stub open |
 | REQ-PDF-3 | 2 | no | no | tests named |
 | REQ-PDF-4 | 4 | no | no | tests named |
 | REQ-PDF-5 | 1 | no | no | tests named |
@@ -146,13 +146,13 @@ Requirement rows: 189
 | REQ-TPL-3 | 2 | no | no | tests named |
 | REQ-TPL-4 | 2 | no | no | tests named |
 | REQ-TPL-5 | 3 | no | no | tests named |
-| REQ-GRPH-1 | 5 | no | no | tests named |
+| REQ-GRPH-1 | 6 | no | no | tests named |
 | REQ-GRPH-2 | 7 | no | no | tests named |
 | REQ-GRPH-3 | 4 | yes | no | stub open |
 | REQ-GRPH-4 | 4 | no | no | tests named |
 | REQ-GRPH-5 | 3 | no | no | tests named |
-| REQ-GRPH-6 | 2 | no | no | tests named |
-| REQ-GRPH-7 | 4 | yes | no | stub open |
+| REQ-GRPH-6 | 3 | no | no | tests named |
+| REQ-GRPH-7 | 5 | yes | no | stub open |
 | REQ-GRPH-8 | 2 | no | no | tests named |
 | REQ-WIN-1 | 2 | no | no | tests named |
 | REQ-WIN-2 | 3 | no | no | tests named |

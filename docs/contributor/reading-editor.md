@@ -131,3 +131,48 @@ high contrast, reduced motion), REQ-ED-11 (undo coalescing), REQ-ED-14 (large fi
 
 Verdict for REQ-ED-13 after 0.2.44: heading and callout folds are kept beside the note. Built and written, not compiled
 or run in the window.
+
+## Step I, item 3: REQ-ED-4, ED-5, ED-6 (widgets), ED-7, ED-8, ED-11 (0.2.44)
+
+Read against the requirement text and the code that would violate it. Verdicts use the words in the reading-verdicts
+key: holds, holds but untested, partly implemented, not implemented, not checkable here.
+
+- **REQ-ED-11 (undo): partly implemented, fixed in 0.2.44 (holds after the fix, untested in the window).** The
+  specification says typing coalesces by word. The window edits through the vendored editor, whose `record_edit`
+  merged every run of single-grapheme inserts into one step, so a whole sentence undid in one step. The model in
+  `editor-core` already had the word rule (`req_ed_11_typing_coalesces_by_word`), and that test does not reach the
+  window. Fixed by the fifth vendored patch `regolith-word-undo.patch`: a word that starts after whitespace opens a
+  new step, the same rule as the model. Formatting commands are one step and need no change; `req_ed_11_a_formatting_command...`
+  is the model test. Not checked in the running app.
+- **REQ-ED-7 (IME, bidi, graphemes, emoji, CJK): holds for the parts read.** Composition goes through
+  `replace_and_mark_text_in_range`, which is guarded for read-only. Backspace and delete step by grapheme cluster
+  (`previous_boundary` and `next_boundary` use `grapheme_indices`), and `record_edit` counts graphemes. Bidi is
+  handled by the editor's RTL rows, not read here. Note: `previous_boundary` scans the whole document on every call,
+  so a large note makes each keystroke slower. That is a budget question (REQ-ED-9), not a correctness gap.
+- **REQ-ED-8 (accessibility): not implemented in the window.** The `editor-ui` tests
+  (`req_ed_8_the_screen_reader_reads_what_is_shown_with_roles`, and the two caret and selection tests) check a model,
+  not a platform tree. ZG2 says the editor has no accessibility code, and this stays true: GPUI's AccessKit tree is not
+  connected to the editor's text, caret or selection. Gap, to log as **ED-8-GAP-1**. Reduced motion is honoured
+  (`motion_duration_ms`, which returns zero when `appearance.reduced_motion` is set; holds). High contrast is a theme
+  kind with a contrast check (`theme.rs`, WCAG ratio); whether the editor applies it to every colour was not read.
+- **REQ-ED-4 (fonts): holds for code, partly read for prose.** Code blocks use the settings' monospace family and fall
+  back to `monospace` (window, the editor's code font path). The prose face is not traced in this reading. The
+  `editor-ui` test `req_ed_4_code_is_monospace_and_prose_is_proportional` checks the model.
+- **REQ-ED-5 (reveal rules): holds by the model tests; the vendored reveal code is not read.** Thirteen reveal tests in
+  `editor-core` cover rules R1 to R5, including that reveal never changes the buffer (`req_ed_5_r5_...`). The vendored
+  editor has its own reveal logic in `lib.rs` and `element.rs`, which the window uses. That logic is not checked here,
+  so the verdict is **not checkable here** for the window.
+- **REQ-ED-6 (widget edits): holds for the code-language picker and the task checkbox; the rest not read.** The
+  language picker replaces exactly the fence line, keeping its indent (`set_code_lang`). The task checkbox replaces
+  one status character (`req_ed_6_toggling_a_task_replaces_exactly_the_status_character`). Image resize (`commit_image_resize`)
+  and the table operations (`tables.rs`) are not read. Callout folds no longer edit the note (0.2.44, D92).
+
+### Gaps logged from this item
+
+| ID | Requirement | Gap | Next step |
+|---|---|---|---|
+| ED-8-GAP-1 | REQ-ED-8 | No screen-reader tree for the editor's text, caret or selection (ZG2). | Build the tree on the GPUI AccessKit API after the stage 1 smoke test. Needs the verified `accesskit` 0.24.1 source. |
+| ED-11-GAP-1 | REQ-ED-11 | Fixed in 0.2.44, not yet run in the window. | Owner runs the window test in the bake-off. |
+| ED-5-GAP-1 | REQ-ED-5 | Vendored reveal code not read against R1 to R5. | Read `element.rs` reveal paths in a later pass. |
+| ED-6-GAP-1 | REQ-ED-6 | Image resize and table operations not read. | Read `commit_image_resize` and `tables.rs` writers. |
+| ED-7-GAP-1 | REQ-ED-9 (budget) | `previous_boundary` is O(document) per call. | Cache grapheme boundaries or scan from the caret. |

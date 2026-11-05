@@ -3,6 +3,140 @@
 Notable changes to Regolith. The version is `[workspace.package] version` in `Cargo.toml`. Before 0.2.2 the
 per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there and links back to them.
 
+## 0.2.46 - 2026-11-05
+
+The PDF viewer (REQ-PDF-1, REQ-PDF-2): the viewer state is built over the `pdf-core` trait, and the window has a PDF
+pane. Written, not compiled, not run (D54). Several PDF features are not built, because the hayro backend does not
+supply them (D97).
+
+### Added
+
+- `crates/app-ui/src/pdfview.rs` (headless): `PdfView` (open through `&dyn PdfBackend`, page count and sizes, zoom
+  clamped to 25 to 400 %, zoom steps, fit by width or page, viewport and scroll clamped to the document, the visible
+  pages with overscan through `visible_pages`, page bitmaps through the `PageCache` keyed by page and zoom percent,
+  outline and text status), `PdfFailure` (password required, wrong password, or a failure with its reason and whether to
+  offer the system viewer), and `dark_invert` (inverts colour channels, keeps alpha).
+- Window: `open_pdf` (a `.pdf` path is opened in the pane, through `HayroBackend` and the trait), `pdf_pane` (header
+  with zoom in, zoom out, fit width and close; the visible pages as pictures; the reason when the file is not open;
+  scroll by wheel), `page_picture` (RGBA to BGRA, dark invert when the window is dark). The pane takes the middle of
+  the layout while a PDF is open; opening a note clears it.
+- `image` 0.25 as a dependency of app-ui (`default-features = false`). D87 approved it. The lock already listed
+  `image` 0.25.10 once, so the app-ui entry in `Cargo.lock` was edited by hand to add it.
+- Catalog keys: `pdf.close`, `pdf.failed`, `pdf.fit_width`, `pdf.password_required`, `pdf.wrong_password`,
+  `pdf.zoom_in`, `pdf.zoom_out`.
+- Acceptance tests in `crates/app-ui/tests/acceptance.rs`, against a fake backend that implements the trait:
+  `req_pdf_2_the_viewer_opens_a_document_only_through_the_backend_trait`,
+  `req_pdf_1_continuous_scroll_draws_only_the_visible_pages_and_renders_each_once`,
+  `req_pdf_1_zoom_is_clamped_and_fit_uses_the_viewport`,
+  `req_pdf_1_a_locked_file_asks_for_a_password_and_a_wrong_one_says_so`,
+  `req_pdf_1_a_damaged_file_gives_a_reason_and_offers_the_system_viewer`,
+  `req_pdf_1_dark_mode_inverts_colours_and_keeps_transparency`,
+  `req_pdf_1_the_outline_and_text_layer_say_so_when_the_backend_cannot_supply_them`.
+
+### Coverage (honest)
+
+- REQ-PDF-2: the viewer depends only on the trait. The window reaches the hayro backend only in `open_pdf`.
+- REQ-PDF-1, built: continuous scroll with page virtualization, zoom and fit, the cache, the failure reasons, and
+  dark-mode invert.
+- REQ-PDF-1, not built (D97):
+  - text selection and search (hayro answers `Unsupported`);
+  - the outline (hayro returns none);
+  - internal and external links (hayro returns none);
+  - thumbnails;
+  - password entry (hayro does not decrypt; the pane shows the reason and no input);
+  - "open in system viewer" (the gpui call is not verified).
+- The pane's scroll takes the wheel delta in pixels with a 20-pixel line height. That is an assumption, not measured.
+- The viewport is 70 % of the window width and the window height less 120 units. Those numbers are not measured against
+  the layout.
+- Damaged-file reasons come from `pdf-core` and are English sentences, not catalog text. A documented deviation (D97).
+
+### Assumptions to check when it compiles
+
+- `pdf-core` exports `PageKey`, `PageCache`, `new_page_cache`, `visible_pages`, `fit_zoom`, `FitMode`, `OutlineItem`,
+  `PageLink`, `TextRun`, `HayroBackend` at the crate root (checked in `pdf-core/src/contract.rs` and `lib.rs`).
+- `RenderImage::new` accepts a `Vec<image::Frame>` (it takes `impl Into<SmallVec<[Frame; 1]>>`, read in gpui-pre
+  0.3.9 `src/assets.rs`). `image::RgbaImage::from_raw` and `image::Frame::new` are the `image` 0.25 API.
+- `window.viewport_size()`, `img(Arc<RenderImage>)`, `Div::overflow_y_scroll`, `on_scroll_wheel` with
+  `ScrollWheelEvent.delta.pixel_delta(line_height)` (all read in gpui-pre 0.3.9).
+- `visible_pages` returns the page range with overscan on both sides, as its doc comment states; the test
+  `req_pdf_1_continuous_scroll...` expects `0..2` on the first screen.
+
+### Verification
+
+```
+cargo check -p regolith-markdown-app-ui --features window
+cargo test -p regolith-markdown-app-ui --test acceptance req_pdf
+cargo check --locked --workspace        # confirms the hand-edited Cargo.lock entry for app-ui
+python3 scripts/check_traceability.py
+```
+
+## 0.2.45 - 2026-11-05
+
+Graph filter controls and the hover preview (REQ-GRPH-1, REQ-GRPH-6), the large-graph notice shown in the window
+(REQ-GRPH-7), undo coalescing by word in the vendored editor (REQ-ED-11, fifth patch, D96), and the reading verdicts
+for the remaining editor rows. Written, not compiled, not run (D54).
+
+### Added
+
+- `crates/app-ui/src/graphfilter.rs` (headless): `FilterState` (text, folder, tags, attachments, unresolved, orphans),
+  `to_filter()` onto the graph crate's `Filter`, `folder_prefix_of`, `shown_graph` (applies the large-graph default,
+  then the filter, then the graph crate's `filtered`), and `preview_excerpt` (skips frontmatter, bounded in lines and
+  characters, cut on character boundaries). Unit tests in the module.
+- Window: four filter buttons in the graph header (orphans, attachments, unresolved, this folder); a preview line under
+  the header, set when the pointer moves onto a note (`set_graph_hover`); `edit_graph_filter`.
+- Catalog keys: `graph.filter_orphans`, `graph.filter_attachments`, `graph.filter_unresolved`, `graph.filter_folder`,
+  `graph.large_notice`.
+- `third_party/patches/regolith-word-undo.patch` (fifth patch, D96): a word that starts after whitespace opens a new
+  undo step, the rule `editor-core` already models and tests.
+- Acceptance tests in `crates/app-ui/tests/acceptance.rs`: `req_grph_1_the_filter_controls_map_onto_the_graph_filter_and_the_folder_keeps_its_notes`,
+  `req_grph_6_the_hover_preview_is_bounded_and_skips_frontmatter`,
+  `req_grph_7_a_large_graph_turns_off_the_optional_kinds_and_says_so`.
+- `docs/contributor/reading-editor.md`: the verdicts for REQ-ED-4, ED-5, ED-6 (widgets), ED-7, ED-8 and ED-11, with a
+  gap table (ED-8-GAP-1, ED-11-GAP-1, ED-5-GAP-1, ED-6-GAP-1, ED-7-GAP-1).
+
+### Changed
+
+- `graph_from_index` returns the whole graph, not the notes-only default. `refresh_graph` applies the scope, then
+  `shown_graph`, so the default view is unchanged (notes only) and the filter and the large-graph default are applied
+  in one place. The notice is kept on `GraphView.notice` and shown in the header.
+- The graph's hover handler calls `set_graph_hover`, which reads the hovered note's first lines.
+
+### Coverage (honest)
+
+- REQ-GRPH-1: the filter model and its mapping are tested headlessly. The window has four toggles; the text and tag
+  filters have no input (D95). The `filtered` behaviour is the graph crate's, tested there, not re-read here.
+- REQ-GRPH-6: the preview logic is tested. The preview reads the note from the vault on each hover change, with no
+  cache. A large vault with fast pointer movement will read often; that is a budget question for item 9.
+- REQ-GRPH-7: the large-graph default applies to the scoped graph, counted against the whole vault, and the header
+  shows the notice whenever it applies, as the spec asks ("says so").
+- REQ-ED-11: the vendored editor now coalesces by word (patch 5). Not run in the window.
+- Reading verdicts for REQ-ED-4 to ED-11 are recorded in `docs/contributor/reading-editor.md`, with their gaps.
+
+### Not done
+
+- Text and tag filters need a text input (D95).
+- The preview is not cached and is not drawn for tag, attachment or ghost nodes (by design).
+- Items 6 to 11 of the brief: PDF viewer wiring (REQ-PDF-1, PDF-2), window focus, IME and accessibility (REQ-WIN-11),
+  the vault fault and burst tests (REQ-VLT-8), the remaining benchmarks, and the full requirement reading (step I).
+
+### Assumptions to check when it compiles
+
+- `Vault::read(&VaultPath)` returns a value with a `bytes` field (as `open_note` uses it).
+- `msgf` accepts `&[("nodes", &n.nodes.to_string())]` (the same form as existing calls with a `String`).
+- `Filter` derives `PartialEq` and `Debug` (checked in `crates/graph/src/contract.rs`), so the default-state test compiles.
+- `EdgeKind::Wikilink`, `NodeKind::{Note, Attachment, Ghost, Tag}` and the `Node` fields are as read in the graph crate.
+- The `filtered` method applies the filter in the order its own documentation states.
+
+### Verification
+
+```
+cd /path/to/repo && patch chain: block-provider, fold-state, read-only, callout-state, word-undo (see 0.2.44)
+cargo check -p regolith-markdown-app-ui --features window
+cargo test -p regolith-markdown-app-ui --test acceptance req_grph
+cargo test -p regolith-markdown-app-ui --lib graphfilter
+python3 scripts/check_traceability.py
+```
+
 ## 0.2.44 - 2026-11-05
 
 The owner's decisions on the editing work are built: reading mode is read-only, heading and callout folds are kept

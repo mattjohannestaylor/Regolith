@@ -1455,3 +1455,207 @@ fn req_tpl_5_the_civil_date_survives_a_daylight_saving_change() {
     assert_eq!((nc.date.day, nc.hour), (8, 12), "the daily note keeps its date and time");
 }
 
+
+// ---- REQ-GRPH-1, REQ-GRPH-6, REQ-GRPH-7: graph filters, hover preview, the large-graph default (0.2.45) ---------
+
+fn filter_graph(ids: &[(&str, NodeKind)]) -> GraphData {
+    GraphData {
+        nodes: ids
+            .iter()
+            .map(|(id, kind)| Node { id: id.to_string(), kind: *kind, label: id.to_string(), tags: Vec::new() })
+            .collect(),
+        edges: Vec::new(),
+    }
+}
+
+#[test]
+fn req_grph_1_the_filter_controls_map_onto_the_graph_filter_and_the_folder_keeps_its_notes() {
+    use regolith_markdown_app_ui::graphfilter::{FilterState, folder_prefix_of, shown_graph};
+    let state = FilterState { folder: folder_prefix_of("notes/a.md"), ..FilterState::new() };
+    assert_eq!(state.folder.as_deref(), Some("notes/"), "this folder keeps the open note's folder");
+    let data = filter_graph(&[("notes/a.md", NodeKind::Note), ("other/b.md", NodeKind::Note)]);
+    let (shown, notice) = shown_graph(&data, 2, &state, regolith_markdown_graph::LARGE_GRAPH_NODES);
+    let ids: Vec<&str> = shown.nodes.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(ids, vec!["notes/a.md"], "only the folder's notes remain");
+    assert!(notice.is_none());
+    assert_eq!(folder_prefix_of("root.md"), None, "a root note offers no folder filter");
+}
+
+#[test]
+fn req_grph_6_the_hover_preview_is_bounded_and_skips_frontmatter() {
+    use regolith_markdown_app_ui::graphfilter::preview_excerpt;
+    let note = "---\ntags: [x]\n---\n# Title\n\nline one\nline two\nline three\nline four\nline five\n";
+    let preview = preview_excerpt(note, 4, 200);
+    assert_eq!(preview, "# Title\nline one\nline two\nline three", "frontmatter skipped, four lines kept");
+    assert!(!preview.contains("tags"), "the frontmatter never shows in the preview");
+    let long = "word ".repeat(100);
+    let bounded = preview_excerpt(&long, 4, 200);
+    assert!(bounded.chars().count() <= 200, "the excerpt is bounded in characters");
+}
+
+#[test]
+fn req_grph_7_a_large_graph_turns_off_the_optional_kinds_and_says_so() {
+    use regolith_markdown_app_ui::graphfilter::{FilterState, shown_graph};
+    let data = filter_graph(&[
+        ("a.md", NodeKind::Note),
+        ("pic.png", NodeKind::Attachment),
+        ("ghost", NodeKind::Ghost),
+    ]);
+    let state = FilterState { attachments: true, unresolved: true, ..FilterState::new() };
+    let (shown, notice) = shown_graph(&data, 20, &state, 10);
+    let notice = notice.expect("above the threshold the default applies, and the view says so");
+    assert_eq!((notice.nodes, notice.threshold), (20, 10));
+    assert!(notice.hidden.contains(&"attachment") && notice.hidden.contains(&"ghost"));
+    let ids: Vec<&str> = shown.nodes.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(ids, vec!["a.md"], "the attachment and the ghost are off above the threshold");
+    let (_, small) = shown_graph(&data, 5, &state, 10);
+    assert!(small.is_none(), "at or below the threshold nothing changes and there is no notice");
+}
+
+// ---- REQ-PDF-1, REQ-PDF-2: the PDF viewer over the pdf-core trait (0.2.46) -----------------------------------------
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use regolith_markdown_app_ui::pdfview::{PdfFailure, PdfView, dark_invert};
+use regolith_markdown_pdf_core::{OutlineItem, PageImage, PageLink, PdfBackend, PdfDocument, PdfError, TextRun};
+
+/// A stand-in backend: the bytes choose the behaviour, so no real PDF is needed (REQ-PDF-2: the viewer knows only
+/// the trait). `renders` counts the page renders the document has done.
+struct FakeBackend {
+    renders: Arc<AtomicUsize>,
+    text: bool,
+}
+
+struct FakeDoc {
+    renders: Arc<AtomicUsize>,
+    text: bool,
+}
+
+impl PdfBackend for FakeBackend {
+    fn name(&self) -> String {
+        "fake".to_string()
+    }
+    fn open(&self, bytes: &[u8], password: Option<&str>) -> Result<Box<dyn PdfDocument>, PdfError> {
+        if bytes.starts_with(b"%LOCKED") {
+            return match password {
+                None => Err(PdfError::PasswordRequired),
+                Some("open") => Ok(Box::new(FakeDoc { renders: self.renders.clone(), text: self.text })),
+                Some(_) => Err(PdfError::WrongPassword),
+            };
+        }
+        if bytes.starts_with(b"%BROKEN") {
+            return Err(PdfError::Damaged("no cross-reference table".to_string()));
+        }
+        Ok(Box::new(FakeDoc { renders: self.renders.clone(), text: self.text }))
+    }
+}
+
+impl PdfDocument for FakeDoc {
+    fn page_count(&self) -> usize {
+        3
+    }
+    fn page_size(&self, _page: u32) -> Option<(f32, f32)> {
+        Some((600.0, 800.0))
+    }
+    fn render(&self, _page: u32, zoom: f32) -> Result<PageImage, PdfError> {
+        self.renders.fetch_add(1, Ordering::SeqCst);
+        let (w, h) = ((600.0 * zoom) as u32, (800.0 * zoom) as u32);
+        Ok(PageImage { width: w, height: h, rgba: vec![200; (w * h * 4) as usize] })
+    }
+    fn text_layer(&self, _page: u32) -> Result<Vec<TextRun>, PdfError> {
+        if self.text {
+            Ok(Vec::new())
+        } else {
+            Err(PdfError::Unsupported("selecting and searching text".to_string()))
+        }
+    }
+    fn outline(&self) -> Vec<OutlineItem> {
+        Vec::new()
+    }
+    fn links(&self, _page: u32) -> Vec<PageLink> {
+        Vec::new()
+    }
+}
+
+fn fake_backend() -> (FakeBackend, Arc<AtomicUsize>) {
+    let renders = Arc::new(AtomicUsize::new(0));
+    (FakeBackend { renders: renders.clone(), text: false }, renders)
+}
+
+#[test]
+fn req_pdf_2_the_viewer_opens_a_document_only_through_the_backend_trait() {
+    let (backend, _) = fake_backend();
+    let view = PdfView::open(&backend, b"%PDF plain", None);
+    assert_eq!(view.page_count(), 3, "the pages come from the document the backend returned");
+    assert!(view.failure().is_none());
+}
+
+#[test]
+fn req_pdf_1_continuous_scroll_draws_only_the_visible_pages_and_renders_each_once() {
+    let (backend, renders) = fake_backend();
+    let mut view = PdfView::open(&backend, b"%PDF plain", None);
+    view.set_viewport(600.0, 500.0);
+    assert_eq!(view.visible(), 0..2, "the first screen and one page of overscan");
+    view.scroll_by(10_000.0);
+    assert!(view.scroll_top() <= view.total_height(), "scrolling stays within the document");
+    let shown = view.visible();
+    assert!(shown.end == 3 && shown.start >= 1, "the last pages are the ones shown at the bottom");
+    view.page_bitmap(2).expect("page 3 renders");
+    view.page_bitmap(2).expect("and comes from the cache the second time");
+    assert_eq!(renders.load(Ordering::SeqCst), 1, "one render for one page at one zoom");
+}
+
+#[test]
+fn req_pdf_1_zoom_is_clamped_and_fit_uses_the_viewport() {
+    let (backend, _) = fake_backend();
+    let mut view = PdfView::open(&backend, b"%PDF plain", None);
+    for _ in 0..50 {
+        view.zoom_in();
+    }
+    assert_eq!(view.zoom(), regolith_markdown_app_ui::pdfview::MAX_ZOOM, "zoom stops at the largest value");
+    view.set_zoom(0.0);
+    assert_eq!(view.zoom(), regolith_markdown_app_ui::pdfview::MIN_ZOOM);
+    view.set_viewport(300.0, 800.0);
+    view.fit(0, regolith_markdown_pdf_core::FitMode::Width);
+    assert!((view.zoom() - 0.5).abs() < 1e-6, "a 600 pt page fitted to 300 px width is 50 %");
+}
+
+#[test]
+fn req_pdf_1_a_locked_file_asks_for_a_password_and_a_wrong_one_says_so() {
+    let (backend, _) = fake_backend();
+    let asked = PdfView::open(&backend, b"%LOCKED", None);
+    assert_eq!(asked.failure(), Some(&PdfFailure::PasswordRequired));
+    let wrong = PdfView::open(&backend, b"%LOCKED", Some("guess"));
+    assert_eq!(wrong.failure(), Some(&PdfFailure::WrongPassword));
+    let right = PdfView::open(&backend, b"%LOCKED", Some("open"));
+    assert!(right.failure().is_none(), "the right password opens the document");
+}
+
+#[test]
+fn req_pdf_1_a_damaged_file_gives_a_reason_and_offers_the_system_viewer() {
+    let (backend, _) = fake_backend();
+    let view = PdfView::open(&backend, b"%BROKEN", None);
+    match view.failure() {
+        Some(PdfFailure::Failed { reason, system_viewer }) => {
+            assert!(reason.contains("damaged"), "the reason is a sentence for the user: {reason}");
+            assert!(*system_viewer, "a failure other than a password offers the system viewer");
+        }
+        other => panic!("expected a failure, got {other:?}"),
+    }
+}
+
+#[test]
+fn req_pdf_1_dark_mode_inverts_colours_and_keeps_transparency() {
+    let inverted = dark_invert(&[0, 128, 255, 90, 10, 20, 30, 0]);
+    assert_eq!(inverted, vec![255, 127, 0, 90, 245, 235, 225, 0]);
+    assert_eq!(dark_invert(&[1, 2, 3, 4, 5]).len(), 4, "a trailing partial pixel is dropped");
+}
+
+#[test]
+fn req_pdf_1_the_outline_and_text_layer_say_so_when_the_backend_cannot_supply_them() {
+    let (backend, _) = fake_backend();
+    let view = PdfView::open(&backend, b"%PDF plain", None);
+    assert!(view.outline_items().is_empty(), "no outline from this backend");
+    let reason = view.text_unavailable().expect("the text layer is unavailable here");
+    assert!(reason.contains("not supported"), "the reason names the limit: {reason}");
+}

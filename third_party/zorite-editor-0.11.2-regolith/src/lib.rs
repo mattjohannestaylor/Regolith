@@ -3187,8 +3187,14 @@ impl EditorState {
         } else {
             EditKind::Other
         };
+        // REQ-ED-11: typing coalesces by word. A word that starts after whitespace opens a new undo step, so
+        // "ab cd" undoes to "ab " (the model's rule in editor-core). Deletes are unchanged.
+        let starts_word = match (new_text.chars().next(), self.content[..range.start].chars().next_back()) {
+            (Some(c), Some(prev)) => !c.is_whitespace() && prev.is_whitespace(),
+            _ => false,
+        };
         let coalesce = match (self.last_edit, kind) {
-            (EditKind::Insert(end), EditKind::Insert(_)) => end == range.start,
+            (EditKind::Insert(end), EditKind::Insert(_)) => end == range.start && !starts_word,
             (EditKind::Delete, EditKind::Delete) => true,
             _ => false,
         };

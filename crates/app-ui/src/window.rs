@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::AnyView;
+use gpui::RenderImage;
 use gpui::{
     App, Bounds, ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyBinding, KeyDownEvent, ParentElement,
     AnyElement, MouseMoveEvent, PathBuilder, Render, Role, ScrollHandle, SharedString,
@@ -32,6 +33,8 @@ use zorite_editor::{EditorEvent, EditorState};
 
 use crate::applog::{AppLog, default_log_dir, describe_key, install_panic_hook, user_settings_path};
 use crate::foldstore;
+use crate::pdfview::{PAGE_GAP, PdfFailure, PdfView, dark_invert};
+use regolith_markdown_pdf_core::{FitMode, HayroBackend, PageImage};
 use regolith_markdown_vcs::Vcs;
 use regolith_markdown_workspace::CalloutFold;
 use crate::blockviews::{BlockViews, CardAction, CardState, toggle_task_bytes, visible_rows};
@@ -40,7 +43,8 @@ use crate::graphnav::{self, ClickAction, Viewport};
 use regolith_markdown_index::{Index, IndexOptions, open_index};
 use regolith_markdown_workspace::FsSource;
 use crate::shell::{list_view, radius};
-use regolith_markdown_graph::{CancelToken, Direction, GraphData, Layout, LayoutOptions, NodeKind, Point, Positions, new_layout, positions_from_text, positions_to_text};
+use regolith_markdown_graph::{CancelToken, Direction, GraphData, LARGE_GRAPH_NODES, Layout, LargeGraphNotice, LayoutOptions, NodeKind, Point, Positions, new_layout, positions_from_text, positions_to_text};
+use crate::graphfilter;
 use gpui::{Image, ImageFormat, MouseButton, MouseDownEvent, MouseUpEvent, ObjectFit, ScrollWheelEvent, img};
 use regolith_markdown_blocks::TocEntry;
 use regolith_markdown_blocks::query::{Clock, RowTarget};
@@ -297,6 +301,12 @@ struct GraphView {
     drag: Option<GraphDrag>,
     /// The index version the graph was last built from (REQ-GRPH-4).
     index_version: u64,
+    /// What the user chose to show (REQ-GRPH-1).
+    filter: graphfilter::FilterState,
+    /// The large-graph default, when it applied to the last build (REQ-GRPH-7).
+    notice: Option<LargeGraphNotice>,
+    /// The note under the pointer and its first lines, for the hover preview (REQ-GRPH-6).
+    preview: Option<(String, String)>,
 }
 
 /// Lays a graph out from the previous positions, so nodes that stay keep their place (REQ-GRPH-3, REQ-GRPH-4).
@@ -507,10 +517,40 @@ fn exclude_layout_from_git(root: &std::path::Path, log: &AppLog) {
     }
 }
 
+/// One page's picture as the window drew it, at the zoom it was made for (REQ-PDF-1).
+struct PageDrawn {
+    zoom_percent: u32,
+    width: u32,
+    height: u32,
+    image: Arc<RenderImage>,
+}
+
+/// The PDF open in the pane (REQ-PDF-1): its path, the viewer state, and the pictures already made.
+struct PdfPane {
+    path: VaultPath,
+    view: PdfView,
+    images: std::collections::HashMap<usize, PageDrawn>,
+}
+
+/// Turns a page bitmap into the picture the window draws. The bitmap is RGBA and gpui draws BGRA, so red and blue
+/// swap. When the window is dark, the page is inverted first (REQ-PDF-1).
+fn page_picture(page: &PageImage, dark: bool) -> Option<Arc<RenderImage>> {
+    let mut pixels = if dark { dark_invert(&page.rgba) } else { page.rgba.clone() };
+    for px in pixels.chunks_exact_mut(4) {
+        px.swap(0, 2);
+    }
+    let buffer = image::RgbaImage::from_raw(page.width, page.height, pixels)?;
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
+}
+
 struct RootView {
     vault: Option<Box<dyn Vault>>,
     /// The vault's folder. `.regolith/state.toml` (REQ-ED-13) is kept beneath it.
     vault_root: PathBuf,
+    /// The PDF in the pane, when one is open (REQ-PDF-1).
+    pdf: Option<PdfPane>,
+    /// The window is dark: PDF pages are inverted (REQ-PDF-1).
+    dark: bool,
     /// The index of the vault, which the graph reads (REQ-GRPH-1). `None` when it did not open.
     index: Option<Box<dyn Index>>,
     /// When the index was last brought up to date with the folder (REQ-GRPH-4).
@@ -635,6 +675,8 @@ impl RootView {
         }
         let mut view = RootView {
             vault_root: options.vault_root.clone(),
+            pdf: None,
+            dark: options.dark,
             editor_mode: regolith_markdown_editor_core::EditorMode::LivePreview,
             markdown_style,
             vault: None,
@@ -756,6 +798,8 @@ impl RootView {
 
     /// Open the note of a query row, at its heading or its task (REQ-QRY-10).
     /// The notes, their links and their tags from the index, in the default view (REQ-GRPH-1).
+    /// The whole graph of the index, with every kind of node. The view applies its scope and its filter, so the
+    /// default still shows notes only (REQ-GRPH-1).
     fn graph_from_index(&self) -> GraphData {
         let Some(index) = self.index.as_deref() else {
             return GraphData::default();
@@ -781,7 +825,7 @@ impl RootView {
                 }
             })
             .collect();
-        graphview::default_view(&graphview::graph_from_notes(&notes))
+        graphview::graph_from_notes(&notes)
     }
 
     /// Opens the graph on the whole vault (REQ-GRPH-1).
@@ -801,8 +845,47 @@ impl RootView {
             focus: None,
             drag: None,
             index_version: 0,
+            filter: graphfilter::FilterState::new(),
+            notice: None,
+            preview: None,
         });
         self.refresh_graph(cx);
+    }
+
+    /// Changes the graph's filter and brings the graph up to date (REQ-GRPH-1). `change` receives the open note's
+    /// folder prefix, so "this folder" keeps the folder the user is reading.
+    fn edit_graph_filter(
+        &mut self,
+        change: impl FnOnce(&mut graphfilter::FilterState, Option<String>),
+        cx: &mut Context<Self>,
+    ) {
+        let folder = self.open.as_ref().and_then(|o| graphfilter::folder_prefix_of(o.path.as_str()));
+        if let Some(g) = self.graph.as_mut() {
+            change(&mut g.filter, folder);
+        }
+        self.refresh_graph(cx);
+    }
+
+    /// Makes `id` the node under the pointer and reads its preview (REQ-GRPH-6). Only note nodes have one. The read
+    /// is bounded to four lines and 200 characters, and a note that cannot be read has none.
+    fn set_graph_hover(&mut self, id: String, cx: &mut Context<Self>) {
+        let is_note = self
+            .graph
+            .as_ref()
+            .is_some_and(|g| g.data.nodes.iter().any(|n| n.id == id && n.kind == NodeKind::Note));
+        let preview = if is_note {
+            self.vault
+                .as_ref()
+                .and_then(|v| VaultPath::new(&id).ok().and_then(|p| v.read(&p).ok()))
+                .map(|file| (id.clone(), graphfilter::preview_excerpt(&String::from_utf8_lossy(&file.bytes), 4, 200)))
+        } else {
+            None
+        };
+        if let Some(g) = self.graph.as_mut() {
+            g.hovered = Some(id);
+            g.preview = preview;
+        }
+        cx.notify();
     }
 
     /// Reads the index and lays the open graph out again from its previous positions (REQ-GRPH-3, REQ-GRPH-4).
@@ -814,7 +897,8 @@ impl RootView {
         let Some(g) = self.graph.as_mut() else {
             return;
         };
-        let data = match &g.scope {
+        let vault_nodes = full.nodes.len();
+        let scoped = match &g.scope {
             graphview::Scope::Global => full,
             graphview::Scope::Local {
                 centre,
@@ -822,6 +906,8 @@ impl RootView {
                 direction,
             } => graphview::local_view(&full, centre, *depth, *direction),
         };
+        let (data, notice) = graphfilter::shown_graph(&scoped, vault_nodes, &g.filter, LARGE_GRAPH_NODES);
+        g.notice = notice;
         g.index_version = version;
         if !g.positions.is_empty() && graphnav::same_structure(&g.data, &data) {
             // Only labels or tags changed: no node moved, so no layout runs (REQ-GRPH-3, REQ-GRPH-4).
@@ -1141,10 +1227,64 @@ impl RootView {
             .child(self.msg(if local { "graph.whole" } else { "graph.local" }));
         let status = if view.pending {
             self.msg("graph.laying_out")
+        } else if let Some(n) = &view.notice {
+            self.msgf("graph.large_notice", &[("nodes", &n.nodes.to_string())])
         } else {
             String::new()
         };
         let controls = self.local_controls(view, cx);
+        let orphans_on = view.filter.orphans;
+        let attachments_on = view.filter.attachments;
+        let unresolved_on = view.filter.unresolved;
+        let folder_on = view.filter.folder.is_some();
+        let orphans_button = div()
+            .id("graph-filter-orphans")
+            .px(px(10.))
+            .py(px(2.))
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(if orphans_on { p.border } else { p.surface }))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.edit_graph_filter(|f, _| f.orphans = !f.orphans, cx);
+            }))
+            .child(self.msg("graph.filter_orphans"));
+        let attachments_button = div()
+            .id("graph-filter-attachments")
+            .px(px(10.))
+            .py(px(2.))
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(if attachments_on { p.border } else { p.surface }))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.edit_graph_filter(|f, _| f.attachments = !f.attachments, cx);
+            }))
+            .child(self.msg("graph.filter_attachments"));
+        let unresolved_button = div()
+            .id("graph-filter-unresolved")
+            .px(px(10.))
+            .py(px(2.))
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(if unresolved_on { p.border } else { p.surface }))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.edit_graph_filter(|f, _| f.unresolved = !f.unresolved, cx);
+            }))
+            .child(self.msg("graph.filter_unresolved"));
+        let folder_button = div()
+            .id("graph-filter-folder")
+            .px(px(10.))
+            .py(px(2.))
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(if folder_on { p.border } else { p.surface }))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.edit_graph_filter(|f, folder| f.folder = if f.folder.is_some() { None } else { folder }, cx);
+            }))
+            .child(self.msg("graph.filter_folder"));
         let header = div()
             .flex()
             .flex_row()
@@ -1157,6 +1297,10 @@ impl RootView {
             .child(div().flex_1().child(self.msg("graph.title")))
             .child(div().child(status))
             .children(controls)
+            .child(orphans_button)
+            .child(attachments_button)
+            .child(unresolved_button)
+            .child(folder_button)
             .child(map_button)
             .child(list_button)
             .child(local_button)
@@ -1166,6 +1310,8 @@ impl RootView {
         } else {
             self.graph_map(cx)
         };
+        let preview_text = view.preview.as_ref().map(|(_, text)| text.clone()).unwrap_or_default();
+        let preview_row = div().px(px(12.)).py(px(4.)).child(preview_text);
         div()
             .flex_1()
             .h_full()
@@ -1174,6 +1320,7 @@ impl RootView {
             .overflow_hidden()
             .text_color(rgb(p.text))
             .child(header)
+            .child(preview_row)
             .child(body)
             .into_any_element()
     }
@@ -1319,11 +1466,8 @@ impl RootView {
                         cx.notify();
                     }))
                     .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _window, cx| {
-                        if let Some(g) = this.graph.as_mut()
-                            && g.hovered.as_deref() != Some(hover_id.as_str())
-                        {
-                            g.hovered = Some(hover_id.clone());
-                            cx.notify();
+                        if this.graph.as_ref().is_some_and(|g| g.hovered.as_deref() != Some(hover_id.as_str())) {
+                            this.set_graph_hover(hover_id.clone(), cx);
                         }
                     }))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
@@ -1591,6 +1735,178 @@ impl RootView {
         }
     }
 
+    /// Opens a PDF in the pane (REQ-PDF-1, REQ-PDF-2). The bytes come from the vault, and the decoder is the hayro
+    /// backend, reached only through the `pdf-core` trait. A file that cannot be shown is still opened in the pane,
+    /// which then gives the reason.
+    fn open_pdf(&mut self, path: &VaultPath, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault.as_ref() else {
+            return;
+        };
+        let name = path.file_name().to_string();
+        match vault.read(path) {
+            Ok(file) => {
+                let view = PdfView::open(&HayroBackend, &file.bytes, None);
+                let state = if view.failure().is_some() { "not open" } else { "open" };
+                self.log.event("open", &format!("pdf {name}: {state}"));
+                self.pdf = Some(PdfPane { path: path.clone(), view, images: std::collections::HashMap::new() });
+                self.status = self.msgf("status.opened", &[("name", &name)]);
+            }
+            Err(e) => {
+                self.log.event("error", &format!("reading {name}: {e:?}"));
+                self.status = self.msgf("status.save_failed", &[("name", &name), ("reason", &format!("{e:?}"))]);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The PDF viewer pane (REQ-PDF-1): a header with zoom, fit and close, then the pages in view, or the reason the
+    /// file is not open. Page pictures come from the backend's bitmaps, made once per zoom (REQ-PDF-2).
+    fn pdf_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let dark = self.dark;
+        let size = window.viewport_size();
+        let zoom_out_label = self.msg("pdf.zoom_out");
+        let zoom_in_label = self.msg("pdf.zoom_in");
+        let fit_label = self.msg("pdf.fit_width");
+        let close_label = self.msg("pdf.close");
+        let password_label = self.msg("pdf.password_required");
+        let wrong_label = self.msg("pdf.wrong_password");
+        let failed_label = self.msg("pdf.failed");
+        let Some(pane) = self.pdf.as_mut() else {
+            return div().into_any_element();
+        };
+        pane.view.set_viewport(f32::from(size.width) * 0.7, f32::from(size.height) - 120.0);
+        let name = pane.path.file_name().to_string();
+        let header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px(px(12.))
+            .py(px(6.))
+            .border_b_1()
+            .border_color(rgb(p.border))
+            .child(div().flex_1().child(name))
+            .child(
+                div()
+                    .id("pdf-zoom-out")
+                    .px(px(10.))
+                    .py(px(2.))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        if let Some(pane) = this.pdf.as_mut() {
+                            pane.view.zoom_out();
+                        }
+                        cx.notify();
+                    }))
+                    .child(zoom_out_label),
+            )
+            .child(
+                div()
+                    .id("pdf-zoom-in")
+                    .px(px(10.))
+                    .py(px(2.))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        if let Some(pane) = this.pdf.as_mut() {
+                            pane.view.zoom_in();
+                        }
+                        cx.notify();
+                    }))
+                    .child(zoom_in_label),
+            )
+            .child(
+                div()
+                    .id("pdf-fit-width")
+                    .px(px(10.))
+                    .py(px(2.))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        if let Some(pane) = this.pdf.as_mut() {
+                            let page = pane.view.visible().start;
+                            pane.view.fit(page, FitMode::Width);
+                        }
+                        cx.notify();
+                    }))
+                    .child(fit_label),
+            )
+            .child(
+                div()
+                    .id("pdf-close")
+                    .px(px(10.))
+                    .py(px(2.))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.pdf = None;
+                        cx.notify();
+                    }))
+                    .child(close_label),
+            );
+        let body: AnyElement = match pane.view.failure().cloned() {
+            Some(PdfFailure::PasswordRequired) => div().p(px(16.)).child(password_label).into_any_element(),
+            Some(PdfFailure::WrongPassword) => div().p(px(16.)).child(wrong_label).into_any_element(),
+            Some(PdfFailure::Failed { reason, .. }) => {
+                div().p(px(16.)).child(failed_label).child(reason).into_any_element()
+            }
+            None => {
+                let heights = pane.view.page_heights();
+                let visible = pane.view.visible();
+                let zoom_percent = (pane.view.zoom() * 100.0).round() as u32;
+                let top: f32 = heights[..visible.start].iter().sum::<f32>() + PAGE_GAP * visible.start as f32;
+                let mut column = div()
+                    .id("pdf-pages")
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .pt(px(top))
+                    .gap(px(PAGE_GAP))
+                    .overflow_y_scroll()
+                    .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _window, cx| {
+                        let dy = f32::from(ev.delta.pixel_delta(px(20.)).y);
+                        if let Some(pane) = this.pdf.as_mut() {
+                            pane.view.scroll_by(-dy);
+                        }
+                        cx.notify();
+                    }));
+                for index in visible {
+                    let current = pane.images.get(&index).is_some_and(|d| d.zoom_percent == zoom_percent);
+                    if !current {
+                        if let Some(bitmap) = pane.view.page_bitmap(index) {
+                            if let Some(image) = page_picture(&bitmap, dark) {
+                                pane.images.insert(
+                                    index,
+                                    PageDrawn { zoom_percent, width: bitmap.width, height: bitmap.height, image },
+                                );
+                            }
+                        }
+                    }
+                    if let Some(drawn) = pane.images.get(&index) {
+                        column = column.child(img(drawn.image.clone()).w(px(drawn.width as f32)).h(px(drawn.height as f32)));
+                    }
+                }
+                column.into_any_element()
+            }
+        };
+        div()
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .text_color(rgb(p.text))
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
     fn open_note(&mut self, path: &VaultPath, cx: &mut Context<Self>) {
         if self.dirty {
             self.save(cx);
@@ -1601,6 +1917,11 @@ impl RootView {
                 return;
             }
         }
+        if path.as_str().to_ascii_lowercase().ends_with(".pdf") {
+            self.open_pdf(path, cx);
+            return;
+        }
+        self.pdf = None;
         let Some(vault) = self.vault.as_ref() else {
             return;
         };
@@ -1915,7 +2236,9 @@ impl Render for RootView {
                 }
             }))
             .child(self.msg("action.graph"));
-        let middle = if self.graph.is_some() {
+        let middle = if self.pdf.is_some() {
+            self.pdf_pane(window, cx)
+        } else if self.graph.is_some() {
             self.graph_pane(cx)
         } else {
             center.into_any_element()

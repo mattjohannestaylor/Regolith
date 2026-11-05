@@ -21,6 +21,8 @@ mod outline;
 mod print;
 pub mod blockviews;
 pub mod foldstore;
+pub mod graphfilter;
+pub mod pdfview;
 pub mod printing;
 mod rasterpolicy;
 mod shell;
