@@ -102,3 +102,15 @@ high contrast, reduced motion), REQ-ED-11 (undo coalescing), REQ-ED-14 (large fi
   `clear_markdown_style`. Reading mode is not built: the editor has no read-only editing. The decision and the route
   for it are D91 in `DECISIONS.md`. Not checked: that caret, selection, scroll and undo survive a mode switch in the
   running app; the editor-core tests cover the model, not the window.
+
+## REQ-ED-13 update (0.2.43)
+
+- The editor's heading folds are kept only for the editor's lifetime and had no public API. A second vendored patch,
+  `third_party/patches/regolith-fold-state.patch`, adds `folded_headings()` and `set_folded_headings()`. It was checked:
+  pristine + both patches reproduces the vendored source exactly.
+- **Not done:** the window does not yet save and restore heading folds in `.regolith/state.toml`. The layout file stores
+  folds as byte ranges, which is the wrong key for heading folds; it needs a heading-keyed entry.
+- **Finding, not fixed:** callout folds (`> [!note]-` / `+`) work by changing the marker in the note's own text. A
+  callout fold therefore writes into the note, which breaks REQ-ED-13's rule that fold state never lives in the note.
+  Fixing it means changing how callouts are folded, which is a decision for the owner.
+- List-item folds: not built in the editor, so not in the window.

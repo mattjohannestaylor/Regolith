@@ -3,8 +3,11 @@
 ## zorite-editor 0.11.2 with the fenced-block provider (D68, REQ-BLK-17)
 
 - `zorite-editor-0.11.2-regolith/`: the published crate `zorite-editor` version **0.11.2** (MIT,
-  https://crates.io/crates/zorite-editor), with one small patch applied. Everything else is unchanged.
+  https://crates.io/crates/zorite-editor), with two small patches applied, in this order (block provider, then fold state). Everything else is unchanged.
 - `patches/regolith-block-provider.patch`: the patch, as a unified diff (`diff -ruN -x Cargo.toml.orig`).
+- `patches/regolith-fold-state.patch`: a second patch, applied after the first, that adds
+  `EditorState::folded_headings()` and `set_folded_headings()` so the host can keep heading folds in its state file
+  (REQ-ED-13). Checked the same way: pristine + both patches == `zorite-editor-0.11.2-regolith/src`.
   To check it, unpack the pristine crate (`curl -L https://static.crates.io/crates/zorite-editor/zorite-editor-0.11.2.crate`,
   then `tar xzf`), and from the folder that contains `zorite-editor-0.11.2/` run `patch -p1 < patches/regolith-block-provider.patch`.
   The result's `src/` must equal the `src/` folder here. This was checked by copying the pristine tree and applying the patch.

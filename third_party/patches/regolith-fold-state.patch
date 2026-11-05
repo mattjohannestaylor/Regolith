@@ -1,0 +1,26 @@
+diff -ruN -x Cargo.toml.orig pa/zorite-editor-0.11.2/src/lib.rs pb/zorite-editor-0.11.2/src/lib.rs
+--- pa/zorite-editor-0.11.2/src/lib.rs	2026-11-04 23:34:31.948939257 +0000
++++ pb/zorite-editor-0.11.2/src/lib.rs	2026-11-04 23:34:31.952553480 +0000
+@@ -1273,6 +1273,22 @@
+         }
+     }
+ 
++    /// The headings the user has folded, as their trimmed source lines (for example `## Goals`), sorted. The host
++    /// keeps them in its own state file, so folds survive a reopen (REQ-ED-13). Regolith patch: fold persistence.
++    pub fn folded_headings(&self) -> Vec<String> {
++        let mut out: Vec<String> = self.folded_headings.iter().cloned().collect();
++        out.sort();
++        out
++    }
++
++    /// Replace the folded headings with `headings`, keyed as [`EditorState::folded_headings`] returns them. A key
++    /// whose heading is no longer in the text has no effect, as when the heading is edited. Regolith patch: fold
++    /// persistence.
++    pub fn set_folded_headings(&mut self, headings: impl IntoIterator<Item = String>, cx: &mut Context<Self>) {
++        self.folded_headings = headings.into_iter().collect();
++        cx.notify();
++    }
++
+     /// Install the provider consulted when the user right-clicks a flagged word.
+     /// It's handed the offending word and returns replacements (best first).
+     /// Kept lazy by design — the OS suggestion call can be slow, so it runs only

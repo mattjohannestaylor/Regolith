@@ -3,6 +3,37 @@
 Notable changes to Regolith. The version is `[workspace.package] version` in `Cargo.toml`. Before 0.2.2 the
 per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there and links back to them.
 
+## 0.2.43 - 2026-11-03
+
+Heading folds can be read and set by the host (REQ-ED-13), through a second vendored patch. Written, not compiled, not run (D54).
+
+### Added
+
+- `third_party/patches/regolith-fold-state.patch`: adds `EditorState::folded_headings()` (sorted trimmed heading lines)
+  and `set_folded_headings(headings, cx)` to the vendored `zorite-editor` 0.11.2.
+- Verification of the patch series: pristine 0.11.2 + the block-provider patch + the fold patch, applied with `patch -p1`
+  in order, reproduces `third_party/zorite-editor-0.11.2-regolith/src` exactly. The baseline (pristine + block-provider
+  patch) was checked the same way first.
+- `third_party/README.md` lists both patches and the order.
+
+### Coverage (honest)
+
+- REQ-ED-13: the editor can now report and accept heading folds. The window does not save or restore them yet, so folds
+  still last only for the editor's lifetime in the app.
+- Finding: callout folds change the note's own text (the `-`/`+` marker). That breaks REQ-ED-13's rule that fold state
+  never lives in the note. Not fixed; a decision for the owner, recorded in `docs/contributor/reading-editor.md`.
+- List-item folds are not built in the editor.
+- The new vendored functions are untested: they need a build and a run in the window.
+
+### Verification
+
+```
+cd /path/to/folder/with/pristine && patch -p1 < third_party/patches/regolith-block-provider.patch
+patch -p1 < third_party/patches/regolith-fold-state.patch
+diff -r zorite-editor-0.11.2/src third_party/zorite-editor-0.11.2-regolith/src
+python3 scripts/check_traceability.py
+```
+
 ## 0.2.42 - 2026-11-03
 
 Editing modes (REQ-ED-1) in the window, as far as the editor allows; decision D91. Written, not compiled, not run (D54).
