@@ -14,5 +14,14 @@ resvg = "0.49"
 # crate's WebP encoder is lossless only; lossy WebP would need libwebp, which is not approved). image 0.25.10.
 image = { version = "0.25", default-features = false, features = ["jpeg", "webp"] }
 
+# D98: JPEG XL output, behind the `jpegxl` feature, which is off by default so the default build is unchanged.
+# jpegxl-rs 0.16.0 (rust-version 1.92, matching the workspace) wraps libjxl. `vendored` builds libjxl from source and
+# needs cmake and a C++ compiler; without it the build links a system libjxl. The licence has not been checked here:
+# the owner runs the licence check before the feature is switched on (D98).
+jpegxl-rs = { version = "0.16", optional = true, default-features = false, features = ["vendored"] }
+
+[features]
+jpegxl = ["dep:jpegxl-rs"]
+
 [dev-dependencies]
 regolith-markdown-testkit = { path = "../testkit" }

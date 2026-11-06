@@ -436,6 +436,45 @@ fn req_vlt_7_rename_plans_every_link_form_and_skips_code() {
 }
 
 #[test]
+fn req_vlt_7_a_rename_matches_links_across_case_and_unicode_forms_and_leaves_other_links_alone() {
+    // AC-VLT-4: a rename matrix over case-insensitive pairs and Unicode names. A link written in
+    // another letter case, or with the decomposed form of an accented letter, still reaches the
+    // moved note, so it is rewritten to the note's real name. Aliases are kept. A link to a note
+    // that did not move is left byte for byte as written, decomposed accent included.
+    let (dir, mut vault) = vault_with(&[
+        ("Ünïcode.md", "# U\n"),
+        ("Café.md", "# C\n"),
+        (
+            "Source.md",
+            "[[ünïcode]] [[ÜNÏCODE|kept alias]] [[Cafe\u{301}]] [[café#Heading]]\n",
+        ),
+    ]);
+    let plan = vault
+        .plan_rename(&vp("Ünïcode.md"), &vp("Ünïcode Two.md"))
+        .expect("plan");
+    assert!(plan.ambiguous.is_empty(), "no link is ambiguous here");
+    assert_eq!(
+        plan.edits.len(),
+        2,
+        "only the two links that name the moved note are planned"
+    );
+
+    let report = vault.apply_rename(&plan).expect("apply");
+    assert_eq!(report.edited.len(), 1);
+    assert_eq!(
+        String::from_utf8(dir.read("Source.md").expect("read")).expect("utf-8"),
+        "[[Ünïcode Two]] [[Ünïcode Two|kept alias]] [[Cafe\u{301}]] [[café#Heading]]\n",
+        "moved-note links take the new name; the Café links point at a note that did not move"
+    );
+    assert!(dir.read("Ünïcode.md").is_err());
+    assert_eq!(
+        dir.read("Ünïcode Two.md").expect("read"),
+        b"# U\n",
+        "the note keeps its bytes"
+    );
+}
+
+#[test]
 fn req_vlt_7_ambiguous_links_are_listed_and_left_alone() {
     let (dir, mut vault) = vault_with(&[
         ("a/Dup.md", "one\n"),

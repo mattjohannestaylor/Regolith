@@ -56,5 +56,6 @@ fn damaged_input_and_bad_requests_are_clear_errors() {
     assert!(doc.render(0, 1.0e6).is_err());
     assert!(matches!(doc.text_layer(0), Err(PdfError::Unsupported(_))));
     assert!(doc.outline().is_empty() && doc.links(0).is_empty());
-    assert!(matches!(HayroBackend.open(&tiny_pdf(), Some("pw")), Err(PdfError::Unsupported(_))));
+    // REQ-PDF-1: a password is only needed for an encrypted file; for this one it is ignored.
+    assert!(HayroBackend.open(&tiny_pdf(), Some("pw")).is_ok());
 }

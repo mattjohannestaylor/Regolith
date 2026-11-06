@@ -4,8 +4,9 @@
 //! What it does: open, page count and sizes, rendering at any zoom on an opaque white page. What it
 //! does not do `[A]`: hayro renders; it has no text layer, outline or link extraction, so
 //! `text_layer` answers `Unsupported`, and `outline` and `links` are empty. Search, selection and
-//! outline need another source. Passwords are not supported: an encrypted file answers
-//! `PasswordRequired`, and a password given answers `Unsupported`.
+//! outline need another source. Passwords (REQ-PDF-1): an encrypted file with no password answers
+//! `PasswordRequired`; a password that does not open it answers `WrongPassword`. A password given for a file that
+//! is not encrypted is ignored.
 
 use std::sync::Arc;
 
@@ -28,6 +29,8 @@ pub struct HayroBackend;
 
 struct HayroDocument {
     data: Arc<Vec<u8>>,
+    /// The password the file was opened with, if any. Parsing again for each page needs it too.
+    password: Option<String>,
     sizes: Vec<(f32, f32)>,
 }
 
@@ -37,10 +40,20 @@ fn guarded<T>(what: &str, f: impl FnOnce() -> Result<T, PdfError>) -> Result<T, 
         .unwrap_or_else(|_| Err(PdfError::Damaged(format!("the renderer failed while {what}"))))
 }
 
-fn open_error(detail: &str) -> PdfError {
+/// Parse the file, with the password if one was given. A failure that is about encryption is a missing password
+/// when none was given (`PasswordRequired`) and a wrong one when it was (`WrongPassword`).
+fn parse(data: &Arc<Vec<u8>>, password: Option<&str>) -> Result<Pdf, PdfError> {
+    let parsed = match password {
+        Some(pw) => Pdf::new_with_password(data.clone(), pw),
+        None => Pdf::new(data.clone()),
+    };
+    parsed.map_err(|e| open_error(&format!("{e:?}"), password.is_some()))
+}
+
+fn open_error(detail: &str, password_given: bool) -> PdfError {
     let lower = detail.to_lowercase();
     if lower.contains("decrypt") || lower.contains("password") || lower.contains("encrypt") {
-        PdfError::PasswordRequired
+        if password_given { PdfError::WrongPassword } else { PdfError::PasswordRequired }
     } else {
         PdfError::Damaged(detail.to_string())
     }
@@ -52,15 +65,12 @@ impl PdfBackend for HayroBackend {
     }
 
     fn open(&self, bytes: &[u8], password: Option<&str>) -> Result<Box<dyn PdfDocument>, PdfError> {
-        if password.is_some() {
-            return Err(PdfError::Unsupported("opening with a password".to_string()));
-        }
         let data = Arc::new(bytes.to_vec());
         let sizes = guarded("opening the file", || {
-            let pdf = Pdf::new(data.clone()).map_err(|e| open_error(&format!("{e:?}")))?;
+            let pdf = parse(&data, password)?;
             Ok(pdf.pages().iter().map(|page| page.render_dimensions()).collect::<Vec<(f32, f32)>>())
         })?;
-        Ok(Box::new(HayroDocument { data, sizes }))
+        Ok(Box::new(HayroDocument { data, password: password.map(str::to_string), sizes }))
     }
 }
 
@@ -86,7 +96,7 @@ impl PdfDocument for HayroDocument {
         // The document is parsed again for each page: `Pdf` is not known to be `Send`, and this
         // keeps `PdfDocument: Send` true. Parsing is small next to rendering `[A]`.
         guarded("drawing the page", || {
-            let pdf = Pdf::new(self.data.clone()).map_err(|e| open_error(&format!("{e:?}")))?;
+            let pdf = parse(&self.data, self.password.as_deref())?;
             let pages = pdf.pages();
             let target = pages
                 .get(page as usize)

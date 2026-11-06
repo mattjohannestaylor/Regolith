@@ -264,8 +264,4 @@ impl BlockRenderer {
         }
     }
 
-    /// Change the timeout for blocks drawn from now on.
-    pub fn set_timeout(&mut self, timeout: Duration) {
-        self.service.set_timeout(timeout);
-    }
 }

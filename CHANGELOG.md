@@ -3,6 +3,46 @@
 Notable changes to Regolith. The version is `[workspace.package] version` in `Cargo.toml`. Before 0.2.2 the
 per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there and links back to them.
 
+## Unreleased
+
+Window ↔ session integration: not started. The window's editor is the vendored zorite-editor, not editor-core; the
+choice between a text store inside zorite-editor and a copy-based sync is open (HANDOFF section 00).
+
+Decisions D98 to D100 (see DECISIONS.md). Written, not compiled (D54).
+
+- PDF passwords: the viewer asks for a password when a PDF is locked and retries with it. A wrong password says so.
+  The password is never logged. The old test that expected "no password support" now expects a password to be ignored
+  for an unencrypted file.
+- Image conversion: JPEG XL is a conversion target (`RasterFormat::JpegXl`, extension `jxl`). Its encoder is behind
+  the `jpegxl` feature (`jpegxl-rs` 0.16.0, optional, off by default). Without the feature a conversion to JPEG XL refuses
+  and writes nothing. The licence is not checked yet (HANDOFF section 00).
+- Tabs: the tab list (`app-ui::tabs`, unit tests) is wired into the window. Each tab has its own note, editor (undo and
+  caret), dirty flag and scroll. New tab, close tab and reopen closed tab (ctrl-t, ctrl-w, ctrl-shift-t). A graph
+  modifier-click opens a note in a new tab. Splits and extra windows are not built yet (HANDOFF section 00).
+
+Fix: `BlockRenderer::set_timeout` was defined twice in one `impl` block (`crates/blocks/src/service.rs`); the duplicate
+is removed. Written, not compiled (D54). See HANDOFF.md section 00 for the status of the older "not done" lists.
+
+REQ-VLT-7 (AC-VLT-4, rename matrix over case and Unicode forms). Written, not compiled, not run (D54). Version not
+bumped: the owner decides the release, and a bump means editing `Cargo.lock` by hand.
+
+### Added
+
+- Test `req_vlt_7_a_rename_matches_links_across_case_and_unicode_forms_and_leaves_other_links_alone` in
+  `crates/vault-core/tests/acceptance.rs`. It checks that a link in another letter case, and a link with the decomposed
+  form of an accented letter, are rewritten to the moved note's real name, that aliases and fragments are kept, and that
+  links to a note that did not move keep their bytes.
+
+### Verification
+
+```
+cargo test -p regolith-markdown-vault-core --test acceptance req_vlt_7
+python3 scripts/check_traceability.py
+```
+
+If the new test fails, the expectation or the resolver is the question: check `fold` and `resolve` in `vault-core` first.
+The decomposed-accent link is the case most likely to disagree with the expectation.
+
 ## 0.2.47 - 2026-11-05
 
 REQ-WIN-11 (focus, IME, accessibility, scale factor): read against the code, with two parts implemented. Written, not

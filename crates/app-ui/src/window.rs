@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use gpui::AnyView;
 use gpui::RenderImage;
 use gpui::{
-    App, Bounds, ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyBinding, KeyDownEvent, ParentElement,
+    App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, IntoElement, KeyBinding, KeyDownEvent, ParentElement,
     AnyElement, MouseMoveEvent, PathBuilder, Render, Role, ScrollHandle, SharedString,
     Styled, Window, WindowBounds, WindowOptions, actions, canvas, div, point, prelude::*, px, rgb, size,
 };
@@ -38,6 +38,7 @@ use regolith_markdown_pdf_core::{FitMode, HayroBackend, PageImage};
 use regolith_markdown_vcs::Vcs;
 use regolith_markdown_workspace::CalloutFold;
 use crate::blockviews::{BlockViews, CardAction, CardState, toggle_task_bytes, visible_rows};
+use crate::tabs::{TabId, TabList};
 use crate::graphview::{self, LinkTo, NoteEntry};
 use crate::graphnav::{self, ClickAction, Viewport};
 use regolith_markdown_index::{Index, IndexOptions, open_index};
@@ -54,7 +55,7 @@ use crate::filetree::{FileTreeState, RowKind, TreeAction};
 use crate::icons::icon;
 use crate::outline::{build_outline, outline_rows, toggle_collapsed};
 
-actions!(regolith, [SaveNote, ShowLocalGraph, CycleEditorMode, CalloutCollapsed, CalloutOpen]);
+actions!(regolith, [SaveNote, ShowLocalGraph, CycleEditorMode, CalloutCollapsed, CalloutOpen, NewTab, CloseTab, ReopenClosedTab]);
 
 /// How long the keyboard must rest before an edited note is written (D60). Autosave is on by default; a
 /// setting for it comes with the settings screen.
@@ -241,6 +242,15 @@ struct OpenNote {
     fingerprint: Fingerprint,
 }
 
+/// One tab: its note, its editor (with its own undo history and caret), whether its text has unsaved changes, and
+/// its scroll position (REQ-WIN-2, BV-2).
+struct NoteTab {
+    open: Option<OpenNote>,
+    editor: Entity<EditorState>,
+    dirty: bool,
+    scroll: ScrollHandle,
+}
+
 /// The steps a graph is laid out with when it opens (REQ-GRPH-3).
 const GRAPH_STEPS: u32 = 300;
 /// How often an open graph brings the index up to date with the folder (REQ-GRPH-4). `[A]`.
@@ -417,7 +427,7 @@ impl RootView {
     /// default lives in the file. The editor clears the view state for that callout. The edit marks the note dirty
     /// like any other, and is refused in reading mode.
     fn set_callout_default(&mut self, collapsed: bool, cx: &mut Context<Self>) {
-        self.editor.update(cx, |ed, cx| ed.set_caret_callout_default(collapsed, cx));
+        self.editor().update(cx, |ed, cx| ed.set_caret_callout_default(collapsed, cx));
         self.log.event("callout", if collapsed { "default collapsed" } else { "default open" });
         cx.notify();
     }
@@ -443,7 +453,7 @@ impl RootView {
         let style = self.markdown_style.clone();
         let styled = mode != EditorMode::Source;
         let read_only = mode == EditorMode::Reading;
-        self.editor.update(cx, |ed, cx| {
+        self.editor().update(cx, |ed, cx| {
             ed.set_read_only(read_only, cx);
             if styled {
                 ed.set_markdown_style(style, cx);
@@ -530,6 +540,8 @@ struct PdfPane {
     path: VaultPath,
     view: PdfView,
     images: std::collections::HashMap<usize, PageDrawn>,
+    /// What the user has typed into the password field (REQ-PDF-1). Never logged, and cleared after each attempt.
+    password: String,
 }
 
 /// Turns a page bitmap into the picture the window draws. The bitmap is RGBA and gpui draws BGRA, so red and blue
@@ -557,18 +569,19 @@ struct RootView {
     index_checked: Instant,
     files: Vec<VaultPath>,
     tree: FileTreeState,
-    open: Option<OpenNote>,
-    editor: Entity<EditorState>,
+    /// The open tabs, each with its own note, editor (undo history and caret), dirty flag and scroll position
+    /// (REQ-WIN-5, BV-2, D99). The window always has at least one.
+    tabs: TabList<NoteTab>,
+    /// The placeholder an empty editor shows, from the catalog.
+    placeholder: String,
     /// The editing mode (REQ-ED-1, D91).
     editor_mode: regolith_markdown_editor_core::EditorMode,
     /// The inline-styling palette, kept so that live preview can be turned back on (REQ-ED-1).
     markdown_style: zorite_editor::SyntaxStyle,
-    scroll: ScrollHandle,
     collapsed: BTreeSet<Vec<usize>>,
     palette: Palette,
     catalog: Catalog,
     status: String,
-    dirty: bool,
     log: Arc<AppLog>,
     focus: FocusHandle,
     /// Counts edits, so a pending autosave can tell whether anything changed after it was scheduled.
@@ -587,6 +600,268 @@ struct RootView {
     registry: Box<dyn Registry>,
     /// Counts dispatches of the local-graph command (see `graph_registry`).
     graph_requests: Arc<AtomicUsize>,
+}
+
+impl RootView {
+    /// The active tab. The window always has one: `add_tab` runs at start and whenever the last tab closes.
+    fn tab(&self) -> &NoteTab {
+        self.tabs.active().map(|t| &t.payload).expect("the window always has an active tab")
+    }
+
+    fn tab_mut(&mut self) -> &mut NoteTab {
+        self.tabs.active_mut().expect("the window always has an active tab")
+    }
+
+    fn editor(&self) -> Entity<EditorState> {
+        self.tab().editor.clone()
+    }
+
+    fn scroll(&self) -> ScrollHandle {
+        self.tab().scroll.clone()
+    }
+
+    fn open_ref(&self) -> Option<&OpenNote> {
+        self.tab().open.as_ref()
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.tab().dirty
+    }
+
+    /// A new editor for a tab, set up as the other tabs are: the markdown style, the current editing mode, the block
+    /// provider and the handlers for its events (REQ-ED-1, REQ-BLK-3).
+    fn new_tab_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<EditorState> {
+        use regolith_markdown_editor_core::EditorMode;
+        let placeholder = self.placeholder.clone();
+        let editor = cx.new(|cx| EditorState::new(window, cx).with_placeholder(placeholder));
+        let (mode, style) = (self.editor_mode, self.markdown_style.clone());
+        editor.update(cx, |ed, cx| {
+            ed.set_read_only(mode == EditorMode::Reading, cx);
+            if mode != EditorMode::Source {
+                ed.set_markdown_style(style, cx);
+            } else {
+                ed.clear_markdown_style(cx);
+            }
+        });
+        let (queue, views) = (self.blocks.clone(), self.block_views.clone());
+        editor.update(cx, |ed, _| {
+            ed.set_block_provider(move |kind, source, width| {
+                let id = queue.borrow_mut().request(kind, source, f32::from(width).max(1.0) as u32)?;
+                let views = views.borrow();
+                views.get(&id).map(|(v, h)| (v.clone(), px(*h)))
+            });
+        });
+        cx.subscribe(&editor, |this: &mut RootView, source, event: &EditorEvent, cx| {
+            this.log.event("editor", event_name(event));
+            match event {
+            EditorEvent::Changed => {
+                if let Some(tab) = this.tabs.tabs_mut().iter_mut().find(|t| t.payload.editor == *source) {
+                    tab.payload.dirty = true;
+                }
+                this.refresh_outline(cx);
+                this.schedule_autosave(cx);
+                cx.notify();
+            }
+            EditorEvent::SelectionChanged => cx.notify(),
+            EditorEvent::OpenWikiLink(target) => this.follow_wiki_link(target.as_ref(), cx),
+            EditorEvent::OpenLink(url) => {
+                // Web addresses go to the system; a link to a note in the vault opens it.
+                let url: &str = url.as_ref();
+                if url.starts_with("http://") || url.starts_with("https://") {
+                    cx.open_url(url);
+                } else if url.ends_with(".md") {
+                    this.click_file(url, cx);
+                }
+            }
+            _ => {}
+            }
+        })
+        .detach();
+        editor
+    }
+
+    /// Adds a tab with an empty note and makes it the active one.
+    fn add_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> TabId {
+        let editor = self.new_tab_editor(window, cx);
+        let id = self.tabs.open(NoteTab { open: None, editor, dirty: false, scroll: ScrollHandle::new() });
+        self.after_tab_change(window, cx);
+        id
+    }
+
+    /// Leaving the active tab: its unsaved text is written first (REQ-ED-3). Returns false, and keeps the tab in place,
+    /// when the text cannot be written.
+    fn leave_active_tab(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.is_dirty() {
+            return true;
+        }
+        self.save(cx);
+        if self.is_dirty() {
+            let name = self.open_ref().map(|o| o.path.file_name().to_string()).unwrap_or_default();
+            self.status = self.msgf("status.unsaved_kept", &[("name", &name)]);
+            cx.notify();
+            return false;
+        }
+        true
+    }
+
+    /// What changes with the active tab: the PDF pane closes, the outline and folds follow the note, and the editor
+    /// takes the keyboard.
+    fn after_tab_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pdf = None;
+        self.collapsed.clear();
+        self.refresh_outline(cx);
+        self.follow_active_note(cx);
+        self.editor().update(cx, |ed, cx| ed.focus(window, cx));
+        cx.notify();
+    }
+
+    /// Makes another tab active (REQ-WIN-5). The current tab is saved first.
+    fn switch_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.active().map(|t| t.id) == Some(id) {
+            return;
+        }
+        if !self.leave_active_tab(cx) {
+            return;
+        }
+        if self.tabs.activate(id) {
+            self.after_tab_change(window, cx);
+        }
+    }
+
+    /// Opens a new tab with an empty note (REQ-WIN-5).
+    fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.leave_active_tab(cx) {
+            return;
+        }
+        self.add_tab(window, cx);
+        self.log.event("tab", "new");
+    }
+
+    /// Closes a tab. Closing the active tab saves it first; the tab can be reopened (BV-2). The last tab closing leaves
+    /// a new empty one, so the window always has a tab.
+    fn close_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let is_active = self.tabs.active().map(|t| t.id) == Some(id);
+        if is_active && !self.leave_active_tab(cx) {
+            return;
+        }
+        if !self.tabs.close(id) {
+            return;
+        }
+        self.log.event("tab", "closed");
+        if self.tabs.is_empty() {
+            self.add_tab(window, cx);
+        } else if is_active {
+            self.after_tab_change(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Reopens the most recently closed tab, with its text, caret and undo history (BV-2).
+    fn reopen_closed_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.leave_active_tab(cx) {
+            return;
+        }
+        if self.tabs.reopen_closed().is_some() {
+            self.log.event("tab", "reopened");
+            self.after_tab_change(window, cx);
+        }
+    }
+
+    /// Opens a graph node's note in a new tab (REQ-GRPH-6, modifier-click).
+    fn open_graph_node_in_new_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let is_note = self
+            .graph
+            .as_ref()
+            .and_then(|g| g.data.nodes.iter().find(|n| n.id == id))
+            .is_some_and(|n| n.kind == NodeKind::Note);
+        if is_note {
+            self.close_graph();
+            if self.leave_active_tab(cx) {
+                self.add_tab(window, cx);
+            }
+            self.open_target(&RowTarget::Note { path: id.to_string() }, window, cx);
+        } else {
+            self.log.event("graph", "node is not a note; nothing opens");
+        }
+        cx.notify();
+    }
+
+    /// The tab bar above the note: one button per tab, with its unsaved mark and a close button, and a button for a new
+    /// tab (REQ-WIN-5, BV-2).
+    fn tab_bar(&self, cx: &mut Context<Self>) -> Div {
+        let p = self.palette;
+        let active_id = self.tabs.active().map(|t| t.id);
+        let untitled = self.msg("tab.untitled");
+        let unsaved_mark = self.msg("tab.unsaved_mark");
+        let close_mark = self.msg("tab.close_mark");
+        let close_label = self.msg("tab.close");
+        let new_mark = self.msg("tab.new_mark");
+        let new_label = self.msg("tab.new");
+        let tab_items: Vec<AnyElement> = self
+            .tabs
+            .tabs()
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| {
+                let id = tab.id;
+                let is_active = active_id == Some(id);
+                let name = tab
+                    .payload
+                    .open
+                    .as_ref()
+                    .map(|o| o.path.file_name().to_string())
+                    .unwrap_or_else(|| untitled.clone());
+                let label = if tab.payload.dirty { format!("{name}{unsaved_mark}") } else { name };
+                let title = div()
+                    .id(("tab-title", i))
+                    .px(px(8.))
+                    .py(px(2.))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.switch_tab(id, window, cx)))
+                    .child(label);
+                let close = div()
+                    .id(("tab-close", i))
+                    .px(px(4.))
+                    .cursor_pointer()
+                    .aria_label(close_label.clone())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.close_tab(id, window, cx)))
+                    .child(close_mark.clone());
+                div()
+                    .id(("tab", i))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .bg(rgb(if is_active { p.background } else { p.surface }))
+                    .text_color(rgb(if is_active { p.text } else { p.muted }))
+                    .child(title)
+                    .child(close)
+                    .into_any_element()
+            })
+            .collect();
+        let new_button = div()
+            .id("tab-new")
+            .px(px(8.))
+            .py(px(2.))
+            .cursor_pointer()
+            .aria_label(new_label)
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.new_tab(window, cx)))
+            .child(new_mark);
+        div()
+            .id("tab-bar")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .px(px(8.))
+            .py(px(4.))
+            .border_b_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(p.surface))
+            .children(tab_items)
+            .child(new_button)
+    }
 }
 
 fn event_name(event: &EditorEvent) -> &'static str {
@@ -626,33 +901,7 @@ impl RootView {
             },
             "monospace",
         );
-        let editor = cx.new(|cx| EditorState::new(window, cx).with_placeholder(placeholder));
-        let markdown_style = style.clone();
-        editor.update(cx, |ed, cx| ed.set_markdown_style(style, cx));
-        cx.subscribe(&editor, |this: &mut RootView, _editor, event: &EditorEvent, cx| {
-            this.log.event("editor", event_name(event));
-            match event {
-            EditorEvent::Changed => {
-                this.dirty = true;
-                this.refresh_outline(cx);
-                this.schedule_autosave(cx);
-                cx.notify();
-            }
-            EditorEvent::SelectionChanged => cx.notify(),
-            EditorEvent::OpenWikiLink(target) => this.follow_wiki_link(target.as_ref(), cx),
-            EditorEvent::OpenLink(url) => {
-                // Web addresses go to the system; a link to a note in the vault opens it.
-                let url: &str = url.as_ref();
-                if url.starts_with("http://") || url.starts_with("https://") {
-                    cx.open_url(url);
-                } else if url.ends_with(".md") {
-                    this.click_file(url, cx);
-                }
-            }
-            _ => {}
-            }
-        })
-        .detach();
+        let markdown_style = style;
 
         // The editor asks for block views while it lays out; the first request queues the drawing and
         // the view appears on a later tick (the code shows until then).
@@ -663,16 +912,6 @@ impl RootView {
         let (registry, graph_requests) = graph_registry();
         let block_views: Rc<RefCell<HashMap<String, (AnyView, f32)>>> = Rc::new(RefCell::new(HashMap::new()));
         let block_actions = blocks.borrow().actions();
-        {
-            let (queue, views) = (blocks.clone(), block_views.clone());
-            editor.update(cx, |ed, _| {
-                ed.set_block_provider(move |kind, source, width| {
-                    let id = queue.borrow_mut().request(kind, source, f32::from(width).max(1.0) as u32)?;
-                    let views = views.borrow();
-                    views.get(&id).map(|(v, h)| (v.clone(), px(*h)))
-                });
-            });
-        }
         let mut view = RootView {
             vault_root: options.vault_root.clone(),
             pdf: None,
@@ -684,14 +923,12 @@ impl RootView {
             index_checked: Instant::now(),
             files: Vec::new(),
             tree: FileTreeState::default(),
-            open: None,
-            editor,
-            scroll: ScrollHandle::new(),
+            tabs: TabList::new(),
+            placeholder,
             collapsed: BTreeSet::new(),
             palette,
             catalog,
             status: String::new(),
-            dirty: false,
             log,
             focus: cx.focus_handle(),
             edit_seq: 0,
@@ -703,6 +940,7 @@ impl RootView {
             cards: HashMap::new(),
             block_actions: block_actions.clone(),
         };
+        view.add_tab(window, cx);
         view.status = view.msg("status.ready");
         view.log.event(
             "start",
@@ -748,7 +986,7 @@ impl RootView {
             }
         }
         // The editor takes the keyboard from the start, so Ctrl+S and typing work before any click.
-        view.editor.update(cx, |ed, cx| ed.focus(window, cx));
+        view.editor().update(cx, |ed, cx| ed.focus(window, cx));
         // Drawings finish on a worker thread; this tick moves them into the cards (about 20 times a second
         // while anything is pending, and cheap otherwise).
         cx.spawn(async move |this, cx| {
@@ -775,7 +1013,7 @@ impl RootView {
     /// the earlier one do nothing; a note that was only opened is never written (nothing changed it).
     /// Give the block views the open note's headings, for a `[TOC]` (REQ-TOC-1).
     fn refresh_outline(&self, cx: &mut Context<Self>) {
-        let text = self.editor.read(cx).text().to_string();
+        let text = self.editor().read(cx).text().to_string();
         let entries: Vec<TocEntry> = scan(&text)
             .headings
             .iter()
@@ -859,7 +1097,7 @@ impl RootView {
         change: impl FnOnce(&mut graphfilter::FilterState, Option<String>),
         cx: &mut Context<Self>,
     ) {
-        let folder = self.open.as_ref().and_then(|o| graphfilter::folder_prefix_of(o.path.as_str()));
+        let folder = self.open_ref().and_then(|o| graphfilter::folder_prefix_of(o.path.as_str()));
         if let Some(g) = self.graph.as_mut() {
             change(&mut g.filter, folder);
         }
@@ -961,7 +1199,7 @@ impl RootView {
 
     /// Switches the graph between the whole vault and the neighbourhood of the open note (REQ-GRPH-2).
     fn toggle_local(&mut self, cx: &mut Context<Self>) {
-        let centre = self.open.as_ref().map(|o| o.path.as_str().to_string());
+        let centre = self.open_ref().map(|o| o.path.as_str().to_string());
         let Some(g) = self.graph.as_mut() else {
             return;
         };
@@ -983,7 +1221,7 @@ impl RootView {
 
     /// A local graph follows the open note: when another note opens, its neighbourhood is laid out (REQ-GRPH-2).
     fn follow_active_note(&mut self, cx: &mut Context<Self>) {
-        let Some(centre) = self.open.as_ref().map(|o| o.path.as_str().to_string()) else {
+        let Some(centre) = self.open_ref().map(|o| o.path.as_str().to_string()) else {
             return;
         };
         let Some(g) = self.graph.as_mut() else {
@@ -1037,7 +1275,7 @@ impl RootView {
 
     /// Runs the local-graph command through the registry (REQ-CMD-1). It is enabled while a note is open.
     fn run_graph_command(&mut self, cx: &mut Context<Self>) {
-        let flags: &[&str] = if self.open.is_some() { &["note.open"] } else { &[] };
+        let flags: &[&str] = if self.open_ref().is_some() { &["note.open"] } else { &[] };
         let context = regolith_markdown_app_model::Context::with(flags);
         let before = self.graph_requests.load(Ordering::SeqCst);
         if self
@@ -1485,8 +1723,9 @@ impl RootView {
                         let m = ev.modifiers();
                         match graphnav::click_action(m.control || m.platform, m.shift, m.alt) {
                             ClickAction::Open => this.open_graph_node(&click_id, window, cx),
+                            ClickAction::NewTab => this.open_graph_node_in_new_tab(&click_id, window, cx),
                             other => {
-                                // Tabs, splits and extra windows are not built yet: the note opens in place.
+                                // Splits and extra windows are not built yet: the note opens in place.
                                 this.log.event("graph", &format!("{other:?} is not built yet; the note opens in place"));
                                 this.open_graph_node(&click_id, window, cx);
                             }
@@ -1574,7 +1813,7 @@ impl RootView {
             RowTarget::Note { path } => self.click_file(path, cx),
             RowTarget::Line { path, heading } => {
                 self.click_file(path, cx);
-                let text = self.editor.read(cx).text().to_string();
+                let text = self.editor().read(cx).text().to_string();
                 if let Some(h) = scan(&text).headings.iter().find(|h| &h.text == heading) {
                     let offset = h.range.start;
                     self.jump_to(offset, window, cx);
@@ -1595,8 +1834,8 @@ impl RootView {
             self.log.event("task", "toggle refused: the task's note path is not valid");
             return;
         };
-        let open_here = self.open.as_ref().is_some_and(|o| o.path == vp);
-        if open_here && self.dirty {
+        let open_here = self.open_ref().is_some_and(|o| o.path == vp);
+        if open_here && self.is_dirty() {
             self.log.event("task", "toggle refused: the note has unsaved edits; save it, then toggle again");
             return;
         }
@@ -1679,7 +1918,7 @@ impl RootView {
         }
         if had_new {
             // The editor lays out again so the new views are placed.
-            self.editor.update(cx, |_, cx| cx.notify());
+            self.editor().update(cx, |_, cx| cx.notify());
         }
         let now = Instant::now();
         let changed = self.blocks.borrow_mut().pump(now);
@@ -1722,10 +1961,10 @@ impl RootView {
     /// text is replaced and before the note is saved. Nothing is written when the folds are unchanged. A failure
     /// is logged and does not stop the note from opening: a fold is view state, not the user's text.
     fn remember_folds(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.open.as_ref().map(|o| o.path.clone()) else {
+        let Some(path) = self.open_ref().map(|o| o.path.clone()) else {
             return;
         };
-        let editor = self.editor.read(cx);
+        let editor = self.editor().read(cx);
         let state = foldstore::NoteFoldState {
             headings: editor.folded_headings(),
             callouts: editor
@@ -1752,13 +1991,61 @@ impl RootView {
                 let view = PdfView::open(&HayroBackend, &file.bytes, None);
                 let state = if view.failure().is_some() { "not open" } else { "open" };
                 self.log.event("open", &format!("pdf {name}: {state}"));
-                self.pdf = Some(PdfPane { path: path.clone(), view, images: std::collections::HashMap::new() });
+                self.pdf = Some(PdfPane {
+                    path: path.clone(),
+                    view,
+                    images: std::collections::HashMap::new(),
+                    password: String::new(),
+                });
                 self.status = self.msgf("status.opened", &[("name", &name)]);
             }
             Err(e) => {
                 self.log.event("error", &format!("reading {name}: {e:?}"));
                 self.status = self.msgf("status.save_failed", &[("name", &name), ("reason", &format!("{e:?}"))]);
             }
+        }
+        cx.notify();
+    }
+
+    /// Whether the open PDF is waiting for a password (REQ-PDF-1).
+    fn pdf_is_locked(&self) -> bool {
+        self.pdf.as_ref().is_some_and(|pane| {
+            matches!(pane.view.failure(), Some(PdfFailure::PasswordRequired | PdfFailure::WrongPassword))
+        })
+    }
+
+    /// Open the locked PDF again with the typed password (REQ-PDF-1). The field is cleared either way, and the
+    /// password is not written to the log: only the outcome is.
+    fn retry_pdf_password(&mut self, cx: &mut Context<Self>) {
+        let Some(pane) = self.pdf.as_mut() else {
+            return;
+        };
+        let password = std::mem::take(&mut pane.password);
+        if password.is_empty() {
+            return;
+        }
+        let path = pane.path.clone();
+        let name = path.file_name().to_string();
+        let Some(vault) = self.vault.as_ref() else {
+            return;
+        };
+        let bytes = match vault.read(&path) {
+            Ok(file) => file.bytes,
+            Err(e) => {
+                self.log.event("error", &format!("reading {name}: {e:?}"));
+                return;
+            }
+        };
+        let view = PdfView::open(&HayroBackend, &bytes, Some(password.as_str()));
+        let state = match view.failure() {
+            None => "open",
+            Some(PdfFailure::WrongPassword) => "wrong password",
+            Some(_) => "not open",
+        };
+        self.log.event("open", &format!("pdf {name} with a password: {state}"));
+        if let Some(pane) = self.pdf.as_mut() {
+            pane.view = view;
+            pane.images.clear();
         }
         cx.notify();
     }
@@ -1776,6 +2063,8 @@ impl RootView {
         let password_label = self.msg("pdf.password_required");
         let wrong_label = self.msg("pdf.wrong_password");
         let failed_label = self.msg("pdf.failed");
+        let field_label = self.msg("pdf.password_field");
+        let hint_label = self.msg("pdf.password_hint");
         let Some(pane) = self.pdf.as_mut() else {
             return div().into_any_element();
         };
@@ -1860,9 +2149,33 @@ impl RootView {
                     .aria_label(close_label.clone())
                     .child(close_label),
             );
+        let masked = "\u{2022}".repeat(pane.password.chars().count());
         let body: AnyElement = match pane.view.failure().cloned() {
-            Some(PdfFailure::PasswordRequired) => div().p(px(16.)).child(password_label).into_any_element(),
-            Some(PdfFailure::WrongPassword) => div().p(px(16.)).child(wrong_label).into_any_element(),
+            Some(PdfFailure::PasswordRequired | PdfFailure::WrongPassword) => {
+                let message = if matches!(pane.view.failure(), Some(PdfFailure::WrongPassword)) {
+                    wrong_label
+                } else {
+                    password_label
+                };
+                div()
+                    .p(px(16.))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(message)
+                    .child(field_label)
+                    .child(
+                        div()
+                            .px(px(8.))
+                            .py(px(4.))
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .min_w(px(240.))
+                            .child(masked),
+                    )
+                    .child(hint_label)
+                    .into_any_element()
+            }
             Some(PdfFailure::Failed { reason, .. }) => {
                 div().p(px(16.)).child(failed_label).child(reason).into_any_element()
             }
@@ -1924,14 +2237,8 @@ impl RootView {
     }
 
     fn open_note(&mut self, path: &VaultPath, cx: &mut Context<Self>) {
-        if self.dirty {
-            self.save(cx);
-            if self.dirty {
-                let name = self.open.as_ref().map(|o| o.path.file_name().to_string()).unwrap_or_default();
-                self.status = self.msgf("status.unsaved_kept", &[("name", &name)]);
-                cx.notify();
-                return;
-            }
+        if !self.leave_active_tab(cx) {
+            return;
         }
         if path.as_str().to_ascii_lowercase().ends_with(".pdf") {
             self.open_pdf(path, cx);
@@ -1947,18 +2254,18 @@ impl RootView {
             Ok(file) => match String::from_utf8(file.bytes) {
                 Ok(text) => {
                     self.remember_folds(cx);
-                    self.editor.update(cx, |ed, cx| ed.set_text(text, cx));
+                    self.editor().update(cx, |ed, cx| ed.set_text(text, cx));
                     let state = foldstore::load_folds(&self.vault_root, path);
-                    self.editor.update(cx, |ed, cx| {
+                    self.editor().update(cx, |ed, cx| {
                         ed.set_folded_headings(state.headings, cx);
                         ed.set_callout_folds(state.callouts.into_iter().map(|c| (c.key, c.collapsed)), cx);
                     });
                     self.refresh_outline(cx);
-                    self.open = Some(OpenNote {
+                    self.tab_mut().open = Some(OpenNote {
                         path: path.clone(),
                         fingerprint: file.fingerprint,
                     });
-                    self.dirty = false;
+                    self.tab_mut().dirty = false;
                     self.collapsed.clear();
                     self.follow_active_note(cx);
                     self.status = self.msgf("status.opened", &[("name", &name)]);
@@ -1979,25 +2286,25 @@ impl RootView {
 
     fn save(&mut self, cx: &mut Context<Self>) {
         self.remember_folds(cx);
-        let Some((path, fingerprint)) = self.open.as_ref().map(|o| (o.path.clone(), o.fingerprint.clone())) else {
+        let Some((path, fingerprint)) = self.open_ref().map(|o| (o.path.clone(), o.fingerprint.clone())) else {
             self.log.event("save", "nothing to save: no note is open");
             self.status = self.msg("status.no_note");
             cx.notify();
             return;
         };
         let name = path.file_name().to_string();
-        let text = self.editor.read(cx).text().to_string();
-        self.log.event("save", &format!("{} : {} bytes, dirty {}", path.as_str(), text.len(), self.dirty));
+        let text = self.editor().read(cx).text().to_string();
+        self.log.event("save", &format!("{} : {} bytes, dirty {}", path.as_str(), text.len(), self.is_dirty()));
         let Some(vault) = self.vault.as_mut() else {
             self.log.event("error", "save: no vault is open");
             return;
         };
         match vault.save(&path, text.as_bytes(), Some(&fingerprint)) {
             Ok(SaveOutcome::Saved(new_fingerprint)) => {
-                if let Some(open) = self.open.as_mut() {
+                if let Some(open) = self.tab_mut().open.as_mut() {
                     open.fingerprint = new_fingerprint;
                 }
-                self.dirty = false;
+                self.tab_mut().dirty = false;
                 self.log.event("save", &format!("saved {name}"));
                 if self.graph.is_some() {
                     self.refresh_graph(cx);
@@ -2057,14 +2364,15 @@ impl RootView {
     }
 
     fn jump_to(&mut self, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.editor.update(cx, |ed, cx| {
+        self.editor().update(cx, |ed, cx| {
             ed.set_cursor(offset, cx);
             ed.focus(window, cx);
         });
-        if let Some(top) = self.editor.read(cx).offset_screen_top(offset) {
-            let bounds = self.scroll.bounds();
-            let current = self.scroll.offset();
-            self.scroll.set_offset(point(current.x, current.y - (top - bounds.origin.y)));
+        if let Some(top) = self.editor().read(cx).offset_screen_top(offset) {
+            let scroll = self.scroll();
+            let bounds = scroll.bounds();
+            let current = scroll.offset();
+            scroll.set_offset(point(current.x, current.y - (top - bounds.origin.y)));
         }
         cx.notify();
     }
@@ -2075,7 +2383,7 @@ impl Render for RootView {
         self.perform_block_actions(window, cx);
         let p = self.palette;
         let (text, caret) = {
-            let ed = self.editor.read(cx);
+            let ed = self.editor().read(cx);
             (ed.text().to_string(), ed.cursor())
         };
         let outline = build_outline(&scan(&text).headings, text.len());
@@ -2088,7 +2396,7 @@ impl Render for RootView {
             .as_ref()
             .map(|o| o.path.file_name().to_string())
             .unwrap_or_default();
-        let title = if self.dirty {
+        let title = if self.is_dirty() {
             format!("{current_name} ({})", self.msg("title.unsaved"))
         } else {
             current_name
@@ -2152,9 +2460,11 @@ impl Render for RootView {
                 }
             }));
 
+        let scroll = self.scroll();
+        let tab_bar = self.tab_bar(cx);
         let center = div()
             .id("note-scroll")
-            .track_scroll(&self.scroll)
+            .track_scroll(&scroll)
             .flex_1()
             .h_full()
             .overflow_y_scroll()
@@ -2166,7 +2476,7 @@ impl Render for RootView {
                     .py(px(16.))
                     .text_size(px(16.))
                     .text_color(rgb(p.text))
-                    .child(self.editor.clone()),
+                    .child(self.editor()),
             );
 
         let outline_panel = div()
@@ -2257,7 +2567,7 @@ impl Render for RootView {
         } else if self.graph.is_some() {
             self.graph_pane(cx)
         } else {
-            center.into_any_element()
+            div().flex_1().h_full().flex().flex_col().child(tab_bar).child(center).into_any_element()
         };
         div()
             .key_context("Root")
@@ -2267,6 +2577,25 @@ impl Render for RootView {
                 let m = &k.modifiers;
                 let shown = describe_key(&k.key, m.control, m.alt, m.platform, m.function, &k.unparse());
                 this.log.event("key", &format!("{shown} held {}", ev.is_held));
+                // A locked PDF takes the keys for its password field (REQ-PDF-1). The keys are not logged.
+                if this.pdf_is_locked() && !(m.control || m.platform || m.alt) {
+                    match k.key.as_str() {
+                        "enter" => this.retry_pdf_password(cx),
+                        "backspace" => {
+                            if let Some(pane) = this.pdf.as_mut() {
+                                pane.password.pop();
+                            }
+                            cx.notify();
+                        }
+                        _ => {
+                            if let (Some(pane), Some(text)) = (this.pdf.as_mut(), k.key_char.as_ref()) {
+                                pane.password.extend(text.chars().filter(|c| !c.is_control()));
+                            }
+                            cx.notify();
+                        }
+                    }
+                    return;
+                }
                 if this.graph.is_some() && !(m.control || m.platform || m.alt) {
                     match k.key.as_str() {
                         "right" | "down" => this.graph_step(1, cx),
@@ -2294,6 +2623,13 @@ impl Render for RootView {
                     this.save(cx);
                 } else {
                     this.log.event("save", "nothing to save: the note has no changes");
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
+            .on_action(cx.listener(|this, _: &ReopenClosedTab, window, cx| this.reopen_closed_tab(window, cx)))
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+                if let Some(id) = this.tabs.active().map(|t| t.id) {
+                    this.close_tab(id, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &CycleEditorMode, _window, cx| {
@@ -2377,6 +2713,14 @@ pub fn run_window(options: LaunchOptions) {
         })
         .detach();
         cx.bind_keys([KeyBinding::new("ctrl-alt-m", CycleEditorMode, None)]);
+        cx.bind_keys([
+            KeyBinding::new("ctrl-t", NewTab, None),
+            KeyBinding::new("cmd-t", NewTab, None),
+            KeyBinding::new("ctrl-w", CloseTab, None),
+            KeyBinding::new("cmd-w", CloseTab, None),
+            KeyBinding::new("ctrl-shift-t", ReopenClosedTab, None),
+            KeyBinding::new("cmd-shift-t", ReopenClosedTab, None),
+        ]);
         cx.bind_keys([KeyBinding::new("ctrl-alt-c", CalloutCollapsed, None), KeyBinding::new("ctrl-alt-o", CalloutOpen, None)]);
         cx.bind_keys([KeyBinding::new("ctrl-s", SaveNote, None), KeyBinding::new("cmd-s", SaveNote, None), KeyBinding::new("ctrl-alt-g", ShowLocalGraph, None), KeyBinding::new("cmd-alt-g", ShowLocalGraph, None)]);
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);

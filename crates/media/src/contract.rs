@@ -29,6 +29,8 @@ pub enum RasterFormat {
     Bmp,
     /// AVIF (decode only, D38).
     Avif,
+    /// JPEG XL. Output only, as a conversion target. Its encoder waits for an approved encoding crate (DECISIONS D98).
+    JpegXl,
 }
 
 impl RasterFormat {
@@ -42,6 +44,7 @@ impl RasterFormat {
             RasterFormat::Tiff => "tiff",
             RasterFormat::Bmp => "bmp",
             RasterFormat::Avif => "avif",
+            RasterFormat::JpegXl => "jxl",
         }
     }
 }

@@ -105,8 +105,36 @@ fn encode(raster: &Raster, target: RasterFormat, quality: u8) -> Result<Vec<u8>,
         RasterFormat::Png => Ok(crate::png::encode(raster)),
         RasterFormat::Jpeg => encode_jpeg(raster, quality),
         RasterFormat::WebP => encode_webp_lossless(raster),
+        RasterFormat::JpegXl => encode_jpegxl(raster, quality),
         other => Err(MediaError::Unsupported(format!("{other:?} output is not built yet"))),
     }
+}
+
+/// JPEG XL, the conversion target that is smaller than JPEG at the same visual quality (D98). With the `jpegxl`
+/// feature it encodes with libjxl through `jpegxl-rs`. Without it, a conversion to JPEG XL says so and writes nothing,
+/// so no file is ever written in a format that was not encoded.
+#[cfg(feature = "jpegxl")]
+fn encode_jpegxl(raster: &Raster, quality: u8) -> Result<Vec<u8>, MediaError> {
+    // libjxl measures quality as a distance: 0 is lossless, 1 is visually lossless, and larger is smaller and rougher.
+    // The 1-100 quality maps onto it with the same scale the JPEG path uses, so 90 is near visually lossless.
+    let distance = ((100.0 - f32::from(quality.clamp(1, 100))) / 10.0).clamp(0.0, 15.0);
+    let mut encoder = jpegxl_rs::encoder_builder()
+        .has_alpha(true)
+        .lossless(distance == 0.0)
+        .quality(distance)
+        .build()
+        .map_err(|e| MediaError::Encode(format!("JPEG XL encoder: {e}")))?;
+    let encoded = encoder
+        .encode::<u8, u8>(&raster.rgba, raster.width, raster.height)
+        .map_err(|e| MediaError::Encode(format!("JPEG XL encoding: {e}")))?;
+    Ok(encoded.data)
+}
+
+#[cfg(not(feature = "jpegxl"))]
+fn encode_jpegxl(_raster: &Raster, _quality: u8) -> Result<Vec<u8>, MediaError> {
+    Err(MediaError::Unsupported(
+        "JPEG XL output is not in this build; it needs the jpegxl feature (DECISIONS D98)".into(),
+    ))
 }
 
 /// One step of the batch on the bytes of one file.
@@ -145,4 +173,33 @@ pub fn run_batch(plan: &BatchPlan, op: &BatchOp, read: impl Fn(&str) -> Option<V
         }
     }
     run
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[cfg(not(feature = "jpegxl"))]
+    fn jpeg_xl_output_is_refused_without_the_jpegxl_feature() {
+        // D98: no file is written in a format that was not encoded, so the conversion says why it stopped.
+        let raster = Raster { width: 1, height: 1, rgba: vec![0, 0, 0, 255] };
+        assert!(matches!(encode(&raster, RasterFormat::JpegXl, 90), Err(MediaError::Unsupported(_))));
+    }
+
+    #[test]
+    #[cfg(feature = "jpegxl")]
+    fn jpeg_xl_output_is_a_jpeg_xl_codestream_or_container() {
+        // A bare codestream starts with FF 0A; the ISO container starts with its signature box.
+        let raster = Raster { width: 2, height: 2, rgba: vec![255, 0, 0, 255].repeat(4) };
+        let bytes = encode(&raster, RasterFormat::JpegXl, 90).expect("encodes");
+        let codestream = bytes.starts_with(&[0xFF, 0x0A]);
+        let container = bytes.starts_with(&[0x00, 0x00, 0x00, 0x0C, b'J', b'X', b'L', b' ']);
+        assert!(codestream || container, "not a JPEG XL file");
+    }
+
+    #[test]
+    fn jpeg_xl_has_its_extension() {
+        assert_eq!(RasterFormat::JpegXl.extension(), "jxl");
+    }
 }

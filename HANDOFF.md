@@ -3,6 +3,119 @@
 Repository version **0.2.47**. See `CHANGELOG.md` for 0.2.47 (REQ-WIN-11 reading in `docs/contributor/win-11-reading.md`; PDF pages at the window's scale factor; catalog accessibility labels on the new buttons; written, not compiled), 0.2.46 (PDF viewer state over the pdf-core trait, a PDF pane in the window; text, outline, links and passwords are not supplied by the hayro backend (D97); written, not compiled), 0.2.45 (graph filter controls and hover preview, the large-graph default shown in the header, undo coalescing by word in the vendored editor (fifth patch), reading verdicts for REQ-ED-4 to ED-11; written, not compiled), 0.2.44 (reading mode is read-only through a third vendored patch; heading folds and callout states are saved in `.regolith/state.toml`; a fourth patch makes callout folds host state, not note text, with an explicit set-default command; the window saves folds when it closes; `state.toml` is excluded from git; written, not compiled), 0.2.43 (heading-fold API in vendored zorite-editor, second patch verified; window persistence not done; callout folds write into the note: finding; written, not compiled), 0.2.42 (editing modes: live preview and source, ctrl-alt-m; reading not built, D91; REQ-BLK-17 adapter confirmed present; written, not compiled), 0.2.41 (correction: zorite-editor source IS present; REQ-ED-1 needs a design decision; REQ-BLK-17 feasible via set_block_provider; docs only), 0.2.40 (step I reading continued: ED-2, ED-6, ED-10, ED-12, ED-13; docs only; no code change), 0.2.39 (step I reading of the editor rows; SaveNote guarded; written, not compiled), 0.2.38 (window reads the vault and user settings files for the block timeout and row limit; written, not compiled), 0.2.37 (blocks.query.limit_default through RenderContext; written, not compiled), 0.2.36 (git status benchmark at 10k files; written, not compiled), 0.2.35 (file change to searchable benchmark; written, not compiled), 0.2.34 (index build benchmark at 10k notes; written, not compiled), 0.2.33 (switcher p95 benchmark at 50k names; written, not compiled), 0.2.32 (search p95 benchmark at 50k notes; written, not compiled), 0.2.31 (editor benchmark reads the budget table; written, not compiled), 0.2.30 (REQ-ED-9 budgets as data, REQ-PDF-2 trait test; written, not compiled), 0.2.29 (requirement audit, step I, structural part; written, not compiled), 0.2.28 (REQ-DGM-1 in-memory picture of a diagram; written, not compiled), 0.2.27 (REQ-TPL-5 daylight saving, REQ-VLT-8 AC-VLT-1; written, not compiled), 0.2.26 (REQ-OCR-3 concurrency via run_batch; written, not compiled), 0.2.25 (step G: ocrs engine and its loader, D90; lock update and licence check owed; written, not compiled), 0.2.24 (step F: decorations follow the view, REQ-ED-14; written, not compiled), 0.2.23 (step E: chart title as text alternative, block timeout through settings; written, not compiled), 0.2.22 (graph window wiring: pan, zoom, drag, keyboard, culling, cache, index; the window had a compile error in `graph_from_index`, fixed; written, not compiled), 0.2.21 (graph interaction logic in `graphnav.rs`, REQ-GRPH-4 to 8; window wiring not done; written, not compiled), 0.2.20 (image editor operations, lossless WebP, REQ-DRAW-1 and REQ-IMG-2 tests; written, not compiled; golden images not generated), 0.2.19 (stale "Not implemented yet" doc comments removed, verified; written, not compiled), 0.2.18 (image batch, REQ-IMG-2; unverified), 0.2.17 (JPEG orientation and metadata stripping; unverified), 0.2.16 (resvg added, SVG rasteriser; unverified), 0.2.15 (local graph controls, command, cancellation; unverified), 0.2.14 (live refresh, background layout, local graph; unverified), 0.2.13 (graph view in the window, unverified), 0.2.12 (large-graph default, REQ-GRPH-7), 0.2.11 (block card roles in the window), 0.2.10 (REQ-VLT-4 burst test, owner approvals recorded) and 0.2.9 (version bump and audit). The 0.2.6 to 0.2.8 changes are not recorded in the archive (see the changelog). The newest section below is "0.2.5: repository tasks in Rust"; the rest is older and kept for the record.
 Read this file, then `AGENTS.md`.
 
+## 00. Unreleased session (after 0.2.47): what changed, and corrections to older sections
+
+Written, not compiled, not run (D54). Read this before the older sections below: several of their "not done"
+statements are out of date, checked against the source on this date.
+
+**Changed**
+
+- `crates/blocks/src/service.rs`: `BlockRenderer::set_timeout` was defined twice in one `impl` block, which does not
+  compile. The duplicate (the later one) is removed; the first, documented one stays.
+- `crates/vault-core/tests/acceptance.rs`: new test `req_vlt_7_a_rename_matches_links_across_case_and_unicode_forms_and_leaves_other_links_alone`
+  (AC-VLT-4). `docs/contributor/traceability.md` regenerated; `check_traceability.py` passes (189 requirements).
+- `CHANGELOG.md`: an "Unreleased" entry. The version is not bumped (that edits `Cargo.lock` by hand).
+
+**Checked and found already built (the older "not done" lists are stale for these)**
+
+- Block refresh and removal: `Display::Refreshing`, the "refreshing" mark and the removal badge (`blocks::service`,
+  `app-ui::blockviews`, `window.rs`). The render-service timeout and its error text are in `service.rs`.
+- The `[TOC]` widget is drawn in the editor (`editor-core/decor.rs`, `WidgetKind::Toc`) and fed headings by the window
+  (`window.rs` `set_outline`). The HANDOFF line saying zorite-editor has no hook for it is out of date.
+- OCR: `extract/src/ocrs_engine.rs` is a real `ocrs` engine (`recognize` calls `prepare_input` and `get_text`), not a stub.
+- JPEG encoding and re-encoding are in `media/src/batch.rs` and `photo.rs`. Lossy WebP is not (D89; needs a decision).
+- Month and weekday names are English, as D58 decided (`vault-core/src/dates.rs`). Locale is not an open item.
+- Scans run this session: no duplicate `fn` names in any `impl` block, and no duplicate module-level items per file
+  except two `#[cfg]`-gated `state_dir` definitions in `app-ui/src/applog.rs`, which are correct.
+
+- Query row click-through and the task toggle (REQ-QRY-10) and the list/table roles with counts (REQ-QRY-14) are
+  wired in `app-ui` (`CardAction::Open`, `CardAction::Toggle`, `accessible_role`). Only a run in the window can confirm
+  them; the pending stubs `req_qry_10b_pending` and `req_qry_14b_pending` say so.
+- REQ-VLT-8 stub text was stale. AC-VLT-1 to AC-VLT-4 are tested in `vault-core/tests/acceptance.rs`
+  (`req_vlt_2`, `req_vlt_3` crash at every save step, `req_vlt_4` 10,000-file burst, `req_vlt_7` rename matrix). What
+  is left is platform work: real macOS and Windows runs and CI (AC-VLT-5).
+
+**Decided 2026-11-05 (DECISIONS D98 to D100) and their status**
+
+- **PDF passwords (D100): built, not compiled.** `pdf-core/src/hayro_backend.rs` opens and renders with a password
+  (`Pdf::new_with_password`, not yet checked against the crate). The window (`app-ui/src/window.rs`: `pdf_is_locked`,
+  `retry_pdf_password`, the key handler, the masked field) takes typed keys while a PDF is locked. The test
+  `damaged_input_and_bad_requests_are_clear_errors` now expects a password on an unencrypted file to be ignored. Check
+  on the first build: the constructor's name and argument type, that `Keystroke::key_char` carries the typed text, and
+  the masked field's layout.
+- **JPEG XL and WebP (D98): built, not compiled, licence not checked.** Lossless WebP stays. JPEG XL is a
+  conversion target (`RasterFormat::JpegXl`). With the `jpegxl` feature (off by default), `encode_jpegxl` encodes with
+  `jpegxl-rs` 0.16.0 (`media/Cargo.toml`, optional dependency, `vendored`). Without it, a conversion to JPEG XL refuses
+  and writes nothing. Owner steps: (1) run cargo, which adds the crate to `Cargo.lock` (a `--locked` build will fail
+  until the lock is updated); (2) check the crate's licence (`jpegxl-rs` source could not be fetched from the agent
+  sandbox, so the licence is unknown); (3) `vendored` needs cmake and a C++ compiler; (4) build with
+  `--features jpegxl` and fix the encoder body if the crate's API differs: check `encoder_builder`, `has_alpha`,
+  `lossless`, `quality` (libjxl distance, not a 0-100 scale), and `encode::<u8, u8>` returning `data`. The feature test
+  checks the output starts with a JPEG XL codestream or container signature.
+- **Tabs, splits, extra windows (D99): tabs built, not compiled; splits and extra windows not started.**
+  - Built: the tab list (`app-ui/src/tabs.rs`, with unit tests). In `window.rs`, the single `open`, `editor` and
+    `dirty` fields are replaced by `tabs: TabList<NoteTab>`; each `NoteTab` has its own note, editor (undo and caret),
+    dirty flag and scroll handle. Helpers: `tab`, `tab_mut`, `editor()`, `scroll()`, `open_ref()`, `is_dirty()`,
+    `add_tab`, `leave_active_tab` (saves before leaving, keeps the tab if the save fails), `switch_tab`, `new_tab`,
+    `close_tab` (the last close leaves a new blank tab), `reopen_closed_tab`, `open_graph_node_in_new_tab`, `tab_bar`.
+    Actions and keys: new tab (ctrl-t / cmd-t), close tab (ctrl-w / cmd-w), reopen closed tab (ctrl-shift-t /
+    cmd-shift-t). The graph's modifier-click for a new tab uses `open_graph_node_in_new_tab`.
+  - Check on the first build: the `Changed` handler finds its tab by comparing editor entities
+    (`t.payload.editor == *source`); the tab bar's click and close targets (sibling elements, not nested); that the
+    PDF pane closes when the tab changes (`after_tab_change` sets `pdf = None`, which is a known limit: the PDF is not
+    per tab); the outline folds are cleared per tab change; and the block provider is shared by all tabs (it uses the
+    window's shared queue and view cache, which is intended).
+  - Next: (1) splits: two tabs visible at once in the centre column (the centre would hold two editors, each with its
+    own scroll, and the focused one takes the keys); (2) extra windows: they need the session model of REQ-WIN-1 and
+    REQ-WIN-2 (one document per file, shared by every window), so that is a larger step after splits.
+
+- **Where the next session starts (read first).** The `workspace` crate already has the session model that REQ-WIN-1,
+  REQ-WIN-2 and REQ-WIN-5 need: `Session`, documents shared by every view, `attach_view`, `move_tab_to_new_window`,
+  `move_tab_to_window`, `open_vault_in_window`, and layouts (`VaultLayout`, `WindowLayout`, `PaneLayout`). Its tests are
+  the `req_win_5_*` cases in `crates/workspace/tests/acceptance.rs`. The app window does not use it: `app-ui` keeps its
+  own tab list (`tabs.rs`) and per-tab note state, and `foldstore.rs` says so. The integration is to make each `NoteTab`
+  a workspace view, have the window ask the `Session` for documents, and let splits and extra windows come from the
+  `Session` layout. Do this as one step with the tests in `workspace` as the spec. Splits in the window alone would
+  duplicate that model, so they are best built on it, not before it.
+- Also not started: a REQ-WIN-5 test for the window's tab commands. The `tabs.rs` unit tests cover the list, not the
+  window.
+
+- **Integration plan, with the real calls (read before writing any window↔session code).** From
+  `crates/workspace/src/contract.rs`, trait `Session`:
+  - Open a tab's note: `open_document(&VaultPath) -> DocumentId`, then `attach_view(window, doc) -> ViewId`. The
+    `NoteTab` keeps its `ViewId` in place of `OpenNote`. `document_of(view)` and `views_of(doc)` answer which tabs
+    show a document.
+  - Text: `editor(doc) -> Option<&dyn Editor>` reads the document; `apply(view, Transaction) -> Applied` edits it;
+    `undo(view)` and `redo(view)` are per view.
+  - Caret and scroll per tab: `view_selections`, `set_view_selections`, `view_scroll`, `set_view_scroll`.
+  - Save: `save(doc) -> SaveResult`; `conflict(doc)` and `resolve_conflict` for a changed-on-disk note.
+  - Events: `pump()` then `events_after(cursor)`, replacing the window's direct `Changed` subscription for dirty state.
+  - Close a tab: `close_view(...)`. Rename a note: `plan_rename` and `rename`.
+  - Windows: `new_window` on the workspace (see the `req_win_5` tests) and `move_tab_to_window`.
+  - **Open design question, not decided:** `editor-core`'s `EditorState` owns its own text buffer. A document shared by
+    several views needs the editor to render and edit the session's `Editor` instead. Choose one: (a) `EditorState`
+    takes a handle to the session's document, or (b) the window keeps `EditorState` as a view over text it copies from
+    the session on each change. (a) is the spec's model; (b) is smaller but copies text. Decide this before writing
+    the window side, because it changes `editor-core`'s API.
+  - Compile first. The current window changes have never been built, so fix the compiler's errors before adding the
+    session layer, or the two sets of errors mix.
+
+- **CORRECTION to the editor choice (read before deciding (a) or (b)).** The earlier recommendation assumed the
+  window's `EditorState` is `editor-core`'s `Editor`. It is not. The window uses the vendored `zorite-editor` fork,
+  `third_party/zorite-editor-0.11.2-regolith/src/lib.rs` (about 7,500 lines), which keeps the note as one
+  `content: String`, with 161 reads of `self.content`, 9 write sites, and its own `set_block_provider` patch (D77,
+  `third_party/patches/`). The workspace session holds each document as a `Box<dyn editor_core::Editor>` (one per
+  document) and each view's selections and scroll separately (`workspace/src/session.rs`), so the session side fits
+  option (a) already. The cost is on the window side:
+  - (a) makes the zorite text store go through the session: a `TextStore` trait inside zorite-editor, the 161 reads and
+    9 writes routed through it, and undo kept by the session. Large, touches a vendored crate, and needs a compile and
+    the zorite tests (14) to confirm nothing changed.
+  - (b) keeps zorite's string and copies text to and from the session on each change. Smaller, but two copies, and
+    undo is split between zorite and the session.
+  - Decision needed from the owner, with the facts above. Nothing for the session side is blocked on this choice.
+- Step 1 of (a) (the `TextStore` trait with a default that behaves exactly as today) was **not** started: it changes
+  the vendored editor and cannot be compiled here.
+
 ## 0. Read this first: a rule was broken in this session
 
 `AGENTS.md` says: do not run `cargo`, `rustc`, `rustfmt`, `clippy` or `cargo-deny`, and do not install a Rust
