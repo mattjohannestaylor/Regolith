@@ -3,7 +3,7 @@
 Notable changes to Regolith. The version is `[workspace.package] version` in `Cargo.toml`. Before 0.2.2 the
 per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there and links back to them.
 
-## Unreleased
+## 0.3.0 - 2026-11-07
 
 Window ↔ session integration (D101): written, not compiled, not run (D54). The window no longer holds a vault or an
 index; each tab is a view onto a document of the vault's session. See HANDOFF section 00 for what to check first.
@@ -25,6 +25,9 @@ Decisions D98 to D101 (see DECISIONS.md). Written, not compiled (D54).
 - Extra windows: ctrl-shift-n opens another window on the vault; ctrl-alt-n moves the active tab to a new window,
   ctrl-alt-w to the next window; a graph alt-click opens a note in a new window. A second launch of the program hands
   its request to the running one (`--new-window` forces a new window).
+- Open a vault from the UI (ctrl-o here, ctrl-shift-o in a new window), rename the open note with F2 (plan shown before
+  anything changes), a draggable split divider, a tab strip and PDF pages in the unfocused pane, and dragging a tab out
+  of the window to make a new one.
 - Layout: windows, panes, tabs, active tab, selections, scroll, split and window geometry are saved in
   `.regolith/state.toml` through the session and restored on start (AC-WIN-5). Folds use the same file.
 - Editor patches (zorite, patches 6 to 9): exact load (ZG1), edit queue, external edits, host-owned history.

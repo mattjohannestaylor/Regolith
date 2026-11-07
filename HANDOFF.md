@@ -1,9 +1,9 @@
 # HANDOFF: how to continue this work
 
-Repository version **0.2.47**. See `CHANGELOG.md` for 0.2.47 (REQ-WIN-11 reading in `docs/contributor/win-11-reading.md`; PDF pages at the window's scale factor; catalog accessibility labels on the new buttons; written, not compiled), 0.2.46 (PDF viewer state over the pdf-core trait, a PDF pane in the window; text, outline, links and passwords are not supplied by the hayro backend (D97); written, not compiled), 0.2.45 (graph filter controls and hover preview, the large-graph default shown in the header, undo coalescing by word in the vendored editor (fifth patch), reading verdicts for REQ-ED-4 to ED-11; written, not compiled), 0.2.44 (reading mode is read-only through a third vendored patch; heading folds and callout states are saved in `.regolith/state.toml`; a fourth patch makes callout folds host state, not note text, with an explicit set-default command; the window saves folds when it closes; `state.toml` is excluded from git; written, not compiled), 0.2.43 (heading-fold API in vendored zorite-editor, second patch verified; window persistence not done; callout folds write into the note: finding; written, not compiled), 0.2.42 (editing modes: live preview and source, ctrl-alt-m; reading not built, D91; REQ-BLK-17 adapter confirmed present; written, not compiled), 0.2.41 (correction: zorite-editor source IS present; REQ-ED-1 needs a design decision; REQ-BLK-17 feasible via set_block_provider; docs only), 0.2.40 (step I reading continued: ED-2, ED-6, ED-10, ED-12, ED-13; docs only; no code change), 0.2.39 (step I reading of the editor rows; SaveNote guarded; written, not compiled), 0.2.38 (window reads the vault and user settings files for the block timeout and row limit; written, not compiled), 0.2.37 (blocks.query.limit_default through RenderContext; written, not compiled), 0.2.36 (git status benchmark at 10k files; written, not compiled), 0.2.35 (file change to searchable benchmark; written, not compiled), 0.2.34 (index build benchmark at 10k notes; written, not compiled), 0.2.33 (switcher p95 benchmark at 50k names; written, not compiled), 0.2.32 (search p95 benchmark at 50k notes; written, not compiled), 0.2.31 (editor benchmark reads the budget table; written, not compiled), 0.2.30 (REQ-ED-9 budgets as data, REQ-PDF-2 trait test; written, not compiled), 0.2.29 (requirement audit, step I, structural part; written, not compiled), 0.2.28 (REQ-DGM-1 in-memory picture of a diagram; written, not compiled), 0.2.27 (REQ-TPL-5 daylight saving, REQ-VLT-8 AC-VLT-1; written, not compiled), 0.2.26 (REQ-OCR-3 concurrency via run_batch; written, not compiled), 0.2.25 (step G: ocrs engine and its loader, D90; lock update and licence check owed; written, not compiled), 0.2.24 (step F: decorations follow the view, REQ-ED-14; written, not compiled), 0.2.23 (step E: chart title as text alternative, block timeout through settings; written, not compiled), 0.2.22 (graph window wiring: pan, zoom, drag, keyboard, culling, cache, index; the window had a compile error in `graph_from_index`, fixed; written, not compiled), 0.2.21 (graph interaction logic in `graphnav.rs`, REQ-GRPH-4 to 8; window wiring not done; written, not compiled), 0.2.20 (image editor operations, lossless WebP, REQ-DRAW-1 and REQ-IMG-2 tests; written, not compiled; golden images not generated), 0.2.19 (stale "Not implemented yet" doc comments removed, verified; written, not compiled), 0.2.18 (image batch, REQ-IMG-2; unverified), 0.2.17 (JPEG orientation and metadata stripping; unverified), 0.2.16 (resvg added, SVG rasteriser; unverified), 0.2.15 (local graph controls, command, cancellation; unverified), 0.2.14 (live refresh, background layout, local graph; unverified), 0.2.13 (graph view in the window, unverified), 0.2.12 (large-graph default, REQ-GRPH-7), 0.2.11 (block card roles in the window), 0.2.10 (REQ-VLT-4 burst test, owner approvals recorded) and 0.2.9 (version bump and audit). The 0.2.6 to 0.2.8 changes are not recorded in the archive (see the changelog). The newest section below is "0.2.5: repository tasks in Rust"; the rest is older and kept for the record.
+Repository version **0.3.0**. See `CHANGELOG.md` for 0.3.0 (window on the workspace session, splits, extra windows, layout; section 00 below) and 0.2.47 (REQ-WIN-11 reading in `docs/contributor/win-11-reading.md`; PDF pages at the window's scale factor; catalog accessibility labels on the new buttons; written, not compiled), 0.2.46 (PDF viewer state over the pdf-core trait, a PDF pane in the window; text, outline, links and passwords are not supplied by the hayro backend (D97); written, not compiled), 0.2.45 (graph filter controls and hover preview, the large-graph default shown in the header, undo coalescing by word in the vendored editor (fifth patch), reading verdicts for REQ-ED-4 to ED-11; written, not compiled), 0.2.44 (reading mode is read-only through a third vendored patch; heading folds and callout states are saved in `.regolith/state.toml`; a fourth patch makes callout folds host state, not note text, with an explicit set-default command; the window saves folds when it closes; `state.toml` is excluded from git; written, not compiled), 0.2.43 (heading-fold API in vendored zorite-editor, second patch verified; window persistence not done; callout folds write into the note: finding; written, not compiled), 0.2.42 (editing modes: live preview and source, ctrl-alt-m; reading not built, D91; REQ-BLK-17 adapter confirmed present; written, not compiled), 0.2.41 (correction: zorite-editor source IS present; REQ-ED-1 needs a design decision; REQ-BLK-17 feasible via set_block_provider; docs only), 0.2.40 (step I reading continued: ED-2, ED-6, ED-10, ED-12, ED-13; docs only; no code change), 0.2.39 (step I reading of the editor rows; SaveNote guarded; written, not compiled), 0.2.38 (window reads the vault and user settings files for the block timeout and row limit; written, not compiled), 0.2.37 (blocks.query.limit_default through RenderContext; written, not compiled), 0.2.36 (git status benchmark at 10k files; written, not compiled), 0.2.35 (file change to searchable benchmark; written, not compiled), 0.2.34 (index build benchmark at 10k notes; written, not compiled), 0.2.33 (switcher p95 benchmark at 50k names; written, not compiled), 0.2.32 (search p95 benchmark at 50k notes; written, not compiled), 0.2.31 (editor benchmark reads the budget table; written, not compiled), 0.2.30 (REQ-ED-9 budgets as data, REQ-PDF-2 trait test; written, not compiled), 0.2.29 (requirement audit, step I, structural part; written, not compiled), 0.2.28 (REQ-DGM-1 in-memory picture of a diagram; written, not compiled), 0.2.27 (REQ-TPL-5 daylight saving, REQ-VLT-8 AC-VLT-1; written, not compiled), 0.2.26 (REQ-OCR-3 concurrency via run_batch; written, not compiled), 0.2.25 (step G: ocrs engine and its loader, D90; lock update and licence check owed; written, not compiled), 0.2.24 (step F: decorations follow the view, REQ-ED-14; written, not compiled), 0.2.23 (step E: chart title as text alternative, block timeout through settings; written, not compiled), 0.2.22 (graph window wiring: pan, zoom, drag, keyboard, culling, cache, index; the window had a compile error in `graph_from_index`, fixed; written, not compiled), 0.2.21 (graph interaction logic in `graphnav.rs`, REQ-GRPH-4 to 8; window wiring not done; written, not compiled), 0.2.20 (image editor operations, lossless WebP, REQ-DRAW-1 and REQ-IMG-2 tests; written, not compiled; golden images not generated), 0.2.19 (stale "Not implemented yet" doc comments removed, verified; written, not compiled), 0.2.18 (image batch, REQ-IMG-2; unverified), 0.2.17 (JPEG orientation and metadata stripping; unverified), 0.2.16 (resvg added, SVG rasteriser; unverified), 0.2.15 (local graph controls, command, cancellation; unverified), 0.2.14 (live refresh, background layout, local graph; unverified), 0.2.13 (graph view in the window, unverified), 0.2.12 (large-graph default, REQ-GRPH-7), 0.2.11 (block card roles in the window), 0.2.10 (REQ-VLT-4 burst test, owner approvals recorded) and 0.2.9 (version bump and audit). The 0.2.6 to 0.2.8 changes are not recorded in the archive (see the changelog). The newest section below is "0.2.5: repository tasks in Rust"; the rest is older and kept for the record.
 Read this file, then `AGENTS.md`.
 
-## 00. Unreleased session (after 0.2.47): what changed, and corrections to older sections
+## 00. The 0.3.0 session (after 0.2.47): what changed, and corrections to older sections
 
 Written, not compiled, not run (D54). Read this before the older sections below: several of their "not done"
 statements are out of date, checked against the source on this date.
@@ -14,7 +14,7 @@ statements are out of date, checked against the source on this date.
   compile. The duplicate (the later one) is removed; the first, documented one stays.
 - `crates/vault-core/tests/acceptance.rs`: new test `req_vlt_7_a_rename_matches_links_across_case_and_unicode_forms_and_leaves_other_links_alone`
   (AC-VLT-4). `docs/contributor/traceability.md` regenerated; `check_traceability.py` passes (189 requirements).
-- `CHANGELOG.md`: an "Unreleased" entry. The version is not bumped (that edits `Cargo.lock` by hand).
+- `CHANGELOG.md`: a "0.3.0" entry. The version is bumped to 0.3.0 in `Cargo.toml` and in the 22 workspace entries of `Cargo.lock` (by hand; no dependency changed, so the rest of the lock is untouched; run `cargo build` and check `git diff Cargo.lock` shows only those lines).
 - `scripts/check_duplicates.py` (new; no cargo): duplicate `fn` names in one `impl`, duplicate module-level items per file,
   and `--impl-across TYPE FILE` for the same method in two `impl TYPE` blocks. Tested on planted duplicates. Clean on
   the tree at the end of this session.
@@ -82,20 +82,29 @@ statements are out of date, checked against the source on this date.
     `handle_launch_request`; `--new-window`. Layout: `save_layout`, `apply_layout` (AC-WIN-5); the blur trigger and
     window geometry (REQ-WIN-9, REQ-WIN-6) are wired through `observe_window_activation` / `observe_window_bounds`.
 
-  **Not built (needs a decision or the owner's machine)**
-  - Open another vault in a new or this window from the UI (`open_vault_in_window`): needs a folder picker. A new
-    window on another vault works from the command line (second launch).
-  - Dragging a tab out to make a window (REQ-WIN-5 SHOULD). A divider that can be dragged (the ratio is fixed at 0.5).
-    A tab strip for the unfocused pane; a PDF pane in the unfocused pane (it shows only the note).
-  - A rename command in the window: the window has no rename UI, so `plan_rename` / `rename` have no caller (the
-    session side is tested in `workspace`).
-  - A headless test for the window's tab commands (REQ-WIN-5): the pure parts are tested (`tabs.rs`, `sync.rs`,
-    `panes.rs`); the window methods are not testable without a window.
-  - Pending stubs stay: benchmarks, golden images, screen reader, macOS and Windows CI, `jpegxl` licence check.
+  **Also built (second pass, same session)**
+  - Open a vault from the UI: ctrl-o (this window) and ctrl-shift-o (new window) open a folder picker
+    (`prompt_for_paths`); `open_vault_at`, `adopt_session`. A vault that is already open gets its window focused.
+  - Rename (F2): a bar takes the new path; Enter shows the plan (links and notes that change, ambiguous links), Enter
+    again renames through the session; open tabs follow the new path (`sync_tab_paths`).
+  - Draggable split divider (`panes::ratio_from_drag`, saved in the layout); a tab strip and the PDF pages already
+    drawn in the unfocused pane; dragging a tab clear of the bar or the window makes it a window
+    (`tabs::is_tear_off`, 100 px margin).
+  - The vault's layout file holds only that vault's windows (the shared map is keyed by window and session).
+  - Headless tests for the tab, split and window commands (REQ-WIN-5, in `app-ui/tests/acceptance.rs`) built on the pure
+    `tabs`, `panes` and `sync` modules; `TabList::merge_from` is what closing a split calls.
+
+  **Not built**
+  - Only what needs the owner's machine: benchmarks, golden images, screen reader, macOS and Windows CI, the `jpegxl`
+    licence check. They stay pending stubs; no result is invented.
+  - Reordering tabs by dragging inside the bar (`TabList::move_to` exists and is tested; no pointer wiring).
 
   **Known limits**
   - A change that carries no deltas (reload from disk, merge, an edit in another window) reloads the editor's text
     in full and restores the selection. A closed tab's editor is reloaded when it is reopened.
+  - The divider drag turns pixels into a share with fixed allowances for the side panels (`SIDE_PANELS_PX`,
+    `SPLIT_CHROME_PX`), so the divider follows the pointer only approximately. The unfocused pane shows the PDF pages
+    already drawn; scrolling and zoom need it focused.
   - A CRLF document reads its line-break map again after every edit (one pass); edits with several views of one
     document copy the full text once per edit. A lone `\r` is ordinary text and is left as it is.
   - `foldstore.rs` is no longer used by the window (folds go through the session); it stays for its own tests.
@@ -113,7 +122,9 @@ statements are out of date, checked against the source on this date.
   4. CRLF: open a CRLF note, type Enter and a character, undo and redo, and compare the bytes on disk.
   5. Performance: the double parse per keystroke (the editor and the session each see the edit) against the 16 ms p99
      budget at 1 MB; per-view text memory against the 20 MB extra-window budget (AC-WIN-3).
-  6. Key bindings (`ctrl-\`, `ctrl-alt-\`, `ctrl-alt-n`, `ctrl-alt-w`) may be taken by the desktop; they were not tried.
+  6. Key bindings (`ctrl-\`, `ctrl-alt-\`, `ctrl-alt-n`, `ctrl-alt-w`, `f2`, `ctrl-o`, `ctrl-shift-o`) may be taken by the
+     desktop; they were not tried. Whether a mouse release outside the window reaches `on_mouse_up_out` (tab tear-off) and
+     whether the folder picker opens on this platform are untried.
   7. Layout: close and reopen with two panes and two windows; the geometry restore is best effort on Wayland.
   8. `Cargo.lock` was not edited (no dependency was added in the end).
 

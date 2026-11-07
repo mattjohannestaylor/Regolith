@@ -83,6 +83,16 @@ pub fn from_node(root: &PaneNode) -> Panes {
     Panes { first: PaneLayout { active, ..first }, second }
 }
 
+/// The first pane's share after the divider was dragged `delta` logical pixels (positive: towards the second pane)
+/// from where it started at `start_ratio`, in a column `total` pixels long. Kept inside the allowed range; a column
+/// with no length changes nothing.
+pub fn ratio_from_drag(start_ratio: f32, delta: f32, total: f32) -> f32 {
+    if !(total > 0.0) || !delta.is_finite() {
+        return clamp_ratio(start_ratio);
+    }
+    clamp_ratio(start_ratio + delta / total)
+}
+
 /// Where a tab goes when the split is closed: the second pane's tabs follow the first's, and the tab that was active
 /// in the pane being closed stays active. Returns the merged tabs' active index.
 pub fn merged_active(first_len: usize, second_active: usize) -> usize {
@@ -179,6 +189,16 @@ mod tests {
         assert_eq!(from_node(&node).first.active, 1);
         let empty = PaneNode::Leaf(PaneLayout { tabs: Vec::new(), active: 4 });
         assert_eq!(from_node(&empty).first.active, 0);
+    }
+
+    #[test]
+    fn dragging_the_divider_moves_the_ratio_and_stays_in_range() {
+        assert_eq!(ratio_from_drag(0.5, 100.0, 1000.0), 0.6);
+        assert_eq!(ratio_from_drag(0.5, -250.0, 1000.0), 0.25);
+        assert_eq!(ratio_from_drag(0.5, 5000.0, 1000.0), MAX_RATIO);
+        assert_eq!(ratio_from_drag(0.5, -5000.0, 1000.0), MIN_RATIO);
+        assert_eq!(ratio_from_drag(0.4, 50.0, 0.0), 0.4);
+        assert_eq!(ratio_from_drag(0.4, f32::NAN, 800.0), 0.4);
     }
 
     #[test]

@@ -153,6 +153,28 @@ impl<P> TabList<P> {
         self.closed.len()
     }
 
+    /// Move every tab of `other` to the end of this list, in order, and leave `other` empty (closing a split joins the
+    /// panes, REQ-WIN-5). The tab that was active in `other` is active here afterwards, so the user stays on what they
+    /// were looking at; with no tabs in `other`, nothing changes. Tab ids are new in this list. Returns the new id of
+    /// the tab that was active in `other`.
+    pub fn merge_from(&mut self, other: &mut TabList<P>) -> Option<TabId> {
+        let active = other.active().map(|t| t.id);
+        let ids: Vec<TabId> = other.tabs().iter().map(|t| t.id).collect();
+        let mut keep = None;
+        for id in ids {
+            if let Some(tab) = other.take(id) {
+                let new_id = self.adopt(tab.payload);
+                if Some(id) == active {
+                    keep = Some(new_id);
+                }
+            }
+        }
+        if let Some(id) = keep {
+            self.activate(id);
+        }
+        keep
+    }
+
     /// Move an open tab to a position in the tab bar (0 is the first). Returns false when no open tab has `id`.
     /// A position past the end puts the tab last.
     pub fn move_to(&mut self, id: TabId, position: usize) -> bool {
@@ -174,6 +196,13 @@ impl<P> TabList<P> {
         }
         Some(tab)
     }
+}
+
+/// Whether releasing a dragged tab at `(x, y)` tears it off into a window of its own (REQ-WIN-5): the pointer is
+/// outside the window by more than `margin`, or well below the tab bar (`bar_height` plus `margin`). Reordering inside
+/// the bar, or a plain click, never tears a tab off. All values are logical pixels.
+pub fn is_tear_off(x: f32, y: f32, width: f32, height: f32, bar_height: f32, margin: f32) -> bool {
+    x < -margin || y < -margin || x > width + margin || y > height + margin || y > bar_height + margin
 }
 
 #[cfg(test)]
@@ -319,5 +348,45 @@ mod tests {
         *list.active_mut().expect("active") += 5;
         *list.get_mut(a).expect("open") += 1;
         assert_eq!(list.get(a), Some(&7));
+    }
+
+    #[test]
+    fn merge_from_joins_in_order_and_keeps_the_other_panes_active_tab() {
+        let mut a = TabList::new();
+        a.open("a1");
+        let a2 = a.open("a2");
+        a.activate(a2);
+        let mut b = TabList::new();
+        b.open("b1");
+        let b2 = b.open("b2");
+        b.open("b3");
+        b.activate(b2);
+        let kept = a.merge_from(&mut b).expect("an active tab");
+        assert_eq!(names(&a), ["a1", "a2", "b1", "b2", "b3"]);
+        assert!(b.is_empty());
+        assert_eq!(a.active().map(|t| t.id), Some(kept));
+        assert_eq!(a.active().map(|t| t.payload), Some("b2"));
+    }
+
+    #[test]
+    fn merging_an_empty_list_changes_nothing() {
+        let mut a = TabList::new();
+        let a1 = a.open("a1");
+        let mut b: TabList<&'static str> = TabList::new();
+        assert_eq!(a.merge_from(&mut b), None);
+        assert_eq!(a.active().map(|t| t.id), Some(a1));
+        assert_eq!(names(&a), ["a1"]);
+    }
+
+    #[test]
+    fn a_tab_tears_off_only_when_dragged_clear_of_the_bar_or_the_window() {
+        // A 1000 x 700 window, a 36 px tab bar, a 100 px margin.
+        let t = |x: f32, y: f32| is_tear_off(x, y, 1000.0, 700.0, 36.0, 100.0);
+        assert!(!t(200.0, 10.0), "a click or a drag along the bar");
+        assert!(!t(900.0, 130.0), "just below the bar, inside the margin");
+        assert!(t(500.0, 300.0), "dragged down into the page");
+        assert!(t(-150.0, 10.0), "dragged out of the left edge");
+        assert!(t(1200.0, 10.0), "dragged out of the right edge");
+        assert!(t(500.0, -150.0), "dragged above the window");
     }
 }

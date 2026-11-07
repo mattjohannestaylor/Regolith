@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use gpui::AnyView;
 use gpui::RenderImage;
 use gpui::{
-    App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, IntoElement, KeyBinding, KeyDownEvent, ParentElement,
+    PathPromptOptions, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, IntoElement, KeyBinding, KeyDownEvent, ParentElement,
     AnyElement, MouseMoveEvent, PathBuilder, Render, Role, ScrollHandle, SharedString,
     Styled, Window, WindowBounds, WindowOptions, actions, canvas, div, point, prelude::*, px, rgb, size,
 };
@@ -27,7 +27,7 @@ use regolith_markdown_blocks::DEFAULT_BLOCK_TIMEOUT;
 use regolith_markdown_editor_ui::{EditorPalette, syntax_style};
 use regolith_markdown_syntax::scan;
 use regolith_markdown_vault_core::{
-    FileKind, Resolution, VaultPath,
+    FileKind, RenamePlan, Resolution, VaultPath,
 };
 use zorite_editor::{EditorEvent, EditorState};
 
@@ -61,7 +61,17 @@ use crate::filetree::{FileTreeState, RowKind, TreeAction};
 use crate::icons::icon;
 use crate::outline::{build_outline, outline_rows, toggle_collapsed};
 
-actions!(regolith, [SaveNote, ShowLocalGraph, CycleEditorMode, CalloutCollapsed, CalloutOpen, NewTab, CloseTab, ReopenClosedTab, SplitRight, SplitDown, SwitchPane, CloseSplit, NewWindow, MoveTabToNewWindow, MoveTabToNextWindow]);
+actions!(regolith, [SaveNote, ShowLocalGraph, CycleEditorMode, CalloutCollapsed, CalloutOpen, NewTab, CloseTab, ReopenClosedTab, SplitRight, SplitDown, SwitchPane, CloseSplit, NewWindow, MoveTabToNewWindow, MoveTabToNextWindow, RenameNote, OpenVaultHere, OpenVaultNewWindow]);
+
+/// The width of the file tree and the outline together, and the height of the bars above a split: what the centre
+/// column gives up, used to turn a divider drag in pixels into a share of the column (REQ-WIN-5). Approximate: the
+/// divider follows the pointer to within a few percent.
+const SIDE_PANELS_PX: f32 = 520.0;
+/// The height of the tab bar, and how far past it (or past the window's edge) a dragged tab must go to leave the
+/// window (REQ-WIN-5).
+const TAB_BAR_PX: f32 = 36.0;
+const TEAR_OFF_PX: f32 = 100.0;
+const SPLIT_CHROME_PX: f32 = 120.0;
 
 /// How long the keyboard must rest before an edited note is written (D60). Autosave is on by default; a
 /// setting for it comes with the settings screen.
@@ -252,6 +262,10 @@ pub type SharedWorkspace = Rc<RefCell<Box<dyn Workspace>>>;
 /// REQ-WIN-5).
 type WindowRegistry = Rc<RefCell<std::collections::HashMap<WindowId, gpui::WindowHandle<RootView>>>>;
 
+/// The current layout of every window of the process, with the session each belongs to, so a vault's layout file
+/// holds only its own windows (REQ-WIN-6, REQ-WIN-7).
+type LayoutMap = Rc<RefCell<std::collections::BTreeMap<WindowId, (SessionId, WindowLayout)>>>;
+
 /// Milliseconds since the process started: the clock the session's focus and snapshot timers use.
 fn now_ms() -> u64 {
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
@@ -280,13 +294,28 @@ struct Shared {
     /// The layout saved for this window, to restore (AC-WIN-5).
     restore: Option<WindowLayout>,
     /// The current layout of every window of the process, so one save writes them all (REQ-ED-13).
-    layouts: Rc<RefCell<std::collections::BTreeMap<WindowId, WindowLayout>>>,
+    layouts: LayoutMap,
     /// The process's windows (shared).
     windows: WindowRegistry,
 }
 
 /// The second pane of a split (REQ-WIN-5, D99). The window's `tabs` always hold the focused pane, so everything that
 /// works on the active tab works on the focused pane; focusing the other pane swaps the two lists.
+/// A divider drag in progress: the first pane's share and the pointer position (along the split) when it began.
+#[derive(Clone, Copy)]
+struct DividerDrag {
+    start_ratio: f32,
+    start_pos: f32,
+}
+
+/// The rename command's state (REQ-VLT-7, REQ-WIN-8): the path being typed, and the plan once it was shown.
+struct RenameState {
+    from: VaultPath,
+    text: String,
+    plan: Option<RenamePlan>,
+    error: Option<String>,
+}
+
 struct OtherPane {
     tabs: TabList<NoteTab>,
     direction: SplitDirection,
@@ -634,6 +663,10 @@ struct RootView {
     event_cursor: EventSeq,
     /// The unfocused pane, when the centre column is split (REQ-WIN-5).
     other: Option<OtherPane>,
+    divider_drag: Option<DividerDrag>,
+    /// The tab whose title the pointer went down on; released far from the bar, it becomes a window (REQ-WIN-5).
+    tab_drag: Option<crate::tabs::TabId>,
+    rename: Option<RenameState>,
     /// A saved layout is being restored: tab changes do not write the layout until it is whole.
     restoring: bool,
     /// How this window was launched, to open more windows like it (REQ-WIN-6).
@@ -642,7 +675,7 @@ struct RootView {
     windows: WindowRegistry,
     geometry: Option<Geometry>,
     /// The layout of every window of the process (shared), and the one last written for this window.
-    layouts: Rc<RefCell<std::collections::BTreeMap<WindowId, WindowLayout>>>,
+    layouts: LayoutMap,
     last_layout: Option<WindowLayout>,
     /// The views of closed tabs, oldest first, kept attached so a reopened tab keeps its undo history (BV-2).
     closed_views: Vec<ViewId>,
@@ -990,6 +1023,7 @@ impl RootView {
         if files_changed {
             self.refresh_files();
         }
+        self.sync_tab_paths();
         if let Some(doc) = conflicted {
             let name = self
                 .with_session(|s| s.document(doc).map(|d| d.path.file_name().to_string()))
@@ -1233,6 +1267,10 @@ impl RootView {
                     .px(px(8.))
                     .py(px(2.))
                     .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _: &MouseDownEvent, _window, _cx| this.tab_drag = Some(id)),
+                    )
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.switch_tab(id, window, cx)))
                     .child(label);
                 let close = div()
@@ -1341,6 +1379,9 @@ impl RootView {
             event_cursor: EventSeq::default(),
             closed_views: Vec::new(),
             other: None,
+            divider_drag: None,
+            tab_drag: None,
+            rename: None,
             restoring: false,
             launch: options.clone(),
             windows: shared.windows.clone(),
@@ -2842,6 +2883,206 @@ impl RootView {
         }
     }
 
+    // ---- rename (REQ-VLT-7, REQ-WIN-8) ----
+
+    /// Start renaming the open note: a bar takes the new path, Enter shows what will change, Enter again renames.
+    fn begin_rename(&mut self, cx: &mut Context<Self>) {
+        let Some(from) = self.open_ref().map(|o| o.path.clone()) else {
+            return;
+        };
+        self.rename = Some(RenameState { text: from.as_str().to_string(), from, plan: None, error: None });
+        cx.notify();
+    }
+
+    fn cancel_rename(&mut self, cx: &mut Context<Self>) {
+        if self.rename.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Enter in the rename bar. First press: ask the session for the plan (the links that will change) and show it.
+    /// Second press: rename, with every link edit, as one session operation that every window sees (REQ-WIN-8).
+    fn step_rename(&mut self, cx: &mut Context<Self>) {
+        let Some(mut state) = self.rename.take() else {
+            return;
+        };
+        state.error = None;
+        let Ok(to) = VaultPath::new(&state.text) else {
+            state.error = Some(self.msg("rename.invalid"));
+            self.rename = Some(state);
+            cx.notify();
+            return;
+        };
+        match state.plan.take() {
+            None => {
+                let from = state.from.clone();
+                match self.with_session(|s| s.plan_rename(&from, &to)) {
+                    Some(Ok(plan)) => state.plan = Some(plan),
+                    other => {
+                        let reason = format!("{:?}", other.map(|r| r.map(|_| ())));
+                        state.error = Some(self.msgf("rename.failed", &[("reason", &reason)]));
+                    }
+                }
+                self.rename = Some(state);
+            }
+            Some(plan) => {
+                // The session refuses to rewrite a note with unsaved changes, so the open note is saved first.
+                if self.is_dirty() {
+                    self.save(cx);
+                }
+                match self.with_session(|s| s.rename(&plan.from, &plan.to)) {
+                    Some(Ok(report)) => {
+                        self.log.event("rename", &format!("{} -> {}", plan.from.as_str(), plan.to.as_str()));
+                        self.sync_tab_paths();
+                        self.refresh_files();
+                        let notes = report.edited.len().to_string();
+                        self.status = self.msgf("rename.done", &[("name", plan.to.as_str()), ("notes", &notes)]);
+                    }
+                    other => {
+                        let reason = format!("{:?}", other.map(|r| r.map(|_| ())));
+                        state.error = Some(self.msgf("rename.failed", &[("reason", &reason)]));
+                        self.rename = Some(state);
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Every tab shows the path its document has now (a rename moves open documents).
+    fn sync_tab_paths(&mut self) {
+        let shown: Vec<(ViewId, DocumentId)> =
+            self.all_tabs().filter_map(|t| t.open.as_ref().map(|o| (o.view, o.doc))).collect();
+        for (view, doc) in shown {
+            let current = self.with_session(|s| s.document(doc).map(|d| d.path)).flatten();
+            if let (Some(path), Some(tab)) = (current, self.slot_mut(view)) {
+                if let Some(open) = tab.open.as_mut() {
+                    open.path = path;
+                }
+            }
+        }
+    }
+
+    /// The rename bar: the path being typed and, under it, what will happen or what went wrong.
+    fn rename_bar(&self) -> Option<Div> {
+        let state = self.rename.as_ref()?;
+        let p = self.palette;
+        let hint = if let Some(error) = &state.error {
+            error.clone()
+        } else if let Some(plan) = &state.plan {
+            let notes: std::collections::BTreeSet<&str> = plan.edits.iter().map(|e| e.path.as_str()).collect();
+            let mut text = self.msgf(
+                "rename.confirm",
+                &[("links", &plan.edits.len().to_string()), ("notes", &notes.len().to_string())],
+            );
+            if !plan.ambiguous.is_empty() {
+                text.push_str(&self.msgf("rename.ambiguous", &[("count", &plan.ambiguous.len().to_string())]));
+            }
+            text
+        } else {
+            self.msg("rename.hint")
+        };
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .px(px(8.))
+                .py(px(4.))
+                .border_b_1()
+                .border_color(rgb(p.border))
+                .bg(rgb(p.surface))
+                .text_color(rgb(p.text))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .child(self.msg("rename.prompt"))
+                        .child(format!("{}\u{258f}", state.text)),
+                )
+                .child(div().text_color(rgb(if state.error.is_some() { p.error } else { p.muted })).child(hint)),
+        )
+    }
+
+    // ---- opening a vault (REQ-WIN-5) ----
+
+    /// Ask for a folder, then open it as a vault in this window or in a new one.
+    fn choose_vault(&mut self, here: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let picked =
+            cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let Some(root) = paths.into_iter().next() else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| this.open_vault_at(root, here, window, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Open `root` in a new window (a second-launch style request, so a vault that is already open gets its window
+    /// focused instead), or in this window, which then shows that vault (REQ-WIN-5).
+    fn open_vault_at(&mut self, root: PathBuf, here: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let root = root.canonicalize().unwrap_or(root);
+        if !here {
+            let request = LaunchRequest { vault: Some(root), new_window: true };
+            let (ws, windows, layouts) = (self.ws.clone(), self.windows.clone(), self.layouts.clone());
+            let (options, log) = (self.launch.clone(), self.log.clone());
+            cx.spawn(async move |_this, cx| {
+                cx.update(|app| handle_launch_request(app, &request, &ws, &windows, &layouts, &options, &log));
+            })
+            .detach();
+            return;
+        }
+        let Some(window_id) = self.window_id else {
+            return;
+        };
+        if !self.leave_active_tab(cx) {
+            return;
+        }
+        let opened = self.ws.borrow_mut().open_vault_in_window(window_id, &root, &SessionOptions::default());
+        match opened {
+            Ok(opened) => self.adopt_session(opened, root, window, cx),
+            Err(e) => {
+                self.log.event("error", &format!("the vault did not open: {e:?}"));
+                self.status = self.msgf("vault.switch_failed", &[("reason", &format!("{e:?}"))]);
+                cx.notify();
+            }
+        }
+    }
+
+    /// This window now shows another vault's session: every tab, pane and per-vault state starts again, and the
+    /// vault's saved layout for its first window is restored.
+    fn adopt_session(&mut self, opened: OpenedWindow, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.layouts.borrow_mut().remove(&opened.window);
+        self.session_id = Some(opened.session);
+        self.window_id = Some(opened.window);
+        self.vault_root = root;
+        self.tabs = TabList::new();
+        self.other = None;
+        self.closed_views.clear();
+        self.pdf = None;
+        self.collapsed.clear();
+        self.graph = None;
+        self.rename = None;
+        self.last_layout = None;
+        self.event_cursor = self
+            .with_session(|s| s.events_after(EventSeq::default()).last().map(|(seq, _)| *seq))
+            .flatten()
+            .unwrap_or_default();
+        self.refresh_files();
+        self.add_tab(window, cx);
+        let saved = self.with_session(|s| s.load_layout().ok().flatten().and_then(|l| l.windows.into_iter().next())).flatten();
+        if let Some(layout) = saved {
+            self.apply_layout(&layout, window, cx);
+        }
+        self.save_layout(false);
+        self.log.event("vault", "this window shows another vault");
+        cx.notify();
+    }
+
     // ---- windows (REQ-WIN-4, REQ-WIN-5, D99) ----
 
     /// What a new window of this vault is given to start.
@@ -3091,35 +3332,76 @@ impl RootView {
             return;
         };
         self.stash_active_tab();
-        let active = other.tabs.active().map(|t| t.id);
-        let ids: Vec<crate::tabs::TabId> = other.tabs.tabs().iter().map(|t| t.id).collect();
-        let mut keep_active = None;
-        for id in ids {
-            if let Some(tab) = other.tabs.take(id) {
-                let new_id = self.tabs.adopt(tab.payload);
-                if Some(id) == active {
-                    keep_active = Some(new_id);
-                }
-            }
-        }
-        if let Some(id) = keep_active {
-            self.tabs.activate(id);
-        }
+        self.tabs.merge_from(&mut other.tabs);
         self.after_tab_change(window, cx);
         self.log.event("pane", "split closed");
     }
 
-    /// The unfocused pane: its active tab's note under a label; a click gives it the keyboard.
-    fn unfocused_pane(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The unfocused pane: its own tab strip, and under it the active tab's note, or the PDF as last drawn. A click on
+    /// the pane gives it the keyboard; a click on one of its tabs also shows that tab (REQ-WIN-5).
+    fn unfocused_pane(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let other = self.other.as_ref()?;
-        let tab = &other.tabs.active()?.payload;
+        let active = other.tabs.active()?;
+        let tab = &active.payload;
         let p = self.palette;
-        let name = tab
-            .open
-            .as_ref()
-            .map(|o| o.path.file_name().to_string())
-            .unwrap_or_else(|| self.msg("tab.untitled"));
-        let label = if self.tab_dirty(tab) { format!("{name}{}", self.msg("tab.unsaved_mark")) } else { name };
+        let unsaved_mark = self.msg("tab.unsaved_mark");
+        let strip: Vec<AnyElement> = other
+            .tabs
+            .tabs()
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let id = t.id;
+                let name = t
+                    .payload
+                    .open
+                    .as_ref()
+                    .map(|o| o.path.file_name().to_string())
+                    .or_else(|| t.payload.pdf.as_ref().map(|d| d.path.file_name().to_string()))
+                    .unwrap_or_else(|| self.msg("tab.untitled"));
+                let label = if self.tab_dirty(&t.payload) { format!("{name}{unsaved_mark}") } else { name };
+                div()
+                    .id(("pane-other-tab", i))
+                    .px(px(8.))
+                    .py(px(2.))
+                    .cursor_pointer()
+                    .text_color(rgb(if id == active.id { p.text } else { p.muted }))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.switch_pane(window, cx);
+                        this.switch_tab(id, window, cx);
+                    }))
+                    .child(label)
+                    .into_any_element()
+            })
+            .collect();
+        let body: AnyElement = match &tab.pdf {
+            // The pages already drawn, at their logical size. Scrolling and zoom need the pane to be focused.
+            Some(pdf) => {
+                let scale = window.scale_factor().max(0.1);
+                let mut pages: Vec<usize> = pdf.images.keys().copied().collect();
+                pages.sort_unstable();
+                let mut column = div().flex().flex_col().items_center().gap_2().p(px(8.));
+                for index in pages {
+                    if let Some(drawn) = pdf.images.get(&index) {
+                        column = column.child(
+                            img(drawn.image.clone())
+                                .w(px(drawn.width as f32 / scale))
+                                .h(px(drawn.height as f32 / scale)),
+                        );
+                    }
+                }
+                column.into_any_element()
+            }
+            None => div()
+                .max_w(px(760.))
+                .mx_auto()
+                .px(px(24.))
+                .py(px(16.))
+                .text_size(px(16.))
+                .text_color(rgb(p.text))
+                .child(tab.editor.clone())
+                .into_any_element(),
+        };
         Some(
             div()
                 .id("pane-other")
@@ -3129,54 +3411,131 @@ impl RootView {
                 .min_w(px(0.))
                 .min_h(px(0.))
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, window, cx| this.switch_pane(window, cx)))
-                .child(div().px(px(8.)).py(px(2.)).text_color(rgb(p.muted)).child(label))
                 .child(
                     div()
-                        .id("note-scroll-other")
-                        .track_scroll(&tab.scroll)
-                        .flex_1()
-                        .overflow_y_scroll()
-                        .child(
-                            div()
-                                .max_w(px(760.))
-                                .mx_auto()
-                                .px(px(24.))
-                                .py(px(16.))
-                                .text_size(px(16.))
-                                .text_color(rgb(p.text))
-                                .child(tab.editor.clone()),
-                        ),
+                        .flex()
+                        .flex_row()
+                        .gap_1()
+                        .border_b_1()
+                        .border_color(rgb(p.border))
+                        .bg(rgb(p.surface))
+                        .children(strip),
                 )
+                .child(div().id("note-scroll-other").track_scroll(&tab.scroll).flex_1().overflow_y_scroll().child(body))
                 .into_any_element(),
         )
     }
 
     /// The centre column: the focused pane alone, or the two panes side by side or one above the other, the first
-    /// pane taking its share of the column (REQ-WIN-5).
-    fn note_columns(&self, focused: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+    /// pane taking its share of the column, with a divider between them that can be dragged (REQ-WIN-5).
+    fn note_columns(&self, window: &Window, focused: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         let Some(other) = self.other.as_ref() else {
             return focused;
         };
-        let Some(unfocused) = self.unfocused_pane(cx) else {
+        let Some(unfocused) = self.unfocused_pane(window, cx) else {
             return focused;
         };
+        let p = self.palette;
         let ratio = panes::clamp_ratio(other.ratio);
         let vertical = other.direction == SplitDirection::Vertical;
         let focused = div().flex().flex_col().overflow_hidden().min_w(px(0.)).min_h(px(0.)).child(focused);
-        let (first, second) = if other.focused_is_second { (unfocused, focused.into_any_element()) } else { (focused.into_any_element(), unfocused) };
-        let (first, second) = if vertical {
-            (div().w_full().h(gpui::relative(ratio)).flex().flex_col().child(first), div().w_full().flex_1().flex().flex_col().child(second))
+        let (first, second) = if other.focused_is_second {
+            (unfocused, focused.into_any_element())
         } else {
-            (div().h_full().w(gpui::relative(ratio)).flex().flex_col().child(first), div().h_full().flex_1().flex().flex_col().child(second))
+            (focused.into_any_element(), unfocused)
         };
-        let mut row = div().flex_1().h_full().flex();
+        let divider = div()
+            .id("split-divider")
+            .flex_none()
+            .bg(rgb(p.border))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                    let pos = if vertical { f32::from(ev.position.y) } else { f32::from(ev.position.x) };
+                    this.divider_drag = Some(DividerDrag { start_ratio: ratio, start_pos: pos });
+                    cx.notify();
+                }),
+            );
+        let (first, divider, second) = if vertical {
+            (
+                div().w_full().h(gpui::relative(ratio)).flex().flex_col().child(first),
+                divider.h(px(5.)).w_full(),
+                div().w_full().flex_1().flex().flex_col().child(second),
+            )
+        } else {
+            (
+                div().h_full().w(gpui::relative(ratio)).flex().flex_col().child(first),
+                divider.w(px(5.)).h_full(),
+                div().h_full().flex_1().flex().flex_col().child(second),
+            )
+        };
+        let mut row = div()
+            .flex_1()
+            .h_full()
+            .flex()
+            .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
+                this.drag_divider(ev, vertical, window, cx);
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _window, cx| this.end_divider_drag(cx)));
         if vertical {
             row = row.flex_col();
         }
-        row.child(first).child(second).into_any_element()
+        row.child(first).child(divider).child(second).into_any_element()
     }
 
-    // ---- layout (AC-WIN-5, REQ-ED-13) ----
+    /// Move the divider with the pointer while the button is down. A move with the button up ends the drag (the
+    /// release happened outside the window).
+    fn drag_divider(&mut self, ev: &MouseMoveEvent, vertical: bool, window: &Window, cx: &mut Context<Self>) {
+        let Some(drag) = self.divider_drag else {
+            return;
+        };
+        if ev.pressed_button != Some(MouseButton::Left) {
+            self.end_divider_drag(cx);
+            return;
+        }
+        let viewport = window.viewport_size();
+        let (pos, total) = if vertical {
+            (f32::from(ev.position.y), f32::from(viewport.height) - SPLIT_CHROME_PX)
+        } else {
+            (f32::from(ev.position.x), f32::from(viewport.width) - SIDE_PANELS_PX)
+        };
+        let ratio = panes::ratio_from_drag(drag.start_ratio, pos - drag.start_pos, total);
+        if let Some(other) = self.other.as_mut() {
+            other.ratio = ratio;
+        }
+        cx.notify();
+    }
+
+    /// The pointer was released: a tab dragged clear of the bar or the window becomes a window of its own.
+    fn finish_tab_drag(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.tab_drag.take() else {
+            return;
+        };
+        let viewport = window.viewport_size();
+        let tear = crate::tabs::is_tear_off(
+            f32::from(ev.position.x),
+            f32::from(ev.position.y),
+            f32::from(viewport.width),
+            f32::from(viewport.height),
+            TAB_BAR_PX,
+            TEAR_OFF_PX,
+        );
+        if !tear {
+            return;
+        }
+        if self.tabs.active().map(|t| t.id) != Some(id) {
+            self.switch_tab(id, window, cx);
+        }
+        self.move_active_tab_to_new_window(window, cx);
+    }
+
+    /// The divider was let go: the new share is part of the layout.
+    fn end_divider_drag(&mut self, cx: &mut Context<Self>) {
+        if self.divider_drag.take().is_some() {
+            self.save_layout(false);
+            cx.notify();
+        }
+    }
 
     /// A pane's tabs as the layout stores them. Tabs with no note are left out; the active index follows.
     fn pane_layout(&self, tabs: &TabList<NoteTab>) -> regolith_markdown_workspace::PaneLayout {
@@ -3225,11 +3584,17 @@ impl RootView {
         if !remove_this_window && self.last_layout.as_ref() == Some(&layout) {
             return;
         }
+        let Some(session) = self.session_id else {
+            return;
+        };
         let all: Vec<WindowLayout> = {
             let mut map = self.layouts.borrow_mut();
-            map.insert(window_id, layout.clone());
-            let all = map.values().cloned().collect();
-            if remove_this_window && map.len() > 1 {
+            map.insert(window_id, (session, layout.clone()));
+            let mine = |map: &std::collections::BTreeMap<WindowId, (SessionId, WindowLayout)>| -> Vec<WindowLayout> {
+                map.values().filter(|(s, _)| *s == session).map(|(_, l)| l.clone()).collect()
+            };
+            let all = mine(&map);
+            if remove_this_window && all.len() > 1 {
                 map.remove(&window_id);
             }
             all
@@ -3633,18 +3998,45 @@ impl Render for RootView {
                 .flex_col()
                 .child(tab_bar)
                 .children(self.conflict_bar(cx))
+                .children(self.rename_bar())
                 .child(center)
                 .into_any_element();
-            self.note_columns(focused, cx)
+            self.note_columns(window, focused, cx)
         };
         div()
             .key_context("Root")
             .track_focus(&self.focus)
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, window, cx| this.finish_tab_drag(ev, window, cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, window, cx| this.finish_tab_drag(ev, window, cx)))
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let k = &ev.keystroke;
                 let m = &k.modifiers;
                 let shown = describe_key(&k.key, m.control, m.alt, m.platform, m.function, &k.unparse());
                 this.log.event("key", &format!("{shown} held {}", ev.is_held));
+                // The rename bar takes the keys while it is open.
+                if this.rename.is_some() && !(m.control || m.platform || m.alt) {
+                    match k.key.as_str() {
+                        "enter" => this.step_rename(cx),
+                        "escape" => this.cancel_rename(cx),
+                        "backspace" => {
+                            if let Some(state) = this.rename.as_mut() {
+                                state.text.pop();
+                                state.plan = None;
+                                state.error = None;
+                            }
+                            cx.notify();
+                        }
+                        _ => {
+                            if let (Some(state), Some(text)) = (this.rename.as_mut(), k.key_char.as_ref()) {
+                                state.text.extend(text.chars().filter(|c| !c.is_control()));
+                                state.plan = None;
+                                state.error = None;
+                            }
+                            cx.notify();
+                        }
+                    }
+                    return;
+                }
                 // A locked PDF takes the keys for its password field (REQ-PDF-1). The keys are not logged.
                 if this.pdf_is_locked() && !(m.control || m.platform || m.alt) {
                     match k.key.as_str() {
@@ -3699,6 +4091,9 @@ impl Render for RootView {
             .on_action(cx.listener(|this, _: &SwitchPane, window, cx| this.switch_pane(window, cx)))
             .on_action(cx.listener(|this, _: &CloseSplit, window, cx| this.close_split(window, cx)))
             .on_action(cx.listener(|this, _: &NewWindow, _window, cx| this.open_new_window(None, cx)))
+            .on_action(cx.listener(|this, _: &RenameNote, _window, cx| this.begin_rename(cx)))
+            .on_action(cx.listener(|this, _: &OpenVaultHere, window, cx| this.choose_vault(true, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenVaultNewWindow, window, cx| this.choose_vault(false, window, cx)))
             .on_action(cx.listener(|this, _: &MoveTabToNewWindow, window, cx| this.move_active_tab_to_new_window(window, cx)))
             .on_action(cx.listener(|this, _: &MoveTabToNextWindow, window, cx| this.move_active_tab_to_next_window(window, cx)))
             .on_action(cx.listener(|this, _: &ReopenClosedTab, window, cx| this.reopen_closed_tab(window, cx)))
@@ -3800,7 +4195,7 @@ fn handle_launch_request(
     request: &LaunchRequest,
     ws: &SharedWorkspace,
     windows: &WindowRegistry,
-    layouts: &Rc<RefCell<std::collections::BTreeMap<WindowId, WindowLayout>>>,
+    layouts: &LayoutMap,
     options: &LaunchOptions,
     log: &Arc<AppLog>,
 ) {
@@ -3866,6 +4261,11 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
             KeyBinding::new("ctrl-shift-\\", SplitDown, None),
             KeyBinding::new("cmd-shift-\\", SplitDown, None),
             KeyBinding::new("ctrl-alt-\\", SwitchPane, None),
+            KeyBinding::new("f2", RenameNote, None),
+            KeyBinding::new("ctrl-o", OpenVaultHere, None),
+            KeyBinding::new("cmd-o", OpenVaultHere, None),
+            KeyBinding::new("ctrl-shift-o", OpenVaultNewWindow, None),
+            KeyBinding::new("cmd-shift-o", OpenVaultNewWindow, None),
             KeyBinding::new("ctrl-shift-n", NewWindow, None),
             KeyBinding::new("cmd-shift-n", NewWindow, None),
             KeyBinding::new("ctrl-alt-n", MoveTabToNewWindow, None),
@@ -3891,7 +4291,7 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
             }
         };
         let windows: WindowRegistry = Rc::new(RefCell::new(std::collections::HashMap::new()));
-        let layouts = Rc::new(RefCell::new(std::collections::BTreeMap::new()));
+        let layouts: LayoutMap = Rc::new(RefCell::new(std::collections::BTreeMap::new()));
         let opened = ws.borrow_mut().open_vault(&options.vault_root, &SessionOptions::default());
         // The windows the vault had when it was last closed (REQ-WIN-6, AC-WIN-5): the first is this window.
         let saved: Vec<WindowLayout> = match &opened {

@@ -1676,3 +1676,130 @@ fn req_win_11_pdf_pages_are_rasterised_at_the_window_scale_factor_and_keep_their
     view.set_device_scale(100.0);
     assert_eq!(view.device_scale(), 4.0, "the scale is clamped");
 }
+
+// ---- REQ-WIN-5: the window's tab, split and window commands, headless ----
+//
+// The window methods need a window, but each command is a thin call over pure parts: the tab list, the pane model and
+// the sync layer. These tests run the same sequences the commands run, over those parts (D99, D101).
+
+#[test]
+fn req_win_5_tab_commands_close_to_a_neighbour_reopen_in_order_and_move_between_lists() {
+    use regolith_markdown_app_ui::tabs::TabList;
+    // A window's tab bar: three notes, the middle one active.
+    let mut tabs: TabList<&str> = TabList::new();
+    let a = tabs.open("a.md");
+    let b = tabs.open("b.md");
+    let c = tabs.open("c.md");
+    tabs.activate(b);
+    // Close the active tab: the neighbour that now sits there is active; it can be reopened.
+    assert!(tabs.close(b));
+    assert_eq!(tabs.active().map(|t| t.id), Some(c));
+    assert_eq!(tabs.closed_count(), 1);
+    assert!(!tabs.close(b), "a closed tab cannot be closed again");
+    // Reopen: the tab comes back and is active.
+    let again = tabs.reopen_closed().expect("a closed tab");
+    assert_eq!(tabs.active().map(|t| t.id), Some(again));
+    assert_eq!(tabs.get(again), Some(&"b.md"));
+    // Reorder, as a tab drag does.
+    assert!(tabs.move_to(a, 2));
+    let order: Vec<&str> = tabs.tabs().iter().map(|t| t.payload).collect();
+    assert_eq!(order.len(), 3);
+    assert_eq!(order.last(), Some(&"a.md"));
+    // Move a tab to another window's list: taken without being recorded as closed, adopted and active there.
+    let mut other: TabList<&str> = TabList::new();
+    let closed_before = tabs.closed_count();
+    let taken = tabs.take(c).expect("an open tab");
+    assert_eq!(tabs.closed_count(), closed_before);
+    let moved = other.adopt(taken.payload);
+    assert_eq!(other.active().map(|t| t.id), Some(moved));
+    assert_eq!(other.get(moved), Some(&"c.md"));
+    assert_eq!(tabs.len(), 2);
+}
+
+#[test]
+fn req_win_5_closing_a_split_joins_the_panes_and_keeps_the_active_tab() {
+    use regolith_markdown_app_ui::tabs::TabList;
+    let mut first: TabList<&str> = TabList::new();
+    first.open("a.md");
+    let a2 = first.open("b.md");
+    first.activate(a2);
+    let mut second: TabList<&str> = TabList::new();
+    second.open("c.md");
+    let c2 = second.open("d.md");
+    second.activate(c2);
+    let kept = first.merge_from(&mut second).expect("the second pane had an active tab");
+    let order: Vec<&str> = first.tabs().iter().map(|t| t.payload).collect();
+    assert_eq!(order, ["a.md", "b.md", "c.md", "d.md"]);
+    assert!(second.is_empty());
+    assert_eq!(first.active().map(|t| t.id), Some(kept));
+    assert_eq!(first.get(kept), Some(&"d.md"));
+}
+
+#[test]
+fn req_win_5_a_layout_with_a_split_survives_the_save_and_load_conversion() {
+    use regolith_markdown_app_ui::panes::{Panes, clamp_ratio, from_node, ratio_from_drag, to_window_layout};
+    use regolith_markdown_vault_core::VaultPath;
+    use regolith_markdown_workspace::{PaneLayout, SplitDirection, TabLayout};
+    let tab = |p: &str| TabLayout {
+        path: VaultPath::new(p).expect("a valid path"),
+        mode: EditorMode::LivePreview,
+        selections: Vec::new(),
+        scroll: 0.0,
+        folds: Vec::new(),
+    };
+    // The user splits, then drags the divider to a third of the column.
+    let ratio = ratio_from_drag(0.5, -200.0, 1200.0);
+    assert!((ratio - (0.5 - 200.0 / 1200.0)).abs() < 1e-6);
+    let panes = Panes {
+        first: PaneLayout { tabs: vec![tab("a.md"), tab("b.md")], active: 1 },
+        second: Some((SplitDirection::Horizontal, ratio, PaneLayout { tabs: vec![tab("c.md")], active: 0 })),
+    };
+    let saved = to_window_layout(&panes, None);
+    let restored = from_node(&saved.root);
+    assert_eq!(restored.first.tabs.len(), 2);
+    assert_eq!(restored.first.active, 1);
+    let (direction, got, second) = restored.second.expect("the split comes back");
+    assert_eq!(direction, SplitDirection::Horizontal);
+    assert_eq!(got, clamp_ratio(ratio));
+    assert_eq!(second.tabs.len(), 1);
+}
+
+#[test]
+fn req_win_5_an_edit_in_one_view_reaches_the_other_view_of_the_note_exactly() {
+    use regolith_markdown_app_ui::sync::{CrMap, applied_to_editor_edits, edits_to_transaction, editor_text};
+    use regolith_markdown_editor_core::{Applied, EditDelta, Selection, Version};
+    // Two panes show one CRLF note. The user types a line break and a letter in the first.
+    let session = "one\r\ntwo\r\n";
+    let map = CrMap::from_session_text(session);
+    let tx = edits_to_transaction(
+        &[(3..3, "\n".to_string()), (4..4, "x".to_string())],
+        &map,
+        vec![Selection::caret(3)],
+        (5, 5),
+        false,
+    )
+    .expect("a transaction");
+    // The session text after the transaction: the break is a CRLF, nothing else changed.
+    let mut after = String::new();
+    let mut at = 0;
+    for c in &tx.changes {
+        after.push_str(&session[at..c.range.start]);
+        after.push_str(&c.insert);
+        at = c.range.end;
+    }
+    after.push_str(&session[at..]);
+    assert_eq!(after, "one\r\nx\r\ntwo\r\n");
+    // The second view gets the same change as edits on its LF text.
+    let applied = Applied {
+        old_version: Version(0),
+        new_version: Version(1),
+        deltas: tx.changes.iter().map(|c| EditDelta { range: c.range.clone(), new_len: c.insert.len() }).collect(),
+        selection: Vec::new(),
+    };
+    let edits = applied_to_editor_edits(&applied, &map, &after).expect("edits");
+    let mut other_view = editor_text(session);
+    for (range, text) in &edits {
+        other_view.replace_range(range.clone(), text);
+    }
+    assert_eq!(other_view, editor_text(&after));
+}
