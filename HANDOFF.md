@@ -15,6 +15,9 @@ statements are out of date, checked against the source on this date.
 - `crates/vault-core/tests/acceptance.rs`: new test `req_vlt_7_a_rename_matches_links_across_case_and_unicode_forms_and_leaves_other_links_alone`
   (AC-VLT-4). `docs/contributor/traceability.md` regenerated; `check_traceability.py` passes (189 requirements).
 - `CHANGELOG.md`: an "Unreleased" entry. The version is not bumped (that edits `Cargo.lock` by hand).
+- `scripts/check_duplicates.py` (new; no cargo): duplicate `fn` names in one `impl`, duplicate module-level items per file,
+  and `--impl-across TYPE FILE` for the same method in two `impl TYPE` blocks. Tested on planted duplicates. Clean on
+  the tree at the end of this session.
 
 **Checked and found already built (the older "not done" lists are stale for these)**
 
@@ -35,7 +38,7 @@ statements are out of date, checked against the source on this date.
   (`req_vlt_2`, `req_vlt_3` crash at every save step, `req_vlt_4` 10,000-file burst, `req_vlt_7` rename matrix). What
   is left is platform work: real macOS and Windows runs and CI (AC-VLT-5).
 
-**Decided 2026-11-05 (DECISIONS D98 to D100) and their status**
+**Decided 2026-11-05 (DECISIONS D98 to D101) and their status**
 
 - **PDF passwords (D100): built, not compiled.** `pdf-core/src/hayro_backend.rs` opens and renders with a password
   (`Pdf::new_with_password`, not yet checked against the crate). The window (`app-ui/src/window.rs`: `pdf_is_locked`,
@@ -52,69 +55,67 @@ statements are out of date, checked against the source on this date.
   `--features jpegxl` and fix the encoder body if the crate's API differs: check `encoder_builder`, `has_alpha`,
   `lossless`, `quality` (libjxl distance, not a 0-100 scale), and `encode::<u8, u8>` returning `data`. The feature test
   checks the output starts with a JPEG XL codestream or container signature.
-- **Tabs, splits, extra windows (D99): tabs built, not compiled; splits and extra windows not started.**
-  - Built: the tab list (`app-ui/src/tabs.rs`, with unit tests). In `window.rs`, the single `open`, `editor` and
-    `dirty` fields are replaced by `tabs: TabList<NoteTab>`; each `NoteTab` has its own note, editor (undo and caret),
-    dirty flag and scroll handle. Helpers: `tab`, `tab_mut`, `editor()`, `scroll()`, `open_ref()`, `is_dirty()`,
-    `add_tab`, `leave_active_tab` (saves before leaving, keeps the tab if the save fails), `switch_tab`, `new_tab`,
-    `close_tab` (the last close leaves a new blank tab), `reopen_closed_tab`, `open_graph_node_in_new_tab`, `tab_bar`.
-    Actions and keys: new tab (ctrl-t / cmd-t), close tab (ctrl-w / cmd-w), reopen closed tab (ctrl-shift-t /
-    cmd-shift-t). The graph's modifier-click for a new tab uses `open_graph_node_in_new_tab`.
-  - Check on the first build: the `Changed` handler finds its tab by comparing editor entities
-    (`t.payload.editor == *source`); the tab bar's click and close targets (sibling elements, not nested); that the
-    PDF pane closes when the tab changes (`after_tab_change` sets `pdf = None`, which is a known limit: the PDF is not
-    per tab); the outline folds are cleared per tab change; and the block provider is shared by all tabs (it uses the
-    window's shared queue and view cache, which is intended).
-  - Next: (1) splits: two tabs visible at once in the centre column (the centre would hold two editors, each with its
-    own scroll, and the focused one takes the keys); (2) extra windows: they need the session model of REQ-WIN-1 and
-    REQ-WIN-2 (one document per file, shared by every window), so that is a larger step after splits.
+- **Window ↔ session, splits, extra windows (D99, D101): written, not compiled, not run.** Decision D101 (corrected
+  option (b)) is recorded in DECISIONS.md. This section replaces the older "not started" and "open design question"
+  text, which was stale.
 
-- **Where the next session starts (read first).** The `workspace` crate already has the session model that REQ-WIN-1,
-  REQ-WIN-2 and REQ-WIN-5 need: `Session`, documents shared by every view, `attach_view`, `move_tab_to_new_window`,
-  `move_tab_to_window`, `open_vault_in_window`, and layouts (`VaultLayout`, `WindowLayout`, `PaneLayout`). Its tests are
-  the `req_win_5_*` cases in `crates/workspace/tests/acceptance.rs`. The app window does not use it: `app-ui` keeps its
-  own tab list (`tabs.rs`) and per-tab note state, and `foldstore.rs` says so. The integration is to make each `NoteTab`
-  a workspace view, have the window ask the `Session` for documents, and let splits and extra windows come from the
-  `Session` layout. Do this as one step with the tests in `workspace` as the spec. Splits in the window alone would
-  duplicate that model, so they are best built on it, not before it.
-- Also not started: a REQ-WIN-5 test for the window's tab commands. The `tabs.rs` unit tests cover the list, not the
-  window.
+  **What is built**
+  - `third_party/patches/` 6 to 9 (and the vendored source, `API.md` and tests to match): `regolith-exact-load` (ZG1:
+    `normalize_loaded` is the identity; `set_normalize_math_on_edit(false)` stops typing and paste from rewriting
+    `$$`), `regolith-edit-queue` (`take_edits`), `regolith-external-edit` (`apply_external_edit`),
+    `regolith-host-history` (`set_host_history`, `UndoRequested`/`RedoRequested`, `selection`, `set_selection`). The
+    pristine 0.11.2 crate plus all nine patches was checked to equal the vendored `src/` and `API.md`.
+  - `app-ui/src/sync.rs` (pure, unit tests including randomized round trips), `clock.rs`, `panes.rs` (pure, unit
+    tests). `Session` gained `list_files`, `read_file`, `resolve_link(from, target_text)`; `vault-core` gained
+    `resolve_wikilink`. The `workspace` crate's dependencies are unchanged (the crate graph forbids `md-syntax`).
+  - `window.rs`: the window holds a shared `Workspace` (`Rc<RefCell<Box<dyn Workspace>>>`), a window id and a session
+    id; no vault, no index. Each `NoteTab` has an `OpenNote { path, doc, view, map, version }`. Editor edits go to
+    the session as one transaction (`push_editor_edits`); undo and redo go through the session (`host_undo_redo`);
+    other views of the document in this window get exact deltas (`show_applied`); anything else (reload, merge, another
+    window) reloads the text (`reload_view`, `pump_session`). Save, conflict bar, close, reopen (closed tabs keep
+    their view, so undo survives), per-tab PDF pane and outline folds, task toggle as a real transaction, PDF reads,
+    link resolution and the graph's index all go through the session. Folds are stored through the session's layout.
+  - Splits: `OtherPane`, `split_active`, `switch_pane`, `close_split`, `note_columns` (ctrl-\, ctrl-shift-\, ctrl-alt-\;
+    graph shift-click). Extra windows: `open_new_window`, `move_active_tab_to_new_window`,
+    `move_active_tab_to_next_window`, `adopt_view` (ctrl-shift-n, ctrl-alt-n, ctrl-alt-w; graph alt-click).
+    Second launch: `acquire_instance` in `crates/app/src/main.rs`, `poll_requests` in `run_window` (every 250 ms),
+    `handle_launch_request`; `--new-window`. Layout: `save_layout`, `apply_layout` (AC-WIN-5); the blur trigger and
+    window geometry (REQ-WIN-9, REQ-WIN-6) are wired through `observe_window_activation` / `observe_window_bounds`.
 
-- **Integration plan, with the real calls (read before writing any window↔session code).** From
-  `crates/workspace/src/contract.rs`, trait `Session`:
-  - Open a tab's note: `open_document(&VaultPath) -> DocumentId`, then `attach_view(window, doc) -> ViewId`. The
-    `NoteTab` keeps its `ViewId` in place of `OpenNote`. `document_of(view)` and `views_of(doc)` answer which tabs
-    show a document.
-  - Text: `editor(doc) -> Option<&dyn Editor>` reads the document; `apply(view, Transaction) -> Applied` edits it;
-    `undo(view)` and `redo(view)` are per view.
-  - Caret and scroll per tab: `view_selections`, `set_view_selections`, `view_scroll`, `set_view_scroll`.
-  - Save: `save(doc) -> SaveResult`; `conflict(doc)` and `resolve_conflict` for a changed-on-disk note.
-  - Events: `pump()` then `events_after(cursor)`, replacing the window's direct `Changed` subscription for dirty state.
-  - Close a tab: `close_view(...)`. Rename a note: `plan_rename` and `rename`.
-  - Windows: `new_window` on the workspace (see the `req_win_5` tests) and `move_tab_to_window`.
-  - **Open design question, not decided:** `editor-core`'s `EditorState` owns its own text buffer. A document shared by
-    several views needs the editor to render and edit the session's `Editor` instead. Choose one: (a) `EditorState`
-    takes a handle to the session's document, or (b) the window keeps `EditorState` as a view over text it copies from
-    the session on each change. (a) is the spec's model; (b) is smaller but copies text. Decide this before writing
-    the window side, because it changes `editor-core`'s API.
-  - Compile first. The current window changes have never been built, so fix the compiler's errors before adding the
-    session layer, or the two sets of errors mix.
+  **Not built (needs a decision or the owner's machine)**
+  - Open another vault in a new or this window from the UI (`open_vault_in_window`): needs a folder picker. A new
+    window on another vault works from the command line (second launch).
+  - Dragging a tab out to make a window (REQ-WIN-5 SHOULD). A divider that can be dragged (the ratio is fixed at 0.5).
+    A tab strip for the unfocused pane; a PDF pane in the unfocused pane (it shows only the note).
+  - A rename command in the window: the window has no rename UI, so `plan_rename` / `rename` have no caller (the
+    session side is tested in `workspace`).
+  - A headless test for the window's tab commands (REQ-WIN-5): the pure parts are tested (`tabs.rs`, `sync.rs`,
+    `panes.rs`); the window methods are not testable without a window.
+  - Pending stubs stay: benchmarks, golden images, screen reader, macOS and Windows CI, `jpegxl` licence check.
 
-- **CORRECTION to the editor choice (read before deciding (a) or (b)).** The earlier recommendation assumed the
-  window's `EditorState` is `editor-core`'s `Editor`. It is not. The window uses the vendored `zorite-editor` fork,
-  `third_party/zorite-editor-0.11.2-regolith/src/lib.rs` (about 7,500 lines), which keeps the note as one
-  `content: String`, with 161 reads of `self.content`, 9 write sites, and its own `set_block_provider` patch (D77,
-  `third_party/patches/`). The workspace session holds each document as a `Box<dyn editor_core::Editor>` (one per
-  document) and each view's selections and scroll separately (`workspace/src/session.rs`), so the session side fits
-  option (a) already. The cost is on the window side:
-  - (a) makes the zorite text store go through the session: a `TextStore` trait inside zorite-editor, the 161 reads and
-    9 writes routed through it, and undo kept by the session. Large, touches a vendored crate, and needs a compile and
-    the zorite tests (14) to confirm nothing changed.
-  - (b) keeps zorite's string and copies text to and from the session on each change. Smaller, but two copies, and
-    undo is split between zorite and the session.
-  - Decision needed from the owner, with the facts above. Nothing for the session side is blocked on this choice.
-- Step 1 of (a) (the `TextStore` trait with a default that behaves exactly as today) was **not** started: it changes
-  the vendored editor and cannot be compiled here.
+  **Known limits**
+  - A change that carries no deltas (reload from disk, merge, an edit in another window) reloads the editor's text
+    in full and restores the selection. A closed tab's editor is reloaded when it is reopened.
+  - A CRLF document reads its line-break map again after every edit (one pass); edits with several views of one
+    document copy the full text once per edit. A lone `\r` is ordinary text and is left as it is.
+  - `foldstore.rs` is no longer used by the window (folds go through the session); it stays for its own tests.
+  - `check_arch.py` needs cargo and was not run; no manifest edge changed in the end.
+
+  **Check on the first build, in priority order**
+  1. `window.rs` was not compiled before this session either (it had a stale `self.open` in `follow_wiki_link`). Expect
+     errors: closure lifetimes in `with_session`, borrows around `slot_mut`, `all_tabs` (`impl Iterator` borrowing
+     `self`), `Entity::update` / `read` calls, `open_root_window` inside `cx.update`, `WindowHandle::update` from
+     `handle_launch_request` and `adopt_view`, `ScrollHandle::offset` / `set_offset`, `Window::window_bounds`,
+     `observe_window_bounds`, `observe_window_activation`.
+  2. The zorite crate with patches 6 to 9: the `[gpui::test]` cases (private field access from the tests module),
+     and that every edit path really calls `record_edit` before it changes `content` (checked by reading, not run).
+  3. `sync.rs`, `panes.rs`, `clock.rs` and the new workspace test `req_win_1_a_window_lists_reads_and_resolves_through_the_session`.
+  4. CRLF: open a CRLF note, type Enter and a character, undo and redo, and compare the bytes on disk.
+  5. Performance: the double parse per keystroke (the editor and the session each see the edit) against the 16 ms p99
+     budget at 1 MB; per-view text memory against the 20 MB extra-window budget (AC-WIN-3).
+  6. Key bindings (`ctrl-\`, `ctrl-alt-\`, `ctrl-alt-n`, `ctrl-alt-w`) may be taken by the desktop; they were not tried.
+  7. Layout: close and reopen with two panes and two windows; the geometry restore is best effort on Wayland.
+  8. `Cargo.lock` was not edited (no dependency was added in the end).
 
 ## 0. Read this first: a rule was broken in this session
 

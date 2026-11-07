@@ -323,6 +323,14 @@ pub fn with_text(self, text: impl Into<String>) -> Self
 Builder: start with `text`, caret at offset 0. Does not touch undo history
 (there is none yet).
 
+**Regolith change (ZG1):** the text is kept **exactly as given**. Upstream
+rewrote words-attached `$$` forms onto their own lines on load and saved the
+change on the first edit; this fork does not. A `$$` form that upstream would
+have normalized renders as written. Line endings are not touched either: a
+`\r\n` stays two bytes, and the editor lays out `\n`-based rows, so a host that
+loads CRLF text should hand the editor LF text and map offsets at its own
+boundary (Regolith's `app-ui::sync` does).
+
 #### `with_placeholder`
 
 ```rust
@@ -362,6 +370,7 @@ Replace the whole document — a **programmatic load**, not a user edit.
 **Guarantees & edge cases**
 
 - Caret resets to offset 0; any selection and IME marked text are dropped.
+- The text is kept byte for byte (Regolith ZG1); `editor.text() == text` afterwards.
 - **Clears the undo/redo history** — the load isn't undoable to the prior
   document. Use [`replace_range`](#replace_range) to write back an edit that
   should be undoable.
@@ -396,6 +405,87 @@ as a normal undo step instead of clobbering history.
   drop).
 - Does **not** emit `Changed` — the host made the edit.
 - Caret lands at `range.start + text.len()`; selection collapses.
+
+#### `take_edits` / `has_pending_edits` (Regolith)
+
+```rust
+pub fn take_edits(&mut self) -> Vec<(Range<usize>, String)>
+pub fn has_pending_edits(&self) -> bool
+```
+
+The host-sync edit queue. Every edit path records `(range, replacement)` just
+before it changes the text, in the coordinates of the text *at that moment*,
+so replaying the queue in order on the text as it was at the previous call
+gives `text()` now. Covers typing, IME, paste, formatting commands, the table
+and checkbox widgets, the callout default command and `replace_range`.
+
+- Call after `EditorEvent::Changed` and after any host call that edits
+  (`replace_range` does not emit `Changed`).
+- `set_text` and `with_text` clear the queue. `apply_external_edit` does not
+  add to it.
+- Snapshot restore (the built-in undo) cannot be described as an edit and
+  clears the queue; hosts that need exact deltas use
+  [`set_host_history(true)`](#set_host_history).
+
+#### `apply_external_edit` (Regolith)
+
+```rust
+pub fn apply_external_edit(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>)
+```
+
+Change the text on the host's behalf, to show an edit that was made somewhere
+else (another view of the same document, or the host's own undo). Unlike
+[`replace_range`](#replace_range) it records **no undo step**, emits **no**
+`Changed`, adds **nothing** to the [`take_edits`](#take_edits--has_pending_edits-regolith)
+queue, and does not move the caret to the end of the inserted text.
+
+- This view's caret and selection are mapped through the edit: an offset before
+  the range, or exactly at its start, stays; one after it shifts by the length
+  difference; one inside a replaced range moves to the end of the new text.
+- The IME marked range is dropped if the edit touches it, shifted otherwise.
+- Diagnostics are remapped as for any edit.
+- Works while read-only (the host is editing, not the user).
+- `range` is clamped to the document and snapped to `char` boundaries.
+
+A host that wants a different caret afterwards sets it with `set_cursor`.
+
+#### `set_host_history` / `host_history` (Regolith)
+
+```rust
+pub fn set_host_history(&mut self, on: bool)
+pub fn host_history(&self) -> bool
+```
+
+Hand undo and redo to the host. On: the editor keeps **no** snapshots (upstream
+keeps up to 256 full copies of the text) and the Undo and Redo actions emit
+`EditorEvent::UndoRequested` / `EditorEvent::RedoRequested` and change nothing.
+The host undoes in its own document and shows the result with
+[`apply_external_edit`](#apply_external_edit-regolith). Turning it on clears the
+built-in stacks. Off (default): upstream behaviour. `take_edits` keeps working
+in both modes.
+
+#### `selection` / `set_selection` (Regolith)
+
+```rust
+pub fn selection(&self) -> (usize, usize)
+pub fn set_selection(&mut self, anchor: usize, head: usize, cx: &mut Context<Self>)
+```
+
+The selection as `(anchor, head)`; `head` is the caret. `set_selection` clamps
+and snaps both offsets down to a `char` boundary, emits no event, and drops any
+IME marked range. For hosts that keep selections per view.
+
+#### `set_normalize_math_on_edit` / `normalizes_math_on_edit` (Regolith)
+
+```rust
+pub fn set_normalize_math_on_edit(&mut self, on: bool)
+pub fn normalizes_math_on_edit(&self) -> bool
+```
+
+Upstream rewrites words-attached `$$` forms around the caret when the user
+types a word boundary or pastes text containing `$$`. That changes bytes the
+user did not type. Default `true` (upstream behaviour); a host that must keep
+every other byte (Regolith, INV-RT) passes `false`.
 
 ### Inline color
 

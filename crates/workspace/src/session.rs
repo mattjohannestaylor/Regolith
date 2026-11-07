@@ -13,7 +13,7 @@ use regolith_markdown_index::{
     Change as IndexChange, Index, IndexError, IndexOptions, IndexSource, SourceFile, open_index,
 };
 use regolith_markdown_vault_core::{
-    CivilDate, DayDirection, Fingerprint, RecoveryEntry, RenamePlan, RenameReport, SaveOutcome,
+    CivilDate, DayDirection, FileEntry, Fingerprint, NoteFile, RecoveryEntry, RenamePlan, RenameReport, Resolution, SaveOutcome,
     TemplateContext, Vault, VaultError, VaultEvent, VaultPath, daily_note_path, expand_template,
     merge_template_frontmatter, neighbour_daily_note, open_vault, path_is_ignored,
 };
@@ -1241,6 +1241,18 @@ impl Session for SessionImpl {
 
     fn index(&self) -> &dyn Index {
         self.index.as_ref()
+    }
+
+    fn list_files(&self) -> Result<Vec<FileEntry>, WorkspaceError> {
+        self.vault.list().map_err(WorkspaceError::Vault)
+    }
+
+    fn read_file(&self, path: &VaultPath) -> Result<NoteFile, WorkspaceError> {
+        self.vault.read(path).map_err(WorkspaceError::Vault)
+    }
+
+    fn resolve_link(&self, from: &VaultPath, target: &str) -> Resolution {
+        regolith_markdown_vault_core::resolve_wikilink(&*self.vault, from, target)
     }
 
     fn vcs(&mut self) -> Option<&mut dyn Vcs> {

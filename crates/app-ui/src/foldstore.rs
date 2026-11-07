@@ -1,8 +1,9 @@
 //! Heading folds and callout states per note, kept in `.regolith/state.toml` (REQ-ED-13, D92). The fold state never lives in the note, so a
 //! fold never edits a note the user did not edit (INV-NOWRITE).
 //!
-//! The window has no workspace `Session`, so it reads and writes the layout file itself, with the workspace's TOML
-//! functions. Two rules keep other data safe:
+//! Older route: before the window used the workspace `Session` (D101) it read and wrote the layout file itself, with
+//! the workspace's TOML functions. The window now stores folds through the session's layout; this module stays for
+//! its own tests. Two rules kept other data safe:
 //! - A file that exists but does not read is never overwritten. It may hold another version's data, so the save
 //!   reports the error and writes nothing.
 //! - Unchanged folds write nothing, so the file does not churn.

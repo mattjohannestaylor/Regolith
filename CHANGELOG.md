@@ -5,10 +5,10 @@ per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there an
 
 ## Unreleased
 
-Window ↔ session integration: not started. The window's editor is the vendored zorite-editor, not editor-core; the
-choice between a text store inside zorite-editor and a copy-based sync is open (HANDOFF section 00).
+Window ↔ session integration (D101): written, not compiled, not run (D54). The window no longer holds a vault or an
+index; each tab is a view onto a document of the vault's session. See HANDOFF section 00 for what to check first.
 
-Decisions D98 to D100 (see DECISIONS.md). Written, not compiled (D54).
+Decisions D98 to D101 (see DECISIONS.md). Written, not compiled (D54).
 
 - PDF passwords: the viewer asks for a password when a PDF is locked and retries with it. A wrong password says so.
   The password is never logged. The old test that expected "no password support" now expects a password to be ignored
@@ -16,9 +16,20 @@ Decisions D98 to D100 (see DECISIONS.md). Written, not compiled (D54).
 - Image conversion: JPEG XL is a conversion target (`RasterFormat::JpegXl`, extension `jxl`). Its encoder is behind
   the `jpegxl` feature (`jpegxl-rs` 0.16.0, optional, off by default). Without the feature a conversion to JPEG XL refuses
   and writes nothing. The licence is not checked yet (HANDOFF section 00).
-- Tabs: the tab list (`app-ui::tabs`, unit tests) is wired into the window. Each tab has its own note, editor (undo and
-  caret), dirty flag and scroll. New tab, close tab and reopen closed tab (ctrl-t, ctrl-w, ctrl-shift-t). A graph
-  modifier-click opens a note in a new tab. Splits and extra windows are not built yet (HANDOFF section 00).
+- Tabs: the tab list (`app-ui::tabs`, unit tests) is wired into the window. Each tab is a view of a document in the
+  session: undo, dirty state, save, conflicts, selections and scroll come from the session, so two tabs on one note
+  share text and undo. New tab, close tab and reopen closed tab (ctrl-t, ctrl-w, ctrl-shift-t). The PDF pane and the
+  outline folds are per tab.
+- Splits: the centre column can hold two panes (ctrl-\ side by side, ctrl-shift-\ one above the other, ctrl-alt-\
+  to switch, a button to close). A graph shift-click opens the note in a split.
+- Extra windows: ctrl-shift-n opens another window on the vault; ctrl-alt-n moves the active tab to a new window,
+  ctrl-alt-w to the next window; a graph alt-click opens a note in a new window. A second launch of the program hands
+  its request to the running one (`--new-window` forces a new window).
+- Layout: windows, panes, tabs, active tab, selections, scroll, split and window geometry are saved in
+  `.regolith/state.toml` through the session and restored on start (AC-WIN-5). Folds use the same file.
+- Editor patches (zorite, patches 6 to 9): exact load (ZG1), edit queue, external edits, host-owned history.
+- Session: `list_files`, `read_file`, `resolve_link`; `vault_core::resolve_wikilink`. Conflicts show a bar with three
+  choices. A window's focus and bounds go to the session (blur snapshot, REQ-WIN-9).
 
 Fix: `BlockRenderer::set_timeout` was defined twice in one `impl` block (`crates/blocks/src/service.rs`); the duplicate
 is removed. Written, not compiled (D54). See HANDOFF.md section 00 for the status of the older "not done" lists.

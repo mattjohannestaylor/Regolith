@@ -27,7 +27,7 @@ use regolith_markdown_blocks::DEFAULT_BLOCK_TIMEOUT;
 use regolith_markdown_editor_ui::{EditorPalette, syntax_style};
 use regolith_markdown_syntax::scan;
 use regolith_markdown_vault_core::{
-    Fingerprint, FileKind, Resolution, SaveOutcome, Vault, VaultOptions, VaultPath, open_vault,
+    FileKind, Resolution, VaultPath,
 };
 use zorite_editor::{EditorEvent, EditorState};
 
@@ -41,8 +41,14 @@ use crate::blockviews::{BlockViews, CardAction, CardState, toggle_task_bytes, vi
 use crate::tabs::{TabId, TabList};
 use crate::graphview::{self, LinkTo, NoteEntry};
 use crate::graphnav::{self, ClickAction, Viewport};
-use regolith_markdown_index::{Index, IndexOptions, open_index};
-use regolith_markdown_workspace::FsSource;
+use regolith_markdown_editor_core::{Selection, Version};
+use regolith_markdown_workspace::{
+    ConflictChoice, DocumentId, EventSeq, Geometry, LaunchRequest, OpenedWindow, PrimaryInstance, SaveResult, Session, SplitDirection, TabLayout, VaultLayout, WindowLayout, SessionEvent, SessionId, SessionOptions, UnsavedChoice,
+    ViewId, WindowId, Workspace, WorkspaceError, WorkspaceOptions, new_workspace,
+};
+use crate::clock::SystemClock;
+use crate::panes::{self, Panes};
+use crate::sync::{self, CrMap};
 use crate::shell::{list_view, radius};
 use regolith_markdown_graph::{CancelToken, Direction, GraphData, LARGE_GRAPH_NODES, Layout, LargeGraphNotice, LayoutOptions, NodeKind, Point, Positions, new_layout, positions_from_text, positions_to_text};
 use crate::graphfilter;
@@ -55,13 +61,14 @@ use crate::filetree::{FileTreeState, RowKind, TreeAction};
 use crate::icons::icon;
 use crate::outline::{build_outline, outline_rows, toggle_collapsed};
 
-actions!(regolith, [SaveNote, ShowLocalGraph, CycleEditorMode, CalloutCollapsed, CalloutOpen, NewTab, CloseTab, ReopenClosedTab]);
+actions!(regolith, [SaveNote, ShowLocalGraph, CycleEditorMode, CalloutCollapsed, CalloutOpen, NewTab, CloseTab, ReopenClosedTab, SplitRight, SplitDown, SwitchPane, CloseSplit, NewWindow, MoveTabToNewWindow, MoveTabToNextWindow]);
 
 /// How long the keyboard must rest before an edited note is written (D60). Autosave is on by default; a
 /// setting for it comes with the settings screen.
 const AUTOSAVE_MS: u64 = 2000;
 
 /// What the window needs to start.
+#[derive(Clone)]
 pub struct LaunchOptions {
     /// Where this run's log goes; `None` means [`default_log_dir`].
     pub log_dir: Option<PathBuf>,
@@ -237,9 +244,68 @@ impl Render for BlockCard {
     }
 }
 
+/// The workspace of this process, shared by every window (D99, D101). The UI is one thread, so a `RefCell` is enough;
+/// no borrow is ever held across a call that can reach it again (`with_session` takes a closure for that reason).
+pub type SharedWorkspace = Rc<RefCell<Box<dyn Workspace>>>;
+
+/// The process's open windows by their workspace id, to focus one, hand it a tab, or open a note in it (REQ-WIN-4,
+/// REQ-WIN-5).
+type WindowRegistry = Rc<RefCell<std::collections::HashMap<WindowId, gpui::WindowHandle<RootView>>>>;
+
+/// Milliseconds since the process started: the clock the session's focus and snapshot timers use.
+fn now_ms() -> u64 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+/// A window's place and size, for the layout file (REQ-WIN-6).
+fn geometry_of(window: &Window) -> Geometry {
+    let (b, maximized) = match window.window_bounds() {
+        WindowBounds::Windowed(b) => (b, false),
+        WindowBounds::Maximized(b) | WindowBounds::Fullscreen(b) => (b, true),
+    };
+    Geometry {
+        x: f32::from(b.origin.x) as i32,
+        y: f32::from(b.origin.y) as i32,
+        width: f32::from(b.size.width).max(0.0) as u32,
+        height: f32::from(b.size.height).max(0.0) as u32,
+        maximized,
+    }
+}
+
+/// What a window is given by the process to start: the shared workspace and the result of opening its vault in it.
+struct Shared {
+    ws: SharedWorkspace,
+    opened: Result<OpenedWindow, WorkspaceError>,
+    /// The layout saved for this window, to restore (AC-WIN-5).
+    restore: Option<WindowLayout>,
+    /// The current layout of every window of the process, so one save writes them all (REQ-ED-13).
+    layouts: Rc<RefCell<std::collections::BTreeMap<WindowId, WindowLayout>>>,
+    /// The process's windows (shared).
+    windows: WindowRegistry,
+}
+
+/// The second pane of a split (REQ-WIN-5, D99). The window's `tabs` always hold the focused pane, so everything that
+/// works on the active tab works on the focused pane; focusing the other pane swaps the two lists.
+struct OtherPane {
+    tabs: TabList<NoteTab>,
+    direction: SplitDirection,
+    /// The first (left or top) pane's share of the column.
+    ratio: f32,
+    /// `RootView::tabs` currently holds the second (right or bottom) pane.
+    focused_is_second: bool,
+}
+
+/// The note a tab shows: its document in the session, this tab's view of it, and what the sync layer needs to keep
+/// the editor's text and the document's text in step (REQ-WIN-1, REQ-WIN-2, D101).
 struct OpenNote {
     path: VaultPath,
-    fingerprint: Fingerprint,
+    doc: DocumentId,
+    view: ViewId,
+    /// Offsets of the document's text against the editor's text (identity unless the file has CRLF breaks).
+    map: CrMap,
+    /// The document version the editor's text is at; a newer one means the editor must load the text again.
+    version: Version,
 }
 
 /// One tab: its note, its editor (with its own undo history and caret), whether its text has unsaved changes, and
@@ -247,8 +313,11 @@ struct OpenNote {
 struct NoteTab {
     open: Option<OpenNote>,
     editor: Entity<EditorState>,
-    dirty: bool,
     scroll: ScrollHandle,
+    /// The PDF in this tab's pane, while another tab is active (REQ-WIN-5; the active tab's is `RootView::pdf`).
+    pdf: Option<PdfPane>,
+    /// This tab's folded outline entries, while another tab is active (the active tab's is `RootView::collapsed`).
+    collapsed: BTreeSet<Vec<usize>>,
 }
 
 /// The steps a graph is laid out with when it opens (REQ-GRPH-3).
@@ -556,16 +625,34 @@ fn page_picture(page: &PageImage, dark: bool) -> Option<Arc<RenderImage>> {
 }
 
 struct RootView {
-    vault: Option<Box<dyn Vault>>,
+    /// The process's workspace, shared with every other window (D99).
+    ws: SharedWorkspace,
+    /// This window and its vault session in the workspace. `None` when the vault did not open.
+    window_id: Option<WindowId>,
+    session_id: Option<SessionId>,
+    /// The last session event this window has seen (REQ-WIN-8).
+    event_cursor: EventSeq,
+    /// The unfocused pane, when the centre column is split (REQ-WIN-5).
+    other: Option<OtherPane>,
+    /// A saved layout is being restored: tab changes do not write the layout until it is whole.
+    restoring: bool,
+    /// How this window was launched, to open more windows like it (REQ-WIN-6).
+    launch: LaunchOptions,
+    /// The process's windows, and this window's place and size (REQ-WIN-4, REQ-WIN-6).
+    windows: WindowRegistry,
+    geometry: Option<Geometry>,
+    /// The layout of every window of the process (shared), and the one last written for this window.
+    layouts: Rc<RefCell<std::collections::BTreeMap<WindowId, WindowLayout>>>,
+    last_layout: Option<WindowLayout>,
+    /// The views of closed tabs, oldest first, kept attached so a reopened tab keeps its undo history (BV-2).
+    closed_views: Vec<ViewId>,
     /// The vault's folder. `.regolith/state.toml` (REQ-ED-13) is kept beneath it.
     vault_root: PathBuf,
     /// The PDF in the pane, when one is open (REQ-PDF-1).
     pdf: Option<PdfPane>,
     /// The window is dark: PDF pages are inverted (REQ-PDF-1).
     dark: bool,
-    /// The index of the vault, which the graph reads (REQ-GRPH-1). `None` when it did not open.
-    index: Option<Box<dyn Index>>,
-    /// When the index was last brought up to date with the folder (REQ-GRPH-4).
+    /// When the session was last asked to bring its index up to date for an open graph (REQ-GRPH-4).
     index_checked: Instant,
     files: Vec<VaultPath>,
     tree: FileTreeState,
@@ -624,8 +711,293 @@ impl RootView {
         self.tab().open.as_ref()
     }
 
+    /// Whether the active tab's document has unsaved changes. The session keeps this (REQ-WIN-1), not the window.
     fn is_dirty(&self) -> bool {
-        self.tab().dirty
+        self.tab_dirty(self.tab())
+    }
+
+    fn tab_dirty(&self, tab: &NoteTab) -> bool {
+        tab.open
+            .as_ref()
+            .and_then(|o| self.with_session(|s| s.document(o.doc).map(|d| d.dirty)))
+            .flatten()
+            .unwrap_or(false)
+    }
+
+    /// Run `f` on this window's session; `None` when the vault did not open. The workspace is borrowed only for the
+    /// call, so `f` must not reach the workspace again.
+    fn with_session<R>(&self, f: impl FnOnce(&mut dyn Session) -> R) -> Option<R> {
+        let id = self.session_id?;
+        let mut ws = self.ws.borrow_mut();
+        ws.session_mut(id).map(f)
+    }
+
+    /// The open tab that shows `view`. Tabs closed for reopening are not reachable here; they are loaded again when
+    /// reopened (`reopen_closed_tab`).
+    fn slot_mut(&mut self, view: ViewId) -> Option<&mut NoteTab> {
+        let shows = |p: &NoteTab| p.open.as_ref().is_some_and(|o| o.view == view);
+        if self.tabs.tabs().iter().any(|t| shows(&t.payload)) {
+            self.tabs.tabs_mut().iter_mut().map(|t| &mut t.payload).find(|p| shows(p))
+        } else {
+            self.other.as_mut().and_then(|o| o.tabs.tabs_mut().iter_mut().map(|t| &mut t.payload).find(|p| shows(p)))
+        }
+    }
+
+    /// Every open tab of the window, the focused pane's first.
+    fn all_tabs(&self) -> impl Iterator<Item = &NoteTab> {
+        self.tabs
+            .tabs()
+            .iter()
+            .map(|t| &t.payload)
+            .chain(self.other.iter().flat_map(|o| o.tabs.tabs().iter().map(|t| &t.payload)))
+    }
+
+    /// The note shown by the tab whose editor is `editor`, in either pane.
+    fn open_of_editor(&self, editor: &Entity<EditorState>) -> Option<&OpenNote> {
+        self.all_tabs().find(|t| t.editor == *editor).and_then(|t| t.open.as_ref())
+    }
+
+    /// Load the document's text into the tab's editor again, with its selection (D101). Used when a delta cannot be
+    /// shown (a line break would be cut), when the document changed from outside (reload, merge) and when a closed
+    /// tab is reopened.
+    fn reload_view(&mut self, view: ViewId, cx: &mut Context<Self>) {
+        let loaded = self
+            .with_session(|s| {
+                let doc = s.document_of(view)?;
+                let text = s.editor(doc)?.text();
+                let version = s.document(doc)?.version;
+                Some((text, version, s.view_selections(view)))
+            })
+            .flatten();
+        let Some((text, version, selections)) = loaded else {
+            return;
+        };
+        let map = CrMap::from_session_text(&text);
+        let editor_text = sync::editor_text(&text);
+        let selection = selections.first().map(|sel| map.selection_to_editor(sel));
+        let Some(tab) = self.slot_mut(view) else {
+            return;
+        };
+        if let Some(open) = tab.open.as_mut() {
+            open.map = map;
+            open.version = version;
+        }
+        let editor = tab.editor.clone();
+        editor.update(cx, |ed, cx| {
+            ed.set_text(editor_text, cx);
+            if let Some((anchor, head)) = selection {
+                ed.set_selection(anchor, head, cx);
+            }
+        });
+        self.log.event("sync", "the editor loaded the document's text again");
+        cx.notify();
+    }
+
+    /// Give the session what the user did in `source` since the last call: the editor's queued edits become one
+    /// transaction on this tab's view (REQ-WIN-2, REQ-ED-11). Returns false when the tab has no document (an empty
+    /// tab) or the edits could not be applied, in which case the editor loads the document's text again.
+    fn push_editor_edits(&mut self, source: &Entity<EditorState>, cx: &mut Context<Self>) -> bool {
+        if !self.all_tabs().any(|t| t.editor == *source) {
+            return false;
+        }
+        let (edits, selection, keystroke) =
+            source.update(cx, |ed, _| (ed.take_edits(), ed.selection(), ed.last_edit_was_keystroke()));
+        if edits.is_empty() {
+            return true;
+        }
+        let Some((view, doc, map)) = self.open_of_editor(source).map(|o| (o.view, o.doc, o.map.clone())) else {
+            return false;
+        };
+        let before = self.with_session(|s| s.view_selections(view)).unwrap_or_default();
+        let tx = match sync::edits_to_transaction(&edits, &map, before, selection, keystroke) {
+            Ok(tx) => tx,
+            Err(e) => {
+                self.log.event("error", &format!("edits did not become a transaction: {e:?}"));
+                self.reload_view(view, cx);
+                return false;
+            }
+        };
+        let rebuild = sync::map_needs_rebuild(&map, &tx);
+        let applied = match self.with_session(|s| s.apply(view, tx)) {
+            Some(Ok(applied)) => applied,
+            other => {
+                self.log.event("error", &format!("the session refused an edit: {:?}", other.map(|r| r.map(|_| ()))));
+                self.reload_view(view, cx);
+                return false;
+            }
+        };
+        let others = self.with_session(|s| s.views_of(doc).len()).unwrap_or(1) > 1;
+        if rebuild || others {
+            self.show_applied(doc, &applied, Some(view), cx);
+        } else if let Some(open) = self.slot_mut(view).and_then(|t| t.open.as_mut()) {
+            // The common case: one view, no CRLF. Nothing to read back, so no copy of the text is made.
+            open.version = applied.new_version;
+        }
+        true
+    }
+
+    /// Show what the session applied to a document in every one of this window's views of it, except `skip` (the view
+    /// that made the edit, whose editor already has it). The text changes through `apply_external_edit`, so no
+    /// editor records it as its own edit; each view's selection then comes from the session, which mapped it
+    /// (REQ-WIN-2). A change that cannot be expressed as edits loads the text again instead.
+    fn show_applied(
+        &mut self,
+        doc: DocumentId,
+        applied: &regolith_markdown_editor_core::Applied,
+        skip: Option<ViewId>,
+        cx: &mut Context<Self>,
+    ) {
+        let views = self.with_session(|s| s.views_of(doc)).unwrap_or_default();
+        let Some(text) = self.with_session(|s| s.editor(doc).map(|e| e.text())).flatten() else {
+            return;
+        };
+        let has_cr = text.contains('\r');
+        for view in views {
+            let Some(old_map) = self.slot_mut(view).and_then(|t| t.open.as_ref().map(|o| o.map.clone())) else {
+                continue;
+            };
+            let new_map =
+                if old_map.is_identity() && !has_cr { old_map.clone() } else { CrMap::from_session_text(&text) };
+            let edits = if skip == Some(view) { Ok(Vec::new()) } else { sync::applied_to_editor_edits(applied, &old_map, &text) };
+            let selection = self
+                .with_session(|s| s.view_selections(view))
+                .and_then(|v| v.first().cloned())
+                .map(|sel| new_map.selection_to_editor(&sel));
+            let Some(tab) = self.slot_mut(view) else {
+                continue;
+            };
+            if let Some(open) = tab.open.as_mut() {
+                open.map = new_map;
+                open.version = applied.new_version;
+            }
+            let editor = tab.editor.clone();
+            match edits {
+                Ok(edits) => {
+                    if skip != Some(view) {
+                        editor.update(cx, |ed, cx| {
+                            for (range, replacement) in &edits {
+                                ed.apply_external_edit(range.clone(), replacement, cx);
+                            }
+                            if let Some((anchor, head)) = selection {
+                                ed.set_selection(anchor, head, cx);
+                            }
+                        });
+                    }
+                }
+                Err(e) => {
+                    self.log.event("sync", &format!("a delta could not be shown ({e:?}); loading the text again"));
+                    self.reload_view(view, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// The editor asked for an undo or a redo; the document's history is in the session (REQ-WIN-2: undo is per
+    /// document, so an edit made in another tab of the same note is undone first when it was the last).
+    fn host_undo_redo(&mut self, source: &Entity<EditorState>, redo: bool, cx: &mut Context<Self>) {
+        self.push_editor_edits(source, cx);
+        let Some((view, doc)) = self.open_of_editor(source).map(|o| (o.view, o.doc)) else {
+            return;
+        };
+        let result = self.with_session(|s| if redo { s.redo(view) } else { s.undo(view) });
+        match result {
+            Some(Ok(Some(applied))) => {
+                self.show_applied(doc, &applied, None, cx);
+                self.refresh_outline(cx);
+                self.schedule_autosave(cx);
+            }
+            Some(Ok(None)) => {}
+            other => self.log.event("error", &format!("undo or redo failed: {:?}", other.map(|r| r.map(|_| ())))),
+        }
+        cx.notify();
+    }
+
+    /// Keep the session's selection of this tab's view current, so `selection_before` of the next edit and the layout
+    /// file are right (REQ-WIN-2, REQ-ED-13). Pending edits go first, so the session's text is what the selection
+    /// is measured against.
+    fn store_selection(&mut self, source: &Entity<EditorState>, cx: &mut Context<Self>) {
+        if !self.push_editor_edits(source, cx) {
+            return;
+        }
+        let (anchor, head) = source.read(cx).selection();
+        let Some((view, selection)) =
+            self.open_of_editor(source).map(|o| (o.view, o.map.selection_to_session(anchor, head)))
+        else {
+            return;
+        };
+        self.with_session(|s| s.set_view_selections(view, vec![selection]));
+    }
+
+    /// The vault's files from the session (REQ-WIN-1: the window holds no vault of its own).
+    fn refresh_files(&mut self) {
+        let files = self.with_session(|s| {
+            s.list_files()
+                .map(|entries| {
+                    entries.into_iter().filter(|e| e.kind != FileKind::Folder).map(|e| e.path).collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        });
+        if let Some(files) = files {
+            self.files = files;
+        }
+    }
+
+    /// Bring the session up to date with the folder and show what changed from outside or in another window: a clean
+    /// document reloaded, a dirty one merged or put in conflict (REQ-VLT-5, REQ-WIN-8). Runs on the UI tick.
+    fn pump_session(&mut self, cx: &mut Context<Self>) {
+        let cursor = self.event_cursor;
+        let Some(events) = self.with_session(|s| {
+            // Snapshots whose time has come (REQ-WIN-9: per vault, not per window); errors are the session's to log.
+            let _ = s.run_due_snapshots(now_ms());
+            s.pump();
+            s.events_after(cursor)
+        }) else {
+            return;
+        };
+        let Some((last, _)) = events.last() else {
+            return;
+        };
+        self.event_cursor = *last;
+        let mut files_changed = false;
+        let mut docs: BTreeSet<DocumentId> = BTreeSet::new();
+        let mut conflicted: Option<DocumentId> = None;
+        for (_, event) in &events {
+            match event {
+                SessionEvent::FileChanged(_) => files_changed = true,
+                SessionEvent::DocumentReloaded(d) | SessionEvent::DocumentMerged(d) => {
+                    docs.insert(*d);
+                }
+                SessionEvent::DocumentConflict(d) => conflicted = Some(*d),
+                _ => {}
+            }
+        }
+        // A view whose document is at a version other than the one its editor shows is loaded again; the views that
+        // made the edit are already at the current version, so their own edits cause nothing here.
+        let mut stale: Vec<ViewId> = Vec::new();
+        for tab in self.all_tabs() {
+            let Some(open) = tab.open.as_ref() else {
+                continue;
+            };
+            let current = self.with_session(|s| s.document(open.doc).map(|d| d.version)).flatten();
+            if docs.contains(&open.doc) || current.is_some_and(|v| v != open.version) {
+                stale.push(open.view);
+            }
+        }
+        for view in stale {
+            self.reload_view(view, cx);
+        }
+        if files_changed {
+            self.refresh_files();
+        }
+        if let Some(doc) = conflicted {
+            let name = self
+                .with_session(|s| s.document(doc).map(|d| d.path.file_name().to_string()))
+                .flatten()
+                .unwrap_or_default();
+            self.status = self.msgf("status.conflict", &[("name", &name)]);
+        }
+        cx.notify();
     }
 
     /// A new editor for a tab, set up as the other tabs are: the markdown style, the current editing mode, the block
@@ -636,6 +1008,10 @@ impl RootView {
         let editor = cx.new(|cx| EditorState::new(window, cx).with_placeholder(placeholder));
         let (mode, style) = (self.editor_mode, self.markdown_style.clone());
         editor.update(cx, |ed, cx| {
+            // The session owns the text, the undo history and the dirty state (D101): the editor reports its edits,
+            // asks the host to undo and redo, and never rewrites a byte the user did not type (ZG1).
+            ed.set_host_history(true);
+            ed.set_normalize_math_on_edit(false);
             ed.set_read_only(mode == EditorMode::Reading, cx);
             if mode != EditorMode::Source {
                 ed.set_markdown_style(style, cx);
@@ -655,14 +1031,17 @@ impl RootView {
             this.log.event("editor", event_name(event));
             match event {
             EditorEvent::Changed => {
-                if let Some(tab) = this.tabs.tabs_mut().iter_mut().find(|t| t.payload.editor == *source) {
-                    tab.payload.dirty = true;
-                }
+                this.push_editor_edits(&source, cx);
                 this.refresh_outline(cx);
                 this.schedule_autosave(cx);
                 cx.notify();
             }
-            EditorEvent::SelectionChanged => cx.notify(),
+            EditorEvent::SelectionChanged => {
+                this.store_selection(&source, cx);
+                cx.notify();
+            }
+            EditorEvent::UndoRequested => this.host_undo_redo(&source, false, cx),
+            EditorEvent::RedoRequested => this.host_undo_redo(&source, true, cx),
             EditorEvent::OpenWikiLink(target) => this.follow_wiki_link(target.as_ref(), cx),
             EditorEvent::OpenLink(url) => {
                 // Web addresses go to the system; a link to a note in the vault opens it.
@@ -683,7 +1062,7 @@ impl RootView {
     /// Adds a tab with an empty note and makes it the active one.
     fn add_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> TabId {
         let editor = self.new_tab_editor(window, cx);
-        let id = self.tabs.open(NoteTab { open: None, editor, dirty: false, scroll: ScrollHandle::new() });
+        let id = self.tabs.open(NoteTab { open: None, editor, scroll: ScrollHandle::new(), pdf: None, collapsed: BTreeSet::new() });
         self.after_tab_change(window, cx);
         id
     }
@@ -707,12 +1086,26 @@ impl RootView {
     /// What changes with the active tab: the PDF pane closes, the outline and folds follow the note, and the editor
     /// takes the keyboard.
     fn after_tab_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.pdf = None;
-        self.collapsed.clear();
+        // The pane and the folded outline belong to the tab: the tab being shown brings its own back (REQ-WIN-5).
+        let tab = self.tab_mut();
+        let (pdf, collapsed) = (tab.pdf.take(), std::mem::take(&mut tab.collapsed));
+        self.pdf = pdf;
+        self.collapsed = collapsed;
         self.refresh_outline(cx);
         self.follow_active_note(cx);
         self.editor().update(cx, |ed, cx| ed.focus(window, cx));
+        if !self.restoring {
+            self.save_layout(false);
+        }
         cx.notify();
+    }
+
+    /// Put the active tab's PDF pane and folded outline back on the tab, before another tab is shown.
+    fn stash_active_tab(&mut self) {
+        let (pdf, collapsed) = (self.pdf.take(), std::mem::take(&mut self.collapsed));
+        let tab = self.tab_mut();
+        tab.pdf = pdf;
+        tab.collapsed = collapsed;
     }
 
     /// Makes another tab active (REQ-WIN-5). The current tab is saved first.
@@ -723,6 +1116,7 @@ impl RootView {
         if !self.leave_active_tab(cx) {
             return;
         }
+        self.stash_active_tab();
         if self.tabs.activate(id) {
             self.after_tab_change(window, cx);
         }
@@ -733,6 +1127,7 @@ impl RootView {
         if !self.leave_active_tab(cx) {
             return;
         }
+        self.stash_active_tab();
         self.add_tab(window, cx);
         self.log.event("tab", "new");
     }
@@ -744,8 +1139,22 @@ impl RootView {
         if is_active && !self.leave_active_tab(cx) {
             return;
         }
+        if is_active {
+            self.stash_active_tab();
+        } else if !self.save_tab(id, cx) {
+            return;
+        }
+        // The view stays attached while the tab can be reopened, so the document keeps its undo history (BV-2).
+        let view = self.tabs.get(id).and_then(|t| t.open.as_ref().map(|o| o.view));
         if !self.tabs.close(id) {
             return;
+        }
+        if let Some(view) = view {
+            self.closed_views.push(view);
+            if self.closed_views.len() > crate::tabs::REOPEN_LIMIT {
+                let oldest = self.closed_views.remove(0);
+                self.release_view(oldest);
+            }
         }
         self.log.event("tab", "closed");
         if self.tabs.is_empty() {
@@ -761,7 +1170,13 @@ impl RootView {
         if !self.leave_active_tab(cx) {
             return;
         }
+        self.stash_active_tab();
         if self.tabs.reopen_closed().is_some() {
+            // Its editor missed every edit made while it was closed; the document has them all.
+            if let Some(view) = self.tab().open.as_ref().map(|o| o.view) {
+                self.closed_views.retain(|v| *v != view);
+                self.reload_view(view, cx);
+            }
             self.log.event("tab", "reopened");
             self.after_tab_change(window, cx);
         }
@@ -777,6 +1192,7 @@ impl RootView {
         if is_note {
             self.close_graph();
             if self.leave_active_tab(cx) {
+                self.stash_active_tab();
                 self.add_tab(window, cx);
             }
             self.open_target(&RowTarget::Note { path: id.to_string() }, window, cx);
@@ -811,7 +1227,7 @@ impl RootView {
                     .as_ref()
                     .map(|o| o.path.file_name().to_string())
                     .unwrap_or_else(|| untitled.clone());
-                let label = if tab.payload.dirty { format!("{name}{unsaved_mark}") } else { name };
+                let label = if self.tab_dirty(&tab.payload) { format!("{name}{unsaved_mark}") } else { name };
                 let title = div()
                     .id(("tab-title", i))
                     .px(px(8.))
@@ -861,6 +1277,7 @@ impl RootView {
             .bg(rgb(p.surface))
             .children(tab_items)
             .child(new_button)
+            .children(self.close_split_button(cx))
     }
 }
 
@@ -875,7 +1292,7 @@ fn event_name(event: &EditorEvent) -> &'static str {
 }
 
 impl RootView {
-    fn new(options: LaunchOptions, log: Arc<AppLog>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(options: LaunchOptions, shared: Shared, log: Arc<AppLog>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let catalog = english_catalog();
         let themes = builtin_themes();
         let wanted = if options.dark { ThemeKind::Dark } else { ThemeKind::Light };
@@ -918,8 +1335,18 @@ impl RootView {
             dark: options.dark,
             editor_mode: regolith_markdown_editor_core::EditorMode::LivePreview,
             markdown_style,
-            vault: None,
-            index: None,
+            ws: shared.ws.clone(),
+            window_id: None,
+            session_id: None,
+            event_cursor: EventSeq::default(),
+            closed_views: Vec::new(),
+            other: None,
+            restoring: false,
+            launch: options.clone(),
+            windows: shared.windows.clone(),
+            geometry: shared.restore.as_ref().and_then(|l| l.geometry.clone()),
+            layouts: shared.layouts.clone(),
+            last_layout: None,
             index_checked: Instant::now(),
             files: Vec::new(),
             tree: FileTreeState::default(),
@@ -948,43 +1375,44 @@ impl RootView {
         );
         let log_path = view.log.path().display().to_string();
         view.status = view.msgf("status.log", &[("path", &log_path)]);
-        match open_vault(&options.vault_root, &VaultOptions::default()) {
-            Ok(vault) => {
-                view.files = vault
-                    .list()
-                    .map(|entries| {
-                        entries
-                            .into_iter()
-                            .filter(|e| e.kind != FileKind::Folder)
-                            .map(|e| e.path)
-                            .collect()
-                    })
+        match &shared.opened {
+            Ok(opened) => {
+                // The window is a view onto the vault's session (REQ-WIN-1); it holds no vault or index of its own.
+                view.window_id = Some(opened.window);
+                view.session_id = Some(opened.session);
+                view.refresh_files();
+                view.event_cursor = view
+                    .with_session(|s| s.events_after(EventSeq::default()).last().map(|(seq, _)| *seq))
+                    .flatten()
                     .unwrap_or_default();
                 view.log.event("vault", &format!("opened, {} files", view.files.len()));
-                view.vault = Some(vault);
                 // The block settings (REQ-BLK-3, REQ-QRY-7): the vault's settings file and the user's, over the defaults.
-        let (timeout, query_limit) = load_block_settings(&options.vault_root, &view.log);
-        view.blocks.borrow_mut().configure(timeout, query_limit);
-        // The index is what the graph reads. It lives in the vault's `.regolith/cache/index`, derived data.
-                let root = options.vault_root.clone();
-                match open_index(
-                    Box::new(FsSource { root: root.clone(), globs: Vec::new() }),
-                    &IndexOptions { cache_dir: Some(root.join(".regolith/cache/index")) },
-                ) {
-                    Ok(mut index) => {
-                        if let Err(e) = index.reconcile() {
-                            view.log.event("error", &format!("index update failed: {e:?}"));
-                        }
-                        view.index = Some(index);
-                    }
-                    Err(e) => view.log.event("error", &format!("index did not open: {e:?}")),
-                }
+                let (timeout, query_limit) = load_block_settings(&options.vault_root, &view.log);
+                view.blocks.borrow_mut().configure(timeout, query_limit);
             }
             Err(e) => {
                 view.log.event("error", &format!("vault did not open: {e:?}"));
                 view.status = view.msgf("status.vault_failed", &[("reason", &format!("{e:?}"))]);
             }
         }
+        if let Some(saved) = shared.restore.as_ref() {
+            view.apply_layout(saved, window, cx);
+        }
+        // Where the window sits is part of the layout (REQ-WIN-6); focus drives the session's blur snapshot
+        // (REQ-WIN-9), which fires when no window of the vault has focus.
+        view.geometry = Some(geometry_of(window));
+        cx.observe_window_bounds(window, |this, window, _cx| {
+            this.geometry = Some(geometry_of(window));
+            this.save_layout(false);
+        })
+        .detach();
+        cx.observe_window_activation(window, |this, window, _cx| {
+            let (active, id) = (window.is_window_active(), this.window_id);
+            if let Some(id) = id {
+                this.with_session(|s| s.window_focus_changed(id, active, now_ms()));
+            }
+        })
+        .detach();
         // The editor takes the keyboard from the start, so Ctrl+S and typing work before any click.
         view.editor().update(cx, |ed, cx| ed.focus(window, cx));
         // Drawings finish on a worker thread; this tick moves them into the cards (about 20 times a second
@@ -1003,7 +1431,17 @@ impl RootView {
         // window closes and returns true, so the close is never blocked.
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |_window, cx| {
-            weak.update(cx, |this, cx| this.remember_folds(cx)).ok();
+            weak.update(cx, |this, cx| {
+                this.remember_folds(cx);
+                this.save_layout(true);
+                // The session saves what is unsaved and is released with its last window (REQ-WIN-1).
+                if let Some(id) = this.window_id {
+                    this.windows.borrow_mut().remove(&id);
+                    let closed = this.ws.borrow_mut().close_window(id, Some(UnsavedChoice::Save));
+                    this.log.event("window", &format!("closed: {closed:?}"));
+                }
+            })
+            .ok();
             true
         });
         view
@@ -1039,31 +1477,23 @@ impl RootView {
     /// The whole graph of the index, with every kind of node. The view applies its scope and its filter, so the
     /// default still shows notes only (REQ-GRPH-1).
     fn graph_from_index(&self) -> GraphData {
-        let Some(index) = self.index.as_deref() else {
-            return GraphData::default();
-        };
-        let notes: Vec<NoteEntry> = index
-            .notes()
-            .into_iter()
-            .map(|info| {
-                let links = index
-                    .links_from(&info.path)
-                    .into_iter()
-                    .map(|row| LinkTo {
-                        target: row.target,
-                        target_text: row.target_text,
-                        kind: row.kind,
-                    })
-                    .collect();
-                NoteEntry {
-                    path: info.path,
-                    title: info.title,
-                    tags: info.tags,
-                    links,
-                }
-            })
-            .collect();
-        graphview::graph_from_notes(&notes)
+        self.with_session(|session| {
+            let index = session.index();
+            let notes: Vec<NoteEntry> = index
+                .notes()
+                .into_iter()
+                .map(|info| {
+                    let links = index
+                        .links_from(&info.path)
+                        .into_iter()
+                        .map(|row| LinkTo { target: row.target, target_text: row.target_text, kind: row.kind })
+                        .collect();
+                    NoteEntry { path: info.path, title: info.title, tags: info.tags, links }
+                })
+                .collect();
+            graphview::graph_from_notes(&notes)
+        })
+        .unwrap_or_default()
     }
 
     /// Opens the graph on the whole vault (REQ-GRPH-1).
@@ -1112,9 +1542,10 @@ impl RootView {
             .as_ref()
             .is_some_and(|g| g.data.nodes.iter().any(|n| n.id == id && n.kind == NodeKind::Note));
         let preview = if is_note {
-            self.vault
-                .as_ref()
-                .and_then(|v| VaultPath::new(&id).ok().and_then(|p| v.read(&p).ok()))
+            // A preview reads the note from disk through the session (it may be a note that is not open).
+            VaultPath::new(&id)
+                .ok()
+                .and_then(|p| self.with_session(|s| s.read_file(&p).ok()).flatten())
                 .map(|file| (id.clone(), graphfilter::preview_excerpt(&String::from_utf8_lossy(&file.bytes), 4, 200)))
         } else {
             None
@@ -1131,7 +1562,7 @@ impl RootView {
     /// applied when it finishes, unless a newer request has been made since.
     fn refresh_graph(&mut self, cx: &mut Context<Self>) {
         let full = self.graph_from_index();
-        let version = self.index.as_ref().map_or(0, |i| i.version());
+        let version = self.with_session(|s| s.index().version()).unwrap_or(0);
         let Some(g) = self.graph.as_mut() else {
             return;
         };
@@ -1161,7 +1592,7 @@ impl RootView {
         g.pending = true;
         let generation = g.generation;
         let key = graphnav::layout_cache_key(&data);
-        let root: Option<std::path::PathBuf> = self.vault.as_ref().map(|v| v.root().to_path_buf());
+        let root: Option<std::path::PathBuf> = self.session_id.map(|_| self.vault_root.clone());
         // The first layout of a graph starts from its cached positions when there are some (REQ-GRPH-7).
         let mut previous = if g.positions.is_empty() {
             root.as_deref().and_then(|r| read_layout_cache(r, &key)).unwrap_or_default()
@@ -1724,11 +2155,17 @@ impl RootView {
                         match graphnav::click_action(m.control || m.platform, m.shift, m.alt) {
                             ClickAction::Open => this.open_graph_node(&click_id, window, cx),
                             ClickAction::NewTab => this.open_graph_node_in_new_tab(&click_id, window, cx),
-                            other => {
-                                // Splits and extra windows are not built yet: the note opens in place.
-                                this.log.event("graph", &format!("{other:?} is not built yet; the note opens in place"));
-                                this.open_graph_node(&click_id, window, cx);
-                            }
+                            ClickAction::Split => match this.graph_note_path(&click_id) {
+                                Some(path) => {
+                                    this.close_graph();
+                                    this.split_active(SplitDirection::Horizontal, Some(path), window, cx);
+                                }
+                                None => this.log.event("graph", "node is not a note; nothing opens"),
+                            },
+                            ClickAction::NewWindow => match this.graph_note_path(&click_id) {
+                                Some(path) => this.open_new_window(Some(path), cx),
+                                None => this.log.event("graph", "node is not a note; nothing opens"),
+                            },
                         }
                     }))
                     .into_any_element(),
@@ -1827,8 +2264,9 @@ impl RootView {
         }
     }
 
-    /// Toggle a task from a query card, by the verified edit (REQ-TASK-6). The note is written
-    /// through the vault's fingerprint check, so a note changed on disk is never overwritten.
+    /// Toggle a task from a query card, by the verified edit (REQ-TASK-6). The edit is a transaction on the note's
+    /// document in the session, so a note open in a tab shows it at once, undo covers it, and the save goes through
+    /// the vault's fingerprint check (a note changed on disk is never overwritten).
     fn toggle_block_task(&mut self, task: &IndexedTask, cx: &mut Context<Self>) {
         let Ok(vp) = VaultPath::new(&task.path) else {
             self.log.event("task", "toggle refused: the task's note path is not valid");
@@ -1839,41 +2277,59 @@ impl RootView {
             self.log.event("task", "toggle refused: the note has unsaved edits; save it, then toggle again");
             return;
         }
+        let Some(window_id) = self.window_id else {
+            self.log.event("task", "toggle refused: no vault is open");
+            return;
+        };
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
         let today = Clock::from_unix(now, 0, Weekday::Monday).today;
-        let Some(vault) = self.vault.as_mut() else {
-            self.log.event("task", "toggle refused: no vault is open");
+        let Some(Ok((doc, view))) = self.with_session(|s| {
+            let doc = s.open_document(&vp)?;
+            let view = s.attach_view(window_id, doc)?;
+            Ok::<_, WorkspaceError>((doc, view))
+        }) else {
+            self.log.event("task", "toggle refused: the note could not be opened");
             return;
         };
-        let file = match vault.read(&vp) {
-            Ok(file) => file,
-            Err(e) => {
-                self.log.event("task", &format!("toggle refused: {e:?}"));
-                return;
-            }
-        };
-        let bytes = match toggle_task_bytes(&file.bytes, task, today) {
-            Ok(bytes) => bytes,
+        let old_text = self.with_session(|s| s.editor(doc).map(|e| e.text())).flatten().unwrap_or_default();
+        let change = match toggle_task_bytes(old_text.as_bytes(), task, today) {
+            Ok(bytes) => String::from_utf8(bytes).ok().and_then(|new_text| sync::diff_change(&old_text, &new_text)),
             Err(msg) => {
                 self.log.event("task", &msg);
+                self.release_view(view);
                 return;
             }
         };
-        match vault.save(&vp, &bytes, Some(&file.fingerprint)) {
-            Ok(SaveOutcome::Saved(_)) => {
+        let Some(change) = change else {
+            self.release_view(view);
+            return;
+        };
+        let tx = regolith_markdown_editor_core::Transaction::single(
+            change.range,
+            &change.insert,
+            Selection::caret(0),
+            regolith_markdown_editor_core::Origin::Command,
+        );
+        let applied = self.with_session(|s| s.apply(view, tx));
+        let saved = match applied {
+            Some(Ok(_)) => self.with_session(|s| s.save(doc)),
+            _ => None,
+        };
+        match (&applied, saved) {
+            (Some(Ok(applied)), Some(Ok(SaveResult::Saved | SaveResult::SavedAfterMerge | SaveResult::Unchanged))) => {
                 self.log.event("task", &format!("toggled line {} of {}", task.line + 1, task.path));
-                if open_here {
-                    self.open_note(&vp, cx);
-                }
+                self.show_applied(doc, applied, Some(view), cx);
             }
-            Ok(SaveOutcome::Conflict { .. }) => {
+            (Some(Ok(applied)), Some(Ok(SaveResult::Conflict))) => {
                 self.log.event("task", "toggle not written: the note changed on disk; refresh and try again");
+                self.show_applied(doc, applied, Some(view), cx);
             }
-            Err(e) => self.log.event("task", &format!("toggle not written: {e:?}")),
+            _ => self.log.event("task", "toggle not written"),
         }
+        self.release_view(view);
     }
 
     /// Start new block drawings, create their card views, and move finished drawings into the cards.
@@ -1881,14 +2337,17 @@ impl RootView {
     /// brought up to date every few seconds, so a note changed outside the app shows in the graph. The graph is
     /// laid out again only when the index changed.
     fn poll_graph_index(&mut self, cx: &mut Context<Self>) {
-        if self.graph.is_none() || self.index.is_none() || self.index_checked.elapsed() < GRAPH_CHECK_EVERY {
+        if self.graph.is_none() || self.session_id.is_none() || self.index_checked.elapsed() < GRAPH_CHECK_EVERY {
             return;
         }
         self.index_checked = Instant::now();
-        if let Some(index) = self.index.as_mut() {
-            let _ = index.reconcile();
-        }
-        let version = self.index.as_ref().map_or(0, |i| i.version());
+        // The session reads the folder's events and keeps its index current (REQ-WIN-1); the window only asks.
+        let version = self
+            .with_session(|s| {
+                s.pump();
+                s.index().version()
+            })
+            .unwrap_or(0);
         let stale = self.graph.as_ref().is_some_and(|g| g.index_version != version);
         if stale {
             self.refresh_graph(cx);
@@ -1896,6 +2355,7 @@ impl RootView {
     }
 
     fn tick_blocks(&mut self, cx: &mut Context<Self>) {
+        self.pump_session(cx);
         self.poll_graph_index(cx);
         let new = self.blocks.borrow_mut().take_new_requests();
         let had_new = !new.is_empty();
@@ -1939,7 +2399,7 @@ impl RootView {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(AUTOSAVE_MS)).await;
             this.update(cx, |this, cx| {
-                if this.edit_seq == seq && this.dirty {
+                if this.edit_seq == seq && this.is_dirty() {
                     this.log.event("autosave", "the keyboard rested; saving");
                     this.save(cx);
                 }
@@ -1957,36 +2417,60 @@ impl RootView {
         format_message(lookup(&self.catalog, id).unwrap_or(id), args)
     }
 
-    /// Keeps the fold state of the open note (headings and callouts) in `.regolith/state.toml` (REQ-ED-13, D92). It runs before the note's
-    /// text is replaced and before the note is saved. Nothing is written when the folds are unchanged. A failure
-    /// is logged and does not stop the note from opening: a fold is view state, not the user's text.
     fn remember_folds(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.open_ref().map(|o| o.path.clone()) else {
             return;
         };
         let editor = self.editor().read(cx);
-        let state = foldstore::NoteFoldState {
-            headings: editor.folded_headings(),
-            callouts: editor
-                .callout_folds()
-                .into_iter()
-                .map(|(key, collapsed)| CalloutFold { key, collapsed })
-                .collect(),
-        };
-        if let Err(reason) = foldstore::save_folds(&self.vault_root, &path, state) {
-            self.log.event("error", &format!("fold state of {} not saved: {reason}", path.as_str()));
+        let headings = editor.folded_headings();
+        let callouts: Vec<CalloutFold> = editor
+            .callout_folds()
+            .into_iter()
+            .map(|(key, collapsed)| CalloutFold { key, collapsed })
+            .collect();
+        // The layout file belongs to the session (REQ-ED-13, REQ-WIN-1). A file that cannot be read is never
+        // overwritten, and unchanged folds write nothing.
+        let saved = self.with_session(|s| -> Result<(), WorkspaceError> {
+            let Some(mut layout) = s.load_layout()? else {
+                if headings.is_empty() && callouts.is_empty() {
+                    return Ok(());
+                }
+                let mut layout = VaultLayout::default();
+                layout.set_folded_headings(&path, headings);
+                layout.set_callout_folds(&path, callouts);
+                return s.save_layout(&layout);
+            };
+            if layout.folded_headings(&path) == headings.as_slice() && layout.callout_folds(&path) == callouts.as_slice() {
+                return Ok(());
+            }
+            layout.set_folded_headings(&path, headings);
+            layout.set_callout_folds(&path, callouts);
+            s.save_layout(&layout)
+        });
+        if let Some(Err(reason)) = saved {
+            self.log.event("error", &format!("fold state of {} not saved: {reason:?}", path.as_str()));
         }
+    }
+
+    /// The saved fold state of a note, from the session's layout; none when there is no layout or it cannot be read.
+    fn load_note_folds(&self, path: &VaultPath) -> foldstore::NoteFoldState {
+        self.with_session(|s| {
+            s.load_layout().ok().flatten().map(|l| foldstore::NoteFoldState {
+                headings: l.folded_headings(path).to_vec(),
+                callouts: l.callout_folds(path).to_vec(),
+            })
+        })
+        .flatten()
+        .unwrap_or_default()
     }
 
     /// Opens a PDF in the pane (REQ-PDF-1, REQ-PDF-2). The bytes come from the vault, and the decoder is the hayro
     /// backend, reached only through the `pdf-core` trait. A file that cannot be shown is still opened in the pane,
     /// which then gives the reason.
     fn open_pdf(&mut self, path: &VaultPath, cx: &mut Context<Self>) {
-        let Some(vault) = self.vault.as_ref() else {
-            return;
-        };
         let name = path.file_name().to_string();
-        match vault.read(path) {
+        let read = self.with_session(|s| s.read_file(path));
+        match read.unwrap_or_else(|| Err(WorkspaceError::Unknown("no vault is open".to_string()))) {
             Ok(file) => {
                 let view = PdfView::open(&HayroBackend, &file.bytes, None);
                 let state = if view.failure().is_some() { "not open" } else { "open" };
@@ -2026,10 +2510,8 @@ impl RootView {
         }
         let path = pane.path.clone();
         let name = path.file_name().to_string();
-        let Some(vault) = self.vault.as_ref() else {
-            return;
-        };
-        let bytes = match vault.read(&path) {
+        let read = self.with_session(|s| s.read_file(&path));
+        let bytes = match read.unwrap_or_else(|| Err(WorkspaceError::Unknown("no vault is open".to_string()))) {
             Ok(file) => file.bytes,
             Err(e) => {
                 self.log.event("error", &format!("reading {name}: {e:?}"));
@@ -2236,6 +2718,9 @@ impl RootView {
             .into_any_element()
     }
 
+    /// Open a note in the active tab: the session opens the document (shared with any other tab or window that has the
+    /// note open) and this tab gets a view of it (REQ-WIN-1, REQ-WIN-2). The tab's earlier note is released first;
+    /// it was saved before the tab was left (REQ-ED-3).
     fn open_note(&mut self, path: &VaultPath, cx: &mut Context<Self>) {
         if !self.leave_active_tab(cx) {
             return;
@@ -2245,98 +2730,672 @@ impl RootView {
             return;
         }
         self.pdf = None;
-        let Some(vault) = self.vault.as_ref() else {
+        let (Some(window_id), Some(_)) = (self.window_id, self.session_id) else {
             return;
         };
         let name = path.file_name().to_string();
         self.log.event("open", path.as_str());
-        match vault.read(path) {
-            Ok(file) => match String::from_utf8(file.bytes) {
-                Ok(text) => {
-                    self.remember_folds(cx);
-                    self.editor().update(cx, |ed, cx| ed.set_text(text, cx));
-                    let state = foldstore::load_folds(&self.vault_root, path);
-                    self.editor().update(cx, |ed, cx| {
-                        ed.set_folded_headings(state.headings, cx);
-                        ed.set_callout_folds(state.callouts.into_iter().map(|c| (c.key, c.collapsed)), cx);
-                    });
-                    self.refresh_outline(cx);
-                    self.tab_mut().open = Some(OpenNote {
-                        path: path.clone(),
-                        fingerprint: file.fingerprint,
-                    });
-                    self.tab_mut().dirty = false;
-                    self.collapsed.clear();
-                    self.follow_active_note(cx);
-                    self.status = self.msgf("status.opened", &[("name", &name)]);
-                    self.log.event("open", &format!("ok {name}"));
-                }
-                Err(_) => {
-                    self.log.event("error", &format!("{name} is not valid UTF-8"));
-                    self.status = self.msgf("status.not_utf8", &[("name", &name)]);
-                }
-            },
-            Err(e) => {
-                self.log.event("error", &format!("reading {name}: {e:?}"));
-                self.status = self.msgf("status.save_failed", &[("name", &name), ("reason", &format!("{e:?}"))]);
+        let opened = self.with_session(|s| {
+            let doc = s.open_document(path)?;
+            let view = s.attach_view(window_id, doc)?;
+            Ok::<_, WorkspaceError>((doc, view))
+        });
+        let (doc, view) = match opened {
+            Some(Ok(pair)) => pair,
+            Some(Err(WorkspaceError::Open(_))) => {
+                self.log.event("error", &format!("{name} is not valid UTF-8"));
+                self.status = self.msgf("status.not_utf8", &[("name", &name)]);
+                cx.notify();
+                return;
             }
+            other => {
+                let reason = format!("{:?}", other.map(|r| r.map(|_| ())));
+                self.log.event("error", &format!("reading {name}: {reason}"));
+                self.status = self.msgf("status.save_failed", &[("name", &name), ("reason", &reason)]);
+                cx.notify();
+                return;
+            }
+        };
+        self.remember_folds(cx);
+        if let Some(old) = self.tab_mut().open.take() {
+            self.release_view(old.view);
+        }
+        let version = self.with_session(|s| s.document(doc).map(|d| d.version)).flatten().unwrap_or_default();
+        self.tab_mut().open = Some(OpenNote { path: path.clone(), doc, view, map: CrMap::default(), version });
+        self.reload_view(view, cx);
+        let state = self.load_note_folds(path);
+        self.editor().update(cx, |ed, cx| {
+            ed.set_folded_headings(state.headings, cx);
+            ed.set_callout_folds(state.callouts.into_iter().map(|c| (c.key, c.collapsed)), cx);
+        });
+        self.refresh_outline(cx);
+        self.collapsed.clear();
+        self.follow_active_note(cx);
+        self.status = self.msgf("status.opened", &[("name", &name)]);
+        self.log.event("open", &format!("ok {name}"));
+        if !self.restoring {
+            self.save_layout(false);
         }
         cx.notify();
     }
 
+    /// Save the active tab's document through the session: the vault's fingerprint check, the merge of a change made on
+    /// disk meanwhile, and the conflict state all live there (REQ-VLT-5, REQ-WIN-1).
     fn save(&mut self, cx: &mut Context<Self>) {
         self.remember_folds(cx);
-        let Some((path, fingerprint)) = self.open_ref().map(|o| (o.path.clone(), o.fingerprint.clone())) else {
+        let source = self.editor();
+        self.push_editor_edits(&source, cx);
+        let Some((path, doc)) = self.open_ref().map(|o| (o.path.clone(), o.doc)) else {
             self.log.event("save", "nothing to save: no note is open");
             self.status = self.msg("status.no_note");
             cx.notify();
             return;
         };
         let name = path.file_name().to_string();
-        let text = self.editor().read(cx).text().to_string();
-        self.log.event("save", &format!("{} : {} bytes, dirty {}", path.as_str(), text.len(), self.is_dirty()));
-        let Some(vault) = self.vault.as_mut() else {
-            self.log.event("error", "save: no vault is open");
-            return;
-        };
-        match vault.save(&path, text.as_bytes(), Some(&fingerprint)) {
-            Ok(SaveOutcome::Saved(new_fingerprint)) => {
-                if let Some(open) = self.tab_mut().open.as_mut() {
-                    open.fingerprint = new_fingerprint;
-                }
-                self.tab_mut().dirty = false;
+        self.log.event("save", &format!("{} : dirty {}", path.as_str(), self.is_dirty()));
+        match self.with_session(|s| s.save(doc)) {
+            Some(Ok(SaveResult::Saved | SaveResult::Unchanged)) => {
                 self.log.event("save", &format!("saved {name}"));
-                if self.graph.is_some() {
-                    self.refresh_graph(cx);
+                self.status = self.msgf("status.saved", &[("name", &name)]);
+            }
+            Some(Ok(SaveResult::SavedAfterMerge)) => {
+                // The document now holds the merge; every view of it, this one included, shows it.
+                self.log.event("save", &format!("saved {name} after merging a change made on disk"));
+                if let Some(view) = self.open_ref().map(|o| o.view) {
+                    self.reload_view(view, cx);
                 }
                 self.status = self.msgf("status.saved", &[("name", &name)]);
             }
-            Ok(SaveOutcome::Conflict { .. }) => {
+            Some(Ok(SaveResult::Conflict)) => {
                 self.log.event("save", &format!("conflict on {name}: nothing written"));
                 self.status = self.msgf("status.conflict", &[("name", &name)]);
             }
-            Err(e) => {
-                self.log.event("error", &format!("saving {name}: {e:?}"));
-                self.status = self.msgf("status.save_failed", &[("name", &name), ("reason", &format!("{e:?}"))]);
+            other => {
+                let reason = format!("{:?}", other.map(|r| r.map(|_| ())));
+                self.log.event("error", &format!("saving {name}: {reason}"));
+                self.status = self.msgf("status.save_failed", &[("name", &name), ("reason", &reason)]);
             }
+        }
+        if self.graph.is_some() {
+            self.refresh_graph(cx);
         }
         cx.notify();
     }
 
-    fn follow_wiki_link(&mut self, target: &str, cx: &mut Context<Self>) {
-        let Some(vault) = self.vault.as_ref() else {
+    /// Save one tab's document when it has unsaved changes. Returns false, with the reason in the status line, when it
+    /// cannot be written; the caller then leaves the tab open.
+    fn save_tab(&mut self, id: TabId, cx: &mut Context<Self>) -> bool {
+        let Some((doc, path)) = self.tabs.get(id).and_then(|t| t.open.as_ref().map(|o| (o.doc, o.path.clone()))) else {
+            return true;
+        };
+        if !self.with_session(|s| s.document(doc).is_some_and(|d| d.dirty)).unwrap_or(false) {
+            return true;
+        }
+        match self.with_session(|s| s.save(doc)) {
+            Some(Ok(SaveResult::Conflict)) | Some(Err(_)) | None => {
+                let name = path.file_name().to_string();
+                self.status = self.msgf("status.unsaved_kept", &[("name", &name)]);
+                cx.notify();
+                false
+            }
+            Some(Ok(_)) => true,
+        }
+    }
+
+    // ---- windows (REQ-WIN-4, REQ-WIN-5, D99) ----
+
+    /// What a new window of this vault is given to start.
+    fn shared_for(&self, window: WindowId, session: SessionId, restore: Option<WindowLayout>) -> Shared {
+        Shared {
+            ws: self.ws.clone(),
+            opened: Ok(OpenedWindow { session, window, created_session: false }),
+            restore,
+            layouts: self.layouts.clone(),
+            windows: self.windows.clone(),
+        }
+    }
+
+    /// A saved layout with one tab showing `path`.
+    fn single_note_layout(path: VaultPath) -> WindowLayout {
+        let tab = TabLayout {
+            path,
+            mode: regolith_markdown_editor_core::EditorMode::LivePreview,
+            selections: Vec::new(),
+            scroll: 0.0,
+            folds: Vec::new(),
+        };
+        panes::to_window_layout(
+            &Panes { first: regolith_markdown_workspace::PaneLayout { tabs: vec![tab], active: 0 }, second: None },
+            None,
+        )
+    }
+
+    /// Open another window on this vault, showing `path` when one is given (REQ-WIN-5). The window shares the
+    /// session: no second index or watcher (REQ-WIN-10).
+    fn open_new_window(&mut self, path: Option<VaultPath>, cx: &mut Context<Self>) {
+        let Some(session) = self.session_id else {
             return;
         };
-        let from = self
+        let window_id = match self.ws.borrow_mut().new_window(session) {
+            Ok(id) => id,
+            Err(e) => {
+                self.log.event("error", &format!("a new window did not open: {e:?}"));
+                return;
+            }
+        };
+        let shared = self.shared_for(window_id, session, path.map(Self::single_note_layout));
+        let (options, log, windows) = (self.launch.clone(), self.log.clone(), self.windows.clone());
+        self.log.event("window", "new window on this vault");
+        cx.spawn(async move |_this, cx| {
+            cx.update(|app| open_root_window(app, options, shared, log, &windows));
+        })
+        .detach();
+    }
+
+    /// Move the active tab to a new window (REQ-WIN-5). The workspace moves the view; the new window opens the note
+    /// from a layout of its own, and the moved view is released once that window holds the document.
+    fn move_active_tab_to_new_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(session), Some((view, path))) =
+            (self.session_id, self.open_ref().map(|o| (o.view, o.path.clone())))
+        else {
+            return;
+        };
+        if !self.leave_active_tab(cx) {
+            return;
+        }
+        let moved = self.ws.borrow_mut().move_tab_to_new_window(view);
+        let (new_window, moved_view) = match moved {
+            Ok(pair) => pair,
+            Err(e) => {
+                self.log.event("error", &format!("the tab did not move: {e:?}"));
+                return;
+            }
+        };
+        self.drop_active_tab(window, cx);
+        let shared = self.shared_for(new_window, session, Some(Self::single_note_layout(path)));
+        let (options, log, windows, ws) = (self.launch.clone(), self.log.clone(), self.windows.clone(), self.ws.clone());
+        cx.spawn(async move |_this, cx| {
+            cx.update(|app| open_root_window(app, options, shared, log, &windows));
+            // The new window has its own view of the note by now; the moved one is not shown anywhere.
+            // Two statements: a `borrow()` kept alive by an `if let` would make the `borrow_mut` below panic.
+            let session_id = ws.borrow().session_of(new_window);
+            if let Some(session_id) = session_id {
+                let mut workspace = ws.borrow_mut();
+                if let Some(s) = workspace.session_mut(session_id) {
+                    let _ = s.close_view(moved_view, Some(UnsavedChoice::Save));
+                }
+            }
+        })
+        .detach();
+        self.log.event("tab", "moved to a new window");
+    }
+
+    /// Move the active tab to another open window of this process (REQ-WIN-5), the next one after this.
+    fn move_active_tab_to_next_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(me), Some(view)) = (self.window_id, self.open_ref().map(|o| o.view)) else {
+            return;
+        };
+        let mut ids: Vec<WindowId> = self.windows.borrow().keys().copied().collect();
+        ids.sort();
+        let Some(target) = ids.iter().copied().find(|id| *id > me).or_else(|| ids.iter().copied().find(|id| *id != me)) else {
+            self.log.event("tab", "no other window to move the tab to");
+            return;
+        };
+        if !self.leave_active_tab(cx) {
+            return;
+        }
+        let moved = self.ws.borrow_mut().move_tab_to_window(view, target);
+        let new_view = match moved {
+            Ok(v) => v,
+            Err(e) => {
+                self.log.event("error", &format!("the tab did not move: {e:?}"));
+                return;
+            }
+        };
+        self.drop_active_tab(window, cx);
+        let handle = self.windows.borrow().get(&target).copied();
+        if let Some(handle) = handle {
+            cx.spawn(async move |_this, cx| {
+                cx.update(|app| {
+                    let _ = handle.update(app, |root, window, cx| {
+                        root.adopt_view(new_view, window, cx);
+                        window.activate_window();
+                    });
+                });
+            })
+            .detach();
+        }
+        self.log.event("tab", "moved to another window");
+    }
+
+    /// Remove the active tab from this window without releasing its view (it has moved elsewhere). The window keeps
+    /// at least one tab.
+    fn drop_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stash_active_tab();
+        if let Some(id) = self.tabs.active().map(|t| t.id) {
+            self.tabs.take(id);
+        }
+        if self.tabs.is_empty() {
+            self.add_tab(window, cx);
+        } else {
+            self.after_tab_change(window, cx);
+        }
+    }
+
+    /// Show a view that another window handed over: a new tab on the note, keeping the view and so the document's
+    /// history (REQ-WIN-2).
+    fn adopt_view(&mut self, view: ViewId, window: &mut Window, cx: &mut Context<Self>) {
+        let info = self
+            .with_session(|s| {
+                let doc = s.document_of(view)?;
+                let info = s.document(doc)?;
+                Some((doc, info.path, info.version))
+            })
+            .flatten();
+        let Some((doc, path, version)) = info else {
+            return;
+        };
+        if !self.leave_active_tab(cx) {
+            return;
+        }
+        self.stash_active_tab();
+        self.add_tab(window, cx);
+        self.tab_mut().open = Some(OpenNote { path, doc, view, map: CrMap::default(), version });
+        self.reload_view(view, cx);
+        self.after_tab_change(window, cx);
+    }
+
+    /// The path of a graph node when it is a note.
+    fn graph_note_path(&self, id: &str) -> Option<VaultPath> {
+        let is_note = self
+            .graph
+            .as_ref()
+            .and_then(|g| g.data.nodes.iter().find(|n| n.id == id))
+            .is_some_and(|n| n.kind == NodeKind::Note);
+        if is_note { VaultPath::new(id).ok() } else { None }
+    }
+
+    // ---- splits (REQ-WIN-5, D99) ----
+
+    /// The button that closes the split, in the tab bar while the column is split.
+    fn close_split_button(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
+        self.other.as_ref()?;
+        let label = self.msg("pane.close_split");
+        Some(
+            div()
+                .id("close-split")
+                .px(px(6.))
+                .cursor_pointer()
+                .aria_label(label.clone())
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.close_split(window, cx)))
+                .child(label),
+        )
+    }
+
+    /// Split the centre column and show `path` (the open note when none is given) in the new pane, which takes the
+    /// keyboard. With a split already showing, the note opens in the other pane instead. The new pane holds its own
+    /// view of the note, so edits in either pane reach the other through the session (REQ-WIN-2).
+    fn split_active(
+        &mut self,
+        direction: SplitDirection,
+        path: Option<VaultPath>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path = path.or_else(|| self.open_ref().map(|o| o.path.clone()));
+        if self.other.is_some() {
+            self.switch_pane(window, cx);
+            if let Some(path) = path {
+                self.open_note(&path, cx);
+            }
+            return;
+        }
+        if !self.leave_active_tab(cx) {
+            return;
+        }
+        self.stash_active_tab();
+        let id = self.add_tab(window, cx);
+        if let Some(path) = &path {
+            self.open_note(path, cx);
+        }
+        self.stash_active_tab();
+        let Some(tab) = self.tabs.take(id) else {
+            return;
+        };
+        let mut tabs = TabList::new();
+        tabs.adopt(tab.payload);
+        self.other = Some(OtherPane { tabs, direction, ratio: 0.5, focused_is_second: false });
+        self.after_tab_change(window, cx);
+        // The new pane takes the keyboard.
+        self.switch_pane(window, cx);
+        self.log.event("pane", "split");
+    }
+
+    /// Give the keyboard to the other pane (REQ-WIN-5). The focused pane's PDF pane and folded outline go back on
+    /// its active tab first.
+    fn switch_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.other.is_none() {
+            return;
+        }
+        self.stash_active_tab();
+        if let Some(other) = self.other.as_mut() {
+            std::mem::swap(&mut self.tabs, &mut other.tabs);
+            other.focused_is_second = !other.focused_is_second;
+        }
+        self.after_tab_change(window, cx);
+    }
+
+    /// Close the split: the other pane's tabs join this pane's, and the tab that was active there stays active.
+    fn close_split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut other) = self.other.take() else {
+            return;
+        };
+        self.stash_active_tab();
+        let active = other.tabs.active().map(|t| t.id);
+        let ids: Vec<crate::tabs::TabId> = other.tabs.tabs().iter().map(|t| t.id).collect();
+        let mut keep_active = None;
+        for id in ids {
+            if let Some(tab) = other.tabs.take(id) {
+                let new_id = self.tabs.adopt(tab.payload);
+                if Some(id) == active {
+                    keep_active = Some(new_id);
+                }
+            }
+        }
+        if let Some(id) = keep_active {
+            self.tabs.activate(id);
+        }
+        self.after_tab_change(window, cx);
+        self.log.event("pane", "split closed");
+    }
+
+    /// The unfocused pane: its active tab's note under a label; a click gives it the keyboard.
+    fn unfocused_pane(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let other = self.other.as_ref()?;
+        let tab = &other.tabs.active()?.payload;
+        let p = self.palette;
+        let name = tab
             .open
             .as_ref()
-            .map(|o| o.path.clone())
-            .or_else(|| self.files.first().cloned());
+            .map(|o| o.path.file_name().to_string())
+            .unwrap_or_else(|| self.msg("tab.untitled"));
+        let label = if self.tab_dirty(tab) { format!("{name}{}", self.msg("tab.unsaved_mark")) } else { name };
+        Some(
+            div()
+                .id("pane-other")
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .min_w(px(0.))
+                .min_h(px(0.))
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, window, cx| this.switch_pane(window, cx)))
+                .child(div().px(px(8.)).py(px(2.)).text_color(rgb(p.muted)).child(label))
+                .child(
+                    div()
+                        .id("note-scroll-other")
+                        .track_scroll(&tab.scroll)
+                        .flex_1()
+                        .overflow_y_scroll()
+                        .child(
+                            div()
+                                .max_w(px(760.))
+                                .mx_auto()
+                                .px(px(24.))
+                                .py(px(16.))
+                                .text_size(px(16.))
+                                .text_color(rgb(p.text))
+                                .child(tab.editor.clone()),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The centre column: the focused pane alone, or the two panes side by side or one above the other, the first
+    /// pane taking its share of the column (REQ-WIN-5).
+    fn note_columns(&self, focused: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        let Some(other) = self.other.as_ref() else {
+            return focused;
+        };
+        let Some(unfocused) = self.unfocused_pane(cx) else {
+            return focused;
+        };
+        let ratio = panes::clamp_ratio(other.ratio);
+        let vertical = other.direction == SplitDirection::Vertical;
+        let focused = div().flex().flex_col().overflow_hidden().min_w(px(0.)).min_h(px(0.)).child(focused);
+        let (first, second) = if other.focused_is_second { (unfocused, focused.into_any_element()) } else { (focused.into_any_element(), unfocused) };
+        let (first, second) = if vertical {
+            (div().w_full().h(gpui::relative(ratio)).flex().flex_col().child(first), div().w_full().flex_1().flex().flex_col().child(second))
+        } else {
+            (div().h_full().w(gpui::relative(ratio)).flex().flex_col().child(first), div().h_full().flex_1().flex().flex_col().child(second))
+        };
+        let mut row = div().flex_1().h_full().flex();
+        if vertical {
+            row = row.flex_col();
+        }
+        row.child(first).child(second).into_any_element()
+    }
+
+    // ---- layout (AC-WIN-5, REQ-ED-13) ----
+
+    /// A pane's tabs as the layout stores them. Tabs with no note are left out; the active index follows.
+    fn pane_layout(&self, tabs: &TabList<NoteTab>) -> regolith_markdown_workspace::PaneLayout {
+        let active_id = tabs.active().map(|t| t.id);
+        let mut out = Vec::new();
+        let mut active = 0usize;
+        for tab in tabs.tabs() {
+            let Some(open) = tab.payload.open.as_ref() else {
+                continue;
+            };
+            if Some(tab.id) == active_id {
+                active = out.len();
+            }
+            let selections = self.with_session(|s| s.view_selections(open.view)).unwrap_or_default();
+            out.push(TabLayout {
+                path: open.path.clone(),
+                mode: self.editor_mode,
+                selections,
+                scroll: f32::from(-tab.payload.scroll.offset().y).max(0.0),
+                folds: Vec::new(),
+            });
+        }
+        regolith_markdown_workspace::PaneLayout { tabs: out, active }
+    }
+
+    /// Write every window's layout (tabs, active tab, selections, scroll, split) through the session, when this
+    /// window's layout changed since it was last written (AC-WIN-5). The other data in the layout file (the folds)
+    /// is kept.
+    fn save_layout(&mut self, remove_this_window: bool) {
+        let Some(window_id) = self.window_id else {
+            return;
+        };
+        let (own, other) = match self.other.as_ref() {
+            Some(o) => (self.pane_layout(&self.tabs), Some((o.direction, o.ratio, self.pane_layout(&o.tabs)))),
+            None => (self.pane_layout(&self.tabs), None),
+        };
+        // Physical order: the first pane is the left or top one.
+        let panes = match (self.other.as_ref(), other) {
+            (Some(o), Some((direction, ratio, theirs))) if o.focused_is_second => {
+                Panes { first: theirs, second: Some((direction, ratio, own)) }
+            }
+            (_, Some((direction, ratio, theirs))) => Panes { first: own, second: Some((direction, ratio, theirs)) },
+            _ => Panes { first: own, second: None },
+        };
+        let layout = panes::to_window_layout(&panes, self.geometry.clone());
+        if !remove_this_window && self.last_layout.as_ref() == Some(&layout) {
+            return;
+        }
+        let all: Vec<WindowLayout> = {
+            let mut map = self.layouts.borrow_mut();
+            map.insert(window_id, layout.clone());
+            let all = map.values().cloned().collect();
+            if remove_this_window && map.len() > 1 {
+                map.remove(&window_id);
+            }
+            all
+        };
+        let saved = self.with_session(|s| -> Result<(), WorkspaceError> {
+            let mut file = s.load_layout()?.unwrap_or_default();
+            file.windows = all;
+            s.save_layout(&file)
+        });
+        if let Some(Err(e)) = saved {
+            self.log.event("error", &format!("layout not saved: {e:?}"));
+        } else {
+            self.last_layout = Some(layout);
+        }
+    }
+
+    /// Open one saved tab in a new tab of this window: the note, the selection and the scroll position.
+    fn restore_tab(&mut self, saved: &TabLayout, window: &mut Window, cx: &mut Context<Self>) -> Option<crate::tabs::TabId> {
+        self.stash_active_tab();
+        let id = self.add_tab(window, cx);
+        self.open_note(&saved.path, cx);
+        let opened = self.open_ref().map(|o| (o.view, o.map.clone()));
+        let Some((view, map)) = opened else {
+            if self.pdf.is_none() {
+                // The file is gone or cannot be shown: no empty tab is left behind for it.
+                self.tabs.take(id);
+                return None;
+            }
+            return Some(id);
+        };
+        if let Some(sel) = saved.selections.first() {
+            let (anchor, head) = map.selection_to_editor(sel);
+            self.editor().update(cx, |ed, cx| ed.set_selection(anchor, head, cx));
+            self.with_session(|s| s.set_view_selections(view, saved.selections.clone()));
+        }
+        self.scroll().set_offset(point(px(0.), px(-saved.scroll)));
+        Some(id)
+    }
+
+    /// Restore a saved window: its panes, tabs, active tabs and split (AC-WIN-5). A note that no longer exists is
+    /// skipped. The window's first, empty tab is removed once something was restored.
+    fn apply_layout(&mut self, layout: &WindowLayout, window: &mut Window, cx: &mut Context<Self>) {
+        self.restoring = true;
+        self.apply_layout_inner(layout, window, cx);
+        self.restoring = false;
+        self.save_layout(false);
+    }
+
+    fn apply_layout_inner(&mut self, layout: &WindowLayout, window: &mut Window, cx: &mut Context<Self>) {
+        let panes = panes::from_node(&layout.root);
+        let initial = self.tabs.tabs().first().map(|t| t.id);
+        let mut restored = Vec::new();
+        for saved in &panes.first.tabs {
+            if let Some(id) = self.restore_tab(saved, window, cx) {
+                restored.push(id);
+            }
+        }
+        if restored.is_empty() {
+            return;
+        }
+        if let Some(id) = initial {
+            self.tabs.take(id);
+        }
+        if let Some(id) = restored.get(panes.first.active.min(restored.len() - 1)).copied() {
+            self.stash_active_tab();
+            self.tabs.activate(id);
+        }
+        if let Some((direction, ratio, second)) = &panes.second {
+            let mut tabs = TabList::new();
+            let mut ids = Vec::new();
+            for saved in &second.tabs {
+                if let Some(id) = self.restore_tab(saved, window, cx) {
+                    self.stash_active_tab();
+                    if let Some(tab) = self.tabs.take(id) {
+                        ids.push(tabs.adopt(tab.payload));
+                    }
+                }
+            }
+            if let Some(id) = ids.get(second.active.min(ids.len().saturating_sub(1))).copied() {
+                tabs.activate(id);
+            }
+            if !ids.is_empty() {
+                self.other = Some(OtherPane { tabs, direction: *direction, ratio: *ratio, focused_is_second: false });
+            }
+            if let Some(id) = restored.get(panes.first.active.min(restored.len() - 1)).copied() {
+                self.tabs.activate(id);
+            }
+        }
+        if let Some(mode) = panes.first.tabs.get(panes.first.active).map(|t| t.mode) {
+            self.apply_editor_mode(mode, cx);
+        }
+        self.after_tab_change(window, cx);
+    }
+
+    /// The bar shown while the active tab's document is in conflict with the file on disk (REQ-VLT-5): keep the text
+    /// here, take the file on disk, or keep both by saving this text as a copy.
+    fn conflict_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let doc = self.open_ref().map(|o| o.doc)?;
+        let in_conflict = self.with_session(|s| s.conflict(doc).is_some())?;
+        if !in_conflict {
+            return None;
+        }
+        let p = self.palette;
+        let name = self.open_ref().map(|o| o.path.file_name().to_string()).unwrap_or_default();
+        let message = self.msgf("conflict.message", &[("name", &name)]);
+        let button = |id: &'static str, label: String, choice: ConflictChoice, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .px(px(8.))
+                .py(px(2.))
+                .cursor_pointer()
+                .border_1()
+                .border_color(rgb(p.border))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| this.resolve_conflict(choice.clone(), cx)))
+                .child(label)
+        };
+        let copy_path = self.open_ref().and_then(|o| {
+            let stem = o.path.as_str().strip_suffix(".md").unwrap_or(o.path.as_str());
+            VaultPath::new(&format!("{stem} (my copy).md")).ok()
+        });
+        let mut bar = div()
+            .flex()
+            .flex_row()
+            .gap_2()
+            .items_center()
+            .px(px(8.))
+            .py(px(4.))
+            .border_b_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(p.surface))
+            .text_color(rgb(p.error))
+            .child(message)
+            .child(button("conflict-mine", self.msg("conflict.keep_mine"), ConflictChoice::Overwrite, cx))
+            .child(button("conflict-theirs", self.msg("conflict.take_theirs"), ConflictChoice::Reload, cx));
+        if let Some(copy) = copy_path {
+            bar = bar.child(button("conflict-copy", self.msg("conflict.save_copy"), ConflictChoice::SaveCopy(copy), cx));
+        }
+        Some(bar)
+    }
+
+    /// Carry out the user's choice for the active tab's document, then show the text the document now has.
+    fn resolve_conflict(&mut self, choice: ConflictChoice, cx: &mut Context<Self>) {
+        let Some((doc, view)) = self.open_ref().map(|o| (o.doc, o.view)) else {
+            return;
+        };
+        match self.with_session(|s| s.resolve_conflict(doc, choice)) {
+            Some(Ok(())) => {
+                self.log.event("conflict", "resolved");
+                self.reload_view(view, cx);
+            }
+            other => self.log.event("error", &format!("conflict not resolved: {:?}", other.map(|r| r.map(|_| ())))),
+        }
+        cx.notify();
+    }
+
+    /// Detach a view that no tab shows. Its document is released when it was the last view (saved first).
+    fn release_view(&mut self, view: ViewId) {
+        self.with_session(|s| s.close_view(view, Some(UnsavedChoice::Save)));
+    }
+
+    fn follow_wiki_link(&mut self, target: &str, cx: &mut Context<Self>) {
+        let from = self.open_ref().map(|o| o.path.clone()).or_else(|| self.files.first().cloned());
         let Some(from) = from else {
             return;
         };
-        let scanned = scan(&format!("[[{target}]]"));
-        let resolved = scanned.links.first().map(|link| vault.resolve_link(&from, link));
+        let resolved = self.with_session(|s| s.resolve_link(&from, target));
         match resolved {
             Some(Resolution::Resolved(path)) => self.open_note(&path, cx),
             _ => {
@@ -2567,7 +3626,16 @@ impl Render for RootView {
         } else if self.graph.is_some() {
             self.graph_pane(cx)
         } else {
-            div().flex_1().h_full().flex().flex_col().child(tab_bar).child(center).into_any_element()
+            let focused = div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .flex_col()
+                .child(tab_bar)
+                .children(self.conflict_bar(cx))
+                .child(center)
+                .into_any_element();
+            self.note_columns(focused, cx)
         };
         div()
             .key_context("Root")
@@ -2619,13 +3687,20 @@ impl Render for RootView {
             .on_action(cx.listener(|this, _: &SaveNote, _window, cx| {
                 this.log.event("action", "SaveNote");
                 // A clean note is not written again: the same bytes would only touch its modification time (REQ-ED-3).
-                if this.dirty {
+                if this.is_dirty() {
                     this.save(cx);
                 } else {
                     this.log.event("save", "nothing to save: the note has no changes");
                 }
             }))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
+            .on_action(cx.listener(|this, _: &SplitRight, window, cx| this.split_active(SplitDirection::Horizontal, None, window, cx)))
+            .on_action(cx.listener(|this, _: &SplitDown, window, cx| this.split_active(SplitDirection::Vertical, None, window, cx)))
+            .on_action(cx.listener(|this, _: &SwitchPane, window, cx| this.switch_pane(window, cx)))
+            .on_action(cx.listener(|this, _: &CloseSplit, window, cx| this.close_split(window, cx)))
+            .on_action(cx.listener(|this, _: &NewWindow, _window, cx| this.open_new_window(None, cx)))
+            .on_action(cx.listener(|this, _: &MoveTabToNewWindow, window, cx| this.move_active_tab_to_new_window(window, cx)))
+            .on_action(cx.listener(|this, _: &MoveTabToNextWindow, window, cx| this.move_active_tab_to_next_window(window, cx)))
             .on_action(cx.listener(|this, _: &ReopenClosedTab, window, cx| this.reopen_closed_tab(window, cx)))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 if let Some(id) = this.tabs.active().map(|t| t.id) {
@@ -2688,8 +3763,75 @@ impl Render for RootView {
     }
 }
 
+/// Open a window on the process's workspace and remember its handle (REQ-WIN-4). The saved geometry is used when
+/// the window has one (REQ-WIN-6); the platform may place it differently.
+fn open_root_window(cx: &mut App, options: LaunchOptions, shared: Shared, log: Arc<AppLog>, windows: &WindowRegistry) {
+    let id = shared.opened.as_ref().ok().map(|o| o.window);
+    let saved = shared.restore.as_ref().and_then(|l| l.geometry);
+    let bounds = match saved {
+        Some(g) if g.width > 0 && g.height > 0 => Bounds {
+            origin: point(px(g.x as f32), px(g.y as f32)),
+            size: size(px(g.width as f32), px(g.height as f32)),
+        },
+        _ => Bounds::centered(None, size(px(1280.), px(800.)), cx),
+    };
+    let window_bounds = if saved.is_some_and(|g| g.maximized) {
+        WindowBounds::Maximized(bounds)
+    } else {
+        WindowBounds::Windowed(bounds)
+    };
+    let opened = cx.open_window(
+        WindowOptions { window_bounds: Some(window_bounds), ..Default::default() },
+        move |window, cx| cx.new(|cx| RootView::new(options, shared, log, window, cx)),
+    );
+    match opened {
+        Ok(handle) => {
+            if let Some(id) = id {
+                windows.borrow_mut().insert(id, handle);
+            }
+        }
+        Err(e) => eprintln!("regolith: a window did not open: {e}"),
+    }
+}
+
+/// Carry out a request from a second launch: focus the window that was chosen, or open a window for the new one.
+fn handle_launch_request(
+    cx: &mut App,
+    request: &LaunchRequest,
+    ws: &SharedWorkspace,
+    windows: &WindowRegistry,
+    layouts: &Rc<RefCell<std::collections::BTreeMap<WindowId, WindowLayout>>>,
+    options: &LaunchOptions,
+    log: &Arc<AppLog>,
+) {
+    let outcome = ws.borrow_mut().handle_launch(request);
+    match outcome {
+        Ok(o) if o.focused_existing => {
+            let handle = windows.borrow().get(&o.window).copied();
+            if let Some(handle) = handle {
+                let _ = handle.update(cx, |_, window, _| window.activate_window());
+            }
+        }
+        Ok(o) => {
+            let mut options = options.clone();
+            if let Some(vault) = &request.vault {
+                options.vault_root = vault.clone();
+            }
+            let shared = Shared {
+                ws: ws.clone(),
+                opened: Ok(OpenedWindow { session: o.session, window: o.window, created_session: o.created_session }),
+                restore: None,
+                layouts: layouts.clone(),
+                windows: windows.clone(),
+            };
+            open_root_window(cx, options, shared, log.clone(), windows);
+        }
+        Err(e) => log.event("error", &format!("a second launch could not be handled: {e:?}")),
+    }
+}
+
 /// Open the window and run until it closes.
-pub fn run_window(options: LaunchOptions) {
+pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstance>>) {
     let dir = options.log_dir.clone().unwrap_or_else(default_log_dir);
     let log = match AppLog::open(&dir) {
         Ok(log) => Arc::new(log),
@@ -2719,19 +3861,88 @@ pub fn run_window(options: LaunchOptions) {
             KeyBinding::new("ctrl-w", CloseTab, None),
             KeyBinding::new("cmd-w", CloseTab, None),
             KeyBinding::new("ctrl-shift-t", ReopenClosedTab, None),
+            KeyBinding::new("ctrl-\\", SplitRight, None),
+            KeyBinding::new("cmd-\\", SplitRight, None),
+            KeyBinding::new("ctrl-shift-\\", SplitDown, None),
+            KeyBinding::new("cmd-shift-\\", SplitDown, None),
+            KeyBinding::new("ctrl-alt-\\", SwitchPane, None),
+            KeyBinding::new("ctrl-shift-n", NewWindow, None),
+            KeyBinding::new("cmd-shift-n", NewWindow, None),
+            KeyBinding::new("ctrl-alt-n", MoveTabToNewWindow, None),
+            KeyBinding::new("ctrl-alt-w", MoveTabToNextWindow, None),
             KeyBinding::new("cmd-shift-t", ReopenClosedTab, None),
         ]);
         cx.bind_keys([KeyBinding::new("ctrl-alt-c", CalloutCollapsed, None), KeyBinding::new("ctrl-alt-o", CalloutOpen, None)]);
         cx.bind_keys([KeyBinding::new("ctrl-s", SaveNote, None), KeyBinding::new("cmd-s", SaveNote, None), KeyBinding::new("ctrl-alt-g", ShowLocalGraph, None), KeyBinding::new("cmd-alt-g", ShowLocalGraph, None)]);
-        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
-            },
-            move |window, cx| cx.new(|cx| RootView::new(options, log, window, cx)),
-        )
-        .expect("the window opens");
+        // One workspace for the process; every window is a view onto a vault session in it (REQ-WIN-1, D99).
+        let state_dir = crate::applog::user_settings_path()
+            .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+            .unwrap_or_else(|| options.vault_root.join(".regolith"));
+        let workspace = new_workspace(WorkspaceOptions {
+            state_dir,
+            clock: Arc::new(SystemClock),
+            device: std::env::var("HOSTNAME").unwrap_or_else(|_| "this device".to_string()),
+        });
+        let ws: SharedWorkspace = match workspace {
+            Ok(w) => Rc::new(RefCell::new(w)),
+            Err(e) => {
+                eprintln!("regolith: the workspace did not start: {e:?}");
+                return;
+            }
+        };
+        let windows: WindowRegistry = Rc::new(RefCell::new(std::collections::HashMap::new()));
+        let layouts = Rc::new(RefCell::new(std::collections::BTreeMap::new()));
+        let opened = ws.borrow_mut().open_vault(&options.vault_root, &SessionOptions::default());
+        // The windows the vault had when it was last closed (REQ-WIN-6, AC-WIN-5): the first is this window.
+        let saved: Vec<WindowLayout> = match &opened {
+            Ok(o) => ws
+                .borrow()
+                .session(o.session)
+                .and_then(|s| s.load_layout().ok().flatten())
+                .map(|l| l.windows)
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+        let session = opened.as_ref().ok().map(|o| o.session);
+        let mut saved = saved.into_iter();
+        let first = Shared { ws: ws.clone(), opened, restore: saved.next(), layouts: layouts.clone(), windows: windows.clone() };
+        open_root_window(cx, options.clone(), first, log.clone(), &windows);
+        if let Some(session) = session {
+            for layout in saved {
+                let Ok(window) = ws.borrow_mut().new_window(session) else {
+                    continue;
+                };
+                let shared = Shared {
+                    ws: ws.clone(),
+                    opened: Ok(OpenedWindow { session, window, created_session: false }),
+                    restore: Some(layout),
+                    layouts: layouts.clone(),
+                    windows: windows.clone(),
+                };
+                open_root_window(cx, options.clone(), shared, log.clone(), &windows);
+            }
+        }
+        // A second launch hands its request to this process (REQ-WIN-4): a new window, or the window that already
+        // shows the vault is brought forward.
+        if let Some(mut instance) = instance {
+            let (ws, windows, layouts, options, log) = (ws.clone(), windows.clone(), layouts.clone(), options.clone(), log.clone());
+            cx.spawn(async move |cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_millis(250)).await;
+                    let requests = instance.poll_requests();
+                    let any_window = cx.update(|app| {
+                        for request in &requests {
+                            handle_launch_request(app, request, &ws, &windows, &layouts, &options, &log);
+                        }
+                        !app.windows().is_empty()
+                    });
+                    if !any_window {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         cx.activate(true);
     });
 }

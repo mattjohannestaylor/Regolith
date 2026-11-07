@@ -1,0 +1,214 @@
+diff -ruN -x Cargo.toml.orig pf/zorite-editor-0.11.2/API.md pe/zorite-editor-0.11.2/API.md
+--- pf/zorite-editor-0.11.2/API.md	2026-11-06 03:35:32.727196530 +0000
++++ pe/zorite-editor-0.11.2/API.md	2026-11-06 03:36:16.164083425 +0000
+@@ -449,6 +449,32 @@
+ 
+ A host that wants a different caret afterwards sets it with `set_cursor`.
+ 
++#### `set_host_history` / `host_history` (Regolith)
++
++```rust
++pub fn set_host_history(&mut self, on: bool)
++pub fn host_history(&self) -> bool
++```
++
++Hand undo and redo to the host. On: the editor keeps **no** snapshots (upstream
++keeps up to 256 full copies of the text) and the Undo and Redo actions emit
++`EditorEvent::UndoRequested` / `EditorEvent::RedoRequested` and change nothing.
++The host undoes in its own document and shows the result with
++[`apply_external_edit`](#apply_external_edit-regolith). Turning it on clears the
++built-in stacks. Off (default): upstream behaviour. `take_edits` keeps working
++in both modes.
++
++#### `selection` / `set_selection` (Regolith)
++
++```rust
++pub fn selection(&self) -> (usize, usize)
++pub fn set_selection(&mut self, anchor: usize, head: usize, cx: &mut Context<Self>)
++```
++
++The selection as `(anchor, head)`; `head` is the caret. `set_selection` clamps
++and snaps both offsets down to a `char` boundary, emits no event, and drops any
++IME marked range. For hosts that keep selections per view.
++
+ #### `set_normalize_math_on_edit` / `normalizes_math_on_edit` (Regolith)
+ 
+ ```rust
+diff -ruN -x Cargo.toml.orig pf/zorite-editor-0.11.2/src/lib.rs pe/zorite-editor-0.11.2/src/lib.rs
+--- pf/zorite-editor-0.11.2/src/lib.rs	2026-11-06 03:35:32.727453584 +0000
++++ pe/zorite-editor-0.11.2/src/lib.rs	2026-11-06 03:36:16.164356626 +0000
+@@ -541,6 +541,11 @@
+     /// (`None`). Emitted only on change, so a host can show a preview card
+     /// anchored to the link.
+     HoverLink(Option<(zorite_markdown::syntax::LinkHit, Bounds<Pixels>)>),
++    /// The Undo action fired while the host owns the history (`set_host_history(true)`). The editor changed
++    /// nothing; the host undoes in its own document and shows the result with `apply_external_edit`.
++    UndoRequested,
++    /// The Redo action fired while the host owns the history. As `UndoRequested`.
++    RedoRequested,
+ }
+ 
+ /// A table column's text alignment, for the host-driven alignment toolbar
+@@ -766,6 +771,9 @@
+     /// Every recorded edit since the host last called `take_edits`, in order, each as (range, replacement) in the
+     /// coordinates of the text as it was just before that edit (Regolith host sync).
+     pending_edits: Vec<(Range<usize>, String)>,
++    /// The host owns undo and redo (Regolith, REQ-WIN-2): no snapshots are kept, and the Undo and Redo actions emit
++    /// `UndoRequested` / `RedoRequested` and do nothing else.
++    host_history: bool,
+     /// Callout fold states the host set (D92): callout key to collapsed. The key is the callout's first line
+     /// without its fold character, see [`callout_key`]. A callout with no entry uses its marker in the note.
+     callout_folds: std::collections::HashMap<String, bool>,
+@@ -1171,6 +1179,7 @@
+             read_only: false,
+             normalize_math_on_edit: true,
+             pending_edits: Vec::new(),
++            host_history: false,
+             callout_folds: std::collections::HashMap::new(),
+             heading_fold_rects: Vec::new(),
+             heading_row_rects: Vec::new(),
+@@ -1233,6 +1242,51 @@
+         cx.notify();
+     }
+ 
++    /// Hand undo and redo to the host (Regolith, REQ-WIN-2: undo history belongs to the document, not to a view).
++    /// On: no snapshots are kept (the built-in stack holds up to 256 full copies of the text), and the Undo and
++    /// Redo actions emit `EditorEvent::UndoRequested` / `RedoRequested` and do nothing else. Turning it on clears
++    /// the built-in stacks. Off (the default): upstream behaviour.
++    pub fn set_host_history(&mut self, on: bool) {
++        self.host_history = on;
++        if on {
++            self.undo_stack.clear();
++            self.redo_stack.clear();
++        }
++    }
++
++    /// Whether the host owns undo and redo.
++    pub fn host_history(&self) -> bool {
++        self.host_history
++    }
++
++    /// The selection as `(anchor, head)` byte offsets; `head` is the caret (the moving end).
++    pub fn selection(&self) -> (usize, usize) {
++        if self.selection_reversed {
++            (self.selected_range.end, self.selected_range.start)
++        } else {
++            (self.selected_range.start, self.selected_range.end)
++        }
++    }
++
++    /// Set the selection from `(anchor, head)`. Both offsets are clamped to the document and snapped down to a
++    /// character boundary. Emits nothing (the host is the one asking); the view repaints.
++    pub fn set_selection(&mut self, anchor: usize, head: usize, cx: &mut Context<Self>) {
++        let snap = |content: &str, o: usize| {
++            let mut o = o.min(content.len());
++            while !content.is_char_boundary(o) {
++                o -= 1;
++            }
++            o
++        };
++        let (a, h) = (snap(&self.content, anchor), snap(&self.content, head));
++        self.selected_range = a.min(h)..a.max(h);
++        self.selection_reversed = h < a;
++        self.marked_range = None;
++        self.last_edit = EditKind::Other;
++        self.goal_x = None;
++        cx.notify();
++    }
++
+     /// The edits made since the last call, oldest first, each as `(range, replacement)` in the coordinates of the
+     /// text just before that edit: applying them in order to the text as it was at the last call gives `text()`.
+     /// Covers every edit path (typing, IME, paste, formatting commands, table and checkbox widgets, callout default,
+@@ -3217,6 +3271,10 @@
+         if self.read_only {
+             return;
+         }
++        if self.host_history {
++            cx.emit(EditorEvent::UndoRequested);
++            return;
++        }
+         if let Some(prev) = self.undo_stack.pop() {
+             self.redo_stack.push(self.snapshot());
+             self.restore(prev);
+@@ -3229,6 +3287,10 @@
+         if self.read_only {
+             return;
+         }
++        if self.host_history {
++            cx.emit(EditorEvent::RedoRequested);
++            return;
++        }
+         if let Some(next) = self.redo_stack.pop() {
+             self.undo_stack.push(self.snapshot());
+             self.restore(next);
+@@ -3287,7 +3349,7 @@
+             (EditKind::Delete, EditKind::Delete) => true,
+             _ => false,
+         };
+-        if !coalesce {
++        if !coalesce && !self.host_history {
+             self.undo_stack.push(self.snapshot());
+             if self.undo_stack.len() > UNDO_LIMIT {
+                 self.undo_stack.remove(0);
+@@ -7465,6 +7527,61 @@
+             })
+             .unwrap();
+     }
++
++    /// Regolith host sync: with host history on, edits keep no snapshots and the Undo and Redo actions change
++    /// nothing; with it off, upstream undo still works.
++    #[gpui::test]
++    fn host_history_keeps_no_snapshots_and_undo_changes_nothing(cx: &mut gpui::TestAppContext) {
++        let editor = cx.update(|cx| {
++            cx.open_window(Default::default(), |window, cx| {
++                cx.new(|cx| EditorState::new(window, cx).with_text("abc"))
++            })
++            .unwrap()
++        });
++        editor
++            .update(cx, |e, window, cx| {
++                e.set_host_history(true);
++                assert!(e.host_history());
++                e.selected_range = 3..3;
++                e.replace_text_in_range(None, "d", window, cx);
++                e.replace_text_in_range(None, " ", window, cx);
++                e.replace_text_in_range(None, "e", window, cx);
++                assert!(e.undo_stack.is_empty() && e.redo_stack.is_empty());
++                assert_eq!(e.text(), "abcd e");
++                e.undo(&super::Undo, window, cx);
++                e.redo(&super::Redo, window, cx);
++                assert_eq!(e.text(), "abcd e");
++                // The edits are still queued for the host.
++                assert_eq!(e.take_edits().len(), 3);
++                // Off again: the built-in history works as upstream.
++                e.set_host_history(false);
++                e.replace_text_in_range(None, "f", window, cx);
++                assert_eq!(e.undo_stack.len(), 1);
++                e.undo(&super::Undo, window, cx);
++                assert_eq!(e.text(), "abcd e");
++            })
++            .unwrap();
++    }
++
++    #[gpui::test]
++    fn the_selection_round_trips_and_snaps_to_characters(cx: &mut gpui::TestAppContext) {
++        let editor = cx.update(|cx| {
++            cx.open_window(Default::default(), |window, cx| {
++                cx.new(|cx| EditorState::new(window, cx).with_text("aé b"))
++            })
++            .unwrap()
++        });
++        editor
++            .update(cx, |e, _window, cx| {
++                e.set_selection(4, 1, cx);
++                assert_eq!(e.selection(), (4, 1));
++                e.set_selection(0, 2, cx); // 2 is inside "é" (bytes 1..3): snaps down to 1
++                assert_eq!(e.selection(), (0, 1));
++                e.set_selection(99, 99, cx);
++                assert_eq!(e.selection(), (5, 5));
++            })
++            .unwrap();
++    }
+ 
+     #[test]
+     fn caret_off_marker_line_cases() {

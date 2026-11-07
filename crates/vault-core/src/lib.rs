@@ -33,3 +33,14 @@ pub fn path_is_ignored(path: &str, ignore_globs: &[String]) -> bool {
 /// Normalize a name for comparison: Unicode NFC, then lower case (REQ-VLT-8). The index uses the same
 /// folding so that the two never disagree about whether two spellings are the same name.
 pub use resolve::fold as fold_name;
+
+/// Resolve the text of a wiki link target (what sits inside `[[...]]`) written in `from`, by the vault's rules
+/// (REQ-LNK-1). A target that does not read as a link is `Unresolved`. Lets a caller that holds only text ask the
+/// question without building a parsed link itself.
+pub fn resolve_wikilink(vault: &dyn Vault, from: &VaultPath, target: &str) -> Resolution {
+    let scanned = regolith_markdown_syntax::scan(&format!("[[{target}]]"));
+    match scanned.links.first() {
+        Some(link) => vault.resolve_link(from, link),
+        None => Resolution::Unresolved,
+    }
+}

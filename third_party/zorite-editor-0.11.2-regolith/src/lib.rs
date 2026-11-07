@@ -341,19 +341,26 @@ impl TurnKind {
     }
 }
 
-/// Canonicalize freshly loaded content: words-attached `$$` forms (mixed
-/// lines, words-on-fence-lines) normalize onto their own lines — in memory,
-/// persisted on the first edit — so STORED documents render display math
-/// exactly like fresh typing and the reader's pre-parse normalization.
-/// Unpaired `$$` prose/code is untouched. Both load paths (`with_text`,
-/// `set_text`) route through here.
+/// Freshly loaded content, exactly as given (Regolith ZG1, REQ-ED-2, INV-RT).
+///
+/// Upstream rewrote words-attached `$$` forms onto their own lines here and persisted the change on the first edit,
+/// so editing one line could change bytes elsewhere in the file. Regolith keeps the loaded text byte for byte; a
+/// `$$` form that upstream would have moved onto its own lines renders as it is written. Both load paths
+/// (`with_text`, `set_text`) route through here so the rule lives in one place.
 fn normalize_loaded(content: String) -> String {
-    if !content.contains("$$") {
-        return content;
-    }
-    match zorite_markdown::syntax::normalize_math_fences(&content) {
-        std::borrow::Cow::Owned(n) => n,
-        std::borrow::Cow::Borrowed(_) => content,
+    content
+}
+
+/// Where `offset` is after `range` was replaced by `new_len` bytes (Regolith `apply_external_edit`). Before the edit,
+/// or exactly at its start, an offset stays; after it, it shifts; inside a replaced range it moves to the end of the
+/// replacement. Pure.
+fn map_offset_through_edit(offset: usize, range: &Range<usize>, new_len: usize) -> usize {
+    if offset <= range.start {
+        offset
+    } else if offset >= range.end {
+        offset - (range.end - range.start) + new_len
+    } else {
+        range.start + new_len
     }
 }
 
@@ -534,6 +541,11 @@ pub enum EditorEvent {
     /// (`None`). Emitted only on change, so a host can show a preview card
     /// anchored to the link.
     HoverLink(Option<(zorite_markdown::syntax::LinkHit, Bounds<Pixels>)>),
+    /// The Undo action fired while the host owns the history (`set_host_history(true)`). The editor changed
+    /// nothing; the host undoes in its own document and shows the result with `apply_external_edit`.
+    UndoRequested,
+    /// The Redo action fired while the host owns the history. As `UndoRequested`.
+    RedoRequested,
 }
 
 /// A table column's text alignment, for the host-driven alignment toolbar
@@ -753,6 +765,15 @@ pub struct EditorState {
     /// When true the user cannot change the text (reading mode, D91). Set through
     /// [`EditorState::set_read_only`]. Programmatic loads (`set_text`) are still accepted.
     read_only: bool,
+    /// Whether typing and paste rewrite words-attached `$$` forms around the edit (upstream behaviour). A host that
+    /// must not change bytes it did not type turns this off (`set_normalize_math_on_edit`).
+    normalize_math_on_edit: bool,
+    /// Every recorded edit since the host last called `take_edits`, in order, each as (range, replacement) in the
+    /// coordinates of the text as it was just before that edit (Regolith host sync).
+    pending_edits: Vec<(Range<usize>, String)>,
+    /// The host owns undo and redo (Regolith, REQ-WIN-2): no snapshots are kept, and the Undo and Redo actions emit
+    /// `UndoRequested` / `RedoRequested` and do nothing else.
+    host_history: bool,
     /// Callout fold states the host set (D92): callout key to collapsed. The key is the callout's first line
     /// without its fold character, see [`callout_key`]. A callout with no entry uses its marker in the note.
     callout_folds: std::collections::HashMap<String, bool>,
@@ -1156,6 +1177,9 @@ impl EditorState {
             prop_hover_row: None,
             folded_headings: std::collections::HashSet::new(),
             read_only: false,
+            normalize_math_on_edit: true,
+            pending_edits: Vec::new(),
+            host_history: false,
             callout_folds: std::collections::HashMap::new(),
             heading_fold_rects: Vec::new(),
             heading_row_rects: Vec::new(),
@@ -1166,6 +1190,7 @@ impl EditorState {
     /// Builder: start with the given text (caret at the start).
     pub fn with_text(mut self, text: impl Into<String>) -> Self {
         self.content = normalize_loaded(text.into());
+        self.pending_edits.clear();
         let caret = caret_off_marker_line(&self.content, 0);
         self.selected_range = caret..caret;
         self
@@ -1175,6 +1200,117 @@ impl EditorState {
     pub fn with_placeholder(mut self, text: impl Into<SharedString>) -> Self {
         self.placeholder = text.into();
         self
+    }
+
+    /// Change the text on the host's behalf: no undo step, no `Changed`, no queue entry (Regolith host sync). Used
+    /// to show an edit that was made somewhere else (another view of the same document, or the host's own undo)
+    /// while the host keeps the history. This view's caret and selection are mapped through the edit: an offset
+    /// before the range, or at its start, stays; one after it shifts; one inside it moves to the end of the new
+    /// text. The IME marked range is dropped when the edit touches it. Works in read-only mode (the host, not the
+    /// user, is editing). `range` is clamped to the document and snapped to character boundaries, as in
+    /// `replace_range`.
+    pub fn apply_external_edit(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
+        let len = self.content.len();
+        let mut start = range.start.min(len);
+        while start > 0 && !self.content.is_char_boundary(start) {
+            start -= 1;
+        }
+        let mut end = range.end.clamp(start, len);
+        while end < len && !self.content.is_char_boundary(end) {
+            end += 1;
+        }
+        let range = start..end;
+        self.content.replace_range(range.clone(), text);
+        self.content_gen += 1;
+        self.remap_diagnostics(&range, text.len());
+        let n = text.len();
+        let sel = self.selected_range.clone();
+        self.selected_range = map_offset_through_edit(sel.start, &range, n)
+            ..map_offset_through_edit(sel.end, &range, n);
+        if let Some(m) = self.marked_range.clone() {
+            self.marked_range = if m.start < range.end && m.end > range.start {
+                None
+            } else {
+                Some(
+                    map_offset_through_edit(m.start, &range, n)
+                        ..map_offset_through_edit(m.end, &range, n),
+                )
+            };
+        }
+        self.goal_x = None;
+        self.last_edit = EditKind::Other;
+        cx.notify();
+    }
+
+    /// Hand undo and redo to the host (Regolith, REQ-WIN-2: undo history belongs to the document, not to a view).
+    /// On: no snapshots are kept (the built-in stack holds up to 256 full copies of the text), and the Undo and
+    /// Redo actions emit `EditorEvent::UndoRequested` / `RedoRequested` and do nothing else. Turning it on clears
+    /// the built-in stacks. Off (the default): upstream behaviour.
+    pub fn set_host_history(&mut self, on: bool) {
+        self.host_history = on;
+        if on {
+            self.undo_stack.clear();
+            self.redo_stack.clear();
+        }
+    }
+
+    /// Whether the host owns undo and redo.
+    pub fn host_history(&self) -> bool {
+        self.host_history
+    }
+
+    /// The selection as `(anchor, head)` byte offsets; `head` is the caret (the moving end).
+    pub fn selection(&self) -> (usize, usize) {
+        if self.selection_reversed {
+            (self.selected_range.end, self.selected_range.start)
+        } else {
+            (self.selected_range.start, self.selected_range.end)
+        }
+    }
+
+    /// Set the selection from `(anchor, head)`. Both offsets are clamped to the document and snapped down to a
+    /// character boundary. Emits nothing (the host is the one asking); the view repaints.
+    pub fn set_selection(&mut self, anchor: usize, head: usize, cx: &mut Context<Self>) {
+        let snap = |content: &str, o: usize| {
+            let mut o = o.min(content.len());
+            while !content.is_char_boundary(o) {
+                o -= 1;
+            }
+            o
+        };
+        let (a, h) = (snap(&self.content, anchor), snap(&self.content, head));
+        self.selected_range = a.min(h)..a.max(h);
+        self.selection_reversed = h < a;
+        self.marked_range = None;
+        self.last_edit = EditKind::Other;
+        self.goal_x = None;
+        cx.notify();
+    }
+
+    /// The edits made since the last call, oldest first, each as `(range, replacement)` in the coordinates of the
+    /// text just before that edit: applying them in order to the text as it was at the last call gives `text()`.
+    /// Covers every edit path (typing, IME, paste, formatting commands, table and checkbox widgets, callout default,
+    /// `replace_range`). Not covered: `set_text` (clears the queue; the host knows it loaded) and
+    /// `apply_external_edit` (the host made that edit). Call after `EditorEvent::Changed`, and after a host call
+    /// that edits (`replace_range` does not emit `Changed`).
+    pub fn take_edits(&mut self) -> Vec<(Range<usize>, String)> {
+        std::mem::take(&mut self.pending_edits)
+    }
+
+    /// Whether edits are waiting for `take_edits`.
+    pub fn has_pending_edits(&self) -> bool {
+        !self.pending_edits.is_empty()
+    }
+
+    /// Turn the `$$` rewrite on typing and paste on or off (default on, as upstream). Off, no edit changes bytes the
+    /// user did not type: a words-attached `$$` form stays as written (Regolith ZG1).
+    pub fn set_normalize_math_on_edit(&mut self, on: bool) {
+        self.normalize_math_on_edit = on;
+    }
+
+    /// Whether typing and paste rewrite `$$` forms.
+    pub fn normalizes_math_on_edit(&self) -> bool {
+        self.normalize_math_on_edit
     }
 
     /// Whether the user is refused every edit (reading mode).
@@ -1301,6 +1437,7 @@ impl EditorState {
     pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.content_gen += 1;
         self.content = normalize_loaded(text.into());
+        self.pending_edits.clear();
         // Never park the loaded caret on a collapsed marker line (`<!-- table/
         // math:… -->`): the first focus would reveal it raw mid-interaction.
         // This is the ONE passive parking path — every other caret write is a
@@ -3026,7 +3163,7 @@ impl EditorState {
                         .replace('\n', " ")
                         .replace("\\|", "|")
                         .replace('|', "\\|");
-                } else if self.markdown_style.is_some() && text.contains("$$") {
+                } else if self.normalize_math_on_edit && self.markdown_style.is_some() && text.contains("$$") {
                     // Words-attached `$$` fences / words-mixed pairs in pasted
                     // text split onto their own lines (issue #54) — same
                     // normalization typing gets.
@@ -3134,6 +3271,10 @@ impl EditorState {
         if self.read_only {
             return;
         }
+        if self.host_history {
+            cx.emit(EditorEvent::UndoRequested);
+            return;
+        }
         if let Some(prev) = self.undo_stack.pop() {
             self.redo_stack.push(self.snapshot());
             self.restore(prev);
@@ -3144,6 +3285,10 @@ impl EditorState {
 
     fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
         if self.read_only {
+            return;
+        }
+        if self.host_history {
+            cx.emit(EditorEvent::RedoRequested);
             return;
         }
         if let Some(next) = self.redo_stack.pop() {
@@ -3165,6 +3310,9 @@ impl EditorState {
 
     fn restore(&mut self, s: Snapshot) {
         self.content_gen += 1;
+        // A snapshot restore is not an edit with a range: the queue cannot describe it. A host that needs exact
+        // deltas turns on `set_host_history(true)`, so this path is never taken.
+        self.pending_edits.clear();
         self.content = s.content;
         let caret = s.caret.min(self.content.len());
         self.selected_range = caret..caret;
@@ -3177,6 +3325,9 @@ impl EditorState {
     /// one character at a time.
     fn record_edit(&mut self, range: &Range<usize>, new_text: &str) {
         self.content_gen += 1;
+        // Regolith host sync: every edit path calls this just before it changes `content`, with exactly the range
+        // and text it is about to splice, so this queue replays the document from any earlier text.
+        self.pending_edits.push((range.clone(), new_text.to_string()));
         let kind = if new_text.is_empty() {
             EditKind::Delete
         } else if range.start == range.end
@@ -3198,7 +3349,7 @@ impl EditorState {
             (EditKind::Delete, EditKind::Delete) => true,
             _ => false,
         };
-        if !coalesce {
+        if !coalesce && !self.host_history {
             self.undo_stack.push(self.snapshot());
             if self.undo_stack.len() > UNDO_LIMIT {
                 self.undo_stack.remove(0);
@@ -4158,7 +4309,7 @@ impl EditorState {
     /// `row` (blank-line bounded), splicing only when it changes something.
     /// One recorded (undoable) edit; the caret shifts with the insertion.
     fn normalize_math_at(&mut self, row: usize) {
-        if self.read_only {
+        if self.read_only || !self.normalize_math_on_edit {
             return;
         }
         if self.markdown_style.is_none() {
@@ -7248,6 +7399,186 @@ mod tests {
                 e.replace_text_in_range(None, "仮名", window, cx);
                 assert_eq!(e.content, "abc仮名");
                 assert_eq!(e.marked_range, None);
+            })
+            .unwrap();
+    }
+
+    /// Regolith ZG1: loading is the identity. No `$$` form, no line ending and no trailing space changes.
+    #[test]
+    fn normalize_loaded_is_the_identity() {
+        use super::normalize_loaded;
+        for src in [
+            "",
+            "plain",
+            "a $$x$$ b",
+            "word $$\nx\n$$ tail",
+            "$$ inline $$ and\n\nnext",
+            "line one\r\nline two\r\n$$\r\nx\r\n$$\r\n",
+            "mixed\nbreaks\r\nand a lone \r here",
+            "tab\tand trailing space \n",
+        ] {
+            assert_eq!(normalize_loaded(src.to_string()), src);
+        }
+    }
+
+    /// Regolith ZG1: both load paths keep the text exactly, so the editor's text is the file's text.
+    #[gpui::test]
+    fn loading_keeps_the_text_byte_for_byte(cx: &mut gpui::TestAppContext) {
+        let src = "a $$x$$ b\nword $$\nx\n$$ tail\r\nlast";
+        let editor = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| EditorState::new(window, cx).with_text(src))
+            })
+            .unwrap()
+        });
+        editor
+            .update(cx, |e, _window, cx| {
+                assert_eq!(e.text(), src);
+                e.set_text("other", cx);
+                e.set_text(src, cx);
+                assert_eq!(e.text(), src);
+                assert!(e.normalizes_math_on_edit());
+                e.set_normalize_math_on_edit(false);
+                assert!(!e.normalizes_math_on_edit());
+            })
+            .unwrap();
+    }
+
+    /// Regolith host sync: the queue replays the document. Typing, a selection replaced, `replace_range` and a
+    /// reload are all covered, and a second `take_edits` is empty.
+    #[gpui::test]
+    fn the_edit_queue_replays_the_document(cx: &mut gpui::TestAppContext) {
+        let editor = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| EditorState::new(window, cx).with_text("héllo wörld"))
+            })
+            .unwrap()
+        });
+        editor
+            .update(cx, |e, window, cx| {
+                let before = e.text().to_string();
+                assert!(!e.has_pending_edits());
+                e.selected_range = 0..0;
+                e.replace_text_in_range(None, "a", window, cx);
+                e.replace_text_in_range(None, "b", window, cx);
+                // "abhéllo wörld": bytes 5..8 are "llo", on character boundaries.
+                e.selected_range = 5..8;
+                e.replace_text_in_range(None, "XY", window, cx);
+                e.replace_range(1..2, "\u{1F600}", cx);
+                assert!(e.has_pending_edits());
+                let edits = e.take_edits();
+                assert!(edits.len() >= 4);
+                assert_eq!(edits[0], (0..0, "a".to_string()));
+                assert_eq!(edits[1], (1..1, "b".to_string()));
+                let mut replay = before;
+                for (r, t) in &edits {
+                    replay.replace_range(r.clone(), t);
+                }
+                assert_eq!(replay, e.text());
+                assert!(e.take_edits().is_empty());
+                e.set_text("fresh", cx);
+                assert!(!e.has_pending_edits());
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn offsets_map_through_an_external_edit() {
+        use super::map_offset_through_edit as m;
+        // Insertion of 3 bytes at 5: before stays, at the point stays, after shifts.
+        assert_eq!(m(4, &(5..5), 3), 4);
+        assert_eq!(m(5, &(5..5), 3), 5);
+        assert_eq!(m(6, &(5..5), 3), 9);
+        // Deletion of 5..9: inside goes to the start, after shifts back.
+        assert_eq!(m(7, &(5..9), 0), 5);
+        assert_eq!(m(9, &(5..9), 0), 5);
+        assert_eq!(m(12, &(5..9), 0), 8);
+        // Replacement of 5..9 by 2 bytes: start stays, inside goes to the end of the new text.
+        assert_eq!(m(5, &(5..9), 2), 5);
+        assert_eq!(m(6, &(5..9), 2), 7);
+        assert_eq!(m(10, &(5..9), 2), 8);
+    }
+
+    /// Regolith host sync: an external edit changes the text, keeps the caret on its text, records no undo step,
+    /// emits nothing and queues nothing.
+    #[gpui::test]
+    fn an_external_edit_maps_the_caret_and_records_nothing(cx: &mut gpui::TestAppContext) {
+        let editor = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| EditorState::new(window, cx).with_text("one two three"))
+            })
+            .unwrap()
+        });
+        editor
+            .update(cx, |e, _window, cx| {
+                e.set_read_only(true, cx);
+                e.selected_range = 8..13; // "three"
+                e.apply_external_edit(0..0, ">> ", cx);
+                assert_eq!(e.text(), ">> one two three");
+                assert_eq!(e.selected_range, 11..16);
+                e.apply_external_edit(3..7, "", cx); // delete "one "
+                assert_eq!(e.text(), ">> two three");
+                assert_eq!(e.selected_range, 7..12);
+                assert!(!e.has_pending_edits());
+                assert!(e.undo_stack.is_empty());
+                // A stale range is clamped, not a panic.
+                e.apply_external_edit(100..200, "!", cx);
+                assert_eq!(e.text(), ">> two three!");
+            })
+            .unwrap();
+    }
+
+    /// Regolith host sync: with host history on, edits keep no snapshots and the Undo and Redo actions change
+    /// nothing; with it off, upstream undo still works.
+    #[gpui::test]
+    fn host_history_keeps_no_snapshots_and_undo_changes_nothing(cx: &mut gpui::TestAppContext) {
+        let editor = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| EditorState::new(window, cx).with_text("abc"))
+            })
+            .unwrap()
+        });
+        editor
+            .update(cx, |e, window, cx| {
+                e.set_host_history(true);
+                assert!(e.host_history());
+                e.selected_range = 3..3;
+                e.replace_text_in_range(None, "d", window, cx);
+                e.replace_text_in_range(None, " ", window, cx);
+                e.replace_text_in_range(None, "e", window, cx);
+                assert!(e.undo_stack.is_empty() && e.redo_stack.is_empty());
+                assert_eq!(e.text(), "abcd e");
+                e.undo(&super::Undo, window, cx);
+                e.redo(&super::Redo, window, cx);
+                assert_eq!(e.text(), "abcd e");
+                // The edits are still queued for the host.
+                assert_eq!(e.take_edits().len(), 3);
+                // Off again: the built-in history works as upstream.
+                e.set_host_history(false);
+                e.replace_text_in_range(None, "f", window, cx);
+                assert_eq!(e.undo_stack.len(), 1);
+                e.undo(&super::Undo, window, cx);
+                assert_eq!(e.text(), "abcd e");
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn the_selection_round_trips_and_snaps_to_characters(cx: &mut gpui::TestAppContext) {
+        let editor = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| EditorState::new(window, cx).with_text("aé b"))
+            })
+            .unwrap()
+        });
+        editor
+            .update(cx, |e, _window, cx| {
+                e.set_selection(4, 1, cx);
+                assert_eq!(e.selection(), (4, 1));
+                e.set_selection(0, 2, cx); // 2 is inside "é" (bytes 1..3): snaps down to 1
+                assert_eq!(e.selection(), (0, 1));
+                e.set_selection(99, 99, cx);
+                assert_eq!(e.selection(), (5, 5));
             })
             .unwrap();
     }

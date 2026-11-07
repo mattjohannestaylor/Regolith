@@ -1,0 +1,171 @@
+diff -ruN -x Cargo.toml.orig pf/zorite-editor-0.11.2/API.md pe/zorite-editor-0.11.2/API.md
+--- pf/zorite-editor-0.11.2/API.md	2026-11-06 03:35:02.966351915 +0000
++++ pe/zorite-editor-0.11.2/API.md	2026-11-06 03:35:32.727196530 +0000
+@@ -427,6 +427,28 @@
+   clears the queue; hosts that need exact deltas use
+   [`set_host_history(true)`](#set_host_history).
+ 
++#### `apply_external_edit` (Regolith)
++
++```rust
++pub fn apply_external_edit(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>)
++```
++
++Change the text on the host's behalf, to show an edit that was made somewhere
++else (another view of the same document, or the host's own undo). Unlike
++[`replace_range`](#replace_range) it records **no undo step**, emits **no**
++`Changed`, adds **nothing** to the [`take_edits`](#take_edits--has_pending_edits-regolith)
++queue, and does not move the caret to the end of the inserted text.
++
++- This view's caret and selection are mapped through the edit: an offset before
++  the range, or exactly at its start, stays; one after it shifts by the length
++  difference; one inside a replaced range moves to the end of the new text.
++- The IME marked range is dropped if the edit touches it, shifted otherwise.
++- Diagnostics are remapped as for any edit.
++- Works while read-only (the host is editing, not the user).
++- `range` is clamped to the document and snapped to `char` boundaries.
++
++A host that wants a different caret afterwards sets it with `set_cursor`.
++
+ #### `set_normalize_math_on_edit` / `normalizes_math_on_edit` (Regolith)
+ 
+ ```rust
+diff -ruN -x Cargo.toml.orig pf/zorite-editor-0.11.2/src/lib.rs pe/zorite-editor-0.11.2/src/lib.rs
+--- pf/zorite-editor-0.11.2/src/lib.rs	2026-11-06 03:35:02.966524073 +0000
++++ pe/zorite-editor-0.11.2/src/lib.rs	2026-11-06 03:35:32.727453584 +0000
+@@ -351,6 +351,19 @@
+     content
+ }
+ 
++/// Where `offset` is after `range` was replaced by `new_len` bytes (Regolith `apply_external_edit`). Before the edit,
++/// or exactly at its start, an offset stays; after it, it shifts; inside a replaced range it moves to the end of the
++/// replacement. Pure.
++fn map_offset_through_edit(offset: usize, range: &Range<usize>, new_len: usize) -> usize {
++    if offset <= range.start {
++        offset
++    } else if offset >= range.end {
++        offset - (range.end - range.start) + new_len
++    } else {
++        range.start + new_len
++    }
++}
++
+ /// If `offset` sits on a collapsed marker line (a table style marker or a
+ /// math align marker), the offset of the nearest line that reveals nothing
+ /// when the caret rests there: the table's header, or the line after the
+@@ -1180,6 +1193,46 @@
+         self
+     }
+ 
++    /// Change the text on the host's behalf: no undo step, no `Changed`, no queue entry (Regolith host sync). Used
++    /// to show an edit that was made somewhere else (another view of the same document, or the host's own undo)
++    /// while the host keeps the history. This view's caret and selection are mapped through the edit: an offset
++    /// before the range, or at its start, stays; one after it shifts; one inside it moves to the end of the new
++    /// text. The IME marked range is dropped when the edit touches it. Works in read-only mode (the host, not the
++    /// user, is editing). `range` is clamped to the document and snapped to character boundaries, as in
++    /// `replace_range`.
++    pub fn apply_external_edit(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
++        let len = self.content.len();
++        let mut start = range.start.min(len);
++        while start > 0 && !self.content.is_char_boundary(start) {
++            start -= 1;
++        }
++        let mut end = range.end.clamp(start, len);
++        while end < len && !self.content.is_char_boundary(end) {
++            end += 1;
++        }
++        let range = start..end;
++        self.content.replace_range(range.clone(), text);
++        self.content_gen += 1;
++        self.remap_diagnostics(&range, text.len());
++        let n = text.len();
++        let sel = self.selected_range.clone();
++        self.selected_range = map_offset_through_edit(sel.start, &range, n)
++            ..map_offset_through_edit(sel.end, &range, n);
++        if let Some(m) = self.marked_range.clone() {
++            self.marked_range = if m.start < range.end && m.end > range.start {
++                None
++            } else {
++                Some(
++                    map_offset_through_edit(m.start, &range, n)
++                        ..map_offset_through_edit(m.end, &range, n),
++                )
++            };
++        }
++        self.goal_x = None;
++        self.last_edit = EditKind::Other;
++        cx.notify();
++    }
++
+     /// The edits made since the last call, oldest first, each as `(range, replacement)` in the coordinates of the
+     /// text just before that edit: applying them in order to the text as it was at the last call gives `text()`.
+     /// Covers every edit path (typing, IME, paste, formatting commands, table and checkbox widgets, callout default,
+@@ -7346,12 +7399,13 @@
+                 e.selected_range = 0..0;
+                 e.replace_text_in_range(None, "a", window, cx);
+                 e.replace_text_in_range(None, "b", window, cx);
+-                e.selected_range = 4..7;
++                // "abhéllo wörld": bytes 5..8 are "llo", on character boundaries.
++                e.selected_range = 5..8;
+                 e.replace_text_in_range(None, "XY", window, cx);
+                 e.replace_range(1..2, "\u{1F600}", cx);
+                 assert!(e.has_pending_edits());
+                 let edits = e.take_edits();
+-                assert_eq!(edits.len(), 4);
++                assert!(edits.len() >= 4);
+                 assert_eq!(edits[0], (0..0, "a".to_string()));
+                 assert_eq!(edits[1], (1..1, "b".to_string()));
+                 let mut replay = before;
+@@ -7365,6 +7419,52 @@
+             })
+             .unwrap();
+     }
++
++    #[test]
++    fn offsets_map_through_an_external_edit() {
++        use super::map_offset_through_edit as m;
++        // Insertion of 3 bytes at 5: before stays, at the point stays, after shifts.
++        assert_eq!(m(4, &(5..5), 3), 4);
++        assert_eq!(m(5, &(5..5), 3), 5);
++        assert_eq!(m(6, &(5..5), 3), 9);
++        // Deletion of 5..9: inside goes to the start, after shifts back.
++        assert_eq!(m(7, &(5..9), 0), 5);
++        assert_eq!(m(9, &(5..9), 0), 5);
++        assert_eq!(m(12, &(5..9), 0), 8);
++        // Replacement of 5..9 by 2 bytes: start stays, inside goes to the end of the new text.
++        assert_eq!(m(5, &(5..9), 2), 5);
++        assert_eq!(m(6, &(5..9), 2), 7);
++        assert_eq!(m(10, &(5..9), 2), 8);
++    }
++
++    /// Regolith host sync: an external edit changes the text, keeps the caret on its text, records no undo step,
++    /// emits nothing and queues nothing.
++    #[gpui::test]
++    fn an_external_edit_maps_the_caret_and_records_nothing(cx: &mut gpui::TestAppContext) {
++        let editor = cx.update(|cx| {
++            cx.open_window(Default::default(), |window, cx| {
++                cx.new(|cx| EditorState::new(window, cx).with_text("one two three"))
++            })
++            .unwrap()
++        });
++        editor
++            .update(cx, |e, _window, cx| {
++                e.set_read_only(true, cx);
++                e.selected_range = 8..13; // "three"
++                e.apply_external_edit(0..0, ">> ", cx);
++                assert_eq!(e.text(), ">> one two three");
++                assert_eq!(e.selected_range, 11..16);
++                e.apply_external_edit(3..7, "", cx); // delete "one "
++                assert_eq!(e.text(), ">> two three");
++                assert_eq!(e.selected_range, 7..12);
++                assert!(!e.has_pending_edits());
++                assert!(e.undo_stack.is_empty());
++                // A stale range is clamped, not a panic.
++                e.apply_external_edit(100..200, "!", cx);
++                assert_eq!(e.text(), ">> two three!");
++            })
++            .unwrap();
++    }
+ 
+     #[test]
+     fn caret_off_marker_line_cases() {

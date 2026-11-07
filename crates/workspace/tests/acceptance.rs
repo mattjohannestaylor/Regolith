@@ -1818,3 +1818,22 @@ fn req_vlt_8_opening_indexing_and_browsing_leave_the_vault_tree_unchanged() {
     assert_eq!(user_tree_digest(dir.path()), before, "the vault's own files are not changed by opening or indexing");
 }
 
+
+#[test]
+fn req_win_1_a_window_lists_reads_and_resolves_through_the_session() {
+    // D101: the window holds no vault of its own, so the session answers the file list, a raw read and a link.
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "see [[b]]\n"), ("b.md", "bee\n"), ("doc.pdf", "%PDF-1.4 not really")]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let listed: Vec<String> = s.list_files().expect("list").iter().map(|f| f.path.as_str().to_string()).collect();
+    assert!(listed.contains(&"a.md".to_string()) && listed.contains(&"doc.pdf".to_string()), "{listed:?}");
+    let file = s.read_file(&vp("doc.pdf")).expect("raw read");
+    assert_eq!(file.bytes, b"%PDF-1.4 not really".to_vec());
+    assert!(matches!(
+        s.read_file(&vp("missing.md")),
+        Err(WorkspaceError::Vault(VaultError::NotFound(_)))
+    ));
+    assert_eq!(s.resolve_link(&vp("a.md"), "b"), regolith_markdown_vault_core::Resolution::Resolved(vp("b.md")));
+    assert_eq!(s.resolve_link(&vp("a.md"), "nothing here"), regolith_markdown_vault_core::Resolution::Unresolved);
+}

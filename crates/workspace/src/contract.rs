@@ -24,8 +24,8 @@ use regolith_markdown_editor_core::{
 };
 use regolith_markdown_index::Index;
 use regolith_markdown_vault_core::{
-    CivilDate, CivilDateTime, DailySettings, DayDirection, Fingerprint, RecoveryEntry, RenamePlan,
-    RenameReport, VaultError, VaultOptions, VaultPath,
+    CivilDate, CivilDateTime, DailySettings, DayDirection, FileEntry, Fingerprint, NoteFile,
+    RecoveryEntry, RenamePlan, RenameReport, Resolution, VaultError, VaultOptions, VaultPath,
 };
 use regolith_markdown_vcs::{CommitId, SnapshotTrigger, Vcs, VcsError, VcsOptions};
 use regolith_markdown_media::BatchOp;
@@ -604,6 +604,18 @@ pub trait Session {
 
     /// The session's index. One per vault (REQ-WIN-1).
     fn index(&self) -> &dyn Index;
+
+    /// Every entry of the vault, folders included (REQ-WIN-1: the session owns the vault model, so a window lists
+    /// files through it and never holds a vault of its own).
+    fn list_files(&self) -> Result<Vec<FileEntry>, WorkspaceError>;
+
+    /// The bytes and fingerprint of one vault file, read from disk now (not from an open document). For files that
+    /// are not documents: PDFs, images, a note that is not open.
+    fn read_file(&self, path: &VaultPath) -> Result<NoteFile, WorkspaceError>;
+
+    /// Resolve a wiki link target (the text inside `[[...]]`, as the editor gives it) written in `from` to a vault
+    /// file, by the vault's rules (REQ-LNK-1). Never guesses between matches.
+    fn resolve_link(&self, from: &VaultPath, target: &str) -> Resolution;
 
     /// The session's git service, `None` if the vault is not in a repository or git is off.
     fn vcs(&mut self) -> Option<&mut dyn Vcs>;

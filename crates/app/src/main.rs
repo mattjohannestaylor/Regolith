@@ -4,7 +4,7 @@
 //! `ARCHITECTURE_AND_DESIGN.md` and enforced by `scripts/check_arch.py`.
 //! Licence: GPL-3.0-or-later (D9).
 //!
-//! `regolith [FOLDER] [--dark] [--log-dir DIR]` opens the window on a folder (the current folder by default).
+//! `regolith [FOLDER] [--dark] [--new-window] [--log-dir DIR]` opens the window on a folder (the current folder by default).
 //! Every run writes its own log file (keys, actions, clicks, opens, saves, errors) to the `Logs` folder in
 //! the repository root (see `repo_logs`); the path is printed when the window opens. The
 //! window is an opt-in build: `cargo run -p regolith-markdown-app --features window`. Without that
@@ -36,10 +36,12 @@ fn main() {
     let mut root: Option<PathBuf> = None;
     let mut dark = false;
     let mut log_dir: Option<PathBuf> = None;
+    let mut new_window = false;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--dark" => dark = true,
+            "--new-window" => new_window = true,
             "--log-dir" => log_dir = rest.next().map(PathBuf::from),
             other if !other.starts_with("--") && root.is_none() => root = Some(PathBuf::from(other)),
             _ => {}
@@ -53,12 +55,34 @@ fn main() {
         .or_else(|| std::env::var_os("REGOLITH_LOG_DIR").filter(|d| !d.is_empty()).map(PathBuf::from))
         .or_else(repo_logs);
 
+    // One instance per user (REQ-WIN-4): a second launch hands its request to the running one and ends here. The
+    // endpoint is an OS local socket, so nothing is written into the vault.
     #[cfg(feature = "window")]
-    regolith_markdown_app_ui::run_window(regolith_markdown_app_ui::LaunchOptions {
-        vault_root: root,
-        dark,
-        log_dir,
-    });
+    let instance = {
+        use regolith_markdown_workspace::{Instance, InstanceOptions, LaunchRequest, acquire_instance};
+        let options = InstanceOptions {
+            runtime_dir: std::env::var_os("XDG_RUNTIME_DIR")
+                .filter(|d| !d.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir),
+            user: std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_else(|_| "user".to_string()),
+        };
+        let request = LaunchRequest { vault: Some(root.canonicalize().unwrap_or_else(|_| root.clone())), new_window };
+        match acquire_instance(&options, &request) {
+            Ok(Instance::Forwarded) => return,
+            Ok(Instance::Primary(primary)) => Some(primary),
+            Err(e) => {
+                eprintln!("regolith: single-instance handoff unavailable ({e:?}); starting a separate instance");
+                None
+            }
+        }
+    };
+
+    #[cfg(feature = "window")]
+    regolith_markdown_app_ui::run_window(
+        regolith_markdown_app_ui::LaunchOptions { vault_root: root, dark, log_dir },
+        instance,
+    );
 
     #[cfg(not(feature = "window"))]
     println!(

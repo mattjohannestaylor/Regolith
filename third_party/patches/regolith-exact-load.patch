@@ -1,0 +1,178 @@
+diff -ruN -x Cargo.toml.orig pf/zorite-editor-0.11.2/API.md pe/zorite-editor-0.11.2/API.md
+--- pf/zorite-editor-0.11.2/API.md	2026-11-06 03:34:06.550445466 +0000
++++ pe/zorite-editor-0.11.2/API.md	2026-11-06 03:34:43.363953573 +0000
+@@ -323,6 +323,14 @@
+ Builder: start with `text`, caret at offset 0. Does not touch undo history
+ (there is none yet).
+ 
++**Regolith change (ZG1):** the text is kept **exactly as given**. Upstream
++rewrote words-attached `$$` forms onto their own lines on load and saved the
++change on the first edit; this fork does not. A `$$` form that upstream would
++have normalized renders as written. Line endings are not touched either: a
++`\r\n` stays two bytes, and the editor lays out `\n`-based rows, so a host that
++loads CRLF text should hand the editor LF text and map offsets at its own
++boundary (Regolith's `app-ui::sync` does).
++
+ #### `with_placeholder`
+ 
+ ```rust
+@@ -362,6 +370,7 @@
+ **Guarantees & edge cases**
+ 
+ - Caret resets to offset 0; any selection and IME marked text are dropped.
++- The text is kept byte for byte (Regolith ZG1); `editor.text() == text` afterwards.
+ - **Clears the undo/redo history** — the load isn't undoable to the prior
+   document. Use [`replace_range`](#replace_range) to write back an edit that
+   should be undoable.
+@@ -397,6 +406,18 @@
+ - Does **not** emit `Changed` — the host made the edit.
+ - Caret lands at `range.start + text.len()`; selection collapses.
+ 
++#### `set_normalize_math_on_edit` / `normalizes_math_on_edit` (Regolith)
++
++```rust
++pub fn set_normalize_math_on_edit(&mut self, on: bool)
++pub fn normalizes_math_on_edit(&self) -> bool
++```
++
++Upstream rewrites words-attached `$$` forms around the caret when the user
++types a word boundary or pastes text containing `$$`. That changes bytes the
++user did not type. Default `true` (upstream behaviour); a host that must keep
++every other byte (Regolith, INV-RT) passes `false`.
++
+ ### Inline color
+ 
+ ```rust
+diff -ruN -x Cargo.toml.orig pf/zorite-editor-0.11.2/src/lib.rs pe/zorite-editor-0.11.2/src/lib.rs
+--- pf/zorite-editor-0.11.2/src/lib.rs	2026-11-06 03:34:06.550631533 +0000
++++ pe/zorite-editor-0.11.2/src/lib.rs	2026-11-06 03:34:43.364128860 +0000
+@@ -341,20 +341,14 @@
+     }
+ }
+ 
+-/// Canonicalize freshly loaded content: words-attached `$$` forms (mixed
+-/// lines, words-on-fence-lines) normalize onto their own lines — in memory,
+-/// persisted on the first edit — so STORED documents render display math
+-/// exactly like fresh typing and the reader's pre-parse normalization.
+-/// Unpaired `$$` prose/code is untouched. Both load paths (`with_text`,
+-/// `set_text`) route through here.
++/// Freshly loaded content, exactly as given (Regolith ZG1, REQ-ED-2, INV-RT).
++///
++/// Upstream rewrote words-attached `$$` forms onto their own lines here and persisted the change on the first edit,
++/// so editing one line could change bytes elsewhere in the file. Regolith keeps the loaded text byte for byte; a
++/// `$$` form that upstream would have moved onto its own lines renders as it is written. Both load paths
++/// (`with_text`, `set_text`) route through here so the rule lives in one place.
+ fn normalize_loaded(content: String) -> String {
+-    if !content.contains("$$") {
+-        return content;
+-    }
+-    match zorite_markdown::syntax::normalize_math_fences(&content) {
+-        std::borrow::Cow::Owned(n) => n,
+-        std::borrow::Cow::Borrowed(_) => content,
+-    }
++    content
+ }
+ 
+ /// If `offset` sits on a collapsed marker line (a table style marker or a
+@@ -753,6 +747,9 @@
+     /// When true the user cannot change the text (reading mode, D91). Set through
+     /// [`EditorState::set_read_only`]. Programmatic loads (`set_text`) are still accepted.
+     read_only: bool,
++    /// Whether typing and paste rewrite words-attached `$$` forms around the edit (upstream behaviour). A host that
++    /// must not change bytes it did not type turns this off (`set_normalize_math_on_edit`).
++    normalize_math_on_edit: bool,
+     /// Callout fold states the host set (D92): callout key to collapsed. The key is the callout's first line
+     /// without its fold character, see [`callout_key`]. A callout with no entry uses its marker in the note.
+     callout_folds: std::collections::HashMap<String, bool>,
+@@ -1156,6 +1153,7 @@
+             prop_hover_row: None,
+             folded_headings: std::collections::HashSet::new(),
+             read_only: false,
++            normalize_math_on_edit: true,
+             callout_folds: std::collections::HashMap::new(),
+             heading_fold_rects: Vec::new(),
+             heading_row_rects: Vec::new(),
+@@ -1177,6 +1175,17 @@
+         self
+     }
+ 
++    /// Turn the `$$` rewrite on typing and paste on or off (default on, as upstream). Off, no edit changes bytes the
++    /// user did not type: a words-attached `$$` form stays as written (Regolith ZG1).
++    pub fn set_normalize_math_on_edit(&mut self, on: bool) {
++        self.normalize_math_on_edit = on;
++    }
++
++    /// Whether typing and paste rewrite `$$` forms.
++    pub fn normalizes_math_on_edit(&self) -> bool {
++        self.normalize_math_on_edit
++    }
++
+     /// Whether the user is refused every edit (reading mode).
+     pub fn is_read_only(&self) -> bool {
+         self.read_only
+@@ -3026,7 +3035,7 @@
+                         .replace('\n', " ")
+                         .replace("\\|", "|")
+                         .replace('|', "\\|");
+-                } else if self.markdown_style.is_some() && text.contains("$$") {
++                } else if self.normalize_math_on_edit && self.markdown_style.is_some() && text.contains("$$") {
+                     // Words-attached `$$` fences / words-mixed pairs in pasted
+                     // text split onto their own lines (issue #54) — same
+                     // normalization typing gets.
+@@ -4158,7 +4167,7 @@
+     /// `row` (blank-line bounded), splicing only when it changes something.
+     /// One recorded (undoable) edit; the caret shifts with the insertion.
+     fn normalize_math_at(&mut self, row: usize) {
+-        if self.read_only {
++        if self.read_only || !self.normalize_math_on_edit {
+             return;
+         }
+         if self.markdown_style.is_none() {
+@@ -7251,6 +7260,47 @@
+             })
+             .unwrap();
+     }
++
++    /// Regolith ZG1: loading is the identity. No `$$` form, no line ending and no trailing space changes.
++    #[test]
++    fn normalize_loaded_is_the_identity() {
++        use super::normalize_loaded;
++        for src in [
++            "",
++            "plain",
++            "a $$x$$ b",
++            "word $$\nx\n$$ tail",
++            "$$ inline $$ and\n\nnext",
++            "line one\r\nline two\r\n$$\r\nx\r\n$$\r\n",
++            "mixed\nbreaks\r\nand a lone \r here",
++            "tab\tand trailing space \n",
++        ] {
++            assert_eq!(normalize_loaded(src.to_string()), src);
++        }
++    }
++
++    /// Regolith ZG1: both load paths keep the text exactly, so the editor's text is the file's text.
++    #[gpui::test]
++    fn loading_keeps_the_text_byte_for_byte(cx: &mut gpui::TestAppContext) {
++        let src = "a $$x$$ b\nword $$\nx\n$$ tail\r\nlast";
++        let editor = cx.update(|cx| {
++            cx.open_window(Default::default(), |window, cx| {
++                cx.new(|cx| EditorState::new(window, cx).with_text(src))
++            })
++            .unwrap()
++        });
++        editor
++            .update(cx, |e, _window, cx| {
++                assert_eq!(e.text(), src);
++                e.set_text("other", cx);
++                e.set_text(src, cx);
++                assert_eq!(e.text(), src);
++                assert!(e.normalizes_math_on_edit());
++                e.set_normalize_math_on_edit(false);
++                assert!(!e.normalizes_math_on_edit());
++            })
++            .unwrap();
++    }
+ 
+     #[test]
+     fn caret_off_marker_line_cases() {

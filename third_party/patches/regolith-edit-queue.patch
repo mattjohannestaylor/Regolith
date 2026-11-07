@@ -1,0 +1,154 @@
+diff -ruN -x Cargo.toml.orig pf/zorite-editor-0.11.2/API.md pe/zorite-editor-0.11.2/API.md
+--- pf/zorite-editor-0.11.2/API.md	2026-11-06 03:34:43.363953573 +0000
++++ pe/zorite-editor-0.11.2/API.md	2026-11-06 03:35:02.966351915 +0000
+@@ -406,6 +406,27 @@
+ - Does **not** emit `Changed` — the host made the edit.
+ - Caret lands at `range.start + text.len()`; selection collapses.
+ 
++#### `take_edits` / `has_pending_edits` (Regolith)
++
++```rust
++pub fn take_edits(&mut self) -> Vec<(Range<usize>, String)>
++pub fn has_pending_edits(&self) -> bool
++```
++
++The host-sync edit queue. Every edit path records `(range, replacement)` just
++before it changes the text, in the coordinates of the text *at that moment*,
++so replaying the queue in order on the text as it was at the previous call
++gives `text()` now. Covers typing, IME, paste, formatting commands, the table
++and checkbox widgets, the callout default command and `replace_range`.
++
++- Call after `EditorEvent::Changed` and after any host call that edits
++  (`replace_range` does not emit `Changed`).
++- `set_text` and `with_text` clear the queue. `apply_external_edit` does not
++  add to it.
++- Snapshot restore (the built-in undo) cannot be described as an edit and
++  clears the queue; hosts that need exact deltas use
++  [`set_host_history(true)`](#set_host_history).
++
+ #### `set_normalize_math_on_edit` / `normalizes_math_on_edit` (Regolith)
+ 
+ ```rust
+diff -ruN -x Cargo.toml.orig pf/zorite-editor-0.11.2/src/lib.rs pe/zorite-editor-0.11.2/src/lib.rs
+--- pf/zorite-editor-0.11.2/src/lib.rs	2026-11-06 03:34:43.364128860 +0000
++++ pe/zorite-editor-0.11.2/src/lib.rs	2026-11-06 03:35:02.966524073 +0000
+@@ -750,6 +750,9 @@
+     /// Whether typing and paste rewrite words-attached `$$` forms around the edit (upstream behaviour). A host that
+     /// must not change bytes it did not type turns this off (`set_normalize_math_on_edit`).
+     normalize_math_on_edit: bool,
++    /// Every recorded edit since the host last called `take_edits`, in order, each as (range, replacement) in the
++    /// coordinates of the text as it was just before that edit (Regolith host sync).
++    pending_edits: Vec<(Range<usize>, String)>,
+     /// Callout fold states the host set (D92): callout key to collapsed. The key is the callout's first line
+     /// without its fold character, see [`callout_key`]. A callout with no entry uses its marker in the note.
+     callout_folds: std::collections::HashMap<String, bool>,
+@@ -1154,6 +1157,7 @@
+             folded_headings: std::collections::HashSet::new(),
+             read_only: false,
+             normalize_math_on_edit: true,
++            pending_edits: Vec::new(),
+             callout_folds: std::collections::HashMap::new(),
+             heading_fold_rects: Vec::new(),
+             heading_row_rects: Vec::new(),
+@@ -1164,6 +1168,7 @@
+     /// Builder: start with the given text (caret at the start).
+     pub fn with_text(mut self, text: impl Into<String>) -> Self {
+         self.content = normalize_loaded(text.into());
++        self.pending_edits.clear();
+         let caret = caret_off_marker_line(&self.content, 0);
+         self.selected_range = caret..caret;
+         self
+@@ -1175,6 +1180,21 @@
+         self
+     }
+ 
++    /// The edits made since the last call, oldest first, each as `(range, replacement)` in the coordinates of the
++    /// text just before that edit: applying them in order to the text as it was at the last call gives `text()`.
++    /// Covers every edit path (typing, IME, paste, formatting commands, table and checkbox widgets, callout default,
++    /// `replace_range`). Not covered: `set_text` (clears the queue; the host knows it loaded) and
++    /// `apply_external_edit` (the host made that edit). Call after `EditorEvent::Changed`, and after a host call
++    /// that edits (`replace_range` does not emit `Changed`).
++    pub fn take_edits(&mut self) -> Vec<(Range<usize>, String)> {
++        std::mem::take(&mut self.pending_edits)
++    }
++
++    /// Whether edits are waiting for `take_edits`.
++    pub fn has_pending_edits(&self) -> bool {
++        !self.pending_edits.is_empty()
++    }
++
+     /// Turn the `$$` rewrite on typing and paste on or off (default on, as upstream). Off, no edit changes bytes the
+     /// user did not type: a words-attached `$$` form stays as written (Regolith ZG1).
+     pub fn set_normalize_math_on_edit(&mut self, on: bool) {
+@@ -1310,6 +1330,7 @@
+     pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+         self.content_gen += 1;
+         self.content = normalize_loaded(text.into());
++        self.pending_edits.clear();
+         // Never park the loaded caret on a collapsed marker line (`<!-- table/
+         // math:… -->`): the first focus would reveal it raw mid-interaction.
+         // This is the ONE passive parking path — every other caret write is a
+@@ -3174,6 +3195,9 @@
+ 
+     fn restore(&mut self, s: Snapshot) {
+         self.content_gen += 1;
++        // A snapshot restore is not an edit with a range: the queue cannot describe it. A host that needs exact
++        // deltas turns on `set_host_history(true)`, so this path is never taken.
++        self.pending_edits.clear();
+         self.content = s.content;
+         let caret = s.caret.min(self.content.len());
+         self.selected_range = caret..caret;
+@@ -3186,6 +3210,9 @@
+     /// one character at a time.
+     fn record_edit(&mut self, range: &Range<usize>, new_text: &str) {
+         self.content_gen += 1;
++        // Regolith host sync: every edit path calls this just before it changes `content`, with exactly the range
++        // and text it is about to splice, so this queue replays the document from any earlier text.
++        self.pending_edits.push((range.clone(), new_text.to_string()));
+         let kind = if new_text.is_empty() {
+             EditKind::Delete
+         } else if range.start == range.end
+@@ -7301,6 +7328,43 @@
+             })
+             .unwrap();
+     }
++
++    /// Regolith host sync: the queue replays the document. Typing, a selection replaced, `replace_range` and a
++    /// reload are all covered, and a second `take_edits` is empty.
++    #[gpui::test]
++    fn the_edit_queue_replays_the_document(cx: &mut gpui::TestAppContext) {
++        let editor = cx.update(|cx| {
++            cx.open_window(Default::default(), |window, cx| {
++                cx.new(|cx| EditorState::new(window, cx).with_text("héllo wörld"))
++            })
++            .unwrap()
++        });
++        editor
++            .update(cx, |e, window, cx| {
++                let before = e.text().to_string();
++                assert!(!e.has_pending_edits());
++                e.selected_range = 0..0;
++                e.replace_text_in_range(None, "a", window, cx);
++                e.replace_text_in_range(None, "b", window, cx);
++                e.selected_range = 4..7;
++                e.replace_text_in_range(None, "XY", window, cx);
++                e.replace_range(1..2, "\u{1F600}", cx);
++                assert!(e.has_pending_edits());
++                let edits = e.take_edits();
++                assert_eq!(edits.len(), 4);
++                assert_eq!(edits[0], (0..0, "a".to_string()));
++                assert_eq!(edits[1], (1..1, "b".to_string()));
++                let mut replay = before;
++                for (r, t) in &edits {
++                    replay.replace_range(r.clone(), t);
++                }
++                assert_eq!(replay, e.text());
++                assert!(e.take_edits().is_empty());
++                e.set_text("fresh", cx);
++                assert!(!e.has_pending_edits());
++            })
++            .unwrap();
++    }
+ 
+     #[test]
+     fn caret_off_marker_line_cases() {

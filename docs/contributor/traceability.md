@@ -183,7 +183,7 @@ Test names start with `req_<area>_<n>_`; that prefix is what ties a test to its 
 | REQ-VLT-9 | executable | vault-core | `req_vlt_9_default_ignores_and_user_globs` |
 | REQ-VLT-10 | executable | index | `req_vlt_10_a_restart_reads_no_files_and_a_reconcile_reads_only_what_changed`, `req_vlt_10_an_unreadable_cache_is_discarded_and_rebuilt` |
 | REQ-VLT-11 | executable | vault-core | `req_vlt_11_sync_conflict_copies_are_recognized_and_never_merged` |
-| REQ-WIN-1 | executable | workspace | `req_win_1_a_second_window_on_an_open_vault_shares_the_session`, `req_win_1_closing_the_last_window_releases_the_session` |
+| REQ-WIN-1 | executable | workspace | `req_win_1_a_second_window_on_an_open_vault_shares_the_session`, `req_win_1_a_window_lists_reads_and_resolves_through_the_session`, `req_win_1_closing_the_last_window_releases_the_session` |
 | REQ-WIN-2 | executable | workspace | `req_win_2_caret_and_scroll_belong_to_the_view`, `req_win_2_every_window_reads_the_same_event_stream`, `req_win_2_views_of_one_document_agree_at_every_step` |
 | REQ-WIN-3 | executable | workspace | `req_win_3_closing_a_window_whose_dirty_document_is_open_elsewhere_does_not_prompt`, `req_win_3_recovery_snapshots_are_per_document_and_survive_closing_a_window`, `req_win_3_the_last_view_of_a_dirty_document_asks_and_obeys` |
 | REQ-WIN-4 | executable | workspace | `req_win_4_a_launch_for_a_closed_vault_opens_it`, `req_win_4_a_second_launch_is_handed_to_the_running_instance`, `req_win_4_handle_launch_focuses_or_opens_a_window_without_a_second_session`, `req_win_4_the_endpoint_name_is_stable_short_and_per_user` |
