@@ -64,7 +64,11 @@ fn problem(spec: &SettingSpec, value: &Value) -> Option<String> {
         (Value::Float(_), Value::Float(f)) => *f,
         (Value::Float(_), Value::Int(i)) => *i as f64,
         (_, other) => {
-            return Some(format!("expected {}, found {}", kind(&spec.default), kind(other)));
+            return Some(format!(
+                "expected {}, found {}",
+                kind(&spec.default),
+                kind(other)
+            ));
         }
     };
     if let Some(min) = spec.min
@@ -163,7 +167,9 @@ impl SettingsDoc for Doc {
                 .position(|l| matches!(l, Line::Table(_)))
                 .unwrap_or(self.lines.len());
             self.lines.insert(at, entry);
-            if at < self.lines.len() - 1 && !matches!(self.lines[at + 1], Line::Raw(ref r) if r.trim().is_empty()) {
+            if at < self.lines.len() - 1
+                && !matches!(self.lines[at + 1], Line::Raw(ref r) if r.trim().is_empty())
+            {
                 self.lines.insert(at + 1, Line::Raw(String::new()));
             }
             return;
@@ -254,14 +260,18 @@ mod tests {
 
     #[test]
     fn edits_keep_comments_and_unknown_keys() {
-        let mut d = parse("# mine\nfuture = true\n\n[appearance]\n# keep\nui_scale = 1.5\n").expect("parses");
+        let mut d = parse("# mine\nfuture = true\n\n[appearance]\n# keep\nui_scale = 1.5\n")
+            .expect("parses");
         d.set("appearance.ui_scale", Value::Float(2.0));
         d.set("appearance.theme", Value::Str("dark".to_string()));
         let out = d.to_toml();
         assert!(out.contains("# mine") && out.contains("# keep") && out.contains("future = true"));
         let again = parse(&out).expect("reparses");
         assert_eq!(again.get("appearance.ui_scale"), Some(Value::Float(2.0)));
-        assert_eq!(again.get("appearance.theme"), Some(Value::Str("dark".to_string())));
+        assert_eq!(
+            again.get("appearance.theme"),
+            Some(Value::Str("dark".to_string()))
+        );
     }
 
     #[test]

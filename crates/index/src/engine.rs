@@ -5,7 +5,9 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use regolith_markdown_syntax::PropertyValue;
-use regolith_markdown_vault_core::{LinkCandidate, Resolution, VaultPath, fold_name, resolve_link_among};
+use regolith_markdown_vault_core::{
+    LinkCandidate, Resolution, VaultPath, fold_name, resolve_link_among,
+};
 
 use crate::contract::{
     Backlink, BlockIdRow, Change, Field, Filter, HeadingRow, Index, IndexError, IndexOptions,
@@ -98,7 +100,11 @@ pub(crate) fn open(
 
 fn lower_preserving(s: &str) -> String {
     let l = s.to_lowercase();
-    if l.len() == s.len() { l } else { s.to_ascii_lowercase() }
+    if l.len() == s.len() {
+        l
+    } else {
+        s.to_ascii_lowercase()
+    }
 }
 
 fn field_of(f: u8) -> Option<Field> {
@@ -164,10 +170,11 @@ impl IndexImpl {
         }
         let id = self.docs.len() as u32;
         for (field, token, pos) in postings {
-            self.vocab
-                .entry(token)
-                .or_default()
-                .push(Posting { doc: id, field, pos });
+            self.vocab.entry(token).or_default().push(Posting {
+                doc: id,
+                field,
+                pos,
+            });
         }
         for (i, n) in doc.field_len.iter().enumerate() {
             self.total_len[i] += u64::from(*n);
@@ -348,7 +355,13 @@ impl IndexImpl {
         tf * (k1 + 1.0) / (tf + k1 * (1.0 - b + b * len / self.avg_len(field)))
     }
 
-    fn eval_term(&self, term: &crate::contract::Term, last: bool, allowed: u16, exact_only: bool) -> TermResult {
+    fn eval_term(
+        &self,
+        term: &crate::contract::Term,
+        last: bool,
+        allowed: u16,
+        exact_only: bool,
+    ) -> TermResult {
         let mut result = TermResult::default();
         let toks: Vec<String> = tokenize(&term.text).into_iter().map(|t| t.text).collect();
         if toks.is_empty() {
@@ -361,7 +374,11 @@ impl IndexImpl {
             let t = &toks[0];
             let cjk = is_cjk_token(t);
             let single_cjk = cjk && t.chars().count() == 1;
-            let edits = if exact_only || cjk { 0 } else { usize::from(max_edits(&term.text)) };
+            let edits = if exact_only || cjk {
+                0
+            } else {
+                usize::from(max_edits(&term.text))
+            };
             let t_chars: Vec<char> = t.chars().collect();
             let mut matched: Vec<(&String, f64, bool)> = Vec::new();
             if let Some((k, _)) = self.vocab.get_key_value(t) {
@@ -372,7 +389,9 @@ impl IndexImpl {
                     if key == t {
                         continue;
                     }
-                    if (last && key.starts_with(t.as_str())) || (single_cjk && key.contains(t.as_str())) {
+                    if (last && key.starts_with(t.as_str()))
+                        || (single_cjk && key.contains(t.as_str()))
+                    {
                         matched.push((key, 0.9, true));
                     } else if edits > 0 && !is_cjk_token(key) {
                         let kc: Vec<char> = key.chars().collect();
@@ -438,7 +457,9 @@ impl IndexImpl {
         if toks.len() == 1 {
             let t = &toks[0];
             for key in &result.tokens {
-                let exactish = key == t || (last && key.starts_with(t.as_str())) || (is_cjk_token(t) && key.contains(t.as_str()));
+                let exactish = key == t
+                    || (last && key.starts_with(t.as_str()))
+                    || (is_cjk_token(t) && key.contains(t.as_str()));
                 if exactish {
                     if let Some(list) = self.vocab.get(key) {
                         for p in list.iter().filter(|p| ok(p.field)) {
@@ -471,7 +492,8 @@ impl IndexImpl {
                 fold_name(name).contains(&fold_name(p))
             }
             Filter::Property { key, value } => doc.props.iter().any(|p| {
-                p.key.eq_ignore_ascii_case(key) && (value.is_empty() || value_matches(&p.value, value))
+                p.key.eq_ignore_ascii_case(key)
+                    && (value.is_empty() || value_matches(&p.value, value))
             }),
             Filter::InHeading => !doc.headings.is_empty(),
             Filter::IsTask => !doc.tasks.is_empty(),
@@ -479,12 +501,7 @@ impl IndexImpl {
         })
     }
 
-    fn snippets_for(
-        &self,
-        doc: &Doc,
-        tokens: &HashSet<String>,
-        count: usize,
-    ) -> Vec<Snippet> {
+    fn snippets_for(&self, doc: &Doc, tokens: &HashSet<String>, count: usize) -> Vec<Snippet> {
         if count == 0 || doc.text.is_empty() {
             return Vec::new();
         }
@@ -498,14 +515,22 @@ impl IndexImpl {
 }
 
 /// Choose up to `count` snippets, one per line, from the match ranges.
-fn pick_snippets(text: &str, ranges: Vec<Range<usize>>, count: usize, fallback: bool) -> Vec<Snippet> {
+fn pick_snippets(
+    text: &str,
+    ranges: Vec<Range<usize>>,
+    count: usize,
+    fallback: bool,
+) -> Vec<Snippet> {
     let merged = merge_ranges(ranges);
     if merged.is_empty() {
         if !fallback {
             return Vec::new();
         }
         let line = line_range(text, 0);
-        let end = (0..=line.end.min(200)).rev().find(|&i| text.is_char_boundary(i)).unwrap_or(0);
+        let end = (0..=line.end.min(200))
+            .rev()
+            .find(|&i| text.is_char_boundary(i))
+            .unwrap_or(0);
         return vec![Snippet {
             text: text[..end].to_string(),
             highlights: Vec::new(),
@@ -657,7 +682,8 @@ impl Index for IndexImpl {
                 1 << F_TASKS
             };
         }
-        let positives: Vec<&crate::contract::Term> = query.terms.iter().filter(|t| !t.negated).collect();
+        let positives: Vec<&crate::contract::Term> =
+            query.terms.iter().filter(|t| !t.negated).collect();
         let mut results: Vec<TermResult> = Vec::new();
         for (i, t) in positives.iter().enumerate() {
             results.push(self.eval_term(t, i + 1 == positives.len(), allowed, false));
@@ -733,9 +759,10 @@ impl Index for IndexImpl {
         options: &SearchOptions,
     ) -> Result<Vec<SearchHit>, IndexError> {
         let compiled = if regex {
-            Some(Regex::new(pattern).map_err(|e| {
-                IndexError::Source(format!("invalid regular expression: {e}"))
-            })?)
+            Some(
+                Regex::new(pattern)
+                    .map_err(|e| IndexError::Source(format!("invalid regular expression: {e}")))?,
+            )
         } else {
             None
         };
@@ -778,7 +805,11 @@ impl Index for IndexImpl {
                 path: doc.path.clone(),
                 score: count as f64,
                 snippets,
-                fields: vec![if doc.kind == Kind::Note { Field::Body } else { Field::Extracted }],
+                fields: vec![if doc.kind == Kind::Note {
+                    Field::Body
+                } else {
+                    Field::Extracted
+                }],
                 fuzzy: false,
             });
         }
@@ -886,7 +917,11 @@ impl Index for IndexImpl {
                     .collect()
             })
             .unwrap_or_default();
-        out.sort_by(|a, b| a.source.cmp(&b.source).then(a.range.start.cmp(&b.range.start)));
+        out.sort_by(|a, b| {
+            a.source
+                .cmp(&b.source)
+                .then(a.range.start.cmp(&b.range.start))
+        });
         out
     }
 
@@ -928,10 +963,10 @@ impl Index for IndexImpl {
             if doc.kind != Kind::Note || self.incoming.contains_key(path) {
                 continue;
             }
-            let outgoing = self
-                .rows
-                .get(&id)
-                .is_some_and(|rows| rows.iter().any(|(r, _)| r.target.as_deref() != Some(path.as_str())));
+            let outgoing = self.rows.get(&id).is_some_and(|rows| {
+                rows.iter()
+                    .any(|(r, _)| r.target.as_deref() != Some(path.as_str()))
+            });
             if !outgoing {
                 out.push(path.clone());
             }
@@ -951,7 +986,11 @@ impl Index for IndexImpl {
             .chain(me.aliases.iter().map(String::as_str))
         {
             let n = n.trim();
-            if n.chars().count() >= 2 && !names.iter().any(|x| lower_preserving(x) == lower_preserving(n)) {
+            if n.chars().count() >= 2
+                && !names
+                    .iter()
+                    .any(|x| lower_preserving(x) == lower_preserving(n))
+            {
                 names.push(n.to_string());
             }
         }
@@ -967,15 +1006,23 @@ impl Index for IndexImpl {
                 let nl = lower_preserving(name);
                 for (i, m) in lower.match_indices(nl.as_str()) {
                     let range = i..i + m.len();
-                    if !doc.text.is_char_boundary(range.start) || !doc.text.is_char_boundary(range.end) {
+                    if !doc.text.is_char_boundary(range.start)
+                        || !doc.text.is_char_boundary(range.end)
+                    {
                         continue;
                     }
                     let before = doc.text[..range.start].chars().next_back();
                     let after = doc.text[range.end..].chars().next();
-                    if before.is_some_and(char::is_alphanumeric) || after.is_some_and(char::is_alphanumeric) {
+                    if before.is_some_and(char::is_alphanumeric)
+                        || after.is_some_and(char::is_alphanumeric)
+                    {
                         continue;
                     }
-                    if doc.masks.iter().any(|mk| mk.start < range.end && range.start < mk.end) {
+                    if doc
+                        .masks
+                        .iter()
+                        .any(|mk| mk.start < range.end && range.start < mk.end)
+                    {
                         continue;
                     }
                     found.push((range, name.clone()));
@@ -1012,15 +1059,21 @@ impl Index for IndexImpl {
     }
 
     fn headings(&self, path: &str) -> Vec<HeadingRow> {
-        self.doc_by_path(path).map(|d| d.headings.clone()).unwrap_or_default()
+        self.doc_by_path(path)
+            .map(|d| d.headings.clone())
+            .unwrap_or_default()
     }
 
     fn block_ids(&self, path: &str) -> Vec<BlockIdRow> {
-        self.doc_by_path(path).map(|d| d.block_ids.clone()).unwrap_or_default()
+        self.doc_by_path(path)
+            .map(|d| d.block_ids.clone())
+            .unwrap_or_default()
     }
 
     fn properties(&self, path: &str) -> Vec<PropertyRow> {
-        self.doc_by_path(path).map(|d| d.props.clone()).unwrap_or_default()
+        self.doc_by_path(path)
+            .map(|d| d.props.clone())
+            .unwrap_or_default()
     }
 
     fn tasks(&self) -> Vec<TaskRow> {

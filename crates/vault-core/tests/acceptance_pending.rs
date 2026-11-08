@@ -8,7 +8,6 @@
 
 use regolith_markdown_testkit::acceptance::pending;
 
-
 #[test]
 fn req_vlt_8_pending() {
     pending(

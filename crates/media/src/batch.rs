@@ -57,17 +57,20 @@ fn decode_jpeg(bytes: &[u8]) -> Result<Raster, MediaError> {
     image.apply_orientation(orientation);
     let rgba = image.to_rgba8();
     let (width, height) = rgba.dimensions();
-    Raster::new(width, height, rgba.into_raw()).ok_or_else(|| MediaError::Decode("bad frame".into()))
+    Raster::new(width, height, rgba.into_raw())
+        .ok_or_else(|| MediaError::Decode("bad frame".into()))
 }
 
 /// A WebP (lossless or lossy, as the `image` crate reads it) as pixels.
 fn decode_webp(bytes: &[u8]) -> Result<Raster, MediaError> {
     let decoder =
         WebPDecoder::new(Cursor::new(bytes)).map_err(|e| MediaError::Decode(e.to_string()))?;
-    let image = DynamicImage::from_decoder(decoder).map_err(|e| MediaError::Decode(e.to_string()))?;
+    let image =
+        DynamicImage::from_decoder(decoder).map_err(|e| MediaError::Decode(e.to_string()))?;
     let rgba = image.to_rgba8();
     let (width, height) = rgba.dimensions();
-    Raster::new(width, height, rgba.into_raw()).ok_or_else(|| MediaError::Decode("bad frame".into()))
+    Raster::new(width, height, rgba.into_raw())
+        .ok_or_else(|| MediaError::Decode("bad frame".into()))
 }
 
 fn decode(bytes: &[u8]) -> Result<Raster, MediaError> {
@@ -75,7 +78,9 @@ fn decode(bytes: &[u8]) -> Result<Raster, MediaError> {
         Some(RasterFormat::Png) => crate::png::decode(bytes),
         Some(RasterFormat::Jpeg) => decode_jpeg(bytes),
         Some(RasterFormat::WebP) => decode_webp(bytes),
-        _ => Err(MediaError::Unsupported("a batch run reads only PNG, JPEG and WebP".into())),
+        _ => Err(MediaError::Unsupported(
+            "a batch run reads only PNG, JPEG and WebP".into(),
+        )),
     }
 }
 
@@ -83,7 +88,12 @@ fn decode(bytes: &[u8]) -> Result<Raster, MediaError> {
 fn encode_webp_lossless(raster: &Raster) -> Result<Vec<u8>, MediaError> {
     let mut out = Vec::new();
     WebPEncoder::new_lossless(&mut out)
-        .encode(&raster.rgba, raster.width, raster.height, ExtendedColorType::Rgba8)
+        .encode(
+            &raster.rgba,
+            raster.width,
+            raster.height,
+            ExtendedColorType::Rgba8,
+        )
         .map_err(|e| MediaError::Encode(e.to_string()))?;
     Ok(out)
 }
@@ -106,7 +116,9 @@ fn encode(raster: &Raster, target: RasterFormat, quality: u8) -> Result<Vec<u8>,
         RasterFormat::Jpeg => encode_jpeg(raster, quality),
         RasterFormat::WebP => encode_webp_lossless(raster),
         RasterFormat::JpegXl => encode_jpegxl(raster, quality),
-        other => Err(MediaError::Unsupported(format!("{other:?} output is not built yet"))),
+        other => Err(MediaError::Unsupported(format!(
+            "{other:?} output is not built yet"
+        ))),
     }
 }
 
@@ -148,7 +160,9 @@ fn convert_step(op: &BatchOp, bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
             // PNG and WebP here are lossless too: the quality does not apply, the file is encoded again.
             Some(RasterFormat::Png) => encode(&decode(bytes)?, RasterFormat::Png, quality),
             Some(RasterFormat::WebP) => encode(&decode(bytes)?, RasterFormat::WebP, quality),
-            _ => Err(MediaError::Unsupported("a batch run reads only PNG, JPEG and WebP".into())),
+            _ => Err(MediaError::Unsupported(
+                "a batch run reads only PNG, JPEG and WebP".into(),
+            )),
         },
     }
 }
@@ -156,11 +170,16 @@ fn convert_step(op: &BatchOp, bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
 /// Runs a plan (REQ-IMG-2). `read` gives a file's bytes, or `None` when it cannot be read. Only the plan's
 /// steps are run, in order, so the results are exactly the plan's dry-run list: the same paths, the same
 /// new names, and nothing for the files the plan skipped.
-pub fn run_batch(plan: &BatchPlan, op: &BatchOp, read: impl Fn(&str) -> Option<Vec<u8>>) -> BatchRun {
+pub fn run_batch(
+    plan: &BatchPlan,
+    op: &BatchOp,
+    read: impl Fn(&str) -> Option<Vec<u8>>,
+) -> BatchRun {
     let mut run = BatchRun::default();
     for BatchStep { path, new_path } in &plan.steps {
         let Some(bytes) = read(path) else {
-            run.failed.push((path.clone(), "the file could not be read".to_string()));
+            run.failed
+                .push((path.clone(), "the file could not be read".to_string()));
             continue;
         };
         match convert_step(op, &bytes) {
@@ -183,15 +202,26 @@ mod tests {
     #[cfg(not(feature = "jpegxl"))]
     fn jpeg_xl_output_is_refused_without_the_jpegxl_feature() {
         // D98: no file is written in a format that was not encoded, so the conversion says why it stopped.
-        let raster = Raster { width: 1, height: 1, rgba: vec![0, 0, 0, 255] };
-        assert!(matches!(encode(&raster, RasterFormat::JpegXl, 90), Err(MediaError::Unsupported(_))));
+        let raster = Raster {
+            width: 1,
+            height: 1,
+            rgba: vec![0, 0, 0, 255],
+        };
+        assert!(matches!(
+            encode(&raster, RasterFormat::JpegXl, 90),
+            Err(MediaError::Unsupported(_))
+        ));
     }
 
     #[test]
     #[cfg(feature = "jpegxl")]
     fn jpeg_xl_output_is_a_jpeg_xl_codestream_or_container() {
         // A bare codestream starts with FF 0A; the ISO container starts with its signature box.
-        let raster = Raster { width: 2, height: 2, rgba: vec![255, 0, 0, 255].repeat(4) };
+        let raster = Raster {
+            width: 2,
+            height: 2,
+            rgba: vec![255, 0, 0, 255].repeat(4),
+        };
         let bytes = encode(&raster, RasterFormat::JpegXl, 90).expect("encodes");
         let codestream = bytes.starts_with(&[0xFF, 0x0A]);
         let container = bytes.starts_with(&[0x00, 0x00, 0x00, 0x0C, b'J', b'X', b'L', b' ']);

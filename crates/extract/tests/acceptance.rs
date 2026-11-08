@@ -481,7 +481,10 @@ fn req_ocr_2_missing_models_are_named_before_any_text_is_read() {
     match err {
         regolith_markdown_extract::ExtractError::Io(msg) => {
             assert!(msg.contains("detection model"), "names the model: {msg}");
-            assert!(msg.contains("/nonexistent/regolith-test/detection.rten"), "names the path: {msg}");
+            assert!(
+                msg.contains("/nonexistent/regolith-test/detection.rten"),
+                "names the path: {msg}"
+            );
         }
         other => panic!("expected an Io error naming the file, got {other:?}"),
     }
@@ -492,17 +495,33 @@ fn req_ocr_2_harness_reads_fixture_text_when_models_are_given() {
     // Harness: set REGOLITH_OCR_DET and REGOLITH_OCR_REC to the .rten files to run it. Without them it reports
     // that it was skipped, and the owner's run with the models is the evidence. The stub for REQ-OCR-2 stays
     // pending until that run has been done and recorded in CHANGELOG.md.
-    let (Some(det), Some(rec)) = (std::env::var_os("REGOLITH_OCR_DET"), std::env::var_os("REGOLITH_OCR_REC")) else {
-        println!("REQ-OCR-2 harness skipped: set REGOLITH_OCR_DET and REGOLITH_OCR_REC to the .rten models");
+    let (Some(det), Some(rec)) = (
+        std::env::var_os("REGOLITH_OCR_DET"),
+        std::env::var_os("REGOLITH_OCR_REC"),
+    ) else {
+        println!(
+            "REQ-OCR-2 harness skipped: set REGOLITH_OCR_DET and REGOLITH_OCR_REC to the .rten models"
+        );
         return;
     };
-    let engine = regolith_markdown_extract::OcrsEngine::load(std::path::Path::new(&det), std::path::Path::new(&rec))
-        .expect("the models load");
+    let engine = regolith_markdown_extract::OcrsEngine::load(
+        std::path::Path::new(&det),
+        std::path::Path::new(&rec),
+    )
+    .expect("the models load");
     // A white image with no text reads as nothing; the recall check on real fixtures is the owner's run.
-    let blank = regolith_markdown_extract::OcrImage { width: 64, height: 32, gray: vec![255; 64 * 32] };
-    let text = regolith_markdown_extract::OcrEngine::recognize(&engine, &blank, &["en".to_string()])
-        .expect("a blank image is recognized");
-    assert!(text.trim().is_empty(), "a blank image has no text, got {text:?}");
+    let blank = regolith_markdown_extract::OcrImage {
+        width: 64,
+        height: 32,
+        gray: vec![255; 64 * 32],
+    };
+    let text =
+        regolith_markdown_extract::OcrEngine::recognize(&engine, &blank, &["en".to_string()])
+            .expect("a blank image is recognized");
+    assert!(
+        text.trim().is_empty(),
+        "a blank image has no text, got {text:?}"
+    );
 }
 
 // ---- REQ-OCR-3: configurable concurrency (0.2.26) ---------------------------------------------------
@@ -559,12 +578,24 @@ fn req_ocr_3_concurrency_runs_several_jobs_at_once() {
     };
     let mut x = new_extractor(opts, backends).expect("extractor");
     for n in names {
-        x.enqueue(&vp(&format!("{n}.png")), SourceKind::Image, Priority::Background);
+        x.enqueue(
+            &vp(&format!("{n}.png")),
+            SourceKind::Image,
+            Priority::Background,
+        );
     }
     let first = x.run_batch();
     assert_eq!(first.len(), 3, "a batch of three runs three jobs");
-    assert_eq!(peak.load(Ordering::SeqCst), 3, "the three ran at the same time");
-    assert!(first.iter().all(|e| matches!(e.outcome, JobOutcome::Done(TextSource::Ocr))));
+    assert_eq!(
+        peak.load(Ordering::SeqCst),
+        3,
+        "the three ran at the same time"
+    );
+    assert!(
+        first
+            .iter()
+            .all(|e| matches!(e.outcome, JobOutcome::Done(TextSource::Ocr)))
+    );
     let rest = x.run_batch();
     assert_eq!(rest.len(), 3, "the rest follow in the next batch");
     assert_eq!(x.progress().done, 6, "all six are done");
@@ -572,9 +603,12 @@ fn req_ocr_3_concurrency_runs_several_jobs_at_once() {
 
 #[test]
 fn req_ocr_3_a_batch_of_one_runs_one_job_and_a_pause_runs_none() {
-    let map: HashMap<String, Vec<u8>> = [("a.png".to_string(), b"a".to_vec()), ("b.png".to_string(), b"b".to_vec())]
-        .into_iter()
-        .collect();
+    let map: HashMap<String, Vec<u8>> = [
+        ("a.png".to_string(), b"a".to_vec()),
+        ("b.png".to_string(), b"b".to_vec()),
+    ]
+    .into_iter()
+    .collect();
     let mut opts = on();
     opts.concurrency = 1;
     let backends = Backends {
@@ -595,4 +629,3 @@ fn req_ocr_3_a_batch_of_one_runs_one_job_and_a_pause_runs_none() {
     x.resume();
     assert_eq!(x.run_batch().len(), 1, "one slot, one job");
 }
-

@@ -178,7 +178,11 @@ fn is_word(c: char) -> bool {
 
 fn lower_preserving(s: &str) -> String {
     let l = s.to_lowercase();
-    if l.len() == s.len() { l } else { s.to_ascii_lowercase() }
+    if l.len() == s.len() {
+        l
+    } else {
+        s.to_ascii_lowercase()
+    }
 }
 
 impl Editor for EditorImpl {
@@ -275,7 +279,11 @@ impl Editor for EditorImpl {
         if self.mode == EditorMode::Reading {
             return Err(EditorError::ReadOnly);
         }
-        let primary = self.selections.first().copied().unwrap_or_else(|| Selection::caret(0));
+        let primary = self
+            .selections
+            .first()
+            .copied()
+            .unwrap_or_else(|| Selection::caret(0));
         let replacement: String = match mode {
             PasteMode::Plain => match &payload.plain {
                 Some(p) => p.clone(),
@@ -428,9 +436,8 @@ impl Editor for EditorImpl {
     }
 
     fn display_map(&self) -> &dyn DisplayMap {
-        self.display.get_or_init(|| {
-            DisplayMapImpl::build(self.buffer.snapshot(), self.all_decorations())
-        })
+        self.display
+            .get_or_init(|| DisplayMapImpl::build(self.buffer.snapshot(), self.all_decorations()))
     }
 
     fn syntax(&self) -> Arc<dyn SyntaxSnapshot> {
@@ -455,7 +462,11 @@ impl Editor for EditorImpl {
         self.matches(query)
     }
 
-    fn replace_all(&mut self, query: &FindQuery, replacement: &str) -> Result<Applied, EditorError> {
+    fn replace_all(
+        &mut self,
+        query: &FindQuery,
+        replacement: &str,
+    ) -> Result<Applied, EditorError> {
         if self.mode == EditorMode::Reading {
             return Err(EditorError::ReadOnly);
         }

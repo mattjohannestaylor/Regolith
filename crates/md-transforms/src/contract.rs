@@ -200,7 +200,11 @@ pub fn apply_key(key: Key, ctx: &TransformContext<'_>) -> Result<Transaction, Tr
 }
 
 /// The test-friendly form of [`apply_key`]: `(text, selection)` in, `(text, selection)` out.
-pub fn apply_key_to_str(key: Key, text: &str, selection: Selection) -> Result<(String, Selection), TransformError> {
+pub fn apply_key_to_str(
+    key: Key,
+    text: &str,
+    selection: Selection,
+) -> Result<(String, Selection), TransformError> {
     crate::typing::apply_key_to_str(key, text, selection)
 }
 

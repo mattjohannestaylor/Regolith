@@ -91,16 +91,20 @@ pub fn visible_indices(points: &[(f32, f32)], width: f32, height: f32, pad: f32)
     points
         .iter()
         .enumerate()
-        .filter(|(_, (x, y))| {
-            *x >= -pad && *y >= -pad && *x <= width + pad && *y <= height + pad
-        })
+        .filter(|(_, (x, y))| *x >= -pad && *y >= -pad && *x <= width + pad && *y <= height + pad)
         .map(|(i, _)| i)
         .collect()
 }
 
 /// Whether the segment from `a` to `b` may be on screen (REQ-GRPH-5). It is kept when its bounding box
 /// meets the view. This keeps some edges that do not cross the view, never drops one that does `[A]`.
-pub fn segment_may_be_visible(a: (f32, f32), b: (f32, f32), width: f32, height: f32, pad: f32) -> bool {
+pub fn segment_may_be_visible(
+    a: (f32, f32),
+    b: (f32, f32),
+    width: f32,
+    height: f32,
+    pad: f32,
+) -> bool {
     let (min_x, max_x) = (a.0.min(b.0), a.0.max(b.0));
     let (min_y, max_y) = (a.1.min(b.1), a.1.max(b.1));
     max_x >= -pad && min_x <= width + pad && max_y >= -pad && min_y <= height + pad
@@ -188,7 +192,8 @@ pub fn click_action(command: bool, shift: bool, alt: bool) -> ClickAction {
 /// has nothing new to place and the window need not start one (REQ-GRPH-3, REQ-GRPH-4: a settled graph
 /// does no work). Labels and tags are not compared: they do not change where a node sits.
 pub fn same_structure(old: &GraphData, new: &GraphData) -> bool {
-    let ids = |g: &GraphData| -> BTreeSet<String> { g.nodes.iter().map(|n| n.id.clone()).collect() };
+    let ids =
+        |g: &GraphData| -> BTreeSet<String> { g.nodes.iter().map(|n| n.id.clone()).collect() };
     let edges = |g: &GraphData| -> BTreeSet<(String, String, u8)> {
         g.edges
             .iter()
@@ -318,7 +323,11 @@ mod tests {
 
     #[test]
     fn screen_and_map_are_inverses() {
-        let v = Viewport { zoom: 1.7, pan_x: -20.0, pan_y: 9.0 };
+        let v = Viewport {
+            zoom: 1.7,
+            pan_x: -20.0,
+            pan_y: 9.0,
+        };
         let (sx, sy) = v.to_screen(33.0, 77.0, 300.0, 200.0);
         let (mx, my) = v.to_map(sx, sy, 300.0, 200.0);
         assert!((mx - 33.0).abs() < 1e-3 && (my - 77.0).abs() < 1e-3);
@@ -343,8 +352,20 @@ mod tests {
 
     #[test]
     fn an_edge_crossing_the_view_is_kept_even_with_both_ends_outside() {
-        assert!(segment_may_be_visible((-50.0, 50.0), (150.0, 50.0), 100.0, 100.0, 0.0));
-        assert!(!segment_may_be_visible((-50.0, -50.0), (-10.0, -10.0), 100.0, 100.0, 0.0));
+        assert!(segment_may_be_visible(
+            (-50.0, 50.0),
+            (150.0, 50.0),
+            100.0,
+            100.0,
+            0.0
+        ));
+        assert!(!segment_may_be_visible(
+            (-50.0, -50.0),
+            (-10.0, -10.0),
+            100.0,
+            100.0,
+            0.0
+        ));
     }
 
     #[test]
@@ -354,7 +375,11 @@ mod tests {
         assert_eq!(node_at(&pts, &radii, 13.0, 10.0, 0.0), Some(1));
         assert_eq!(node_at(&pts, &radii, 10.0, 10.0, 0.0), Some(0));
         assert_eq!(node_at(&pts, &radii, 80.0, 80.0, 2.0), None);
-        assert_eq!(node_at(&pts, &radii, 20.0, 10.0, 2.0), Some(1), "slop widens the target");
+        assert_eq!(
+            node_at(&pts, &radii, 20.0, 10.0, 2.0),
+            Some(1),
+            "slop widens the target"
+        );
     }
 
     #[test]
@@ -364,12 +389,27 @@ mod tests {
             edges: vec![edge("a", "c"), edge("d", "a"), edge("a", "zz")],
         };
         let neighbours = connected_ids(&data, "a");
-        assert_eq!(neighbours, vec!["c".to_string(), "d".to_string()], "zz is not a node");
+        assert_eq!(
+            neighbours,
+            vec!["c".to_string(), "d".to_string()],
+            "zz is not a node"
+        );
         assert_eq!(step_connected(&neighbours, None, 1).as_deref(), Some("c"));
         assert_eq!(step_connected(&neighbours, None, -1).as_deref(), Some("d"));
-        assert_eq!(step_connected(&neighbours, Some("c"), 1).as_deref(), Some("d"));
-        assert_eq!(step_connected(&neighbours, Some("d"), 1).as_deref(), Some("c"), "wraps");
-        assert_eq!(connected_ids(&data, "b"), Vec::<String>::new(), "b has no links");
+        assert_eq!(
+            step_connected(&neighbours, Some("c"), 1).as_deref(),
+            Some("d")
+        );
+        assert_eq!(
+            step_connected(&neighbours, Some("d"), 1).as_deref(),
+            Some("c"),
+            "wraps"
+        );
+        assert_eq!(
+            connected_ids(&data, "b"),
+            Vec::<String>::new(),
+            "b has no links"
+        );
         assert_eq!(step_connected(&[], None, 1), None);
     }
 
@@ -379,23 +419,39 @@ mod tests {
         assert_eq!(click_action(true, false, false), ClickAction::NewTab);
         assert_eq!(click_action(false, true, false), ClickAction::Split);
         assert_eq!(click_action(false, false, true), ClickAction::NewWindow);
-        assert_eq!(click_action(true, true, true), ClickAction::NewTab, "command wins");
+        assert_eq!(
+            click_action(true, true, true),
+            ClickAction::NewTab,
+            "command wins"
+        );
     }
 
     #[test]
     fn a_change_in_position_only_data_is_not_a_structural_change() {
-        let a = GraphData { nodes: vec![note("a"), note("b")], edges: vec![edge("a", "b")] };
+        let a = GraphData {
+            nodes: vec![note("a"), note("b")],
+            edges: vec![edge("a", "b")],
+        };
         let mut b = a.clone();
         b.nodes[0].label = "renamed".to_string();
         assert!(same_structure(&a, &b));
-        let c = GraphData { nodes: vec![note("a"), note("b")], edges: vec![] };
+        let c = GraphData {
+            nodes: vec![note("a"), note("b")],
+            edges: vec![],
+        };
         assert!(!same_structure(&a, &c));
     }
 
     #[test]
     fn node_changes_list_what_was_added_and_removed() {
-        let old = GraphData { nodes: vec![note("a"), note("b")], edges: vec![] };
-        let new = GraphData { nodes: vec![note("b"), note("c")], edges: vec![] };
+        let old = GraphData {
+            nodes: vec![note("a"), note("b")],
+            edges: vec![],
+        };
+        let new = GraphData {
+            nodes: vec![note("b"), note("c")],
+            edges: vec![],
+        };
         let c = node_changes(&old, &new);
         assert_eq!(c.added, vec!["c".to_string()]);
         assert_eq!(c.removed, vec!["a".to_string()]);
@@ -411,11 +467,24 @@ mod tests {
 
     #[test]
     fn the_cache_key_ignores_order_and_changes_with_structure() {
-        let a = GraphData { nodes: vec![note("a"), note("b")], edges: vec![edge("a", "b")] };
-        let b = GraphData { nodes: vec![note("b"), note("a")], edges: vec![edge("a", "b")] };
+        let a = GraphData {
+            nodes: vec![note("a"), note("b")],
+            edges: vec![edge("a", "b")],
+        };
+        let b = GraphData {
+            nodes: vec![note("b"), note("a")],
+            edges: vec![edge("a", "b")],
+        };
         assert_eq!(layout_cache_key(&a), layout_cache_key(&b));
-        let c = GraphData { nodes: vec![note("a"), note("b")], edges: vec![edge("b", "a")] };
-        assert_ne!(layout_cache_key(&a), layout_cache_key(&c), "the direction of a link matters");
+        let c = GraphData {
+            nodes: vec![note("a"), note("b")],
+            edges: vec![edge("b", "a")],
+        };
+        assert_ne!(
+            layout_cache_key(&a),
+            layout_cache_key(&c),
+            "the direction of a link matters"
+        );
         assert_eq!(layout_cache_key(&a).len(), 16);
         assert_eq!(
             layout_cache_rel_path(&layout_cache_key(&a)),

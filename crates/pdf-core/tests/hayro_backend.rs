@@ -23,7 +23,10 @@ fn tiny_pdf() -> Vec<u8> {
         out.push_str(&format!("{} 0 obj\n{}\nendobj\n", i + 1, body));
     }
     let xref = out.len();
-    out.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1));
+    out.push_str(&format!(
+        "xref\n0 {}\n0000000000 65535 f \n",
+        objects.len() + 1
+    ));
     for o in &offsets {
         out.push_str(&format!("{o:010} 00000 n \n"));
     }
@@ -44,12 +47,18 @@ fn a_page_opens_reports_its_size_and_renders_at_the_requested_zoom() {
     assert_eq!((page.width, page.height), (400, 200));
     assert_eq!(page.rgba.len(), 400 * 200 * 4);
     assert!(page.rgba.chunks(4).all(|px| px[3] == 255), "an opaque page");
-    assert!(page.rgba.chunks(4).any(|px| px[0] < 128), "the text is drawn");
+    assert!(
+        page.rgba.chunks(4).any(|px| px[0] < 128),
+        "the text is drawn"
+    );
 }
 
 #[test]
 fn damaged_input_and_bad_requests_are_clear_errors() {
-    assert!(matches!(HayroBackend.open(b"not a pdf", None), Err(PdfError::Damaged(_))));
+    assert!(matches!(
+        HayroBackend.open(b"not a pdf", None),
+        Err(PdfError::Damaged(_))
+    ));
     let doc = HayroBackend.open(&tiny_pdf(), None).expect("opens");
     assert!(doc.render(5, 1.0).is_err());
     assert!(doc.render(0, 0.0).is_err());

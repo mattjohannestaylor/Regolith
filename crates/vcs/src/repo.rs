@@ -60,9 +60,19 @@ const SNAPSHOT_SUBJECT: &str = "regolith snapshot: ";
 fn sanitize_device(device: &str) -> String {
     let s: String = device
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect();
-    if s.is_empty() { "device".to_string() } else { s }
+    if s.is_empty() {
+        "device".to_string()
+    } else {
+        s
+    }
 }
 
 /// Find the git binary the options ask for and the one local work will use.
@@ -87,7 +97,10 @@ fn find_repo_root(start: &Path) -> Option<PathBuf> {
     }
 }
 
-pub(crate) fn detect(vault_root: &Path, options: &VcsOptions) -> Result<Option<Box<dyn Vcs>>, VcsError> {
+pub(crate) fn detect(
+    vault_root: &Path,
+    options: &VcsOptions,
+) -> Result<Option<Box<dyn Vcs>>, VcsError> {
     let Some(root) = find_repo_root(vault_root) else {
         return Ok(None);
     };
@@ -135,7 +148,11 @@ pub(crate) fn init(vault_root: &Path, options: &VcsOptions) -> Result<Box<dyn Vc
     detect(vault_root, options)?.ok_or(VcsError::NotARepo)
 }
 
-pub(crate) fn clone_repo(url: &str, destination: &Path, options: &VcsOptions) -> Result<Box<dyn Vcs>, VcsError> {
+pub(crate) fn clone_repo(
+    url: &str,
+    destination: &Path,
+    options: &VcsOptions,
+) -> Result<Box<dyn Vcs>, VcsError> {
     let (info_bin, _) = binaries(options);
     let bin = info_bin.ok_or_else(|| VcsError::GitBinaryMissing(missing_hint()))?;
     let parent = destination
@@ -179,7 +196,9 @@ impl Repo {
         let rel = if self.info.vault_prefix.is_empty() {
             repo_path
         } else {
-            repo_path.strip_prefix(&self.info.vault_prefix)?.strip_prefix('/')?
+            repo_path
+                .strip_prefix(&self.info.vault_prefix)?
+                .strip_prefix('/')?
         };
         VaultPath::new(rel).ok()
     }
@@ -187,7 +206,9 @@ impl Repo {
     fn refresh_info(&mut self) -> Result<(), VcsError> {
         let branch = self.git().run(&["symbolic-ref", "-q", "--short", "HEAD"])?;
         self.info.branch = branch.ok.then(|| branch.text()).filter(|b| !b.is_empty());
-        let head = self.git().run(&["rev-parse", "--verify", "-q", "HEAD^{commit}"])?;
+        let head = self
+            .git()
+            .run(&["rev-parse", "--verify", "-q", "HEAD^{commit}"])?;
         self.info.head = head.ok.then(|| CommitId(head.text()));
         Ok(())
     }
@@ -212,14 +233,26 @@ impl Repo {
     }
 
     fn user_ident_missing(&self) -> bool {
-        let name = self.git().run(&["config", "--get", "user.name"]).map(|o| o.text()).unwrap_or_default();
-        let email = self.git().run(&["config", "--get", "user.email"]).map(|o| o.text()).unwrap_or_default();
+        let name = self
+            .git()
+            .run(&["config", "--get", "user.name"])
+            .map(|o| o.text())
+            .unwrap_or_default();
+        let email = self
+            .git()
+            .run(&["config", "--get", "user.email"])
+            .map(|o| o.text())
+            .unwrap_or_default();
         name.is_empty() || email.is_empty()
     }
 
     /// Build the tree of the working tree (or of the reported paths on top of the last snapshot) in a
     /// temporary index. Returns the tree id and the number of paths examined.
-    fn snapshot_tree(&self, changed: Option<&[VaultPath]>, prev: Option<&str>) -> Result<(String, usize, bool), VcsError> {
+    fn snapshot_tree(
+        &self,
+        changed: Option<&[VaultPath]>,
+        prev: Option<&str>,
+    ) -> Result<(String, usize, bool), VcsError> {
         let tmp = self.temp_index();
         let result = self.snapshot_tree_in(&tmp, changed, prev);
         let _ = std::fs::remove_file(&tmp);
@@ -237,7 +270,10 @@ impl Repo {
         if incremental {
             let paths = changed.unwrap_or(&[]);
             let prev = prev.unwrap_or_default();
-            let out = self.git().env("GIT_INDEX_FILE", tmp.as_os_str()).run(&["read-tree", prev])?;
+            let out = self
+                .git()
+                .env("GIT_INDEX_FILE", tmp.as_os_str())
+                .run(&["read-tree", prev])?;
             if !out.ok {
                 return Err(failure(&out, "read-tree"));
             }
@@ -246,7 +282,9 @@ impl Repo {
             for p in paths {
                 let rp = self.repo_path(p);
                 let full = self.info.root.join(&rp);
-                let exists = std::fs::symlink_metadata(&full).map(|m| !m.is_dir()).unwrap_or(false);
+                let exists = std::fs::symlink_metadata(&full)
+                    .map(|m| !m.is_dir())
+                    .unwrap_or(false);
                 if exists {
                     let ignored = self.git().run(&["check-ignore", "-q", "--", &rp])?;
                     if ignored.code == Some(0) {
@@ -287,14 +325,28 @@ impl Repo {
             if let Ok(bytes) = std::fs::read(&real) {
                 std::fs::write(tmp, bytes).map_err(|e| VcsError::Io(e.to_string()))?;
             }
-            let out = self.git().env("GIT_INDEX_FILE", tmp.as_os_str()).run(&["add", "-A", "--ignore-errors"])?;
+            let out = self.git().env("GIT_INDEX_FILE", tmp.as_os_str()).run(&[
+                "add",
+                "-A",
+                "--ignore-errors",
+            ])?;
             if !out.ok && !out.stderr.contains("ignored") {
                 return Err(failure(&out, "add"));
             }
-            let listed = self.git().env("GIT_INDEX_FILE", tmp.as_os_str()).run(&["ls-files", "-z"])?;
-            examined = listed.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).count();
+            let listed = self
+                .git()
+                .env("GIT_INDEX_FILE", tmp.as_os_str())
+                .run(&["ls-files", "-z"])?;
+            examined = listed
+                .stdout
+                .split(|b| *b == 0)
+                .filter(|s| !s.is_empty())
+                .count();
         }
-        let tree = self.git().env("GIT_INDEX_FILE", tmp.as_os_str()).run(&["write-tree"])?;
+        let tree = self
+            .git()
+            .env("GIT_INDEX_FILE", tmp.as_os_str())
+            .run(&["write-tree"])?;
         if !tree.ok {
             return Err(failure(&tree, "write-tree"));
         }
@@ -325,8 +377,14 @@ impl Repo {
     }
 
     fn update_ref(&self, name: &str, new: &str, old: Option<&str>) -> Result<(), VcsError> {
-        let out = self.git().run(&["update-ref", name, new, old.unwrap_or(NULL_OID)])?;
-        if out.ok { Ok(()) } else { Err(failure(&out, "update-ref")) }
+        let out = self
+            .git()
+            .run(&["update-ref", name, new, old.unwrap_or(NULL_OID)])?;
+        if out.ok {
+            Ok(())
+        } else {
+            Err(failure(&out, "update-ref"))
+        }
     }
 
     fn record(&mut self, args: &str, out: &Out) {
@@ -343,7 +401,9 @@ impl Repo {
     }
 
     fn unmerged(&self) -> Result<Vec<String>, VcsError> {
-        let out = self.git().run(&["diff", "--name-only", "-z", "--diff-filter=U"])?;
+        let out = self
+            .git()
+            .run(&["diff", "--name-only", "-z", "--diff-filter=U"])?;
         Ok(out
             .stdout
             .split(|b| *b == 0)
@@ -365,14 +425,21 @@ impl Repo {
 
     fn upstream_ref(&self, remote: &str) -> Result<Option<String>, VcsError> {
         let Some(branch) = self.info.branch.clone() else {
-            return Err(VcsError::Git("HEAD is detached; there is no branch to sync".to_string()));
+            return Err(VcsError::Git(
+                "HEAD is detached; there is no branch to sync".to_string(),
+            ));
         };
         let name = format!("refs/remotes/{remote}/{branch}");
         Ok(self.rev(&name)?.map(|_| name))
     }
 
     fn counts(&self, upstream: &str) -> Result<(usize, usize), VcsError> {
-        let out = self.git().run(&["rev-list", "--left-right", "--count", &format!("HEAD...{upstream}")])?;
+        let out = self.git().run(&[
+            "rev-list",
+            "--left-right",
+            "--count",
+            &format!("HEAD...{upstream}"),
+        ])?;
         if !out.ok {
             return Err(failure(&out, "rev-list"));
         }
@@ -391,10 +458,16 @@ impl Repo {
 
     fn push_branch(&mut self, remote: &str) -> Result<(), VcsError> {
         let Some(branch) = self.info.branch.clone() else {
-            return Err(VcsError::Git("HEAD is detached; there is no branch to push".to_string()));
+            return Err(VcsError::Git(
+                "HEAD is detached; there is no branch to push".to_string(),
+            ));
         };
         let out = self.net(&["push", "-q", remote, &branch])?;
-        if out.ok { Ok(()) } else { Err(failure(&out, "push")) }
+        if out.ok {
+            Ok(())
+        } else {
+            Err(failure(&out, "push"))
+        }
     }
 }
 
@@ -416,15 +489,25 @@ impl Vcs for Repo {
 
     fn warnings(&self) -> Result<Vec<RepoWarning>, VcsError> {
         let mut out = Vec::new();
-        let crlf = self.git().run(&["config", "--get", "core.autocrlf"])?.text();
+        let crlf = self
+            .git()
+            .run(&["config", "--get", "core.autocrlf"])?
+            .text();
         if crlf == "true" || crlf == "input" {
             out.push(RepoWarning::AutoCrlf);
         }
-        let attrs = std::fs::read_to_string(self.info.root.join(".gitattributes")).unwrap_or_default();
+        let attrs =
+            std::fs::read_to_string(self.info.root.join(".gitattributes")).unwrap_or_default();
         if attrs.contains("filter=lfs") {
             out.push(RepoWarning::Lfs);
         }
-        let files = self.git().run(&["ls-files", "-z", "--cached", "--others", "--exclude-standard"])?;
+        let files = self.git().run(&[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ])?;
         for raw in files.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()) {
             let rp = String::from_utf8_lossy(raw).into_owned();
             if let Ok(meta) = std::fs::metadata(self.info.root.join(&rp)) {
@@ -442,12 +525,18 @@ impl Vcs for Repo {
     }
 
     fn ensure_excluded(&mut self, patterns: &[&str]) -> Result<bool, VcsError> {
-        let out = self.git().run(&["rev-parse", "--git-path", "info/exclude"])?;
+        let out = self
+            .git()
+            .run(&["rev-parse", "--git-path", "info/exclude"])?;
         if !out.ok {
             return Err(failure(&out, "rev-parse"));
         }
         let rel = PathBuf::from(out.text());
-        let path = if rel.is_absolute() { rel } else { self.info.root.join(rel) };
+        let path = if rel.is_absolute() {
+            rel
+        } else {
+            self.info.root.join(rel)
+        };
         let existing = std::fs::read_to_string(&path).unwrap_or_default();
         let have: HashSet<&str> = existing.lines().map(str::trim).collect();
         let missing: Vec<&&str> = patterns.iter().filter(|p| !have.contains(**p)).collect();
@@ -472,7 +561,8 @@ impl Vcs for Repo {
     fn snapshot(&mut self, request: &SnapshotRequest) -> Result<SnapshotResult, VcsError> {
         let reference = self.hidden_ref();
         let prev = self.rev(&format!("{reference}^{{commit}}"))?;
-        let (tree, examined, full) = self.snapshot_tree(request.changed_paths.as_deref(), prev.as_deref())?;
+        let (tree, examined, full) =
+            self.snapshot_tree(request.changed_paths.as_deref(), prev.as_deref())?;
         if let Some(p) = &prev {
             let prev_tree = self.rev(&format!("{p}^{{tree}}"))?;
             if prev_tree.as_deref() == Some(tree.as_str()) {
@@ -516,7 +606,8 @@ impl Vcs for Repo {
         let mut v = Vec::new();
         for line in out.text().lines() {
             let mut f = line.split('\u{1f}');
-            let (Some(h), Some(p), Some(t), Some(s)) = (f.next(), f.next(), f.next(), f.next()) else {
+            let (Some(h), Some(p), Some(t), Some(s)) = (f.next(), f.next(), f.next(), f.next())
+            else {
                 continue;
             };
             v.push(Snapshot {
@@ -529,10 +620,18 @@ impl Vcs for Repo {
         Ok(v)
     }
 
-    fn thin_snapshots(&mut self, now: i64, policy: &RetentionPolicy) -> Result<ThinReport, VcsError> {
+    fn thin_snapshots(
+        &mut self,
+        now: i64,
+        policy: &RetentionPolicy,
+    ) -> Result<ThinReport, VcsError> {
         let chain = self.snapshots()?;
         if chain.is_empty() {
-            return Ok(ThinReport { kept: 0, dropped: 0, protected: 0 });
+            return Ok(ThinReport {
+                kept: 0,
+                dropped: 0,
+                protected: 0,
+            });
         }
         // Snapshots a checkpoint was made from.
         let trailers = self.git().run(&["log", "--branches", "--format=%B"])?;
@@ -581,7 +680,9 @@ impl Vcs for Repo {
             };
             if seen.insert(bucket) {
                 keep[i] = true;
-            } else if referenced.contains(&s.commit.0) || (!tree_of[i].is_empty() && referenced_trees.contains(&tree_of[i])) {
+            } else if referenced.contains(&s.commit.0)
+                || (!tree_of[i].is_empty() && referenced_trees.contains(&tree_of[i]))
+            {
                 keep[i] = true;
                 protected += 1;
             }
@@ -589,7 +690,11 @@ impl Vcs for Repo {
         let kept = keep.iter().filter(|k| **k).count();
         let dropped = chain.len() - kept;
         if dropped == 0 {
-            return Ok(ThinReport { kept, dropped: 0, protected: 0 });
+            return Ok(ThinReport {
+                kept,
+                dropped: 0,
+                protected: 0,
+            });
         }
         // Rebuild the chain from the oldest kept snapshot, reusing commits whose parent did not change.
         let mut new_parent: Option<String> = None;
@@ -610,8 +715,14 @@ impl Vcs for Repo {
                     .find_map(|l| l.strip_prefix("tree "))
                     .unwrap_or_default()
                     .to_string();
-                let author = header.lines().find(|l| l.starts_with("author ")).and_then(parse_author);
-                let committer = header.lines().find(|l| l.starts_with("committer ")).and_then(parse_author);
+                let author = header
+                    .lines()
+                    .find(|l| l.starts_with("author "))
+                    .and_then(parse_author);
+                let committer = header
+                    .lines()
+                    .find(|l| l.starts_with("committer "))
+                    .and_then(parse_author);
                 let mut env: Vec<(&'static str, String)> = Vec::new();
                 if let Some((n, e, d)) = author {
                     env.push(("GIT_AUTHOR_NAME", n));
@@ -632,10 +743,18 @@ impl Vcs for Repo {
             let reference = self.hidden_ref();
             self.update_ref(&reference, &head, Some(&chain[0].commit.0))?;
         }
-        Ok(ThinReport { kept, dropped, protected })
+        Ok(ThinReport {
+            kept,
+            dropped,
+            protected,
+        })
     }
 
-    fn checkpoint(&mut self, message: Option<&str>, paths: Option<&[VaultPath]>) -> Result<CommitId, VcsError> {
+    fn checkpoint(
+        &mut self,
+        message: Option<&str>,
+        paths: Option<&[VaultPath]>,
+    ) -> Result<CommitId, VcsError> {
         let snap = self.snapshot(&SnapshotRequest {
             trigger: SnapshotTrigger::BeforeBulk("checkpoint".to_string()),
             changed_paths: None,
@@ -651,7 +770,10 @@ impl Vcs for Repo {
                 let tmp = self.temp_index();
                 let result = (|| -> Result<String, VcsError> {
                     if let Some(h) = &head {
-                        let out = self.git().env("GIT_INDEX_FILE", tmp.as_os_str()).run(&["read-tree", h])?;
+                        let out = self
+                            .git()
+                            .env("GIT_INDEX_FILE", tmp.as_os_str())
+                            .run(&["read-tree", h])?;
                         if !out.ok {
                             return Err(failure(&out, "read-tree"));
                         }
@@ -662,16 +784,25 @@ impl Vcs for Repo {
                             .map(|m| !m.is_dir())
                             .unwrap_or(false);
                         let flag = if exists { "--add" } else { "--force-remove" };
-                        let out = self
-                            .git()
-                            .env("GIT_INDEX_FILE", tmp.as_os_str())
-                            .run(&["update-index", flag, "--", &rp])?;
+                        let out = self.git().env("GIT_INDEX_FILE", tmp.as_os_str()).run(&[
+                            "update-index",
+                            flag,
+                            "--",
+                            &rp,
+                        ])?;
                         if !out.ok {
                             return Err(failure(&out, "update-index"));
                         }
                     }
-                    let out = self.git().env("GIT_INDEX_FILE", tmp.as_os_str()).run(&["write-tree"])?;
-                    if out.ok { Ok(out.text()) } else { Err(failure(&out, "write-tree")) }
+                    let out = self
+                        .git()
+                        .env("GIT_INDEX_FILE", tmp.as_os_str())
+                        .run(&["write-tree"])?;
+                    if out.ok {
+                        Ok(out.text())
+                    } else {
+                        Err(failure(&out, "write-tree"))
+                    }
                 })();
                 let _ = std::fs::remove_file(&tmp);
                 result?
@@ -679,8 +810,18 @@ impl Vcs for Repo {
         };
         // What changed, for the summary and to refuse an empty commit.
         let changed = match &head {
-            Some(h) => self.git().run(&["diff-tree", "-r", "--name-only", "--no-commit-id", "-z", h, &tree])?,
-            None => self.git().run(&["ls-tree", "-r", "--name-only", "-z", &tree])?,
+            Some(h) => self.git().run(&[
+                "diff-tree",
+                "-r",
+                "--name-only",
+                "--no-commit-id",
+                "-z",
+                h,
+                &tree,
+            ])?,
+            None => self
+                .git()
+                .run(&["ls-tree", "-r", "--name-only", "-z", &tree])?,
         };
         let names: Vec<String> = changed
             .stdout
@@ -703,7 +844,11 @@ impl Vcs for Repo {
             }
         };
         let body = format!("{subject}\n\nRegolith-Snapshot: {snapshot_id}\n");
-        let env = if self.user_ident_missing() { self.ident_env() } else { Vec::new() };
+        let env = if self.user_ident_missing() {
+            self.ident_env()
+        } else {
+            Vec::new()
+        };
         let commit = self.commit_tree(&tree, head.as_deref(), &body, &env)?;
         self.update_ref("HEAD", &commit, head.as_deref())?;
         // Bring the index in line with what was committed; the working tree is not touched.
@@ -724,7 +869,9 @@ impl Vcs for Repo {
     }
 
     fn status(&self) -> Result<Vec<FileStatus>, VcsError> {
-        let out = self.git().run(&["status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
+        let out = self
+            .git()
+            .run(&["status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
         if !out.ok {
             return Err(failure(&out, "status"));
         }
@@ -758,7 +905,12 @@ impl Vcs for Repo {
     }
 
     fn divergence(&self) -> Result<Option<Divergence>, VcsError> {
-        let up = self.git().run(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])?;
+        let up = self.git().run(&[
+            "rev-parse",
+            "--abbrev-ref",
+            "--symbolic-full-name",
+            "@{upstream}",
+        ])?;
         if !up.ok || up.text().is_empty() {
             return Ok(None);
         }
@@ -770,15 +922,21 @@ impl Vcs for Repo {
         let rp = self.repo_path(path);
         let mut entries: Vec<(HistoryEntry, String)> = Vec::new();
         let sources: [(Option<String>, HistoryKind); 2] = [
-            (self.rev("HEAD^{commit}")?.map(|_| "HEAD".to_string()), HistoryKind::Checkpoint),
             (
-                self.rev(&format!("{}^{{commit}}", self.hidden_ref()))?.map(|_| self.hidden_ref()),
+                self.rev("HEAD^{commit}")?.map(|_| "HEAD".to_string()),
+                HistoryKind::Checkpoint,
+            ),
+            (
+                self.rev(&format!("{}^{{commit}}", self.hidden_ref()))?
+                    .map(|_| self.hidden_ref()),
                 HistoryKind::Snapshot,
             ),
         ];
         for (rev, kind) in sources {
             let Some(rev) = rev else { continue };
-            let out = self.git().run(&["log", "--format=%H%x1f%ct%x1f%s", &rev, "--", &rp])?;
+            let out = self
+                .git()
+                .run(&["log", "--format=%H%x1f%ct%x1f%s", &rev, "--", &rp])?;
             if !out.ok {
                 continue;
             }
@@ -824,11 +982,19 @@ impl Vcs for Repo {
         if self.rev(&format!("{}^{{commit}}", commit.0))?.is_none() {
             return Err(VcsError::Git(format!("unknown commit {}", commit.0)));
         }
-        let out = self.git().run(&["cat-file", "blob", &format!("{}:{}", commit.0, self.repo_path(path))])?;
+        let out = self.git().run(&[
+            "cat-file",
+            "blob",
+            &format!("{}:{}", commit.0, self.repo_path(path)),
+        ])?;
         Ok(out.ok.then_some(out.stdout))
     }
 
-    fn restore_content(&mut self, commit: &CommitId, path: &VaultPath) -> Result<Vec<u8>, VcsError> {
+    fn restore_content(
+        &mut self,
+        commit: &CommitId,
+        path: &VaultPath,
+    ) -> Result<Vec<u8>, VcsError> {
         self.snapshot(&SnapshotRequest {
             trigger: SnapshotTrigger::BeforeBulk("restore".to_string()),
             changed_paths: None,
@@ -935,7 +1101,8 @@ impl Vcs for Repo {
             let out = self.git().run(&["show", &format!(":{n}:{rp}")])?;
             Ok(out.ok.then_some(out.stdout))
         };
-        let ours = stage(2)?.ok_or_else(|| VcsError::Git(format!("{} is not in conflict", path.as_str())))?;
+        let ours = stage(2)?
+            .ok_or_else(|| VcsError::Git(format!("{} is not in conflict", path.as_str())))?;
         let theirs = stage(3)?.unwrap_or_default();
         Ok(ConflictSides {
             base: stage(1)?,
@@ -946,12 +1113,21 @@ impl Vcs for Repo {
 
     fn resolve_conflict(&mut self, path: &VaultPath, resolved: &[u8]) -> Result<(), VcsError> {
         let rp = self.repo_path(path);
-        std::fs::write(self.info.root.join(&rp), resolved).map_err(|e| VcsError::Io(e.to_string()))?;
+        std::fs::write(self.info.root.join(&rp), resolved)
+            .map_err(|e| VcsError::Io(e.to_string()))?;
         let out = self.git().run(&["add", "--", &rp])?;
-        if out.ok { Ok(()) } else { Err(failure(&out, "add")) }
+        if out.ok {
+            Ok(())
+        } else {
+            Err(failure(&out, "add"))
+        }
     }
 
-    fn complete_merge(&mut self, message: Option<&str>, push: bool) -> Result<SyncReport, VcsError> {
+    fn complete_merge(
+        &mut self,
+        message: Option<&str>,
+        push: bool,
+    ) -> Result<SyncReport, VcsError> {
         if !self.conflict_paths()?.is_empty() {
             return Err(VcsError::Unresolved);
         }
@@ -996,7 +1172,11 @@ impl Vcs for Repo {
         let r = self.hidden_ref();
         let spec = format!("{r}:{r}");
         let out = self.net(&["push", "-q", remote, &spec])?;
-        if out.ok { Ok(()) } else { Err(failure(&out, "push")) }
+        if out.ok {
+            Ok(())
+        } else {
+            Err(failure(&out, "push"))
+        }
     }
 
     fn git_log(&self) -> Vec<String> {
@@ -1008,7 +1188,9 @@ impl Repo {
     /// The remote of the current branch's upstream, else `origin`.
     fn default_remote(&self) -> Result<String, VcsError> {
         if let Some(branch) = &self.info.branch {
-            let out = self.git().run(&["config", "--get", &format!("branch.{branch}.remote")])?;
+            let out = self
+                .git()
+                .run(&["config", "--get", &format!("branch.{branch}.remote")])?;
             if out.ok && !out.text().is_empty() {
                 return Ok(out.text());
             }
@@ -1043,6 +1225,9 @@ mod tests {
     #[test]
     fn author_lines_are_split() {
         let (n, e, d) = parse_author("author A B <a@b.c> 1700000000 +0100").expect("parsed");
-        assert_eq!((n.as_str(), e.as_str(), d.as_str()), ("A B", "a@b.c", "@1700000000 +0100"));
+        assert_eq!(
+            (n.as_str(), e.as_str(), d.as_str()),
+            ("A B", "a@b.c", "@1700000000 +0100")
+        );
     }
 }

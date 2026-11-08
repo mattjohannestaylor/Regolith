@@ -91,7 +91,10 @@ pub fn block_insert_commands() -> Vec<regolith_markdown_app_model::CommandSpec> 
         id: (*id).to_string(),
         label: (*label).to_string(),
         default_binding: None,
-        enabled_when: regolith_markdown_app_model::EnabledWhen { requires: vec![], excludes: vec![] },
+        enabled_when: regolith_markdown_app_model::EnabledWhen {
+            requires: vec![],
+            excludes: vec![],
+        },
     })
     .collect()
 }

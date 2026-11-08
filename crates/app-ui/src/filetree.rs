@@ -99,7 +99,11 @@ impl FileTreeState {
     }
 
     fn list(&self, files: &[VaultPath], folder: &str, depth: usize, out: &mut Vec<TreeRow>) {
-        let prefix = if folder.is_empty() { String::new() } else { format!("{folder}/") };
+        let prefix = if folder.is_empty() {
+            String::new()
+        } else {
+            format!("{folder}/")
+        };
         let mut subfolders: BTreeSet<String> = BTreeSet::new();
         let mut here: Vec<&VaultPath> = Vec::new();
         for f in files {

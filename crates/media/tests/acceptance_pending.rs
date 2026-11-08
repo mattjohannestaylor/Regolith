@@ -16,9 +16,6 @@ fn req_draw_1_svg_renders_match_golden_images() {
     );
 }
 
-
-
-
 #[test]
 fn req_img_4_annotation_tools_and_free_rotation_match_golden_images() {
     pending(

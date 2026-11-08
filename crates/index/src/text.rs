@@ -104,7 +104,11 @@ pub(crate) fn tokenize(text: &str) -> Vec<Tok> {
             }
             let n = j - i;
             let end_of = |k: usize| -> usize {
-                if k < chars.len() { chars[k].0 } else { text.len() }
+                if k < chars.len() {
+                    chars[k].0
+                } else {
+                    text.len()
+                }
             };
             if n == 1 {
                 out.push(Tok {
@@ -127,10 +131,17 @@ pub(crate) fn tokenize(text: &str) -> Vec<Tok> {
             i = j;
         } else if c.is_alphanumeric() {
             let mut j = i;
-            while j < chars.len() && (chars[j].1.is_alphanumeric() || is_combining(chars[j].1)) && !is_cjk(chars[j].1) {
+            while j < chars.len()
+                && (chars[j].1.is_alphanumeric() || is_combining(chars[j].1))
+                && !is_cjk(chars[j].1)
+            {
                 j += 1;
             }
-            let end = if j < chars.len() { chars[j].0 } else { text.len() };
+            let end = if j < chars.len() {
+                chars[j].0
+            } else {
+                text.len()
+            };
             out.push(Tok {
                 text: fold_run(&text[start..end]),
                 range: start..end,
@@ -357,7 +368,13 @@ pub(crate) fn analyze(
     } else {
         path
     };
-    add(F_PATH, path_text, &mut postings, &mut field_len, &mut bases[F_PATH as usize]);
+    add(
+        F_PATH,
+        path_text,
+        &mut postings,
+        &mut field_len,
+        &mut bases[F_PATH as usize],
+    );
 
     let mut doc = Doc {
         path: path.to_string(),
@@ -487,7 +504,10 @@ pub(crate) fn analyze(
             let mut segs: Vec<(Range<usize>, Mask)> = Vec::new();
             for span in inline_code_spans(line) {
                 let g = line_start + span.start..line_start + span.end;
-                let ticks = line[span.clone()].bytes().take_while(|&b| b == b'`').count();
+                let ticks = line[span.clone()]
+                    .bytes()
+                    .take_while(|&b| b == b'`')
+                    .count();
                 let inner = (g.start + ticks)..(g.end.saturating_sub(ticks)).max(g.start + ticks);
                 segs.push((g, Mask::Code(inner)));
             }
@@ -538,32 +558,98 @@ pub(crate) fn analyze(
         doc.masks.sort_by_key(|r| (r.start, r.end));
 
         // Fields.
-        add(F_TITLE, &doc.title.clone(), &mut postings, &mut field_len, &mut bases[F_TITLE as usize]);
+        add(
+            F_TITLE,
+            &doc.title.clone(),
+            &mut postings,
+            &mut field_len,
+            &mut bases[F_TITLE as usize],
+        );
         for a in doc.aliases.clone() {
-            add(F_ALIASES, &a, &mut postings, &mut field_len, &mut bases[F_ALIASES as usize]);
+            add(
+                F_ALIASES,
+                &a,
+                &mut postings,
+                &mut field_len,
+                &mut bases[F_ALIASES as usize],
+            );
         }
         for h in doc.headings.clone() {
-            add(F_HEADINGS, &h.text, &mut postings, &mut field_len, &mut bases[F_HEADINGS as usize]);
+            add(
+                F_HEADINGS,
+                &h.text,
+                &mut postings,
+                &mut field_len,
+                &mut bases[F_HEADINGS as usize],
+            );
         }
         for t in doc.tags.clone() {
-            add(F_TAGS, &t, &mut postings, &mut field_len, &mut bases[F_TAGS as usize]);
+            add(
+                F_TAGS,
+                &t,
+                &mut postings,
+                &mut field_len,
+                &mut bases[F_TAGS as usize],
+            );
         }
         for p in doc.props.clone() {
             for v in value_texts(&p.value) {
-                add(F_PROPS, &v, &mut postings, &mut field_len, &mut bases[F_PROPS as usize]);
+                add(
+                    F_PROPS,
+                    &v,
+                    &mut postings,
+                    &mut field_len,
+                    &mut bases[F_PROPS as usize],
+                );
             }
         }
-        add(F_BODY, &body, &mut postings, &mut field_len, &mut bases[F_BODY as usize]);
-        add(F_CODE, &code, &mut postings, &mut field_len, &mut bases[F_CODE as usize]);
+        add(
+            F_BODY,
+            &body,
+            &mut postings,
+            &mut field_len,
+            &mut bases[F_BODY as usize],
+        );
+        add(
+            F_CODE,
+            &code,
+            &mut postings,
+            &mut field_len,
+            &mut bases[F_CODE as usize],
+        );
         for l in doc.raw_links.clone() {
-            add(F_LINKS, &l.target, &mut postings, &mut field_len, &mut bases[F_LINKS as usize]);
+            add(
+                F_LINKS,
+                &l.target,
+                &mut postings,
+                &mut field_len,
+                &mut bases[F_LINKS as usize],
+            );
         }
-        add(F_TASKS, &task_text, &mut postings, &mut field_len, &mut bases[F_TASKS as usize]);
+        add(
+            F_TASKS,
+            &task_text,
+            &mut postings,
+            &mut field_len,
+            &mut bases[F_TASKS as usize],
+        );
         doc.text = text;
     } else {
-        add(F_TITLE, &stem, &mut postings, &mut field_len, &mut bases[F_TITLE as usize]);
+        add(
+            F_TITLE,
+            &stem,
+            &mut postings,
+            &mut field_len,
+            &mut bases[F_TITLE as usize],
+        );
         if let Some(ex) = extracted {
-            add(F_EXTRACTED, &ex, &mut postings, &mut field_len, &mut bases[F_EXTRACTED as usize]);
+            add(
+                F_EXTRACTED,
+                &ex,
+                &mut postings,
+                &mut field_len,
+                &mut bases[F_EXTRACTED as usize],
+            );
             doc.text = ex.clone();
             doc.extracted = Some(ex);
         }
@@ -620,7 +706,11 @@ pub(crate) fn merge_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
 
 /// Build a snippet around `matches[first]`: the line it is on (a window of it when long), with every
 /// match inside the window highlighted.
-pub(crate) fn make_snippet(text: &str, matches: &[Range<usize>], first: usize) -> crate::contract::Snippet {
+pub(crate) fn make_snippet(
+    text: &str,
+    matches: &[Range<usize>],
+    first: usize,
+) -> crate::contract::Snippet {
     let m = matches[first].clone();
     let line = line_range(text, m.start);
     let (mut ws, mut we) = (line.start, line.end);
@@ -660,7 +750,10 @@ mod tests {
 
     #[test]
     fn cjk_runs_become_overlapping_bigrams() {
-        assert_eq!(words("\u{65E5}\u{672C}\u{8A9E}"), ["\u{65E5}\u{672C}", "\u{672C}\u{8A9E}"]);
+        assert_eq!(
+            words("\u{65E5}\u{672C}\u{8A9E}"),
+            ["\u{65E5}\u{672C}", "\u{672C}\u{8A9E}"]
+        );
         assert_eq!(words("\u{65E5}"), ["\u{65E5}"]);
         let toks = tokenize("ab \u{65E5}\u{672C}\u{8A9E} cd");
         let positions: Vec<u32> = toks.iter().map(|t| t.pos).collect();

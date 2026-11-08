@@ -9,8 +9,8 @@
 
 #![forbid(unsafe_code)]
 
-pub mod contract;
 mod batch;
+pub mod contract;
 mod edit;
 mod ops;
 mod photo;
@@ -19,8 +19,8 @@ mod svg;
 mod thumbnail;
 
 pub use batch::*;
-pub use edit::*;
 pub use contract::*;
+pub use edit::*;
 pub use photo::*;
 pub use svg::*;
 pub use thumbnail::*;

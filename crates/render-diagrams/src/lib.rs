@@ -10,15 +10,17 @@
 #![forbid(unsafe_code)]
 
 pub mod contract;
+mod display;
 pub mod html;
 #[cfg(feature = "mermaid")]
 mod mermaid_backend;
-mod display;
 mod service;
 
 pub use contract::*;
 pub use display::{display_size, rasterize_for_display};
-pub use html::{DrawOp, Face, HtmlDocument, HtmlElement, HtmlLayout, HtmlNode, HtmlRenderer, OwnLayout};
+pub use html::{
+    DrawOp, Face, HtmlDocument, HtmlElement, HtmlLayout, HtmlNode, HtmlRenderer, OwnLayout,
+};
 
 #[cfg(feature = "mermaid")]
 pub use mermaid_backend::MermaidBackend;

@@ -23,7 +23,12 @@ fn recent_file(state_dir: &Path) -> PathBuf {
 
 pub(crate) fn create(options: WorkspaceOptions) -> Result<Box<dyn Workspace>, WorkspaceError> {
     let recent: Vec<PathBuf> = std::fs::read_to_string(recent_file(&options.state_dir))
-        .map(|t| t.lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect())
+        .map(|t| {
+            t.lines()
+                .filter(|l| !l.is_empty())
+                .map(PathBuf::from)
+                .collect()
+        })
         .unwrap_or_default();
     Ok(Box::new(WorkspaceImpl {
         options,
@@ -44,13 +49,15 @@ fn forbidden_template_folder(folder: &str) -> bool {
 
 impl WorkspaceImpl {
     fn save_recent(&self) -> Result<(), WorkspaceError> {
-        std::fs::create_dir_all(&self.options.state_dir).map_err(|e| WorkspaceError::Io(e.to_string()))?;
+        std::fs::create_dir_all(&self.options.state_dir)
+            .map_err(|e| WorkspaceError::Io(e.to_string()))?;
         let text: String = self
             .recent
             .iter()
             .map(|p| format!("{}\n", p.to_string_lossy()))
             .collect();
-        std::fs::write(recent_file(&self.options.state_dir), text).map_err(|e| WorkspaceError::Io(e.to_string()))
+        std::fs::write(recent_file(&self.options.state_dir), text)
+            .map_err(|e| WorkspaceError::Io(e.to_string()))
     }
 
     fn touch_recent(&mut self, root: &Path) {
@@ -67,7 +74,10 @@ impl WorkspaceImpl {
     }
 
     fn release_if_empty(&mut self, sid: SessionId) -> bool {
-        let empty = self.sessions.get(&sid).is_some_and(|s| s.windows.is_empty());
+        let empty = self
+            .sessions
+            .get(&sid)
+            .is_some_and(|s| s.windows.is_empty());
         if empty {
             if let Some(mut s) = self.sessions.remove(&sid) {
                 s.release();
@@ -88,7 +98,8 @@ impl WorkspaceImpl {
                 "the template folder may not be inside .obsidian".to_string(),
             ));
         }
-        let canonical = std::fs::canonicalize(root).map_err(|e| WorkspaceError::Io(e.to_string()))?;
+        let canonical =
+            std::fs::canonicalize(root).map_err(|e| WorkspaceError::Io(e.to_string()))?;
         let existing = self
             .sessions
             .iter()
@@ -128,12 +139,19 @@ impl WorkspaceImpl {
     }
 
     fn session_of_view(&self, view: ViewId) -> Option<SessionId> {
-        self.sessions.iter().find(|(_, s)| s.has_view(view)).map(|(id, _)| *id)
+        self.sessions
+            .iter()
+            .find(|(_, s)| s.has_view(view))
+            .map(|(id, _)| *id)
     }
 }
 
 impl Workspace for WorkspaceImpl {
-    fn open_vault(&mut self, root: &Path, options: &SessionOptions) -> Result<OpenedWindow, WorkspaceError> {
+    fn open_vault(
+        &mut self,
+        root: &Path,
+        options: &SessionOptions,
+    ) -> Result<OpenedWindow, WorkspaceError> {
         self.open_in(root, options, None)
     }
 
@@ -166,8 +184,13 @@ impl Workspace for WorkspaceImpl {
             }
         }
         // Join the new vault first, so that a failure leaves the window where it was.
-        let canonical = std::fs::canonicalize(root).map_err(|e| WorkspaceError::Io(e.to_string()))?;
-        if self.sessions.get(&old).is_some_and(|s| s.root() == canonical.as_path()) {
+        let canonical =
+            std::fs::canonicalize(root).map_err(|e| WorkspaceError::Io(e.to_string()))?;
+        if self
+            .sessions
+            .get(&old)
+            .is_some_and(|s| s.root() == canonical.as_path())
+        {
             return Ok(OpenedWindow {
                 session: old,
                 window,
@@ -219,7 +242,10 @@ impl Workspace for WorkspaceImpl {
         })
     }
 
-    fn move_tab_to_new_window(&mut self, view: ViewId) -> Result<(WindowId, ViewId), WorkspaceError> {
+    fn move_tab_to_new_window(
+        &mut self,
+        view: ViewId,
+    ) -> Result<(WindowId, ViewId), WorkspaceError> {
         let sid = self
             .session_of_view(view)
             .ok_or_else(|| WorkspaceError::Unknown("no such view".to_string()))?;
@@ -228,7 +254,11 @@ impl Workspace for WorkspaceImpl {
         Ok((window, moved))
     }
 
-    fn move_tab_to_window(&mut self, view: ViewId, window: WindowId) -> Result<ViewId, WorkspaceError> {
+    fn move_tab_to_window(
+        &mut self,
+        view: ViewId,
+        window: WindowId,
+    ) -> Result<ViewId, WorkspaceError> {
         let sid = self
             .session_of_view(view)
             .ok_or_else(|| WorkspaceError::Unknown("no such view".to_string()))?;
@@ -252,7 +282,8 @@ impl Workspace for WorkspaceImpl {
                 .cloned()
                 .ok_or_else(|| WorkspaceError::Unknown("no vault to open".to_string()))?,
         };
-        let canonical = std::fs::canonicalize(&root).map_err(|e| WorkspaceError::Io(e.to_string()))?;
+        let canonical =
+            std::fs::canonicalize(&root).map_err(|e| WorkspaceError::Io(e.to_string()))?;
         let existing = self
             .sessions
             .iter()
@@ -264,7 +295,9 @@ impl Workspace for WorkspaceImpl {
                     .sessions
                     .get(&sid)
                     .and_then(SessionImpl::most_recent_window)
-                    .ok_or_else(|| WorkspaceError::Unknown("the vault has no window".to_string()))?;
+                    .ok_or_else(|| {
+                        WorkspaceError::Unknown("the vault has no window".to_string())
+                    })?;
                 Ok(LaunchOutcome {
                     session: sid,
                     window,

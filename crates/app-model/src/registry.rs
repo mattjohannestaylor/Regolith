@@ -38,7 +38,8 @@ impl Registry for RegistryImpl {
         if self.commands.contains_key(&spec.id) {
             return Err(RegistryError::Duplicate(spec.id));
         }
-        self.commands.insert(spec.id.clone(), Entry { spec, handler });
+        self.commands
+            .insert(spec.id.clone(), Entry { spec, handler });
         Ok(())
     }
 
@@ -51,7 +52,9 @@ impl Registry for RegistryImpl {
     }
 
     fn is_enabled(&self, id: &str, ctx: &Context) -> bool {
-        self.commands.get(id).is_some_and(|e| e.spec.enabled_when.eval(ctx))
+        self.commands
+            .get(id)
+            .is_some_and(|e| e.spec.enabled_when.eval(ctx))
     }
 
     fn dispatch(&mut self, id: &str, ctx: &Context, surface: Surface) -> Result<(), DispatchError> {

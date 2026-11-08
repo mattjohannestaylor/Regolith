@@ -23,11 +23,13 @@ use std::time::{Duration, Instant};
 use regolith_markdown_blocks::chart::ChartTheme;
 use regolith_markdown_blocks::query::{Budget, Cell, Clock, ResultRow, RowTarget, ViewKind};
 use regolith_markdown_blocks::{
-    BlockKey, BlockOutput, BlockRenderer, Display, RenderContext, TocEntry, content_hash, layout_html, render_block,
-    toc_depth, toc_height, toc_key, width_bucket,
+    BlockKey, BlockOutput, BlockRenderer, Display, RenderContext, TocEntry, content_hash,
+    layout_html, render_block, toc_depth, toc_height, toc_key, width_bucket,
 };
 use regolith_markdown_render_diagrams::Theme;
-use regolith_markdown_tasks::{Date, IndexedTask, ToggleOptions, Weekday, line_hash, verified_toggle};
+use regolith_markdown_tasks::{
+    Date, IndexedTask, ToggleOptions, Weekday, line_hash, verified_toggle,
+};
 
 /// The kinds the editor draws in place (D64). `mermaid` is drawn by the diagram service.
 pub const DRAWN_KINDS: [&str; 4] = ["rg-chart", "rg-svg", "rg-html", "rg-query"];
@@ -148,7 +150,12 @@ impl CardState {
                 let mut shown = 0usize;
                 'groups: for group in &q.result.groups {
                     if let Some(title) = &group.title {
-                        st.rows.push(CardRow { cells: vec![title.clone()], open: None, toggle: None, done: false });
+                        st.rows.push(CardRow {
+                            cells: vec![title.clone()],
+                            open: None,
+                            toggle: None,
+                            done: false,
+                        });
                     }
                     for row in &group.rows {
                         if shown == visible {
@@ -159,7 +166,10 @@ impl CardState {
                     }
                 }
                 if q.result.total > shown {
-                    st.alt = format!("{} Showing {shown} of {} rows; the rest is cut to fit the block.", st.alt, q.result.total);
+                    st.alt = format!(
+                        "{} Showing {shown} of {} rows; the rest is cut to fit the block.",
+                        st.alt, q.result.total
+                    );
                 }
             }
             BlockOutput::Error(_) => {}
@@ -170,7 +180,11 @@ impl CardState {
 
 /// The colors pictures are drawn with: the light paper of the printed page.
 fn page_theme() -> Theme {
-    Theme { id: "light".to_string(), foreground: "#1a1a1a".to_string(), background: "#ffffff".to_string() }
+    Theme {
+        id: "light".to_string(),
+        foreground: "#1a1a1a".to_string(),
+        background: "#ffffff".to_string(),
+    }
 }
 
 /// The text of one cell.
@@ -202,20 +216,38 @@ fn row_of(view: ViewKind, row: &ResultRow) -> CardRow {
         }
         _ => (None, false),
     };
-    CardRow { cells, open, toggle, done }
+    CardRow {
+        cells,
+        open,
+        toggle,
+        done,
+    }
 }
 
 /// A stable identity for a block: kind, source and width bucket.
 pub fn card_id(kind: &str, source: &str, width: u32) -> String {
-    format!("{:016x}", content_hash(&format!("{kind}\u{0}{source}\u{0}{}", width_bucket(width))))
+    format!(
+        "{:016x}",
+        content_hash(&format!("{kind}\u{0}{source}\u{0}{}", width_bucket(width)))
+    )
 }
 
 /// Make a task toggle on the bytes of its note, by the verified edit of REQ-TASK-6: only the line
 /// that was drawn is changed, and only if it still reads the same. Returns the new bytes.
 pub fn toggle_task_bytes(bytes: &[u8], task: &IndexedTask, today: Date) -> Result<Vec<u8>, String> {
-    let text = std::str::from_utf8(bytes).map_err(|_| "the note is not UTF-8, so the task was not changed".to_string())?;
-    let edit = verified_toggle(text, task.line, line_hash(&task.text), today, &ToggleOptions::default())
-        .map_err(|_| "the task line changed since the block was drawn; refresh the block and try again".to_string())?;
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| "the note is not UTF-8, so the task was not changed".to_string())?;
+    let edit = verified_toggle(
+        text,
+        task.line,
+        line_hash(&task.text),
+        today,
+        &ToggleOptions::default(),
+    )
+    .map_err(|_| {
+        "the task line changed since the block was drawn; refresh the block and try again"
+            .to_string()
+    })?;
     let mut out = String::with_capacity(text.len() + edit.text.len());
     out.push_str(&text[..edit.range.start]);
     out.push_str(&edit.text);
@@ -291,7 +323,11 @@ impl BlockViews {
     /// that is not drawn in place. A card already asked for is not queued twice.
     pub fn request(&mut self, kind: &str, source: &str, width: u32) -> Option<String> {
         let (kind_key, source_key, height) = if kind == TOC_KIND {
-            (TOC_KIND.to_string(), toc_key(&self.outline), toc_height(self.outline.len()))
+            (
+                TOC_KIND.to_string(),
+                toc_key(&self.outline),
+                toc_height(self.outline.len()),
+            )
         } else if is_drawn_kind(kind) {
             (kind.to_string(), source.to_string(), reserved_height(kind))
         } else {
@@ -301,7 +337,14 @@ impl BlockViews {
         let known = self.cards.contains_key(&id) || self.queue.iter().any(|r| r.id == id);
         if !known {
             let key = BlockKey::new(&kind_key, &source_key, &self.theme_id, width);
-            self.queue.push(CardRequest { id: id.clone(), key, kind: kind_key, source: source_key, width, height });
+            self.queue.push(CardRequest {
+                id: id.clone(),
+                key,
+                kind: kind_key,
+                source: source_key,
+                width,
+                height,
+            });
         }
         Some(id)
     }
@@ -317,7 +360,11 @@ impl BlockViews {
                     .iter()
                     .enumerate()
                     .map(|(i, e)| CardRow {
-                        cells: vec![format!("{}{}", "    ".repeat(toc_depth(&self.outline, i)), e.text)],
+                        cells: vec![format!(
+                            "{}{}",
+                            "    ".repeat(toc_depth(&self.outline, i)),
+                            e.text
+                        )],
                         open: Some(CardAction::Jump(e.offset)),
                         toggle: None,
                         done: false,
@@ -334,33 +381,44 @@ impl BlockViews {
                     columns: Vec::new(),
                     rows,
                 };
-                self.cards.insert(req.id.clone(), Card { request: req.clone(), state });
+                self.cards.insert(
+                    req.id.clone(),
+                    Card {
+                        request: req.clone(),
+                        state,
+                    },
+                );
                 continue;
             }
             self.cards.insert(
                 req.id.clone(),
-                Card { request: req.clone(), state: CardState::placeholder(req.height) },
+                Card {
+                    request: req.clone(),
+                    state: CardState::placeholder(req.height),
+                },
             );
             let (kind, source, width) = (req.kind.clone(), req.source.clone(), req.width);
             let key = req.key.clone();
             let query_limit = self.query_limit;
-            self.renderer.want(key, &req.kind, &req.source, move |cancel: &AtomicBool| {
-                let theme = ChartTheme::default();
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs() as i64)
-                    .unwrap_or(0);
-                // Queries read the index the window supplies; until it is connected they report that.
-                let ctx = RenderContext { query_limit_default: query_limit, 
-                    theme: &theme,
-                    width,
-                    data: None,
-                    clock: Clock::from_unix(now, 0, Weekday::Monday),
-                    budget: Budget::scan_only(10_000),
-                    cancel,
-                };
-                render_block(&kind, &source, &ctx)
-            });
+            self.renderer
+                .want(key, &req.kind, &req.source, move |cancel: &AtomicBool| {
+                    let theme = ChartTheme::default();
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs() as i64)
+                        .unwrap_or(0);
+                    // Queries read the index the window supplies; until it is connected they report that.
+                    let ctx = RenderContext {
+                        query_limit_default: query_limit,
+                        theme: &theme,
+                        width,
+                        data: None,
+                        clock: Clock::from_unix(now, 0, Weekday::Monday),
+                        budget: Budget::scan_only(10_000),
+                        cancel,
+                    };
+                    render_block(&kind, &source, &ctx)
+                });
         }
         new
     }
@@ -434,10 +492,14 @@ mod tests {
         assert_eq!(v.request("mermaid", "graph TD", 600), None);
         assert_eq!(v.request("python", "x = 1", 600), None);
         let a = v.request("rg-chart", "type: bar", 600).expect("drawn kind");
-        let b = v.request("rg-chart", "type: bar", 601).expect("same width bucket");
+        let b = v
+            .request("rg-chart", "type: bar", 601)
+            .expect("same width bucket");
         assert_eq!(a, b);
         assert_eq!(v.pending(), 1);
-        let c = v.request("rg-chart", "type: bar", 1200).expect("another width");
+        let c = v
+            .request("rg-chart", "type: bar", 1200)
+            .expect("another width");
         assert_ne!(a, c);
         assert_eq!(v.take_new_requests().len(), 2);
     }
@@ -445,14 +507,24 @@ mod tests {
     #[test]
     fn a_html_card_has_a_picture_its_badge_and_its_role() {
         let mut v = BlockViews::new("light", Duration::from_secs(30), 16);
-        let id = v.request("rg-html", "<p>Hi</p><script>alert(1)</script>", 400).expect("drawn");
+        let id = v
+            .request("rg-html", "<p>Hi</p><script>alert(1)</script>", 400)
+            .expect("drawn");
         v.take_new_requests();
         assert_eq!(v.card(&id).map(|c| c.ready), Some(false));
         assert_eq!(wait(&mut v), vec![id.clone()]);
         let card = v.card(&id).expect("card");
         assert_eq!(card.role, "document");
-        assert!(card.picture.as_deref().is_some_and(|s| s.starts_with("<svg")));
-        assert!(card.badge.as_deref().is_some_and(|b| b.starts_with("Removed")));
+        assert!(
+            card.picture
+                .as_deref()
+                .is_some_and(|s| s.starts_with("<svg"))
+        );
+        assert!(
+            card.badge
+                .as_deref()
+                .is_some_and(|b| b.starts_with("Removed"))
+        );
     }
 
     #[test]
@@ -463,7 +535,11 @@ mod tests {
         v.take_new_requests();
         wait(&mut v);
         let card = v.card(&id).expect("card");
-        assert!(card.picture.as_deref().is_some_and(|s| s.starts_with("<svg")));
+        assert!(
+            card.picture
+                .as_deref()
+                .is_some_and(|s| s.starts_with("<svg"))
+        );
         // The starter chart has a title, and a title is the text alternative when there is no `alt` (REQ-BLK-13).
         assert_eq!(card.alt, "Notes per month");
     }
@@ -472,8 +548,16 @@ mod tests {
     fn the_outline_card_is_ready_at_once_and_each_entry_jumps_to_its_heading() {
         let mut v = BlockViews::new("light", Duration::from_secs(30), 16);
         v.set_outline(vec![
-            TocEntry { level: 1, text: "Intro".into(), offset: 0 },
-            TocEntry { level: 2, text: "Detail".into(), offset: 40 },
+            TocEntry {
+                level: 1,
+                text: "Intro".into(),
+                offset: 0,
+            },
+            TocEntry {
+                level: 2,
+                text: "Detail".into(),
+                offset: 40,
+            },
         ]);
         let id = v.request(TOC_KIND, "", 600).expect("toc");
         v.take_new_requests();
@@ -481,20 +565,44 @@ mod tests {
         assert!(card.ready);
         assert_eq!(card.rows.len(), 2);
         assert_eq!(card.rows[1].open, Some(CardAction::Jump(40)));
-        assert_eq!(card.rows[1].cells[0], "    Detail", "one step of indent per level");
-        v.set_outline(vec![TocEntry { level: 1, text: "Only".into(), offset: 0 }]);
-        assert_ne!(v.request(TOC_KIND, "", 600), Some(id), "a changed outline is a new card");
+        assert_eq!(
+            card.rows[1].cells[0], "    Detail",
+            "one step of indent per level"
+        );
+        v.set_outline(vec![TocEntry {
+            level: 1,
+            text: "Only".into(),
+            offset: 0,
+        }]);
+        assert_ne!(
+            v.request(TOC_KIND, "", 600),
+            Some(id),
+            "a changed outline is a new card"
+        );
     }
 
     #[test]
     fn a_task_toggle_changes_only_its_line_and_refuses_a_line_that_changed() {
-        let today = Date { year: 2026, month: 11, day: 2 };
+        let today = Date {
+            year: 2026,
+            month: 11,
+            day: 2,
+        };
         let task = regolith_markdown_tasks::parse_task_line("- [ ] write it").expect("task");
-        let indexed = IndexedTask { path: "a.md".into(), line: 1, line_start: 5, text: "- [ ] write it".into(), task };
+        let indexed = IndexedTask {
+            path: "a.md".into(),
+            line: 1,
+            line_start: 5,
+            text: "- [ ] write it".into(),
+            task,
+        };
         let bytes = b"# A\n- [ ] write it\n- [ ] keep\n";
         let out = toggle_task_bytes(bytes, &indexed, today).expect("toggled");
         let text = String::from_utf8(out).expect("utf8");
-        assert!(text.contains("- [x] write it") && text.contains("- [ ] keep"), "{text}");
+        assert!(
+            text.contains("- [x] write it") && text.contains("- [ ] keep"),
+            "{text}"
+        );
         assert_eq!(text.matches('\n').count(), 3, "no line added or removed");
         let changed = b"# A\n- [ ] something else\n";
         assert!(toggle_task_bytes(changed, &indexed, today).is_err());

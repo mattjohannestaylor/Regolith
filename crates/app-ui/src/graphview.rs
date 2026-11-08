@@ -5,7 +5,9 @@
 use std::collections::HashSet;
 
 use regolith_markdown_app_model::{CommandSpec, EnabledWhen};
-use regolith_markdown_graph::{Direction, Edge, EdgeKind, GraphData, Node, NodeKind, Point, Positions};
+use regolith_markdown_graph::{
+    Direction, Edge, EdgeKind, GraphData, Node, NodeKind, Point, Positions,
+};
 use regolith_markdown_syntax::LinkKind;
 
 /// The command that shows the local graph of the open note (REQ-GRPH-2, REQ-CMD-1).
@@ -123,6 +125,7 @@ pub fn graph_from_notes(notes: &[NoteEntry]) -> GraphData {
 
 /// The default view (REQ-GRPH-1): the notes and the links between them. Attachment and ghost nodes, and the
 /// edges that touch them, are left out.
+#[cfg_attr(not(test), allow(dead_code))] // the window does not use it yet; the tests do
 pub fn default_view(data: &GraphData) -> GraphData {
     let nodes: Vec<Node> = data
         .nodes
@@ -263,6 +266,7 @@ impl Fit {
     }
 
     /// The layout point under a view position: the inverse of `to_view`.
+    #[cfg_attr(not(test), allow(dead_code))] // the window does not use it yet; the tests do
     pub fn to_layout(&self, x: f32, y: f32) -> Point {
         Point {
             x: (x - self.half_width) / self.scale + self.centre.x,
@@ -305,9 +309,11 @@ mod tests {
     }
 
     #[test]
-    fn req_grph_1_the_graph_has_a_node_per_note_and_ghost_and_attachment_nodes_for_what_links_point_at() {
+    fn req_grph_1_the_graph_has_a_node_per_note_and_ghost_and_attachment_nodes_for_what_links_point_at()
+     {
         let data = graph_from_notes(&sample());
-        let kinds: Vec<(&str, NodeKind)> = data.nodes.iter().map(|n| (n.id.as_str(), n.kind)).collect();
+        let kinds: Vec<(&str, NodeKind)> =
+            data.nodes.iter().map(|n| (n.id.as_str(), n.kind)).collect();
         assert_eq!(
             kinds,
             vec![
@@ -317,7 +323,11 @@ mod tests {
                 ("ghost:Missing", NodeKind::Ghost),
             ]
         );
-        assert_eq!(data.edges.len(), 4, "a to b, a to the picture, a to the ghost, b to a");
+        assert_eq!(
+            data.edges.len(),
+            4,
+            "a to b, a to the picture, a to the ghost, b to a"
+        );
         assert_eq!(data.nodes[0].tags, vec!["x".to_string()]);
     }
 
@@ -399,14 +409,27 @@ mod tests {
 
     #[test]
     fn req_grph_2_outgoing_and_incoming_follow_only_their_way() {
-        assert_eq!(ids(&local_view(&chain(), "a", 1, Direction::Outgoing)), vec!["a", "b"]);
-        assert_eq!(ids(&local_view(&chain(), "a", 1, Direction::Incoming)), vec!["a", "c"]);
+        assert_eq!(
+            ids(&local_view(&chain(), "a", 1, Direction::Outgoing)),
+            vec!["a", "b"]
+        );
+        assert_eq!(
+            ids(&local_view(&chain(), "a", 1, Direction::Incoming)),
+            vec!["a", "c"]
+        );
     }
 
     #[test]
     fn req_grph_2_depth_zero_is_the_centre_alone_and_a_missing_centre_is_empty() {
-        assert_eq!(ids(&local_view(&chain(), "a", 0, Direction::Both)), vec!["a"]);
-        assert!(local_view(&chain(), "zz", 1, Direction::Both).nodes.is_empty());
+        assert_eq!(
+            ids(&local_view(&chain(), "a", 0, Direction::Both)),
+            vec!["a"]
+        );
+        assert!(
+            local_view(&chain(), "zz", 1, Direction::Both)
+                .nodes
+                .is_empty()
+        );
     }
 
     #[test]

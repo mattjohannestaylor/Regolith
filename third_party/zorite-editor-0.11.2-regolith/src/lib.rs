@@ -1331,7 +1331,11 @@ impl EditorState {
     /// The callout fold states the host has set, as (callout key, collapsed) pairs, sorted by key (D92). Callouts
     /// with no entry follow their marker in the note.
     pub fn callout_folds(&self) -> Vec<(String, bool)> {
-        let mut out: Vec<(String, bool)> = self.callout_folds.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        let mut out: Vec<(String, bool)> = self
+            .callout_folds
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
         out.sort();
         out
     }
@@ -1339,7 +1343,11 @@ impl EditorState {
     /// Replace the callout fold states with `folds`, keyed as [`EditorState::callout_folds`] returns them. A key whose
     /// callout is no longer in the text has no effect. The note's text is not changed, so this is not an edit and
     /// does not emit `Changed`.
-    pub fn set_callout_folds(&mut self, folds: impl IntoIterator<Item = (String, bool)>, cx: &mut Context<Self>) {
+    pub fn set_callout_folds(
+        &mut self,
+        folds: impl IntoIterator<Item = (String, bool)>,
+        cx: &mut Context<Self>,
+    ) {
         self.callout_folds = folds.into_iter().collect();
         self.content_gen += 1;
         cx.notify();
@@ -1515,7 +1523,11 @@ impl EditorState {
     /// Replace the folded headings with `headings`, keyed as [`EditorState::folded_headings`] returns them. A key
     /// whose heading is no longer in the text has no effect, as when the heading is edited. Regolith patch: fold
     /// persistence.
-    pub fn set_folded_headings(&mut self, headings: impl IntoIterator<Item = String>, cx: &mut Context<Self>) {
+    pub fn set_folded_headings(
+        &mut self,
+        headings: impl IntoIterator<Item = String>,
+        cx: &mut Context<Self>,
+    ) {
         self.folded_headings = headings.into_iter().collect();
         cx.notify();
     }
@@ -3163,7 +3175,10 @@ impl EditorState {
                         .replace('\n', " ")
                         .replace("\\|", "|")
                         .replace('|', "\\|");
-                } else if self.normalize_math_on_edit && self.markdown_style.is_some() && text.contains("$$") {
+                } else if self.normalize_math_on_edit
+                    && self.markdown_style.is_some()
+                    && text.contains("$$")
+                {
                     // Words-attached `$$` fences / words-mixed pairs in pasted
                     // text split onto their own lines (issue #54) — same
                     // normalization typing gets.
@@ -3327,7 +3342,8 @@ impl EditorState {
         self.content_gen += 1;
         // Regolith host sync: every edit path calls this just before it changes `content`, with exactly the range
         // and text it is about to splice, so this queue replays the document from any earlier text.
-        self.pending_edits.push((range.clone(), new_text.to_string()));
+        self.pending_edits
+            .push((range.clone(), new_text.to_string()));
         let kind = if new_text.is_empty() {
             EditKind::Delete
         } else if range.start == range.end
@@ -3340,7 +3356,10 @@ impl EditorState {
         };
         // REQ-ED-11: typing coalesces by word. A word that starts after whitespace opens a new undo step, so
         // "ab cd" undoes to "ab " (the model's rule in editor-core). Deletes are unchanged.
-        let starts_word = match (new_text.chars().next(), self.content[..range.start].chars().next_back()) {
+        let starts_word = match (
+            new_text.chars().next(),
+            self.content[..range.start].chars().next_back(),
+        ) {
             (Some(c), Some(prev)) => !c.is_whitespace() && prev.is_whitespace(),
             _ => false,
         };
@@ -7088,7 +7107,9 @@ fn rtl_marker_x(content_width: Pixels, marker_x: Pixels, marker_width: Pixels) -
 /// The key of a callout for the host's fold state (D92): its line with the fold character at byte `at` removed, so
 /// the key stays the same when the default changes. Two callouts with the same header share a key.
 pub fn callout_key(line: &str, at: usize) -> String {
-    format!("{}{}", &line[..at], &line[at + 1..]).trim().to_string()
+    format!("{}{}", &line[..at], &line[at + 1..])
+        .trim()
+        .to_string()
 }
 
 fn checkbox_x(bullet_x: Pixels, size: Pixels, content_width: Pixels, rtl: bool) -> Pixels {

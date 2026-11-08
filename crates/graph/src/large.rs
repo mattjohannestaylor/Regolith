@@ -45,5 +45,12 @@ pub fn apply_large_graph_default(
         out.show_tags = false;
         hidden.push("tag");
     }
-    (out, Some(LargeGraphNotice { nodes, threshold, hidden }))
+    (
+        out,
+        Some(LargeGraphNotice {
+            nodes,
+            threshold,
+            hidden,
+        }),
+    )
 }

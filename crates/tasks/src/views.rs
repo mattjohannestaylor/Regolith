@@ -194,7 +194,10 @@ pub(crate) fn to_toml(view: &View) -> String {
         out.push_str("\n[[filters]]\n");
         match f {
             TaskFilter::Status(s) => {
-                out.push_str(&format!("type = \"status\"\nvalue = {}\n", quote(status_name(*s))));
+                out.push_str(&format!(
+                    "type = \"status\"\nvalue = {}\n",
+                    quote(status_name(*s))
+                ));
             }
             TaskFilter::Due(r) => {
                 out.push_str("type = \"due\"\n");
@@ -217,9 +220,14 @@ pub(crate) fn to_toml(view: &View) -> String {
                 }
             }
             TaskFilter::Tag(t) => out.push_str(&format!("type = \"tag\"\nvalue = {}\n", quote(t))),
-            TaskFilter::Path(p) => out.push_str(&format!("type = \"path\"\nvalue = {}\n", quote(p))),
+            TaskFilter::Path(p) => {
+                out.push_str(&format!("type = \"path\"\nvalue = {}\n", quote(p)))
+            }
             TaskFilter::Priority(p) => {
-                out.push_str(&format!("type = \"priority\"\nvalue = {}\n", quote(priority_word(*p))));
+                out.push_str(&format!(
+                    "type = \"priority\"\nvalue = {}\n",
+                    quote(priority_word(*p))
+                ));
             }
         }
     }
@@ -290,10 +298,14 @@ fn parse_value(text: &str) -> Result<Value, TaskError> {
         }
     } else {
         let digits: String = t.chars().take_while(char::is_ascii_digit).collect();
-        if digits.is_empty() || !t[digits.len()..].trim().is_empty() && !t[digits.len()..].trim().starts_with('#') {
+        if digits.is_empty()
+            || !t[digits.len()..].trim().is_empty() && !t[digits.len()..].trim().starts_with('#')
+        {
             return Err(bad(format!("cannot read the value {t:?}")));
         }
-        Ok(Value::Int(digits.parse().map_err(|_| bad("number too large"))?))
+        Ok(Value::Int(
+            digits.parse().map_err(|_| bad("number too large"))?,
+        ))
     }
 }
 
@@ -330,20 +342,26 @@ fn filter_from(t: &Table) -> Result<TaskFilter, TaskError> {
             let date = |key: &str| -> Result<Option<Date>, TaskError> {
                 match get_str(t, key)? {
                     None => Ok(None),
-                    Some(s) => parse_date(s).map(Some).ok_or_else(|| bad(format!("bad date {s:?}"))),
+                    Some(s) => parse_date(s)
+                        .map(Some)
+                        .ok_or_else(|| bad(format!("bad date {s:?}"))),
                 }
             };
-            TaskFilter::Due(match get_str(t, "range")?.ok_or_else(|| bad("a due filter needs a range"))? {
-                "overdue" => DueRange::Overdue,
-                "today" => DueRange::Today,
-                "next_days" => match get(t, "days") {
-                    Some(Value::Int(n)) => DueRange::NextDays(u32::try_from(*n).map_err(|_| bad("days too large"))?),
-                    _ => return Err(bad("next_days needs days")),
+            TaskFilter::Due(
+                match get_str(t, "range")?.ok_or_else(|| bad("a due filter needs a range"))? {
+                    "overdue" => DueRange::Overdue,
+                    "today" => DueRange::Today,
+                    "next_days" => match get(t, "days") {
+                        Some(Value::Int(n)) => DueRange::NextDays(
+                            u32::try_from(*n).map_err(|_| bad("days too large"))?,
+                        ),
+                        _ => return Err(bad("next_days needs days")),
+                    },
+                    "between" => DueRange::Between(date("from")?, date("to")?),
+                    "none" => DueRange::None,
+                    other => return Err(bad(format!("unknown due range {other:?}"))),
                 },
-                "between" => DueRange::Between(date("from")?, date("to")?),
-                "none" => DueRange::None,
-                other => return Err(bad(format!("unknown due range {other:?}"))),
-            })
+            )
         }
         "tag" => TaskFilter::Tag(value(t)?),
         "path" => TaskFilter::Path(value(t)?),
@@ -372,13 +390,23 @@ pub(crate) fn from_toml(name: &str, text: &str) -> Result<View, TaskError> {
         if line.starts_with('[') {
             return Err(bad(format!("unknown table {line:?}")));
         }
-        let (key, value) = line.split_once('=').ok_or_else(|| bad(format!("cannot read the line {line:?}")))?;
+        let (key, value) = line
+            .split_once('=')
+            .ok_or_else(|| bad(format!("cannot read the line {line:?}")))?;
         let key = key.trim().to_string();
-        if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        if key.is_empty()
+            || !key
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
             return Err(bad(format!("bad key {key:?}")));
         }
         let value = parse_value(value)?;
-        let table = if in_filter { filters.last_mut().ok_or_else(|| bad("internal"))? } else { &mut top };
+        let table = if in_filter {
+            filters.last_mut().ok_or_else(|| bad("internal"))?
+        } else {
+            &mut top
+        };
         if table.iter().any(|(k, _)| *k == key) {
             return Err(bad(format!("duplicate key {key:?}")));
         }
@@ -431,7 +459,14 @@ mod tests {
         let v = View {
             name: "w".to_string(),
             filters: vec![
-                TaskFilter::Due(DueRange::Between(Some(Date { year: 2026, month: 10, day: 1 }), None)),
+                TaskFilter::Due(DueRange::Between(
+                    Some(Date {
+                        year: 2026,
+                        month: 10,
+                        day: 1,
+                    }),
+                    None,
+                )),
                 TaskFilter::Path("My \"Folder\"/".to_string()),
             ],
             group_by: Some(GroupBy::Due),
@@ -443,8 +478,17 @@ mod tests {
 
     #[test]
     fn broken_toml_is_a_bad_view() {
-        assert!(matches!(from_toml("x", "this = [is not valid toml"), Err(TaskError::BadView(_))));
-        assert!(matches!(from_toml("x", "group_by = \"astrology\""), Err(TaskError::BadView(_))));
-        assert!(matches!(from_toml("x", "limit = \"3\""), Err(TaskError::BadView(_))));
+        assert!(matches!(
+            from_toml("x", "this = [is not valid toml"),
+            Err(TaskError::BadView(_))
+        ));
+        assert!(matches!(
+            from_toml("x", "group_by = \"astrology\""),
+            Err(TaskError::BadView(_))
+        ));
+        assert!(matches!(
+            from_toml("x", "limit = \"3\""),
+            Err(TaskError::BadView(_))
+        ));
     }
 }

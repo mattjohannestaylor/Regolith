@@ -44,7 +44,10 @@ fn load_model(path: &Path, what: &str) -> Result<rten::Model, ExtractError> {
         )));
     }
     rten::Model::load_file(path).map_err(|e| {
-        ExtractError::Engine(format!("the {what} model at {} did not load: {e}", path.display()))
+        ExtractError::Engine(format!(
+            "the {what} model at {} did not load: {e}",
+            path.display()
+        ))
     })
 }
 

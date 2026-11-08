@@ -92,14 +92,21 @@ pub(crate) fn compute(inp: &Inputs<'_>) -> Vec<Decoration> {
 /// decoration is computed. With a view, only the syntax nodes that overlap it are visited, and folds and overlays
 /// are kept when they overlap it. Every decoration this returns for the view is the same one `compute` would give.
 pub(crate) fn compute_in(inp: &Inputs<'_>, view: Option<ByteRange>) -> Vec<Decoration> {
-    let in_view = |r: &ByteRange| view.as_ref().is_none_or(|v| r.start < v.end && v.start < r.end);
+    let in_view = |r: &ByteRange| {
+        view.as_ref()
+            .is_none_or(|v| r.start < v.end && v.start < r.end)
+    };
     let mut out: Vec<Decoration> = Vec::new();
     let len = inp.text.len_bytes();
     let reading = inp.mode == EditorMode::Reading;
     let source = inp.mode == EditorMode::Source;
     let reveal: &[Selection] = if reading { &[] } else { inp.reveal };
     let endpoints: Vec<usize> = reveal.iter().flat_map(|s| [s.anchor, s.head]).collect();
-    let touches = |range: &ByteRange| endpoints.iter().any(|&e| e >= range.start && e <= range.end);
+    let touches = |range: &ByteRange| {
+        endpoints
+            .iter()
+            .any(|&e| e >= range.start && e <= range.end)
+    };
     let line_of = |offset: usize| inp.text.line_of_offset(offset.min(len));
     let on_line = |offset: usize| {
         let l = line_of(offset);
@@ -169,7 +176,8 @@ pub(crate) fn compute_in(inp: &Inputs<'_>, view: Option<ByteRange>) -> Vec<Decor
                 out.push(line_style(r.clone(), LineStyle::Heading(level)));
             }
             NodeKind::BlockQuote => {
-                let depth = depth_of(inp.syntax, node, &[NodeKind::BlockQuote, NodeKind::Callout]) + 1;
+                let depth =
+                    depth_of(inp.syntax, node, &[NodeKind::BlockQuote, NodeKind::Callout]) + 1;
                 out.push(line_style(r.clone(), LineStyle::Quote(depth)));
             }
             NodeKind::Callout => {
@@ -239,7 +247,11 @@ pub(crate) fn compute_in(inp: &Inputs<'_>, view: Option<ByteRange>) -> Vec<Decor
                         let parent = inp.syntax.node(p);
                         parent.kind == NodeKind::Paragraph && parent.range == r
                     });
-                    let kind = if image { WidgetKind::Image } else { WidgetKind::Embed };
+                    let kind = if image {
+                        WidgetKind::Image
+                    } else {
+                        WidgetKind::Embed
+                    };
                     if alone {
                         out.push(widget(r.clone(), DecorationKind::BlockWidget(kind)));
                     } else {
@@ -249,7 +261,10 @@ pub(crate) fn compute_in(inp: &Inputs<'_>, view: Option<ByteRange>) -> Vec<Decor
             }
             NodeKind::InlineMath => {
                 if !touches(&r) {
-                    out.push(widget(r.clone(), DecorationKind::InlineWidget(WidgetKind::Math)));
+                    out.push(widget(
+                        r.clone(),
+                        DecorationKind::InlineWidget(WidgetKind::Math),
+                    ));
                 }
             }
             NodeKind::FootnoteReference => {
@@ -286,7 +301,11 @@ pub(crate) fn compute_in(inp: &Inputs<'_>, view: Option<ByteRange>) -> Vec<Decor
                             .any(|&c| inp.syntax.node(c).kind == NodeKind::TaskCheckbox);
                         out.push(conceal(
                             sub.marker.clone(),
-                            if has_task { None } else { Some(sub.text.clone()) },
+                            if has_task {
+                                None
+                            } else {
+                                Some(sub.text.clone())
+                            },
                         ));
                     }
                 }
@@ -306,19 +325,28 @@ pub(crate) fn compute_in(inp: &Inputs<'_>, view: Option<ByteRange>) -> Vec<Decor
             // Block widgets: output while no endpoint is in them, source when one enters.
             NodeKind::Table => {
                 if !touches(&r) {
-                    out.push(widget(r.clone(), DecorationKind::BlockWidget(WidgetKind::Table)));
+                    out.push(widget(
+                        r.clone(),
+                        DecorationKind::BlockWidget(WidgetKind::Table),
+                    ));
                 }
             }
             NodeKind::TocMarker => {
                 // A `[TOC]` line alone in its paragraph is drawn as a table of contents while no
                 // endpoint is in it; the text itself is never changed (REQ-TOC-2).
                 if !touches(&r) {
-                    out.push(widget(r.clone(), DecorationKind::BlockWidget(WidgetKind::Toc)));
+                    out.push(widget(
+                        r.clone(),
+                        DecorationKind::BlockWidget(WidgetKind::Toc),
+                    ));
                 }
             }
             NodeKind::MathBlock => {
                 if !touches(&r) {
-                    out.push(widget(r.clone(), DecorationKind::BlockWidget(WidgetKind::Math)));
+                    out.push(widget(
+                        r.clone(),
+                        DecorationKind::BlockWidget(WidgetKind::Math),
+                    ));
                 }
             }
             NodeKind::Frontmatter => {

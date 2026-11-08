@@ -562,10 +562,22 @@ mod block_timeout_tests {
     #[test]
     fn the_block_timeout_comes_from_the_first_layer_that_sets_it() {
         let defaults = default_settings();
-        assert_eq!(block_timeout_ms(&[&*defaults]), Some(2000), "the default is two seconds");
+        assert_eq!(
+            block_timeout_ms(&[&*defaults]),
+            Some(2000),
+            "the default is two seconds"
+        );
         let user = parse_settings("[blocks]\ntimeout_ms = 5000\n").expect("the user layer parses");
-        assert_eq!(block_timeout_ms(&[&*user, &*defaults]), Some(5000), "the user layer wins");
+        assert_eq!(
+            block_timeout_ms(&[&*user, &*defaults]),
+            Some(5000),
+            "the user layer wins"
+        );
         let broken = parse_settings("[blocks]\ntimeout_ms = 0\n").expect("parses");
-        assert_eq!(block_timeout_ms(&[&*broken]), None, "zero is not a usable timeout");
+        assert_eq!(
+            block_timeout_ms(&[&*broken]),
+            None,
+            "zero is not a usable timeout"
+        );
     }
 }

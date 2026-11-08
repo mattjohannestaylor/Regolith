@@ -417,11 +417,18 @@ fn req_dgm_1_a_diagram_is_rasterized_in_memory_at_its_shown_size() {
         height: 20.0,
         baseline: None,
     };
-    assert_eq!(display_size(&r, 2.0), Some((80, 40)), "shown at twice its size");
+    assert_eq!(
+        display_size(&r, 2.0),
+        Some((80, 40)),
+        "shown at twice its size"
+    );
     assert_eq!(display_size(&r, 0.0), None, "a zero scale is refused");
     assert_eq!(display_size(&r, f32::NAN), None, "a NaN scale is refused");
     let picture = rasterize_for_display(&r, 2.0).expect("the picture is made");
     assert_eq!((picture.width, picture.height), (80, 40));
-    assert_eq!(picture.pixel(40, 20), [42, 111, 219, 255], "the fill is drawn at the shown size");
+    assert_eq!(
+        picture.pixel(40, 20),
+        [42, 111, 219, 255],
+        "the fill is drawn at the shown size"
+    );
 }
-

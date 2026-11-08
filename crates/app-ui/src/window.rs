@@ -16,51 +16,84 @@ use std::time::{Duration, Instant};
 use gpui::AnyView;
 use gpui::RenderImage;
 use gpui::{
-    PathPromptOptions, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, IntoElement, KeyBinding, KeyDownEvent, ParentElement,
-    AnyElement, MouseMoveEvent, PathBuilder, Render, Role, ScrollHandle, SharedString,
-    Styled, Window, WindowBounds, WindowOptions, actions, canvas, div, point, prelude::*, px, rgb, size,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, IntoElement,
+    KeyBinding, KeyDownEvent, MouseMoveEvent, ParentElement, PathBuilder, PathPromptOptions,
+    Render, Role, ScrollHandle, SharedString, Styled, Window, WindowBounds, WindowOptions, actions,
+    canvas, div, point, prelude::*, px, rgb, size,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use regolith_markdown_app_model::{Catalog, Registry, Surface, Theme, ThemeKind, builtin_themes, format_message, lookup, new_registry};
+use regolith_markdown_app_model::{
+    Catalog, Registry, Surface, Theme, ThemeKind, builtin_themes, format_message, lookup,
+    new_registry,
+};
 use regolith_markdown_blocks::DEFAULT_BLOCK_TIMEOUT;
 use regolith_markdown_editor_ui::{EditorPalette, syntax_style};
 use regolith_markdown_syntax::scan;
-use regolith_markdown_vault_core::{
-    FileKind, RenamePlan, Resolution, VaultPath,
-};
+use regolith_markdown_vault_core::{FileKind, RenamePlan, Resolution, VaultPath};
 use zorite_editor::{EditorEvent, EditorState};
 
-use crate::applog::{AppLog, default_log_dir, describe_key, install_panic_hook, user_settings_path};
-use crate::foldstore;
-use crate::pdfview::{PAGE_GAP, PdfFailure, PdfView, dark_invert};
-use regolith_markdown_pdf_core::{FitMode, HayroBackend, PageImage};
-use regolith_markdown_workspace::CalloutFold;
-use crate::blockviews::{BlockViews, CardAction, CardState, toggle_task_bytes, visible_rows};
-use crate::tabs::{TabId, TabList};
-use crate::graphview::{self, LinkTo, NoteEntry};
-use crate::graphnav::{self, ClickAction, Viewport};
-use regolith_markdown_editor_core::{Selection, Version};
-use regolith_markdown_workspace::{
-    ConflictChoice, DocumentId, EventSeq, Geometry, LaunchRequest, OpenedWindow, PrimaryInstance, SaveResult, Session, SplitDirection, TabLayout, VaultLayout, WindowLayout, SessionEvent, SessionId, SessionOptions, UnsavedChoice,
-    ViewId, WindowId, Workspace, WorkspaceError, WorkspaceOptions, new_workspace,
+use crate::applog::{
+    AppLog, default_log_dir, describe_key, install_panic_hook, user_settings_path,
 };
-use crate::clock::SystemClock;
-use crate::panes::{self, Panes};
-use crate::sync::{self, CrMap};
-use crate::shell::{list_view, radius};
-use regolith_markdown_graph::{CancelToken, Direction, GraphData, LARGE_GRAPH_NODES, LargeGraphNotice, LayoutOptions, NodeKind, Point, Positions, new_layout, positions_from_text, positions_to_text};
-use crate::graphfilter;
-use gpui::{Image, ImageFormat, MouseButton, MouseDownEvent, MouseUpEvent, ObjectFit, ScrollWheelEvent, img};
-use regolith_markdown_blocks::TocEntry;
-use regolith_markdown_blocks::query::{Clock, RowTarget};
-use regolith_markdown_tasks::{IndexedTask, Weekday};
+use crate::blockviews::{BlockViews, CardAction, CardState, toggle_task_bytes, visible_rows};
 use crate::catalog::english_catalog;
+use crate::clock::SystemClock;
 use crate::filetree::{FileTreeState, RowKind, TreeAction};
+use crate::foldstore;
+use crate::graphfilter;
+use crate::graphnav::{self, ClickAction, Viewport};
+use crate::graphview::{self, LinkTo, NoteEntry};
 use crate::icons::icon;
 use crate::outline::{build_outline, outline_rows, toggle_collapsed};
+use crate::panes::{self, Panes};
+use crate::pdfview::{PAGE_GAP, PdfFailure, PdfView, dark_invert};
+use crate::shell::{list_view, radius};
+use crate::sync::{self, CrMap};
+use crate::tabs::{TabId, TabList};
+use gpui::{
+    Image, ImageFormat, MouseButton, MouseDownEvent, MouseUpEvent, ObjectFit, ScrollWheelEvent, img,
+};
+use regolith_markdown_blocks::TocEntry;
+use regolith_markdown_blocks::query::{Clock, RowTarget};
+use regolith_markdown_editor_core::{Selection, Version};
+use regolith_markdown_graph::{
+    CancelToken, Direction, GraphData, LARGE_GRAPH_NODES, LargeGraphNotice, LayoutOptions,
+    NodeKind, Point, Positions, new_layout, positions_from_text, positions_to_text,
+};
+use regolith_markdown_pdf_core::{FitMode, HayroBackend, PageImage};
+use regolith_markdown_tasks::{IndexedTask, Weekday};
+use regolith_markdown_workspace::CalloutFold;
+use regolith_markdown_workspace::{
+    ConflictChoice, DocumentId, EventSeq, Geometry, LaunchRequest, OpenedWindow, PrimaryInstance,
+    SaveResult, Session, SessionEvent, SessionId, SessionOptions, SplitDirection, TabLayout,
+    UnsavedChoice, VaultLayout, ViewId, WindowId, WindowLayout, Workspace, WorkspaceError,
+    WorkspaceOptions, new_workspace,
+};
 
-actions!(regolith, [SaveNote, ShowLocalGraph, CycleEditorMode, CalloutCollapsed, CalloutOpen, NewTab, CloseTab, ReopenClosedTab, SplitRight, SplitDown, SwitchPane, CloseSplit, NewWindow, MoveTabToNewWindow, MoveTabToNextWindow, RenameNote, OpenVaultHere, OpenVaultNewWindow]);
+actions!(
+    regolith,
+    [
+        SaveNote,
+        ShowLocalGraph,
+        CycleEditorMode,
+        CalloutCollapsed,
+        CalloutOpen,
+        NewTab,
+        CloseTab,
+        ReopenClosedTab,
+        SplitRight,
+        SplitDown,
+        SwitchPane,
+        CloseSplit,
+        NewWindow,
+        MoveTabToNewWindow,
+        MoveTabToNextWindow,
+        RenameNote,
+        OpenVaultHere,
+        OpenVaultNewWindow
+    ]
+);
 
 /// The width of the file tree and the outline together, and the height of the bars above a split: what the centre
 /// column gives up, used to turn a divider drag in pixels into a share of the column (REQ-WIN-5). Approximate: the
@@ -165,10 +198,13 @@ impl Render for BlockCard {
         // A picture is drawn as an image (SVG, 6.18.9); the text alternative stays for screen readers.
         match &self.state.picture {
             Some(svg) => {
-                let picture = img(Arc::new(Image::from_bytes(ImageFormat::Svg, svg.clone().into_bytes())))
-                    .w_full()
-                    .h(px(self.state.height))
-                    .object_fit(ObjectFit::Contain);
+                let picture = img(Arc::new(Image::from_bytes(
+                    ImageFormat::Svg,
+                    svg.clone().into_bytes(),
+                )))
+                .w_full()
+                .h(px(self.state.height))
+                .object_fit(ObjectFit::Contain);
                 card = card.child(picture);
             }
             None => card = card.child(self.state.alt.clone()),
@@ -223,7 +259,9 @@ impl Render for BlockCard {
                 line = line.child(
                     div()
                         .child(mark)
-                        .on_mouse_down(MouseButton::Left, move |_, _, _| queue.borrow_mut().push(action.clone())),
+                        .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                            queue.borrow_mut().push(action.clone())
+                        }),
                 );
             }
             let mut text = if is_table && row.cells.len() > 1 {
@@ -245,7 +283,9 @@ impl Render for BlockCard {
             if let Some(action) = &row.open {
                 let queue = Rc::clone(&self.actions);
                 let action = action.clone();
-                text = text.on_mouse_down(MouseButton::Left, move |_, _, _| queue.borrow_mut().push(action.clone()));
+                text = text.on_mouse_down(MouseButton::Left, move |_, _, _| {
+                    queue.borrow_mut().push(action.clone())
+                });
             }
             card = card.child(line.child(text));
         }
@@ -259,7 +299,8 @@ pub type SharedWorkspace = Rc<RefCell<Box<dyn Workspace>>>;
 
 /// The process's open windows by their workspace id, to focus one, hand it a tab, or open a note in it (REQ-WIN-4,
 /// REQ-WIN-5).
-type WindowRegistry = Rc<RefCell<std::collections::HashMap<WindowId, gpui::WindowHandle<RootView>>>>;
+type WindowRegistry =
+    Rc<RefCell<std::collections::HashMap<WindowId, gpui::WindowHandle<RootView>>>>;
 
 /// The current layout of every window of the process, with the session each belongs to, so a vault's layout file
 /// holds only its own windows (REQ-WIN-6, REQ-WIN-7).
@@ -377,8 +418,15 @@ fn graph_registry() -> (Box<dyn Registry>, Arc<AtomicUsize>) {
 /// `moved` says whether it has moved, which tells a drag from a click.
 #[derive(Clone, Debug, PartialEq)]
 enum GraphDrag {
-    Pan { last: (f32, f32), moved: bool },
-    Node { id: String, last: (f32, f32), moved: bool },
+    Pan {
+        last: (f32, f32),
+        moved: bool,
+    },
+    Node {
+        id: String,
+        last: (f32, f32),
+        moved: bool,
+    },
 }
 
 /// The open graph view (REQ-GRPH-1 to 8): its data, the layout of its nodes, the node under the pointer and
@@ -419,7 +467,11 @@ struct GraphView {
 /// Lays a graph out from the previous positions, so nodes that stay keep their place (REQ-GRPH-3, REQ-GRPH-4).
 /// Runs on a worker thread; the layout object is created and dropped there.
 fn layout_positions(data: &GraphData, previous: &Positions, cancel: &CancelToken) -> Positions {
-    let previous = if previous.is_empty() { None } else { Some(previous) };
+    let previous = if previous.is_empty() {
+        None
+    } else {
+        Some(previous)
+    };
     let mut layout = new_layout(data, previous, &LayoutOptions::default());
     layout.run(cancel, GRAPH_STEPS);
     layout.positions()
@@ -447,19 +499,27 @@ fn write_layout_cache(root: &std::path::Path, key: &str, positions: &Positions) 
 /// normal; a file that does not parse is logged and skipped.
 fn load_block_settings(root: &std::path::Path, log: &AppLog) -> (Duration, usize) {
     let mut layers: Vec<Box<dyn regolith_markdown_app_model::SettingsDoc>> = Vec::new();
-    let paths = [Some(root.join(".regolith").join("settings.toml")), user_settings_path()];
+    let paths = [
+        Some(root.join(".regolith").join("settings.toml")),
+        user_settings_path(),
+    ];
     for path in paths.into_iter().flatten() {
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
         match regolith_markdown_app_model::parse_settings(&text) {
             Ok(doc) => layers.push(doc),
-            Err(e) => log.event("settings", &format!("{} was not read: {e:?}", path.display())),
+            Err(e) => log.event(
+                "settings",
+                &format!("{} was not read: {e:?}", path.display()),
+            ),
         }
     }
     layers.push(regolith_markdown_app_model::default_settings());
-    let refs: Vec<&dyn regolith_markdown_app_model::SettingsDoc> = layers.iter().map(|l| l.as_ref()).collect();
-    let timeout = regolith_markdown_app_model::block_timeout_ms(&refs).map_or(DEFAULT_BLOCK_TIMEOUT, Duration::from_millis);
+    let refs: Vec<&dyn regolith_markdown_app_model::SettingsDoc> =
+        layers.iter().map(|l| l.as_ref()).collect();
+    let timeout = regolith_markdown_app_model::block_timeout_ms(&refs)
+        .map_or(DEFAULT_BLOCK_TIMEOUT, Duration::from_millis);
     let limit = regolith_markdown_app_model::query_limit_default(&refs)
         .unwrap_or(regolith_markdown_blocks::query::DEFAULT_LIMIT);
     (timeout, limit)
@@ -524,8 +584,16 @@ impl RootView {
     /// default lives in the file. The editor clears the view state for that callout. The edit marks the note dirty
     /// like any other, and is refused in reading mode.
     fn set_callout_default(&mut self, collapsed: bool, cx: &mut Context<Self>) {
-        self.editor().update(cx, |ed, cx| ed.set_caret_callout_default(collapsed, cx));
-        self.log.event("callout", if collapsed { "default collapsed" } else { "default open" });
+        self.editor()
+            .update(cx, |ed, cx| ed.set_caret_callout_default(collapsed, cx));
+        self.log.event(
+            "callout",
+            if collapsed {
+                "default collapsed"
+            } else {
+                "default open"
+            },
+        );
         cx.notify();
     }
 
@@ -545,7 +613,11 @@ impl RootView {
     /// Reading also sets the editor read-only (the vendored read-only patch, D91): no typing, paste, cut, undo or
     /// widget edit can change the note. Selection, caret movement, copy and scrolling still work. Leaving reading
     /// clears the flag. Text, caret and undo history are not touched by any of these calls.
-    fn apply_editor_mode(&mut self, mode: regolith_markdown_editor_core::EditorMode, cx: &mut Context<Self>) {
+    fn apply_editor_mode(
+        &mut self,
+        mode: regolith_markdown_editor_core::EditorMode,
+        cx: &mut Context<Self>,
+    ) {
         use regolith_markdown_editor_core::EditorMode;
         let style = self.markdown_style.clone();
         let styled = mode != EditorMode::Source;
@@ -581,7 +653,13 @@ impl RootView {
     /// pointer: the window does not yet map pointer positions into the map's own frame.
     fn graph_zoom(&mut self, factor: f32, cx: &mut Context<Self>) {
         if let Some(g) = self.graph.as_mut() {
-            g.viewport.zoom_at(factor, MAP_WIDTH / 2.0, MAP_HEIGHT / 2.0, MAP_WIDTH, MAP_HEIGHT);
+            g.viewport.zoom_at(
+                factor,
+                MAP_WIDTH / 2.0,
+                MAP_HEIGHT / 2.0,
+                MAP_WIDTH,
+                MAP_HEIGHT,
+            );
         }
         cx.notify();
     }
@@ -612,11 +690,17 @@ impl RootView {
 /// changes: a file git already tracks stays tracked. The device name passed here is not used by this call, so a
 /// fixed name is safe.
 fn exclude_layout_from_git(root: &std::path::Path, log: &AppLog) {
-    let options = regolith_markdown_vcs::VcsOptions { device: "window".to_string(), git_binary: None };
+    let options = regolith_markdown_vcs::VcsOptions {
+        device: "window".to_string(),
+        git_binary: None,
+    };
     match regolith_markdown_vcs::detect(root, &options) {
         Ok(Some(mut repo)) => {
             if let Err(e) = repo.ensure_excluded(&["**/.regolith/state.toml"]) {
-                log.event("error", &format!("could not exclude state.toml from git: {e:?}"));
+                log.event(
+                    "error",
+                    &format!("could not exclude state.toml from git: {e:?}"),
+                );
             }
         }
         Ok(None) => {}
@@ -644,7 +728,11 @@ struct PdfPane {
 /// Turns a page bitmap into the picture the window draws. The bitmap is RGBA and gpui draws BGRA, so red and blue
 /// swap. When the window is dark, the page is inverted first (REQ-PDF-1).
 fn page_picture(page: &PageImage, dark: bool) -> Option<Arc<RenderImage>> {
-    let mut pixels = if dark { dark_invert(&page.rgba) } else { page.rgba.clone() };
+    let mut pixels = if dark {
+        dark_invert(&page.rgba)
+    } else {
+        page.rgba.clone()
+    };
     for px in pixels.chunks_exact_mut(4) {
         px.swap(0, 2);
     }
@@ -724,11 +812,16 @@ struct RootView {
 impl RootView {
     /// The active tab. The window always has one: `add_tab` runs at start and whenever the last tab closes.
     fn tab(&self) -> &NoteTab {
-        self.tabs.active().map(|t| &t.payload).expect("the window always has an active tab")
+        self.tabs
+            .active()
+            .map(|t| &t.payload)
+            .expect("the window always has an active tab")
     }
 
     fn tab_mut(&mut self) -> &mut NoteTab {
-        self.tabs.active_mut().expect("the window always has an active tab")
+        self.tabs
+            .active_mut()
+            .expect("the window always has an active tab")
     }
 
     fn editor(&self) -> Entity<EditorState> {
@@ -769,24 +862,36 @@ impl RootView {
     fn slot_mut(&mut self, view: ViewId) -> Option<&mut NoteTab> {
         let shows = |p: &NoteTab| p.open.as_ref().is_some_and(|o| o.view == view);
         if self.tabs.tabs().iter().any(|t| shows(&t.payload)) {
-            self.tabs.tabs_mut().iter_mut().map(|t| &mut t.payload).find(|p| shows(p))
+            self.tabs
+                .tabs_mut()
+                .iter_mut()
+                .map(|t| &mut t.payload)
+                .find(|p| shows(p))
         } else {
-            self.other.as_mut().and_then(|o| o.tabs.tabs_mut().iter_mut().map(|t| &mut t.payload).find(|p| shows(p)))
+            self.other.as_mut().and_then(|o| {
+                o.tabs
+                    .tabs_mut()
+                    .iter_mut()
+                    .map(|t| &mut t.payload)
+                    .find(|p| shows(p))
+            })
         }
     }
 
     /// Every open tab of the window, the focused pane's first.
     fn all_tabs(&self) -> impl Iterator<Item = &NoteTab> {
-        self.tabs
-            .tabs()
-            .iter()
-            .map(|t| &t.payload)
-            .chain(self.other.iter().flat_map(|o| o.tabs.tabs().iter().map(|t| &t.payload)))
+        self.tabs.tabs().iter().map(|t| &t.payload).chain(
+            self.other
+                .iter()
+                .flat_map(|o| o.tabs.tabs().iter().map(|t| &t.payload)),
+        )
     }
 
     /// The note shown by the tab whose editor is `editor`, in either pane.
     fn open_of_editor(&self, editor: &Entity<EditorState>) -> Option<&OpenNote> {
-        self.all_tabs().find(|t| t.editor == *editor).and_then(|t| t.open.as_ref())
+        self.all_tabs()
+            .find(|t| t.editor == *editor)
+            .and_then(|t| t.open.as_ref())
     }
 
     /// Load the document's text into the tab's editor again, with its selection (D101). Used when a delta cannot be
@@ -821,7 +926,8 @@ impl RootView {
                 ed.set_selection(anchor, head, cx);
             }
         });
-        self.log.event("sync", "the editor loaded the document's text again");
+        self.log
+            .event("sync", "the editor loaded the document's text again");
         cx.notify();
     }
 
@@ -832,19 +938,32 @@ impl RootView {
         if !self.all_tabs().any(|t| t.editor == *source) {
             return false;
         }
-        let (edits, selection, keystroke) =
-            source.update(cx, |ed, _| (ed.take_edits(), ed.selection(), ed.last_edit_was_keystroke()));
+        let (edits, selection, keystroke) = source.update(cx, |ed, _| {
+            (
+                ed.take_edits(),
+                ed.selection(),
+                ed.last_edit_was_keystroke(),
+            )
+        });
         if edits.is_empty() {
             return true;
         }
-        let Some((view, doc, map)) = self.open_of_editor(source).map(|o| (o.view, o.doc, o.map.clone())) else {
+        let Some((view, doc, map)) = self
+            .open_of_editor(source)
+            .map(|o| (o.view, o.doc, o.map.clone()))
+        else {
             return false;
         };
-        let before = self.with_session(|s| s.view_selections(view)).unwrap_or_default();
+        let before = self
+            .with_session(|s| s.view_selections(view))
+            .unwrap_or_default();
         let tx = match sync::edits_to_transaction(&edits, &map, before, selection, keystroke) {
             Ok(tx) => tx,
             Err(e) => {
-                self.log.event("error", &format!("edits did not become a transaction: {e:?}"));
+                self.log.event(
+                    "error",
+                    &format!("edits did not become a transaction: {e:?}"),
+                );
                 self.reload_view(view, cx);
                 return false;
             }
@@ -853,7 +972,13 @@ impl RootView {
         let applied = match self.with_session(|s| s.apply(view, tx)) {
             Some(Ok(applied)) => applied,
             other => {
-                self.log.event("error", &format!("the session refused an edit: {:?}", other.map(|r| r.map(|_| ()))));
+                self.log.event(
+                    "error",
+                    &format!(
+                        "the session refused an edit: {:?}",
+                        other.map(|r| r.map(|_| ()))
+                    ),
+                );
                 self.reload_view(view, cx);
                 return false;
             }
@@ -880,17 +1005,30 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         let views = self.with_session(|s| s.views_of(doc)).unwrap_or_default();
-        let Some(text) = self.with_session(|s| s.editor(doc).map(|e| e.text())).flatten() else {
+        let Some(text) = self
+            .with_session(|s| s.editor(doc).map(|e| e.text()))
+            .flatten()
+        else {
             return;
         };
         let has_cr = text.contains('\r');
         for view in views {
-            let Some(old_map) = self.slot_mut(view).and_then(|t| t.open.as_ref().map(|o| o.map.clone())) else {
+            let Some(old_map) = self
+                .slot_mut(view)
+                .and_then(|t| t.open.as_ref().map(|o| o.map.clone()))
+            else {
                 continue;
             };
-            let new_map =
-                if old_map.is_identity() && !has_cr { old_map.clone() } else { CrMap::from_session_text(&text) };
-            let edits = if skip == Some(view) { Ok(Vec::new()) } else { sync::applied_to_editor_edits(applied, &old_map, &text) };
+            let new_map = if old_map.is_identity() && !has_cr {
+                old_map.clone()
+            } else {
+                CrMap::from_session_text(&text)
+            };
+            let edits = if skip == Some(view) {
+                Ok(Vec::new())
+            } else {
+                sync::applied_to_editor_edits(applied, &old_map, &text)
+            };
             let selection = self
                 .with_session(|s| s.view_selections(view))
                 .and_then(|v| v.first().cloned())
@@ -917,7 +1055,10 @@ impl RootView {
                     }
                 }
                 Err(e) => {
-                    self.log.event("sync", &format!("a delta could not be shown ({e:?}); loading the text again"));
+                    self.log.event(
+                        "sync",
+                        &format!("a delta could not be shown ({e:?}); loading the text again"),
+                    );
                     self.reload_view(view, cx);
                 }
             }
@@ -940,7 +1081,10 @@ impl RootView {
                 self.schedule_autosave(cx);
             }
             Some(Ok(None)) => {}
-            other => self.log.event("error", &format!("undo or redo failed: {:?}", other.map(|r| r.map(|_| ())))),
+            other => self.log.event(
+                "error",
+                &format!("undo or redo failed: {:?}", other.map(|r| r.map(|_| ()))),
+            ),
         }
         cx.notify();
     }
@@ -953,8 +1097,9 @@ impl RootView {
             return;
         }
         let (anchor, head) = source.read(cx).selection();
-        let Some((view, selection)) =
-            self.open_of_editor(source).map(|o| (o.view, o.map.selection_to_session(anchor, head)))
+        let Some((view, selection)) = self
+            .open_of_editor(source)
+            .map(|o| (o.view, o.map.selection_to_session(anchor, head)))
         else {
             return;
         };
@@ -966,7 +1111,11 @@ impl RootView {
         let files = self.with_session(|s| {
             s.list_files()
                 .map(|entries| {
-                    entries.into_iter().filter(|e| e.kind != FileKind::Folder).map(|e| e.path).collect::<Vec<_>>()
+                    entries
+                        .into_iter()
+                        .filter(|e| e.kind != FileKind::Folder)
+                        .map(|e| e.path)
+                        .collect::<Vec<_>>()
                 })
                 .unwrap_or_default()
         });
@@ -1011,7 +1160,9 @@ impl RootView {
             let Some(open) = tab.open.as_ref() else {
                 continue;
             };
-            let current = self.with_session(|s| s.document(open.doc).map(|d| d.version)).flatten();
+            let current = self
+                .with_session(|s| s.document(open.doc).map(|d| d.version))
+                .flatten();
             if docs.contains(&open.doc) || current.is_some_and(|v| v != open.version) {
                 stale.push(open.view);
             }
@@ -1035,7 +1186,11 @@ impl RootView {
 
     /// A new editor for a tab, set up as the other tabs are: the markdown style, the current editing mode, the block
     /// provider and the handlers for its events (REQ-ED-1, REQ-BLK-3).
-    fn new_tab_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<EditorState> {
+    fn new_tab_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorState> {
         use regolith_markdown_editor_core::EditorMode;
         let placeholder = self.placeholder.clone();
         let editor = cx.new(|cx| EditorState::new(window, cx).with_placeholder(placeholder));
@@ -1055,39 +1210,45 @@ impl RootView {
         let (queue, views) = (self.blocks.clone(), self.block_views.clone());
         editor.update(cx, |ed, _| {
             ed.set_block_provider(move |kind, source, width| {
-                let id = queue.borrow_mut().request(kind, source, f32::from(width).max(1.0) as u32)?;
+                let id =
+                    queue
+                        .borrow_mut()
+                        .request(kind, source, f32::from(width).max(1.0) as u32)?;
                 let views = views.borrow();
                 views.get(&id).map(|(v, h)| (v.clone(), px(*h)))
             });
         });
-        cx.subscribe(&editor, |this: &mut RootView, source, event: &EditorEvent, cx| {
-            this.log.event("editor", event_name(event));
-            match event {
-            EditorEvent::Changed => {
-                this.push_editor_edits(&source, cx);
-                this.refresh_outline(cx);
-                this.schedule_autosave(cx);
-                cx.notify();
-            }
-            EditorEvent::SelectionChanged => {
-                this.store_selection(&source, cx);
-                cx.notify();
-            }
-            EditorEvent::UndoRequested => this.host_undo_redo(&source, false, cx),
-            EditorEvent::RedoRequested => this.host_undo_redo(&source, true, cx),
-            EditorEvent::OpenWikiLink(target) => this.follow_wiki_link(target.as_ref(), cx),
-            EditorEvent::OpenLink(url) => {
-                // Web addresses go to the system; a link to a note in the vault opens it.
-                let url: &str = url.as_ref();
-                if url.starts_with("http://") || url.starts_with("https://") {
-                    cx.open_url(url);
-                } else if url.ends_with(".md") {
-                    this.click_file(url, cx);
+        cx.subscribe(
+            &editor,
+            |this: &mut RootView, source, event: &EditorEvent, cx| {
+                this.log.event("editor", event_name(event));
+                match event {
+                    EditorEvent::Changed => {
+                        this.push_editor_edits(&source, cx);
+                        this.refresh_outline(cx);
+                        this.schedule_autosave(cx);
+                        cx.notify();
+                    }
+                    EditorEvent::SelectionChanged => {
+                        this.store_selection(&source, cx);
+                        cx.notify();
+                    }
+                    EditorEvent::UndoRequested => this.host_undo_redo(&source, false, cx),
+                    EditorEvent::RedoRequested => this.host_undo_redo(&source, true, cx),
+                    EditorEvent::OpenWikiLink(target) => this.follow_wiki_link(target.as_ref(), cx),
+                    EditorEvent::OpenLink(url) => {
+                        // Web addresses go to the system; a link to a note in the vault opens it.
+                        let url: &str = url.as_ref();
+                        if url.starts_with("http://") || url.starts_with("https://") {
+                            cx.open_url(url);
+                        } else if url.ends_with(".md") {
+                            this.click_file(url, cx);
+                        }
+                    }
+                    _ => {}
                 }
-            }
-            _ => {}
-            }
-        })
+            },
+        )
         .detach();
         editor
     }
@@ -1095,7 +1256,13 @@ impl RootView {
     /// Adds a tab with an empty note and makes it the active one.
     fn add_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> TabId {
         let editor = self.new_tab_editor(window, cx);
-        let id = self.tabs.open(NoteTab { open: None, editor, scroll: ScrollHandle::new(), pdf: None, collapsed: BTreeSet::new() });
+        let id = self.tabs.open(NoteTab {
+            open: None,
+            editor,
+            scroll: ScrollHandle::new(),
+            pdf: None,
+            collapsed: BTreeSet::new(),
+        });
         self.after_tab_change(window, cx);
         id
     }
@@ -1108,7 +1275,10 @@ impl RootView {
         }
         self.save(cx);
         if self.is_dirty() {
-            let name = self.open_ref().map(|o| o.path.file_name().to_string()).unwrap_or_default();
+            let name = self
+                .open_ref()
+                .map(|o| o.path.file_name().to_string())
+                .unwrap_or_default();
             self.status = self.msgf("status.unsaved_kept", &[("name", &name)]);
             cx.notify();
             return false;
@@ -1178,7 +1348,10 @@ impl RootView {
             return;
         }
         // The view stays attached while the tab can be reopened, so the document keeps its undo history (BV-2).
-        let view = self.tabs.get(id).and_then(|t| t.open.as_ref().map(|o| o.view));
+        let view = self
+            .tabs
+            .get(id)
+            .and_then(|t| t.open.as_ref().map(|o| o.view));
         if !self.tabs.close(id) {
             return;
         }
@@ -1216,7 +1389,12 @@ impl RootView {
     }
 
     /// Opens a graph node's note in a new tab (REQ-GRPH-6, modifier-click).
-    fn open_graph_node_in_new_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_graph_node_in_new_tab(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let is_note = self
             .graph
             .as_ref()
@@ -1228,7 +1406,13 @@ impl RootView {
                 self.stash_active_tab();
                 self.add_tab(window, cx);
             }
-            self.open_target(&RowTarget::Note { path: id.to_string() }, window, cx);
+            self.open_target(
+                &RowTarget::Note {
+                    path: id.to_string(),
+                },
+                window,
+                cx,
+            );
         } else {
             self.log.event("graph", "node is not a note; nothing opens");
         }
@@ -1260,7 +1444,11 @@ impl RootView {
                     .as_ref()
                     .map(|o| o.path.file_name().to_string())
                     .unwrap_or_else(|| untitled.clone());
-                let label = if self.tab_dirty(&tab.payload) { format!("{name}{unsaved_mark}") } else { name };
+                let label = if self.tab_dirty(&tab.payload) {
+                    format!("{name}{unsaved_mark}")
+                } else {
+                    name
+                };
                 let title = div()
                     .id(("tab-title", i))
                     .px(px(8.))
@@ -1268,16 +1456,22 @@ impl RootView {
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, _: &MouseDownEvent, _window, _cx| this.tab_drag = Some(id)),
+                        cx.listener(move |this, _: &MouseDownEvent, _window, _cx| {
+                            this.tab_drag = Some(id)
+                        }),
                     )
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.switch_tab(id, window, cx)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.switch_tab(id, window, cx)
+                    }))
                     .child(label);
                 let close = div()
                     .id(("tab-close", i))
                     .px(px(4.))
                     .cursor_pointer()
                     .aria_label(close_label.clone())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.close_tab(id, window, cx)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.close_tab(id, window, cx)
+                    }))
                     .child(close_mark.clone());
                 div()
                     .id(("tab", i))
@@ -1329,10 +1523,20 @@ fn event_name(event: &EditorEvent) -> &'static str {
 }
 
 impl RootView {
-    fn new(options: LaunchOptions, shared: Shared, log: Arc<AppLog>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        options: LaunchOptions,
+        shared: Shared,
+        log: Arc<AppLog>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let catalog = english_catalog();
         let themes = builtin_themes();
-        let wanted = if options.dark { ThemeKind::Dark } else { ThemeKind::Light };
+        let wanted = if options.dark {
+            ThemeKind::Dark
+        } else {
+            ThemeKind::Light
+        };
         let theme = themes
             .iter()
             .find(|t| t.kind == wanted)
@@ -1340,7 +1544,9 @@ impl RootView {
             .cloned()
             .expect("at least one theme ships");
         let palette = palette_of(&theme);
-        let placeholder = lookup(&catalog, "editor.placeholder").unwrap_or("").to_string();
+        let placeholder = lookup(&catalog, "editor.placeholder")
+            .unwrap_or("")
+            .to_string();
 
         let style = syntax_style(
             &EditorPalette {
@@ -1360,11 +1566,14 @@ impl RootView {
         // The editor asks for block views while it lays out; the first request queues the drawing and
         // the view appears on a later tick (the code shows until then).
         // The drawing timeout comes from the settings layers (REQ-BLK-3). Only the defaults are loaded so far.
-        let timeout = regolith_markdown_app_model::block_timeout_ms(&[&*regolith_markdown_app_model::default_settings()])
-            .map_or(DEFAULT_BLOCK_TIMEOUT, Duration::from_millis);
+        let timeout = regolith_markdown_app_model::block_timeout_ms(&[
+            &*regolith_markdown_app_model::default_settings(),
+        ])
+        .map_or(DEFAULT_BLOCK_TIMEOUT, Duration::from_millis);
         let blocks = Rc::new(RefCell::new(BlockViews::new("light", timeout, 64)));
         let (registry, graph_requests) = graph_registry();
-        let block_views: Rc<RefCell<HashMap<String, (AnyView, f32)>>> = Rc::new(RefCell::new(HashMap::new()));
+        let block_views: Rc<RefCell<HashMap<String, (AnyView, f32)>>> =
+            Rc::new(RefCell::new(HashMap::new()));
         let block_actions = blocks.borrow().actions();
         let mut view = RootView {
             vault_root: options.vault_root.clone(),
@@ -1411,7 +1620,11 @@ impl RootView {
         view.status = view.msg("status.ready");
         view.log.event(
             "start",
-            &format!("vault {} theme {}", options.vault_root.display(), if options.dark { "dark" } else { "light" }),
+            &format!(
+                "vault {} theme {}",
+                options.vault_root.display(),
+                if options.dark { "dark" } else { "light" }
+            ),
         );
         let log_path = view.log.path().display().to_string();
         view.status = view.msgf("status.log", &[("path", &log_path)]);
@@ -1422,16 +1635,22 @@ impl RootView {
                 view.session_id = Some(opened.session);
                 view.refresh_files();
                 view.event_cursor = view
-                    .with_session(|s| s.events_after(EventSeq::default()).last().map(|(seq, _)| *seq))
+                    .with_session(|s| {
+                        s.events_after(EventSeq::default())
+                            .last()
+                            .map(|(seq, _)| *seq)
+                    })
                     .flatten()
                     .unwrap_or_default();
-                view.log.event("vault", &format!("opened, {} files", view.files.len()));
+                view.log
+                    .event("vault", &format!("opened, {} files", view.files.len()));
                 // The block settings (REQ-BLK-3, REQ-QRY-7): the vault's settings file and the user's, over the defaults.
                 let (timeout, query_limit) = load_block_settings(&options.vault_root, &view.log);
                 view.blocks.borrow_mut().configure(timeout, query_limit);
             }
             Err(e) => {
-                view.log.event("error", &format!("vault did not open: {e:?}"));
+                view.log
+                    .event("error", &format!("vault did not open: {e:?}"));
                 view.status = view.msgf("status.vault_failed", &[("reason", &format!("{e:?}"))]);
             }
         }
@@ -1459,7 +1678,9 @@ impl RootView {
         // while anything is pending, and cheap otherwise).
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_millis(50)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(50))
+                    .await;
                 if this.update(cx, |this, cx| this.tick_blocks(cx)).is_err() {
                     break;
                 }
@@ -1477,7 +1698,10 @@ impl RootView {
                 // The session saves what is unsaved and is released with its last window (REQ-WIN-1).
                 if let Some(id) = this.window_id {
                     this.windows.borrow_mut().remove(&id);
-                    let closed = this.ws.borrow_mut().close_window(id, Some(UnsavedChoice::Save));
+                    let closed = this
+                        .ws
+                        .borrow_mut()
+                        .close_window(id, Some(UnsavedChoice::Save));
                     this.log.event("window", &format!("closed: {closed:?}"));
                 }
             })
@@ -1495,7 +1719,11 @@ impl RootView {
         let entries: Vec<TocEntry> = scan(&text)
             .headings
             .iter()
-            .map(|h| TocEntry { level: h.level, text: h.text.clone(), offset: h.range.start })
+            .map(|h| TocEntry {
+                level: h.level,
+                text: h.text.clone(),
+                offset: h.range.start,
+            })
             .collect();
         self.blocks.borrow_mut().set_outline(entries);
     }
@@ -1526,9 +1754,18 @@ impl RootView {
                     let links = index
                         .links_from(&info.path)
                         .into_iter()
-                        .map(|row| LinkTo { target: row.target, target_text: row.target_text, kind: row.kind })
+                        .map(|row| LinkTo {
+                            target: row.target,
+                            target_text: row.target_text,
+                            kind: row.kind,
+                        })
                         .collect();
-                    NoteEntry { path: info.path, title: info.title, tags: info.tags, links }
+                    NoteEntry {
+                        path: info.path,
+                        title: info.title,
+                        tags: info.tags,
+                        links,
+                    }
                 })
                 .collect();
             graphview::graph_from_notes(&notes)
@@ -1567,7 +1804,9 @@ impl RootView {
         change: impl FnOnce(&mut graphfilter::FilterState, Option<String>),
         cx: &mut Context<Self>,
     ) {
-        let folder = self.open_ref().and_then(|o| graphfilter::folder_prefix_of(o.path.as_str()));
+        let folder = self
+            .open_ref()
+            .and_then(|o| graphfilter::folder_prefix_of(o.path.as_str()));
         if let Some(g) = self.graph.as_mut() {
             change(&mut g.filter, folder);
         }
@@ -1577,16 +1816,23 @@ impl RootView {
     /// Makes `id` the node under the pointer and reads its preview (REQ-GRPH-6). Only note nodes have one. The read
     /// is bounded to four lines and 200 characters, and a note that cannot be read has none.
     fn set_graph_hover(&mut self, id: String, cx: &mut Context<Self>) {
-        let is_note = self
-            .graph
-            .as_ref()
-            .is_some_and(|g| g.data.nodes.iter().any(|n| n.id == id && n.kind == NodeKind::Note));
+        let is_note = self.graph.as_ref().is_some_and(|g| {
+            g.data
+                .nodes
+                .iter()
+                .any(|n| n.id == id && n.kind == NodeKind::Note)
+        });
         let preview = if is_note {
             // A preview reads the note from disk through the session (it may be a note that is not open).
             VaultPath::new(&id)
                 .ok()
                 .and_then(|p| self.with_session(|s| s.read_file(&p).ok()).flatten())
-                .map(|file| (id.clone(), graphfilter::preview_excerpt(&String::from_utf8_lossy(&file.bytes), 4, 200)))
+                .map(|file| {
+                    (
+                        id.clone(),
+                        graphfilter::preview_excerpt(&String::from_utf8_lossy(&file.bytes), 4, 200),
+                    )
+                })
         } else {
             None
         };
@@ -1616,7 +1862,8 @@ impl RootView {
                 ..
             } => graphview::local_view(&full, centre, *depth, *direction),
         };
-        let (data, notice) = graphfilter::shown_graph(&scoped, vault_nodes, &g.filter, LARGE_GRAPH_NODES);
+        let (data, notice) =
+            graphfilter::shown_graph(&scoped, vault_nodes, &g.filter, LARGE_GRAPH_NODES);
         g.notice = notice;
         g.index_version = version;
         if !g.positions.is_empty() && graphnav::same_structure(&g.data, &data) {
@@ -1636,7 +1883,9 @@ impl RootView {
         let root: Option<std::path::PathBuf> = self.session_id.map(|_| self.vault_root.clone());
         // The first layout of a graph starts from its cached positions when there are some (REQ-GRPH-7).
         let mut previous = if g.positions.is_empty() {
-            root.as_deref().and_then(|r| read_layout_cache(r, &key)).unwrap_or_default()
+            root.as_deref()
+                .and_then(|r| read_layout_cache(r, &key))
+                .unwrap_or_default()
         } else {
             g.positions.clone()
         };
@@ -1723,7 +1972,13 @@ impl RootView {
             .is_some_and(|n| n.kind == NodeKind::Note);
         if is_note {
             self.close_graph();
-            self.open_target(&RowTarget::Note { path: id.to_string() }, window, cx);
+            self.open_target(
+                &RowTarget::Note {
+                    path: id.to_string(),
+                },
+                window,
+                cx,
+            );
         } else {
             self.log.event("graph", "node is not a note; nothing opens");
         }
@@ -1747,7 +2002,11 @@ impl RootView {
 
     /// Runs the local-graph command through the registry (REQ-CMD-1). It is enabled while a note is open.
     fn run_graph_command(&mut self, cx: &mut Context<Self>) {
-        let flags: &[&str] = if self.open_ref().is_some() { &["note.open"] } else { &[] };
+        let flags: &[&str] = if self.open_ref().is_some() {
+            &["note.open"]
+        } else {
+            &[]
+        };
         let context = regolith_markdown_app_model::Context::with(flags);
         let before = self.graph_requests.load(Ordering::SeqCst);
         if self
@@ -1755,7 +2014,8 @@ impl RootView {
             .dispatch(graphview::LOCAL_GRAPH_COMMAND, &context, Surface::Hotkey)
             .is_err()
         {
-            self.log.event("command", "the local graph needs an open note");
+            self.log
+                .event("command", "the local graph needs an open note");
             return;
         }
         if self.graph_requests.load(Ordering::SeqCst) != before {
@@ -1768,7 +2028,10 @@ impl RootView {
         if self.graph.is_none() {
             self.open_graph(cx);
         }
-        let whole_vault = matches!(self.graph.as_ref().map(|g| &g.scope), Some(graphview::Scope::Global));
+        let whole_vault = matches!(
+            self.graph.as_ref().map(|g| &g.scope),
+            Some(graphview::Scope::Global)
+        );
         if whole_vault {
             self.toggle_local(cx);
         }
@@ -1995,7 +2258,10 @@ impl RootView {
             .bg(rgb(if folder_on { p.border } else { p.surface }))
             .cursor_pointer()
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.edit_graph_filter(|f, folder| f.folder = if f.folder.is_some() { None } else { folder }, cx);
+                this.edit_graph_filter(
+                    |f, folder| f.folder = if f.folder.is_some() { None } else { folder },
+                    cx,
+                );
             }))
             .aria_label(self.msg("graph.filter_folder"))
             .child(self.msg("graph.filter_folder"));
@@ -2024,7 +2290,11 @@ impl RootView {
         } else {
             self.graph_map(cx)
         };
-        let preview_text = view.preview.as_ref().map(|(_, text)| text.clone()).unwrap_or_default();
+        let preview_text = view
+            .preview
+            .as_ref()
+            .map(|(_, text)| text.clone())
+            .unwrap_or_default();
         let preview_row = div().px(px(12.)).py(px(4.)).child(preview_text);
         div()
             .flex_1()
@@ -2048,8 +2318,10 @@ impl RootView {
         };
         let data = &view.data;
         let positions: &Positions = &view.positions;
-        let at: std::collections::HashMap<&str, Point> =
-            positions.iter().map(|(id, pt)| (id.as_str(), *pt)).collect();
+        let at: std::collections::HashMap<&str, Point> = positions
+            .iter()
+            .map(|(id, pt)| (id.as_str(), *pt))
+            .collect();
         let fit = graphview::fit(positions, MAP_WIDTH, MAP_HEIGHT, MAP_MARGIN);
         let vp = view.viewport;
         // Where every node is on the map, after the pan and zoom (REQ-GRPH-6). None for a node with no position.
@@ -2063,8 +2335,12 @@ impl RootView {
                 })
             })
             .collect();
-        let index: std::collections::HashMap<&str, usize> =
-            data.nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
+        let index: std::collections::HashMap<&str, usize> = data
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.id.as_str(), i))
+            .collect();
         let mut degree: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
         for e in &data.edges {
             *degree.entry(e.from.as_str()).or_default() += 1;
@@ -2076,7 +2352,9 @@ impl RootView {
             .map(|n| radius(degree.get(n.id.as_str()).copied().unwrap_or(0)))
             .collect();
         // Only the nodes on screen are drawn (REQ-GRPH-5). A node is kept when its circle can reach the view.
-        let placed: Vec<usize> = (0..data.nodes.len()).filter(|&i| screen[i].is_some()).collect();
+        let placed: Vec<usize> = (0..data.nodes.len())
+            .filter(|&i| screen[i].is_some())
+            .collect();
         let placed_pts: Vec<(f32, f32)> = placed.iter().filter_map(|&i| screen[i]).collect();
         let pad = radii.iter().copied().fold(0.0_f32, f32::max) + 4.0;
         let shown: std::collections::HashSet<usize> =
@@ -2102,7 +2380,8 @@ impl RootView {
         // The links, in map pixels, that may be on screen, with the colour each is drawn in.
         let mut lines: Vec<(f32, f32, f32, f32, u32)> = Vec::new();
         for e in &data.edges {
-            let (Some(ia), Some(ib)) = (index.get(e.from.as_str()), index.get(e.to.as_str())) else {
+            let (Some(ia), Some(ib)) = (index.get(e.from.as_str()), index.get(e.to.as_str()))
+            else {
                 continue;
             };
             let (Some(a), Some(b)) = (screen[*ia], screen[*ib]) else {
@@ -2169,25 +2448,33 @@ impl RootView {
                     .rounded_full()
                     .bg(rgb(colour))
                     .cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
-                        // A press on a node drags that node, and does not also drag the map.
-                        cx.stop_propagation();
-                        this.start_drag(GraphDrag::Node {
-                            id: down_id.clone(),
-                            last: window_point(ev.position),
-                            moved: false,
-                        });
-                        cx.notify();
-                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                            // A press on a node drags that node, and does not also drag the map.
+                            cx.stop_propagation();
+                            this.start_drag(GraphDrag::Node {
+                                id: down_id.clone(),
+                                last: window_point(ev.position),
+                                moved: false,
+                            });
+                            cx.notify();
+                        }),
+                    )
                     .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _window, cx| {
-                        if this.graph.as_ref().is_some_and(|g| g.hovered.as_deref() != Some(hover_id.as_str())) {
+                        if this
+                            .graph
+                            .as_ref()
+                            .is_some_and(|g| g.hovered.as_deref() != Some(hover_id.as_str()))
+                        {
                             this.set_graph_hover(hover_id.clone(), cx);
                         }
                     }))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                         // A press that moved is the end of a drag, not a click.
                         if let ClickEvent::Mouse(m) = ev {
-                            let (a, b) = (window_point(m.down.position), window_point(m.up.position));
+                            let (a, b) =
+                                (window_point(m.down.position), window_point(m.up.position));
                             if (a.0 - b.0).hypot(a.1 - b.1) > 4.0 {
                                 return;
                             }
@@ -2195,17 +2482,28 @@ impl RootView {
                         let m = ev.modifiers();
                         match graphnav::click_action(m.control || m.platform, m.shift, m.alt) {
                             ClickAction::Open => this.open_graph_node(&click_id, window, cx),
-                            ClickAction::NewTab => this.open_graph_node_in_new_tab(&click_id, window, cx),
+                            ClickAction::NewTab => {
+                                this.open_graph_node_in_new_tab(&click_id, window, cx)
+                            }
                             ClickAction::Split => match this.graph_note_path(&click_id) {
                                 Some(path) => {
                                     this.close_graph();
-                                    this.split_active(SplitDirection::Horizontal, Some(path), window, cx);
+                                    this.split_active(
+                                        SplitDirection::Horizontal,
+                                        Some(path),
+                                        window,
+                                        cx,
+                                    );
                                 }
-                                None => this.log.event("graph", "node is not a note; nothing opens"),
+                                None => {
+                                    this.log.event("graph", "node is not a note; nothing opens")
+                                }
                             },
                             ClickAction::NewWindow => match this.graph_note_path(&click_id) {
                                 Some(path) => this.open_new_window(Some(path), cx),
-                                None => this.log.event("graph", "node is not a note; nothing opens"),
+                                None => {
+                                    this.log.event("graph", "node is not a note; nothing opens")
+                                }
                             },
                         }
                     }))
@@ -2228,24 +2526,40 @@ impl RootView {
         div()
             .flex_1()
             .overflow_hidden()
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, _window, _cx| {
-                this.start_drag(GraphDrag::Pan {
-                    last: window_point(ev.position),
-                    moved: false,
-                });
-            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, _window, _cx| {
+                    this.start_drag(GraphDrag::Pan {
+                        last: window_point(ev.position),
+                        moved: false,
+                    });
+                }),
+            )
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _window, cx| {
-                this.drag_move(window_point(ev.position), ev.pressed_button == Some(MouseButton::Left), cx);
+                this.drag_move(
+                    window_point(ev.position),
+                    ev.pressed_button == Some(MouseButton::Left),
+                    cx,
+                );
             }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _window, cx| {
-                this.end_drag(cx);
-            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                    this.end_drag(cx);
+                }),
+            )
             .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _window, cx| {
                 // Scrolling up zooms in. A line is treated as 16 pixels.
                 let dy = f32::from(ev.delta.pixel_delta(px(16.)).y);
                 this.graph_zoom((1.0 + dy * 0.002).clamp(0.5, 2.0), cx);
             }))
-            .child(div().relative().w(px(MAP_WIDTH)).h(px(MAP_HEIGHT)).children(layer))
+            .child(
+                div()
+                    .relative()
+                    .w(px(MAP_WIDTH))
+                    .h(px(MAP_HEIGHT))
+                    .children(layer),
+            )
             .into_any_element()
     }
 
@@ -2310,12 +2624,16 @@ impl RootView {
     /// the vault's fingerprint check (a note changed on disk is never overwritten).
     fn toggle_block_task(&mut self, task: &IndexedTask, cx: &mut Context<Self>) {
         let Ok(vp) = VaultPath::new(&task.path) else {
-            self.log.event("task", "toggle refused: the task's note path is not valid");
+            self.log
+                .event("task", "toggle refused: the task's note path is not valid");
             return;
         };
         let open_here = self.open_ref().is_some_and(|o| o.path == vp);
         if open_here && self.is_dirty() {
-            self.log.event("task", "toggle refused: the note has unsaved edits; save it, then toggle again");
+            self.log.event(
+                "task",
+                "toggle refused: the note has unsaved edits; save it, then toggle again",
+            );
             return;
         }
         let Some(window_id) = self.window_id else {
@@ -2332,12 +2650,18 @@ impl RootView {
             let view = s.attach_view(window_id, doc)?;
             Ok::<_, WorkspaceError>((doc, view))
         }) else {
-            self.log.event("task", "toggle refused: the note could not be opened");
+            self.log
+                .event("task", "toggle refused: the note could not be opened");
             return;
         };
-        let old_text = self.with_session(|s| s.editor(doc).map(|e| e.text())).flatten().unwrap_or_default();
+        let old_text = self
+            .with_session(|s| s.editor(doc).map(|e| e.text()))
+            .flatten()
+            .unwrap_or_default();
         let change = match toggle_task_bytes(old_text.as_bytes(), task, today) {
-            Ok(bytes) => String::from_utf8(bytes).ok().and_then(|new_text| sync::diff_change(&old_text, &new_text)),
+            Ok(bytes) => String::from_utf8(bytes)
+                .ok()
+                .and_then(|new_text| sync::diff_change(&old_text, &new_text)),
             Err(msg) => {
                 self.log.event("task", &msg);
                 self.release_view(view);
@@ -2360,12 +2684,21 @@ impl RootView {
             _ => None,
         };
         match (&applied, saved) {
-            (Some(Ok(applied)), Some(Ok(SaveResult::Saved | SaveResult::SavedAfterMerge | SaveResult::Unchanged))) => {
-                self.log.event("task", &format!("toggled line {} of {}", task.line + 1, task.path));
+            (
+                Some(Ok(applied)),
+                Some(Ok(SaveResult::Saved | SaveResult::SavedAfterMerge | SaveResult::Unchanged)),
+            ) => {
+                self.log.event(
+                    "task",
+                    &format!("toggled line {} of {}", task.line + 1, task.path),
+                );
                 self.show_applied(doc, applied, Some(view), cx);
             }
             (Some(Ok(applied)), Some(Ok(SaveResult::Conflict))) => {
-                self.log.event("task", "toggle not written: the note changed on disk; refresh and try again");
+                self.log.event(
+                    "task",
+                    "toggle not written: the note changed on disk; refresh and try again",
+                );
                 self.show_applied(doc, applied, Some(view), cx);
             }
             _ => self.log.event("task", "toggle not written"),
@@ -2378,7 +2711,10 @@ impl RootView {
     /// brought up to date every few seconds, so a note changed outside the app shows in the graph. The graph is
     /// laid out again only when the index changed.
     fn poll_graph_index(&mut self, cx: &mut Context<Self>) {
-        if self.graph.is_none() || self.session_id.is_none() || self.index_checked.elapsed() < GRAPH_CHECK_EVERY {
+        if self.graph.is_none()
+            || self.session_id.is_none()
+            || self.index_checked.elapsed() < GRAPH_CHECK_EVERY
+        {
             return;
         }
         self.index_checked = Instant::now();
@@ -2389,7 +2725,10 @@ impl RootView {
                 s.index().version()
             })
             .unwrap_or(0);
-        let stale = self.graph.as_ref().is_some_and(|g| g.index_version != version);
+        let stale = self
+            .graph
+            .as_ref()
+            .is_some_and(|g| g.index_version != version);
         if stale {
             self.refresh_graph(cx);
         }
@@ -2400,7 +2739,9 @@ impl RootView {
         self.poll_graph_index(cx);
         let new = self.blocks.borrow_mut().take_new_requests();
         let had_new = !new.is_empty();
-        let refreshing_label = lookup(&self.catalog, "blocks.refreshing").unwrap_or("").to_string();
+        let refreshing_label = lookup(&self.catalog, "blocks.refreshing")
+            .unwrap_or("")
+            .to_string();
         for req in new {
             let state = self
                 .blocks
@@ -2410,7 +2751,12 @@ impl RootView {
                 .unwrap_or_else(|| CardState::placeholder(req.height));
             let actions = Rc::clone(&self.block_actions);
             let card_id = SharedString::from(req.id.clone());
-            let entity = cx.new(|_| BlockCard { id: card_id, state, actions, refreshing_label: refreshing_label.clone() });
+            let entity = cx.new(|_| BlockCard {
+                id: card_id,
+                state,
+                actions,
+                refreshing_label: refreshing_label.clone(),
+            });
             let height = req.height;
             self.block_views
                 .borrow_mut()
@@ -2438,7 +2784,9 @@ impl RootView {
         self.edit_seq += 1;
         let seq = self.edit_seq;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(AUTOSAVE_MS)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(AUTOSAVE_MS))
+                .await;
             this.update(cx, |this, cx| {
                 if this.edit_seq == seq && this.is_dirty() {
                     this.log.event("autosave", "the keyboard rested; saving");
@@ -2481,7 +2829,9 @@ impl RootView {
                 layout.set_callout_folds(&path, callouts);
                 return s.save_layout(&layout);
             };
-            if layout.folded_headings(&path) == headings.as_slice() && layout.callout_folds(&path) == callouts.as_slice() {
+            if layout.folded_headings(&path) == headings.as_slice()
+                && layout.callout_folds(&path) == callouts.as_slice()
+            {
                 return Ok(());
             }
             layout.set_folded_headings(&path, headings);
@@ -2489,17 +2839,23 @@ impl RootView {
             s.save_layout(&layout)
         });
         if let Some(Err(reason)) = saved {
-            self.log.event("error", &format!("fold state of {} not saved: {reason:?}", path.as_str()));
+            self.log.event(
+                "error",
+                &format!("fold state of {} not saved: {reason:?}", path.as_str()),
+            );
         }
     }
 
     /// The saved fold state of a note, from the session's layout; none when there is no layout or it cannot be read.
     fn load_note_folds(&self, path: &VaultPath) -> foldstore::NoteFoldState {
         self.with_session(|s| {
-            s.load_layout().ok().flatten().map(|l| foldstore::NoteFoldState {
-                headings: l.folded_headings(path).to_vec(),
-                callouts: l.callout_folds(path).to_vec(),
-            })
+            s.load_layout()
+                .ok()
+                .flatten()
+                .map(|l| foldstore::NoteFoldState {
+                    headings: l.folded_headings(path).to_vec(),
+                    callouts: l.callout_folds(path).to_vec(),
+                })
         })
         .flatten()
         .unwrap_or_default()
@@ -2514,7 +2870,11 @@ impl RootView {
         match read.unwrap_or_else(|| Err(WorkspaceError::Unknown("no vault is open".to_string()))) {
             Ok(file) => {
                 let view = PdfView::open(&HayroBackend, &file.bytes, None);
-                let state = if view.failure().is_some() { "not open" } else { "open" };
+                let state = if view.failure().is_some() {
+                    "not open"
+                } else {
+                    "open"
+                };
                 self.log.event("open", &format!("pdf {name}: {state}"));
                 self.pdf = Some(PdfPane {
                     path: path.clone(),
@@ -2526,7 +2886,10 @@ impl RootView {
             }
             Err(e) => {
                 self.log.event("error", &format!("reading {name}: {e:?}"));
-                self.status = self.msgf("status.save_failed", &[("name", &name), ("reason", &format!("{e:?}"))]);
+                self.status = self.msgf(
+                    "status.save_failed",
+                    &[("name", &name), ("reason", &format!("{e:?}"))],
+                );
             }
         }
         cx.notify();
@@ -2535,7 +2898,10 @@ impl RootView {
     /// Whether the open PDF is waiting for a password (REQ-PDF-1).
     fn pdf_is_locked(&self) -> bool {
         self.pdf.as_ref().is_some_and(|pane| {
-            matches!(pane.view.failure(), Some(PdfFailure::PasswordRequired | PdfFailure::WrongPassword))
+            matches!(
+                pane.view.failure(),
+                Some(PdfFailure::PasswordRequired | PdfFailure::WrongPassword)
+            )
         })
     }
 
@@ -2552,7 +2918,9 @@ impl RootView {
         let path = pane.path.clone();
         let name = path.file_name().to_string();
         let read = self.with_session(|s| s.read_file(&path));
-        let bytes = match read.unwrap_or_else(|| Err(WorkspaceError::Unknown("no vault is open".to_string()))) {
+        let bytes = match read
+            .unwrap_or_else(|| Err(WorkspaceError::Unknown("no vault is open".to_string())))
+        {
             Ok(file) => file.bytes,
             Err(e) => {
                 self.log.event("error", &format!("reading {name}: {e:?}"));
@@ -2565,7 +2933,8 @@ impl RootView {
             Some(PdfFailure::WrongPassword) => "wrong password",
             Some(_) => "not open",
         };
-        self.log.event("open", &format!("pdf {name} with a password: {state}"));
+        self.log
+            .event("open", &format!("pdf {name} with a password: {state}"));
         if let Some(pane) = self.pdf.as_mut() {
             pane.view = view;
             pane.images.clear();
@@ -2591,7 +2960,8 @@ impl RootView {
         let Some(pane) = self.pdf.as_mut() else {
             return div().into_any_element();
         };
-        pane.view.set_viewport(f32::from(size.width) * 0.7, f32::from(size.height) - 120.0);
+        pane.view
+            .set_viewport(f32::from(size.width) * 0.7, f32::from(size.height) - 120.0);
         // REQ-WIN-11: this window's scale factor, so a page on a HiDPI monitor is drawn sharp.
         pane.view.set_device_scale(window.scale_factor());
         let name = pane.path.file_name().to_string();
@@ -2699,15 +3069,18 @@ impl RootView {
                     .child(hint_label)
                     .into_any_element()
             }
-            Some(PdfFailure::Failed { reason, .. }) => {
-                div().p(px(16.)).child(failed_label).child(reason).into_any_element()
-            }
+            Some(PdfFailure::Failed { reason, .. }) => div()
+                .p(px(16.))
+                .child(failed_label)
+                .child(reason)
+                .into_any_element(),
             None => {
                 let heights = pane.view.page_heights();
                 let visible = pane.view.visible();
                 let scale = pane.view.device_scale();
                 let zoom_percent = (pane.view.zoom() * scale * 100.0).round() as u32;
-                let top: f32 = heights[..visible.start].iter().sum::<f32>() + PAGE_GAP * visible.start as f32;
+                let top: f32 =
+                    heights[..visible.start].iter().sum::<f32>() + PAGE_GAP * visible.start as f32;
                 let mut column = div()
                     .id("pdf-pages")
                     .flex()
@@ -2724,13 +3097,21 @@ impl RootView {
                         cx.notify();
                     }));
                 for index in visible {
-                    let current = pane.images.get(&index).is_some_and(|d| d.zoom_percent == zoom_percent);
+                    let current = pane
+                        .images
+                        .get(&index)
+                        .is_some_and(|d| d.zoom_percent == zoom_percent);
                     if !current {
                         if let Some(bitmap) = pane.view.page_bitmap(index) {
                             if let Some(image) = page_picture(&bitmap, dark) {
                                 pane.images.insert(
                                     index,
-                                    PageDrawn { zoom_percent, width: bitmap.width, height: bitmap.height, image },
+                                    PageDrawn {
+                                        zoom_percent,
+                                        width: bitmap.width,
+                                        height: bitmap.height,
+                                        image,
+                                    },
                                 );
                             }
                         }
@@ -2784,15 +3165,20 @@ impl RootView {
         let (doc, view) = match opened {
             Some(Ok(pair)) => pair,
             Some(Err(WorkspaceError::Open(_))) => {
-                self.log.event("error", &format!("{name} is not valid UTF-8"));
+                self.log
+                    .event("error", &format!("{name} is not valid UTF-8"));
                 self.status = self.msgf("status.not_utf8", &[("name", &name)]);
                 cx.notify();
                 return;
             }
             other => {
                 let reason = format!("{:?}", other.map(|r| r.map(|_| ())));
-                self.log.event("error", &format!("reading {name}: {reason}"));
-                self.status = self.msgf("status.save_failed", &[("name", &name), ("reason", &reason)]);
+                self.log
+                    .event("error", &format!("reading {name}: {reason}"));
+                self.status = self.msgf(
+                    "status.save_failed",
+                    &[("name", &name), ("reason", &reason)],
+                );
                 cx.notify();
                 return;
             }
@@ -2801,8 +3187,17 @@ impl RootView {
         if let Some(old) = self.tab_mut().open.take() {
             self.release_view(old.view);
         }
-        let version = self.with_session(|s| s.document(doc).map(|d| d.version)).flatten().unwrap_or_default();
-        self.tab_mut().open = Some(OpenNote { path: path.clone(), doc, view, map: CrMap::default(), version });
+        let version = self
+            .with_session(|s| s.document(doc).map(|d| d.version))
+            .flatten()
+            .unwrap_or_default();
+        self.tab_mut().open = Some(OpenNote {
+            path: path.clone(),
+            doc,
+            view,
+            map: CrMap::default(),
+            version,
+        });
         self.reload_view(view, cx);
         let state = self.load_note_folds(path);
         self.editor().update(cx, |ed, cx| {
@@ -2833,7 +3228,10 @@ impl RootView {
             return;
         };
         let name = path.file_name().to_string();
-        self.log.event("save", &format!("{} : dirty {}", path.as_str(), self.is_dirty()));
+        self.log.event(
+            "save",
+            &format!("{} : dirty {}", path.as_str(), self.is_dirty()),
+        );
         match self.with_session(|s| s.save(doc)) {
             Some(Ok(SaveResult::Saved | SaveResult::Unchanged)) => {
                 self.log.event("save", &format!("saved {name}"));
@@ -2841,20 +3239,27 @@ impl RootView {
             }
             Some(Ok(SaveResult::SavedAfterMerge)) => {
                 // The document now holds the merge; every view of it, this one included, shows it.
-                self.log.event("save", &format!("saved {name} after merging a change made on disk"));
+                self.log.event(
+                    "save",
+                    &format!("saved {name} after merging a change made on disk"),
+                );
                 if let Some(view) = self.open_ref().map(|o| o.view) {
                     self.reload_view(view, cx);
                 }
                 self.status = self.msgf("status.saved", &[("name", &name)]);
             }
             Some(Ok(SaveResult::Conflict)) => {
-                self.log.event("save", &format!("conflict on {name}: nothing written"));
+                self.log
+                    .event("save", &format!("conflict on {name}: nothing written"));
                 self.status = self.msgf("status.conflict", &[("name", &name)]);
             }
             other => {
                 let reason = format!("{:?}", other.map(|r| r.map(|_| ())));
                 self.log.event("error", &format!("saving {name}: {reason}"));
-                self.status = self.msgf("status.save_failed", &[("name", &name), ("reason", &reason)]);
+                self.status = self.msgf(
+                    "status.save_failed",
+                    &[("name", &name), ("reason", &reason)],
+                );
             }
         }
         if self.graph.is_some() {
@@ -2866,10 +3271,17 @@ impl RootView {
     /// Save one tab's document when it has unsaved changes. Returns false, with the reason in the status line, when it
     /// cannot be written; the caller then leaves the tab open.
     fn save_tab(&mut self, id: TabId, cx: &mut Context<Self>) -> bool {
-        let Some((doc, path)) = self.tabs.get(id).and_then(|t| t.open.as_ref().map(|o| (o.doc, o.path.clone()))) else {
+        let Some((doc, path)) = self
+            .tabs
+            .get(id)
+            .and_then(|t| t.open.as_ref().map(|o| (o.doc, o.path.clone())))
+        else {
             return true;
         };
-        if !self.with_session(|s| s.document(doc).is_some_and(|d| d.dirty)).unwrap_or(false) {
+        if !self
+            .with_session(|s| s.document(doc).is_some_and(|d| d.dirty))
+            .unwrap_or(false)
+        {
             return true;
         }
         match self.with_session(|s| s.save(doc)) {
@@ -2890,7 +3302,12 @@ impl RootView {
         let Some(from) = self.open_ref().map(|o| o.path.clone()) else {
             return;
         };
-        self.rename = Some(RenameState { text: from.as_str().to_string(), from, plan: None, error: None });
+        self.rename = Some(RenameState {
+            text: from.as_str().to_string(),
+            from,
+            plan: None,
+            error: None,
+        });
         cx.notify();
     }
 
@@ -2932,11 +3349,17 @@ impl RootView {
                 }
                 match self.with_session(|s| s.rename(&plan.from, &plan.to)) {
                     Some(Ok(report)) => {
-                        self.log.event("rename", &format!("{} -> {}", plan.from.as_str(), plan.to.as_str()));
+                        self.log.event(
+                            "rename",
+                            &format!("{} -> {}", plan.from.as_str(), plan.to.as_str()),
+                        );
                         self.sync_tab_paths();
                         self.refresh_files();
                         let notes = report.edited.len().to_string();
-                        self.status = self.msgf("rename.done", &[("name", plan.to.as_str()), ("notes", &notes)]);
+                        self.status = self.msgf(
+                            "rename.done",
+                            &[("name", plan.to.as_str()), ("notes", &notes)],
+                        );
                     }
                     other => {
                         let reason = format!("{:?}", other.map(|r| r.map(|_| ())));
@@ -2951,10 +3374,14 @@ impl RootView {
 
     /// Every tab shows the path its document has now (a rename moves open documents).
     fn sync_tab_paths(&mut self) {
-        let shown: Vec<(ViewId, DocumentId)> =
-            self.all_tabs().filter_map(|t| t.open.as_ref().map(|o| (o.view, o.doc))).collect();
+        let shown: Vec<(ViewId, DocumentId)> = self
+            .all_tabs()
+            .filter_map(|t| t.open.as_ref().map(|o| (o.view, o.doc)))
+            .collect();
         for (view, doc) in shown {
-            let current = self.with_session(|s| s.document(doc).map(|d| d.path)).flatten();
+            let current = self
+                .with_session(|s| s.document(doc).map(|d| d.path))
+                .flatten();
             if let (Some(path), Some(tab)) = (current, self.slot_mut(view)) {
                 if let Some(open) = tab.open.as_mut() {
                     open.path = path;
@@ -2970,13 +3397,20 @@ impl RootView {
         let hint = if let Some(error) = &state.error {
             error.clone()
         } else if let Some(plan) = &state.plan {
-            let notes: std::collections::BTreeSet<&str> = plan.edits.iter().map(|e| e.path.as_str()).collect();
+            let notes: std::collections::BTreeSet<&str> =
+                plan.edits.iter().map(|e| e.path.as_str()).collect();
             let mut text = self.msgf(
                 "rename.confirm",
-                &[("links", &plan.edits.len().to_string()), ("notes", &notes.len().to_string())],
+                &[
+                    ("links", &plan.edits.len().to_string()),
+                    ("notes", &notes.len().to_string()),
+                ],
             );
             if !plan.ambiguous.is_empty() {
-                text.push_str(&self.msgf("rename.ambiguous", &[("count", &plan.ambiguous.len().to_string())]));
+                text.push_str(&self.msgf(
+                    "rename.ambiguous",
+                    &[("count", &plan.ambiguous.len().to_string())],
+                ));
             }
             text
         } else {
@@ -3000,7 +3434,15 @@ impl RootView {
                         .child(self.msg("rename.prompt"))
                         .child(format!("{}\u{258f}", state.text)),
                 )
-                .child(div().text_color(rgb(if state.error.is_some() { p.error } else { p.muted })).child(hint)),
+                .child(
+                    div()
+                        .text_color(rgb(if state.error.is_some() {
+                            p.error
+                        } else {
+                            p.muted
+                        }))
+                        .child(hint),
+                ),
         )
     }
 
@@ -3008,8 +3450,12 @@ impl RootView {
 
     /// Ask for a folder, then open it as a vault in this window or in a new one.
     fn choose_vault(&mut self, here: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let picked =
-            cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: None,
+        });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else {
                 return;
@@ -3017,21 +3463,36 @@ impl RootView {
             let Some(root) = paths.into_iter().next() else {
                 return;
             };
-            this.update_in(cx, |this, window, cx| this.open_vault_at(root, here, window, cx)).ok();
+            this.update_in(cx, |this, window, cx| {
+                this.open_vault_at(root, here, window, cx)
+            })
+            .ok();
         })
         .detach();
     }
 
     /// Open `root` in a new window (a second-launch style request, so a vault that is already open gets its window
     /// focused instead), or in this window, which then shows that vault (REQ-WIN-5).
-    fn open_vault_at(&mut self, root: PathBuf, here: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_vault_at(
+        &mut self,
+        root: PathBuf,
+        here: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let root = root.canonicalize().unwrap_or(root);
         if !here {
-            let request = LaunchRequest { vault: Some(root), new_window: true };
-            let (ws, windows, layouts) = (self.ws.clone(), self.windows.clone(), self.layouts.clone());
+            let request = LaunchRequest {
+                vault: Some(root),
+                new_window: true,
+            };
+            let (ws, windows, layouts) =
+                (self.ws.clone(), self.windows.clone(), self.layouts.clone());
             let (options, log) = (self.launch.clone(), self.log.clone());
             cx.spawn(async move |_this, cx| {
-                cx.update(|app| handle_launch_request(app, &request, &ws, &windows, &layouts, &options, &log));
+                cx.update(|app| {
+                    handle_launch_request(app, &request, &ws, &windows, &layouts, &options, &log)
+                });
             })
             .detach();
             return;
@@ -3042,11 +3503,15 @@ impl RootView {
         if !self.leave_active_tab(cx) {
             return;
         }
-        let opened = self.ws.borrow_mut().open_vault_in_window(window_id, &root, &SessionOptions::default());
+        let opened =
+            self.ws
+                .borrow_mut()
+                .open_vault_in_window(window_id, &root, &SessionOptions::default());
         match opened {
             Ok(opened) => self.adopt_session(opened, root, window, cx),
             Err(e) => {
-                self.log.event("error", &format!("the vault did not open: {e:?}"));
+                self.log
+                    .event("error", &format!("the vault did not open: {e:?}"));
                 self.status = self.msgf("vault.switch_failed", &[("reason", &format!("{e:?}"))]);
                 cx.notify();
             }
@@ -3055,7 +3520,13 @@ impl RootView {
 
     /// This window now shows another vault's session: every tab, pane and per-vault state starts again, and the
     /// vault's saved layout for its first window is restored.
-    fn adopt_session(&mut self, opened: OpenedWindow, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    fn adopt_session(
+        &mut self,
+        opened: OpenedWindow,
+        root: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.layouts.borrow_mut().remove(&opened.window);
         self.session_id = Some(opened.session);
         self.window_id = Some(opened.window);
@@ -3069,12 +3540,23 @@ impl RootView {
         self.rename = None;
         self.last_layout = None;
         self.event_cursor = self
-            .with_session(|s| s.events_after(EventSeq::default()).last().map(|(seq, _)| *seq))
+            .with_session(|s| {
+                s.events_after(EventSeq::default())
+                    .last()
+                    .map(|(seq, _)| *seq)
+            })
             .flatten()
             .unwrap_or_default();
         self.refresh_files();
         self.add_tab(window, cx);
-        let saved = self.with_session(|s| s.load_layout().ok().flatten().and_then(|l| l.windows.into_iter().next())).flatten();
+        let saved = self
+            .with_session(|s| {
+                s.load_layout()
+                    .ok()
+                    .flatten()
+                    .and_then(|l| l.windows.into_iter().next())
+            })
+            .flatten();
         if let Some(layout) = saved {
             self.apply_layout(&layout, window, cx);
         }
@@ -3086,10 +3568,19 @@ impl RootView {
     // ---- windows (REQ-WIN-4, REQ-WIN-5, D99) ----
 
     /// What a new window of this vault is given to start.
-    fn shared_for(&self, window: WindowId, session: SessionId, restore: Option<WindowLayout>) -> Shared {
+    fn shared_for(
+        &self,
+        window: WindowId,
+        session: SessionId,
+        restore: Option<WindowLayout>,
+    ) -> Shared {
         Shared {
             ws: self.ws.clone(),
-            opened: Ok(OpenedWindow { session, window, created_session: false }),
+            opened: Ok(OpenedWindow {
+                session,
+                window,
+                created_session: false,
+            }),
             restore,
             layouts: self.layouts.clone(),
             windows: self.windows.clone(),
@@ -3106,7 +3597,13 @@ impl RootView {
             folds: Vec::new(),
         };
         panes::to_window_layout(
-            &Panes { first: regolith_markdown_workspace::PaneLayout { tabs: vec![tab], active: 0 }, second: None },
+            &Panes {
+                first: regolith_markdown_workspace::PaneLayout {
+                    tabs: vec![tab],
+                    active: 0,
+                },
+                second: None,
+            },
             None,
         )
     }
@@ -3120,7 +3617,8 @@ impl RootView {
         let window_id = match self.ws.borrow_mut().new_window(session) {
             Ok(id) => id,
             Err(e) => {
-                self.log.event("error", &format!("a new window did not open: {e:?}"));
+                self.log
+                    .event("error", &format!("a new window did not open: {e:?}"));
                 return;
             }
         };
@@ -3136,9 +3634,10 @@ impl RootView {
     /// Move the active tab to a new window (REQ-WIN-5). The workspace moves the view; the new window opens the note
     /// from a layout of its own, and the moved view is released once that window holds the document.
     fn move_active_tab_to_new_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(session), Some((view, path))) =
-            (self.session_id, self.open_ref().map(|o| (o.view, o.path.clone())))
-        else {
+        let (Some(session), Some((view, path))) = (
+            self.session_id,
+            self.open_ref().map(|o| (o.view, o.path.clone())),
+        ) else {
             return;
         };
         if !self.leave_active_tab(cx) {
@@ -3148,13 +3647,19 @@ impl RootView {
         let (new_window, moved_view) = match moved {
             Ok(pair) => pair,
             Err(e) => {
-                self.log.event("error", &format!("the tab did not move: {e:?}"));
+                self.log
+                    .event("error", &format!("the tab did not move: {e:?}"));
                 return;
             }
         };
         self.drop_active_tab(window, cx);
         let shared = self.shared_for(new_window, session, Some(Self::single_note_layout(path)));
-        let (options, log, windows, ws) = (self.launch.clone(), self.log.clone(), self.windows.clone(), self.ws.clone());
+        let (options, log, windows, ws) = (
+            self.launch.clone(),
+            self.log.clone(),
+            self.windows.clone(),
+            self.ws.clone(),
+        );
         cx.spawn(async move |_this, cx| {
             cx.update(|app| open_root_window(app, options, shared, log, &windows));
             // The new window has its own view of the note by now; the moved one is not shown anywhere.
@@ -3178,7 +3683,12 @@ impl RootView {
         };
         let mut ids: Vec<WindowId> = self.windows.borrow().keys().copied().collect();
         ids.sort();
-        let Some(target) = ids.iter().copied().find(|id| *id > me).or_else(|| ids.iter().copied().find(|id| *id != me)) else {
+        let Some(target) = ids
+            .iter()
+            .copied()
+            .find(|id| *id > me)
+            .or_else(|| ids.iter().copied().find(|id| *id != me))
+        else {
             self.log.event("tab", "no other window to move the tab to");
             return;
         };
@@ -3189,7 +3699,8 @@ impl RootView {
         let new_view = match moved {
             Ok(v) => v,
             Err(e) => {
-                self.log.event("error", &format!("the tab did not move: {e:?}"));
+                self.log
+                    .event("error", &format!("the tab did not move: {e:?}"));
                 return;
             }
         };
@@ -3241,7 +3752,13 @@ impl RootView {
         }
         self.stash_active_tab();
         self.add_tab(window, cx);
-        self.tab_mut().open = Some(OpenNote { path, doc, view, map: CrMap::default(), version });
+        self.tab_mut().open = Some(OpenNote {
+            path,
+            doc,
+            view,
+            map: CrMap::default(),
+            version,
+        });
         self.reload_view(view, cx);
         self.after_tab_change(window, cx);
     }
@@ -3253,7 +3770,11 @@ impl RootView {
             .as_ref()
             .and_then(|g| g.data.nodes.iter().find(|n| n.id == id))
             .is_some_and(|n| n.kind == NodeKind::Note);
-        if is_note { VaultPath::new(id).ok() } else { None }
+        if is_note {
+            VaultPath::new(id).ok()
+        } else {
+            None
+        }
     }
 
     // ---- splits (REQ-WIN-5, D99) ----
@@ -3268,7 +3789,9 @@ impl RootView {
                 .px(px(6.))
                 .cursor_pointer()
                 .aria_label(label.clone())
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.close_split(window, cx)))
+                .on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.close_split(window, cx)),
+                )
                 .child(label),
         )
     }
@@ -3305,7 +3828,12 @@ impl RootView {
         };
         let mut tabs = TabList::new();
         tabs.adopt(tab.payload);
-        self.other = Some(OtherPane { tabs, direction, ratio: 0.5, focused_is_second: false });
+        self.other = Some(OtherPane {
+            tabs,
+            direction,
+            ratio: 0.5,
+            focused_is_second: false,
+        });
         self.after_tab_change(window, cx);
         // The new pane takes the keyboard.
         self.switch_pane(window, cx);
@@ -3357,9 +3885,18 @@ impl RootView {
                     .open
                     .as_ref()
                     .map(|o| o.path.file_name().to_string())
-                    .or_else(|| t.payload.pdf.as_ref().map(|d| d.path.file_name().to_string()))
+                    .or_else(|| {
+                        t.payload
+                            .pdf
+                            .as_ref()
+                            .map(|d| d.path.file_name().to_string())
+                    })
                     .unwrap_or_else(|| self.msg("tab.untitled"));
-                let label = if self.tab_dirty(&t.payload) { format!("{name}{unsaved_mark}") } else { name };
+                let label = if self.tab_dirty(&t.payload) {
+                    format!("{name}{unsaved_mark}")
+                } else {
+                    name
+                };
                 div()
                     .id(("pane-other-tab", i))
                     .px(px(8.))
@@ -3410,7 +3947,12 @@ impl RootView {
                 .overflow_hidden()
                 .min_w(px(0.))
                 .min_h(px(0.))
-                .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, window, cx| this.switch_pane(window, cx)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                        this.switch_pane(window, cx)
+                    }),
+                )
                 .child(
                     div()
                         .flex()
@@ -3421,14 +3963,26 @@ impl RootView {
                         .bg(rgb(p.surface))
                         .children(strip),
                 )
-                .child(div().id("note-scroll-other").track_scroll(&tab.scroll).flex_1().overflow_y_scroll().child(body))
+                .child(
+                    div()
+                        .id("note-scroll-other")
+                        .track_scroll(&tab.scroll)
+                        .flex_1()
+                        .overflow_y_scroll()
+                        .child(body),
+                )
                 .into_any_element(),
         )
     }
 
     /// The centre column: the focused pane alone, or the two panes side by side or one above the other, the first
     /// pane taking its share of the column, with a divider between them that can be dragged (REQ-WIN-5).
-    fn note_columns(&self, window: &Window, focused: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+    fn note_columns(
+        &self,
+        window: &Window,
+        focused: AnyElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(other) = self.other.as_ref() else {
             return focused;
         };
@@ -3438,7 +3992,13 @@ impl RootView {
         let p = self.palette;
         let ratio = panes::clamp_ratio(other.ratio);
         let vertical = other.direction == SplitDirection::Vertical;
-        let focused = div().flex().flex_col().overflow_hidden().min_w(px(0.)).min_h(px(0.)).child(focused);
+        let focused = div()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .min_w(px(0.))
+            .min_h(px(0.))
+            .child(focused);
         let (first, second) = if other.focused_is_second {
             (unfocused, focused.into_any_element())
         } else {
@@ -3451,20 +4011,37 @@ impl RootView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
-                    let pos = if vertical { f32::from(ev.position.y) } else { f32::from(ev.position.x) };
-                    this.divider_drag = Some(DividerDrag { start_ratio: ratio, start_pos: pos });
+                    let pos = if vertical {
+                        f32::from(ev.position.y)
+                    } else {
+                        f32::from(ev.position.x)
+                    };
+                    this.divider_drag = Some(DividerDrag {
+                        start_ratio: ratio,
+                        start_pos: pos,
+                    });
                     cx.notify();
                 }),
             );
         let (first, divider, second) = if vertical {
             (
-                div().w_full().h(gpui::relative(ratio)).flex().flex_col().child(first),
+                div()
+                    .w_full()
+                    .h(gpui::relative(ratio))
+                    .flex()
+                    .flex_col()
+                    .child(first),
                 divider.h(px(5.)).w_full(),
                 div().w_full().flex_1().flex().flex_col().child(second),
             )
         } else {
             (
-                div().h_full().w(gpui::relative(ratio)).flex().flex_col().child(first),
+                div()
+                    .h_full()
+                    .w(gpui::relative(ratio))
+                    .flex()
+                    .flex_col()
+                    .child(first),
                 divider.w(px(5.)).h_full(),
                 div().h_full().flex_1().flex().flex_col().child(second),
             )
@@ -3476,16 +4053,28 @@ impl RootView {
             .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
                 this.drag_divider(ev, vertical, window, cx);
             }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _window, cx| this.end_divider_drag(cx)));
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _window, cx| this.end_divider_drag(cx)),
+            );
         if vertical {
             row = row.flex_col();
         }
-        row.child(first).child(divider).child(second).into_any_element()
+        row.child(first)
+            .child(divider)
+            .child(second)
+            .into_any_element()
     }
 
     /// Move the divider with the pointer while the button is down. A move with the button up ends the drag (the
     /// release happened outside the window).
-    fn drag_divider(&mut self, ev: &MouseMoveEvent, vertical: bool, window: &Window, cx: &mut Context<Self>) {
+    fn drag_divider(
+        &mut self,
+        ev: &MouseMoveEvent,
+        vertical: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(drag) = self.divider_drag else {
             return;
         };
@@ -3495,9 +4084,15 @@ impl RootView {
         }
         let viewport = window.viewport_size();
         let (pos, total) = if vertical {
-            (f32::from(ev.position.y), f32::from(viewport.height) - SPLIT_CHROME_PX)
+            (
+                f32::from(ev.position.y),
+                f32::from(viewport.height) - SPLIT_CHROME_PX,
+            )
         } else {
-            (f32::from(ev.position.x), f32::from(viewport.width) - SIDE_PANELS_PX)
+            (
+                f32::from(ev.position.x),
+                f32::from(viewport.width) - SIDE_PANELS_PX,
+            )
         };
         let ratio = panes::ratio_from_drag(drag.start_ratio, pos - drag.start_pos, total);
         if let Some(other) = self.other.as_mut() {
@@ -3549,7 +4144,9 @@ impl RootView {
             if Some(tab.id) == active_id {
                 active = out.len();
             }
-            let selections = self.with_session(|s| s.view_selections(open.view)).unwrap_or_default();
+            let selections = self
+                .with_session(|s| s.view_selections(open.view))
+                .unwrap_or_default();
             out.push(TabLayout {
                 path: open.path.clone(),
                 mode: self.editor_mode,
@@ -3569,16 +4166,26 @@ impl RootView {
             return;
         };
         let (own, other) = match self.other.as_ref() {
-            Some(o) => (self.pane_layout(&self.tabs), Some((o.direction, o.ratio, self.pane_layout(&o.tabs)))),
+            Some(o) => (
+                self.pane_layout(&self.tabs),
+                Some((o.direction, o.ratio, self.pane_layout(&o.tabs))),
+            ),
             None => (self.pane_layout(&self.tabs), None),
         };
         // Physical order: the first pane is the left or top one.
         let panes = match (self.other.as_ref(), other) {
-            (Some(o), Some((direction, ratio, theirs))) if o.focused_is_second => {
-                Panes { first: theirs, second: Some((direction, ratio, own)) }
-            }
-            (_, Some((direction, ratio, theirs))) => Panes { first: own, second: Some((direction, ratio, theirs)) },
-            _ => Panes { first: own, second: None },
+            (Some(o), Some((direction, ratio, theirs))) if o.focused_is_second => Panes {
+                first: theirs,
+                second: Some((direction, ratio, own)),
+            },
+            (_, Some((direction, ratio, theirs))) => Panes {
+                first: own,
+                second: Some((direction, ratio, theirs)),
+            },
+            _ => Panes {
+                first: own,
+                second: None,
+            },
         };
         let layout = panes::to_window_layout(&panes, self.geometry.clone());
         if !remove_this_window && self.last_layout.as_ref() == Some(&layout) {
@@ -3612,7 +4219,12 @@ impl RootView {
     }
 
     /// Open one saved tab in a new tab of this window: the note, the selection and the scroll position.
-    fn restore_tab(&mut self, saved: &TabLayout, window: &mut Window, cx: &mut Context<Self>) -> Option<crate::tabs::TabId> {
+    fn restore_tab(
+        &mut self,
+        saved: &TabLayout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<crate::tabs::TabId> {
         self.stash_active_tab();
         let id = self.add_tab(window, cx);
         self.open_note(&saved.path, cx);
@@ -3627,7 +4239,8 @@ impl RootView {
         };
         if let Some(sel) = saved.selections.first() {
             let (anchor, head) = map.selection_to_editor(sel);
-            self.editor().update(cx, |ed, cx| ed.set_selection(anchor, head, cx));
+            self.editor()
+                .update(cx, |ed, cx| ed.set_selection(anchor, head, cx));
             self.with_session(|s| s.set_view_selections(view, saved.selections.clone()));
         }
         self.scroll().set_offset(point(px(0.), px(-saved.scroll)));
@@ -3643,7 +4256,12 @@ impl RootView {
         self.save_layout(false);
     }
 
-    fn apply_layout_inner(&mut self, layout: &WindowLayout, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply_layout_inner(
+        &mut self,
+        layout: &WindowLayout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let panes = panes::from_node(&layout.root);
         let initial = self.tabs.tabs().first().map(|t| t.id);
         let mut restored = Vec::new();
@@ -3658,7 +4276,10 @@ impl RootView {
         if let Some(id) = initial {
             self.tabs.take(id);
         }
-        if let Some(id) = restored.get(panes.first.active.min(restored.len() - 1)).copied() {
+        if let Some(id) = restored
+            .get(panes.first.active.min(restored.len() - 1))
+            .copied()
+        {
             self.stash_active_tab();
             self.tabs.activate(id);
         }
@@ -3673,13 +4294,24 @@ impl RootView {
                     }
                 }
             }
-            if let Some(id) = ids.get(second.active.min(ids.len().saturating_sub(1))).copied() {
+            if let Some(id) = ids
+                .get(second.active.min(ids.len().saturating_sub(1)))
+                .copied()
+            {
                 tabs.activate(id);
             }
             if !ids.is_empty() {
-                self.other = Some(OtherPane { tabs, direction: *direction, ratio: *ratio, focused_is_second: false });
+                self.other = Some(OtherPane {
+                    tabs,
+                    direction: *direction,
+                    ratio: *ratio,
+                    focused_is_second: false,
+                });
             }
-            if let Some(id) = restored.get(panes.first.active.min(restored.len() - 1)).copied() {
+            if let Some(id) = restored
+                .get(panes.first.active.min(restored.len() - 1))
+                .copied()
+            {
                 self.tabs.activate(id);
             }
         }
@@ -3698,21 +4330,31 @@ impl RootView {
             return None;
         }
         let p = self.palette;
-        let name = self.open_ref().map(|o| o.path.file_name().to_string()).unwrap_or_default();
+        let name = self
+            .open_ref()
+            .map(|o| o.path.file_name().to_string())
+            .unwrap_or_default();
         let message = self.msgf("conflict.message", &[("name", &name)]);
-        let button = |id: &'static str, label: String, choice: ConflictChoice, cx: &mut Context<Self>| {
-            div()
-                .id(id)
-                .px(px(8.))
-                .py(px(2.))
-                .cursor_pointer()
-                .border_1()
-                .border_color(rgb(p.border))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| this.resolve_conflict(choice.clone(), cx)))
-                .child(label)
-        };
+        let button =
+            |id: &'static str, label: String, choice: ConflictChoice, cx: &mut Context<Self>| {
+                div()
+                    .id(id)
+                    .px(px(8.))
+                    .py(px(2.))
+                    .cursor_pointer()
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.resolve_conflict(choice.clone(), cx)
+                    }))
+                    .child(label)
+            };
         let copy_path = self.open_ref().and_then(|o| {
-            let stem = o.path.as_str().strip_suffix(".md").unwrap_or(o.path.as_str());
+            let stem = o
+                .path
+                .as_str()
+                .strip_suffix(".md")
+                .unwrap_or(o.path.as_str());
             VaultPath::new(&format!("{stem} (my copy).md")).ok()
         });
         let mut bar = div()
@@ -3727,10 +4369,25 @@ impl RootView {
             .bg(rgb(p.surface))
             .text_color(rgb(p.error))
             .child(message)
-            .child(button("conflict-mine", self.msg("conflict.keep_mine"), ConflictChoice::Overwrite, cx))
-            .child(button("conflict-theirs", self.msg("conflict.take_theirs"), ConflictChoice::Reload, cx));
+            .child(button(
+                "conflict-mine",
+                self.msg("conflict.keep_mine"),
+                ConflictChoice::Overwrite,
+                cx,
+            ))
+            .child(button(
+                "conflict-theirs",
+                self.msg("conflict.take_theirs"),
+                ConflictChoice::Reload,
+                cx,
+            ));
         if let Some(copy) = copy_path {
-            bar = bar.child(button("conflict-copy", self.msg("conflict.save_copy"), ConflictChoice::SaveCopy(copy), cx));
+            bar = bar.child(button(
+                "conflict-copy",
+                self.msg("conflict.save_copy"),
+                ConflictChoice::SaveCopy(copy),
+                cx,
+            ));
         }
         Some(bar)
     }
@@ -3745,7 +4402,10 @@ impl RootView {
                 self.log.event("conflict", "resolved");
                 self.reload_view(view, cx);
             }
-            other => self.log.event("error", &format!("conflict not resolved: {:?}", other.map(|r| r.map(|_| ())))),
+            other => self.log.event(
+                "error",
+                &format!("conflict not resolved: {:?}", other.map(|r| r.map(|_| ()))),
+            ),
         }
         cx.notify();
     }
@@ -3756,7 +4416,10 @@ impl RootView {
     }
 
     fn follow_wiki_link(&mut self, target: &str, cx: &mut Context<Self>) {
-        let from = self.open_ref().map(|o| o.path.clone()).or_else(|| self.files.first().cloned());
+        let from = self
+            .open_ref()
+            .map(|o| o.path.clone())
+            .or_else(|| self.files.first().cloned());
         let Some(from) = from else {
             return;
         };
@@ -3836,11 +4499,23 @@ impl Render for RootView {
             .bg(rgb(p.surface))
             .flex()
             .flex_col()
-            .child(div().px(px(10.)).py(px(8.)).text_color(rgb(p.muted)).child(self.msg("sidebar.files")))
+            .child(
+                div()
+                    .px(px(10.))
+                    .py(px(8.))
+                    .text_color(rgb(p.muted))
+                    .child(self.msg("sidebar.files")),
+            )
             .children(tree_rows.into_iter().enumerate().map(|(i, row)| {
                 let indent = px(8. + 14. * row.depth as f32);
                 let path = row.path.clone();
-                let line = div().id(("tree-row", i)).flex().flex_row().items_center().pl(indent).py(px(2.));
+                let line = div()
+                    .id(("tree-row", i))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .pl(indent)
+                    .py(px(2.));
                 match row.kind {
                     RowKind::Folder { expanded, .. } => {
                         let chev_path = path.clone();
@@ -3856,7 +4531,11 @@ impl Render for RootView {
                                     this.tree.click_chevron(&chev_path);
                                     cx.notify();
                                 }))
-                                .child(if expanded { chevron_down } else { chevron_right }),
+                                .child(if expanded {
+                                    chevron_down
+                                } else {
+                                    chevron_right
+                                }),
                         )
                         .child(
                             div()
@@ -3873,7 +4552,11 @@ impl Render for RootView {
                         div()
                             .id(("tree-file", i))
                             .cursor_pointer()
-                            .text_color(rgb(if path.ends_with(".md") { p.text } else { p.muted }))
+                            .text_color(rgb(if path.ends_with(".md") {
+                                p.text
+                            } else {
+                                p.muted
+                            }))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                                 this.log.event("click", &format!("file {path}"));
                                 this.click_file(&path, cx);
@@ -3913,9 +4596,21 @@ impl Render for RootView {
             .bg(rgb(p.surface))
             .flex()
             .flex_col()
-            .child(div().px(px(10.)).py(px(8.)).text_color(rgb(p.muted)).child(self.msg("outline.title")))
+            .child(
+                div()
+                    .px(px(10.))
+                    .py(px(8.))
+                    .text_color(rgb(p.muted))
+                    .child(self.msg("outline.title")),
+            )
             .children(if outline_rows.is_empty() {
-                vec![div().px(px(10.)).text_color(rgb(p.muted)).child(self.msg("outline.empty")).into_any_element()]
+                vec![
+                    div()
+                        .px(px(10.))
+                        .text_color(rgb(p.muted))
+                        .child(self.msg("outline.empty"))
+                        .into_any_element(),
+                ]
             } else {
                 outline_rows
                     .into_iter()
@@ -3943,21 +4638,29 @@ impl Render for RootView {
                                     .w(px(16.))
                                     .cursor_pointer()
                                     .text_color(rgb(p.muted))
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                        this.log.event("click", &format!("outline fold {path:?}"));
-                                        toggle_collapsed(&mut this.collapsed, &path);
-                                        cx.notify();
-                                    }))
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, _window, cx| {
+                                            this.log
+                                                .event("click", &format!("outline fold {path:?}"));
+                                            toggle_collapsed(&mut this.collapsed, &path);
+                                            cx.notify();
+                                        },
+                                    ))
                                     .child(marker),
                             )
                             .child(
                                 div()
                                     .id(("outline-text", i))
                                     .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                        this.log.event("click", &format!("outline jump to {offset}"));
-                                        this.jump_to(offset, window, cx);
-                                    }))
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, window, cx| {
+                                            this.log.event(
+                                                "click",
+                                                &format!("outline jump to {offset}"),
+                                            );
+                                            this.jump_to(offset, window, cx);
+                                        },
+                                    ))
                                     .child(row.text),
                             )
                             .into_any_element()
@@ -4005,13 +4708,31 @@ impl Render for RootView {
         div()
             .key_context("Root")
             .track_focus(&self.focus)
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, window, cx| this.finish_tab_drag(ev, window, cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, window, cx| this.finish_tab_drag(ev, window, cx)))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+                    this.finish_tab_drag(ev, window, cx)
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+                    this.finish_tab_drag(ev, window, cx)
+                }),
+            )
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let k = &ev.keystroke;
                 let m = &k.modifiers;
-                let shown = describe_key(&k.key, m.control, m.alt, m.platform, m.function, &k.unparse());
-                this.log.event("key", &format!("{shown} held {}", ev.is_held));
+                let shown = describe_key(
+                    &k.key,
+                    m.control,
+                    m.alt,
+                    m.platform,
+                    m.function,
+                    &k.unparse(),
+                );
+                this.log
+                    .event("key", &format!("{shown} held {}", ev.is_held));
                 // The rename bar takes the keys while it is open.
                 if this.rename.is_some() && !(m.control || m.platform || m.alt) {
                     match k.key.as_str() {
@@ -4026,7 +4747,9 @@ impl Render for RootView {
                             cx.notify();
                         }
                         _ => {
-                            if let (Some(state), Some(text)) = (this.rename.as_mut(), k.key_char.as_ref()) {
+                            if let (Some(state), Some(text)) =
+                                (this.rename.as_mut(), k.key_char.as_ref())
+                            {
                                 state.text.extend(text.chars().filter(|c| !c.is_control()));
                                 state.plan = None;
                                 state.error = None;
@@ -4047,8 +4770,11 @@ impl Render for RootView {
                             cx.notify();
                         }
                         _ => {
-                            if let (Some(pane), Some(text)) = (this.pdf.as_mut(), k.key_char.as_ref()) {
-                                pane.password.extend(text.chars().filter(|c| !c.is_control()));
+                            if let (Some(pane), Some(text)) =
+                                (this.pdf.as_mut(), k.key_char.as_ref())
+                            {
+                                pane.password
+                                    .extend(text.chars().filter(|c| !c.is_control()));
                             }
                             cx.notify();
                         }
@@ -4081,21 +4807,38 @@ impl Render for RootView {
                 if this.is_dirty() {
                     this.save(cx);
                 } else {
-                    this.log.event("save", "nothing to save: the note has no changes");
+                    this.log
+                        .event("save", "nothing to save: the note has no changes");
                 }
             }))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
-            .on_action(cx.listener(|this, _: &SplitRight, window, cx| this.split_active(SplitDirection::Horizontal, None, window, cx)))
-            .on_action(cx.listener(|this, _: &SplitDown, window, cx| this.split_active(SplitDirection::Vertical, None, window, cx)))
+            .on_action(cx.listener(|this, _: &SplitRight, window, cx| {
+                this.split_active(SplitDirection::Horizontal, None, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SplitDown, window, cx| {
+                this.split_active(SplitDirection::Vertical, None, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &SwitchPane, window, cx| this.switch_pane(window, cx)))
             .on_action(cx.listener(|this, _: &CloseSplit, window, cx| this.close_split(window, cx)))
-            .on_action(cx.listener(|this, _: &NewWindow, _window, cx| this.open_new_window(None, cx)))
+            .on_action(
+                cx.listener(|this, _: &NewWindow, _window, cx| this.open_new_window(None, cx)),
+            )
             .on_action(cx.listener(|this, _: &RenameNote, _window, cx| this.begin_rename(cx)))
-            .on_action(cx.listener(|this, _: &OpenVaultHere, window, cx| this.choose_vault(true, window, cx)))
-            .on_action(cx.listener(|this, _: &OpenVaultNewWindow, window, cx| this.choose_vault(false, window, cx)))
-            .on_action(cx.listener(|this, _: &MoveTabToNewWindow, window, cx| this.move_active_tab_to_new_window(window, cx)))
-            .on_action(cx.listener(|this, _: &MoveTabToNextWindow, window, cx| this.move_active_tab_to_next_window(window, cx)))
-            .on_action(cx.listener(|this, _: &ReopenClosedTab, window, cx| this.reopen_closed_tab(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenVaultHere, window, cx| {
+                this.choose_vault(true, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenVaultNewWindow, window, cx| {
+                this.choose_vault(false, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &MoveTabToNewWindow, window, cx| {
+                this.move_active_tab_to_new_window(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &MoveTabToNextWindow, window, cx| {
+                this.move_active_tab_to_next_window(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ReopenClosedTab, window, cx| {
+                this.reopen_closed_tab(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 if let Some(id) = this.tabs.active().map(|t| t.id) {
                     this.close_tab(id, window, cx);
@@ -4128,7 +4871,8 @@ impl Render for RootView {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .child(div().flex_1().child(title)).child(graph_button)
+                    .child(div().flex_1().child(title))
+                    .child(graph_button)
                     .child(
                         div()
                             .id("save-button")
@@ -4144,7 +4888,16 @@ impl Render for RootView {
                             .child(self.msg("action.save")),
                     ),
             )
-            .child(div().flex_1().flex().flex_row().overflow_hidden().child(sidebar).child(middle).child(outline_panel))
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_row()
+                    .overflow_hidden()
+                    .child(sidebar)
+                    .child(middle)
+                    .child(outline_panel),
+            )
             .child(
                 div()
                     .px(px(12.))
@@ -4159,7 +4912,13 @@ impl Render for RootView {
 
 /// Open a window on the process's workspace and remember its handle (REQ-WIN-4). The saved geometry is used when
 /// the window has one (REQ-WIN-6); the platform may place it differently.
-fn open_root_window(cx: &mut App, options: LaunchOptions, shared: Shared, log: Arc<AppLog>, windows: &WindowRegistry) {
+fn open_root_window(
+    cx: &mut App,
+    options: LaunchOptions,
+    shared: Shared,
+    log: Arc<AppLog>,
+    windows: &WindowRegistry,
+) {
     let id = shared.opened.as_ref().ok().map(|o| o.window);
     let saved = shared.restore.as_ref().and_then(|l| l.geometry);
     let bounds = match saved {
@@ -4175,7 +4934,10 @@ fn open_root_window(cx: &mut App, options: LaunchOptions, shared: Shared, log: A
         WindowBounds::Windowed(bounds)
     };
     let opened = cx.open_window(
-        WindowOptions { window_bounds: Some(window_bounds), ..Default::default() },
+        WindowOptions {
+            window_bounds: Some(window_bounds),
+            ..Default::default()
+        },
         move |window, cx| cx.new(|cx| RootView::new(options, shared, log, window, cx)),
     );
     match opened {
@@ -4213,14 +4975,21 @@ fn handle_launch_request(
             }
             let shared = Shared {
                 ws: ws.clone(),
-                opened: Ok(OpenedWindow { session: o.session, window: o.window, created_session: o.created_session }),
+                opened: Ok(OpenedWindow {
+                    session: o.session,
+                    window: o.window,
+                    created_session: o.created_session,
+                }),
                 restore: None,
                 layouts: layouts.clone(),
                 windows: windows.clone(),
             };
             open_root_window(cx, options, shared, log.clone(), windows);
         }
-        Err(e) => log.event("error", &format!("a second launch could not be handled: {e:?}")),
+        Err(e) => log.event(
+            "error",
+            &format!("a second launch could not be handled: {e:?}"),
+        ),
     }
 }
 
@@ -4243,7 +5012,14 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
         cx.observe_keystrokes(move |ev, _window, _cx| {
             let k = &ev.keystroke;
             let m = &k.modifiers;
-            let shown = describe_key(&k.key, m.control, m.alt, m.platform, m.function, &k.unparse());
+            let shown = describe_key(
+                &k.key,
+                m.control,
+                m.alt,
+                m.platform,
+                m.function,
+                &k.unparse(),
+            );
             let action = ev.action.as_ref().map_or("no action", |a| a.name());
             key_log.event("resolved", &format!("{shown} -> {action}"));
         })
@@ -4271,8 +5047,16 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
             KeyBinding::new("ctrl-alt-w", MoveTabToNextWindow, None),
             KeyBinding::new("cmd-shift-t", ReopenClosedTab, None),
         ]);
-        cx.bind_keys([KeyBinding::new("ctrl-alt-c", CalloutCollapsed, None), KeyBinding::new("ctrl-alt-o", CalloutOpen, None)]);
-        cx.bind_keys([KeyBinding::new("ctrl-s", SaveNote, None), KeyBinding::new("cmd-s", SaveNote, None), KeyBinding::new("ctrl-alt-g", ShowLocalGraph, None), KeyBinding::new("cmd-alt-g", ShowLocalGraph, None)]);
+        cx.bind_keys([
+            KeyBinding::new("ctrl-alt-c", CalloutCollapsed, None),
+            KeyBinding::new("ctrl-alt-o", CalloutOpen, None),
+        ]);
+        cx.bind_keys([
+            KeyBinding::new("ctrl-s", SaveNote, None),
+            KeyBinding::new("cmd-s", SaveNote, None),
+            KeyBinding::new("ctrl-alt-g", ShowLocalGraph, None),
+            KeyBinding::new("cmd-alt-g", ShowLocalGraph, None),
+        ]);
         // One workspace for the process; every window is a view onto a vault session in it (REQ-WIN-1, D99).
         let state_dir = crate::applog::user_settings_path()
             .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
@@ -4291,7 +5075,9 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
         };
         let windows: WindowRegistry = Rc::new(RefCell::new(std::collections::HashMap::new()));
         let layouts: LayoutMap = Rc::new(RefCell::new(std::collections::BTreeMap::new()));
-        let opened = ws.borrow_mut().open_vault(&options.vault_root, &SessionOptions::default());
+        let opened = ws
+            .borrow_mut()
+            .open_vault(&options.vault_root, &SessionOptions::default());
         // The windows the vault had when it was last closed (REQ-WIN-6, AC-WIN-5): the first is this window.
         let saved: Vec<WindowLayout> = match &opened {
             Ok(o) => ws
@@ -4304,7 +5090,13 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
         };
         let session = opened.as_ref().ok().map(|o| o.session);
         let mut saved = saved.into_iter();
-        let first = Shared { ws: ws.clone(), opened, restore: saved.next(), layouts: layouts.clone(), windows: windows.clone() };
+        let first = Shared {
+            ws: ws.clone(),
+            opened,
+            restore: saved.next(),
+            layouts: layouts.clone(),
+            windows: windows.clone(),
+        };
         open_root_window(cx, options.clone(), first, log.clone(), &windows);
         if let Some(session) = session {
             for layout in saved {
@@ -4313,7 +5105,11 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
                 };
                 let shared = Shared {
                     ws: ws.clone(),
-                    opened: Ok(OpenedWindow { session, window, created_session: false }),
+                    opened: Ok(OpenedWindow {
+                        session,
+                        window,
+                        created_session: false,
+                    }),
                     restore: Some(layout),
                     layouts: layouts.clone(),
                     windows: windows.clone(),
@@ -4324,14 +5120,24 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
         // A second launch hands its request to this process (REQ-WIN-4): a new window, or the window that already
         // shows the vault is brought forward.
         if let Some(mut instance) = instance {
-            let (ws, windows, layouts, options, log) = (ws.clone(), windows.clone(), layouts.clone(), options.clone(), log.clone());
+            let (ws, windows, layouts, options, log) = (
+                ws.clone(),
+                windows.clone(),
+                layouts.clone(),
+                options.clone(),
+                log.clone(),
+            );
             cx.spawn(async move |cx| {
                 loop {
-                    cx.background_executor().timer(Duration::from_millis(250)).await;
+                    cx.background_executor()
+                        .timer(Duration::from_millis(250))
+                        .await;
                     let requests = instance.poll_requests();
                     let any_window = cx.update(|app| {
                         for request in &requests {
-                            handle_launch_request(app, request, &ws, &windows, &layouts, &options, &log);
+                            handle_launch_request(
+                                app, request, &ws, &windows, &layouts, &options, &log,
+                            );
                         }
                         !app.windows().is_empty()
                     });

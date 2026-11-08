@@ -6,8 +6,8 @@
 use std::ops::Range;
 
 use regolith_markdown_pdf_core::{
-    FitMode, PageCache, PageImage, PageKey, PdfBackend, PdfDocument, PdfError, fit_zoom, new_page_cache,
-    visible_pages,
+    FitMode, PageCache, PageImage, PageKey, PdfBackend, PdfDocument, PdfError, fit_zoom,
+    new_page_cache, visible_pages,
 };
 
 /// The vertical gap between pages, in zoomed layout units `[A]`.
@@ -40,7 +40,10 @@ impl PdfFailure {
         match e {
             PdfError::PasswordRequired => PdfFailure::PasswordRequired,
             PdfError::WrongPassword => PdfFailure::WrongPassword,
-            other => PdfFailure::Failed { reason: other.reason(), system_viewer: other.offer_system_viewer() },
+            other => PdfFailure::Failed {
+                reason: other.reason(),
+                system_viewer: other.offer_system_viewer(),
+            },
         }
     }
 }
@@ -172,7 +175,13 @@ impl PdfView {
         if self.sizes.is_empty() {
             return 0..0;
         }
-        visible_pages(&self.page_heights(), PAGE_GAP, self.scroll_top, self.viewport.1, OVERSCAN)
+        visible_pages(
+            &self.page_heights(),
+            PAGE_GAP,
+            self.scroll_top,
+            self.viewport.1,
+            OVERSCAN,
+        )
     }
 
     /// The bitmap of page `page` at the current zoom. Pages come from the cache when they are there. A page the
@@ -180,7 +189,10 @@ impl PdfView {
     /// as the backend drew it; the window applies [`dark_invert`] when it draws.
     pub fn page_bitmap(&mut self, page: usize) -> Option<PageImage> {
         let raster = self.zoom * self.device_scale;
-        let key = PageKey { page: page as u32, zoom_percent: (raster * 100.0).round() as u32 };
+        let key = PageKey {
+            page: page as u32,
+            zoom_percent: (raster * 100.0).round() as u32,
+        };
         if let Some(image) = self.cache.get(key) {
             return Some(image.clone());
         }

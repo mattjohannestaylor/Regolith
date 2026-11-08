@@ -57,12 +57,23 @@ pub fn parse_color(value: &str) -> Option<Color> {
         }
         return match hex.len() {
             3 => {
-                let d: Vec<u8> = hex.chars().map(|c| c.to_digit(16).map(|d| d as u8 * 17)).collect::<Option<_>>()?;
-                Some(Color { r: d[0], g: d[1], b: d[2] })
+                let d: Vec<u8> = hex
+                    .chars()
+                    .map(|c| c.to_digit(16).map(|d| d as u8 * 17))
+                    .collect::<Option<_>>()?;
+                Some(Color {
+                    r: d[0],
+                    g: d[1],
+                    b: d[2],
+                })
             }
             6 => {
                 let p = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
-                Some(Color { r: p(0)?, g: p(2)?, b: p(4)? })
+                Some(Color {
+                    r: p(0)?,
+                    g: p(2)?,
+                    b: p(4)?,
+                })
             }
             _ => None,
         };
@@ -107,7 +118,10 @@ pub struct HtmlElement {
 impl HtmlElement {
     /// The value of an attribute.
     pub fn attr(&self, name: &str) -> Option<&str> {
-        self.attrs.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+        self.attrs
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
     }
 }
 
@@ -300,7 +314,11 @@ impl HtmlRenderer for OwnLayout {
     }
 
     fn layout(&self, doc: &HtmlDocument, width: f32, theme: &Theme) -> HtmlLayout {
-        let w = if width.is_finite() && width >= 1.0 { width.min(4000.0) } else { 1.0 };
+        let w = if width.is_finite() && width >= 1.0 {
+            width.min(4000.0)
+        } else {
+            1.0
+        };
         let fg = parse_color(&theme.foreground).unwrap_or(Color { r: 0, g: 0, b: 0 });
         let base = Style {
             size: BASE_SIZE,
@@ -312,9 +330,17 @@ impl HtmlRenderer for OwnLayout {
             color: fg,
             align: Align::Left,
         };
-        let mut ctx = Ctx { ops: Vec::new(), truncated: false };
+        let mut ctx = Ctx {
+            ops: Vec::new(),
+            truncated: false,
+        };
         let height = layout_children(&mut ctx, &doc.nodes, 0.0, 0.0, w, base, None, 0);
-        HtmlLayout { width: w, height, ops: ctx.ops, truncated: ctx.truncated }
+        HtmlLayout {
+            width: w,
+            height,
+            ops: ctx.ops,
+            truncated: ctx.truncated,
+        }
     }
 }
 
@@ -362,7 +388,11 @@ impl Style {
     }
 
     fn space_w(&self) -> f32 {
-        if self.mono { 0.6 * self.size } else { 0.28 * self.size }
+        if self.mono {
+            0.6 * self.size
+        } else {
+            0.28 * self.size
+        }
     }
 }
 
@@ -395,27 +425,64 @@ struct Boxy {
 
 impl Default for Boxy {
     fn default() -> Self {
-        Boxy { pad: [0.0; 4], margin: [0.0; 2], bg: None, border: None, indent: 0.0 }
+        Boxy {
+            pad: [0.0; 4],
+            margin: [0.0; 2],
+            bg: None,
+            border: None,
+            indent: 0.0,
+        }
     }
 }
 
 fn is_inline(tag: &str) -> bool {
     matches!(
         tag,
-        "span" | "strong" | "b" | "em" | "i" | "u" | "s" | "code" | "kbd" | "samp" | "small" | "sub" | "sup" | "mark"
-            | "abbr" | "a" | "img" | "br"
+        "span"
+            | "strong"
+            | "b"
+            | "em"
+            | "i"
+            | "u"
+            | "s"
+            | "code"
+            | "kbd"
+            | "samp"
+            | "small"
+            | "sub"
+            | "sup"
+            | "mark"
+            | "abbr"
+            | "a"
+            | "img"
+            | "br"
     )
 }
 
 fn tag_style(tag: &str, parent: Style) -> Style {
     let mut s = parent;
     match tag {
-        "h1" => { s.size = parent.size * 2.0; s.bold = true }
-        "h2" => { s.size = parent.size * 1.6; s.bold = true }
-        "h3" => { s.size = parent.size * 1.35; s.bold = true }
-        "h4" => { s.size = parent.size * 1.15; s.bold = true }
+        "h1" => {
+            s.size = parent.size * 2.0;
+            s.bold = true
+        }
+        "h2" => {
+            s.size = parent.size * 1.6;
+            s.bold = true
+        }
+        "h3" => {
+            s.size = parent.size * 1.35;
+            s.bold = true
+        }
+        "h4" => {
+            s.size = parent.size * 1.15;
+            s.bold = true
+        }
         "h5" | "th" | "strong" | "b" | "dt" | "summary" => s.bold = true,
-        "h6" => { s.size = parent.size * 0.9; s.bold = true }
+        "h6" => {
+            s.size = parent.size * 0.9;
+            s.bold = true
+        }
         "em" | "i" | "caption" | "figcaption" => s.italic = true,
         "u" | "a" => s.underline = true,
         "s" => s.strike = true,
@@ -430,8 +497,8 @@ fn tag_style(tag: &str, parent: Style) -> Style {
 fn default_margin(tag: &str, size: f32) -> [f32; 2] {
     let half = 0.5 * size;
     match tag {
-        "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "ul" | "ol" | "pre" | "blockquote" | "table" | "figure"
-        | "dl" | "details" | "hr" => [half, half],
+        "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "ul" | "ol" | "pre" | "blockquote"
+        | "table" | "figure" | "dl" | "details" | "hr" => [half, half],
         "li" | "dt" | "dd" => [0.15 * size, 0.15 * size],
         _ => [0.0, 0.0],
     }
@@ -478,7 +545,8 @@ fn apply(decls: &[(String, String)], st: &mut Style, bx: &mut Boxy) {
                 }
             }
             "font-weight" => {
-                st.bold = matches!(v.as_str(), "bold" | "bolder") || v.parse::<u32>().is_ok_and(|n| n >= 600);
+                st.bold = matches!(v.as_str(), "bold" | "bolder")
+                    || v.parse::<u32>().is_ok_and(|n| n >= 600);
             }
             "font-style" => st.italic = matches!(v.as_str(), "italic" | "oblique"),
             "text-decoration" | "text-decoration-line" => {
@@ -520,7 +588,14 @@ fn apply(decls: &[(String, String)], st: &mut Style, bx: &mut Boxy) {
                     }
                 }
                 if let Some(w) = width {
-                    bx.border = Some((w.max(1.0), color.unwrap_or(Color { r: 153, g: 153, b: 153 })));
+                    bx.border = Some((
+                        w.max(1.0),
+                        color.unwrap_or(Color {
+                            r: 153,
+                            g: 153,
+                            b: 153,
+                        }),
+                    ));
                 }
             }
             _ => {}
@@ -536,7 +611,11 @@ fn set1(slot: &mut f32, v: &str) {
 
 #[derive(Clone, Debug)]
 enum Piece {
-    Chunk { text: String, style: Style, space: bool },
+    Chunk {
+        text: String,
+        style: Style,
+        space: bool,
+    },
     Break,
 }
 
@@ -555,7 +634,11 @@ impl Collector {
         for ch in t.chars() {
             if ch.is_whitespace() {
                 if !word.is_empty() {
-                    self.pieces.push(Piece::Chunk { text: std::mem::take(&mut word), style, space });
+                    self.pieces.push(Piece::Chunk {
+                        text: std::mem::take(&mut word),
+                        style,
+                        space,
+                    });
                 }
                 space = true;
             } else {
@@ -563,7 +646,11 @@ impl Collector {
             }
         }
         if !word.is_empty() {
-            self.pieces.push(Piece::Chunk { text: word, style, space });
+            self.pieces.push(Piece::Chunk {
+                text: word,
+                style,
+                space,
+            });
             space = false;
         }
         self.pending = space;
@@ -593,7 +680,10 @@ fn collect(node: &HtmlNode, style: Style, col: &mut Collector, depth: usize) {
         HtmlNode::Element(e) => match e.tag.as_str() {
             "br" => col.brk(),
             "img" => {
-                let alt = e.attr("alt").filter(|a| !a.trim().is_empty()).unwrap_or("image");
+                let alt = e
+                    .attr("alt")
+                    .filter(|a| !a.trim().is_empty())
+                    .unwrap_or("image");
                 col.text(&format!("[{alt}]"), style);
             }
             _ => {
@@ -624,22 +714,56 @@ struct Placed {
 /// Greedy word wrap of `pieces` within `w`, drawn from `(x, y)`. Returns the height used.
 fn flow(ctx: &mut Ctx, pieces: Vec<Piece>, x: f32, y: f32, w: f32, style: Style) -> f32 {
     let mut lines: Vec<Line> = Vec::new();
-    let mut cur = Line { items: Vec::new(), width: 0.0, size: style.size };
+    let mut cur = Line {
+        items: Vec::new(),
+        width: 0.0,
+        size: style.size,
+    };
     for p in pieces {
         match p {
-            Piece::Break => lines.push(std::mem::replace(&mut cur, Line { items: Vec::new(), width: 0.0, size: style.size })),
-            Piece::Chunk { text, style: s, space } => {
+            Piece::Break => lines.push(std::mem::replace(
+                &mut cur,
+                Line {
+                    items: Vec::new(),
+                    width: 0.0,
+                    size: style.size,
+                },
+            )),
+            Piece::Chunk {
+                text,
+                style: s,
+                space,
+            } => {
                 let tw = s.text_w(&text);
-                let sp = if space && !cur.items.is_empty() { s.space_w() } else { 0.0 };
+                let sp = if space && !cur.items.is_empty() {
+                    s.space_w()
+                } else {
+                    0.0
+                };
                 if !cur.items.is_empty() && cur.width + sp + tw > w {
-                    lines.push(std::mem::replace(&mut cur, Line { items: Vec::new(), width: 0.0, size: style.size }));
+                    lines.push(std::mem::replace(
+                        &mut cur,
+                        Line {
+                            items: Vec::new(),
+                            width: 0.0,
+                            size: style.size,
+                        },
+                    ));
                     cur.size = cur.size.max(s.size);
-                    cur.items.push(Placed { text, style: s, x: 0.0 });
+                    cur.items.push(Placed {
+                        text,
+                        style: s,
+                        x: 0.0,
+                    });
                     cur.width = tw;
                 } else {
                     let x0 = cur.width + sp;
                     cur.size = cur.size.max(s.size);
-                    cur.items.push(Placed { text, style: s, x: x0 });
+                    cur.items.push(Placed {
+                        text,
+                        style: s,
+                        x: x0,
+                    });
                     cur.width = x0 + tw;
                 }
             }
@@ -729,13 +853,24 @@ fn layout_block(
         return 0.0;
     }
     let mut st = tag_style(&e.tag, parent);
-    let mut bx = Boxy { margin: default_margin(&e.tag, st.size), ..Boxy::default() };
+    let mut bx = Boxy {
+        margin: default_margin(&e.tag, st.size),
+        ..Boxy::default()
+    };
     if matches!(e.tag.as_str(), "ul" | "ol" | "dd" | "blockquote") {
-        bx.indent = if e.tag == "blockquote" { 1.2 * st.size } else { 2.0 * st.size };
+        bx.indent = if e.tag == "blockquote" {
+            1.2 * st.size
+        } else {
+            2.0 * st.size
+        };
     }
     if e.tag == "pre" {
         bx.pad = [0.5 * st.size; 4];
-        bx.bg = Some(Color { r: 240, g: 240, b: 240 });
+        bx.bg = Some(Color {
+            r: 240,
+            g: 240,
+            b: 240,
+        });
     }
     apply(&declarations(&e.style), &mut st, &mut bx);
     let top = y + bx.margin[0];
@@ -743,8 +878,19 @@ fn layout_block(
     match e.tag.as_str() {
         "hr" => {
             let rule_y = top + 0.5;
-            let color = bx.border.map(|b| b.1).unwrap_or(Color { r: 153, g: 153, b: 153 });
-            ctx.push(DrawOp::Line { x1: x, y1: rule_y, x2: x + w, y2: rule_y, width: 1.0, color });
+            let color = bx.border.map(|b| b.1).unwrap_or(Color {
+                r: 153,
+                g: 153,
+                b: 153,
+            });
+            ctx.push(DrawOp::Line {
+                x1: x,
+                y1: rule_y,
+                x2: x + w,
+                y2: rule_y,
+                width: 1.0,
+                color,
+            });
             return bx.margin[0] + 1.0 + bx.margin[1];
         }
         "table" => {
@@ -766,30 +912,82 @@ fn layout_block(
             match c {
                 HtmlNode::Element(li) if li.tag == "li" => {
                     count += 1;
-                    let marker = if ordered { format!("{count}. ") } else { "\u{2022} ".to_string() };
+                    let marker = if ordered {
+                        format!("{count}. ")
+                    } else {
+                        "\u{2022} ".to_string()
+                    };
                     cy += layout_block(ctx, li, inner_x, cy, inner_w, st, Some(marker), depth + 1);
                 }
                 other => {
-                    cy += layout_children(ctx, std::slice::from_ref(other), inner_x, cy, inner_w, st, None, depth + 1);
+                    cy += layout_children(
+                        ctx,
+                        std::slice::from_ref(other),
+                        inner_x,
+                        cy,
+                        inner_w,
+                        st,
+                        None,
+                        depth + 1,
+                    );
                 }
             }
         }
         cy - content_top
     } else {
-        layout_children(ctx, &e.children, inner_x, content_top, inner_w, st, prefix, depth + 1)
+        layout_children(
+            ctx,
+            &e.children,
+            inner_x,
+            content_top,
+            inner_w,
+            st,
+            prefix,
+            depth + 1,
+        )
     };
     let box_h = bx.pad[0] + content_h + bx.pad[2];
     // Backgrounds and borders are drawn first, behind the content they enclose.
     let mut under = Vec::new();
     if let Some(bg) = bx.bg {
-        under.push(DrawOp::Rect { x: x + bx.indent, y: top, w: (w - bx.indent).max(1.0), h: box_h, fill: bg });
+        under.push(DrawOp::Rect {
+            x: x + bx.indent,
+            y: top,
+            w: (w - bx.indent).max(1.0),
+            h: box_h,
+            fill: bg,
+        });
     }
     if let Some((bw, color)) = bx.border {
         let (bx0, by0, bw_total, bh) = (x + bx.indent, top, (w - bx.indent).max(1.0), box_h);
-        under.push(DrawOp::Rect { x: bx0, y: by0, w: bw_total, h: bw, fill: color });
-        under.push(DrawOp::Rect { x: bx0, y: by0 + bh - bw, w: bw_total, h: bw, fill: color });
-        under.push(DrawOp::Rect { x: bx0, y: by0, w: bw, h: bh, fill: color });
-        under.push(DrawOp::Rect { x: bx0 + bw_total - bw, y: by0, w: bw, h: bh, fill: color });
+        under.push(DrawOp::Rect {
+            x: bx0,
+            y: by0,
+            w: bw_total,
+            h: bw,
+            fill: color,
+        });
+        under.push(DrawOp::Rect {
+            x: bx0,
+            y: by0 + bh - bw,
+            w: bw_total,
+            h: bw,
+            fill: color,
+        });
+        under.push(DrawOp::Rect {
+            x: bx0,
+            y: by0,
+            w: bw,
+            h: bh,
+            fill: color,
+        });
+        under.push(DrawOp::Rect {
+            x: bx0 + bw_total - bw,
+            y: by0,
+            w: bw,
+            h: bh,
+            fill: color,
+        });
     }
     if e.tag == "blockquote" {
         under.push(DrawOp::Rect {
@@ -797,7 +995,11 @@ fn layout_block(
             y: top,
             w: 3.0,
             h: box_h,
-            fill: Color { r: 153, g: 153, b: 153 },
+            fill: Color {
+                r: 153,
+                g: 153,
+                b: 153,
+            },
         });
     }
     if !under.is_empty() {
@@ -814,7 +1016,15 @@ fn layout_block(
 
 /// A table: rows from `tr` (directly or inside `thead`, `tbody`, `tfoot`), columns of equal width,
 /// a grid of thin lines. Returns the height of the table, without its margins.
-fn layout_table(ctx: &mut Ctx, e: &HtmlElement, x: f32, y: f32, w: f32, st: Style, depth: usize) -> f32 {
+fn layout_table(
+    ctx: &mut Ctx,
+    e: &HtmlElement,
+    x: f32,
+    y: f32,
+    w: f32,
+    st: Style,
+    depth: usize,
+) -> f32 {
     if depth > MAX_DEPTH {
         return 0.0;
     }
@@ -862,22 +1072,67 @@ fn layout_table(ctx: &mut Ctx, e: &HtmlElement, x: f32, y: f32, w: f32, st: Styl
             let mut dummy = Boxy::default();
             apply(&declarations(&cell.style), &mut cst, &mut dummy);
             let cx = x + ci as f32 * col_w;
-            let content = layout_children(ctx, &cell.children, cx + 4.0, cy + 4.0, (col_w - 8.0).max(1.0), cst, None, depth + 1);
+            let content = layout_children(
+                ctx,
+                &cell.children,
+                cx + 4.0,
+                cy + 4.0,
+                (col_w - 8.0).max(1.0),
+                cst,
+                None,
+                depth + 1,
+            );
             row_h = row_h.max(content + 8.0);
         }
-        let grid = Color { r: 153, g: 153, b: 153 };
+        let grid = Color {
+            r: 153,
+            g: 153,
+            b: 153,
+        };
         for ci in 0..ncols {
             let x0 = x + ci as f32 * col_w;
             let x1 = x0 + col_w;
-            ctx.push(DrawOp::Line { x1: x0, y1: cy, x2: x1, y2: cy, width: 1.0, color: grid });
-            ctx.push(DrawOp::Line { x1: x0, y1: cy + row_h, x2: x1, y2: cy + row_h, width: 1.0, color: grid });
-            ctx.push(DrawOp::Line { x1: x0, y1: cy, x2: x0, y2: cy + row_h, width: 1.0, color: grid });
+            ctx.push(DrawOp::Line {
+                x1: x0,
+                y1: cy,
+                x2: x1,
+                y2: cy,
+                width: 1.0,
+                color: grid,
+            });
+            ctx.push(DrawOp::Line {
+                x1: x0,
+                y1: cy + row_h,
+                x2: x1,
+                y2: cy + row_h,
+                width: 1.0,
+                color: grid,
+            });
+            ctx.push(DrawOp::Line {
+                x1: x0,
+                y1: cy,
+                x2: x0,
+                y2: cy + row_h,
+                width: 1.0,
+                color: grid,
+            });
         }
         cy += row_h;
     }
     if !cells.is_empty() {
         let x_end = x + ncols as f32 * col_w;
-        ctx.push(DrawOp::Line { x1: x_end, y1: y, x2: x_end, y2: cy, width: 1.0, color: Color { r: 153, g: 153, b: 153 } });
+        ctx.push(DrawOp::Line {
+            x1: x_end,
+            y1: y,
+            x2: x_end,
+            y2: cy,
+            width: 1.0,
+            color: Color {
+                r: 153,
+                g: 153,
+                b: 153,
+            },
+        });
     }
     cy - y
 }
@@ -887,11 +1142,20 @@ mod tests {
     use super::*;
 
     fn theme() -> Theme {
-        Theme { id: "light".into(), foreground: "#111111".into(), background: "#ffffff".into() }
+        Theme {
+            id: "light".into(),
+            foreground: "#111111".into(),
+            background: "#ffffff".into(),
+        }
     }
 
     fn el(tag: &str, style: &str, children: Vec<HtmlNode>) -> HtmlNode {
-        HtmlNode::Element(HtmlElement { tag: tag.into(), attrs: Vec::new(), style: style.into(), children })
+        HtmlNode::Element(HtmlElement {
+            tag: tag.into(),
+            attrs: Vec::new(),
+            style: style.into(),
+            children,
+        })
     }
 
     fn txt(s: &str) -> HtmlNode {
@@ -901,32 +1165,74 @@ mod tests {
     fn texts(l: &HtmlLayout) -> Vec<String> {
         l.ops
             .iter()
-            .filter_map(|op| if let DrawOp::Text { text, .. } = op { Some(text.clone()) } else { None })
+            .filter_map(|op| {
+                if let DrawOp::Text { text, .. } = op {
+                    Some(text.clone())
+                } else {
+                    None
+                }
+            })
             .collect()
     }
 
     #[test]
     fn colors_parse_in_three_forms_and_refuse_the_rest() {
-        assert_eq!(parse_color("#fff"), Some(Color { r: 255, g: 255, b: 255 }));
-        assert_eq!(parse_color("#1A2b3c"), Some(Color { r: 0x1a, g: 0x2b, b: 0x3c }));
-        assert_eq!(parse_color("Red").map(|c| c.hex()), Some("#dc2626".to_string()));
+        assert_eq!(
+            parse_color("#fff"),
+            Some(Color {
+                r: 255,
+                g: 255,
+                b: 255
+            })
+        );
+        assert_eq!(
+            parse_color("#1A2b3c"),
+            Some(Color {
+                r: 0x1a,
+                g: 0x2b,
+                b: 0x3c
+            })
+        );
+        assert_eq!(
+            parse_color("Red").map(|c| c.hex()),
+            Some("#dc2626".to_string())
+        );
         assert_eq!(parse_color("var(--rg-border)"), None);
         assert_eq!(parse_color("#zz0000"), None);
-        assert_eq!(parse_color("#é00"), None, "non-ASCII is refused, not sliced");
+        assert_eq!(
+            parse_color("#é00"),
+            None,
+            "non-ASCII is refused, not sliced"
+        );
     }
 
     #[test]
     fn words_wrap_within_the_width_and_keep_their_order() {
-        let doc = HtmlDocument { nodes: vec![el("p", "", vec![txt("one two three four five six seven eight nine ten")])] };
+        let doc = HtmlDocument {
+            nodes: vec![el(
+                "p",
+                "",
+                vec![txt("one two three four five six seven eight nine ten")],
+            )],
+        };
         let narrow = OwnLayout.layout(&doc, 80.0, &theme());
         let wide = OwnLayout.layout(&doc, 2000.0, &theme());
         let t = texts(&narrow);
-        assert_eq!(t.join(" "), "one two three four five six seven eight nine ten");
+        assert_eq!(
+            t.join(" "),
+            "one two three four five six seven eight nine ten"
+        );
         assert!(narrow.height > wide.height, "narrow wraps to more lines");
         let baselines: std::collections::BTreeSet<u32> = narrow
             .ops
             .iter()
-            .filter_map(|op| if let DrawOp::Text { y, .. } = op { Some((*y * 100.0) as u32) } else { None })
+            .filter_map(|op| {
+                if let DrawOp::Text { y, .. } = op {
+                    Some((*y * 100.0) as u32)
+                } else {
+                    None
+                }
+            })
             .collect();
         assert!(baselines.len() > 1);
     }
@@ -934,14 +1240,49 @@ mod tests {
     #[test]
     fn inline_styles_keep_the_space_rule_of_html() {
         let doc = HtmlDocument {
-            nodes: vec![el("p", "", vec![txt("a "), el("strong", "", vec![txt("b")]), txt("c"), txt(" d")])],
+            nodes: vec![el(
+                "p",
+                "",
+                vec![
+                    txt("a "),
+                    el("strong", "", vec![txt("b")]),
+                    txt("c"),
+                    txt(" d"),
+                ],
+            )],
         };
         let l = OwnLayout.layout(&doc, 500.0, &theme());
         assert_eq!(texts(&l), vec!["a", "b", "c", "d"]);
-        let faces: Vec<Face> = l.ops.iter().filter_map(|op| if let DrawOp::Text { face, .. } = op { Some(*face) } else { None }).collect();
-        assert_eq!(faces, vec![Face::Regular, Face::Bold, Face::Regular, Face::Regular]);
-        let xs: Vec<f32> = l.ops.iter().filter_map(|op| if let DrawOp::Text { x, .. } = op { Some(*x) } else { None }).collect();
-        assert!(xs[1] > xs[0] && xs[2] > xs[1], "b comes after a, c right after b with no space");
+        let faces: Vec<Face> = l
+            .ops
+            .iter()
+            .filter_map(|op| {
+                if let DrawOp::Text { face, .. } = op {
+                    Some(*face)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(
+            faces,
+            vec![Face::Regular, Face::Bold, Face::Regular, Face::Regular]
+        );
+        let xs: Vec<f32> = l
+            .ops
+            .iter()
+            .filter_map(|op| {
+                if let DrawOp::Text { x, .. } = op {
+                    Some(*x)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert!(
+            xs[1] > xs[0] && xs[2] > xs[1],
+            "b comes after a, c right after b with no space"
+        );
     }
 
     #[test]
@@ -950,44 +1291,82 @@ mod tests {
         let doc = HtmlDocument {
             nodes: vec![
                 el("ol", "", vec![li("first"), li("second")]),
-                el("table", "", vec![el("tr", "", vec![el("th", "", vec![txt("h")]), el("td", "", vec![txt("v")])])]),
+                el(
+                    "table",
+                    "",
+                    vec![el(
+                        "tr",
+                        "",
+                        vec![el("th", "", vec![txt("h")]), el("td", "", vec![txt("v")])],
+                    )],
+                ),
             ],
         };
         let l = OwnLayout.layout(&doc, 400.0, &theme());
         let t = texts(&l);
-        assert!(t.contains(&"1.".to_string()) && t.contains(&"2.".to_string()), "{t:?}");
+        assert!(
+            t.contains(&"1.".to_string()) && t.contains(&"2.".to_string()),
+            "{t:?}"
+        );
         assert!(t.contains(&"h".to_string()) && t.contains(&"v".to_string()));
-        let lines = l.ops.iter().filter(|op| matches!(op, DrawOp::Line { .. })).count();
-        assert_eq!(lines, 7, "three lines per cell for two cells, and one right edge");
+        let lines = l
+            .ops
+            .iter()
+            .filter(|op| matches!(op, DrawOp::Line { .. }))
+            .count();
+        assert_eq!(
+            lines, 7,
+            "three lines per cell for two cells, and one right edge"
+        );
     }
 
     #[test]
     fn a_background_is_drawn_behind_its_text() {
         let doc = HtmlDocument {
-            nodes: vec![el("div", "background-color: #ff0000; padding: 4px", vec![txt("x")])],
+            nodes: vec![el(
+                "div",
+                "background-color: #ff0000; padding: 4px",
+                vec![txt("x")],
+            )],
         };
         let l = OwnLayout.layout(&doc, 200.0, &theme());
-        let rect_at = l.ops.iter().position(|op| matches!(op, DrawOp::Rect { .. })).expect("rect");
-        let text_at = l.ops.iter().position(|op| matches!(op, DrawOp::Text { .. })).expect("text");
+        let rect_at = l
+            .ops
+            .iter()
+            .position(|op| matches!(op, DrawOp::Rect { .. }))
+            .expect("rect");
+        let text_at = l
+            .ops
+            .iter()
+            .position(|op| matches!(op, DrawOp::Text { .. }))
+            .expect("text");
         assert!(rect_at < text_at);
     }
 
     #[test]
     fn layout_is_deterministic_and_svg_escapes_text() {
-        let doc = HtmlDocument { nodes: vec![el("p", "", vec![txt("a < b & \"c\"")])] };
+        let doc = HtmlDocument {
+            nodes: vec![el("p", "", vec![txt("a < b & \"c\"")])],
+        };
         let a = OwnLayout.layout(&doc, 300.0, &theme());
         let b = OwnLayout.layout(&doc, 300.0, &theme());
         assert_eq!(a, b);
         assert_eq!(a.svg(), b.svg());
         // Words are separate text elements, so each escaped character is checked on its own.
-        assert!(a.svg().contains("&lt;") && a.svg().contains("&amp;") && a.svg().contains("&quot;c&quot;"));
+        assert!(
+            a.svg().contains("&lt;")
+                && a.svg().contains("&amp;")
+                && a.svg().contains("&quot;c&quot;")
+        );
         assert!(!a.svg().contains("<b "));
     }
 
     #[test]
     fn the_operation_cap_truncates_instead_of_growing() {
         let words: String = (0..(MAX_OPS + 10)).map(|_| "w ").collect();
-        let doc = HtmlDocument { nodes: vec![el("p", "", vec![txt(&words)])] };
+        let doc = HtmlDocument {
+            nodes: vec![el("p", "", vec![txt(&words)])],
+        };
         let l = OwnLayout.layout(&doc, 100_000.0, &theme());
         assert!(l.ops.len() <= MAX_OPS);
         assert!(l.truncated);
@@ -996,7 +1375,9 @@ mod tests {
     #[test]
     fn the_name_and_the_bad_width_are_safe() {
         assert_eq!(OwnLayout.name(), "own-layout-1");
-        let doc = HtmlDocument { nodes: vec![txt("x")] };
+        let doc = HtmlDocument {
+            nodes: vec![txt("x")],
+        };
         let l = OwnLayout.layout(&doc, f32::NAN, &theme());
         assert_eq!(l.width, 1.0);
         assert!(l.height.is_finite());

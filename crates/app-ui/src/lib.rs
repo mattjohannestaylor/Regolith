@@ -9,36 +9,38 @@
 
 #![forbid(unsafe_code)]
 
-pub mod contract;
 mod applog;
+pub mod blockviews;
 mod catalog;
+pub mod clock;
+pub mod contract;
 mod filetree;
+pub mod foldstore;
 mod fonts;
+pub mod graphfilter;
 mod i18nscan;
 mod icons;
 mod motion;
 mod outline;
-mod print;
-pub mod blockviews;
-pub mod foldstore;
-pub mod graphfilter;
 pub mod panes;
 pub mod pdfview;
-pub mod clock;
-pub mod sync;
-pub mod tabs;
+mod print;
 pub mod printing;
 mod rasterpolicy;
 mod shell;
+pub mod sync;
+pub mod tabs;
 // Only the window build draws the graph; the headless build still compiles it and runs its unit tests.
+mod graphnav;
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
 mod graphview;
-mod graphnav;
 mod templates;
 #[cfg(feature = "window")]
 mod window;
 
-pub use applog::{AppLog, KEEP_RUNS, default_log_dir, describe_key, install_panic_hook, user_settings_path};
+pub use applog::{
+    AppLog, KEEP_RUNS, default_log_dir, describe_key, install_panic_hook, user_settings_path,
+};
 pub use catalog::english_catalog;
 pub use contract::*;
 pub use filetree::*;

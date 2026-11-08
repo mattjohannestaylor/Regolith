@@ -19,13 +19,20 @@ use std::path::PathBuf;
 /// platform's state folder instead.
 #[cfg(feature = "window")]
 fn repo_logs() -> Option<PathBuf> {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").canonicalize().ok()?;
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .canonicalize()
+        .ok()?;
     (repo.join("Cargo.toml").is_file() && repo.join("crates").is_dir()).then(|| repo.join("Logs"))
 }
 
 // Without the window the flags are parsed and then ignored (the headless binary only prints a message), so
 // `dark` and `log_dir` are assigned and never read there.
-#[cfg_attr(not(feature = "window"), allow(unused_variables, unused_imports, unused_assignments))]
+#[cfg_attr(
+    not(feature = "window"),
+    allow(unused_variables, unused_imports, unused_assignments)
+)]
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") {
@@ -43,36 +50,52 @@ fn main() {
             "--dark" => dark = true,
             "--new-window" => new_window = true,
             "--log-dir" => log_dir = rest.next().map(PathBuf::from),
-            other if !other.starts_with("--") && root.is_none() => root = Some(PathBuf::from(other)),
+            other if !other.starts_with("--") && root.is_none() => {
+                root = Some(PathBuf::from(other))
+            }
             _ => {}
         }
     }
-    let root: PathBuf = root.unwrap_or_else(|| std::env::current_dir().expect("the current folder is readable"));
+    let root: PathBuf =
+        root.unwrap_or_else(|| std::env::current_dir().expect("the current folder is readable"));
     // Where this run's log goes: --log-dir, then REGOLITH_LOG_DIR, then `Logs` in the repository root,
     // then the platform's state folder (chosen inside the window crate).
     #[cfg(feature = "window")]
     let log_dir = log_dir
-        .or_else(|| std::env::var_os("REGOLITH_LOG_DIR").filter(|d| !d.is_empty()).map(PathBuf::from))
+        .or_else(|| {
+            std::env::var_os("REGOLITH_LOG_DIR")
+                .filter(|d| !d.is_empty())
+                .map(PathBuf::from)
+        })
         .or_else(repo_logs);
 
     // One instance per user (REQ-WIN-4): a second launch hands its request to the running one and ends here. The
     // endpoint is an OS local socket, so nothing is written into the vault.
     #[cfg(feature = "window")]
     let instance = {
-        use regolith_markdown_workspace::{Instance, InstanceOptions, LaunchRequest, acquire_instance};
+        use regolith_markdown_workspace::{
+            Instance, InstanceOptions, LaunchRequest, acquire_instance,
+        };
         let options = InstanceOptions {
             runtime_dir: std::env::var_os("XDG_RUNTIME_DIR")
                 .filter(|d| !d.is_empty())
                 .map(PathBuf::from)
                 .unwrap_or_else(std::env::temp_dir),
-            user: std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_else(|_| "user".to_string()),
+            user: std::env::var("USER")
+                .or_else(|_| std::env::var("USERNAME"))
+                .unwrap_or_else(|_| "user".to_string()),
         };
-        let request = LaunchRequest { vault: Some(root.canonicalize().unwrap_or_else(|_| root.clone())), new_window };
+        let request = LaunchRequest {
+            vault: Some(root.canonicalize().unwrap_or_else(|_| root.clone())),
+            new_window,
+        };
         match acquire_instance(&options, &request) {
             Ok(Instance::Forwarded) => return,
             Ok(Instance::Primary(primary)) => Some(primary),
             Err(e) => {
-                eprintln!("regolith: single-instance handoff unavailable ({e:?}); starting a separate instance");
+                eprintln!(
+                    "regolith: single-instance handoff unavailable ({e:?}); starting a separate instance"
+                );
                 None
             }
         }
@@ -80,7 +103,11 @@ fn main() {
 
     #[cfg(feature = "window")]
     regolith_markdown_app_ui::run_window(
-        regolith_markdown_app_ui::LaunchOptions { vault_root: root, dark, log_dir },
+        regolith_markdown_app_ui::LaunchOptions {
+            vault_root: root,
+            dark,
+            log_dir,
+        },
         instance,
     );
 

@@ -36,7 +36,12 @@ fn state_dir() -> Option<PathBuf> {
 
 #[cfg(target_os = "macos")]
 fn state_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library").join("Application Support").join("Regolith"))
+    std::env::var_os("HOME").map(|h| {
+        PathBuf::from(h)
+            .join("Library")
+            .join("Application Support")
+            .join("Regolith")
+    })
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
@@ -45,7 +50,12 @@ fn state_dir() -> Option<PathBuf> {
         .filter(|d| !d.is_empty())
         .map(|d| PathBuf::from(d).join("regolith"))
         .or_else(|| {
-            std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("state").join("regolith"))
+            std::env::var_os("HOME").map(|h| {
+                PathBuf::from(h)
+                    .join(".local")
+                    .join("state")
+                    .join("regolith")
+            })
         })
 }
 
@@ -107,7 +117,11 @@ impl AppLog {
         let stem = format!("regolith-{day}_{}", time[..8].replace(':', ""));
         let mut last_error = None;
         for n in 0..100 {
-            let name = if n == 0 { format!("{stem}.log") } else { format!("{stem}-{}.log", n + 1) };
+            let name = if n == 0 {
+                format!("{stem}.log")
+            } else {
+                format!("{stem}-{}.log", n + 1)
+            };
             let path = dir.join(name);
             match OpenOptions::new().create_new(true).append(true).open(&path) {
                 Ok(file) => {
@@ -166,7 +180,14 @@ pub fn install_panic_hook(log: Arc<AppLog>) {
 
 /// A keystroke as the log writes it. A plain typed character is not written, only that one was typed;
 /// anything with a modifier, and every named key (enter, backspace, arrows...), is.
-pub fn describe_key(key: &str, control: bool, alt: bool, platform: bool, function: bool, unparsed: &str) -> String {
+pub fn describe_key(
+    key: &str,
+    control: bool,
+    alt: bool,
+    platform: bool,
+    function: bool,
+    unparsed: &str,
+) -> String {
     if !(control || alt || platform || function) && key.chars().count() == 1 {
         "(a character)".to_string()
     } else {

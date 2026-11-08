@@ -47,7 +47,9 @@ fn state_of(layout: &VaultLayout, note: &VaultPath) -> NoteFoldState {
 /// The fold state of `note`, or none when the file is absent or cannot be read. A reader that fails must not stop
 /// the note from opening, so the error is not returned here.
 pub fn load_folds(root: &Path, note: &VaultPath) -> NoteFoldState {
-    read_layout(root).map(|layout| state_of(&layout, note)).unwrap_or_default()
+    read_layout(root)
+        .map(|layout| state_of(&layout, note))
+        .unwrap_or_default()
 }
 
 /// Store `state` as the fold state of `note`. Returns the reason when nothing could be written, so the caller can
@@ -77,19 +79,32 @@ mod tests {
     }
 
     fn headings(items: &[&str]) -> NoteFoldState {
-        NoteFoldState { headings: items.iter().map(|s| s.to_string()).collect(), callouts: Vec::new() }
+        NoteFoldState {
+            headings: items.iter().map(|s| s.to_string()).collect(),
+            callouts: Vec::new(),
+        }
     }
 
     #[test]
     fn folds_are_saved_and_read_back_for_the_right_note() {
         let dir = TempDir::new("foldstore").expect("tempdir");
         let root = dir.path();
-        assert_eq!(load_folds(root, &note("a.md")), NoteFoldState::default(), "no file, no folds");
+        assert_eq!(
+            load_folds(root, &note("a.md")),
+            NoteFoldState::default(),
+            "no file, no folds"
+        );
         save_folds(root, &note("a.md"), headings(&["## Intro"])).unwrap();
         save_folds(root, &note("b.md"), headings(&["# Other"])).unwrap();
         assert_eq!(load_folds(root, &note("a.md")), headings(&["## Intro"]));
         assert_eq!(load_folds(root, &note("b.md")), headings(&["# Other"]));
-        assert!(!root.join(STATE_DIR).join(format!("{STATE_FILE}.tmp")).exists(), "the temporary file is renamed");
+        assert!(
+            !root
+                .join(STATE_DIR)
+                .join(format!("{STATE_FILE}.tmp"))
+                .exists(),
+            "the temporary file is renamed"
+        );
     }
 
     #[test]
@@ -99,8 +114,14 @@ mod tests {
         let state = NoteFoldState {
             headings: vec![],
             callouts: vec![
-                CalloutFold { key: "> [!NOTE] Tip".to_string(), collapsed: true },
-                CalloutFold { key: "> [!WARNING] Careful".to_string(), collapsed: false },
+                CalloutFold {
+                    key: "> [!NOTE] Tip".to_string(),
+                    collapsed: true,
+                },
+                CalloutFold {
+                    key: "> [!WARNING] Careful".to_string(),
+                    collapsed: false,
+                },
             ],
         };
         save_folds(root, &note("a.md"), state.clone()).unwrap();
@@ -115,7 +136,10 @@ mod tests {
         let bad = "[[[ not the layout format\n";
         std::fs::write(root.join(STATE_DIR).join(STATE_FILE), bad).unwrap();
         assert!(save_folds(root, &note("a.md"), headings(&["## Intro"])).is_err());
-        assert_eq!(std::fs::read_to_string(root.join(STATE_DIR).join(STATE_FILE)).unwrap(), bad);
+        assert_eq!(
+            std::fs::read_to_string(root.join(STATE_DIR).join(STATE_FILE)).unwrap(),
+            bad
+        );
     }
 
     #[test]
@@ -129,6 +153,10 @@ mod tests {
         let marked = format!("{}# marker\n", std::fs::read_to_string(&path).unwrap());
         std::fs::write(&path, &marked).unwrap();
         save_folds(root, &note("a.md"), headings(&["## Intro"])).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), marked, "the same folds were not written again");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            marked,
+            "the same folds were not written again"
+        );
     }
 }

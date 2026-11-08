@@ -10,14 +10,17 @@
 #![forbid(unsafe_code)]
 
 pub mod contract;
-pub mod writer;
 #[cfg(feature = "hayro")]
 mod hayro_backend;
 mod json;
 mod logic;
+pub mod writer;
 
 pub use contract::*;
-pub use writer::{MinimalPdfWriter, PathSeg, PdfFont, PdfOp, PdfPage, PdfRgb, PdfWriteError, PdfWriter, pdf_string, winansi};
+pub use writer::{
+    MinimalPdfWriter, PathSeg, PdfFont, PdfOp, PdfPage, PdfRgb, PdfWriteError, PdfWriter,
+    pdf_string, winansi,
+};
 
 #[cfg(feature = "hayro")]
 pub use hayro_backend::HayroBackend;

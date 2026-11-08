@@ -233,7 +233,11 @@ fn parse_moment(format: &str, text: &str) -> Option<CivilDate> {
                 }
                 "YY" => {
                     let (n, r) = take_digits(rest, 2, 2)?;
-                    year = Some(if n > 68 { 1900 + n as i32 } else { 2000 + n as i32 });
+                    year = Some(if n > 68 {
+                        1900 + n as i32
+                    } else {
+                        2000 + n as i32
+                    });
                     rest = r;
                 }
                 "MM" => {
@@ -296,7 +300,11 @@ fn parse_moment(format: &str, text: &str) -> Option<CivilDate> {
 }
 
 fn take_digits(text: &str, min: usize, max: usize) -> Option<(u32, &str)> {
-    let n = text.bytes().take(max).take_while(u8::is_ascii_digit).count();
+    let n = text
+        .bytes()
+        .take(max)
+        .take_while(u8::is_ascii_digit)
+        .count();
     if n < min {
         return None;
     }
@@ -305,7 +313,10 @@ fn take_digits(text: &str, min: usize, max: usize) -> Option<(u32, &str)> {
 }
 
 /// Path of the daily note for `date` (REQ-DAILY-1).
-pub(crate) fn daily_path(settings: &DailySettings, date: CivilDate) -> Result<VaultPath, VaultError> {
+pub(crate) fn daily_path(
+    settings: &DailySettings,
+    date: CivilDate,
+) -> Result<VaultPath, VaultError> {
     if !is_valid(date) {
         return Err(VaultError::InvalidPath(format!(
             "{}-{:02}-{:02}",

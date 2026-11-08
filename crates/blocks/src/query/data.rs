@@ -125,7 +125,11 @@ fn split_path(path: &str) -> (String, String, String) {
         None => (String::new(), path),
     };
     match file.rfind('.') {
-        Some(i) if i > 0 => (folder, file[..i].to_string(), file[i + 1..].to_ascii_lowercase()),
+        Some(i) if i > 0 => (
+            folder,
+            file[..i].to_string(),
+            file[i + 1..].to_ascii_lowercase(),
+        ),
         _ => (folder, file.to_string(), String::new()),
     }
 }
@@ -192,7 +196,12 @@ impl QueryData for IndexData<'_> {
                 let (folder, name, ext) = split_path(&n.path);
                 let out = self.index.links_from(&n.path);
                 NoteRow {
-                    props: self.index.properties(&n.path).into_iter().map(|p| (p.key, prop_value(p.value))).collect(),
+                    props: self
+                        .index
+                        .properties(&n.path)
+                        .into_iter()
+                        .map(|p| (p.key, prop_value(p.value)))
+                        .collect(),
                     links_out: out.len(),
                     unresolved_links: out.iter().filter(|l| l.target.is_none()).count(),
                     links_in: self.index.links_to(&n.path).len(),
@@ -221,10 +230,21 @@ impl QueryData for IndexData<'_> {
         tasks_from_rows(&rows)
             .into_iter()
             .map(|t| {
-                let hs = headings.entry(t.path.clone()).or_insert_with(|| self.index.headings(&t.path));
-                let heading = hs.iter().filter(|h| h.range.start <= t.line_start).next_back().map(|h| h.text.clone());
+                let hs = headings
+                    .entry(t.path.clone())
+                    .or_insert_with(|| self.index.headings(&t.path));
+                let heading = hs
+                    .iter()
+                    .filter(|h| h.range.start <= t.line_start)
+                    .next_back()
+                    .map(|h| h.text.clone());
                 let (folder, name, _) = split_path(&t.path);
-                TaskItem { indexed: t, name, folder, heading }
+                TaskItem {
+                    indexed: t,
+                    name,
+                    folder,
+                    heading,
+                }
             })
             .collect()
     }
@@ -258,7 +278,11 @@ impl QueryData for IndexData<'_> {
         let mut out = Vec::new();
         for n in self.index.notes() {
             for h in self.index.headings(&n.path) {
-                out.push(HeadingItem { text: h.text, level: h.level, path: n.path.clone() });
+                out.push(HeadingItem {
+                    text: h.text,
+                    level: h.level,
+                    path: n.path.clone(),
+                });
             }
         }
         out
@@ -291,7 +315,10 @@ pub fn tag_items<'a>(lists: impl Iterator<Item = &'a [String]>) -> Vec<TagItem> 
             table.entry((*t).to_string()).or_insert((0, 0)).0 += 1;
         }
     }
-    table.into_iter().map(|(tag, (notes, count))| TagItem { tag, count, notes }).collect()
+    table
+        .into_iter()
+        .map(|(tag, (notes, count))| TagItem { tag, count, notes })
+        .collect()
 }
 
 /// A [`QueryData`] that holds its rows. The rows must already be in the orders the trait names.
@@ -343,11 +370,26 @@ mod tests {
 
     #[test]
     fn paths_split_into_folder_name_and_extension() {
-        assert_eq!(split_path("a/b/Note.MD"), ("a/b".into(), "Note".into(), "md".into()));
-        assert_eq!(split_path("Note.md"), (String::new(), "Note".into(), "md".into()));
-        assert_eq!(split_path("a/.hidden"), ("a".into(), ".hidden".into(), String::new()));
-        assert_eq!(split_path("a/noext"), ("a".into(), "noext".into(), String::new()));
-        assert_eq!(split_path("a.b/c.d.md"), ("a.b".into(), "c.d".into(), "md".into()));
+        assert_eq!(
+            split_path("a/b/Note.MD"),
+            ("a/b".into(), "Note".into(), "md".into())
+        );
+        assert_eq!(
+            split_path("Note.md"),
+            (String::new(), "Note".into(), "md".into())
+        );
+        assert_eq!(
+            split_path("a/.hidden"),
+            ("a".into(), ".hidden".into(), String::new())
+        );
+        assert_eq!(
+            split_path("a/noext"),
+            ("a".into(), "noext".into(), String::new())
+        );
+        assert_eq!(
+            split_path("a.b/c.d.md"),
+            ("a.b".into(), "c.d".into(), "md".into())
+        );
     }
 
     #[test]
@@ -359,8 +401,17 @@ mod tests {
             vec!["work/other/deep".into()],
         ];
         let items = tag_items(lists.iter().map(Vec::as_slice));
-        let get = |t: &str| items.iter().find(|i| i.tag == t).map(|i| (i.notes, i.count));
-        assert_eq!(get("work"), Some((1, 3)), "one note carries it, three notes carry it or a child");
+        let get = |t: &str| {
+            items
+                .iter()
+                .find(|i| i.tag == t)
+                .map(|i| (i.notes, i.count))
+        };
+        assert_eq!(
+            get("work"),
+            Some((1, 3)),
+            "one note carries it, three notes carry it or a child"
+        );
         assert_eq!(get("work/sub"), Some((2, 2)));
         assert_eq!(get("work/other"), Some((0, 1)));
         assert_eq!(get("work/other/deep"), Some((1, 1)));
@@ -373,7 +424,14 @@ mod tests {
 
     #[test]
     fn open_means_neither_done_nor_cancelled() {
-        for (c, open) in [(' ', true), ('/', true), ('>', true), ('x', false), ('X', false), ('-', false)] {
+        for (c, open) in [
+            (' ', true),
+            ('/', true),
+            ('>', true),
+            ('x', false),
+            ('X', false),
+            ('-', false),
+        ] {
             assert_eq!(is_open(c), open, "{c:?}");
         }
     }
@@ -382,18 +440,47 @@ mod tests {
     fn property_values_map_to_query_values() {
         assert_eq!(prop_value(PropertyValue::Number(3.0)), Value::Num(3.0));
         assert_eq!(prop_value(PropertyValue::Checkbox(true)), Value::Bool(true));
-        assert_eq!(prop_value(PropertyValue::List(vec!["a".into()])), Value::List(vec!["a".into()]));
-        assert_eq!(prop_value(PropertyValue::Date("2026-10-29".into())), Value::Date(Date { year: 2026, month: 10, day: 29 }));
-        assert_eq!(prop_value(PropertyValue::DateTime("2026-10-29T08:30".into())), Value::Date(Date { year: 2026, month: 10, day: 29 }));
-        assert_eq!(prop_value(PropertyValue::Date("not a date".into())), Value::Text("not a date".into()));
-        assert_eq!(prop_value(PropertyValue::Other("x".into())), Value::Text("x".into()));
+        assert_eq!(
+            prop_value(PropertyValue::List(vec!["a".into()])),
+            Value::List(vec!["a".into()])
+        );
+        assert_eq!(
+            prop_value(PropertyValue::Date("2026-10-29".into())),
+            Value::Date(Date {
+                year: 2026,
+                month: 10,
+                day: 29
+            })
+        );
+        assert_eq!(
+            prop_value(PropertyValue::DateTime("2026-10-29T08:30".into())),
+            Value::Date(Date {
+                year: 2026,
+                month: 10,
+                day: 29
+            })
+        );
+        assert_eq!(
+            prop_value(PropertyValue::Date("not a date".into())),
+            Value::Text("not a date".into())
+        );
+        assert_eq!(
+            prop_value(PropertyValue::Other("x".into())),
+            Value::Text("x".into())
+        );
     }
 
     #[test]
     fn fragments_are_written_as_text() {
         assert_eq!(fragment_text(&None), "");
-        assert_eq!(fragment_text(&Some(LinkFragment::Heading(vec!["A".into(), "B".into()]))), "A > B");
-        assert_eq!(fragment_text(&Some(LinkFragment::Block("x1".into()))), "^x1");
+        assert_eq!(
+            fragment_text(&Some(LinkFragment::Heading(vec!["A".into(), "B".into()]))),
+            "A > B"
+        );
+        assert_eq!(
+            fragment_text(&Some(LinkFragment::Block("x1".into()))),
+            "^x1"
+        );
         assert_eq!(fragment_text(&Some(LinkFragment::Page(3))), "page=3");
     }
 }

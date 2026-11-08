@@ -121,7 +121,11 @@ impl VaultImpl {
                 if VaultPath::new(&rel).is_err() {
                     continue;
                 }
-                let meta = match self.fs.metadata(&self.root.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR))) {
+                let meta = match self.fs.metadata(
+                    &self
+                        .root
+                        .join(rel.replace('/', std::path::MAIN_SEPARATOR_STR)),
+                ) {
                     Ok(m) => m,
                     Err(_) => continue,
                 };
@@ -300,8 +304,14 @@ impl VaultImpl {
     }
 
     fn relative_to_root(&self, abs: &Path) -> Option<String> {
-        let root = self.fs.canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
-        let rel = abs.strip_prefix(&root).ok().or_else(|| abs.strip_prefix(&self.root).ok())?;
+        let root = self
+            .fs
+            .canonicalize(&self.root)
+            .unwrap_or_else(|_| self.root.clone());
+        let rel = abs
+            .strip_prefix(&root)
+            .ok()
+            .or_else(|| abs.strip_prefix(&self.root).ok())?;
         let parts: Vec<String> = rel
             .components()
             .map(|c| c.as_os_str().to_string_lossy().into_owned())
@@ -357,8 +367,10 @@ impl VaultImpl {
         }
         if let Ok(link_meta) = self.fs.metadata(&self.abs(path)) {
             if !self.ignored(path.as_str()) {
-                self.known
-                    .insert(path.as_str().to_string(), (link_meta.size, link_meta.mtime_ns));
+                self.known.insert(
+                    path.as_str().to_string(),
+                    (link_meta.size, link_meta.mtime_ns),
+                );
             }
         }
         Ok(SaveOutcome::Saved(fp))
@@ -422,7 +434,11 @@ impl Vault for VaultImpl {
             out.push(FileEntry {
                 path: vp,
                 kind,
-                size: if kind == FileKind::Folder { 0 } else { meta.size },
+                size: if kind == FileKind::Folder {
+                    0
+                } else {
+                    meta.size
+                },
             });
         }
         Ok(out)
@@ -567,7 +583,11 @@ impl RecoveryStore for VaultImpl {
 }
 
 /// Relation of a recovery snapshot to the file on disk (used by `recovery`).
-pub(crate) fn relation(vault: &VaultImpl, path: &VaultPath, base: Option<&Fingerprint>) -> RecoveryRelation {
+pub(crate) fn relation(
+    vault: &VaultImpl,
+    path: &VaultPath,
+    base: Option<&Fingerprint>,
+) -> RecoveryRelation {
     match vault.fingerprint(path) {
         Err(_) => RecoveryRelation::DiskMissing,
         Ok(now) => match base {

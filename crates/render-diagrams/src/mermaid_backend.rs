@@ -45,7 +45,10 @@ fn attribute(svg: &str, name: &str) -> Option<String> {
 }
 
 fn number(text: &str) -> Option<f32> {
-    let digits: String = text.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    let digits: String = text
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
     digits.parse::<f32>().ok()
 }
 
@@ -69,7 +72,10 @@ pub(crate) fn svg_size(svg: &str) -> Option<(f32, f32)> {
 /// A line number in an error message such as `line 3`, if there is one.
 pub(crate) fn line_in(message: &str) -> Option<u32> {
     let at = message.to_lowercase().find("line ")? + 5;
-    let digits: String = message[at..].chars().take_while(char::is_ascii_digit).collect();
+    let digits: String = message[at..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
     digits.parse::<u32>().ok().filter(|n| *n > 0)
 }
 
@@ -125,7 +131,12 @@ impl Renderer for MermaidBackend {
         })
     }
 
-    fn render_math(&self, _tex: &str, _display: bool, _theme: &Theme) -> Result<Rendered, RenderError> {
+    fn render_math(
+        &self,
+        _tex: &str,
+        _display: bool,
+        _theme: &Theme,
+    ) -> Result<Rendered, RenderError> {
         Err(RenderError {
             kind: ErrorKind::Unsupported,
             message: "math rendering is not available in this build".to_string(),
@@ -141,8 +152,14 @@ mod tests {
 
     #[test]
     fn svg_sizes_come_from_the_view_box_or_the_attributes() {
-        assert_eq!(svg_size("<svg viewBox=\"0 0 120.5 40\" xmlns=\"x\"><g/></svg>"), Some((120.5, 40.0)));
-        assert_eq!(svg_size("<svg width=\"80px\" height=\"20\"></svg>"), Some((80.0, 20.0)));
+        assert_eq!(
+            svg_size("<svg viewBox=\"0 0 120.5 40\" xmlns=\"x\"><g/></svg>"),
+            Some((120.5, 40.0))
+        );
+        assert_eq!(
+            svg_size("<svg width=\"80px\" height=\"20\"></svg>"),
+            Some((80.0, 20.0))
+        );
         assert_eq!(svg_size("<svg></svg>"), None);
     }
 

@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use crate::contract::{
     Date, DateField, MetadataChange, Priority, QuickAddOptions, Recurrence, Task, TaskError,
-    TextEdit, Toggled, ToggleOptions, WriterFormat,
+    TextEdit, ToggleOptions, Toggled, WriterFormat,
 };
 use crate::dates::{format_date, from_days, next, parse_date, parse_rule, to_days};
 
@@ -55,8 +55,19 @@ struct Analysis {
 fn is_marker_emoji(c: char) -> bool {
     matches!(
         c,
-        DUE | START | SCHEDULED | CREATED | DONE | CANCELLED | REPEAT | HIGHEST | HIGH | MEDIUM
-            | LOW | LOWEST | ID | DEPENDS
+        DUE | START
+            | SCHEDULED
+            | CREATED
+            | DONE
+            | CANCELLED
+            | REPEAT
+            | HIGHEST
+            | HIGH
+            | MEDIUM
+            | LOW
+            | LOWEST
+            | ID
+            | DEPENDS
     )
 }
 
@@ -284,7 +295,11 @@ fn analyze(line: &str) -> Option<Analysis> {
             } else if c == ID {
                 let ws = body[j..].len() - body[j..].trim_start().len();
                 let ts = j + ws;
-                let len = body[ts..].chars().take_while(|&x| is_id_char(x)).map(char::len_utf8).sum::<usize>();
+                let len = body[ts..]
+                    .chars()
+                    .take_while(|&x| is_id_char(x))
+                    .map(char::len_utf8)
+                    .sum::<usize>();
                 if len > 0 && task.id.is_none() {
                     task.id = Some(body[ts..ts + len].to_string());
                     spans.push(Span {
@@ -407,7 +422,8 @@ fn tags_in(text: &str) -> Vec<String> {
                 .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '/'))
                 .collect();
             let name = name.trim_end_matches('/').to_string();
-            if !name.is_empty() && !name.chars().all(|c| c.is_ascii_digit()) && !out.contains(&name) {
+            if !name.is_empty() && !name.chars().all(|c| c.is_ascii_digit()) && !out.contains(&name)
+            {
                 out.push(name);
             }
         }
@@ -474,7 +490,9 @@ pub(crate) fn set_meta(
     let existing = analysis.spans.iter().find(|s| s.slot == slot);
     let removal = matches!(
         change,
-        MetadataChange::Date(_, None) | MetadataChange::Priority(None) | MetadataChange::Recurrence(None)
+        MetadataChange::Date(_, None)
+            | MetadataChange::Priority(None)
+            | MetadataChange::Recurrence(None)
     );
     match (existing, removal) {
         (Some(span), true) => Ok(remove_span(line, &span.range)),
@@ -483,7 +501,12 @@ pub(crate) fn set_meta(
             let inline = span.inline_key.is_some();
             let text = render_slot(inline, span.inline_key.as_deref(), change)
                 .ok_or(TaskError::NotATask)?;
-            Ok(format!("{}{}{}", &line[..span.range.start], text, &line[span.range.end..]))
+            Ok(format!(
+                "{}{}{}",
+                &line[..span.range.start],
+                text,
+                &line[span.range.end..]
+            ))
         }
         (None, false) => {
             let text = render_slot(writer == WriterFormat::InlineFields, None, change)
@@ -494,11 +517,20 @@ pub(crate) fn set_meta(
 }
 
 /// Toggle a task line; the result is one line or, for a recurring task, two.
-pub(crate) fn toggle_line(line: &str, today: Date, options: &ToggleOptions) -> Result<Toggled, TaskError> {
+pub(crate) fn toggle_line(
+    line: &str,
+    today: Date,
+    options: &ToggleOptions,
+) -> Result<Toggled, TaskError> {
     let analysis = analyze(line).ok_or(TaskError::NotATask)?;
     let task = &analysis.task;
     let with_status = |new: char| -> String {
-        format!("{}{}{}", &line[..analysis.status.start], new, &line[analysis.status.end..])
+        format!(
+            "{}{}{}",
+            &line[..analysis.status.start],
+            new,
+            &line[analysis.status.end..]
+        )
     };
     if task.is_done() {
         let reopened = with_status(' ');
@@ -552,11 +584,19 @@ fn next_occurrence_line(
     ] {
         if let Some(d) = date {
             let moved = from_days(to_days(d) + shift);
-            out = set_meta(&out, &MetadataChange::Date(field, Some(moved)), options.writer)?;
+            out = set_meta(
+                &out,
+                &MetadataChange::Date(field, Some(moved)),
+                options.writer,
+            )?;
         }
     }
     // A new occurrence is not done yet.
-    out = set_meta(&out, &MetadataChange::Date(DateField::Done, None), options.writer)?;
+    out = set_meta(
+        &out,
+        &MetadataChange::Date(DateField::Done, None),
+        options.writer,
+    )?;
     Ok(Some(out))
 }
 
@@ -585,7 +625,11 @@ pub(crate) fn verified(
         if n == line_no {
             let crlf = raw.ends_with('\r');
             let content = if crlf { &raw[..raw.len() - 1] } else { raw };
-            found = Some((start, start + content.len(), crlf || (!has_break && file_text.contains("\r\n"))));
+            found = Some((
+                start,
+                start + content.len(),
+                crlf || (!has_break && file_text.contains("\r\n")),
+            ));
             break;
         }
         start += raw.len() + 1;
@@ -610,7 +654,11 @@ pub(crate) fn quick_add_edit(
     today: Date,
     options: &QuickAddOptions,
 ) -> TextEdit {
-    let nl = if inbox_text.contains("\r\n") { "\r\n" } else { "\n" };
+    let nl = if inbox_text.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
     let mut line = format!("- [ ] {}", task_text.trim());
     if options.stamp_created {
         let date = format_date(today);
@@ -619,7 +667,11 @@ pub(crate) fn quick_add_edit(
             WriterFormat::InlineFields => line.push_str(&format!(" [created:: {date}]")),
         }
     }
-    let prefix = if inbox_text.is_empty() || inbox_text.ends_with('\n') { "" } else { nl };
+    let prefix = if inbox_text.is_empty() || inbox_text.ends_with('\n') {
+        ""
+    } else {
+        nl
+    };
     TextEdit {
         range: inbox_text.len()..inbox_text.len(),
         text: format!("{prefix}{line}{nl}"),
@@ -653,8 +705,12 @@ mod tests {
         )
         .expect("set");
         assert_eq!(set, "- [ ] a \u{1F4C5} 2026-11-01 \u{23EB} tail");
-        let gone = set_meta(line, &MetadataChange::Date(DateField::Due, None), WriterFormat::Emoji)
-            .expect("set");
+        let gone = set_meta(
+            line,
+            &MetadataChange::Date(DateField::Due, None),
+            WriterFormat::Emoji,
+        )
+        .expect("set");
         assert_eq!(gone, "- [ ] a \u{23EB} tail");
     }
 
@@ -663,14 +719,23 @@ mod tests {
         let line = "- [ ] Pay \u{1F4C5} 2026-10-12 \u{1F501} every month";
         let out = toggle_line(line, d(2026, 10, 20), &ToggleOptions::default()).expect("toggle");
         assert_eq!(out.lines.len(), 2);
-        assert_eq!(out.lines[1], "- [ ] Pay \u{1F4C5} 2026-11-12 \u{1F501} every month");
+        assert_eq!(
+            out.lines[1],
+            "- [ ] Pay \u{1F4C5} 2026-11-12 \u{1F501} every month"
+        );
     }
 
     #[test]
     fn verified_edits_cover_one_line() {
         let file = "# T\r\n\r\n- [ ] one\r\nnext\r\n";
-        let e = verified(file, 2, hash_line("- [ ] one"), d(2026, 10, 12), &ToggleOptions::default())
-            .expect("edit");
+        let e = verified(
+            file,
+            2,
+            hash_line("- [ ] one"),
+            d(2026, 10, 12),
+            &ToggleOptions::default(),
+        )
+        .expect("edit");
         assert_eq!(&file[e.range], "- [ ] one");
     }
 }

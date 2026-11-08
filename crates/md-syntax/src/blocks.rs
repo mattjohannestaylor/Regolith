@@ -555,7 +555,9 @@ impl BlockParser<'_> {
                 }
             }
             let last = lines.len() - 1;
-            let end = self.trimmed_end(lines[last].start, lines[last].end).max(first);
+            let end = self
+                .trimmed_end(lines[last].start, lines[last].end)
+                .max(first);
             return Some((TNode::new(NodeKind::HtmlBlock, first..end), lines.len() - i));
         }
         let rest = &b[first..l.end];
@@ -785,7 +787,9 @@ impl BlockParser<'_> {
         let first = lines[j];
         let mut task: Option<(ByteRange, char)> = None;
         let mut first_start = m.content_start;
-        if !m.empty && let Some((range, ch, after)) = self.checkbox(m.content_start, first.end) {
+        if !m.empty
+            && let Some((range, ch, after)) = self.checkbox(m.content_start, first.end)
+        {
             task = Some((range, ch));
             first_start = after;
         }
@@ -888,7 +892,10 @@ impl BlockParser<'_> {
         }
         if link_ref_label(t).is_some() {
             return Some((
-                TNode::new(NodeKind::LinkReferenceDefinition, first..first + trimmed.len()),
+                TNode::new(
+                    NodeKind::LinkReferenceDefinition,
+                    first..first + trimmed.len(),
+                ),
                 1,
             ));
         }

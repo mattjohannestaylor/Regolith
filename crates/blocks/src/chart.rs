@@ -8,8 +8,8 @@
 use regolith_markdown_syntax::{Yaml, YamlValue, parse_yaml};
 
 use crate::common::{
-    BlockError, LIMIT_POINTS, LIMIT_SMALL_BYTES, coord, fixed, group_thousands, number, scalar_text,
-    trim_number, unknown_key, xml_escape,
+    BlockError, LIMIT_POINTS, LIMIT_SMALL_BYTES, coord, fixed, group_thousands, number,
+    scalar_text, trim_number, unknown_key, xml_escape,
 };
 
 /// The kinds of chart.
@@ -68,7 +68,13 @@ pub struct Axis {
 
 impl Default for Axis {
     fn default() -> Self {
-        Axis { label: None, min: None, max: None, ticks: None, format: NumberFormat::Number }
+        Axis {
+            label: None,
+            min: None,
+            max: None,
+            ticks: None,
+            format: NumberFormat::Number,
+        }
     }
 }
 
@@ -121,7 +127,9 @@ pub struct ChartSpec {
     pub stacked: bool,
 }
 
-const KEYS: [&str; 10] = ["type", "title", "alt", "x", "y", "labels", "series", "legend", "height", "stacked"];
+const KEYS: [&str; 10] = [
+    "type", "title", "alt", "x", "y", "labels", "series", "legend", "height", "stacked",
+];
 const AXIS_KEYS: [&str; 5] = ["label", "min", "max", "ticks", "format"];
 const SERIES_KEYS: [&str; 3] = ["name", "values", "points"];
 
@@ -170,7 +178,10 @@ pub fn chart_from_yaml(root: &Yaml) -> Result<ChartSpec, BlockError> {
                     "pie" => ChartType::Pie,
                     "scatter" => ChartType::Scatter,
                     _ => {
-                        return Err(BlockError::at(v, "type must be bar, line, area, pie or scatter"));
+                        return Err(BlockError::at(
+                            v,
+                            "type must be bar, line, area, pie or scatter",
+                        ));
                     }
                 };
                 chart_type = Some((t, v));
@@ -205,13 +216,21 @@ pub fn chart_from_yaml(root: &Yaml) -> Result<ChartSpec, BlockError> {
                     Some("top") => Legend::Top,
                     Some("bottom") => Legend::Bottom,
                     Some("none") => Legend::None,
-                    _ => return Err(BlockError::at(v, "legend must be auto, top, bottom or none")),
+                    _ => {
+                        return Err(BlockError::at(
+                            v,
+                            "legend must be auto, top, bottom or none",
+                        ));
+                    }
                 };
             }
             "height" => {
                 let h = number(v, "height")?;
                 if h.fract() != 0.0 || !(120.0..=800.0).contains(&h) {
-                    return Err(BlockError::at(v, "height must be a whole number from 120 to 800"));
+                    return Err(BlockError::at(
+                        v,
+                        "height must be a whole number from 120 to 800",
+                    ));
                 }
                 spec.height = h as u32;
             }
@@ -226,25 +245,43 @@ pub fn chart_from_yaml(root: &Yaml) -> Result<ChartSpec, BlockError> {
         }
     }
     let Some((t, type_at)) = chart_type else {
-        return Err(BlockError::at(root, "`type` is required (bar, line, area, pie or scatter)"));
+        return Err(BlockError::at(
+            root,
+            "`type` is required (bar, line, area, pie or scatter)",
+        ));
     };
     spec.chart_type = t;
     if spec.series.is_empty() {
-        return Err(BlockError::at(series_at.unwrap_or(root), "`series` is required and needs at least one series"));
+        return Err(BlockError::at(
+            series_at.unwrap_or(root),
+            "`series` is required and needs at least one series",
+        ));
     }
     if spec.stacked && !matches!(t, ChartType::Bar | ChartType::Area) {
-        return Err(BlockError::at(stacked_at.unwrap_or(root), "stacked only applies to bar and area charts"));
+        return Err(BlockError::at(
+            stacked_at.unwrap_or(root),
+            "stacked only applies to bar and area charts",
+        ));
     }
     let mut points = 0usize;
     for (i, s) in spec.series.iter().enumerate() {
-        let item = series_at.and_then(|v| v.as_seq()).and_then(|l| l.get(i)).unwrap_or(root);
+        let item = series_at
+            .and_then(|v| v.as_seq())
+            .and_then(|l| l.get(i))
+            .unwrap_or(root);
         if t == ChartType::Scatter {
             if s.points.is_empty() {
-                return Err(BlockError::at(item, "a scatter series needs `points: [[x, y], ...]`"));
+                return Err(BlockError::at(
+                    item,
+                    "a scatter series needs `points: [[x, y], ...]`",
+                ));
             }
         } else {
             if !s.points.is_empty() {
-                return Err(BlockError::at(item, "`points` is only for scatter charts; use `values`"));
+                return Err(BlockError::at(
+                    item,
+                    "`points` is only for scatter charts; use `values`",
+                ));
             }
             if s.values.is_empty() {
                 return Err(BlockError::at(item, "a series needs `values: [...]`"));
@@ -252,30 +289,49 @@ pub fn chart_from_yaml(root: &Yaml) -> Result<ChartSpec, BlockError> {
             if !spec.labels.is_empty() && s.values.len() != spec.labels.len() {
                 return Err(BlockError::at(
                     item,
-                    format!("this series has {} values but there are {} labels", s.values.len(), spec.labels.len()),
+                    format!(
+                        "this series has {} values but there are {} labels",
+                        s.values.len(),
+                        spec.labels.len()
+                    ),
                 ));
             }
         }
         points += s.values.len() + s.points.len();
     }
     if points > LIMIT_POINTS {
-        return Err(BlockError::at(series_at.unwrap_or(root), "too many data points (the limit is 5,000)"));
+        return Err(BlockError::at(
+            series_at.unwrap_or(root),
+            "too many data points (the limit is 5,000)",
+        ));
     }
     if t == ChartType::Pie {
         if spec.series.len() != 1 {
-            return Err(BlockError::at(type_at, "a pie chart takes exactly one series"));
+            return Err(BlockError::at(
+                type_at,
+                "a pie chart takes exactly one series",
+            ));
         }
         if let Some(neg) = spec.series[0].values.iter().find(|v| **v < 0.0) {
-            return Err(BlockError::at(type_at, format!("a pie chart cannot show a negative value ({neg})")));
+            return Err(BlockError::at(
+                type_at,
+                format!("a pie chart cannot show a negative value ({neg})"),
+            ));
         }
         if spec.series[0].values.iter().sum::<f64>() <= 0.0 {
-            return Err(BlockError::at(type_at, "the values of a pie chart add up to zero"));
+            return Err(BlockError::at(
+                type_at,
+                "the values of a pie chart add up to zero",
+            ));
         }
     }
     for (axis, name) in [(&spec.x, "x"), (&spec.y, "y")] {
         if let (Some(lo), Some(hi)) = (axis.min, axis.max) {
             if lo >= hi {
-                return Err(BlockError::at(root, format!("{name}.min must be less than {name}.max")));
+                return Err(BlockError::at(
+                    root,
+                    format!("{name}.min must be less than {name}.max"),
+                ));
             }
         }
     }
@@ -288,7 +344,10 @@ fn text_value(v: &Yaml, what: &str) -> Result<String, BlockError> {
 
 pub(crate) fn axis_from(v: &Yaml) -> Result<Axis, BlockError> {
     let Some(entries) = v.as_map() else {
-        return Err(BlockError::at(v, "an axis is a mapping such as `{ label: Month }`"));
+        return Err(BlockError::at(
+            v,
+            "an axis is a mapping such as `{ label: Month }`",
+        ));
     };
     let mut a = Axis::default();
     for e in entries {
@@ -300,7 +359,10 @@ pub(crate) fn axis_from(v: &Yaml) -> Result<Axis, BlockError> {
             "ticks" => {
                 let n = number(w, "ticks")?;
                 if n.fract() != 0.0 || !(2.0..=20.0).contains(&n) {
-                    return Err(BlockError::at(w, "ticks must be a whole number from 2 to 20"));
+                    return Err(BlockError::at(
+                        w,
+                        "ticks must be a whole number from 2 to 20",
+                    ));
                 }
                 a.ticks = Some(n as usize);
             }
@@ -320,9 +382,16 @@ pub(crate) fn axis_from(v: &Yaml) -> Result<Axis, BlockError> {
 
 fn series_from(v: &Yaml) -> Result<Series, BlockError> {
     let Some(entries) = v.as_map() else {
-        return Err(BlockError::at(v, "a series is a mapping with `name` and `values`"));
+        return Err(BlockError::at(
+            v,
+            "a series is a mapping with `name` and `values`",
+        ));
     };
-    let mut s = Series { name: None, values: Vec::new(), points: Vec::new() };
+    let mut s = Series {
+        name: None,
+        values: Vec::new(),
+        points: Vec::new(),
+    };
     for e in entries {
         let w = &e.value;
         match e.key.as_str() {
@@ -378,10 +447,13 @@ impl Default for ChartTheme {
             muted: "#808080".to_string(),
             grid: "#3a3a3a".to_string(),
             font_family: "sans-serif".to_string(),
-            series: ["#4e9a06", "#3465a4", "#c4a000", "#cc0000", "#75507b", "#06989a", "#ce5c00", "#8ae234"]
-                .iter()
-                .map(|s| s.to_string())
-                .collect(),
+            series: [
+                "#4e9a06", "#3465a4", "#c4a000", "#cc0000", "#75507b", "#06989a", "#ce5c00",
+                "#8ae234",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
         }
     }
 }
@@ -401,7 +473,11 @@ pub struct ChartSvg {
 
 /// The generated summary: `Chart: bar, 3 series, 12 points` (REQ-BLK-13).
 pub fn summary(spec: &ChartSpec) -> String {
-    let points: usize = spec.series.iter().map(|s| s.values.len() + s.points.len()).sum();
+    let points: usize = spec
+        .series
+        .iter()
+        .map(|s| s.values.len() + s.points.len())
+        .sum();
     let n = spec.series.len();
     format!(
         "Chart: {}, {} series, {} {}",
@@ -474,7 +550,11 @@ fn axis_range(dmin: f64, dmax: f64, axis: &Axis, include_zero: bool) -> (f64, f6
     if hi_final <= lo_final {
         hi_final = lo_final + 1.0; // fixed bounds that the data does not fill
     }
-    let step_final = if axis.min.is_some() || axis.max.is_some() { nice_step(lo_final, hi_final, target) } else { step };
+    let step_final = if axis.min.is_some() || axis.max.is_some() {
+        nice_step(lo_final, hi_final, target)
+    } else {
+        step
+    };
     (lo_final, hi_final, step_final)
 }
 
@@ -539,11 +619,21 @@ fn truncate_label(s: &str, max: usize) -> String {
 }
 
 fn color(theme: &ChartTheme, i: usize) -> &str {
-    if theme.series.is_empty() { "#808080" } else { &theme.series[i % theme.series.len()] }
+    if theme.series.is_empty() {
+        "#808080"
+    } else {
+        &theme.series[i % theme.series.len()]
+    }
 }
 
 /// A legend entry per name, wrapped into rows; returns its height and writes the entries at `top`.
-fn legend(out: &mut Out, entries: &[(String, String)], width: f64, top: f64, theme: &ChartTheme) -> f64 {
+fn legend(
+    out: &mut Out,
+    entries: &[(String, String)],
+    width: f64,
+    top: f64,
+    theme: &ChartTheme,
+) -> f64 {
     if entries.is_empty() {
         return 0.0;
     }
@@ -589,7 +679,11 @@ pub fn render_chart(spec: &ChartSpec, theme: &ChartTheme, width: u32) -> ChartSv
     let w = width as f64;
     let h = spec.height as f64;
     // REQ-BLK-13: the author's `alt`, else the `title`, else the generated summary.
-    let alt = spec.alt.clone().or_else(|| spec.title.clone()).unwrap_or_else(|| summary(spec));
+    let alt = spec
+        .alt
+        .clone()
+        .or_else(|| spec.title.clone())
+        .unwrap_or_else(|| summary(spec));
     let mut out = Out { s: String::new() };
     out.push(&format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {width} {}\" width=\"{width}\" height=\"{}\" role=\"img\" font-family=\"{}\">",
@@ -597,7 +691,10 @@ pub fn render_chart(spec: &ChartSpec, theme: &ChartTheme, width: u32) -> ChartSv
         spec.height,
         xml_escape(&theme.font_family)
     ));
-    out.push(&format!("<title>{}</title>", xml_escape(spec.title.as_deref().unwrap_or(&alt))));
+    out.push(&format!(
+        "<title>{}</title>",
+        xml_escape(spec.title.as_deref().unwrap_or(&alt))
+    ));
     out.push(&format!("<desc>{}</desc>", xml_escape(&alt)));
 
     // Legend entries.
@@ -608,15 +705,29 @@ pub fn render_chart(spec: &ChartSpec, theme: &ChartTheme, width: u32) -> ChartSv
             .iter()
             .enumerate()
             .map(|(i, v)| {
-                let name = spec.labels.get(i).cloned().unwrap_or_else(|| format!("{}", i + 1));
-                (color(theme, i).to_string(), format!("{} ({}%)", name, trim_number(v / total * 100.0, 1)))
+                let name = spec
+                    .labels
+                    .get(i)
+                    .cloned()
+                    .unwrap_or_else(|| format!("{}", i + 1));
+                (
+                    color(theme, i).to_string(),
+                    format!("{} ({}%)", name, trim_number(v / total * 100.0, 1)),
+                )
             })
             .collect()
     } else {
         spec.series
             .iter()
             .enumerate()
-            .map(|(i, s)| (color(theme, i).to_string(), s.name.clone().unwrap_or_else(|| format!("Series {}", i + 1))))
+            .map(|(i, s)| {
+                (
+                    color(theme, i).to_string(),
+                    s.name
+                        .clone()
+                        .unwrap_or_else(|| format!("Series {}", i + 1)),
+                )
+            })
             .collect()
     };
     let show_legend = match spec.legend {
@@ -697,14 +808,25 @@ pub fn render_chart(spec: &ChartSpec, theme: &ChartTheme, width: u32) -> ChartSv
             legend(&mut out, &entries, w, h - legend_rows_h - 2.0, theme);
         }
         out.push("</svg>");
-        return ChartSvg { svg: out.s, width, height: spec.height, alt };
+        return ChartSvg {
+            svg: out.s,
+            width,
+            height: spec.height,
+            alt,
+        };
     }
 
     // Plot box.
     let n_cat = if spec.chart_type == ChartType::Scatter {
         0
     } else {
-        spec.labels.len().max(spec.series.iter().map(|s| s.values.len()).max().unwrap_or(0))
+        spec.labels.len().max(
+            spec.series
+                .iter()
+                .map(|s| s.values.len())
+                .max()
+                .unwrap_or(0),
+        )
     };
     let y_title_w = if spec.y.label.is_some() { 16.0 } else { 0.0 };
     let x_title_h = if spec.x.label.is_some() { 16.0 } else { 0.0 };
@@ -720,8 +842,14 @@ pub fn render_chart(spec: &ChartSpec, theme: &ChartTheme, width: u32) -> ChartSv
     let stacked = spec.stacked && matches!(spec.chart_type, ChartType::Bar | ChartType::Area);
     let (dmin, dmax) = match spec.chart_type {
         ChartType::Scatter => {
-            let ys = spec.series.iter().flat_map(|s| s.points.iter().map(|p| p.1));
-            (ys.clone().fold(f64::INFINITY, f64::min), ys.fold(f64::NEG_INFINITY, f64::max))
+            let ys = spec
+                .series
+                .iter()
+                .flat_map(|s| s.points.iter().map(|p| p.1));
+            (
+                ys.clone().fold(f64::INFINITY, f64::min),
+                ys.fold(f64::NEG_INFINITY, f64::max),
+            )
         }
         _ if stacked => {
             let mut lo = 0.0f64;
@@ -739,7 +867,10 @@ pub fn render_chart(spec: &ChartSpec, theme: &ChartTheme, width: u32) -> ChartSv
         }
         _ => {
             let vs = spec.series.iter().flat_map(|s| s.values.iter().copied());
-            (vs.clone().fold(f64::INFINITY, f64::min), vs.fold(f64::NEG_INFINITY, f64::max))
+            (
+                vs.clone().fold(f64::INFINITY, f64::min),
+                vs.fold(f64::NEG_INFINITY, f64::max),
+            )
         }
     };
     let zero_based = matches!(spec.chart_type, ChartType::Bar | ChartType::Area);
@@ -785,8 +916,14 @@ pub fn render_chart(spec: &ChartSpec, theme: &ChartTheme, width: u32) -> ChartSv
     ));
 
     if spec.chart_type == ChartType::Scatter {
-        let xs = spec.series.iter().flat_map(|s| s.points.iter().map(|p| p.0));
-        let (xmin, xmax) = (xs.clone().fold(f64::INFINITY, f64::min), xs.fold(f64::NEG_INFINITY, f64::max));
+        let xs = spec
+            .series
+            .iter()
+            .flat_map(|s| s.points.iter().map(|p| p.0));
+        let (xmin, xmax) = (
+            xs.clone().fold(f64::INFINITY, f64::min),
+            xs.fold(f64::NEG_INFINITY, f64::max),
+        );
         let (xlo, xhi, xstep) = axis_range(xmin, xmax, &spec.x, false);
         let xmap = |v: f64| px + (v - xlo) / (xhi - xlo) * pw;
         for t in tick_values(xlo, xhi, xstep) {
@@ -823,14 +960,23 @@ pub fn render_chart(spec: &ChartSpec, theme: &ChartTheme, width: u32) -> ChartSv
     } else {
         let band = pw / n_cat.max(1) as f64;
         // Category labels, thinned so they do not overlap.
-        let longest = spec.labels.iter().map(|l| l.chars().count().min(12)).max().unwrap_or(2);
+        let longest = spec
+            .labels
+            .iter()
+            .map(|l| l.chars().count().min(12))
+            .max()
+            .unwrap_or(2);
         let per_label = longest as f64 * 6.2 + 8.0;
         let every = ((per_label / band).ceil() as usize).max(1);
         for c in 0..n_cat {
             if c % every != 0 {
                 continue;
             }
-            let label = spec.labels.get(c).cloned().unwrap_or_else(|| format!("{}", c + 1));
+            let label = spec
+                .labels
+                .get(c)
+                .cloned()
+                .unwrap_or_else(|| format!("{}", c + 1));
             out.push(&format!(
                 "<text x=\"{}\" y=\"{}\" text-anchor=\"middle\" fill=\"{}\" font-size=\"11\">{}</text>",
                 coord(px + band * (c as f64 + 0.5)),
@@ -863,7 +1009,11 @@ pub fn render_chart(spec: &ChartSpec, theme: &ChartTheme, width: u32) -> ChartSv
                             (gx + each * i as f64, each, 0.0, v)
                         };
                         let (ta, tb) = (ymap(y0.clamp(ylo, yhi)), ymap(y1.clamp(ylo, yhi)));
-                        let (top_y, hh) = if ta < tb { (ta, tb - ta) } else { (tb, ta - tb) };
+                        let (top_y, hh) = if ta < tb {
+                            (ta, tb - ta)
+                        } else {
+                            (tb, ta - tb)
+                        };
                         out.push(&format!(
                             "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\"/>",
                             coord(x),
@@ -881,7 +1031,13 @@ pub fn render_chart(spec: &ChartSpec, theme: &ChartTheme, width: u32) -> ChartSv
                         .values
                         .iter()
                         .enumerate()
-                        .map(|(c, v)| format!("{},{}", coord(px + band * (c as f64 + 0.5)), coord(ymap(v.clamp(ylo, yhi)))))
+                        .map(|(c, v)| {
+                            format!(
+                                "{},{}",
+                                coord(px + band * (c as f64 + 0.5)),
+                                coord(ymap(v.clamp(ylo, yhi)))
+                            )
+                        })
                         .collect();
                     out.push(&format!(
                         "<polyline points=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"2\" stroke-linejoin=\"round\"/>",
@@ -907,10 +1063,22 @@ pub fn render_chart(spec: &ChartSpec, theme: &ChartTheme, width: u32) -> ChartSv
                     let mut base_pts = Vec::new();
                     for c in 0..n_cat {
                         let v = s.values.get(c).copied().unwrap_or(0.0);
-                        let (lo_v, hi_v) = if stacked { (below[c], below[c] + v) } else { (0.0, v) };
+                        let (lo_v, hi_v) = if stacked {
+                            (below[c], below[c] + v)
+                        } else {
+                            (0.0, v)
+                        };
                         let x = px + band * (c as f64 + 0.5);
-                        top_pts.push(format!("{},{}", coord(x), coord(ymap(hi_v.clamp(ylo, yhi)))));
-                        base_pts.push(format!("{},{}", coord(x), coord(ymap(lo_v.clamp(ylo, yhi)))));
+                        top_pts.push(format!(
+                            "{},{}",
+                            coord(x),
+                            coord(ymap(hi_v.clamp(ylo, yhi)))
+                        ));
+                        base_pts.push(format!(
+                            "{},{}",
+                            coord(x),
+                            coord(ymap(lo_v.clamp(ylo, yhi)))
+                        ));
                         if stacked {
                             below[c] += v;
                         }
@@ -955,7 +1123,12 @@ pub fn render_chart(spec: &ChartSpec, theme: &ChartTheme, width: u32) -> ChartSv
         legend(&mut out, &entries, w, h - legend_rows_h - 2.0, theme);
     }
     out.push("</svg>");
-    ChartSvg { svg: out.s, width, height: spec.height, alt }
+    ChartSvg {
+        svg: out.s,
+        width,
+        height: spec.height,
+        alt,
+    }
 }
 
 #[cfg(test)]
@@ -982,12 +1155,23 @@ mod tests {
 
     #[test]
     fn nice_ticks_use_one_two_or_five_times_a_power_of_ten_and_give_four_to_eight_ticks() {
-        let cases = [(0.0, 18.0), (0.0, 1.0), (0.0, 100.0), (3.0, 97.0), (0.0, 0.07), (-5.0, 5.0), (0.0, 12_345.0), (1000.0, 1001.0)];
+        let cases = [
+            (0.0, 18.0),
+            (0.0, 1.0),
+            (0.0, 100.0),
+            (3.0, 97.0),
+            (0.0, 0.07),
+            (-5.0, 5.0),
+            (0.0, 12_345.0),
+            (1000.0, 1001.0),
+        ];
         for (lo, hi) in cases {
             let step = nice_step(lo, hi, 6);
             let mantissa = step / 10f64.powi(step.log10().floor() as i32);
             assert!(
-                [1.0, 2.0, 5.0, 10.0].iter().any(|m| (mantissa - m).abs() < 1e-9),
+                [1.0, 2.0, 5.0, 10.0]
+                    .iter()
+                    .any(|m| (mantissa - m).abs() < 1e-9),
                 "{lo}..{hi}: step {step} has mantissa {mantissa}"
             );
             let n = tick_values((lo / step).floor() * step, (hi / step).ceil() * step, step).len();
@@ -1013,8 +1197,14 @@ mod tests {
         // With neither `alt` nor `title`, the generated summary is the title and the description.
         let plain = spec("type: bar\nlabels: [Jan, Feb, Mar]\nseries:\n  - values: [12, 18, 15]\n");
         let p = render_chart(&plain, &t, 640);
-        assert!(p.svg.contains("<title>Chart: bar, 1 series, 3 points</title>"));
-        assert!(p.svg.contains("<desc>Chart: bar, 1 series, 3 points</desc>"));
+        assert!(
+            p.svg
+                .contains("<title>Chart: bar, 1 series, 3 points</title>")
+        );
+        assert!(
+            p.svg
+                .contains("<desc>Chart: bar, 1 series, 3 points</desc>")
+        );
         assert_eq!(p.alt, "Chart: bar, 1 series, 3 points");
         assert!(!a.svg.contains("NaN") && !a.svg.contains("inf"));
     }
@@ -1030,28 +1220,55 @@ mod tests {
     #[test]
     fn every_type_renders_and_text_is_escaped() {
         for t in ["bar", "line", "area"] {
-            let s = spec(&format!("type: {t}\nlabels: [\"<a>\", b]\nseries:\n  - name: \"x & y\"\n    values: [1, -2]\n  - values: [3, 4]\n"));
+            let s = spec(&format!(
+                "type: {t}\nlabels: [\"<a>\", b]\nseries:\n  - name: \"x & y\"\n    values: [1, -2]\n  - values: [3, 4]\n"
+            ));
             let r = render_chart(&s, &ChartTheme::default(), 500);
-            assert!(r.svg.contains("&lt;a&gt;") && r.svg.contains("x &amp; y"), "{t}");
+            assert!(
+                r.svg.contains("&lt;a&gt;") && r.svg.contains("x &amp; y"),
+                "{t}"
+            );
             assert!(!r.svg.contains("<a>"));
         }
         let s = spec("type: scatter\nseries:\n  - name: S\n    points: [[1, 2], [3, 4], [5, 1]]\n");
-        assert!(render_chart(&s, &ChartTheme::default(), 500).svg.contains("<circle"));
+        assert!(
+            render_chart(&s, &ChartTheme::default(), 500)
+                .svg
+                .contains("<circle")
+        );
         let s = spec("type: pie\nlabels: [A, B, C]\nseries:\n  - values: [1, 2, 1]\n");
         let r = render_chart(&s, &ChartTheme::default(), 500);
         assert_eq!(r.svg.matches("<path").count(), 3);
         assert!(r.svg.contains("A (25%)") && r.svg.contains("B (50%)"));
         let s = spec("type: pie\nlabels: [A]\nseries:\n  - values: [5]\n");
-        assert!(render_chart(&s, &ChartTheme::default(), 500).svg.contains("<circle"));
+        assert!(
+            render_chart(&s, &ChartTheme::default(), 500)
+                .svg
+                .contains("<circle")
+        );
     }
 
     #[test]
     fn stacked_and_the_legend_options_work() {
-        let s = spec("type: bar\nstacked: true\nlegend: top\nlabels: [a, b]\nseries:\n  - name: one\n    values: [1, 2]\n  - name: two\n    values: [3, 4]\n");
+        let s = spec(
+            "type: bar\nstacked: true\nlegend: top\nlabels: [a, b]\nseries:\n  - name: one\n    values: [1, 2]\n  - name: two\n    values: [3, 4]\n",
+        );
         let r = render_chart(&s, &ChartTheme::default(), 500);
-        assert_eq!(r.svg.matches("<rect").count(), 4 + 2, "four bars and two legend swatches");
-        let s = spec("type: bar\nlegend: none\nlabels: [a]\nseries:\n  - values: [1]\n  - values: [2]\n");
-        assert_eq!(render_chart(&s, &ChartTheme::default(), 500).svg.matches("<rect").count(), 2);
+        assert_eq!(
+            r.svg.matches("<rect").count(),
+            4 + 2,
+            "four bars and two legend swatches"
+        );
+        let s = spec(
+            "type: bar\nlegend: none\nlabels: [a]\nseries:\n  - values: [1]\n  - values: [2]\n",
+        );
+        assert_eq!(
+            render_chart(&s, &ChartTheme::default(), 500)
+                .svg
+                .matches("<rect")
+                .count(),
+            2
+        );
     }
 
     #[test]
@@ -1061,46 +1278,72 @@ mod tests {
         assert!(e.message.contains("did you mean `type`"), "{}", e.message);
         let e = parse_chart("type: donut\nseries:\n  - values: [1]\n").expect_err("type");
         assert_eq!((e.line, e.col), (1, 7));
-        let e = parse_chart("type: bar\nlabels: [a, b]\nseries:\n  - values: [1]\n").expect_err("length");
+        let e = parse_chart("type: bar\nlabels: [a, b]\nseries:\n  - values: [1]\n")
+            .expect_err("length");
         assert_eq!(e.line, 4);
         assert!(e.message.contains("1 values but there are 2 labels"));
-        let e = parse_chart("type: bar\nstacked: true\nseries:\n  - values: [1]\nheight: 50\n").expect_err("height");
+        let e = parse_chart("type: bar\nstacked: true\nseries:\n  - values: [1]\nheight: 50\n")
+            .expect_err("height");
         assert_eq!(e.line, 5);
-        let e = parse_chart("type: line\nstacked: true\nseries:\n  - values: [1]\n").expect_err("stacked");
+        let e = parse_chart("type: line\nstacked: true\nseries:\n  - values: [1]\n")
+            .expect_err("stacked");
         assert_eq!(e.line, 2);
         assert!(parse_chart("type: pie\nseries:\n  - values: [1]\n  - values: [2]\n").is_err());
         assert!(parse_chart("type: pie\nseries:\n  - values: [-1, 2]\n").is_err());
         assert!(parse_chart("type: scatter\nseries:\n  - values: [1]\n").is_err());
         assert!(parse_chart("type: bar\nseries:\n  - points: [[1, 2]]\n").is_err());
-        assert!(parse_chart("type: bar\ny: { min: 5, max: 1 }\nseries:\n  - values: [1]\n").is_err());
+        assert!(
+            parse_chart("type: bar\ny: { min: 5, max: 1 }\nseries:\n  - values: [1]\n").is_err()
+        );
         assert!(parse_chart("").is_err());
         assert!(parse_chart("a: &x 1\n").is_err());
     }
 
     #[test]
     fn more_than_five_thousand_points_is_an_error_and_a_thousand_is_fast_enough() {
-        let over = format!("type: line\nseries:\n  - values: [{}]\n", vec!["1"; 5001].join(","));
-        assert!(over.len() < 16 * 1024, "the size limit must not hide the point limit");
+        let over = format!(
+            "type: line\nseries:\n  - values: [{}]\n",
+            vec!["1"; 5001].join(",")
+        );
+        assert!(
+            over.len() < 16 * 1024,
+            "the size limit must not hide the point limit"
+        );
         let e = parse_chart(&over).expect_err("5,001 points");
         assert!(e.message.contains("5,000"), "{e}");
-        let at_limit = format!("type: line\nseries:\n  - values: [{}]\n", vec!["1"; 5000].join(","));
+        let at_limit = format!(
+            "type: line\nseries:\n  - values: [{}]\n",
+            vec!["1"; 5000].join(",")
+        );
         assert!(parse_chart(&at_limit).is_ok());
         let thousand = format!(
             "type: line\nseries:\n  - values: [{}]\n",
-            (0..1000).map(|i| (i % 37).to_string()).collect::<Vec<_>>().join(", ")
+            (0..1000)
+                .map(|i| (i % 37).to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
         );
         let s = spec(&thousand);
         let t = std::time::Instant::now();
         let r = render_chart(&s, &ChartTheme::default(), 800);
         assert!(r.svg.len() > 1000);
-        assert!(t.elapsed().as_millis() < 1000, "the budget is 50 ms in release; this is very generous");
+        assert!(
+            t.elapsed().as_millis() < 1000,
+            "the budget is 50 ms in release; this is very generous"
+        );
     }
 
     #[test]
     fn dates_percents_and_thousands_format_ticks() {
-        assert_eq!(format_tick(19_000.0, 100.0, NumberFormat::Date), "2022-01-08");
+        assert_eq!(
+            format_tick(19_000.0, 100.0, NumberFormat::Date),
+            "2022-01-08"
+        );
         assert_eq!(format_tick(0.25, 0.05, NumberFormat::Percent), "25%");
-        assert_eq!(format_tick(1_234_567.0, 100_000.0, NumberFormat::Number), "1,234,567");
+        assert_eq!(
+            format_tick(1_234_567.0, 100_000.0, NumberFormat::Number),
+            "1,234,567"
+        );
         assert_eq!(format_tick(0.5, 0.1, NumberFormat::Number), "0.5");
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(19_782), (2024, 2, 29));

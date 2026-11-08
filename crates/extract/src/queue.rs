@@ -51,7 +51,10 @@ struct Finished {
     memory_entry: Option<(String, String)>,
 }
 
-pub(crate) fn create(options: ExtractOptions, backends: Backends) -> Result<Box<dyn Extractor>, ExtractError> {
+pub(crate) fn create(
+    options: ExtractOptions,
+    backends: Backends,
+) -> Result<Box<dyn Extractor>, ExtractError> {
     Ok(Box::new(Queue {
         options,
         backends,
@@ -91,7 +94,10 @@ fn ocr_active(options: &ExtractOptions) -> bool {
 }
 
 fn cache_file(options: &ExtractOptions, key: &str) -> Option<PathBuf> {
-    options.cache_dir.as_ref().map(|d| d.join(format!("{key}.txt")))
+    options
+        .cache_dir
+        .as_ref()
+        .map(|d| d.join(format!("{key}.txt")))
 }
 
 fn cache_get(shared: &Shared, key: &str) -> Option<String> {
@@ -123,7 +129,12 @@ fn cache_put(options: &ExtractOptions, key: &str, text: &str) -> Option<(String,
     None
 }
 
-fn engine_key(options: &ExtractOptions, backends: &Backends, bytes: &[u8], kind: SourceKind) -> String {
+fn engine_key(
+    options: &ExtractOptions,
+    backends: &Backends,
+    bytes: &[u8],
+    kind: SourceKind,
+) -> String {
     let langs = options.languages.join(",");
     let engine = backends.ocr.name();
     let flags = format!("{kind:?}:{}:{}", ocr_active(options), options.render_dpi);
@@ -177,7 +188,11 @@ fn process(shared: &Shared, job: &Job) -> Finished {
             }
             Ok((
                 pages.join("\n"),
-                if used_ocr { TextSource::Ocr } else { TextSource::TextLayer },
+                if used_ocr {
+                    TextSource::Ocr
+                } else {
+                    TextSource::TextLayer
+                },
             ))
         })(),
     };
@@ -236,7 +251,11 @@ impl Queue {
 
 impl Extractor for Queue {
     fn enqueue(&mut self, path: &VaultPath, kind: SourceKind, priority: Priority) -> JobId {
-        if let Some(job) = self.jobs.iter_mut().find(|j| &j.path == path && !j.cancelled) {
+        if let Some(job) = self
+            .jobs
+            .iter_mut()
+            .find(|j| &j.path == path && !j.cancelled)
+        {
             job.priority = job.priority.max(priority);
             return job.id;
         }
@@ -257,7 +276,11 @@ impl Extractor for Queue {
     }
 
     fn prioritize(&mut self, path: &VaultPath) {
-        for job in self.jobs.iter_mut().filter(|j| &j.path == path && !j.cancelled) {
+        for job in self
+            .jobs
+            .iter_mut()
+            .filter(|j| &j.path == path && !j.cancelled)
+        {
             job.priority = Priority::Opened;
         }
     }

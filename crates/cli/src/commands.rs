@@ -48,7 +48,10 @@ pub(crate) fn parse(args: &[String]) -> Result<Invocation, UsageError> {
                 .get(1)
                 .ok_or_else(|| err(format!("{name} needs a vault folder")))?;
             if rest.len() > 2 {
-                return Err(err(format!("{name} takes only a vault folder, not {:?}", rest[2])));
+                return Err(err(format!(
+                    "{name} takes only a vault folder, not {:?}",
+                    rest[2]
+                )));
             }
             let vault = PathBuf::from(vault.as_str());
             match name {
@@ -58,13 +61,17 @@ pub(crate) fn parse(args: &[String]) -> Result<Invocation, UsageError> {
             }
         }
         "search" => {
-            let vault = rest.get(1).ok_or_else(|| err("search needs a vault folder"))?;
+            let vault = rest
+                .get(1)
+                .ok_or_else(|| err("search needs a vault folder"))?;
             let mut words: Vec<&str> = Vec::new();
             let mut limit = 50usize;
             let mut i = 2;
             while i < rest.len() {
                 if rest[i] == "--limit" {
-                    let value = rest.get(i + 1).ok_or_else(|| err("--limit needs a number"))?;
+                    let value = rest
+                        .get(i + 1)
+                        .ok_or_else(|| err("--limit needs a number"))?;
                     limit = value
                         .parse()
                         .map_err(|_| err(format!("--limit needs a number, not {value:?}")))?;
@@ -114,7 +121,11 @@ fn walk(root: &Path) -> Vec<(String, u64, i128)> {
     let mut out = Vec::new();
     let mut stack: Vec<String> = vec![String::new()];
     while let Some(dir) = stack.pop() {
-        let abs = if dir.is_empty() { root.to_path_buf() } else { root.join(&dir) };
+        let abs = if dir.is_empty() {
+            root.to_path_buf()
+        } else {
+            root.join(&dir)
+        };
         let Ok(entries) = std::fs::read_dir(&abs) else {
             continue;
         };
@@ -123,7 +134,11 @@ fn walk(root: &Path) -> Vec<(String, u64, i128)> {
             if dir.is_empty() && name == ".regolith" {
                 continue;
             }
-            let rel = if dir.is_empty() { name } else { format!("{dir}/{name}") };
+            let rel = if dir.is_empty() {
+                name
+            } else {
+                format!("{dir}/{name}")
+            };
             if path_is_ignored(&rel, &[]) {
                 continue;
             }
@@ -199,23 +214,38 @@ pub(crate) fn run(inv: &Invocation) -> Output {
             let options = IndexOptions {
                 cache_dir: Some(vault.join(".regolith").join("cache")),
             };
-            let result = open_index(Box::new(FsSource { root: vault.clone() }), &options)
-                .and_then(|mut index| index.rebuild().map(|_| index.file_count()));
+            let result = open_index(
+                Box::new(FsSource {
+                    root: vault.clone(),
+                }),
+                &options,
+            )
+            .and_then(|mut index| index.rebuild().map(|_| index.file_count()));
             match result {
                 Ok(n) => Output {
-                    stdout: if json { format!("{{\"indexed\":{n}}}\n") } else { format!("indexed {n} files\n") },
+                    stdout: if json {
+                        format!("{{\"indexed\":{n}}}\n")
+                    } else {
+                        format!("indexed {n} files\n")
+                    },
                     stderr: String::new(),
                     exit: 0,
                 },
                 Err(e) => fail(format!("{e:?}"), 3),
             }
         }
-        Command::Search { vault, query, limit } => {
+        Command::Search {
+            vault,
+            query,
+            limit,
+        } => {
             if let Err(o) = check_vault(vault) {
                 return o;
             }
             let result = open_index(
-                Box::new(FsSource { root: vault.clone() }),
+                Box::new(FsSource {
+                    root: vault.clone(),
+                }),
                 &IndexOptions { cache_dir: None },
             )
             .and_then(|mut index| {
@@ -253,7 +283,9 @@ pub(crate) fn run(inv: &Invocation) -> Output {
                 return o;
             }
             let result = open_index(
-                Box::new(FsSource { root: vault.clone() }),
+                Box::new(FsSource {
+                    root: vault.clone(),
+                }),
                 &IndexOptions { cache_dir: None },
             )
             .and_then(|mut index| {

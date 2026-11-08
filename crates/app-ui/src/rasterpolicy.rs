@@ -2,14 +2,17 @@
 //! `scripts/check_raster.py` applies the same rule.
 
 /// File extensions that are raster images.
-pub const RASTER_EXTENSIONS: [&str; 9] = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "icns", "tiff"];
+pub const RASTER_EXTENSIONS: [&str; 9] = [
+    "png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "icns", "tiff",
+];
 
 /// Whether `path` names a raster file, by extension and ignoring case.
 pub fn is_raster_path(path: &str) -> bool {
-    path.rsplit('.')
-        .next()
-        .is_some_and(|ext| RASTER_EXTENSIONS.iter().any(|r| ext.eq_ignore_ascii_case(r)))
-        && path.contains('.')
+    path.rsplit('.').next().is_some_and(|ext| {
+        RASTER_EXTENSIONS
+            .iter()
+            .any(|r| ext.eq_ignore_ascii_case(r))
+    }) && path.contains('.')
 }
 
 /// Whether a raster file at `rel_path` (relative to the repository or a vault, `/` separators) is
@@ -23,9 +26,9 @@ pub fn raster_allowed(rel_path: &str, allowlist: &[String]) -> bool {
     if rel_path.starts_with(".regolith/cache/") || rel_path.contains("/.regolith/cache/") {
         return true;
     }
-    allowlist
-        .iter()
-        .any(|entry| rel_path == entry || (entry.ends_with('/') && rel_path.starts_with(entry.as_str())))
+    allowlist.iter().any(|entry| {
+        rel_path == entry || (entry.ends_with('/') && rel_path.starts_with(entry.as_str()))
+    })
 }
 
 /// Parse the allowlist file: one path per line, `#` starts a comment, blank lines are ignored.

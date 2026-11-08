@@ -816,7 +816,6 @@ fn req_tbl_6_ragged_rows_are_reported_as_they_are() {
     }
 }
 
-
 // ---- REQ-BLK-1 and REQ-BLK-11 (6.18, WP 1): the block registry and the YAML subset ---------------
 
 #[test]
@@ -833,9 +832,15 @@ fn req_blk_1_registered_kinds_are_blocks_at_any_depth_and_every_other_fence_stay
     let snap = tree(text);
     let found = find_blocks(text, snap.as_ref());
     let kinds: Vec<&str> = found.iter().map(|b| b.kind).collect();
-    assert_eq!(kinds, vec!["rg-chart", "rg-query", "mermaid", "rg-svg", "rg-html"]);
+    assert_eq!(
+        kinds,
+        vec!["rg-chart", "rg-query", "mermaid", "rg-svg", "rg-html"]
+    );
     assert!(found.iter().all(|b| b.closed));
-    assert!(!found[3].extra_words && found[4].extra_words, "extra words are flagged");
+    assert!(
+        !found[3].extra_words && found[4].extra_words,
+        "extra words are flagged"
+    );
     for k in BLOCK_KINDS {
         assert_eq!(block_kind(k), Some(k));
     }
@@ -845,7 +850,8 @@ fn req_blk_1_registered_kinds_are_blocks_at_any_depth_and_every_other_fence_stay
 }
 
 #[test]
-fn req_blk_1_recognizing_a_block_never_changes_the_note_and_its_source_is_the_text_between_the_fences() {
+fn req_blk_1_recognizing_a_block_never_changes_the_note_and_its_source_is_the_text_between_the_fences()
+ {
     let text = "intro\n\n> ```rg-chart\n> type: bar\n> title: T\n> ```\n\ntail\n";
     let before = text.to_string();
     let snap = tree(text);
@@ -863,7 +869,10 @@ fn req_blk_1_recognizing_a_block_never_changes_the_note_and_its_source_is_the_te
     let snap = tree(unclosed);
     let found = find_blocks(unclosed, snap.as_ref());
     assert_eq!(found.len(), 1);
-    assert!(!found[0].closed, "an unclosed fence is still a block, and says so");
+    assert!(
+        !found[0].closed,
+        "an unclosed fence is still a block, and says so"
+    );
 }
 
 #[test]
@@ -873,7 +882,10 @@ fn req_blk_11_the_yaml_subset_accepts_the_documented_forms() {
          series:\n  - name: 2026\n    values: [12, 18, 15]\nflag: true\nnone: ~\nratio: 0.5 # comment\n",
     )
     .expect("valid");
-    assert_eq!(y.get("title").and_then(Yaml::as_str), Some("Notes: per month"));
+    assert_eq!(
+        y.get("title").and_then(Yaml::as_str),
+        Some("Notes: per month")
+    );
     assert_eq!(y.get("ratio").and_then(Yaml::as_f64), Some(0.5));
     assert_eq!(y.get("flag").and_then(Yaml::as_bool), Some(true));
     assert!(y.get("none").is_some_and(Yaml::is_null));
@@ -885,7 +897,8 @@ fn req_blk_11_the_yaml_subset_accepts_the_documented_forms() {
 }
 
 #[test]
-fn req_blk_11_anchors_aliases_tags_merge_keys_documents_tabs_duplicates_depth_and_size_are_errors_with_a_line_and_column() {
+fn req_blk_11_anchors_aliases_tags_merge_keys_documents_tabs_duplicates_depth_and_size_are_errors_with_a_line_and_column()
+ {
     let deep = {
         let mut s = String::new();
         for i in 0..9 {
@@ -907,7 +920,13 @@ fn req_blk_11_anchors_aliases_tags_merge_keys_documents_tabs_duplicates_depth_an
     ];
     for (src, line, col) in cases {
         let e = parse_yaml(&src).expect_err(&format!("{:?} must fail", &src[..src.len().min(30)]));
-        assert_eq!((e.line, e.col), (line, col), "{}: {}", &src[..src.len().min(30)], e.message);
+        assert_eq!(
+            (e.line, e.col),
+            (line, col),
+            "{}: {}",
+            &src[..src.len().min(30)],
+            e.message
+        );
         assert!(!e.message.is_empty());
     }
     let e = parse_yaml(&deep).expect_err("nine levels");
@@ -918,8 +937,8 @@ fn req_blk_11_anchors_aliases_tags_merge_keys_documents_tabs_duplicates_depth_an
 fn req_blk_11_hostile_yaml_never_panics_and_finishes_quickly() {
     use regolith_markdown_testkit::rng::{DEFAULT_SEED, Rng};
     let pieces = [
-        "a", ": ", "- ", "[", "]", "{", "}", ",", "\"", "'", "#", "&", "*", "!", "|", ">", "\t", "\n", "  ", "---",
-        "<<", "\\", "\u{e9}", "9", ".", "e", "-", "~", " ", "\u{0}", "\r\n",
+        "a", ": ", "- ", "[", "]", "{", "}", ",", "\"", "'", "#", "&", "*", "!", "|", ">", "\t",
+        "\n", "  ", "---", "<<", "\\", "\u{e9}", "9", ".", "e", "-", "~", " ", "\u{0}", "\r\n",
     ];
     let mut rng = Rng::new(DEFAULT_SEED);
     let started = std::time::Instant::now();

@@ -180,13 +180,18 @@ fn forward(file: &Path, request: &LaunchRequest) -> Handoff {
         match TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT) {
             Ok(mut stream) => {
                 let payload = format!("{token}\n{}", encode(request));
-                match stream.write_all(payload.as_bytes()).and_then(|()| stream.flush()) {
+                match stream
+                    .write_all(payload.as_bytes())
+                    .and_then(|()| stream.flush())
+                {
                     Ok(()) => return Handoff::Sent,
                     Err(e) => attempts.push(attempt_failure(attempt, port, "write", &e, started)),
                 }
             }
             Err(e) if e.kind() == ErrorKind::ConnectionRefused => {
-                return Handoff::NoInstance(Some(format!("port {port} refused the connection: {e}")));
+                return Handoff::NoInstance(Some(format!(
+                    "port {port} refused the connection: {e}"
+                )));
             }
             Err(e) => attempts.push(attempt_failure(attempt, port, "connect", &e, started)),
         }
@@ -212,7 +217,10 @@ fn attempt_failure(
     )
 }
 
-pub(crate) fn acquire(options: &InstanceOptions, request: &LaunchRequest) -> Result<Instance, WorkspaceError> {
+pub(crate) fn acquire(
+    options: &InstanceOptions,
+    request: &LaunchRequest,
+) -> Result<Instance, WorkspaceError> {
     let io = |e: std::io::Error| WorkspaceError::Ipc(e.to_string());
     std::fs::create_dir_all(&options.runtime_dir).map_err(io)?;
     let endpoint = endpoint_name(&options.user);
@@ -239,7 +247,10 @@ pub(crate) fn acquire(options: &InstanceOptions, request: &LaunchRequest) -> Res
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let token = format!("{:016x}", fnv(format!("{nanos}-{}-{port}", std::process::id()).as_bytes()));
+    let token = format!(
+        "{:016x}",
+        fnv(format!("{nanos}-{}-{port}", std::process::id()).as_bytes())
+    );
     let tmp = options.runtime_dir.join(format!("{endpoint}.lock.tmp"));
     std::fs::write(&tmp, format!("{port}\n{token}\n")).map_err(io)?;
     std::fs::rename(&tmp, &file).map_err(io)?;
@@ -271,13 +282,18 @@ mod tests {
 
     #[test]
     fn an_unreadable_lock_file_is_replaced_by_a_new_instance() {
-        let dir = std::env::temp_dir().join(format!("regolith-instance-garbage-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("regolith-instance-garbage-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("scratch dir");
         let options = InstanceOptions {
             runtime_dir: dir.clone(),
             user: "garbage".to_string(),
         };
-        std::fs::write(dir.join(format!("{}.lock", endpoint_name("garbage"))), "not a port\n").expect("lock");
+        std::fs::write(
+            dir.join(format!("{}.lock", endpoint_name("garbage"))),
+            "not a port\n",
+        )
+        .expect("lock");
         let request = LaunchRequest {
             vault: None,
             new_window: false,

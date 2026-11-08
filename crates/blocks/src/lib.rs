@@ -22,17 +22,20 @@
 pub mod block;
 pub mod chart;
 pub mod common;
-pub mod query;
 pub mod html_layout;
+pub mod query;
 pub mod sanitize;
 pub mod service;
 pub mod toc;
 
 pub use block::{
-    BlockCache, BlockFailure, BlockKey, BlockOutput, DEFAULT_BLOCK_TIMEOUT, Lookup, PrintPlacement, QueryOutput,
-    QUERY_DEBOUNCE_MS, RefreshPlan, RenderContext, STARTERS, as_rendered, content_hash, plan_print, render_block, starter, starter_block, width_bucket,
+    BlockCache, BlockFailure, BlockKey, BlockOutput, DEFAULT_BLOCK_TIMEOUT, Lookup, PrintPlacement,
+    QUERY_DEBOUNCE_MS, QueryOutput, RefreshPlan, RenderContext, STARTERS, as_rendered,
+    content_hash, plan_print, render_block, starter, starter_block, width_bucket,
 };
 pub use common::BlockError;
-pub use toc::{TocEntry, toc_depth, toc_height, toc_key};
-pub use service::{BlockRenderer, Display, JobId, JobReport, RenderService, panic_output, timeout_output};
 pub use html_layout::{document_of, layout_html};
+pub use service::{
+    BlockRenderer, Display, JobId, JobReport, RenderService, panic_output, timeout_output,
+};
+pub use toc::{TocEntry, toc_depth, toc_height, toc_key};

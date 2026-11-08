@@ -16,10 +16,9 @@ use regolith_markdown_app_model::{
     new_registry,
 };
 use regolith_markdown_app_ui::{
-    AdapterInfo, AdapterKind, ToolbarConfig, ToolbarItem, audit_visual_constraints, block_insert_commands,
-    block_insert_text, bubble_visible,
-    choose_adapter, graph_list_view, graph_scene, missing_palette_tokens, node_radius, slash_items,
-    toolbar_items,
+    AdapterInfo, AdapterKind, ToolbarConfig, ToolbarItem, audit_visual_constraints,
+    block_insert_commands, block_insert_text, bubble_visible, choose_adapter, graph_list_view,
+    graph_scene, missing_palette_tokens, node_radius, slash_items, toolbar_items,
 };
 use regolith_markdown_editor_core::EditorMode;
 use regolith_markdown_graph::{Edge, EdgeKind, GraphData, Node, NodeKind, Point, Positions};
@@ -576,8 +575,16 @@ fn req_toc_1_headings_form_a_tree_with_sections_and_jump_targets() {
     assert_eq!(a.children[1].text, "D");
     assert_eq!(o.nodes[1].text, "E");
     let at = |needle: &str| OUTLINE_NOTE.find(needle).expect("in the note");
-    assert_eq!(a.children[0].offset, at("## B"), "a click jumps to the heading line");
-    assert_eq!(a.end, at("# E"), "a section ends where the next one of its level starts");
+    assert_eq!(
+        a.children[0].offset,
+        at("## B"),
+        "a click jumps to the heading line"
+    );
+    assert_eq!(
+        a.end,
+        at("# E"),
+        "a section ends where the next one of its level starts"
+    );
     assert_eq!(a.children[0].end, at("## D"));
     assert_eq!(o.nodes[1].end, OUTLINE_NOTE.len());
     // A skipped level still nests.
@@ -606,23 +613,43 @@ fn req_toc_1_the_tree_collapses_and_the_collapsed_node_carries_the_highlight() {
     let in_c = OUTLINE_NOTE.find("### C").expect("heading") + 2;
     let mut collapsed = BTreeSet::new();
     let open = outline_rows(&o, &collapsed, in_c);
-    assert_eq!(open.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["A", "B", "C", "D", "E"]);
-    assert_eq!(open.iter().filter(|r| r.current).map(|r| r.text.as_str()).collect::<Vec<_>>(), ["C"]);
+    assert_eq!(
+        open.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+        ["A", "B", "C", "D", "E"]
+    );
+    assert_eq!(
+        open.iter()
+            .filter(|r| r.current)
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>(),
+        ["C"]
+    );
     assert_eq!(open[2].depth, 2);
     toggle_collapsed(&mut collapsed, &[0]);
     let rows = outline_rows(&o, &collapsed, in_c);
-    assert_eq!(rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["A", "E"]);
-    assert!(rows[0].collapsed && rows[0].has_children && rows[0].current, "A stands for the hidden C");
+    assert_eq!(
+        rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+        ["A", "E"]
+    );
+    assert!(
+        rows[0].collapsed && rows[0].has_children && rows[0].current,
+        "A stands for the hidden C"
+    );
     toggle_collapsed(&mut collapsed, &[0]);
     assert!(collapsed.is_empty());
     toggle_collapsed(&mut collapsed, &[0, 0]);
     let rows = outline_rows(&o, &collapsed, in_c);
-    assert_eq!(rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["A", "B", "D", "E"]);
+    assert_eq!(
+        rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+        ["A", "B", "D", "E"]
+    );
     assert!(rows[1].current, "B is collapsed over the caret's section");
 }
 
 fn vault_paths(list: &[&str]) -> Vec<VaultPath> {
-    list.iter().map(|p| VaultPath::new(p).expect("path")).collect()
+    list.iter()
+        .map(|p| VaultPath::new(p).expect("path"))
+        .collect()
 }
 
 #[test]
@@ -631,7 +658,10 @@ fn req_fold_2_clicking_a_folder_opens_its_page_without_collapsing_it() {
     let mut tree = FileTreeState::default();
     tree.expanded.insert("notes".to_string());
     let action = tree.click_folder("notes", &files);
-    assert_eq!(action, TreeAction::OpenFolderPage("notes/index.md".to_string()));
+    assert_eq!(
+        action,
+        TreeAction::OpenFolderPage("notes/index.md".to_string())
+    );
     assert!(tree.expanded.contains("notes"), "an open folder stays open");
     tree.expanded.clear();
     tree.click_folder("notes", &files);
@@ -645,30 +675,64 @@ fn req_fold_2_clicking_a_folder_opens_its_page_without_collapsing_it() {
     assert!(tree.expanded.contains("other"));
     tree.click_folder("other", &files);
     assert!(!tree.expanded.contains("other"));
-    assert_eq!(tree.click_file("z.md"), TreeAction::OpenFile("z.md".to_string()));
+    assert_eq!(
+        tree.click_file("z.md"),
+        TreeAction::OpenFile("z.md".to_string())
+    );
 }
 
 #[test]
 fn req_fold_2_the_folder_page_can_be_hidden_from_the_file_list() {
-    let files = vault_paths(&["notes/index.md", "notes/b.md", "notes/A.md", "other/x.md", "z.md"]);
+    let files = vault_paths(&[
+        "notes/index.md",
+        "notes/b.md",
+        "notes/A.md",
+        "other/x.md",
+        "z.md",
+    ]);
     let mut tree = FileTreeState::default();
     tree.expanded.insert("notes".to_string());
-    let names = |t: &FileTreeState| t.rows(&files).into_iter().map(|r| (r.depth, r.name)).collect::<Vec<_>>();
-    let strings = |v: &[(usize, &str)]| v.iter().map(|(d, n)| (*d, n.to_string())).collect::<Vec<_>>();
+    let names = |t: &FileTreeState| {
+        t.rows(&files)
+            .into_iter()
+            .map(|r| (r.depth, r.name))
+            .collect::<Vec<_>>()
+    };
+    let strings = |v: &[(usize, &str)]| {
+        v.iter()
+            .map(|(d, n)| (*d, n.to_string()))
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
         names(&tree),
-        strings(&[(0, "notes"), (1, "A.md"), (1, "b.md"), (1, "index.md"), (0, "other"), (0, "z.md")]),
+        strings(&[
+            (0, "notes"),
+            (1, "A.md"),
+            (1, "b.md"),
+            (1, "index.md"),
+            (0, "other"),
+            (0, "z.md")
+        ]),
         "folders first, then files, without regard to case"
     );
     tree.hide_folder_pages = true;
     assert_eq!(
         names(&tree),
-        strings(&[(0, "notes"), (1, "A.md"), (1, "b.md"), (0, "other"), (0, "z.md")])
+        strings(&[
+            (0, "notes"),
+            (1, "A.md"),
+            (1, "b.md"),
+            (0, "other"),
+            (0, "z.md")
+        ])
     );
     let rows = tree.rows(&files);
     assert_eq!(
         rows[0].kind,
-        RowKind::Folder { expanded: true, page: Some("notes/index.md".to_string()) }
+        RowKind::Folder {
+            expanded: true,
+            page: Some("notes/index.md".to_string())
+        }
     );
 }
 
@@ -677,13 +741,23 @@ fn req_cmd_6_print_has_a_command_a_binding_that_does_not_clash_and_light_paper_c
     let spec = print_command_spec();
     assert_eq!(spec.default_binding.as_deref(), Some(PRINT_BINDING));
     assert!(parse_chord(PRINT_BINDING).is_ok());
-    assert_ne!(parse_chord(PRINT_BINDING).expect("chord"), parse_chord("Mod+Shift+P").expect("chord"), "the palette keeps its chord");
+    assert_ne!(
+        parse_chord(PRINT_BINDING).expect("chord"),
+        parse_chord("Mod+Shift+P").expect("chord"),
+        "the palette keeps its chord"
+    );
     let mut registry = new_registry();
     assert!(registry.register(spec.clone(), Box::new(|_| {})).is_ok());
-    assert!(!registry.is_enabled(&spec.id, &Context::with(&[])), "no note, no print");
+    assert!(
+        !registry.is_enabled(&spec.id, &Context::with(&[])),
+        "no note, no print"
+    );
     assert!(registry.is_enabled(&spec.id, &Context::with(&["note.open"])));
     let p = print_palette();
-    assert!(p.background.r >= 250 && p.background.g >= 250 && p.background.b >= 250, "paper is light");
+    assert!(
+        p.background.r >= 250 && p.background.g >= 250 && p.background.b >= 250,
+        "paper is light"
+    );
     assert!(regolith_markdown_app_model::contrast_ratio(p.text, p.background) >= 7.0);
 }
 
@@ -691,7 +765,10 @@ struct Lcg(u64);
 
 impl Lcg {
     fn below(&mut self, n: u64) -> u64 {
-        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         (self.0 >> 33) % n
     }
 }
@@ -712,7 +789,11 @@ fn random_blocks(rng: &mut Lcg) -> Vec<PrintBlock> {
 
 #[test]
 fn req_cmd_6_pages_never_split_a_line_and_keep_headings_with_what_follows() {
-    let setup = PrintSetup { page_height: 600.0, margin_top: 40.0, margin_bottom: 40.0 };
+    let setup = PrintSetup {
+        page_height: 600.0,
+        margin_top: 40.0,
+        margin_bottom: 40.0,
+    };
     let mut rng = Lcg(7);
     for round in 0..300 {
         let blocks = random_blocks(&mut rng);
@@ -723,9 +804,16 @@ fn req_cmd_6_pages_never_split_a_line_and_keep_headings_with_what_follows() {
             let used: f32 = page
                 .items
                 .iter()
-                .map(|it| blocks[it.block].line_heights[it.lines.clone()].iter().sum::<f32>())
+                .map(|it| {
+                    blocks[it.block].line_heights[it.lines.clone()]
+                        .iter()
+                        .sum::<f32>()
+                })
                 .sum();
-            assert!(used <= setup.usable() + 0.001 || page.overflow, "round {round}: a page overflows");
+            assert!(
+                used <= setup.usable() + 0.001 || page.overflow,
+                "round {round}: a page overflows"
+            );
             for it in &page.items {
                 for l in it.lines.clone() {
                     placed.push((it.block, l));
@@ -742,13 +830,20 @@ fn req_cmd_6_pages_never_split_a_line_and_keep_headings_with_what_follows() {
             .enumerate()
             .flat_map(|(i, b)| (0..b.line_heights.len()).map(move |l| (i, l)))
             .collect();
-        assert_eq!(placed, expected, "round {round}: every line appears once, in order");
+        assert_eq!(
+            placed, expected,
+            "round {round}: every line appears once, in order"
+        );
     }
 }
 
 #[test]
 fn req_cmd_6_an_image_that_does_not_fit_moves_whole_and_a_huge_one_sits_alone() {
-    let setup = PrintSetup { page_height: 300.0, margin_top: 20.0, margin_bottom: 20.0 };
+    let setup = PrintSetup {
+        page_height: 300.0,
+        margin_top: 20.0,
+        margin_bottom: 20.0,
+    };
     let blocks = vec![
         PrintBlock::new(PrintKind::Paragraph, vec![14.0; 15]),
         PrintBlock::new(PrintKind::Image, vec![120.0]),
@@ -756,16 +851,23 @@ fn req_cmd_6_an_image_that_does_not_fit_moves_whole_and_a_huge_one_sits_alone() 
     ];
     let pages = paginate(&blocks, &setup);
     assert_eq!(pages.len(), 3);
-    assert_eq!(pages[1].items[0].block, 1, "the image starts a page instead of being cut");
+    assert_eq!(
+        pages[1].items[0].block, 1,
+        "the image starts a page instead of being cut"
+    );
     assert!(pages[2].overflow && pages[2].items.len() == 1);
 }
 
 #[test]
 fn req_vis_1_no_raster_file_exists_outside_the_allowlist() {
     let root = repo_root();
-    let allow = parse_allowlist(&std::fs::read_to_string(root.join("scripts/raster-allowlist.txt")).unwrap_or_default());
+    let allow = parse_allowlist(
+        &std::fs::read_to_string(root.join("scripts/raster-allowlist.txt")).unwrap_or_default(),
+    );
     fn walk(dir: &Path, root: &Path, allow: &[String], bad: &mut Vec<String>) {
-        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
         for e in entries.flatten() {
             let p = e.path();
             if p.is_dir() {
@@ -774,7 +876,11 @@ fn req_vis_1_no_raster_file_exists_outside_the_allowlist() {
                 }
                 walk(&p, root, allow, bad);
             } else {
-                let rel = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+                let rel = p
+                    .strip_prefix(root)
+                    .unwrap_or(&p)
+                    .to_string_lossy()
+                    .replace('\\', "/");
                 if !raster_allowed(&rel, allow) {
                     bad.push(rel);
                 }
@@ -785,20 +891,48 @@ fn req_vis_1_no_raster_file_exists_outside_the_allowlist() {
     for top in ["crates", "assets"] {
         walk(&root.join(top), &root, &allow, &mut bad);
     }
-    assert!(bad.is_empty(), "raster files outside the allowlist: {bad:?}");
-    assert!(root.join("scripts/check_raster.py").exists(), "the CI check exists");
+    assert!(
+        bad.is_empty(),
+        "raster files outside the allowlist: {bad:?}"
+    );
+    assert!(
+        root.join("scripts/check_raster.py").exists(),
+        "the CI check exists"
+    );
 }
 
 #[test]
 fn req_vis_7_raster_is_allowed_only_in_caches_and_on_the_allowlist() {
-    let allow = parse_allowlist("# comment\nassets/icons/app.ico  # the Windows icon\n\nassets/generated/\n");
-    assert_eq!(allow, vec!["assets/icons/app.ico".to_string(), "assets/generated/".to_string()]);
-    assert!(is_raster_path("a/b.PNG") && is_raster_path("x.webp") && !is_raster_path("x.svg") && !is_raster_path("png"));
-    assert!(raster_allowed(".regolith/cache/thumbs/ab.png", &allow), "derived thumbnails");
+    let allow = parse_allowlist(
+        "# comment\nassets/icons/app.ico  # the Windows icon\n\nassets/generated/\n",
+    );
+    assert_eq!(
+        allow,
+        vec![
+            "assets/icons/app.ico".to_string(),
+            "assets/generated/".to_string()
+        ]
+    );
+    assert!(
+        is_raster_path("a/b.PNG")
+            && is_raster_path("x.webp")
+            && !is_raster_path("x.svg")
+            && !is_raster_path("png")
+    );
+    assert!(
+        raster_allowed(".regolith/cache/thumbs/ab.png", &allow),
+        "derived thumbnails"
+    );
     assert!(raster_allowed("assets/icons/app.ico", &allow));
     assert!(raster_allowed("assets/generated/x/y.png", &allow));
-    assert!(raster_allowed("crates/app/src/main.rs", &allow), "not a raster file");
-    assert!(!raster_allowed("assets/logo.png", &allow), "a hand-made bitmap is refused");
+    assert!(
+        raster_allowed("crates/app/src/main.rs", &allow),
+        "not a raster file"
+    );
+    assert!(
+        !raster_allowed("assets/logo.png", &allow),
+        "a hand-made bitmap is refused"
+    );
     assert!(!raster_allowed("crates/app-ui/icons/close.png", &allow));
 }
 
@@ -810,14 +944,22 @@ fn req_vis_4_icons_are_vector_path_data_with_a_text_stand_in() {
         assert!(names.insert(ic.name), "unique name {}", ic.name);
         assert!(!ic.glyph.is_empty(), "{} has a text glyph", ic.name);
         let segs = parse_path(ic.path).unwrap_or_else(|e| panic!("{}: {e}", ic.name));
-        assert!(matches!(segs.first(), Some(PathSeg::Move(..))), "{} starts with a move", ic.name);
+        assert!(
+            matches!(segs.first(), Some(PathSeg::Move(..))),
+            "{} starts with a move",
+            ic.name
+        );
         for seg in segs {
             let points: Vec<f32> = match seg {
                 PathSeg::Move(x, y) | PathSeg::Line(x, y) => vec![x, y],
                 PathSeg::Cubic(v) => v.to_vec(),
                 PathSeg::Close => vec![],
             };
-            assert!(points.iter().all(|p| (0.0..=ICON_GRID).contains(p)), "{} stays on the grid", ic.name);
+            assert!(
+                points.iter().all(|p| (0.0..=ICON_GRID).contains(p)),
+                "{} stays on the grid",
+                ic.name
+            );
         }
     }
     assert!(icon("close").is_some() && icon("nope").is_none());
@@ -828,10 +970,17 @@ fn req_vis_4_icons_are_vector_path_data_with_a_text_stand_in() {
 fn req_vis_6_motion_is_short_and_off_when_reduced() {
     assert_eq!(motion_duration_ms(150, false), 150);
     assert_eq!(motion_duration_ms(5000, false), MAX_MOTION_MS);
-    assert_eq!(motion_duration_ms(150, true), 0, "reduced motion means none");
+    assert_eq!(
+        motion_duration_ms(150, true),
+        0,
+        "reduced motion means none"
+    );
     assert!(MAX_MOTION_MS <= 250, "short");
     let defaults = default_settings();
-    assert_eq!(defaults.get("appearance.reduced_motion"), Some(Value::Bool(false)));
+    assert_eq!(
+        defaults.get("appearance.reduced_motion"),
+        Some(Value::Bool(false))
+    );
 }
 
 #[test]
@@ -839,23 +988,39 @@ fn req_vis_3_the_default_interface_font_is_proportional_and_the_three_fonts_are_
     let mono = ["mono", "monospace", "courier"];
     let stack = ui_font_stack("");
     assert!(!stack.is_empty());
-    assert!(!stack[0].to_lowercase().contains("mono"), "the first choice is proportional: {stack:?}");
+    assert!(
+        !stack[0].to_lowercase().contains("mono"),
+        "the first choice is proportional: {stack:?}"
+    );
     assert!(stack.iter().any(|f| f == "sans-serif"));
     // The user can still choose a monospace interface.
     assert_eq!(ui_font_stack("JetBrains Mono")[0], "JetBrains Mono");
-    assert!(code_font_stack("")[0].to_lowercase().contains(mono[0]), "code defaults to monospace");
+    assert!(
+        code_font_stack("")[0].to_lowercase().contains(mono[0]),
+        "code defaults to monospace"
+    );
     assert!(!prose_font_stack("")[0].to_lowercase().contains(mono[0]));
     let mut doc = default_settings();
-    assert_eq!(doc.get("fonts.ui"), Some(Value::Str(String::new())), "empty means the system default");
+    assert_eq!(
+        doc.get("fonts.ui"),
+        Some(Value::Str(String::new())),
+        "empty means the system default"
+    );
     doc.set("fonts.prose", Value::Str("Charter".to_string()));
     assert_eq!(doc.get("fonts.ui"), Some(Value::Str(String::new())));
     assert_eq!(doc.get("fonts.code"), Some(Value::Str(String::new())));
-    assert_eq!(doc.get("fonts.prose"), Some(Value::Str("Charter".to_string())));
+    assert_eq!(
+        doc.get("fonts.prose"),
+        Some(Value::Str("Charter".to_string()))
+    );
 }
 
 #[test]
 fn req_set_3_the_readable_line_length_has_a_default_a_limit_and_an_off_switch() {
-    assert_eq!(default_settings().get("editor.line_length"), Some(Value::Int(80)));
+    assert_eq!(
+        default_settings().get("editor.line_length"),
+        Some(Value::Int(80))
+    );
     assert_eq!(line_length_chars(80), Some(80));
     assert_eq!(line_length_chars(0), None);
     assert_eq!(line_length_chars(-5), None);
@@ -882,10 +1047,14 @@ fn req_set_3_window_code_has_no_hard_coded_interface_strings() {
 fn req_tpl_5_the_picker_uses_the_quick_switcher_matcher() {
     use regolith_markdown_app_ui::template_choices;
     use regolith_markdown_index::switch_match_score;
-    let templates: Vec<String> = ["Templates/Meeting notes.md", "Templates/Daily.md", "Templates/weekly review.md"]
-        .iter()
-        .map(|t| t.to_string())
-        .collect();
+    let templates: Vec<String> = [
+        "Templates/Meeting notes.md",
+        "Templates/Daily.md",
+        "Templates/weekly review.md",
+    ]
+    .iter()
+    .map(|t| t.to_string())
+    .collect();
     let all = template_choices(&templates, "");
     assert_eq!(
         all.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
@@ -893,9 +1062,17 @@ fn req_tpl_5_the_picker_uses_the_quick_switcher_matcher() {
         "an empty query lists everything by name"
     );
     let hits = template_choices(&templates, "mtg");
-    assert_eq!(hits.len(), 1, "a subsequence match, as the quick switcher does it");
+    assert_eq!(
+        hits.len(),
+        1,
+        "a subsequence match, as the quick switcher does it"
+    );
     assert_eq!(hits[0].path, "Templates/Meeting notes.md");
-    assert_eq!(Some(hits[0].score), switch_match_score("mtg", "Meeting notes"), "the very same matcher");
+    assert_eq!(
+        Some(hits[0].score),
+        switch_match_score("mtg", "Meeting notes"),
+        "the very same matcher"
+    );
     assert!(template_choices(&templates, "zzz").is_empty());
     let day = template_choices(&templates, "DAI");
     assert_eq!(day[0].name, "Daily", "case does not matter");
@@ -906,13 +1083,29 @@ fn req_tpl_5_dates_come_from_the_local_time_zone() {
     use regolith_markdown_app_ui::{civil_from_zoned, local_now};
     let at = |hours: i8| {
         let tz = jiff::tz::TimeZone::fixed(jiff::tz::offset(hours));
-        jiff::Timestamp::from_second(0).expect("timestamp").to_zoned(tz)
+        jiff::Timestamp::from_second(0)
+            .expect("timestamp")
+            .to_zoned(tz)
     };
     let tokyo = civil_from_zoned(&at(9));
-    assert_eq!((tokyo.date.year, tokyo.date.month, tokyo.date.day, tokyo.hour, tokyo.minute), (1970, 1, 1, 9, 0));
+    assert_eq!(
+        (
+            tokyo.date.year,
+            tokyo.date.month,
+            tokyo.date.day,
+            tokyo.hour,
+            tokyo.minute
+        ),
+        (1970, 1, 1, 9, 0)
+    );
     let new_york = civil_from_zoned(&at(-5));
     assert_eq!(
-        (new_york.date.year, new_york.date.month, new_york.date.day, new_york.hour),
+        (
+            new_york.date.year,
+            new_york.date.month,
+            new_york.date.day,
+            new_york.hour
+        ),
         (1969, 12, 31, 19),
         "the same instant is the previous evening west of Greenwich"
     );
@@ -934,7 +1127,9 @@ fn req_set_4_the_window_uses_only_messages_the_catalog_has() {
     assert_eq!(ids, sorted, "the catalog is sorted by id");
     ids.dedup();
     assert_eq!(ids.len(), catalog.messages.len(), "no id twice");
-    let source = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/window.rs")).expect("window source");
+    let source =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/window.rs"))
+            .expect("window source");
     let mut used: Vec<String> = Vec::new();
     for marker in ["msg(\"", "msgf(\"", "lookup(&catalog, \""] {
         for (at, _) in source.match_indices(marker) {
@@ -942,14 +1137,23 @@ fn req_set_4_the_window_uses_only_messages_the_catalog_has() {
             used.push(rest[..rest.find('"').expect("closing quote")].to_string());
         }
     }
-    assert!(used.len() >= 10, "the scan finds the window's messages: {used:?}");
+    assert!(
+        used.len() >= 10,
+        "the scan finds the window's messages: {used:?}"
+    );
     for id in &used {
-        assert!(lookup(&catalog, id).is_some(), "the window asks for `{id}`, which the catalog lacks");
+        assert!(
+            lookup(&catalog, id).is_some(),
+            "the window asks for `{id}`, which the catalog lacks"
+        );
     }
     let pseudo = pseudo_localize(&catalog);
     assert_eq!(pseudo.messages.len(), catalog.messages.len());
     assert!(
-        pseudo.messages.iter().all(|(_, text)| text.starts_with('[') && text.ends_with(']')),
+        pseudo
+            .messages
+            .iter()
+            .all(|(_, text)| text.starts_with('[') && text.ends_with(']')),
         "the pseudo-locale wraps every message"
     );
 }
@@ -962,8 +1166,16 @@ fn app_log_writes_one_flushed_line_per_event_in_a_logs_folder() {
     let dir = TempDir::new("applog").expect("tempdir");
     let logs = dir.path().join("deep").join("logs");
     let log = AppLog::open(&logs).expect("opens and creates the folder");
-    let name = log.path().file_name().expect("name").to_string_lossy().into_owned();
-    assert!(name.starts_with("regolith-") && name.ends_with(".log"), "{name}");
+    let name = log
+        .path()
+        .file_name()
+        .expect("name")
+        .to_string_lossy()
+        .into_owned();
+    assert!(
+        name.starts_with("regolith-") && name.ends_with(".log"),
+        "{name}"
+    );
     log.event("key", "ctrl-s");
     log.event("save", "two\nlines");
     // Read while the log is still open: every line is on disk as it is written.
@@ -971,8 +1183,16 @@ fn app_log_writes_one_flushed_line_per_event_in_a_logs_folder() {
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 3, "the start line and two events: {text}");
     assert!(lines[0].contains("start"), "{}", lines[0]);
-    assert!(lines[1].contains("key") && lines[1].ends_with("ctrl-s"), "{}", lines[1]);
-    assert!(lines[2].ends_with("two\\nlines"), "a newline never splits an event: {}", lines[2]);
+    assert!(
+        lines[1].contains("key") && lines[1].ends_with("ctrl-s"),
+        "{}",
+        lines[1]
+    );
+    assert!(
+        lines[2].ends_with("two\\nlines"),
+        "a newline never splits an event: {}",
+        lines[2]
+    );
 }
 
 #[test]
@@ -980,7 +1200,12 @@ fn app_log_keeps_the_newest_runs_and_never_overwrites_a_file() {
     use regolith_markdown_app_ui::{AppLog, KEEP_RUNS};
     let dir = TempDir::new("applog-prune").expect("tempdir");
     for n in 1..=25 {
-        std::fs::write(dir.path().join(format!("regolith-2026-01-01_0000{n:02}.log")), "old\n").expect("write");
+        std::fs::write(
+            dir.path()
+                .join(format!("regolith-2026-01-01_0000{n:02}.log")),
+            "old\n",
+        )
+        .expect("write");
     }
     std::fs::write(dir.path().join("notes.txt"), "not a log\n").expect("write");
     let first = AppLog::open(dir.path()).expect("opens");
@@ -992,28 +1217,60 @@ fn app_log_keeps_the_newest_runs_and_never_overwrites_a_file() {
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| n.starts_with("regolith-") && n.ends_with(".log"))
         .collect();
-    assert!(logs.len() <= KEEP_RUNS + 1, "old runs are trimmed: {} files", logs.len());
-    assert!(!logs.iter().any(|n| n.ends_with("_000001.log")), "the oldest run is gone");
-    assert!(logs.iter().any(|n| n.ends_with("_000025.log")), "recent runs stay");
-    assert!(dir.path().join("notes.txt").exists(), "files that are not logs are never touched");
+    assert!(
+        logs.len() <= KEEP_RUNS + 1,
+        "old runs are trimmed: {} files",
+        logs.len()
+    );
+    assert!(
+        !logs.iter().any(|n| n.ends_with("_000001.log")),
+        "the oldest run is gone"
+    );
+    assert!(
+        logs.iter().any(|n| n.ends_with("_000025.log")),
+        "recent runs stay"
+    );
+    assert!(
+        dir.path().join("notes.txt").exists(),
+        "files that are not logs are never touched"
+    );
 }
 
 #[test]
 fn app_log_never_records_what_is_typed() {
     use regolith_markdown_app_ui::describe_key;
-    assert_eq!(describe_key("a", false, false, false, false, "a"), "(a character)");
-    assert_eq!(describe_key("A", false, false, false, false, "shift-a"), "(a character)");
-    assert_eq!(describe_key("s", true, false, false, false, "ctrl-s"), "ctrl-s");
-    assert_eq!(describe_key("s", false, false, true, false, "cmd-s"), "cmd-s");
-    assert_eq!(describe_key("enter", false, false, false, false, "enter"), "enter");
-    assert_eq!(describe_key("backspace", false, false, false, false, "backspace"), "backspace");
+    assert_eq!(
+        describe_key("a", false, false, false, false, "a"),
+        "(a character)"
+    );
+    assert_eq!(
+        describe_key("A", false, false, false, false, "shift-a"),
+        "(a character)"
+    );
+    assert_eq!(
+        describe_key("s", true, false, false, false, "ctrl-s"),
+        "ctrl-s"
+    );
+    assert_eq!(
+        describe_key("s", false, false, true, false, "cmd-s"),
+        "cmd-s"
+    );
+    assert_eq!(
+        describe_key("enter", false, false, false, false, "enter"),
+        "enter"
+    );
+    assert_eq!(
+        describe_key("backspace", false, false, false, false, "backspace"),
+        "backspace"
+    );
 }
 
 #[test]
 fn app_log_default_folder_is_called_logs() {
     let dir = regolith_markdown_app_ui::default_log_dir();
     assert!(
-        dir.file_name().is_some_and(|n| n == "logs") || std::env::var_os("REGOLITH_LOG_DIR").is_some(),
+        dir.file_name().is_some_and(|n| n == "logs")
+            || std::env::var_os("REGOLITH_LOG_DIR").is_some(),
         "{dir:?}"
     );
 }
@@ -1027,28 +1284,52 @@ fn req_blk_16_the_slash_menu_and_the_insert_commands_offer_each_block_kind_with_
     let registry = registry_with(&specs);
     let keymap = new_keymap(&specs, &[]);
     let ctx = Context::default();
-    let labels = |q: &str| slash_items(q, &*registry, &*keymap, &ctx).into_iter().map(|i| i.label).collect::<Vec<_>>();
-    assert_eq!(labels(""), vec!["Chart", "HTML block", "Query", "Quote", "SVG drawing"]);
+    let labels = |q: &str| {
+        slash_items(q, &*registry, &*keymap, &ctx)
+            .into_iter()
+            .map(|i| i.label)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        labels(""),
+        vec!["Chart", "HTML block", "Query", "Quote", "SVG drawing"]
+    );
     assert_eq!(labels("chart"), vec!["Chart"]);
     assert_eq!(labels("svg"), vec!["SVG drawing"]);
     // Each command inserts a fenced starter that is a block of its kind and renders without an error.
     let theme = regolith_markdown_blocks::chart::ChartTheme::default();
     let cancel = std::sync::atomic::AtomicBool::new(false);
     let data = regolith_markdown_blocks::query::MemoryData::default();
-    let ctx = regolith_markdown_blocks::RenderContext { query_limit_default: regolith_markdown_blocks::query::DEFAULT_LIMIT, 
+    let ctx = regolith_markdown_blocks::RenderContext {
+        query_limit_default: regolith_markdown_blocks::query::DEFAULT_LIMIT,
         theme: &theme,
         width: 600,
         data: Some(&data),
-        clock: regolith_markdown_blocks::query::Clock::from_unix(1_790_000_000, 0, regolith_markdown_tasks::Weekday::Monday),
+        clock: regolith_markdown_blocks::query::Clock::from_unix(
+            1_790_000_000,
+            0,
+            regolith_markdown_tasks::Weekday::Monday,
+        ),
         budget: regolith_markdown_blocks::query::Budget::scan_only(1000),
         cancel: &cancel,
     };
-    for (id, kind) in [("block.chart", "rg-chart"), ("block.query", "rg-query"), ("block.svg", "rg-svg"), ("block.html", "rg-html")] {
+    for (id, kind) in [
+        ("block.chart", "rg-chart"),
+        ("block.query", "rg-query"),
+        ("block.svg", "rg-svg"),
+        ("block.html", "rg-html"),
+    ] {
         let text = block_insert_text(id).expect("an insert command");
-        assert!(text.starts_with(&format!("```{kind}\n")) && text.ends_with("```\n"), "{id}");
+        assert!(
+            text.starts_with(&format!("```{kind}\n")) && text.ends_with("```\n"),
+            "{id}"
+        );
         let body = &text[text.find('\n').expect("fence") + 1..text.len() - 4];
         let out = regolith_markdown_blocks::render_block(kind, body, &ctx);
-        assert!(!matches!(out, regolith_markdown_blocks::BlockOutput::Error(_)), "{id}: {out:?}");
+        assert!(
+            !matches!(out, regolith_markdown_blocks::BlockOutput::Error(_)),
+            "{id}: {out:?}"
+        );
         assert_eq!(regolith_markdown_syntax::block_kind(kind), Some(kind));
     }
     assert_eq!(block_insert_text("block.quote"), None);
@@ -1057,7 +1338,11 @@ fn req_blk_16_the_slash_menu_and_the_insert_commands_offer_each_block_kind_with_
 // ---- 6.18.10 printing and 6.18.12 WP 8 block views (written, not compiled; D54) -----------------------------
 
 fn print_theme() -> regolith_markdown_render_diagrams::Theme {
-    regolith_markdown_render_diagrams::Theme { id: "light".into(), foreground: "#111111".into(), background: "#ffffff".into() }
+    regolith_markdown_render_diagrams::Theme {
+        id: "light".into(),
+        foreground: "#111111".into(),
+        background: "#ffffff".into(),
+    }
 }
 
 fn text_ops(pages: &[regolith_markdown_pdf_core::PdfPage]) -> Vec<(f32, f32)> {
@@ -1065,7 +1350,13 @@ fn text_ops(pages: &[regolith_markdown_pdf_core::PdfPage]) -> Vec<(f32, f32)> {
     pages
         .iter()
         .flat_map(|p| p.ops.iter())
-        .filter_map(|op| if let PdfOp::Text { x, y, .. } = op { Some((*x, *y)) } else { None })
+        .filter_map(|op| {
+            if let PdfOp::Text { x, y, .. } = op {
+                Some((*x, *y))
+            } else {
+                None
+            }
+        })
         .collect()
 }
 
@@ -1090,20 +1381,29 @@ fn path_points(pages: &[regolith_markdown_pdf_core::PdfPage]) -> Vec<(f32, f32)>
 
 #[test]
 fn req_cmd_6_a_a_note_prints_to_a_valid_pdf_with_text_and_drawings() {
-    use regolith_markdown_app_ui::printing::{PrintInput, PrintOptions, print_document};
-    use regolith_markdown_blocks::sanitize::sanitize_html;
-    use regolith_markdown_app_ui::printing::input_of_block;
-    use regolith_markdown_blocks::BlockOutput;
     use regolith_markdown_app_ui::PrintKind;
+    use regolith_markdown_app_ui::printing::input_of_block;
+    use regolith_markdown_app_ui::printing::{PrintInput, PrintOptions, print_document};
+    use regolith_markdown_blocks::BlockOutput;
+    use regolith_markdown_blocks::sanitize::sanitize_html;
     use regolith_markdown_pdf_core::MinimalPdfWriter;
     let theme = print_theme();
     let html = BlockOutput::Html(sanitize_html("<p>Formatted <b>block</b></p>").expect("sanitize"));
     let items = vec![
-        PrintInput::Paragraph { kind: PrintKind::Heading, text: "A heading".into(), size: 18.0 },
-        PrintInput::Paragraph { kind: PrintKind::Paragraph, text: "word ".repeat(40), size: 11.0 },
+        PrintInput::Paragraph {
+            kind: PrintKind::Heading,
+            text: "A heading".into(),
+            size: 18.0,
+        },
+        PrintInput::Paragraph {
+            kind: PrintKind::Paragraph,
+            text: "word ".repeat(40),
+            size: 11.0,
+        },
         input_of_block(&html, 480.0, &theme).expect("html prints"),
     ];
-    let result = print_document(&items, &PrintOptions::a4("Note"), &MinimalPdfWriter).expect("print");
+    let result =
+        print_document(&items, &PrintOptions::a4("Note"), &MinimalPdfWriter).expect("print");
     assert!(result.bytes.starts_with(b"%PDF-1.4"));
     assert!(result.bytes.ends_with(b"%%EOF\n"));
     assert_eq!(result.pages.len(), 1, "a short note is one page");
@@ -1115,33 +1415,63 @@ fn req_blk_14_a_a_long_note_paginates_and_each_line_stays_inside_the_margins() {
     use regolith_markdown_app_ui::PrintKind;
     use regolith_markdown_app_ui::printing::{PrintInput, PrintOptions, print_document};
     use regolith_markdown_pdf_core::MinimalPdfWriter;
-    let items = vec![PrintInput::Paragraph { kind: PrintKind::Paragraph, text: "lorem ipsum dolor sit amet ".repeat(300), size: 11.0 }];
+    let items = vec![PrintInput::Paragraph {
+        kind: PrintKind::Paragraph,
+        text: "lorem ipsum dolor sit amet ".repeat(300),
+        size: 11.0,
+    }];
     let opts = PrintOptions::a4("Long");
     let result = print_document(&items, &opts, &MinimalPdfWriter).expect("print");
     assert!(result.pages.len() >= 2, "{} pages", result.pages.len());
     for (x, y) in text_ops(&result.pages) {
-        assert!(x >= opts.margin - 0.01 && y >= opts.margin - 0.01 && y <= opts.page_height - opts.margin + 0.01, "({x}, {y})");
+        assert!(
+            x >= opts.margin - 0.01
+                && y >= opts.margin - 0.01
+                && y <= opts.page_height - opts.margin + 0.01,
+            "({x}, {y})"
+        );
     }
 }
 
 #[test]
 fn req_blk_14_b_a_drawing_wider_than_the_page_is_scaled_to_the_text_width_and_not_split() {
     use regolith_markdown_app_ui::printing::{PrintInput, PrintOptions, print_document};
-    use regolith_markdown_pdf_core::{PathSeg, PdfOp, PdfRgb, MinimalPdfWriter};
+    use regolith_markdown_pdf_core::{MinimalPdfWriter, PathSeg, PdfOp, PdfRgb};
     let ops = vec![PdfOp::Path {
-        segs: vec![PathSeg::Move(0.0, 0.0), PathSeg::Line(2000.0, 0.0), PathSeg::Line(2000.0, 100.0), PathSeg::Close],
+        segs: vec![
+            PathSeg::Move(0.0, 0.0),
+            PathSeg::Line(2000.0, 0.0),
+            PathSeg::Line(2000.0, 100.0),
+            PathSeg::Close,
+        ],
         fill: Some(PdfRgb { r: 0, g: 0, b: 0 }),
         stroke: None,
     }];
-    let items = vec![PrintInput::Drawing { width: 2000.0, height: 100.0, ops, unsupported: 0 }];
+    let items = vec![PrintInput::Drawing {
+        width: 2000.0,
+        height: 100.0,
+        ops,
+        unsupported: 0,
+    }];
     let opts = PrintOptions::a4("Wide");
     let result = print_document(&items, &opts, &MinimalPdfWriter).expect("print");
-    assert_eq!(result.pages.len(), 1, "a block that fits a page is not split");
+    assert_eq!(
+        result.pages.len(),
+        1,
+        "a block that fits a page is not split"
+    );
     let usable = opts.page_width - 2.0 * opts.margin;
     for (x, _) in path_points(&result.pages) {
-        assert!(x >= opts.margin - 0.01 && x <= opts.margin + usable + 0.01, "x = {x} is outside the text width");
+        assert!(
+            x >= opts.margin - 0.01 && x <= opts.margin + usable + 0.01,
+            "x = {x} is outside the text width"
+        );
     }
-    assert!(result.notes.iter().any(|n| n.contains("scaled")), "{:?}", result.notes);
+    assert!(
+        result.notes.iter().any(|n| n.contains("scaled")),
+        "{:?}",
+        result.notes
+    );
 }
 
 #[test]
@@ -1152,9 +1482,17 @@ fn req_blk_14_c_svg_maps_to_vectors_and_elements_it_cannot_draw_are_counted() {
     assert_eq!((d.width, d.height), (100.0, 100.0));
     assert!(d.unsupported >= 1, "the use element is counted, not drawn");
     let first = d.ops.iter().find_map(|op| {
-        if let regolith_markdown_pdf_core::PdfOp::Path { segs, .. } = op { segs.first().copied() } else { None }
+        if let regolith_markdown_pdf_core::PdfOp::Path { segs, .. } = op {
+            segs.first().copied()
+        } else {
+            None
+        }
     });
-    assert_eq!(first, Some(regolith_markdown_pdf_core::PathSeg::Move(10.0, 20.0)), "user units map to points");
+    assert_eq!(
+        first,
+        Some(regolith_markdown_pdf_core::PathSeg::Move(10.0, 20.0)),
+        "user units map to points"
+    );
 }
 
 #[test]
@@ -1164,19 +1502,35 @@ fn req_blk_14_d_rg_html_prints_as_vector_text_with_its_faces() {
     use regolith_markdown_blocks::sanitize::sanitize_html;
     use regolith_markdown_pdf_core::{PdfFont, PdfOp};
     let out = BlockOutput::Html(sanitize_html("<p>Plain <b>bold</b> words</p>").expect("sanitize"));
-    let Some(regolith_markdown_app_ui::printing::PrintInput::Drawing { ops, .. }) = input_of_block(&out, 400.0, &print_theme()) else {
+    let Some(regolith_markdown_app_ui::printing::PrintInput::Drawing { ops, .. }) =
+        input_of_block(&out, 400.0, &print_theme())
+    else {
         panic!("html is a drawing");
     };
-    let fonts: Vec<PdfFont> = ops.iter().filter_map(|op| if let PdfOp::Text { font, .. } = op { Some(*font) } else { None }).collect();
+    let fonts: Vec<PdfFont> = ops
+        .iter()
+        .filter_map(|op| {
+            if let PdfOp::Text { font, .. } = op {
+                Some(*font)
+            } else {
+                None
+            }
+        })
+        .collect();
     assert!(fonts.contains(&PdfFont::HelveticaBold), "{fonts:?}");
     assert!(fonts.contains(&PdfFont::Helvetica));
 }
 
 #[test]
 fn req_cmd_6_b_nothing_to_print_is_an_error_and_the_portal_says_it_is_not_wired() {
-    use regolith_markdown_app_ui::printing::{PortalSink, PrintError, PrintOptions, PrintSink, print_document};
+    use regolith_markdown_app_ui::printing::{
+        PortalSink, PrintError, PrintOptions, PrintSink, print_document,
+    };
     use regolith_markdown_pdf_core::MinimalPdfWriter;
-    assert_eq!(print_document(&[], &PrintOptions::a4("x"), &MinimalPdfWriter), Err(PrintError::Empty));
+    assert_eq!(
+        print_document(&[], &PrintOptions::a4("x"), &MinimalPdfWriter),
+        Err(PrintError::Empty)
+    );
     let err = PortalSink.deliver(b"%PDF", "x").expect_err("not wired");
     assert!(err.contains("not in this build"), "{err}");
 }
@@ -1186,8 +1540,13 @@ fn req_cmd_6_c_a_file_sink_writes_a_named_pdf() {
     use regolith_markdown_app_ui::printing::{FileSink, PrintSink};
     let dir = std::env::temp_dir().join(format!("regolith-print-test-{}", std::process::id()));
     let sink = FileSink { dir: dir.clone() };
-    let path = sink.deliver(b"%PDF-1.4\n%%EOF\n", "My note: part 1").expect("write");
-    assert_eq!(path.file_name().and_then(|n| n.to_str()), Some("My_note__part_1.pdf"));
+    let path = sink
+        .deliver(b"%PDF-1.4\n%%EOF\n", "My note: part 1")
+        .expect("write");
+    assert_eq!(
+        path.file_name().and_then(|n| n.to_str()),
+        Some("My_note__part_1.pdf")
+    );
     assert!(std::fs::read(&path).expect("read").starts_with(b"%PDF"));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1198,9 +1557,19 @@ fn req_blk_17_a_only_the_drawn_kinds_get_views_and_a_view_appears_when_its_drawi
     use std::time::{Duration, Instant};
     assert!(is_drawn_kind("rg-query") && !is_drawn_kind("mermaid") && !is_drawn_kind("python"));
     let mut views = BlockViews::new("light", Duration::from_secs(30), 16);
-    assert_eq!(views.request("mermaid", "graph TD", 600), None, "mermaid is drawn by the diagram service");
-    let id = views.request("rg-html", "<p>hi</p><script>x()</script>", 480).expect("drawn kind");
-    assert_eq!(views.take_new_requests().len(), 1, "the drawing starts once");
+    assert_eq!(
+        views.request("mermaid", "graph TD", 600),
+        None,
+        "mermaid is drawn by the diagram service"
+    );
+    let id = views
+        .request("rg-html", "<p>hi</p><script>x()</script>", 480)
+        .expect("drawn kind");
+    assert_eq!(
+        views.take_new_requests().len(),
+        1,
+        "the drawing starts once"
+    );
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut changed = Vec::new();
     while changed.is_empty() && Instant::now() < deadline {
@@ -1210,7 +1579,10 @@ fn req_blk_17_a_only_the_drawn_kinds_get_views_and_a_view_appears_when_its_drawi
     assert_eq!(changed, vec![id.clone()]);
     let card = views.card(&id).expect("card");
     assert!(card.ready && card.role == "document");
-    assert!(card.badge.as_deref().is_some_and(|b| b.contains("Removed")), "{card:?}");
+    assert!(
+        card.badge.as_deref().is_some_and(|b| b.contains("Removed")),
+        "{card:?}"
+    );
 }
 
 // ---- 6.18.12 WP 9 and the [TOC] widget (written, not compiled; D54) -----------------------------------------
@@ -1222,8 +1594,16 @@ fn req_toc_1_a_the_outline_card_lists_every_heading_and_each_row_jumps_to_its_he
     use std::time::Duration;
     let mut views = BlockViews::new("light", Duration::from_secs(30), 16);
     views.set_outline(vec![
-        TocEntry { level: 1, text: "Intro".into(), offset: 0 },
-        TocEntry { level: 2, text: "Detail".into(), offset: 40 },
+        TocEntry {
+            level: 1,
+            text: "Intro".into(),
+            offset: 0,
+        },
+        TocEntry {
+            level: 2,
+            text: "Detail".into(),
+            offset: 40,
+        },
     ]);
     let id = views.request("toc", "", 600).expect("the outline is drawn");
     views.take_new_requests();
@@ -1259,10 +1639,15 @@ fn req_qry_10c_a_row_of_a_query_card_has_an_open_action_for_its_note() {
         unresolved_links: 0,
         words: 3,
     };
-    let data = MemoryData { version: 1, notes: vec![note], ..Default::default() };
+    let data = MemoryData {
+        version: 1,
+        notes: vec![note],
+        ..Default::default()
+    };
     let theme = ChartTheme::default();
     let cancel = std::sync::atomic::AtomicBool::new(false);
-    let ctx = RenderContext { query_limit_default: regolith_markdown_blocks::query::DEFAULT_LIMIT, 
+    let ctx = RenderContext {
+        query_limit_default: regolith_markdown_blocks::query::DEFAULT_LIMIT,
         theme: &theme,
         width: 600,
         data: Some(&data),
@@ -1282,12 +1667,26 @@ fn req_qry_10c_a_row_of_a_query_card_has_an_open_action_for_its_note() {
 fn req_task_6b_a_task_toggle_changes_only_its_line_and_refuses_a_line_that_changed() {
     use regolith_markdown_app_ui::blockviews::toggle_task_bytes;
     use regolith_markdown_tasks::{Date, IndexedTask, parse_task_line};
-    let today = Date { year: 2026, month: 11, day: 2 };
+    let today = Date {
+        year: 2026,
+        month: 11,
+        day: 2,
+    };
     let task = parse_task_line("- [ ] write it").expect("a task line");
-    let indexed = IndexedTask { path: "a.md".into(), line: 1, line_start: 5, text: "- [ ] write it".into(), task };
-    let out = toggle_task_bytes(b"# A\n- [ ] write it\n- [ ] keep\n", &indexed, today).expect("toggled");
+    let indexed = IndexedTask {
+        path: "a.md".into(),
+        line: 1,
+        line_start: 5,
+        text: "- [ ] write it".into(),
+        task,
+    };
+    let out =
+        toggle_task_bytes(b"# A\n- [ ] write it\n- [ ] keep\n", &indexed, today).expect("toggled");
     let text = String::from_utf8(out).expect("utf8");
-    assert!(text.contains("- [x] write it") && text.contains("- [ ] keep"), "{text}");
+    assert!(
+        text.contains("- [x] write it") && text.contains("- [ ] keep"),
+        "{text}"
+    );
     assert!(toggle_task_bytes(b"# A\n- [ ] changed\n", &indexed, today).is_err());
 }
 
@@ -1296,7 +1695,13 @@ fn req_blk_10d_an_html_block_is_a_picture_of_its_layout_and_its_removals_are_bad
     use regolith_markdown_app_ui::blockviews::BlockViews;
     use std::time::{Duration, Instant};
     let mut views = BlockViews::new("light", Duration::from_secs(30), 16);
-    let id = views.request("rg-html", "<h2>Status</h2><p>ok</p><script>x()</script>", 480).expect("drawn");
+    let id = views
+        .request(
+            "rg-html",
+            "<h2>Status</h2><p>ok</p><script>x()</script>",
+            480,
+        )
+        .expect("drawn");
     views.take_new_requests();
     let deadline = Instant::now() + Duration::from_secs(10);
     while views.card(&id).is_some_and(|c| !c.ready) && Instant::now() < deadline {
@@ -1304,7 +1709,11 @@ fn req_blk_10d_an_html_block_is_a_picture_of_its_layout_and_its_removals_are_bad
         std::thread::sleep(Duration::from_millis(2));
     }
     let card = views.card(&id).expect("card");
-    assert!(card.picture.as_deref().is_some_and(|s| s.contains("Status") && !s.contains("x()")));
+    assert!(
+        card.picture
+            .as_deref()
+            .is_some_and(|s| s.contains("Status") && !s.contains("x()"))
+    );
     assert!(card.badge.is_some());
 }
 
@@ -1336,7 +1745,13 @@ fn req_grph_5_only_visible_nodes_and_edges_are_drawn_and_labels_fade_with_zoom()
         segment_may_be_visible((-40.0, 50.0), (140.0, 50.0), 100.0, 100.0, 0.0),
         "an edge that crosses the view is kept"
     );
-    assert!(!segment_may_be_visible((-80.0, -80.0), (-20.0, -20.0), 100.0, 100.0, 0.0));
+    assert!(!segment_may_be_visible(
+        (-80.0, -80.0),
+        (-20.0, -20.0),
+        100.0,
+        100.0,
+        0.0
+    ));
     assert_eq!(label_alpha(0.5), 0.0, "labels are hidden when zoomed out");
     assert_eq!(label_alpha(2.0), 1.0, "labels are shown when zoomed in");
 }
@@ -1356,16 +1771,33 @@ fn req_grph_6_zooming_keeps_the_point_under_the_pointer_and_a_click_picks_the_ne
     assert_eq!(node_at(&points, &radii, 105.0, 100.0, 0.0), Some(1));
     assert_eq!(node_at(&points, &radii, 300.0, 20.0, 2.0), None);
     assert_eq!(click_action(false, false, false), ClickAction::Open);
-    assert_eq!(click_action(true, false, false), ClickAction::NewTab, "command opens a new tab");
-    assert_eq!(click_action(false, true, false), ClickAction::Split, "shift opens a split");
-    assert_eq!(click_action(false, false, true), ClickAction::NewWindow, "alt opens a window");
+    assert_eq!(
+        click_action(true, false, false),
+        ClickAction::NewTab,
+        "command opens a new tab"
+    );
+    assert_eq!(
+        click_action(false, true, false),
+        ClickAction::Split,
+        "shift opens a split"
+    );
+    assert_eq!(
+        click_action(false, false, true),
+        ClickAction::NewWindow,
+        "alt opens a window"
+    );
 }
 
 #[test]
 fn req_grph_8_keyboard_steps_move_only_between_connected_nodes() {
     use regolith_markdown_app_ui::{connected_ids, node_description, step_connected};
     let data = GraphData {
-        nodes: vec![nav_node("a.md"), nav_node("b.md"), nav_node("c.md"), nav_node("d.md")],
+        nodes: vec![
+            nav_node("a.md"),
+            nav_node("b.md"),
+            nav_node("c.md"),
+            nav_node("d.md"),
+        ],
         edges: vec![nav_edge("a.md", "c.md"), nav_edge("d.md", "a.md")],
     };
     let around_a = connected_ids(&data, "a.md");
@@ -1376,8 +1808,15 @@ fn req_grph_8_keyboard_steps_move_only_between_connected_nodes() {
         focus = step_connected(&around_a, focus.as_deref(), 1);
         visited.push(focus.clone().expect("a neighbour"));
     }
-    assert_eq!(visited, vec!["c.md", "d.md", "c.md"], "steps go round the connected nodes only");
-    assert!(!visited.iter().any(|v| v == "b.md"), "an unconnected node is never focused");
+    assert_eq!(
+        visited,
+        vec!["c.md", "d.md", "c.md"],
+        "steps go round the connected nodes only"
+    );
+    assert!(
+        !visited.iter().any(|v| v == "b.md"),
+        "an unconnected node is never focused"
+    );
     assert_eq!(
         node_description("{name}, {n} links", "Ideas", 2),
         "Ideas, 2 links",
@@ -1394,14 +1833,21 @@ fn req_grph_4_a_position_only_change_needs_no_new_layout_and_node_changes_are_li
     };
     let mut renamed = old.clone();
     renamed.nodes[1].label = "Bee".to_string();
-    assert!(same_structure(&old, &renamed), "a label change does not move any node");
+    assert!(
+        same_structure(&old, &renamed),
+        "a label change does not move any node"
+    );
     let grown = GraphData {
         nodes: vec![nav_node("a.md"), nav_node("b.md"), nav_node("c.md")],
         edges: vec![nav_edge("a.md", "b.md"), nav_edge("c.md", "a.md")],
     };
     assert!(!same_structure(&old, &grown));
     let changes = node_changes(&old, &grown);
-    assert_eq!(changes.added, vec!["c.md".to_string()], "only the new note needs a place");
+    assert_eq!(
+        changes.added,
+        vec!["c.md".to_string()],
+        "only the new note needs a place"
+    );
     assert!(changes.removed.is_empty());
 }
 
@@ -1417,9 +1863,16 @@ fn req_grph_7_the_cached_layout_key_is_stable_and_lives_under_the_cache_folder()
         edges: vec![nav_edge("a.md", "b.md")],
     };
     let key = layout_cache_key(&a);
-    assert_eq!(key, layout_cache_key(&b), "the order the notes came in does not matter");
+    assert_eq!(
+        key,
+        layout_cache_key(&b),
+        "the order the notes came in does not matter"
+    );
     let path = layout_cache_rel_path(&key);
-    assert!(path.starts_with(".regolith/cache/"), "the cache is derived data: {path}");
+    assert!(
+        path.starts_with(".regolith/cache/"),
+        "the cache is derived data: {path}"
+    );
     assert!(path.ends_with(".positions"));
 }
 
@@ -1433,7 +1886,9 @@ fn req_tpl_5_the_civil_date_survives_a_daylight_saving_change() {
     let tz = TimeZone::get("America/New_York").expect("a New York time zone");
     // Spring forward: on 8 March 2026 the clock goes from 02:00 straight to 03:00.
     let before: DateTime = "2026-03-08T01:59:59".parse().expect("a local time");
-    let z = before.to_zoned(tz.clone()).expect("a local time that exists");
+    let z = before
+        .to_zoned(tz.clone())
+        .expect("a local time that exists");
     let after = z.checked_add(1.second()).expect("one second later");
     let c = civil_from_zoned(&after);
     assert_eq!(
@@ -1443,8 +1898,14 @@ fn req_tpl_5_the_civil_date_survives_a_daylight_saving_change() {
     );
     // A local time inside the skipped hour resolves forward, and keeps its date.
     let gap: DateTime = "2026-03-08T02:30:00".parse().expect("a local time");
-    let gz = gap.to_zoned(tz.clone()).expect("a time in the gap resolves");
-    assert_eq!(civil_from_zoned(&gz).date.day, 8, "the date is not moved by the gap");
+    let gz = gap
+        .to_zoned(tz.clone())
+        .expect("a time in the gap resolves");
+    assert_eq!(
+        civil_from_zoned(&gz).date.day,
+        8,
+        "the date is not moved by the gap"
+    );
     // A daily note is a calendar day, not 24 hours: noon on 7 March plus one day is noon on 8 March, even
     // though 8 March is only 23 hours long.
     let noon: DateTime = "2026-03-07T12:00:00".parse().expect("a local time");
@@ -1452,9 +1913,12 @@ fn req_tpl_5_the_civil_date_survives_a_daylight_saving_change() {
     assert_eq!(next.to_string(), "2026-03-08T12:00:00");
     let next_zoned = next.to_zoned(tz).expect("resolves");
     let nc = civil_from_zoned(&next_zoned);
-    assert_eq!((nc.date.day, nc.hour), (8, 12), "the daily note keeps its date and time");
+    assert_eq!(
+        (nc.date.day, nc.hour),
+        (8, 12),
+        "the daily note keeps its date and time"
+    );
 }
-
 
 // ---- REQ-GRPH-1, REQ-GRPH-6, REQ-GRPH-7: graph filters, hover preview, the large-graph default (0.2.45) ---------
 
@@ -1462,7 +1926,12 @@ fn filter_graph(ids: &[(&str, NodeKind)]) -> GraphData {
     GraphData {
         nodes: ids
             .iter()
-            .map(|(id, kind)| Node { id: id.to_string(), kind: *kind, label: id.to_string(), tags: Vec::new() })
+            .map(|(id, kind)| Node {
+                id: id.to_string(),
+                kind: *kind,
+                label: id.to_string(),
+                tags: Vec::new(),
+            })
             .collect(),
         edges: Vec::new(),
     }
@@ -1471,26 +1940,50 @@ fn filter_graph(ids: &[(&str, NodeKind)]) -> GraphData {
 #[test]
 fn req_grph_1_the_filter_controls_map_onto_the_graph_filter_and_the_folder_keeps_its_notes() {
     use regolith_markdown_app_ui::graphfilter::{FilterState, folder_prefix_of, shown_graph};
-    let state = FilterState { folder: folder_prefix_of("notes/a.md"), ..FilterState::new() };
-    assert_eq!(state.folder.as_deref(), Some("notes/"), "this folder keeps the open note's folder");
-    let data = filter_graph(&[("notes/a.md", NodeKind::Note), ("other/b.md", NodeKind::Note)]);
+    let state = FilterState {
+        folder: folder_prefix_of("notes/a.md"),
+        ..FilterState::new()
+    };
+    assert_eq!(
+        state.folder.as_deref(),
+        Some("notes/"),
+        "this folder keeps the open note's folder"
+    );
+    let data = filter_graph(&[
+        ("notes/a.md", NodeKind::Note),
+        ("other/b.md", NodeKind::Note),
+    ]);
     let (shown, notice) = shown_graph(&data, 2, &state, regolith_markdown_graph::LARGE_GRAPH_NODES);
     let ids: Vec<&str> = shown.nodes.iter().map(|n| n.id.as_str()).collect();
     assert_eq!(ids, vec!["notes/a.md"], "only the folder's notes remain");
     assert!(notice.is_none());
-    assert_eq!(folder_prefix_of("root.md"), None, "a root note offers no folder filter");
+    assert_eq!(
+        folder_prefix_of("root.md"),
+        None,
+        "a root note offers no folder filter"
+    );
 }
 
 #[test]
 fn req_grph_6_the_hover_preview_is_bounded_and_skips_frontmatter() {
     use regolith_markdown_app_ui::graphfilter::preview_excerpt;
-    let note = "---\ntags: [x]\n---\n# Title\n\nline one\nline two\nline three\nline four\nline five\n";
+    let note =
+        "---\ntags: [x]\n---\n# Title\n\nline one\nline two\nline three\nline four\nline five\n";
     let preview = preview_excerpt(note, 4, 200);
-    assert_eq!(preview, "# Title\nline one\nline two\nline three", "frontmatter skipped, four lines kept");
-    assert!(!preview.contains("tags"), "the frontmatter never shows in the preview");
+    assert_eq!(
+        preview, "# Title\nline one\nline two\nline three",
+        "frontmatter skipped, four lines kept"
+    );
+    assert!(
+        !preview.contains("tags"),
+        "the frontmatter never shows in the preview"
+    );
     let long = "word ".repeat(100);
     let bounded = preview_excerpt(&long, 4, 200);
-    assert!(bounded.chars().count() <= 200, "the excerpt is bounded in characters");
+    assert!(
+        bounded.chars().count() <= 200,
+        "the excerpt is bounded in characters"
+    );
 }
 
 #[test]
@@ -1501,23 +1994,36 @@ fn req_grph_7_a_large_graph_turns_off_the_optional_kinds_and_says_so() {
         ("pic.png", NodeKind::Attachment),
         ("ghost", NodeKind::Ghost),
     ]);
-    let state = FilterState { attachments: true, unresolved: true, ..FilterState::new() };
+    let state = FilterState {
+        attachments: true,
+        unresolved: true,
+        ..FilterState::new()
+    };
     let (shown, notice) = shown_graph(&data, 20, &state, 10);
     let notice = notice.expect("above the threshold the default applies, and the view says so");
     assert_eq!((notice.nodes, notice.threshold), (20, 10));
     assert!(notice.hidden.contains(&"attachment") && notice.hidden.contains(&"ghost"));
     let ids: Vec<&str> = shown.nodes.iter().map(|n| n.id.as_str()).collect();
-    assert_eq!(ids, vec!["a.md"], "the attachment and the ghost are off above the threshold");
+    assert_eq!(
+        ids,
+        vec!["a.md"],
+        "the attachment and the ghost are off above the threshold"
+    );
     let (_, small) = shown_graph(&data, 5, &state, 10);
-    assert!(small.is_none(), "at or below the threshold nothing changes and there is no notice");
+    assert!(
+        small.is_none(),
+        "at or below the threshold nothing changes and there is no notice"
+    );
 }
 
 // ---- REQ-PDF-1, REQ-PDF-2: the PDF viewer over the pdf-core trait (0.2.46) -----------------------------------------
 
+use regolith_markdown_app_ui::pdfview::{PdfFailure, PdfView, dark_invert};
+use regolith_markdown_pdf_core::{
+    OutlineItem, PageImage, PageLink, PdfBackend, PdfDocument, PdfError, TextRun,
+};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use regolith_markdown_app_ui::pdfview::{PdfFailure, PdfView, dark_invert};
-use regolith_markdown_pdf_core::{OutlineItem, PageImage, PageLink, PdfBackend, PdfDocument, PdfError, TextRun};
 
 /// A stand-in backend: the bytes choose the behaviour, so no real PDF is needed (REQ-PDF-2: the viewer knows only
 /// the trait). `renders` counts the page renders the document has done.
@@ -1539,14 +2045,20 @@ impl PdfBackend for FakeBackend {
         if bytes.starts_with(b"%LOCKED") {
             return match password {
                 None => Err(PdfError::PasswordRequired),
-                Some("open") => Ok(Box::new(FakeDoc { renders: self.renders.clone(), text: self.text })),
+                Some("open") => Ok(Box::new(FakeDoc {
+                    renders: self.renders.clone(),
+                    text: self.text,
+                })),
                 Some(_) => Err(PdfError::WrongPassword),
             };
         }
         if bytes.starts_with(b"%BROKEN") {
             return Err(PdfError::Damaged("no cross-reference table".to_string()));
         }
-        Ok(Box::new(FakeDoc { renders: self.renders.clone(), text: self.text }))
+        Ok(Box::new(FakeDoc {
+            renders: self.renders.clone(),
+            text: self.text,
+        }))
     }
 }
 
@@ -1560,13 +2072,19 @@ impl PdfDocument for FakeDoc {
     fn render(&self, _page: u32, zoom: f32) -> Result<PageImage, PdfError> {
         self.renders.fetch_add(1, Ordering::SeqCst);
         let (w, h) = ((600.0 * zoom) as u32, (800.0 * zoom) as u32);
-        Ok(PageImage { width: w, height: h, rgba: vec![200; (w * h * 4) as usize] })
+        Ok(PageImage {
+            width: w,
+            height: h,
+            rgba: vec![200; (w * h * 4) as usize],
+        })
     }
     fn text_layer(&self, _page: u32) -> Result<Vec<TextRun>, PdfError> {
         if self.text {
             Ok(Vec::new())
         } else {
-            Err(PdfError::Unsupported("selecting and searching text".to_string()))
+            Err(PdfError::Unsupported(
+                "selecting and searching text".to_string(),
+            ))
         }
     }
     fn outline(&self) -> Vec<OutlineItem> {
@@ -1579,14 +2097,24 @@ impl PdfDocument for FakeDoc {
 
 fn fake_backend() -> (FakeBackend, Arc<AtomicUsize>) {
     let renders = Arc::new(AtomicUsize::new(0));
-    (FakeBackend { renders: renders.clone(), text: false }, renders)
+    (
+        FakeBackend {
+            renders: renders.clone(),
+            text: false,
+        },
+        renders,
+    )
 }
 
 #[test]
 fn req_pdf_2_the_viewer_opens_a_document_only_through_the_backend_trait() {
     let (backend, _) = fake_backend();
     let view = PdfView::open(&backend, b"%PDF plain", None);
-    assert_eq!(view.page_count(), 3, "the pages come from the document the backend returned");
+    assert_eq!(
+        view.page_count(),
+        3,
+        "the pages come from the document the backend returned"
+    );
     assert!(view.failure().is_none());
 }
 
@@ -1595,14 +2123,29 @@ fn req_pdf_1_continuous_scroll_draws_only_the_visible_pages_and_renders_each_onc
     let (backend, renders) = fake_backend();
     let mut view = PdfView::open(&backend, b"%PDF plain", None);
     view.set_viewport(600.0, 500.0);
-    assert_eq!(view.visible(), 0..2, "the first screen and one page of overscan");
+    assert_eq!(
+        view.visible(),
+        0..2,
+        "the first screen and one page of overscan"
+    );
     view.scroll_by(10_000.0);
-    assert!(view.scroll_top() <= view.total_height(), "scrolling stays within the document");
+    assert!(
+        view.scroll_top() <= view.total_height(),
+        "scrolling stays within the document"
+    );
     let shown = view.visible();
-    assert!(shown.end == 3 && shown.start >= 1, "the last pages are the ones shown at the bottom");
+    assert!(
+        shown.end == 3 && shown.start >= 1,
+        "the last pages are the ones shown at the bottom"
+    );
     view.page_bitmap(2).expect("page 3 renders");
-    view.page_bitmap(2).expect("and comes from the cache the second time");
-    assert_eq!(renders.load(Ordering::SeqCst), 1, "one render for one page at one zoom");
+    view.page_bitmap(2)
+        .expect("and comes from the cache the second time");
+    assert_eq!(
+        renders.load(Ordering::SeqCst),
+        1,
+        "one render for one page at one zoom"
+    );
 }
 
 #[test]
@@ -1612,12 +2155,19 @@ fn req_pdf_1_zoom_is_clamped_and_fit_uses_the_viewport() {
     for _ in 0..50 {
         view.zoom_in();
     }
-    assert_eq!(view.zoom(), regolith_markdown_app_ui::pdfview::MAX_ZOOM, "zoom stops at the largest value");
+    assert_eq!(
+        view.zoom(),
+        regolith_markdown_app_ui::pdfview::MAX_ZOOM,
+        "zoom stops at the largest value"
+    );
     view.set_zoom(0.0);
     assert_eq!(view.zoom(), regolith_markdown_app_ui::pdfview::MIN_ZOOM);
     view.set_viewport(300.0, 800.0);
     view.fit(0, regolith_markdown_pdf_core::FitMode::Width);
-    assert!((view.zoom() - 0.5).abs() < 1e-6, "a 600 pt page fitted to 300 px width is 50 %");
+    assert!(
+        (view.zoom() - 0.5).abs() < 1e-6,
+        "a 600 pt page fitted to 300 px width is 50 %"
+    );
 }
 
 #[test]
@@ -1628,7 +2178,10 @@ fn req_pdf_1_a_locked_file_asks_for_a_password_and_a_wrong_one_says_so() {
     let wrong = PdfView::open(&backend, b"%LOCKED", Some("guess"));
     assert_eq!(wrong.failure(), Some(&PdfFailure::WrongPassword));
     let right = PdfView::open(&backend, b"%LOCKED", Some("open"));
-    assert!(right.failure().is_none(), "the right password opens the document");
+    assert!(
+        right.failure().is_none(),
+        "the right password opens the document"
+    );
 }
 
 #[test]
@@ -1636,9 +2189,18 @@ fn req_pdf_1_a_damaged_file_gives_a_reason_and_offers_the_system_viewer() {
     let (backend, _) = fake_backend();
     let view = PdfView::open(&backend, b"%BROKEN", None);
     match view.failure() {
-        Some(PdfFailure::Failed { reason, system_viewer }) => {
-            assert!(reason.contains("damaged"), "the reason is a sentence for the user: {reason}");
-            assert!(*system_viewer, "a failure other than a password offers the system viewer");
+        Some(PdfFailure::Failed {
+            reason,
+            system_viewer,
+        }) => {
+            assert!(
+                reason.contains("damaged"),
+                "the reason is a sentence for the user: {reason}"
+            );
+            assert!(
+                *system_viewer,
+                "a failure other than a password offers the system viewer"
+            );
         }
         other => panic!("expected a failure, got {other:?}"),
     }
@@ -1648,16 +2210,28 @@ fn req_pdf_1_a_damaged_file_gives_a_reason_and_offers_the_system_viewer() {
 fn req_pdf_1_dark_mode_inverts_colours_and_keeps_transparency() {
     let inverted = dark_invert(&[0, 128, 255, 90, 10, 20, 30, 0]);
     assert_eq!(inverted, vec![255, 127, 0, 90, 245, 235, 225, 0]);
-    assert_eq!(dark_invert(&[1, 2, 3, 4, 5]).len(), 4, "a trailing partial pixel is dropped");
+    assert_eq!(
+        dark_invert(&[1, 2, 3, 4, 5]).len(),
+        4,
+        "a trailing partial pixel is dropped"
+    );
 }
 
 #[test]
 fn req_pdf_1_the_outline_and_text_layer_say_so_when_the_backend_cannot_supply_them() {
     let (backend, _) = fake_backend();
     let view = PdfView::open(&backend, b"%PDF plain", None);
-    assert!(view.outline_items().is_empty(), "no outline from this backend");
-    let reason = view.text_unavailable().expect("the text layer is unavailable here");
-    assert!(reason.contains("not supported"), "the reason names the limit: {reason}");
+    assert!(
+        view.outline_items().is_empty(),
+        "no outline from this backend"
+    );
+    let reason = view
+        .text_unavailable()
+        .expect("the text layer is unavailable here");
+    assert!(
+        reason.contains("not supported"),
+        "the reason names the limit: {reason}"
+    );
 }
 
 // ---- REQ-WIN-11: the window's scale factor reaches the page raster (0.2.47) ---------------------------------------
@@ -1668,11 +2242,20 @@ fn req_win_11_pdf_pages_are_rasterised_at_the_window_scale_factor_and_keep_their
     let mut view = PdfView::open(&backend, b"%PDF plain", None);
     view.set_device_scale(2.0);
     let sharp = view.page_bitmap(0).expect("page 0 renders");
-    assert_eq!(sharp.width, 1200, "a 600 pt page at zoom 1 on a 2x window has 1200 pixels");
-    assert!((view.zoom() - 1.0).abs() < 1e-6, "the zoom stays logical; only the raster is scaled");
+    assert_eq!(
+        sharp.width, 1200,
+        "a 600 pt page at zoom 1 on a 2x window has 1200 pixels"
+    );
+    assert!(
+        (view.zoom() - 1.0).abs() < 1e-6,
+        "the zoom stays logical; only the raster is scaled"
+    );
     view.set_device_scale(1.0);
     let plain = view.page_bitmap(0).expect("page 0 renders again at 1x");
-    assert_eq!(plain.width, 600, "a new scale is a new raster, not the cached 2x picture");
+    assert_eq!(
+        plain.width, 600,
+        "a new scale is a new raster, not the cached 2x picture"
+    );
     view.set_device_scale(100.0);
     assert_eq!(view.device_scale(), 4.0, "the scale is clamped");
 }
@@ -1727,7 +2310,9 @@ fn req_win_5_closing_a_split_joins_the_panes_and_keeps_the_active_tab() {
     second.open("c.md");
     let c2 = second.open("d.md");
     second.activate(c2);
-    let kept = first.merge_from(&mut second).expect("the second pane had an active tab");
+    let kept = first
+        .merge_from(&mut second)
+        .expect("the second pane had an active tab");
     let order: Vec<&str> = first.tabs().iter().map(|t| t.payload).collect();
     assert_eq!(order, ["a.md", "b.md", "c.md", "d.md"]);
     assert!(second.is_empty());
@@ -1737,7 +2322,9 @@ fn req_win_5_closing_a_split_joins_the_panes_and_keeps_the_active_tab() {
 
 #[test]
 fn req_win_5_a_layout_with_a_split_survives_the_save_and_load_conversion() {
-    use regolith_markdown_app_ui::panes::{Panes, clamp_ratio, from_node, ratio_from_drag, to_window_layout};
+    use regolith_markdown_app_ui::panes::{
+        Panes, clamp_ratio, from_node, ratio_from_drag, to_window_layout,
+    };
     use regolith_markdown_vault_core::VaultPath;
     use regolith_markdown_workspace::{PaneLayout, SplitDirection, TabLayout};
     let tab = |p: &str| TabLayout {
@@ -1751,8 +2338,18 @@ fn req_win_5_a_layout_with_a_split_survives_the_save_and_load_conversion() {
     let ratio = ratio_from_drag(0.5, -200.0, 1200.0);
     assert!((ratio - (0.5 - 200.0 / 1200.0)).abs() < 1e-6);
     let panes = Panes {
-        first: PaneLayout { tabs: vec![tab("a.md"), tab("b.md")], active: 1 },
-        second: Some((SplitDirection::Horizontal, ratio, PaneLayout { tabs: vec![tab("c.md")], active: 0 })),
+        first: PaneLayout {
+            tabs: vec![tab("a.md"), tab("b.md")],
+            active: 1,
+        },
+        second: Some((
+            SplitDirection::Horizontal,
+            ratio,
+            PaneLayout {
+                tabs: vec![tab("c.md")],
+                active: 0,
+            },
+        )),
     };
     let saved = to_window_layout(&panes, None);
     let restored = from_node(&saved.root);
@@ -1766,7 +2363,9 @@ fn req_win_5_a_layout_with_a_split_survives_the_save_and_load_conversion() {
 
 #[test]
 fn req_win_5_an_edit_in_one_view_reaches_the_other_view_of_the_note_exactly() {
-    use regolith_markdown_app_ui::sync::{CrMap, applied_to_editor_edits, edits_to_transaction, editor_text};
+    use regolith_markdown_app_ui::sync::{
+        CrMap, applied_to_editor_edits, editor_text, edits_to_transaction,
+    };
     use regolith_markdown_editor_core::{Applied, EditDelta, Selection, Version};
     // Two panes show one CRLF note. The user types a line break and a letter in the first.
     let session = "one\r\ntwo\r\n";
@@ -1793,7 +2392,14 @@ fn req_win_5_an_edit_in_one_view_reaches_the_other_view_of_the_note_exactly() {
     let applied = Applied {
         old_version: Version(0),
         new_version: Version(1),
-        deltas: tx.changes.iter().map(|c| EditDelta { range: c.range.clone(), new_len: c.insert.len() }).collect(),
+        deltas: tx
+            .changes
+            .iter()
+            .map(|c| EditDelta {
+                range: c.range.clone(),
+                new_len: c.insert.len(),
+            })
+            .collect(),
         selection: Vec::new(),
     };
     let edits = applied_to_editor_edits(&applied, &map, &after).expect("edits");

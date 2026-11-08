@@ -125,11 +125,16 @@ impl Parser<'_> {
             Some(_) => {
                 let start = self.pos;
                 while self.pos < self.s.len()
-                    && matches!(self.s[self.pos], b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9')
+                    && matches!(
+                        self.s[self.pos],
+                        b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9'
+                    )
                 {
                     self.pos += 1;
                 }
-                let n: f64 = self.text[start..self.pos].parse().map_err(|_| "bad value".to_string())?;
+                let n: f64 = self.text[start..self.pos]
+                    .parse()
+                    .map_err(|_| "bad value".to_string())?;
                 Json::Num(n)
             }
         };
@@ -138,7 +143,10 @@ impl Parser<'_> {
     }
 
     fn hex4(&mut self) -> Result<u32, String> {
-        let h = self.text.get(self.pos..self.pos + 4).ok_or("bad \\u escape")?;
+        let h = self
+            .text
+            .get(self.pos..self.pos + 4)
+            .ok_or("bad \\u escape")?;
         self.pos += 4;
         u32::from_str_radix(h, 16).map_err(|_| "bad \\u escape".to_string())
     }
@@ -150,7 +158,10 @@ impl Parser<'_> {
         self.pos += 1;
         let mut out = String::new();
         loop {
-            let c = self.text[self.pos..].chars().next().ok_or("unterminated string")?;
+            let c = self.text[self.pos..]
+                .chars()
+                .next()
+                .ok_or("unterminated string")?;
             self.pos += c.len_utf8();
             match c {
                 '"' => return Ok(out),
@@ -211,7 +222,10 @@ mod tests {
     fn strings_round_trip() {
         let s = "a \"q\" \\ \n \u{1} é中 \u{1F600}";
         assert_eq!(parse(&quote(s)), Ok(Json::Str(s.to_string())));
-        assert_eq!(parse("\"\\ud83d\\ude00\""), Ok(Json::Str("\u{1F600}".to_string())));
+        assert_eq!(
+            parse("\"\\ud83d\\ude00\""),
+            Ok(Json::Str("\u{1F600}".to_string()))
+        );
     }
 
     #[test]

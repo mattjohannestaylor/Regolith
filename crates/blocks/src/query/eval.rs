@@ -12,12 +12,16 @@ use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::time::{Duration, Instant};
 
 use regolith_markdown_index::fold_text;
-use regolith_markdown_tasks::{Date, Every, IndexedTask, Priority, Recurrence, Unit, View, Weekday, apply_view};
+use regolith_markdown_tasks::{
+    Date, Every, IndexedTask, Priority, Recurrence, Unit, View, Weekday, apply_view,
+};
 
 use super::data::{HeadingItem, LinkItem, NoteRow, QueryData, TagItem, TaskItem, is_open};
 use super::dates::{Clock, DateExpr, Resolved, resolve, resolve_day};
 use super::schema::{self, RowKind, Value};
-use super::spec::{AggKind, Arg, Bucket, Column, ColumnKind, Cond, FieldRef, Op, Query, Source, ViewKind};
+use super::spec::{
+    AggKind, Arg, Bucket, Column, ColumnKind, Cond, FieldRef, Op, Query, Source, ViewKind,
+};
 use crate::chart::{ChartSpec, Series};
 use crate::common::{BlockError, group_thousands, trim_number};
 
@@ -37,14 +41,20 @@ pub struct Budget {
 
 impl Default for Budget {
     fn default() -> Self {
-        Budget { max_scan: MAX_SCAN, max_time: Some(DEFAULT_TIME_BUDGET) }
+        Budget {
+            max_scan: MAX_SCAN,
+            max_time: Some(DEFAULT_TIME_BUDGET),
+        }
     }
 }
 
 impl Budget {
     /// The scan limit only: the result is then a pure function of the inputs (REQ-QRY-8).
     pub fn scan_only(max_scan: usize) -> Budget {
-        Budget { max_scan, max_time: None }
+        Budget {
+            max_scan,
+            max_time: None,
+        }
     }
 }
 
@@ -204,7 +214,12 @@ fn fmt_date(d: Date) -> String {
 fn fmt_time(secs: i64, clock: &Clock) -> String {
     let local = secs + i64::from(clock.utc_offset_secs);
     let tod = local.rem_euclid(86_400);
-    format!("{} {:02}:{:02}", fmt_date(clock.local_date(secs)), tod / 3600, (tod % 3600) / 60)
+    format!(
+        "{} {:02}:{:02}",
+        fmt_date(clock.local_date(secs)),
+        tod / 3600,
+        (tod % 3600) / 60
+    )
 }
 
 fn weekday_name(w: Weekday) -> &'static str {
@@ -228,13 +243,27 @@ fn recurrence_text(r: &Recurrence) -> String {
                 Unit::Month => "month",
                 Unit::Year => "year",
             };
-            if *n == 1 { format!("every {u}") } else { format!("every {n} {u}s") }
+            if *n == 1 {
+                format!("every {u}")
+            } else {
+                format!("every {n} {u}s")
+            }
         }
-        Every::Weekdays(days) => format!("every {}", days.iter().map(|d| weekday_name(*d)).collect::<Vec<_>>().join(" and ")),
+        Every::Weekdays(days) => format!(
+            "every {}",
+            days.iter()
+                .map(|d| weekday_name(*d))
+                .collect::<Vec<_>>()
+                .join(" and ")
+        ),
         Every::MonthDay(d) => format!("every month on day {d}"),
         Every::LastDayOfMonth => "every month on the last day".to_string(),
     };
-    if r.when_done { format!("{base} when done") } else { base }
+    if r.when_done {
+        format!("{base} when done")
+    } else {
+        base
+    }
 }
 
 fn priority_value(p: Priority) -> f64 {
@@ -261,7 +290,11 @@ fn task_status_word(c: char) -> &'static str {
 
 fn value_of(row: &RowRef<'_>, field: &FieldRef) -> Value {
     match (row, field) {
-        (RowRef::Note(n), FieldRef::Prop(key)) => n.props.iter().find(|(k, _)| k == key).map_or(Value::Null, |(_, v)| v.clone()),
+        (RowRef::Note(n), FieldRef::Prop(key)) => n
+            .props
+            .iter()
+            .find(|(k, _)| k == key)
+            .map_or(Value::Null, |(_, v)| v.clone()),
         (RowRef::Note(n), FieldRef::Std(i)) => {
             use schema::note::*;
             match *i {
@@ -297,9 +330,14 @@ fn value_of(row: &RowRef<'_>, field: &FieldRef) -> Value {
                 SCHEDULED => opt_date(k.scheduled),
                 CREATED => opt_date(k.created),
                 DONE_DATE => opt_date(k.done),
-                PRIORITY => k.priority.map_or(Value::Null, |p| Value::Num(priority_value(p))),
+                PRIORITY => k
+                    .priority
+                    .map_or(Value::Null, |p| Value::Num(priority_value(p))),
                 TAGS => Value::List(k.tags.clone()),
-                RECURRENCE => k.recurrence.as_ref().map_or(Value::Null, |r| Value::Text(recurrence_text(r))),
+                RECURRENCE => k
+                    .recurrence
+                    .as_ref()
+                    .map_or(Value::Null, |r| Value::Text(recurrence_text(r))),
                 PATH => Value::Text(t.indexed.path.clone()),
                 NAME => Value::Text(t.name.clone()),
                 FOLDER => Value::Text(t.folder.clone()),
@@ -385,7 +423,10 @@ fn compare(v: &Value, o: &Operand<'_>, clock: &Clock) -> Option<Ordering> {
 fn list_has(list: &[String], folded: &str) -> bool {
     list.iter().any(|t| {
         let t = fold_text(t);
-        t == folded || (t.len() > folded.len() && t.starts_with(folded) && t.as_bytes()[folded.len()] == b'/')
+        t == folded
+            || (t.len() > folded.len()
+                && t.starts_with(folded)
+                && t.as_bytes()[folded.len()] == b'/')
     })
 }
 
@@ -413,7 +454,10 @@ fn test(v: &Value, op: Op, arg: &Arg, clock: &Clock) -> bool {
     }
     let ops = operands(arg);
     if let Value::List(list) = v {
-        let any = |ops: &[Operand<'_>]| ops.iter().any(|o| matches!(o, Operand::T(a) if list_has(list, a)));
+        let any = |ops: &[Operand<'_>]| {
+            ops.iter()
+                .any(|o| matches!(o, Operand::T(a) if list_has(list, a)))
+        };
         return match op {
             Op::Is | Op::Contains | Op::In => any(&ops),
             Op::Not | Op::NotIn => !any(&ops),
@@ -426,17 +470,28 @@ fn test(v: &Value, op: Op, arg: &Arg, clock: &Clock) -> bool {
         Op::Not => !ops.first().is_some_and(eq),
         Op::In => ops.iter().any(eq),
         Op::NotIn => !ops.iter().any(eq),
-        Op::Lt | Op::Before => ops.first().and_then(|o| compare(v, o, clock)) == Some(Ordering::Less),
-        Op::Lte => matches!(ops.first().and_then(|o| compare(v, o, clock)), Some(Ordering::Less | Ordering::Equal)),
-        Op::Gt | Op::After => ops.first().and_then(|o| compare(v, o, clock)) == Some(Ordering::Greater),
-        Op::Gte => matches!(ops.first().and_then(|o| compare(v, o, clock)), Some(Ordering::Greater | Ordering::Equal)),
+        Op::Lt | Op::Before => {
+            ops.first().and_then(|o| compare(v, o, clock)) == Some(Ordering::Less)
+        }
+        Op::Lte => matches!(
+            ops.first().and_then(|o| compare(v, o, clock)),
+            Some(Ordering::Less | Ordering::Equal)
+        ),
+        Op::Gt | Op::After => {
+            ops.first().and_then(|o| compare(v, o, clock)) == Some(Ordering::Greater)
+        }
+        Op::Gte => matches!(
+            ops.first().and_then(|o| compare(v, o, clock)),
+            Some(Ordering::Greater | Ordering::Equal)
+        ),
         Op::Between => {
             if ops.len() != 2 {
                 return false;
             }
             let lo = compare(v, &ops[0], clock);
             let hi = compare(v, &ops[1], clock);
-            matches!(lo, Some(Ordering::Greater | Ordering::Equal)) && matches!(hi, Some(Ordering::Less | Ordering::Equal))
+            matches!(lo, Some(Ordering::Greater | Ordering::Equal))
+                && matches!(hi, Some(Ordering::Less | Ordering::Equal))
         }
         Op::Contains | Op::StartsWith | Op::EndsWith => match (v, ops.first()) {
             (Value::Text(s), Some(Operand::T(a))) => {
@@ -523,7 +578,11 @@ fn bucket_start(d: Date, b: Bucket, clock: &Clock) -> Date {
             d.add_days(-(idx(d.weekday()) - idx(clock.week_start)).rem_euclid(7))
         }
         Bucket::Month => Date { day: 1, ..d },
-        Bucket::Year => Date { month: 1, day: 1, ..d },
+        Bucket::Year => Date {
+            month: 1,
+            day: 1,
+            ..d
+        },
     }
 }
 
@@ -545,7 +604,14 @@ fn group_of(v: &Value, bucket: Option<Bucket>, clock: &Clock) -> (Value, String)
     }
     match v {
         Value::Null => (Value::Null, "(none)".to_string()),
-        Value::Text(s) => (Value::Text(fold_text(s)), if s.is_empty() { "(empty)".to_string() } else { s.clone() }),
+        Value::Text(s) => (
+            Value::Text(fold_text(s)),
+            if s.is_empty() {
+                "(empty)".to_string()
+            } else {
+                s.clone()
+            },
+        ),
         Value::Num(n) => (v.clone(), trim_number(*n, 6)),
         Value::Bool(b) => (v.clone(), b.to_string()),
         Value::Date(d) => (v.clone(), fmt_date(*d)),
@@ -570,7 +636,9 @@ fn agg_value(kind: AggKind, field: Option<&FieldRef>, rows: &Rows, members: &[us
     match kind {
         AggKind::Count => Value::Num(members.len() as f64),
         _ => {
-            let Some(field) = field else { return Value::Null };
+            let Some(field) = field else {
+                return Value::Null;
+            };
             let nums: Vec<f64> = members
                 .iter()
                 .filter_map(|&i| match value_of(&rows.get(i), field) {
@@ -579,7 +647,11 @@ fn agg_value(kind: AggKind, field: Option<&FieldRef>, rows: &Rows, members: &[us
                 })
                 .collect();
             if nums.is_empty() {
-                return if kind == AggKind::Sum { Value::Num(0.0) } else { Value::Null };
+                return if kind == AggKind::Sum {
+                    Value::Num(0.0)
+                } else {
+                    Value::Null
+                };
             }
             let sum: f64 = nums.iter().sum();
             match kind {
@@ -614,20 +686,34 @@ fn column_label(c: &Column, kind: RowKind) -> String {
 
 fn target_of(row: &RowRef<'_>) -> Option<RowTarget> {
     match row {
-        RowRef::Note(n) => Some(RowTarget::Note { path: n.path.clone() }),
+        RowRef::Note(n) => Some(RowTarget::Note {
+            path: n.path.clone(),
+        }),
         RowRef::Task(t) => Some(RowTarget::Task(t.indexed.clone())),
-        RowRef::Link(l) => Some(RowTarget::Note { path: l.source.clone() }),
+        RowRef::Link(l) => Some(RowTarget::Note {
+            path: l.source.clone(),
+        }),
         RowRef::Tag(t) => Some(RowTarget::Tag(t.tag.clone())),
-        RowRef::Heading(h) => Some(RowTarget::Line { path: h.path.clone(), heading: h.text.clone() }),
+        RowRef::Heading(h) => Some(RowTarget::Line {
+            path: h.path.clone(),
+            heading: h.text.clone(),
+        }),
     }
 }
 
 fn field_cell(row: &RowRef<'_>, field: &FieldRef, clock: &Clock) -> Cell {
     let v = value_of(row, field);
     // The name of a note is a link to it.
-    if let (RowRef::Note(n), FieldRef::Std(schema::note::NAME | schema::note::TITLE | schema::note::PATH)) = (row, field) {
+    if let (
+        RowRef::Note(n),
+        FieldRef::Std(schema::note::NAME | schema::note::TITLE | schema::note::PATH),
+    ) = (row, field)
+    {
         if let Value::Text(t) = &v {
-            return Cell::Link { text: t.clone(), path: n.path.clone() };
+            return Cell::Link {
+                text: t.clone(),
+                path: n.path.clone(),
+            };
         }
     }
     cell_of(v, clock)
@@ -673,16 +759,33 @@ fn load_rows(q: &Query, data: &dyn QueryData, clock: &Clock) -> Result<Rows, Blo
                 return Err(BlockError::whole(if known.is_empty() {
                     format!("there is no saved task view named `{name}`, and no saved views yet")
                 } else {
-                    format!("there is no saved task view named `{name}`; the saved views are {}", known.join(", "))
+                    format!(
+                        "there is no saved task view named `{name}`; the saved views are {}",
+                        known.join(", ")
+                    )
                 }));
             };
             // The saved view is only the filter; the block's own keys refine it (REQ-QRY-11).
-            let filter_only = View { name: view.name.clone(), filters: view.filters.clone(), group_by: None, sort: Vec::new(), limit: None };
+            let filter_only = View {
+                name: view.name.clone(),
+                filters: view.filters.clone(),
+                group_by: None,
+                sort: Vec::new(),
+                limit: None,
+            };
             let tasks = data.tasks();
             let indexed: Vec<IndexedTask> = tasks.iter().map(|t| t.indexed.clone()).collect();
-            let kept: BTreeSet<(String, usize)> =
-                apply_view(&filter_only, &indexed, clock.today).into_iter().flat_map(|g| g.tasks).map(|t| (t.path, t.line)).collect();
-            Rows::Tasks(tasks.into_iter().filter(|t| kept.contains(&(t.indexed.path.clone(), t.indexed.line))).collect())
+            let kept: BTreeSet<(String, usize)> = apply_view(&filter_only, &indexed, clock.today)
+                .into_iter()
+                .flat_map(|g| g.tasks)
+                .map(|t| (t.path, t.line))
+                .collect();
+            Rows::Tasks(
+                tasks
+                    .into_iter()
+                    .filter(|t| kept.contains(&(t.indexed.path.clone(), t.indexed.line)))
+                    .collect(),
+            )
         }
     })
 }
@@ -690,10 +793,22 @@ fn load_rows(q: &Query, data: &dyn QueryData, clock: &Clock) -> Result<Rows, Blo
 /// Evaluate `q` over `data` at `clock` within `budget`. `cancel` is read about every 256 rows.
 ///
 /// The error is for what can only be known now: a `view:<name>` that is not saved.
-pub fn evaluate(q: &Query, data: &dyn QueryData, clock: &Clock, budget: &Budget, cancel: &AtomicBool) -> Result<QueryResult, BlockError> {
+pub fn evaluate(
+    q: &Query,
+    data: &dyn QueryData,
+    clock: &Clock,
+    budget: &Budget,
+    cancel: &AtomicBool,
+) -> Result<QueryResult, BlockError> {
     let kind = q.source.kind();
     let rows = load_rows(q, data, clock)?;
-    let mut gate = Gate { budget, cancel, started: Instant::now(), partial: false, canceled: false };
+    let mut gate = Gate {
+        budget,
+        cancel,
+        started: Instant::now(),
+        partial: false,
+        canceled: false,
+    };
 
     // Scan and filter.
     let mut matched: Vec<usize> = Vec::new();
@@ -721,19 +836,34 @@ pub fn evaluate(q: &Query, data: &dyn QueryData, clock: &Clock, budget: &Budget,
     // Order: the group key first, then the sort keys. Stable.
     let desc: Vec<bool> = q.sort.iter().map(|k| k.descending).collect();
     let group_keys: Vec<(Value, String)> = match &q.group {
-        Some(g) => matched.iter().map(|&i| group_of(&value_of(&rows.get(i), &g.field), g.bucket, clock)).collect(),
+        Some(g) => matched
+            .iter()
+            .map(|&i| group_of(&value_of(&rows.get(i), &g.field), g.bucket, clock))
+            .collect(),
         None => Vec::new(),
     };
     let sort_keys: Vec<Vec<Value>> = if q.sort.is_empty() {
         Vec::new()
     } else {
-        matched.iter().map(|&i| q.sort.iter().map(|k| sort_key(value_of(&rows.get(i), &k.field))).collect()).collect()
+        matched
+            .iter()
+            .map(|&i| {
+                q.sort
+                    .iter()
+                    .map(|k| sort_key(value_of(&rows.get(i), &k.field)))
+                    .collect()
+            })
+            .collect()
     };
     let mut perm: Vec<usize> = (0..matched.len()).collect();
     perm.sort_by(|&a, &b| {
         let mut o = Ordering::Equal;
         if q.group.is_some() {
-            o = compare_keys(std::slice::from_ref(&group_keys[a].0), std::slice::from_ref(&group_keys[b].0), &[false]);
+            o = compare_keys(
+                std::slice::from_ref(&group_keys[a].0),
+                std::slice::from_ref(&group_keys[b].0),
+                &[false],
+            );
         }
         if o == Ordering::Equal && !q.sort.is_empty() {
             o = compare_keys(&sort_keys[a], &sort_keys[b], &desc);
@@ -743,15 +873,29 @@ pub fn evaluate(q: &Query, data: &dyn QueryData, clock: &Clock, budget: &Budget,
 
     let total_matched = matched.len();
     let ordered: Vec<usize> = perm.iter().map(|&p| matched[p]).collect();
-    let ordered_groups: Vec<&(Value, String)> = if q.group.is_some() { perm.iter().map(|&p| &group_keys[p]).collect() } else { Vec::new() };
+    let ordered_groups: Vec<&(Value, String)> = if q.group.is_some() {
+        perm.iter().map(|&p| &group_keys[p]).collect()
+    } else {
+        Vec::new()
+    };
 
     // Columns.
     let columns: Vec<Column> = if q.columns.is_empty() {
         match (q.view, &q.group) {
             (ViewKind::Table, Some(_)) | (ViewKind::Chart, _) | (ViewKind::Count, _) => {
-                vec![Column { kind: ColumnKind::Agg(AggKind::Count, None), label: None }]
+                vec![Column {
+                    kind: ColumnKind::Agg(AggKind::Count, None),
+                    label: None,
+                }]
             }
-            _ => kind.default_columns().iter().map(|&i| Column { kind: ColumnKind::Field(FieldRef::Std(i)), label: None }).collect(),
+            _ => kind
+                .default_columns()
+                .iter()
+                .map(|&i| Column {
+                    kind: ColumnKind::Field(FieldRef::Std(i)),
+                    label: None,
+                })
+                .collect(),
         }
     } else {
         q.columns.clone()
@@ -809,7 +953,11 @@ pub fn evaluate(q: &Query, data: &dyn QueryData, clock: &Clock, budget: &Budget,
             let mut last: Option<&Value> = None;
             for (pos, &i) in ordered.iter().enumerate() {
                 let (key, title) = ordered_groups[pos];
-                let same = last.is_some_and(|l| compare_keys(std::slice::from_ref(l), std::slice::from_ref(key), &[false]) == Ordering::Equal && matches!(l, Value::Null) == matches!(key, Value::Null));
+                let same = last.is_some_and(|l| {
+                    compare_keys(std::slice::from_ref(l), std::slice::from_ref(key), &[false])
+                        == Ordering::Equal
+                        && matches!(l, Value::Null) == matches!(key, Value::Null)
+                });
                 if same {
                     if let Some(g) = groups.last_mut() {
                         g.1.push(i);
@@ -826,7 +974,11 @@ pub fn evaluate(q: &Query, data: &dyn QueryData, clock: &Clock, budget: &Budget,
             }
             result.shown = groups.len();
             if q.view == ViewKind::Table {
-                let mut head = vec![q.group.as_ref().map_or_else(String::new, |g| group_heading(g, kind))];
+                let mut head = vec![
+                    q.group
+                        .as_ref()
+                        .map_or_else(String::new, |g| group_heading(g, kind)),
+                ];
                 head.extend(columns.iter().map(|c| column_label(c, kind)));
                 result.columns = head;
             }
@@ -850,12 +1002,19 @@ pub fn evaluate(q: &Query, data: &dyn QueryData, clock: &Clock, budget: &Budget,
                     Some(Value::Num(n)) => n,
                     _ => 0.0,
                 });
-                out_rows.push(ResultRow { cells, target: None });
+                out_rows.push(ResultRow {
+                    cells,
+                    target: None,
+                });
             }
             if q.view == ViewKind::Chart {
                 if let (Some(def), false) = (&q.chart, out_rows.is_empty()) {
-                    let label = columns.first().map(|c| column_label(c, kind)).unwrap_or_default();
-                    let pie_empty = def.chart_type == crate::chart::ChartType::Pie && chart_values.iter().sum::<f64>() <= 0.0;
+                    let label = columns
+                        .first()
+                        .map(|c| column_label(c, kind))
+                        .unwrap_or_default();
+                    let pie_empty = def.chart_type == crate::chart::ChartType::Pie
+                        && chart_values.iter().sum::<f64>() <= 0.0;
                     let plotted: Vec<f64> = if def.chart_type == crate::chart::ChartType::Pie {
                         chart_values.iter().map(|v| v.max(0.0)).collect()
                     } else {
@@ -869,7 +1028,11 @@ pub fn evaluate(q: &Query, data: &dyn QueryData, clock: &Clock, budget: &Budget,
                             x: def.x.clone(),
                             y: def.y.clone(),
                             labels: chart_labels,
-                            series: vec![Series { name: Some(label), values: plotted, points: Vec::new() }],
+                            series: vec![Series {
+                                name: Some(label),
+                                values: plotted,
+                                points: Vec::new(),
+                            }],
                             legend: def.legend,
                             height: def.height,
                             stacked: false,
@@ -877,7 +1040,10 @@ pub fn evaluate(q: &Query, data: &dyn QueryData, clock: &Clock, budget: &Budget,
                     }
                 }
             }
-            result.groups = vec![ResultGroup { title: None, rows: out_rows }];
+            result.groups = vec![ResultGroup {
+                title: None,
+                rows: out_rows,
+            }];
         }
         _ => {
             // Rows, optionally in groups.
@@ -888,15 +1054,25 @@ pub fn evaluate(q: &Query, data: &dyn QueryData, clock: &Clock, budget: &Budget,
             }
             result.shown = shown;
             if q.group.is_none() {
-                result.groups = vec![ResultGroup { title: None, rows: ordered[..shown].iter().map(|&i| make_row(i)).collect() }];
+                result.groups = vec![ResultGroup {
+                    title: None,
+                    rows: ordered[..shown].iter().map(|&i| make_row(i)).collect(),
+                }];
             } else {
                 let mut groups: Vec<ResultGroup> = Vec::new();
                 let mut last: Option<&Value> = None;
                 for (pos, &i) in ordered[..shown].iter().enumerate() {
                     let (key, title) = ordered_groups[pos];
-                    let same = last.is_some_and(|l| compare_keys(std::slice::from_ref(l), std::slice::from_ref(key), &[false]) == Ordering::Equal && matches!(l, Value::Null) == matches!(key, Value::Null));
+                    let same = last.is_some_and(|l| {
+                        compare_keys(std::slice::from_ref(l), std::slice::from_ref(key), &[false])
+                            == Ordering::Equal
+                            && matches!(l, Value::Null) == matches!(key, Value::Null)
+                    });
                     if !same {
-                        groups.push(ResultGroup { title: Some(title.clone()), rows: Vec::new() });
+                        groups.push(ResultGroup {
+                            title: Some(title.clone()),
+                            rows: Vec::new(),
+                        });
                         last = Some(key);
                     }
                     if let Some(g) = groups.last_mut() {
@@ -927,7 +1103,11 @@ fn group_heading(g: &super::spec::GroupSpec, kind: RowKind) -> String {
 fn finish(r: &mut QueryResult, q: &Query) {
     let mut notice: Vec<String> = Vec::new();
     if r.truncated {
-        notice.push(format!("Showing {} of {}", group_thousands(&r.shown.to_string()), group_thousands(&r.total.to_string())));
+        notice.push(format!(
+            "Showing {} of {}",
+            group_thousands(&r.shown.to_string()),
+            group_thousands(&r.total.to_string())
+        ));
     }
     if r.canceled {
         notice.push("Canceled".to_string());
@@ -939,22 +1119,33 @@ fn finish(r: &mut QueryResult, q: &Query) {
     let rows = r.row_count();
     let noun = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     r.announcement = match q.view {
-        ViewKind::Count => format!("Count: {}", match &r.count {
-            Some(Cell::Number(n)) => group_thousands(&trim_number(*n, 2)),
-            _ => "none".to_string(),
-        }),
+        ViewKind::Count => format!(
+            "Count: {}",
+            match &r.count {
+                Some(Cell::Number(n)) => group_thousands(&trim_number(*n, 2)),
+                _ => "none".to_string(),
+            }
+        ),
         ViewKind::Chart => match &r.chart {
             Some(c) => crate::chart::summary(c),
             None => "Chart: no data".to_string(),
         },
-        ViewKind::Table => format!("Table with {} and {}", noun(rows, "row", "rows"), noun(cols, "column", "columns")),
+        ViewKind::Table => format!(
+            "Table with {} and {}",
+            noun(rows, "row", "rows"),
+            noun(cols, "column", "columns")
+        ),
         _ => format!("List of {}", noun(rows, "item", "items")),
     };
     r.alt = match &q.alt {
         Some(a) => a.clone(),
         None => match &q.title {
             Some(t) => format!("{t}. {}", r.announcement),
-            None => format!("Query results from {}. {}", r.row_kind.word(), r.announcement),
+            None => format!(
+                "Query results from {}. {}",
+                r.row_kind.word(),
+                r.announcement
+            ),
         },
     };
 }

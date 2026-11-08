@@ -7,7 +7,7 @@ use regolith_markdown_syntax::Alignment;
 use regolith_markdown_text_buffer::Selection;
 
 use crate::contract::{Move, TableCommand, TableCopyFormat, TransformError};
-use crate::edit::{Edit, Line, Outcome, lines_of, line_index_at, minimal_replace};
+use crate::edit::{Edit, Line, Outcome, line_index_at, lines_of, minimal_replace};
 
 /// The cells of a table.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -257,7 +257,9 @@ fn parse(text: &str, lines: &[Line], head: usize, last: usize, offset: usize) ->
         .iter()
         .map(|c| alignment_of(c))
         .collect();
-    let rows: Vec<Vec<String>> = (head + 2..=last).map(|i| split_cells(line_text(i))).collect();
+    let rows: Vec<Vec<String>> = (head + 2..=last)
+        .map(|i| split_cells(line_text(i)))
+        .collect();
     let mut table = Table {
         headers,
         aligns,
@@ -270,7 +272,11 @@ fn parse(text: &str, lines: &[Line], head: usize, last: usize, offset: usize) ->
         starts.push(cell_offsets(line_text(i), lines[i].start, n));
     }
     let caret_line = line_index_at(lines, offset).clamp(head, last);
-    let row = if caret_line <= head + 1 { 0 } else { caret_line - head - 1 };
+    let row = if caret_line <= head + 1 {
+        0
+    } else {
+        caret_line - head - 1
+    };
     let l = lines[caret_line];
     let local = offset.saturating_sub(l.start).min(l.end - l.start);
     let before = unescaped_pipes(&text[l.start..l.end])
@@ -278,7 +284,12 @@ fn parse(text: &str, lines: &[Line], head: usize, last: usize, offset: usize) ->
         .filter(|&p| p < local)
         .count();
     let leading = text[l.start..l.end].trim_start().starts_with('|');
-    let col = (if leading { before.saturating_sub(1) } else { before }).min(n - 1);
+    let col = (if leading {
+        before.saturating_sub(1)
+    } else {
+        before
+    })
+    .min(n - 1);
     Located {
         table,
         range: lines[head].start..lines[last].end,
@@ -476,7 +487,9 @@ pub(crate) fn shift_enter(text: &str, sel: Selection, nl: &str) -> Result<Outcom
     if next_has_text {
         new_text.push_str(nl);
     }
-    let edits: Vec<Edit> = minimal_replace(text, l.start..l.end, &new_text).into_iter().collect();
+    let edits: Vec<Edit> = minimal_replace(text, l.start..l.end, &new_text)
+        .into_iter()
+        .collect();
     Ok(Outcome {
         edits,
         selection: Selection::caret(l.start + rendered.cell_starts[1][0]),
@@ -575,14 +588,20 @@ pub(crate) fn copy(text: &str, offset: usize, format: TableCopyFormat) -> Option
     let t = &loc.table;
     Some(match format {
         TableCopyFormat::Tsv => {
-            let mut lines = vec![t
-                .headers
-                .iter()
-                .map(|c| plain_cell(c))
-                .collect::<Vec<_>>()
-                .join("\t")];
+            let mut lines = vec![
+                t.headers
+                    .iter()
+                    .map(|c| plain_cell(c))
+                    .collect::<Vec<_>>()
+                    .join("\t"),
+            ];
             for r in &t.rows {
-                lines.push(r.iter().map(|c| plain_cell(c)).collect::<Vec<_>>().join("\t"));
+                lines.push(
+                    r.iter()
+                        .map(|c| plain_cell(c))
+                        .collect::<Vec<_>>()
+                        .join("\t"),
+                );
             }
             lines.join("\n")
         }

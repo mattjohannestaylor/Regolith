@@ -21,11 +21,16 @@ pub fn toc_height(entries: usize) -> f32 {
 
 /// The text that identifies an outline: a card is redrawn when this changes.
 pub fn toc_key(entries: &[TocEntry]) -> String {
-    entries.iter().map(|e| format!("{}\t{}\t{}\n", e.level, e.offset, e.text)).collect()
+    entries
+        .iter()
+        .map(|e| format!("{}\t{}\t{}\n", e.level, e.offset, e.text))
+        .collect()
 }
 
 /// The indent of an entry in its outline: one step per level below the shallowest heading.
 pub fn toc_depth(entries: &[TocEntry], index: usize) -> usize {
     let min = entries.iter().map(|e| e.level).min().unwrap_or(1);
-    entries.get(index).map_or(0, |e| usize::from(e.level.saturating_sub(min)))
+    entries
+        .get(index)
+        .map_or(0, |e| usize::from(e.level.saturating_sub(min)))
 }

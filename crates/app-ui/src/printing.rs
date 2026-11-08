@@ -16,7 +16,9 @@ use std::path::PathBuf;
 
 use regolith_markdown_blocks::sanitize::{SanitizedHtml, SvgElement, SvgNode, sanitize_svg};
 use regolith_markdown_blocks::{BlockOutput, layout_html, plan_print};
-use regolith_markdown_pdf_core::{PathSeg, PdfFont, PdfOp, PdfPage, PdfRgb, PdfWriteError, PdfWriter};
+use regolith_markdown_pdf_core::{
+    PathSeg, PdfFont, PdfOp, PdfPage, PdfRgb, PdfWriteError, PdfWriter,
+};
 use regolith_markdown_render_diagrams::html::{Color, parse_color};
 use regolith_markdown_render_diagrams::{DrawOp, Face, HtmlLayout, Theme};
 
@@ -72,7 +74,12 @@ pub struct PrintOptions {
 impl PrintOptions {
     /// A4 with 56 pt margins.
     pub fn a4(title: &str) -> PrintOptions {
-        PrintOptions { page_width: 595.0, page_height: 842.0, margin: 56.0, title: title.to_string() }
+        PrintOptions {
+            page_width: 595.0,
+            page_height: 842.0,
+            margin: 56.0,
+            title: title.to_string(),
+        }
     }
 }
 
@@ -99,7 +106,11 @@ pub enum PrintError {
 const BLACK: PdfRgb = PdfRgb { r: 0, g: 0, b: 0 };
 
 fn rgb(c: Color) -> PdfRgb {
-    PdfRgb { r: c.r, g: c.g, b: c.b }
+    PdfRgb {
+        r: c.r,
+        g: c.g,
+        b: c.b,
+    }
 }
 
 /// The PDF face for a layout face.
@@ -114,11 +125,21 @@ pub fn font_of(face: Face) -> PdfFont {
 }
 
 fn rect_segs(x: f32, y: f32, w: f32, h: f32) -> Vec<PathSeg> {
-    vec![PathSeg::Move(x, y), PathSeg::Line(x + w, y), PathSeg::Line(x + w, y + h), PathSeg::Line(x, y + h), PathSeg::Close]
+    vec![
+        PathSeg::Move(x, y),
+        PathSeg::Line(x + w, y),
+        PathSeg::Line(x + w, y + h),
+        PathSeg::Line(x, y + h),
+        PathSeg::Close,
+    ]
 }
 
 fn hline(x0: f32, x1: f32, y: f32, width: f32, color: PdfRgb) -> PdfOp {
-    PdfOp::Path { segs: vec![PathSeg::Move(x0, y), PathSeg::Line(x1, y)], fill: None, stroke: Some((color, width)) }
+    PdfOp::Path {
+        segs: vec![PathSeg::Move(x0, y), PathSeg::Line(x1, y)],
+        fill: None,
+        stroke: Some((color, width)),
+    }
 }
 
 /// The operations of a laid-out `rg-html` block, as PDF operations (vectors, not a bitmap).
@@ -127,25 +148,64 @@ pub fn html_ops(layout: &HtmlLayout) -> Vec<PdfOp> {
     for op in &layout.ops {
         match op {
             DrawOp::Rect { x, y, w, h, fill } => {
-                out.push(PdfOp::Path { segs: rect_segs(*x, *y, *w, *h), fill: Some(rgb(*fill)), stroke: None });
+                out.push(PdfOp::Path {
+                    segs: rect_segs(*x, *y, *w, *h),
+                    fill: Some(rgb(*fill)),
+                    stroke: None,
+                });
             }
-            DrawOp::Line { x1, y1, x2, y2, width, color } => {
+            DrawOp::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                width,
+                color,
+            } => {
                 out.push(PdfOp::Path {
                     segs: vec![PathSeg::Move(*x1, *y1), PathSeg::Line(*x2, *y2)],
                     fill: None,
                     stroke: Some((rgb(*color), *width)),
                 });
             }
-            DrawOp::Text { x, y, size, face, color, text, underline, strike } => {
+            DrawOp::Text {
+                x,
+                y,
+                size,
+                face,
+                color,
+                text,
+                underline,
+                strike,
+            } => {
                 let color = rgb(*color);
                 let glyph = if *face == Face::Mono { 0.6 } else { GLYPH };
                 let width = text.chars().count() as f32 * size * glyph;
-                out.push(PdfOp::Text { x: *x, y: *y, size: *size, font: font_of(*face), color, text: text.clone() });
+                out.push(PdfOp::Text {
+                    x: *x,
+                    y: *y,
+                    size: *size,
+                    font: font_of(*face),
+                    color,
+                    text: text.clone(),
+                });
                 if *underline {
-                    out.push(hline(*x, x + width, y + size * 0.12, (size * 0.06).max(0.5), color));
+                    out.push(hline(
+                        *x,
+                        x + width,
+                        y + size * 0.12,
+                        (size * 0.06).max(0.5),
+                        color,
+                    ));
                 }
                 if *strike {
-                    out.push(hline(*x, x + width, y - size * 0.3, (size * 0.06).max(0.5), color));
+                    out.push(hline(
+                        *x,
+                        x + width,
+                        y - size * 0.3,
+                        (size * 0.06).max(0.5),
+                        color,
+                    ));
                 }
             }
         }
@@ -180,9 +240,23 @@ fn map_op(op: &PdfOp, f: impl Fn(f32, f32) -> (f32, f32), k: f32) -> PdfOp {
             fill: *fill,
             stroke: (*stroke).map(|(c, w)| (c, w * k)),
         },
-        PdfOp::Text { x, y, size, font, color, text } => {
+        PdfOp::Text {
+            x,
+            y,
+            size,
+            font,
+            color,
+            text,
+        } => {
             let (a, b) = f(*x, *y);
-            PdfOp::Text { x: a, y: b, size: size * k, font: *font, color: *color, text: text.clone() }
+            PdfOp::Text {
+                x: a,
+                y: b,
+                size: size * k,
+                font: *font,
+                color: *color,
+                text: text.clone(),
+            }
         }
     }
 }
@@ -201,7 +275,10 @@ pub struct SvgDrawing {
 }
 
 fn attr<'e>(e: &'e SvgElement, name: &str) -> Option<&'e str> {
-    e.attrs.iter().find(|(k, _)| k.as_str() == name).map(|(_, v)| v.as_str())
+    e.attrs
+        .iter()
+        .find(|(k, _)| k.as_str() == name)
+        .map(|(_, v)| v.as_str())
 }
 
 fn numbers(v: &str) -> Vec<f32> {
@@ -212,7 +289,9 @@ fn numbers(v: &str) -> Vec<f32> {
 }
 
 fn num(e: &SvgElement, name: &str) -> f32 {
-    attr(e, name).and_then(|v| numbers(v).first().copied()).unwrap_or(0.0)
+    attr(e, name)
+        .and_then(|v| numbers(v).first().copied())
+        .unwrap_or(0.0)
 }
 
 fn dim(e: &SvgElement, name: &str) -> Option<f32> {
@@ -220,7 +299,10 @@ fn dim(e: &SvgElement, name: &str) -> Option<f32> {
     if v.ends_with('%') {
         return None;
     }
-    numbers(v.trim_end_matches("px")).first().copied().filter(|n| *n > 0.0)
+    numbers(v.trim_end_matches("px"))
+        .first()
+        .copied()
+        .filter(|n| *n > 0.0)
 }
 
 fn text_of(e: &SvgElement, out: &mut String, depth: usize) {
@@ -269,7 +351,8 @@ fn tokens(d: &str) -> Vec<String> {
 /// curves) returns `None`, and the element is counted as left out.
 fn parse_path(d: &str) -> Option<Vec<PathSeg>> {
     let toks = tokens(d);
-    let num_at = |i: usize| -> Option<f32> { toks.get(i)?.parse::<f32>().ok().filter(|n| n.is_finite()) };
+    let num_at =
+        |i: usize| -> Option<f32> { toks.get(i)?.parse::<f32>().ok().filter(|n| n.is_finite()) };
     let mut out = Vec::new();
     let mut i = 0usize;
     let mut cmd: Option<char> = None;
@@ -319,7 +402,9 @@ fn parse_path(d: &str) -> Option<Vec<PathSeg>> {
                 out.push(PathSeg::Line(cur.0, cur.1));
             }
             'C' => {
-                let v: Vec<f32> = (0..6).map(|k| num_at(i + k)).collect::<Option<Vec<f32>>>()?;
+                let v: Vec<f32> = (0..6)
+                    .map(|k| num_at(i + k))
+                    .collect::<Option<Vec<f32>>>()?;
                 i += 6;
                 out.push(PathSeg::Curve(v[0], v[1], v[2], v[3], v[4], v[5]));
                 cur = (v[4], v[5]);
@@ -383,7 +468,13 @@ impl Walk {
         }
     }
 
-    fn emit(&mut self, e: &SvgElement, segs: Vec<PathSeg>, fill_default: bool, stroke_default: bool) {
+    fn emit(
+        &mut self,
+        e: &SvgElement,
+        segs: Vec<PathSeg>,
+        fill_default: bool,
+        stroke_default: bool,
+    ) {
         let fill = self.paint(attr(e, "fill"), fill_default);
         let stroke_color = self.paint(attr(e, "stroke"), stroke_default);
         let stroke = stroke_color.map(|c| {
@@ -448,7 +539,12 @@ impl Walk {
             "line" => {
                 let (x1, y1) = self.map(num(e, "x1"), num(e, "y1"));
                 let (x2, y2) = self.map(num(e, "x2"), num(e, "y2"));
-                self.emit(e, vec![PathSeg::Move(x1, y1), PathSeg::Line(x2, y2)], false, true);
+                self.emit(
+                    e,
+                    vec![PathSeg::Move(x1, y1), PathSeg::Line(x2, y2)],
+                    false,
+                    true,
+                );
             }
             "circle" | "ellipse" => {
                 let (cx, cy) = (num(e, "cx"), num(e, "cy"));
@@ -468,7 +564,11 @@ impl Walk {
                     let mut segs = Vec::new();
                     for (k, p) in v.chunks_exact(2).enumerate() {
                         let (x, y) = self.map(p[0], p[1]);
-                        segs.push(if k == 0 { PathSeg::Move(x, y) } else { PathSeg::Line(x, y) });
+                        segs.push(if k == 0 {
+                            PathSeg::Move(x, y)
+                        } else {
+                            PathSeg::Line(x, y)
+                        });
                     }
                     if e.tag == "polygon" {
                         segs.push(PathSeg::Close);
@@ -484,7 +584,9 @@ impl Walk {
                 None => self.unsupported += 1,
             },
             "text" => {
-                let Some(fill) = self.paint(attr(e, "fill"), true) else { return };
+                let Some(fill) = self.paint(attr(e, "fill"), true) else {
+                    return;
+                };
                 let size = dim(e, "font-size").unwrap_or(16.0);
                 let mut text = String::new();
                 text_of(e, &mut text, 0);
@@ -499,9 +601,13 @@ impl Walk {
                     Some("end") => x - width,
                     _ => x,
                 };
-                let bold = attr(e, "font-weight").is_some_and(|w| w == "bold" || w.parse::<u32>().is_ok_and(|n| n >= 600));
+                let bold = attr(e, "font-weight")
+                    .is_some_and(|w| w == "bold" || w.parse::<u32>().is_ok_and(|n| n >= 600));
                 let italic = attr(e, "font-style").is_some_and(|s| s == "italic");
-                let mono = attr(e, "font-family").is_some_and(|f| f.to_ascii_lowercase().contains("mono") || f.to_ascii_lowercase().contains("courier"));
+                let mono = attr(e, "font-family").is_some_and(|f| {
+                    f.to_ascii_lowercase().contains("mono")
+                        || f.to_ascii_lowercase().contains("courier")
+                });
                 let font = match (mono, bold, italic) {
                     (true, _, _) => PdfFont::Courier,
                     (false, true, true) => PdfFont::HelveticaBoldOblique,
@@ -509,7 +615,14 @@ impl Walk {
                     (false, false, true) => PdfFont::HelveticaOblique,
                     _ => PdfFont::Helvetica,
                 };
-                self.ops.push(PdfOp::Text { x, y, size, font, color: fill, text });
+                self.ops.push(PdfOp::Text {
+                    x,
+                    y,
+                    size,
+                    font,
+                    color: fill,
+                    text,
+                });
             }
             // tspan is handled inside its text; anything else is not in the converted subset.
             "tspan" => {}
@@ -525,15 +638,34 @@ pub fn svg_drawing(svg: &str, theme: &Theme) -> Result<SvgDrawing, String> {
     let vb = attr(root, "viewBox")
         .map(numbers)
         .filter(|v| v.len() == 4 && v[2] > 0.0 && v[3] > 0.0)
-        .unwrap_or_else(|| vec![0.0, 0.0, dim(root, "width").unwrap_or(300.0), dim(root, "height").unwrap_or(150.0)]);
+        .unwrap_or_else(|| {
+            vec![
+                0.0,
+                0.0,
+                dim(root, "width").unwrap_or(300.0),
+                dim(root, "height").unwrap_or(150.0),
+            ]
+        });
     let (vb_w, vb_h) = (vb[2].max(1e-3), vb[3].max(1e-3));
     let out_w = dim(root, "width").unwrap_or(vb_w);
     let out_h = dim(root, "height").unwrap_or(vb_h);
     let scale = (out_w / vb_w).min(out_h / vb_h);
     let fg = parse_color(&theme.foreground).map(rgb).unwrap_or(BLACK);
-    let mut w = Walk { scale, vb_x: vb[0], vb_y: vb[1], fg, ops: Vec::new(), unsupported: 0 };
+    let mut w = Walk {
+        scale,
+        vb_x: vb[0],
+        vb_y: vb[1],
+        fg,
+        ops: Vec::new(),
+        unsupported: 0,
+    };
     w.walk(root, 0);
-    Ok(SvgDrawing { width: vb_w * scale, height: vb_h * scale, ops: w.ops, unsupported: w.unsupported })
+    Ok(SvgDrawing {
+        width: vb_w * scale,
+        height: vb_h * scale,
+        ops: w.ops,
+        unsupported: w.unsupported,
+    })
 }
 
 /// Wrap text into lines that fit `max_w`, using the layout's glyph estimate.
@@ -565,15 +697,22 @@ pub fn wrap(text: &str, size: f32, max_w: f32) -> Vec<String> {
 pub fn input_of_block(out: &BlockOutput, width: f32, theme: &Theme) -> Option<PrintInput> {
     let from_svg = |svg: &str| -> Option<PrintInput> {
         let d = svg_drawing(svg, theme).ok()?;
-        Some(PrintInput::Drawing { width: d.width, height: d.height, ops: d.ops, unsupported: d.unsupported })
+        Some(PrintInput::Drawing {
+            width: d.width,
+            height: d.height,
+            ops: d.ops,
+            unsupported: d.unsupported,
+        })
     };
     match out {
         BlockOutput::Chart(c) => from_svg(&c.svg),
         BlockOutput::Svg { svg, .. } => from_svg(svg),
         BlockOutput::Html(h) => Some(html_input(h, width, theme)),
-        BlockOutput::Query(q) => {
-            Some(PrintInput::Paragraph { kind: PrintKind::Paragraph, text: q.result.alt.clone(), size: BODY_SIZE })
-        }
+        BlockOutput::Query(q) => Some(PrintInput::Paragraph {
+            kind: PrintKind::Paragraph,
+            text: q.result.alt.clone(),
+            size: BODY_SIZE,
+        }),
         BlockOutput::Error(f) => Some(PrintInput::Paragraph {
             kind: PrintKind::Paragraph,
             text: format!("{} block: {}", f.kind, f.error),
@@ -584,14 +723,27 @@ pub fn input_of_block(out: &BlockOutput, width: f32, theme: &Theme) -> Option<Pr
 
 fn html_input(h: &SanitizedHtml, width: f32, theme: &Theme) -> PrintInput {
     let layout = layout_html(h, width, theme);
-    PrintInput::Drawing { width: layout.width, height: layout.height, ops: html_ops(&layout), unsupported: 0 }
+    PrintInput::Drawing {
+        width: layout.width,
+        height: layout.height,
+        ops: html_ops(&layout),
+        unsupported: 0,
+    }
 }
 
 /// Lay the inputs out on pages, write the PDF and report what was simplified (REQ-CMD-6, REQ-BLK-14).
-pub fn print_document(items: &[PrintInput], opts: &PrintOptions, writer: &dyn PdfWriter) -> Result<PrintResult, PrintError> {
+pub fn print_document(
+    items: &[PrintInput],
+    opts: &PrintOptions,
+    writer: &dyn PdfWriter,
+) -> Result<PrintResult, PrintError> {
     let usable_w = (opts.page_width - 2.0 * opts.margin).max(1.0);
     let usable_h = (opts.page_height - 2.0 * opts.margin).max(1.0);
-    let setup = PrintSetup { page_height: opts.page_height, margin_top: opts.margin, margin_bottom: opts.margin };
+    let setup = PrintSetup {
+        page_height: opts.page_height,
+        margin_top: opts.margin,
+        margin_bottom: opts.margin,
+    };
     let mut blocks: Vec<PrintBlock> = Vec::new();
     let mut parts: Vec<Vec<Vec<PdfOp>>> = Vec::new();
     let mut notes: Vec<String> = Vec::new();
@@ -605,15 +757,38 @@ pub fn print_document(items: &[PrintInput], opts: &PrintOptions, writer: &dyn Pd
                 let heights = vec![size * LINE_GAP; lines.len()];
                 let ops: Vec<Vec<PdfOp>> = lines
                     .into_iter()
-                    .map(|t| vec![PdfOp::Text { x: 0.0, y: *size, size: *size, font: PdfFont::Helvetica, color: BLACK, text: t }])
+                    .map(|t| {
+                        vec![PdfOp::Text {
+                            x: 0.0,
+                            y: *size,
+                            size: *size,
+                            font: PdfFont::Helvetica,
+                            color: BLACK,
+                            text: t,
+                        }]
+                    })
                     .collect();
                 blocks.push(PrintBlock::new(*kind, heights));
                 parts.push(ops);
             }
-            PrintInput::Drawing { width, height, ops, unsupported } => {
-                let s = plan_print(f64::from(*width), f64::from(*height), f64::from(usable_w), f64::from(usable_h), f64::from(usable_h))
-                    .scale as f32;
-                let scaled: Vec<PdfOp> = ops.iter().map(|op| map_op(op, |x, y| (x * s, y * s), s)).collect();
+            PrintInput::Drawing {
+                width,
+                height,
+                ops,
+                unsupported,
+            } => {
+                let s = plan_print(
+                    f64::from(*width),
+                    f64::from(*height),
+                    f64::from(usable_w),
+                    f64::from(usable_h),
+                    f64::from(usable_h),
+                )
+                .scale as f32;
+                let scaled: Vec<PdfOp> = ops
+                    .iter()
+                    .map(|op| map_op(op, |x, y| (x * s, y * s), s))
+                    .collect();
                 blocks.push(PrintBlock::new(PrintKind::Diagram, vec![height * s]));
                 parts.push(vec![scaled]);
                 if *unsupported > 0 {
@@ -645,13 +820,23 @@ pub fn print_document(items: &[PrintInput], opts: &PrintOptions, writer: &dyn Pd
                 y += lh;
             }
         }
-        pages.push(PdfPage { width: opts.page_width, height: opts.page_height, ops });
+        pages.push(PdfPage {
+            width: opts.page_width,
+            height: opts.page_height,
+            ops,
+        });
     }
     if layout.iter().any(|p| p.overflow) {
         notes.push("a drawing taller than a page runs past the bottom margin".to_string());
     }
-    let bytes = writer.write(&pages, &opts.title).map_err(PrintError::Writer)?;
-    Ok(PrintResult { pages, bytes, notes })
+    let bytes = writer
+        .write(&pages, &opts.title)
+        .map_err(PrintError::Writer)?;
+    Ok(PrintResult {
+        pages,
+        bytes,
+        notes,
+    })
 }
 
 /// Where a finished PDF goes.
@@ -670,8 +855,21 @@ pub struct FileSink {
 impl PrintSink for FileSink {
     fn deliver(&self, bytes: &[u8], title: &str) -> Result<PathBuf, String> {
         std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-        let stem: String = title.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
-        let stem = if stem.is_empty() { "note".to_string() } else { stem };
+        let stem: String = title
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let stem = if stem.is_empty() {
+            "note".to_string()
+        } else {
+            stem
+        };
         let path = self.dir.join(format!("{stem}.pdf"));
         std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
         Ok(path)
@@ -713,7 +911,14 @@ mod portal {
         futures_lite::future::block_on(async {
             let proxy = PrintProxy::new().await.map_err(|e| e.to_string())?;
             let prepared = proxy
-                .prepare_print(None, title, Settings::default(), PageSetup::default(), None, true)
+                .prepare_print(
+                    None,
+                    title,
+                    Settings::default(),
+                    PageSetup::default(),
+                    None,
+                    true,
+                )
                 .await
                 .map_err(|e| e.to_string())?
                 .response()

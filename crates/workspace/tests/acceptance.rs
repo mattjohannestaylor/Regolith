@@ -25,11 +25,11 @@ use regolith_markdown_vault_core::{
 };
 use regolith_markdown_vcs::{CommitId, SnapshotTrigger};
 use regolith_markdown_workspace::{
-    BulkKind, Clock, ConflictChoice, EventSeq, Geometry, Instance, InstanceOptions, LaunchRequest,
-    Merge3, OpenedWindow, PaneLayout, PaneNode, SaveResult, Session, SessionEvent, SessionId,
-    SessionOptions, SplitDirection, CalloutFold, NoteFolds, TabLayout, UnsavedChoice, VaultLayout, ViewClosed, ViewId,
-    WindowClosed, WindowLayout, Workspace, WorkspaceError, WorkspaceOptions, acquire_instance,
-    endpoint_name, layout_from_toml, layout_to_toml, merge3, new_workspace,
+    BulkKind, CalloutFold, Clock, ConflictChoice, EventSeq, Geometry, Instance, InstanceOptions,
+    LaunchRequest, Merge3, NoteFolds, OpenedWindow, PaneLayout, PaneNode, SaveResult, Session,
+    SessionEvent, SessionId, SessionOptions, SplitDirection, TabLayout, UnsavedChoice, VaultLayout,
+    ViewClosed, ViewId, WindowClosed, WindowLayout, Workspace, WorkspaceError, WorkspaceOptions,
+    acquire_instance, endpoint_name, layout_from_toml, layout_to_toml, merge3, new_workspace,
 };
 
 // ---- helpers ---------------------------------------------------------------------------------------
@@ -724,8 +724,14 @@ fn sample_layout() -> VaultLayout {
     VaultLayout {
         note_folds: vec![NoteFolds {
             path: vp("a.md"),
-            headings: vec!["## Plans; \"quoted\" = 1".to_string(), "# Back\\slash".to_string()],
-            callouts: vec![CalloutFold { key: "> [!NOTE] Tip; \"x\"".to_string(), collapsed: true }],
+            headings: vec![
+                "## Plans; \"quoted\" = 1".to_string(),
+                "# Back\\slash".to_string(),
+            ],
+            callouts: vec![CalloutFold {
+                key: "> [!NOTE] Tip; \"x\"".to_string(),
+                collapsed: true,
+            }],
         }],
         windows: vec![
             WindowLayout {
@@ -774,17 +780,30 @@ fn req_win_6_a_layout_survives_a_round_trip_through_toml() {
 fn req_ed_13_heading_folds_are_kept_per_note_in_state_toml_and_survive_a_round_trip() {
     // A fold is keyed by the heading line, so it is stored beside the note, never in it.
     let mut layout = VaultLayout::default();
-    layout.set_folded_headings(&vp("notes/a.md"), vec!["## Intro".to_string(), "  ## Intro  ".to_string()]);
+    layout.set_folded_headings(
+        &vp("notes/a.md"),
+        vec!["## Intro".to_string(), "  ## Intro  ".to_string()],
+    );
     assert_eq!(
         layout.folded_headings(&vp("notes/a.md")),
         &["## Intro".to_string()][..],
         "trimmed and without repeats"
     );
-    assert!(layout.folded_headings(&vp("other.md")).is_empty(), "another note has none");
+    assert!(
+        layout.folded_headings(&vp("other.md")).is_empty(),
+        "another note has none"
+    );
     let text = layout_to_toml(&layout);
-    assert_eq!(layout_from_toml(&text), Ok(layout.clone()), "the fold survives a round trip");
+    assert_eq!(
+        layout_from_toml(&text),
+        Ok(layout.clone()),
+        "the fold survives a round trip"
+    );
     layout.set_folded_headings(&vp("notes/a.md"), vec![]);
-    assert!(layout.note_folds.is_empty(), "an empty list removes the entry, so the file holds no fold table");
+    assert!(
+        layout.note_folds.is_empty(),
+        "an empty list removes the entry, so the file holds no fold table"
+    );
 }
 
 #[test]
@@ -1714,10 +1733,14 @@ fn req_tpl_3_a_new_note_from_a_template_is_written_with_the_expanded_text() {
 
 #[test]
 fn req_img_2_a_batch_run_equals_its_dry_run_and_links_follow_extension_changes() {
-    use regolith_markdown_media::{BatchItem, BatchOp, Raster, RasterFormat, encode_png, plan_batch};
+    use regolith_markdown_media::{
+        BatchItem, BatchOp, Raster, RasterFormat, encode_png, plan_batch,
+    };
     let mut e = env();
     // A PNG and a note that embeds it. The vault is a repository, so the batch takes a snapshot first.
-    let png = encode_png(&Raster::from_fn(8, 6, |x, y| [x as u8 * 30, y as u8 * 40, 90, 255]));
+    let png = encode_png(&Raster::from_fn(8, 6, |x, y| {
+        [x as u8 * 30, y as u8 * 40, 90, 255]
+    }));
     let dir = git_vault(&[("ref.md", "see ![[pic.png]] here\n")]);
     dir.write("pic.png", &png).expect("write the image");
     let w = open(&mut e, &dir);
@@ -1725,17 +1748,35 @@ fn req_img_2_a_batch_run_equals_its_dry_run_and_links_follow_extension_changes()
     let op = BatchOp::Convert(RasterFormat::WebP);
     // The dry run: the same plan the session builds from the vault's files.
     let existing: Vec<String> = vec!["pic.png".to_string(), "ref.md".to_string()];
-    let items: Vec<BatchItem> = existing.iter().map(|p| BatchItem { path: p.clone() }).collect();
+    let items: Vec<BatchItem> = existing
+        .iter()
+        .map(|p| BatchItem { path: p.clone() })
+        .collect();
     let plan = plan_batch(&items, &existing, &op);
     let planned: Vec<(String, String)> = plan
         .steps
         .iter()
-        .map(|st| (st.path.clone(), st.new_path.clone().expect("a conversion renames the file")))
+        .map(|st| {
+            (
+                st.path.clone(),
+                st.new_path.clone().expect("a conversion renames the file"),
+            )
+        })
         .collect();
     let report = s.image_batch(&op).expect("the batch runs");
-    assert!(report.failed.is_empty(), "no step fails: {:?}", report.failed);
-    assert_eq!(report.converted, planned, "the run does exactly what the dry run listed");
-    assert!(dir.path().join("pic.webp").exists(), "the converted file exists");
+    assert!(
+        report.failed.is_empty(),
+        "no step fails: {:?}",
+        report.failed
+    );
+    assert_eq!(
+        report.converted, planned,
+        "the run does exactly what the dry run listed"
+    );
+    assert!(
+        dir.path().join("pic.webp").exists(),
+        "the converted file exists"
+    );
     assert!(!dir.path().join("pic.png").exists(), "the old file is gone");
     assert_eq!(
         dir.read("ref.md").expect("read"),
@@ -1762,10 +1803,17 @@ fn req_img_2_a_batch_run_equals_its_dry_run_and_links_follow_extension_changes()
 /// `.regolith` is left out, because the index writes its cache there by design (REQ-WIN-6).
 fn user_tree_digest(root: &Path) -> u64 {
     fn gather(dir: &Path, root: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(read) = std::fs::read_dir(dir) else { return };
+        let Ok(read) = std::fs::read_dir(dir) else {
+            return;
+        };
         for entry in read.flatten() {
             let path = entry.path();
-            if path.strip_prefix(root).ok().and_then(|p| p.components().next()).is_some_and(|c| c.as_os_str() == ".regolith") {
+            if path
+                .strip_prefix(root)
+                .ok()
+                .and_then(|p| p.components().next())
+                .is_some_and(|c| c.as_os_str() == ".regolith")
+            {
                 continue;
             }
             if path.is_dir() {
@@ -1786,7 +1834,12 @@ fn user_tree_digest(root: &Path) -> u64 {
         }
     };
     for path in &files {
-        feed(path.strip_prefix(root).unwrap_or(path).to_string_lossy().as_bytes());
+        feed(
+            path.strip_prefix(root)
+                .unwrap_or(path)
+                .to_string_lossy()
+                .as_bytes(),
+        );
         let meta = std::fs::metadata(path).expect("metadata");
         feed(&meta.len().to_be_bytes());
         let mtime = meta
@@ -1812,27 +1865,56 @@ fn req_vlt_8_opening_indexing_and_browsing_leave_the_vault_tree_unchanged() {
     let mut e = env();
     let w = open(&mut e, &dir);
     let s = sess(&mut *e.ws, w.session);
-    let names: Vec<String> = s.index().notes().iter().map(|n| n.path.as_str().to_string()).collect();
-    assert!(names.iter().any(|n| n == "a.md") && names.iter().any(|n| n == "folder/c.md"), "the index sees the notes: {names:?}");
-    assert_eq!(user_tree_digest(dir.path()), before, "the vault's own files are not changed by opening or indexing");
+    let names: Vec<String> = s
+        .index()
+        .notes()
+        .iter()
+        .map(|n| n.path.as_str().to_string())
+        .collect();
+    assert!(
+        names.iter().any(|n| n == "a.md") && names.iter().any(|n| n == "folder/c.md"),
+        "the index sees the notes: {names:?}"
+    );
+    assert_eq!(
+        user_tree_digest(dir.path()),
+        before,
+        "the vault's own files are not changed by opening or indexing"
+    );
 }
-
 
 #[test]
 fn req_win_1_a_window_lists_reads_and_resolves_through_the_session() {
     // D101: the window holds no vault of its own, so the session answers the file list, a raw read and a link.
     let mut e = env();
-    let dir = vault_with(&[("a.md", "see [[b]]\n"), ("b.md", "bee\n"), ("doc.pdf", "%PDF-1.4 not really")]);
+    let dir = vault_with(&[
+        ("a.md", "see [[b]]\n"),
+        ("b.md", "bee\n"),
+        ("doc.pdf", "%PDF-1.4 not really"),
+    ]);
     let w = open(&mut e, &dir);
     let s = sess(&mut *e.ws, w.session);
-    let listed: Vec<String> = s.list_files().expect("list").iter().map(|f| f.path.as_str().to_string()).collect();
-    assert!(listed.contains(&"a.md".to_string()) && listed.contains(&"doc.pdf".to_string()), "{listed:?}");
+    let listed: Vec<String> = s
+        .list_files()
+        .expect("list")
+        .iter()
+        .map(|f| f.path.as_str().to_string())
+        .collect();
+    assert!(
+        listed.contains(&"a.md".to_string()) && listed.contains(&"doc.pdf".to_string()),
+        "{listed:?}"
+    );
     let file = s.read_file(&vp("doc.pdf")).expect("raw read");
     assert_eq!(file.bytes, b"%PDF-1.4 not really".to_vec());
     assert!(matches!(
         s.read_file(&vp("missing.md")),
         Err(WorkspaceError::Vault(VaultError::NotFound(_)))
     ));
-    assert_eq!(s.resolve_link(&vp("a.md"), "b"), regolith_markdown_vault_core::Resolution::Resolved(vp("b.md")));
-    assert_eq!(s.resolve_link(&vp("a.md"), "nothing here"), regolith_markdown_vault_core::Resolution::Unresolved);
+    assert_eq!(
+        s.resolve_link(&vp("a.md"), "b"),
+        regolith_markdown_vault_core::Resolution::Resolved(vp("b.md"))
+    );
+    assert_eq!(
+        s.resolve_link(&vp("a.md"), "nothing here"),
+        regolith_markdown_vault_core::Resolution::Unresolved
+    );
 }

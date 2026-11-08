@@ -35,7 +35,12 @@ pub struct TabList<P> {
 
 impl<P> Default for TabList<P> {
     fn default() -> Self {
-        TabList { tabs: Vec::new(), active: None, closed: Vec::new(), next: 1 }
+        TabList {
+            tabs: Vec::new(),
+            active: None,
+            closed: Vec::new(),
+            next: 1,
+        }
     }
 }
 
@@ -73,7 +78,10 @@ impl<P> TabList<P> {
     /// The active tab's payload, mutably.
     pub fn active_mut(&mut self) -> Option<&mut P> {
         let id = self.active?;
-        self.tabs.iter_mut().find(|t| t.id == id).map(|t| &mut t.payload)
+        self.tabs
+            .iter_mut()
+            .find(|t| t.id == id)
+            .map(|t| &mut t.payload)
     }
 
     /// The payload of a tab, if it is open.
@@ -83,7 +91,10 @@ impl<P> TabList<P> {
 
     /// The payload of a tab, mutably, if it is open.
     pub fn get_mut(&mut self, id: TabId) -> Option<&mut P> {
-        self.tabs.iter_mut().find(|t| t.id == id).map(|t| &mut t.payload)
+        self.tabs
+            .iter_mut()
+            .find(|t| t.id == id)
+            .map(|t| &mut t.payload)
     }
 
     /// The open tabs, in tab-bar order.
@@ -192,7 +203,11 @@ impl<P> TabList<P> {
         let tab = self.tabs.remove(index);
         if self.active == Some(id) {
             // The tab that now sits where the closed one was is the right neighbour; past the end, the left one.
-            self.active = self.tabs.get(index).or_else(|| index.checked_sub(1).and_then(|i| self.tabs.get(i))).map(|t| t.id);
+            self.active = self
+                .tabs
+                .get(index)
+                .or_else(|| index.checked_sub(1).and_then(|i| self.tabs.get(i)))
+                .map(|t| t.id);
         }
         Some(tab)
     }
@@ -202,7 +217,11 @@ impl<P> TabList<P> {
 /// outside the window by more than `margin`, or well below the tab bar (`bar_height` plus `margin`). Reordering inside
 /// the bar, or a plain click, never tears a tab off. All values are logical pixels.
 pub fn is_tear_off(x: f32, y: f32, width: f32, height: f32, bar_height: f32, margin: f32) -> bool {
-    x < -margin || y < -margin || x > width + margin || y > height + margin || y > bar_height + margin
+    x < -margin
+        || y < -margin
+        || x > width + margin
+        || y > height + margin
+        || y > bar_height + margin
 }
 
 #[cfg(test)]
@@ -241,9 +260,17 @@ mod tests {
         let c = list.open("c");
         assert!(list.activate(b));
         assert!(list.close(b));
-        assert_eq!(list.active().map(|t| t.id), Some(c), "the right neighbour takes over");
+        assert_eq!(
+            list.active().map(|t| t.id),
+            Some(c),
+            "the right neighbour takes over"
+        );
         assert!(list.close(c));
-        assert_eq!(list.active().map(|t| t.id), Some(a), "with no tab to the right, the left one does");
+        assert_eq!(
+            list.active().map(|t| t.id),
+            Some(a),
+            "with no tab to the right, the left one does"
+        );
     }
 
     #[test]
@@ -275,7 +302,11 @@ mod tests {
         assert!(list.close(a));
         assert!(list.close(c));
         let reopened = list.reopen_closed().expect("a tab was closed");
-        assert_eq!(names(&list), vec!["b", "c"], "the last closed tab comes back, at the end");
+        assert_eq!(
+            names(&list),
+            vec!["b", "c"],
+            "the last closed tab comes back, at the end"
+        );
         assert_eq!(list.active().map(|t| t.id), Some(reopened));
         assert_eq!(list.closed_count(), 1);
         let again = list.reopen_closed().expect("the other one");
@@ -304,7 +335,11 @@ mod tests {
         for id in &ids {
             assert!(list.close(*id));
         }
-        assert_eq!(list.closed_count(), REOPEN_LIMIT, "the oldest closed tabs are dropped");
+        assert_eq!(
+            list.closed_count(),
+            REOPEN_LIMIT,
+            "the oldest closed tabs are dropped"
+        );
     }
 
     #[test]

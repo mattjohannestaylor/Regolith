@@ -42,7 +42,8 @@ pub(crate) fn scan_note(text: &str) -> NoteScan {
             }
             NodeKind::Embed => {
                 if let Attrs::Embed(t) = &n.attrs {
-                    scan.links.push(wiki_link(text, n, LinkKind::Embed, t, false));
+                    scan.links
+                        .push(wiki_link(text, n, LinkKind::Embed, t, false));
                 }
             }
             NodeKind::Link | NodeKind::Image => {
@@ -334,7 +335,9 @@ fn parse_properties(text: &str, lines: &[(usize, usize)]) -> Vec<RawProp> {
 fn unquote(s: &str) -> String {
     let t = s.trim();
     if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
-        t[1..t.len() - 1].replace("\\\"", "\"").replace("\\\\", "\\")
+        t[1..t.len() - 1]
+            .replace("\\\"", "\"")
+            .replace("\\\\", "\\")
     } else if t.len() >= 2 && t.starts_with('\'') && t.ends_with('\'') {
         t[1..t.len() - 1].replace("''", "'")
     } else {
@@ -437,7 +440,10 @@ fn split_plain(text: &str, start: usize, end: usize) -> Vec<(String, ByteRange)>
     let mut out = Vec::new();
     let mut offset = 0;
     for piece in inner.split_whitespace() {
-        let at = inner[offset..].find(piece).map(|p| offset + p).unwrap_or(offset);
+        let at = inner[offset..]
+            .find(piece)
+            .map(|p| offset + p)
+            .unwrap_or(offset);
         out.push((piece.to_string(), start + at..start + at + piece.len()));
         offset = at + piece.len();
     }
@@ -494,7 +500,9 @@ fn finish_property(text: &str, p: Pending) -> RawProp {
         }
     } else if !p.cont.is_empty() {
         PropertyValue::Other(raw_after_colon())
-    } else if value_text.starts_with('[') && value_text.ends_with(']') && !value_text.starts_with("[[")
+    } else if value_text.starts_with('[')
+        && value_text.ends_with(']')
+        && !value_text.starts_with("[[")
     {
         items = split_flow(text, vs + 1, ve - 1);
         PropertyValue::List(items.iter().map(|(n, _)| n.clone()).collect())

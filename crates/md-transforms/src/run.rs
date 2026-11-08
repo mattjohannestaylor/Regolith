@@ -18,7 +18,9 @@ fn run(command: &Command, text: &str, sel: Selection, nl: &str) -> Result<Outcom
         Command::Quote => blocks::quote(text, sel),
         Command::Callout { callout_type } => blocks::callout(text, sel, callout_type, nl),
         Command::CodeBlock { language } => blocks::code_block(text, sel, language.as_deref(), nl),
-        Command::InsertTable { rows, columns } => blocks::insert_table(text, sel, *rows, *columns, nl)?,
+        Command::InsertTable { rows, columns } => {
+            blocks::insert_table(text, sel, *rows, *columns, nl)?
+        }
         Command::HorizontalRule => blocks::horizontal_rule(text, sel, nl),
         Command::Footnote => blocks::footnote(text, sel, nl),
         Command::Math { block } => inline::math(text, sel, *block, nl),
@@ -33,7 +35,10 @@ fn run(command: &Command, text: &str, sel: Selection, nl: &str) -> Result<Outcom
     })
 }
 
-pub(crate) fn apply(command: &Command, ctx: &TransformContext<'_>) -> Result<Transaction, TransformError> {
+pub(crate) fn apply(
+    command: &Command,
+    ctx: &TransformContext<'_>,
+) -> Result<Transaction, TransformError> {
     let text = ctx.text.text();
     let primary = ctx
         .selections
@@ -45,7 +50,12 @@ pub(crate) fn apply(command: &Command, ctx: &TransformContext<'_>) -> Result<Tra
 }
 
 /// Turn an outcome into a transaction: map the non-primary selections through the edits.
-pub(crate) fn to_transaction(outcome: Outcome, ctx: &TransformContext<'_>, text: &str, origin: Origin) -> Transaction {
+pub(crate) fn to_transaction(
+    outcome: Outcome,
+    ctx: &TransformContext<'_>,
+    text: &str,
+    origin: Origin,
+) -> Transaction {
     let edits = normalize(outcome.edits);
     let mut after = vec![outcome.selection];
     for other in ctx.selections.iter().skip(1) {

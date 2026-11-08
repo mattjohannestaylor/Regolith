@@ -9,7 +9,13 @@ use crate::contract::{
 };
 use crate::json::{self, Json, quote};
 
-pub(crate) fn visible(heights: &[f32], gap: f32, scroll_top: f32, viewport: f32, overscan: usize) -> Range<usize> {
+pub(crate) fn visible(
+    heights: &[f32],
+    gap: f32,
+    scroll_top: f32,
+    viewport: f32,
+    overscan: usize,
+) -> Range<usize> {
     let n = heights.len();
     let mut top = 0.0f32;
     let (mut first, mut last): (Option<usize>, Option<usize>) = (None, None);
@@ -199,7 +205,9 @@ pub(crate) fn quote_text(text: &str, file: &str, page: u32, annotation_id: &str)
         .strip_suffix(".pdf")
         .or_else(|| name.strip_suffix(".PDF"))
         .unwrap_or(name);
-    out.push_str(&format!("\n[[{file}#annot={annotation_id}|{stem}, p. {page}]]\n"));
+    out.push_str(&format!(
+        "\n[[{file}#annot={annotation_id}|{stem}, p. {page}]]\n"
+    ));
     out
 }
 
@@ -208,7 +216,9 @@ pub(crate) fn group(references: &[(String, PdfLink)]) -> Vec<(Option<u32>, Vec<S
     for (note, link) in references {
         map.entry(link.page).or_default().insert(note.clone());
     }
-    map.into_iter().map(|(p, notes)| (p, notes.into_iter().collect())).collect()
+    map.into_iter()
+        .map(|(p, notes)| (p, notes.into_iter().collect()))
+        .collect()
 }
 
 pub(crate) fn next_id(existing: &[Annotation]) -> String {
@@ -244,10 +254,16 @@ pub(crate) fn to_json(annotations: &[Annotation]) -> String {
         match &a.kind {
             AnnotationKind::TextHighlight { rects } => {
                 let items: Vec<String> = rects.iter().map(rect_json).collect();
-                out.push_str(&format!("\"kind\": \"text\", \"rects\": [{}], ", items.join(", ")));
+                out.push_str(&format!(
+                    "\"kind\": \"text\", \"rects\": [{}], ",
+                    items.join(", ")
+                ));
             }
             AnnotationKind::AreaHighlight { rect } => {
-                out.push_str(&format!("\"kind\": \"area\", \"rect\": {}, ", rect_json(rect)));
+                out.push_str(&format!(
+                    "\"kind\": \"area\", \"rect\": {}, ",
+                    rect_json(rect)
+                ));
             }
         }
         out.push_str(&format!("\"color\": {}", quote(&a.color)));
@@ -259,7 +275,11 @@ pub(crate) fn to_json(annotations: &[Annotation]) -> String {
         }
         out.push('}');
     }
-    out.push_str(if annotations.is_empty() { "]\n}\n" } else { "\n  ]\n}\n" });
+    out.push_str(if annotations.is_empty() {
+        "]\n}\n"
+    } else {
+        "\n  ]\n}\n"
+    });
     out
 }
 
@@ -285,7 +305,9 @@ pub(crate) fn from_json(text: &str) -> Result<Vec<Annotation>, PdfError> {
     match root.get("version") {
         Some(Json::Num(v)) if *v == 1.0 => {}
         Some(Json::Num(v)) if *v > 1.0 => {
-            return Err(PdfError::Unsupported(format!("annotation file version {v}")));
+            return Err(PdfError::Unsupported(format!(
+                "annotation file version {v}"
+            )));
         }
         _ => return Err(damaged("no valid version")),
     }
@@ -310,7 +332,10 @@ pub(crate) fn from_json(text: &str) -> Result<Vec<Annotation>, PdfError> {
                 _ => return Err(damaged("a text highlight needs rects")),
             },
             Some(Json::Str(k)) if k == "area" => AnnotationKind::AreaHighlight {
-                rect: rect_from(item.get("rect").ok_or_else(|| damaged("an area highlight needs a rect"))?)?,
+                rect: rect_from(
+                    item.get("rect")
+                        .ok_or_else(|| damaged("an area highlight needs a rect"))?,
+                )?,
             },
             _ => return Err(damaged("unknown annotation kind")),
         };
@@ -356,8 +381,15 @@ mod tests {
     #[test]
     fn the_cache_evicts_the_oldest() {
         let mut c = new_cache(200);
-        let img = |n: usize| PageImage { width: 1, height: 1, rgba: vec![0; n] };
-        let k = |p| PageKey { page: p, zoom_percent: 100 };
+        let img = |n: usize| PageImage {
+            width: 1,
+            height: 1,
+            rgba: vec![0; n],
+        };
+        let k = |p| PageKey {
+            page: p,
+            zoom_percent: 100,
+        };
         c.put(k(1), img(100));
         c.put(k(2), img(100));
         c.put(k(3), img(100));

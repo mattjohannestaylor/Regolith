@@ -78,7 +78,9 @@ pub(crate) fn toggle_format(text: &str, sel: Selection, format: InlineFormat) ->
 
     // Star runs carry both bold and italic: one star is italic, two bold, three both.
     if marker.starts_with('*') {
-        let outside = run_before(text, start, '*').min(run_after(text, end, '*')).min(3);
+        let outside = run_before(text, start, '*')
+            .min(run_after(text, end, '*'))
+            .min(3);
         let inside = if outside == 0 {
             let sel_text = &text[start..end];
             let lead = sel_text.chars().take_while(|&c| c == '*').count();
@@ -98,10 +100,7 @@ pub(crate) fn toggle_format(text: &str, sel: Selection, format: InlineFormat) ->
         }
         if outside > 0 {
             return Outcome {
-                edits: vec![
-                    Edit::delete(start - m..start),
-                    Edit::delete(end..end + m),
-                ],
+                edits: vec![Edit::delete(start - m..start), Edit::delete(end..end + m)],
                 selection: keep_direction(
                     sel,
                     sel.range().start.saturating_sub(m),
@@ -110,10 +109,7 @@ pub(crate) fn toggle_format(text: &str, sel: Selection, format: InlineFormat) ->
             };
         }
         return Outcome {
-            edits: vec![
-                Edit::delete(start..start + m),
-                Edit::delete(end - m..end),
-            ],
+            edits: vec![Edit::delete(start..start + m), Edit::delete(end - m..end)],
             selection: keep_direction(
                 sel,
                 sel.range().start,
@@ -125,10 +121,7 @@ pub(crate) fn toggle_format(text: &str, sel: Selection, format: InlineFormat) ->
     // The marker right outside the text.
     if text[..start].ends_with(marker) && text[end..].starts_with(marker) {
         return Outcome {
-            edits: vec![
-                Edit::delete(start - m..start),
-                Edit::delete(end..end + m),
-            ],
+            edits: vec![Edit::delete(start - m..start), Edit::delete(end..end + m)],
             selection: keep_direction(
                 sel,
                 sel.range().start.saturating_sub(m),
@@ -144,10 +137,7 @@ pub(crate) fn toggle_format(text: &str, sel: Selection, format: InlineFormat) ->
         && inner.ends_with(marker)
     {
         return Outcome {
-            edits: vec![
-                Edit::delete(start..start + m),
-                Edit::delete(end - m..end),
-            ],
+            edits: vec![Edit::delete(start..start + m), Edit::delete(end - m..end)],
             selection: keep_direction(sel, sel.range().start, sel.range().end - 2 * m),
         };
     }
@@ -277,7 +267,10 @@ pub(crate) fn math(text: &str, sel: Selection, block: bool, nl: &str) -> Outcome
     }
     if text[..r.start].ends_with('$') && text[r.end..].starts_with('$') {
         return Outcome {
-            edits: vec![Edit::delete(r.start - 1..r.start), Edit::delete(r.end..r.end + 1)],
+            edits: vec![
+                Edit::delete(r.start - 1..r.start),
+                Edit::delete(r.end..r.end + 1),
+            ],
             selection: keep_direction(sel, sel.range().start - 1, sel.range().end - 1),
         };
     }
@@ -313,17 +306,29 @@ mod tests {
     #[test]
     fn bold_wraps_and_unwraps() {
         let (t, s) = run("hello world", 0, 5, InlineFormat::Bold);
-        assert_eq!((t.as_str(), s), ("**hello** world", Selection { anchor: 2, head: 7 }));
+        assert_eq!(
+            (t.as_str(), s),
+            ("**hello** world", Selection { anchor: 2, head: 7 })
+        );
         let (t, s) = run(&t, 2, 7, InlineFormat::Bold);
-        assert_eq!((t.as_str(), s), ("hello world", Selection { anchor: 0, head: 5 }));
+        assert_eq!(
+            (t.as_str(), s),
+            ("hello world", Selection { anchor: 0, head: 5 })
+        );
     }
 
     #[test]
     fn bold_over_italic_makes_three_stars() {
         let (t, s) = run("*hello*", 1, 6, InlineFormat::Bold);
-        assert_eq!((t.as_str(), s), ("***hello***", Selection { anchor: 3, head: 8 }));
+        assert_eq!(
+            (t.as_str(), s),
+            ("***hello***", Selection { anchor: 3, head: 8 })
+        );
         let (t, s) = run(&t, 3, 8, InlineFormat::Bold);
-        assert_eq!((t.as_str(), s), ("*hello*", Selection { anchor: 1, head: 6 }));
+        assert_eq!(
+            (t.as_str(), s),
+            ("*hello*", Selection { anchor: 1, head: 6 })
+        );
     }
 
     #[test]

@@ -167,21 +167,53 @@ pub mod heading {
 
 /// `notes` fields, in the order of [`note`].
 pub const NOTE_FIELDS: &[FieldDef] = &[
-    f("path", Text), f("name", Text), f("folder", Text), f("title", Text), f("ext", Text), f("modified", DateTime),
-    f("size", Num), f("tags", List), f("aliases", List), f("links_out", Num), f("links_in", Num), f("orphan", Bool),
-    f("headings", Num), f("open_tasks", Num), f("unresolved_links", Num), f("words", Num),
+    f("path", Text),
+    f("name", Text),
+    f("folder", Text),
+    f("title", Text),
+    f("ext", Text),
+    f("modified", DateTime),
+    f("size", Num),
+    f("tags", List),
+    f("aliases", List),
+    f("links_out", Num),
+    f("links_in", Num),
+    f("orphan", Bool),
+    f("headings", Num),
+    f("open_tasks", Num),
+    f("unresolved_links", Num),
+    f("words", Num),
 ];
 
 /// `tasks` fields, in the order of [`task`].
 pub const TASK_FIELDS: &[FieldDef] = &[
-    f("text", Text), f("status", Text), f("done", Bool), f("open", Bool), f("due", D), f("start", D),
-    f("scheduled", D), f("created", D), f("done_date", D), f("priority", Num), f("tags", List), f("recurrence", Text),
-    f("path", Text), f("name", Text), f("folder", Text), f("line", Num), f("heading", Text),
+    f("text", Text),
+    f("status", Text),
+    f("done", Bool),
+    f("open", Bool),
+    f("due", D),
+    f("start", D),
+    f("scheduled", D),
+    f("created", D),
+    f("done_date", D),
+    f("priority", Num),
+    f("tags", List),
+    f("recurrence", Text),
+    f("path", Text),
+    f("name", Text),
+    f("folder", Text),
+    f("line", Num),
+    f("heading", Text),
 ];
 
 /// `links` fields, in the order of [`link`].
 pub const LINK_FIELDS: &[FieldDef] = &[
-    f("source", Text), f("target", Text), f("resolved", Bool), f("kind", Text), f("embed", Bool), f("fragment", Text),
+    f("source", Text),
+    f("target", Text),
+    f("resolved", Bool),
+    f("kind", Text),
+    f("embed", Bool),
+    f("fragment", Text),
     f("broken", Bool),
 ];
 
@@ -301,10 +333,25 @@ mod tests {
 
     #[test]
     fn the_fields_are_those_of_the_specification() {
-        let names = |k: RowKind| k.fields().iter().map(|f| f.name).collect::<Vec<_>>().join(" ");
-        assert_eq!(names(RowKind::Notes), "path name folder title ext modified size tags aliases links_out links_in orphan headings open_tasks unresolved_links words");
-        assert_eq!(names(RowKind::Tasks), "text status done open due start scheduled created done_date priority tags recurrence path name folder line heading");
-        assert_eq!(names(RowKind::Links), "source target resolved kind embed fragment broken");
+        let names = |k: RowKind| {
+            k.fields()
+                .iter()
+                .map(|f| f.name)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert_eq!(
+            names(RowKind::Notes),
+            "path name folder title ext modified size tags aliases links_out links_in orphan headings open_tasks unresolved_links words"
+        );
+        assert_eq!(
+            names(RowKind::Tasks),
+            "text status done open due start scheduled created done_date priority tags recurrence path name folder line heading"
+        );
+        assert_eq!(
+            names(RowKind::Links),
+            "source target resolved kind embed fragment broken"
+        );
         assert_eq!(names(RowKind::Tags), "tag count notes");
         assert_eq!(names(RowKind::Headings), "text level path");
     }
@@ -313,7 +360,13 @@ mod tests {
     fn lookup_and_default_columns_agree() {
         assert_eq!(RowKind::Tasks.lookup("due"), Some(task::DUE));
         assert_eq!(RowKind::Notes.lookup("due"), None);
-        for k in [RowKind::Notes, RowKind::Tasks, RowKind::Links, RowKind::Tags, RowKind::Headings] {
+        for k in [
+            RowKind::Notes,
+            RowKind::Tasks,
+            RowKind::Links,
+            RowKind::Tags,
+            RowKind::Headings,
+        ] {
             for &c in k.default_columns() {
                 assert!(c < k.fields().len());
             }

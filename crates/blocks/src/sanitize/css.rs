@@ -16,7 +16,13 @@ pub struct StyleResult {
 const MAX_DECLS: usize = 64;
 
 /// The theme variables a color may use.
-const THEME_VARS: [&str; 5] = ["--rg-bg", "--rg-fg", "--rg-muted", "--rg-accent", "--rg-border"];
+const THEME_VARS: [&str; 5] = [
+    "--rg-bg",
+    "--rg-fg",
+    "--rg-muted",
+    "--rg-accent",
+    "--rg-border",
+];
 
 const NAMED_COLORS: &str = "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen transparent";
 
@@ -97,32 +103,82 @@ const PROPERTIES: &[(&str, Kind)] = &[
     ("max-width", Kind::Lengths(1)),
     ("height", Kind::Lengths(1)),
     ("min-height", Kind::Lengths(1)),
-    ("display", Kind::Keyword(&["block", "inline", "inline-block", "flex", "none"])),
+    (
+        "display",
+        Kind::Keyword(&["block", "inline", "inline-block", "flex", "none"]),
+    ),
     ("flex", Kind::Flex),
-    ("flex-direction", Kind::Keyword(&["row", "row-reverse", "column", "column-reverse"])),
-    ("flex-wrap", Kind::Keyword(&["nowrap", "wrap", "wrap-reverse"])),
+    (
+        "flex-direction",
+        Kind::Keyword(&["row", "row-reverse", "column", "column-reverse"]),
+    ),
+    (
+        "flex-wrap",
+        Kind::Keyword(&["nowrap", "wrap", "wrap-reverse"]),
+    ),
     ("flex-grow", Kind::Number),
     ("flex-shrink", Kind::Number),
     ("gap", Kind::Lengths(2)),
     (
         "justify-content",
-        Kind::Keyword(&["flex-start", "flex-end", "center", "space-between", "space-around", "space-evenly"]),
+        Kind::Keyword(&[
+            "flex-start",
+            "flex-end",
+            "center",
+            "space-between",
+            "space-around",
+            "space-evenly",
+        ]),
     ),
-    ("align-items", Kind::Keyword(&["flex-start", "flex-end", "center", "stretch", "baseline"])),
-    ("align-self", Kind::Keyword(&["auto", "flex-start", "flex-end", "center", "stretch", "baseline"])),
+    (
+        "align-items",
+        Kind::Keyword(&["flex-start", "flex-end", "center", "stretch", "baseline"]),
+    ),
+    (
+        "align-self",
+        Kind::Keyword(&[
+            "auto",
+            "flex-start",
+            "flex-end",
+            "center",
+            "stretch",
+            "baseline",
+        ]),
+    ),
     ("font-size", Kind::Lengths(1)),
     ("font-weight", Kind::FontWeight),
-    ("font-style", Kind::Keyword(&["normal", "italic", "oblique"])),
+    (
+        "font-style",
+        Kind::Keyword(&["normal", "italic", "oblique"]),
+    ),
     ("font-family", Kind::FontFamily),
     ("line-height", Kind::LineHeight),
     ("letter-spacing", Kind::Spacing),
-    ("text-align", Kind::Keyword(&["left", "right", "center", "justify", "start", "end"])),
+    (
+        "text-align",
+        Kind::Keyword(&["left", "right", "center", "justify", "start", "end"]),
+    ),
     ("text-decoration", Kind::TextDecoration),
-    ("text-transform", Kind::Keyword(&["none", "uppercase", "lowercase", "capitalize"])),
-    ("white-space", Kind::Keyword(&["normal", "nowrap", "pre", "pre-wrap", "pre-line"])),
+    (
+        "text-transform",
+        Kind::Keyword(&["none", "uppercase", "lowercase", "capitalize"]),
+    ),
+    (
+        "white-space",
+        Kind::Keyword(&["normal", "nowrap", "pre", "pre-wrap", "pre-line"]),
+    ),
     (
         "vertical-align",
-        Kind::Keyword(&["baseline", "top", "middle", "bottom", "sub", "super", "text-top", "text-bottom"]),
+        Kind::Keyword(&[
+            "baseline",
+            "top",
+            "middle",
+            "bottom",
+            "sub",
+            "super",
+            "text-top",
+            "text-bottom",
+        ]),
     ),
     ("overflow", Kind::Keyword(&["visible", "hidden"])),
     ("opacity", Kind::Unit),
@@ -254,9 +310,21 @@ pub(crate) fn is_color(t: &str) -> bool {
     if let Some(inner) = t.strip_prefix("var(").and_then(|r| r.strip_suffix(')')) {
         return THEME_VARS.contains(&inner.trim());
     }
-    for (name, count, third_percent) in [("rgb", 3usize, false), ("rgba", 4, false), ("hsl", 3, true), ("hsla", 4, true)] {
-        if let Some(inner) = t.strip_prefix(name).and_then(|r| r.strip_prefix('(')).and_then(|r| r.strip_suffix(')')) {
-            let parts: Vec<&str> = inner.split(|c: char| c == ',' || c == '/' || c.is_whitespace()).filter(|p| !p.is_empty()).collect();
+    for (name, count, third_percent) in [
+        ("rgb", 3usize, false),
+        ("rgba", 4, false),
+        ("hsl", 3, true),
+        ("hsla", 4, true),
+    ] {
+        if let Some(inner) = t
+            .strip_prefix(name)
+            .and_then(|r| r.strip_prefix('('))
+            .and_then(|r| r.strip_suffix(')'))
+        {
+            let parts: Vec<&str> = inner
+                .split(|c: char| c == ',' || c == '/' || c.is_whitespace())
+                .filter(|p| !p.is_empty())
+                .collect();
             if parts.len() != count {
                 return false;
             }
@@ -265,7 +333,9 @@ pub(crate) fn is_color(t: &str) -> bool {
                     Some(n) => (n, true),
                     None => (*p, false),
                 };
-                let Some(v) = number_value(n) else { return false };
+                let Some(v) = number_value(n) else {
+                    return false;
+                };
                 if i == 3 {
                     return !pct && (0.0..=1.0).contains(&v) || pct && (0.0..=100.0).contains(&v);
                 }
@@ -275,7 +345,11 @@ pub(crate) fn is_color(t: &str) -> bool {
                 if third_percent {
                     return !pct || v.abs() <= 360.0;
                 }
-                if pct { (0.0..=100.0).contains(&v) } else { (0.0..=255.0).contains(&v) }
+                if pct {
+                    (0.0..=100.0).contains(&v)
+                } else {
+                    (0.0..=255.0).contains(&v)
+                }
             });
         }
     }
@@ -289,11 +363,17 @@ fn valid(kind: Kind, value: &str) -> Option<String> {
     }
     let join = |t: &[String]| t.join(" ");
     match kind {
-        Kind::Lengths(max) => (toks.len() <= max && toks.iter().all(|t| is_length(t))).then(|| join(&toks)),
+        Kind::Lengths(max) => {
+            (toks.len() <= max && toks.iter().all(|t| is_length(t))).then(|| join(&toks))
+        }
         Kind::Color => (toks.len() == 1 && is_color(&toks[0])).then(|| join(&toks)),
         Kind::Colors => (toks.len() <= 4 && toks.iter().all(|t| is_color(t))).then(|| join(&toks)),
-        Kind::Keyword(list) => (toks.len() == 1 && list.contains(&toks[0].as_str())).then(|| join(&toks)),
-        Kind::Keywords(list) => (toks.len() <= 4 && toks.iter().all(|t| list.contains(&t.as_str()))).then(|| join(&toks)),
+        Kind::Keyword(list) => {
+            (toks.len() == 1 && list.contains(&toks[0].as_str())).then(|| join(&toks))
+        }
+        Kind::Keywords(list) => (toks.len() <= 4
+            && toks.iter().all(|t| list.contains(&t.as_str())))
+        .then(|| join(&toks)),
         Kind::Unit => {
             let v = number_value(&toks[0])?;
             (toks.len() == 1 && (0.0..=1.0).contains(&v)).then(|| join(&toks))
@@ -308,31 +388,53 @@ fn valid(kind: Kind, value: &str) -> Option<String> {
             }
             let ok = toks.len() <= 3
                 && toks.iter().enumerate().all(|(i, t)| {
-                    if i == 2 { is_length(t) } else { number_value(t).is_some_and(|v| v >= 0.0) || (i == 0 && is_length(t) && toks.len() == 1) }
+                    if i == 2 {
+                        is_length(t)
+                    } else {
+                        number_value(t).is_some_and(|v| v >= 0.0)
+                            || (i == 0 && is_length(t) && toks.len() == 1)
+                    }
                 });
             ok.then(|| join(&toks))
         }
         Kind::Border => {
-            let ok = toks.len() <= 3 && toks.iter().all(|t| is_length(t) || BORDER_STYLES.contains(&t.as_str()) || is_color(t));
+            let ok = toks.len() <= 3
+                && toks
+                    .iter()
+                    .all(|t| is_length(t) || BORDER_STYLES.contains(&t.as_str()) || is_color(t));
             ok.then(|| join(&toks))
         }
         Kind::FontFamily => {
             let items: Vec<&str> = value.split(',').map(str::trim).collect();
-            let ok = !items.is_empty() && items.len() <= 4 && items.iter().all(|i| ["serif", "sans-serif", "monospace", "inherit"].contains(i));
+            let ok = !items.is_empty()
+                && items.len() <= 4
+                && items
+                    .iter()
+                    .all(|i| ["serif", "sans-serif", "monospace", "inherit"].contains(i));
             ok.then(|| items.join(", "))
         }
-        Kind::LineHeight => (toks.len() == 1 && (toks[0] == "normal" || is_length(&toks[0]) || number_value(&toks[0]).is_some_and(|v| v >= 0.0)))
-            .then(|| join(&toks)),
-        Kind::Spacing => (toks.len() == 1 && (toks[0] == "normal" || is_length(&toks[0]))).then(|| join(&toks)),
+        Kind::LineHeight => (toks.len() == 1
+            && (toks[0] == "normal"
+                || is_length(&toks[0])
+                || number_value(&toks[0]).is_some_and(|v| v >= 0.0)))
+        .then(|| join(&toks)),
+        Kind::Spacing => {
+            (toks.len() == 1 && (toks[0] == "normal" || is_length(&toks[0]))).then(|| join(&toks))
+        }
         Kind::TextDecoration => {
             let ok = (toks.len() == 1 && toks[0] == "none")
-                || (toks.len() <= 3 && toks.iter().all(|t| ["underline", "line-through", "overline"].contains(&t.as_str())));
+                || (toks.len() <= 3
+                    && toks
+                        .iter()
+                        .all(|t| ["underline", "line-through", "overline"].contains(&t.as_str())));
             ok.then(|| join(&toks))
         }
         Kind::FontWeight => {
             let ok = toks.len() == 1
                 && (["normal", "bold", "bolder", "lighter"].contains(&toks[0].as_str())
-                    || toks[0].parse::<u32>().is_ok_and(|w| (100..=900).contains(&w) && w % 100 == 0));
+                    || toks[0]
+                        .parse::<u32>()
+                        .is_ok_and(|w| (100..=900).contains(&w) && w % 100 == 0));
             ok.then(|| join(&toks))
         }
     }
@@ -384,7 +486,11 @@ pub fn filter_style(input: &str) -> StyleResult {
             None => removed += 1,
         }
     }
-    let css = kept.iter().map(|(p, v)| format!("{p}:{v}")).collect::<Vec<_>>().join(";");
+    let css = kept
+        .iter()
+        .map(|(p, v)| format!("{p}:{v}"))
+        .collect::<Vec<_>>()
+        .join(";");
     StyleResult { css, removed }
 }
 
@@ -398,18 +504,41 @@ mod tests {
 
     #[test]
     fn allowed_declarations_are_written_in_one_canonical_form() {
-        assert_eq!(css("COLOR : Red ;  margin:0   4px  1em 2pt"), "color:red;margin:0 4px 1em 2pt");
-        assert_eq!(css("background-color:#FFF; border: 1px SOLID #00aaff"), "background-color:#fff;border:1px solid #00aaff");
-        assert_eq!(css("color: var(--rg-accent); background-color: var( --rg-bg )"), "color:var(--rg-accent);background-color:var(--rg-bg)");
-        assert_eq!(css("color: rgb(1, 2, 3); color: hsl(120, 50%, 50%); color: rgba(0,0,0,0.5)"), "color:rgb(1, 2, 3);color:hsl(120, 50%, 50%);color:rgba(0,0,0,0.5)");
-        assert_eq!(css("display: flex; flex: 1 1 0%; gap: 4px 8px; justify-content: space-between"), "display:flex;flex:1 1 0%;gap:4px 8px;justify-content:space-between");
-        assert_eq!(css("font-family: Serif, monospace; font-weight: 700; line-height: 1.5; opacity: .5"), "font-family:serif, monospace;font-weight:700;line-height:1.5;opacity:.5");
-        assert_eq!(css("text-decoration: underline line-through; overflow: hidden"), "text-decoration:underline line-through;overflow:hidden");
+        assert_eq!(
+            css("COLOR : Red ;  margin:0   4px  1em 2pt"),
+            "color:red;margin:0 4px 1em 2pt"
+        );
+        assert_eq!(
+            css("background-color:#FFF; border: 1px SOLID #00aaff"),
+            "background-color:#fff;border:1px solid #00aaff"
+        );
+        assert_eq!(
+            css("color: var(--rg-accent); background-color: var( --rg-bg )"),
+            "color:var(--rg-accent);background-color:var(--rg-bg)"
+        );
+        assert_eq!(
+            css("color: rgb(1, 2, 3); color: hsl(120, 50%, 50%); color: rgba(0,0,0,0.5)"),
+            "color:rgb(1, 2, 3);color:hsl(120, 50%, 50%);color:rgba(0,0,0,0.5)"
+        );
+        assert_eq!(
+            css("display: flex; flex: 1 1 0%; gap: 4px 8px; justify-content: space-between"),
+            "display:flex;flex:1 1 0%;gap:4px 8px;justify-content:space-between"
+        );
+        assert_eq!(
+            css("font-family: Serif, monospace; font-weight: 700; line-height: 1.5; opacity: .5"),
+            "font-family:serif, monospace;font-weight:700;line-height:1.5;opacity:.5"
+        );
+        assert_eq!(
+            css("text-decoration: underline line-through; overflow: hidden"),
+            "text-decoration:underline line-through;overflow:hidden"
+        );
     }
 
     #[test]
     fn what_is_not_on_the_list_is_removed_and_counted() {
-        let r = filter_style("position: fixed; color: red; top: 0; z-index: 9; background: url(http://x/y.png)");
+        let r = filter_style(
+            "position: fixed; color: red; top: 0; z-index: 9; background: url(http://x/y.png)",
+        );
         assert_eq!(r.css, "color:red");
         assert_eq!(r.removed, 4);
         assert_eq!(filter_style("behavior: url(x.htc)").css, "");
@@ -418,12 +547,39 @@ mod tests {
     #[test]
     fn urls_calc_important_other_vars_at_rules_escapes_and_expressions_are_refused() {
         for v in [
-            "color: url(x)", "width: calc(1px + 2px)", "color: red !important", "color: var(--other)", "color: var(--rg-bg, red)",
-            "width: expression(alert(1))", "color: r\\65 d", "color: red /* c */", "background-color: @import", "width: 10px}", "color: {red}",
-            "font-family: Arial", "font-family: 'serif'", "display: grid", "overflow: scroll", "width: 100vw", "width: auto", "width: 1e3px",
-            "opacity: 2", "opacity: -1", "font-weight: 650", "color: #ggg", "color: #12", "color: rgb(300, 0, 0)", "color: rgb(1,2)",
-            "margin: 1px 2px 3px 4px 5px", "border: 1px solid red blue", "flex: 1 2 3 4", "text-decoration: blink", "line-height: -1",
-            "width: -", "width: .px", "color: image-set(x)",
+            "color: url(x)",
+            "width: calc(1px + 2px)",
+            "color: red !important",
+            "color: var(--other)",
+            "color: var(--rg-bg, red)",
+            "width: expression(alert(1))",
+            "color: r\\65 d",
+            "color: red /* c */",
+            "background-color: @import",
+            "width: 10px}",
+            "color: {red}",
+            "font-family: Arial",
+            "font-family: 'serif'",
+            "display: grid",
+            "overflow: scroll",
+            "width: 100vw",
+            "width: auto",
+            "width: 1e3px",
+            "opacity: 2",
+            "opacity: -1",
+            "font-weight: 650",
+            "color: #ggg",
+            "color: #12",
+            "color: rgb(300, 0, 0)",
+            "color: rgb(1,2)",
+            "margin: 1px 2px 3px 4px 5px",
+            "border: 1px solid red blue",
+            "flex: 1 2 3 4",
+            "text-decoration: blink",
+            "line-height: -1",
+            "width: -",
+            "width: .px",
+            "color: image-set(x)",
         ] {
             let r = filter_style(v);
             assert_eq!(r.css, "", "{v:?} must be removed");
@@ -442,10 +598,61 @@ mod tests {
 
     #[test]
     fn every_listed_property_is_reachable_and_the_list_is_what_the_specification_names() {
-        for p in ["color", "background-color", "border", "border-width", "border-style", "border-color", "border-radius", "padding", "margin", "width", "min-width", "max-width", "height", "min-height", "display", "flex", "flex-direction", "flex-wrap", "flex-grow", "flex-shrink", "gap", "justify-content", "align-items", "align-self", "font-size", "font-weight", "font-style", "font-family", "line-height", "letter-spacing", "text-align", "text-decoration", "text-transform", "white-space", "vertical-align", "overflow", "opacity"] {
+        for p in [
+            "color",
+            "background-color",
+            "border",
+            "border-width",
+            "border-style",
+            "border-color",
+            "border-radius",
+            "padding",
+            "margin",
+            "width",
+            "min-width",
+            "max-width",
+            "height",
+            "min-height",
+            "display",
+            "flex",
+            "flex-direction",
+            "flex-wrap",
+            "flex-grow",
+            "flex-shrink",
+            "gap",
+            "justify-content",
+            "align-items",
+            "align-self",
+            "font-size",
+            "font-weight",
+            "font-style",
+            "font-family",
+            "line-height",
+            "letter-spacing",
+            "text-align",
+            "text-decoration",
+            "text-transform",
+            "white-space",
+            "vertical-align",
+            "overflow",
+            "opacity",
+        ] {
             assert!(is_allowed_property(p), "{p}");
         }
-        for p in ["position", "background", "background-image", "content", "float", "z-index", "top", "transform", "filter", "cursor", "max-height", "font"] {
+        for p in [
+            "position",
+            "background",
+            "background-image",
+            "content",
+            "float",
+            "z-index",
+            "top",
+            "transform",
+            "filter",
+            "cursor",
+            "max-height",
+            "font",
+        ] {
             assert!(!is_allowed_property(p), "{p}");
         }
     }
@@ -455,14 +662,30 @@ mod tests {
         for ok in ["0", "1", "-1", "1.5", "-0.25", "100", ".5", "-.5"] {
             assert!(is_number(ok), "{ok}");
         }
-        for bad in ["", "-", ".", "-.", "1.", "1e3", "+1", "1.2.3", "a", "--1", "1,5", "1234567890123"] {
+        for bad in [
+            "",
+            "-",
+            ".",
+            "-.",
+            "1.",
+            "1e3",
+            "+1",
+            "1.2.3",
+            "a",
+            "--1",
+            "1,5",
+            "1234567890123",
+        ] {
             assert!(!is_number(bad), "{bad}");
         }
     }
 
     #[test]
     fn hostile_values_never_panic() {
-        let pieces = ["color", ":", ";", "(", ")", "rgb", "var(", "--rg-bg", "#", "1", "px", "%", " ", "\\", "\"", "'", "!", "é", "-", ".", ","];
+        let pieces = [
+            "color", ":", ";", "(", ")", "rgb", "var(", "--rg-bg", "#", "1", "px", "%", " ", "\\",
+            "\"", "'", "!", "é", "-", ".", ",",
+        ];
         let mut state: u64 = 0x1234_5678_9ABC_DEF1;
         for _ in 0..3000 {
             let mut s = String::new();

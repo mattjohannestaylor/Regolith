@@ -15,7 +15,9 @@ use hayro::hayro_syntax::Pdf;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{RenderCache, RenderSettings, render};
 
-use crate::contract::{OutlineItem, PageImage, PageLink, PdfBackend, PdfDocument, PdfError, TextRun};
+use crate::contract::{
+    OutlineItem, PageImage, PageLink, PdfBackend, PdfDocument, PdfError, TextRun,
+};
 
 /// The backend's name and the pinned release, part of any cache key.
 const BACKEND_NAME: &str = "hayro 0.6";
@@ -36,8 +38,11 @@ struct HayroDocument {
 
 /// Run `f`; if the renderer panics on a damaged file, answer `Damaged` instead of taking the app down.
 fn guarded<T>(what: &str, f: impl FnOnce() -> Result<T, PdfError>) -> Result<T, PdfError> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
-        .unwrap_or_else(|_| Err(PdfError::Damaged(format!("the renderer failed while {what}"))))
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| {
+        Err(PdfError::Damaged(format!(
+            "the renderer failed while {what}"
+        )))
+    })
 }
 
 /// Parse the file, with the password if one was given. A failure that is about encryption is a missing password
@@ -53,7 +58,11 @@ fn parse(data: &Arc<Vec<u8>>, password: Option<&str>) -> Result<Pdf, PdfError> {
 fn open_error(detail: &str, password_given: bool) -> PdfError {
     let lower = detail.to_lowercase();
     if lower.contains("decrypt") || lower.contains("password") || lower.contains("encrypt") {
-        if password_given { PdfError::WrongPassword } else { PdfError::PasswordRequired }
+        if password_given {
+            PdfError::WrongPassword
+        } else {
+            PdfError::PasswordRequired
+        }
     } else {
         PdfError::Damaged(detail.to_string())
     }
@@ -68,9 +77,17 @@ impl PdfBackend for HayroBackend {
         let data = Arc::new(bytes.to_vec());
         let sizes = guarded("opening the file", || {
             let pdf = parse(&data, password)?;
-            Ok(pdf.pages().iter().map(|page| page.render_dimensions()).collect::<Vec<(f32, f32)>>())
+            Ok(pdf
+                .pages()
+                .iter()
+                .map(|page| page.render_dimensions())
+                .collect::<Vec<(f32, f32)>>())
         })?;
-        Ok(Box::new(HayroDocument { data, password: password.map(str::to_string), sizes }))
+        Ok(Box::new(HayroDocument {
+            data,
+            password: password.map(str::to_string),
+            sizes,
+        }))
     }
 }
 
@@ -88,10 +105,14 @@ impl PdfDocument for HayroDocument {
             .page_size(page)
             .ok_or_else(|| PdfError::Damaged(format!("page {page} does not exist")))?;
         if !(zoom.is_finite() && zoom > 0.0) {
-            return Err(PdfError::Unsupported("a zoom that is not a positive number".to_string()));
+            return Err(PdfError::Unsupported(
+                "a zoom that is not a positive number".to_string(),
+            ));
         }
         if w * zoom > MAX_SIDE || h * zoom > MAX_SIDE {
-            return Err(PdfError::Unsupported("a page this large at this zoom".to_string()));
+            return Err(PdfError::Unsupported(
+                "a page this large at this zoom".to_string(),
+            ));
         }
         // The document is parsed again for each page: `Pdf` is not known to be `Send`, and this
         // keeps `PdfDocument: Send` true. Parsing is small next to rendering `[A]`.
@@ -119,7 +140,9 @@ impl PdfDocument for HayroDocument {
     }
 
     fn text_layer(&self, _page: u32) -> Result<Vec<TextRun>, PdfError> {
-        Err(PdfError::Unsupported("selecting and searching text".to_string()))
+        Err(PdfError::Unsupported(
+            "selecting and searching text".to_string(),
+        ))
     }
 
     fn outline(&self) -> Vec<OutlineItem> {

@@ -15,14 +15,19 @@ pub fn civil_from_unix(seconds: i64) -> CivilDateTime {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let day_of_era = z.rem_euclid(146_097);
-    let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
     let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
     let mp = (5 * day_of_year + 2) / 153;
     let day = day_of_year - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = year_of_era + era * 400 + i64::from(month <= 2);
     CivilDateTime {
-        date: CivilDate { year: year as i32, month: month as u8, day: day as u8 },
+        date: CivilDate {
+            year: year as i32,
+            month: month as u8,
+            day: day as u8,
+        },
         hour: (second_of_day / 3_600) as u8,
         minute: (second_of_day % 3_600 / 60) as u8,
         second: (second_of_day % 60) as u8,
@@ -36,7 +41,11 @@ impl Clock for SystemClock {
     fn now(&self) -> CivilDateTime {
         let local = jiff::Zoned::now().datetime();
         CivilDateTime {
-            date: CivilDate { year: i32::from(local.year()), month: local.month() as u8, day: local.day() as u8 },
+            date: CivilDate {
+                year: i32::from(local.year()),
+                month: local.month() as u8,
+                day: local.day() as u8,
+            },
             hour: local.hour() as u8,
             minute: local.minute() as u8,
             second: local.second() as u8,
@@ -50,7 +59,14 @@ mod tests {
 
     fn at(seconds: i64) -> (i32, u8, u8, u8, u8, u8) {
         let c = civil_from_unix(seconds);
-        (c.date.year, c.date.month, c.date.day, c.hour, c.minute, c.second)
+        (
+            c.date.year,
+            c.date.month,
+            c.date.day,
+            c.hour,
+            c.minute,
+            c.second,
+        )
     }
 
     #[test]
@@ -73,7 +89,11 @@ mod tests {
     #[test]
     fn the_system_clock_gives_a_plausible_date() {
         let now = SystemClock.now();
-        assert!(now.date.year >= 2024 && (1..=12).contains(&now.date.month) && (1..=31).contains(&now.date.day));
+        assert!(
+            now.date.year >= 2024
+                && (1..=12).contains(&now.date.month)
+                && (1..=31).contains(&now.date.day)
+        );
         assert!(now.hour < 24 && now.minute < 60 && now.second < 60);
     }
 }

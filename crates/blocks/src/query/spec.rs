@@ -21,12 +21,28 @@ pub const MAX_LIMIT: usize = 5_000;
 /// Rows shown when `limit` is not given (REQ-QRY-7).
 pub const DEFAULT_LIMIT: usize = 200;
 
-const QUERY_KEYS: [&str; 11] =
-    ["from", "where", "sort", "group", "limit", "columns", "view", "chart", "title", "alt", "empty"];
+const QUERY_KEYS: [&str; 11] = [
+    "from", "where", "sort", "group", "limit", "columns", "view", "chart", "title", "alt", "empty",
+];
 const SOURCES: [&str; 5] = ["notes", "tasks", "links", "tags", "headings"];
 const OPS: [&str; 17] = [
-    "is", "not", "in", "not_in", "contains", "starts_with", "ends_with", "matches", "lt", "lte", "gt", "gte", "between",
-    "before", "after", "exists", "empty",
+    "is",
+    "not",
+    "in",
+    "not_in",
+    "contains",
+    "starts_with",
+    "ends_with",
+    "matches",
+    "lt",
+    "lte",
+    "gt",
+    "gte",
+    "between",
+    "before",
+    "after",
+    "exists",
+    "empty",
 ];
 
 /// Where the rows come from.
@@ -162,10 +178,32 @@ fn op_word(op: Op) -> &'static str {
 fn op_allowed(ty: FieldType, op: Op) -> bool {
     use Op::*;
     match ty {
-        FieldType::Text => matches!(op, Is | Not | In | NotIn | Contains | StartsWith | EndsWith | Matches | Lt | Lte | Gt | Gte | Between | Exists | Empty),
-        FieldType::Num => matches!(op, Is | Not | In | NotIn | Lt | Lte | Gt | Gte | Between | Exists | Empty),
+        FieldType::Text => matches!(
+            op,
+            Is | Not
+                | In
+                | NotIn
+                | Contains
+                | StartsWith
+                | EndsWith
+                | Matches
+                | Lt
+                | Lte
+                | Gt
+                | Gte
+                | Between
+                | Exists
+                | Empty
+        ),
+        FieldType::Num => matches!(
+            op,
+            Is | Not | In | NotIn | Lt | Lte | Gt | Gte | Between | Exists | Empty
+        ),
         FieldType::Bool => matches!(op, Is | Not | Exists),
-        FieldType::Date | FieldType::DateTime => matches!(op, Is | Not | In | NotIn | Lt | Lte | Gt | Gte | Between | Before | After | Exists | Empty),
+        FieldType::Date | FieldType::DateTime => matches!(
+            op,
+            Is | Not | In | NotIn | Lt | Lte | Gt | Gte | Between | Before | After | Exists | Empty
+        ),
         FieldType::List => matches!(op, Is | Not | In | NotIn | Contains | Exists | Empty),
         FieldType::Any => true,
     }
@@ -358,10 +396,17 @@ pub fn query_from_yaml(root: &Yaml) -> Result<Query, BlockError> {
 
 /// As [`query_from_yaml`], with `default_limit` rows shown when no `limit` is given. The window passes the
 /// `blocks.query.limit_default` setting here (REQ-QRY-7).
-pub fn query_from_yaml_with_default(root: &Yaml, default_limit: usize) -> Result<Query, BlockError> {
+pub fn query_from_yaml_with_default(
+    root: &Yaml,
+    default_limit: usize,
+) -> Result<Query, BlockError> {
     let YamlValue::Map(entries) = &root.value else {
         return Err(if root.is_null() {
-            BlockError::new(1, 1, "a query needs at least `from:`, such as `from: notes`")
+            BlockError::new(
+                1,
+                1,
+                "a query needs at least `from:`, such as `from: notes`",
+            )
         } else {
             BlockError::at(root, "a query is a mapping of keys, such as `from: notes`")
         });
@@ -374,7 +419,10 @@ pub fn query_from_yaml_with_default(root: &Yaml, default_limit: usize) -> Result
                 return Err(unknown_key(first, &QUERY_KEYS));
             }
         }
-        return Err(BlockError::at(root, "`from` is required: notes, tasks, links, tags, headings or view:<name>"));
+        return Err(BlockError::at(
+            root,
+            "`from` is required: notes, tasks, links, tags, headings or view:<name>",
+        ));
     };
     let source = parse_source(&from.value)?;
     let kind = source.kind();
@@ -408,7 +456,10 @@ pub fn query_from_yaml_with_default(root: &Yaml, default_limit: usize) -> Result
             "limit" => {
                 let n = number(v, "limit")?;
                 if n.fract() != 0.0 || n < 1.0 || n > MAX_LIMIT as f64 {
-                    return Err(BlockError::at(v, "limit must be a whole number from 1 to 5000"));
+                    return Err(BlockError::at(
+                        v,
+                        "limit must be a whole number from 1 to 5000",
+                    ));
                 }
                 q.limit = n as usize;
             }
@@ -423,7 +474,12 @@ pub fn query_from_yaml_with_default(root: &Yaml, default_limit: usize) -> Result
                     Some("count") => ViewKind::Count,
                     Some("chart") => ViewKind::Chart,
                     Some("tasks") => ViewKind::Tasks,
-                    _ => return Err(BlockError::at(v, "view must be list, table, count, chart or tasks")),
+                    _ => {
+                        return Err(BlockError::at(
+                            v,
+                            "view must be list, table, count, chart or tasks",
+                        ));
+                    }
                 };
                 view_at = Some(v);
             }
@@ -437,14 +493,26 @@ pub fn query_from_yaml_with_default(root: &Yaml, default_limit: usize) -> Result
     // Cross-key rules.
     let vat = view_at.unwrap_or(root);
     if q.view == ViewKind::Tasks && kind != RowKind::Tasks {
-        return Err(BlockError::at(vat, "view: tasks needs `from: tasks` or `from: view:<name>`"));
+        return Err(BlockError::at(
+            vat,
+            "view: tasks needs `from: tasks` or `from: view:<name>`",
+        ));
     }
-    let has_agg = q.columns.iter().any(|c| matches!(c.kind, ColumnKind::Agg(..)));
-    let has_field = q.columns.iter().any(|c| matches!(c.kind, ColumnKind::Field(_)));
+    let has_agg = q
+        .columns
+        .iter()
+        .any(|c| matches!(c.kind, ColumnKind::Agg(..)));
+    let has_field = q
+        .columns
+        .iter()
+        .any(|c| matches!(c.kind, ColumnKind::Field(_)));
     match q.view {
         ViewKind::List | ViewKind::Tasks => {
             if has_agg {
-                return Err(BlockError::at(columns_at.unwrap_or(root), "aggregates need view: table or chart with group, or view: count"));
+                return Err(BlockError::at(
+                    columns_at.unwrap_or(root),
+                    "aggregates need view: table or chart with group, or view: count",
+                ));
             }
             if q.view == ViewKind::Tasks && q.group.is_some() {
                 // grouped task lists are allowed: the rows keep their checkboxes
@@ -453,36 +521,60 @@ pub fn query_from_yaml_with_default(root: &Yaml, default_limit: usize) -> Result
         ViewKind::Table => {
             if q.group.is_some() {
                 if has_field {
-                    return Err(BlockError::at(columns_at.unwrap_or(root), "with group, a table shows the group and aggregates such as count or sum(size), not fields"));
+                    return Err(BlockError::at(
+                        columns_at.unwrap_or(root),
+                        "with group, a table shows the group and aggregates such as count or sum(size), not fields",
+                    ));
                 }
             } else if has_agg {
-                return Err(BlockError::at(columns_at.unwrap_or(root), "aggregates in a table need `group`"));
+                return Err(BlockError::at(
+                    columns_at.unwrap_or(root),
+                    "aggregates in a table need `group`",
+                ));
             }
         }
         ViewKind::Count => {
             if q.group.is_some() {
-                return Err(BlockError::at(group_at.unwrap_or(root), "view: count shows one number; remove `group` or use view: table"));
+                return Err(BlockError::at(
+                    group_at.unwrap_or(root),
+                    "view: count shows one number; remove `group` or use view: table",
+                ));
             }
             if has_field || q.columns.len() > 1 {
-                return Err(BlockError::at(columns_at.unwrap_or(root), "view: count takes at most one aggregate, such as `count` or `sum(size)`"));
+                return Err(BlockError::at(
+                    columns_at.unwrap_or(root),
+                    "view: count takes at most one aggregate, such as `count` or `sum(size)`",
+                ));
             }
         }
         ViewKind::Chart => {
             if q.group.is_none() {
-                return Err(BlockError::at(vat, "view: chart needs `group`, such as group: due:week"));
+                return Err(BlockError::at(
+                    vat,
+                    "view: chart needs `group`, such as group: due:week",
+                ));
             }
             if has_field {
-                return Err(BlockError::at(columns_at.unwrap_or(root), "a chart plots an aggregate such as `count` or `sum(size)`, not a field"));
+                return Err(BlockError::at(
+                    columns_at.unwrap_or(root),
+                    "a chart plots an aggregate such as `count` or `sum(size)`, not a field",
+                ));
             }
             if q.columns.len() > 1 {
-                return Err(BlockError::at(columns_at.unwrap_or(root), "a chart plots one aggregate"));
+                return Err(BlockError::at(
+                    columns_at.unwrap_or(root),
+                    "a chart plots one aggregate",
+                ));
             }
         }
     }
     match (q.view, chart_at) {
         (ViewKind::Chart, Some(e)) => q.chart = Some(parse_chart_def(&e.value)?),
         (ViewKind::Chart, None) => {
-            return Err(BlockError::at(vat, "view: chart needs `chart:` with a type, such as chart: { type: bar }"));
+            return Err(BlockError::at(
+                vat,
+                "view: chart needs `chart:` with a type, such as chart: { type: bar }",
+            ));
         }
         (_, Some(e)) => return Err(BlockError::at_key(e, "`chart` only applies to view: chart")),
         (_, None) => {}
@@ -496,12 +588,18 @@ fn text(v: &Yaml, what: &str) -> Result<String, BlockError> {
 
 fn parse_source(v: &Yaml) -> Result<Source, BlockError> {
     let Some(word) = v.as_str() else {
-        return Err(BlockError::at(v, "from must be notes, tasks, links, tags, headings or view:<name>"));
+        return Err(BlockError::at(
+            v,
+            "from must be notes, tasks, links, tags, headings or view:<name>",
+        ));
     };
     if let Some(name) = word.strip_prefix("view:") {
         let name = name.trim();
         if name.is_empty() || name.len() > 100 || name.chars().any(|c| c.is_control()) {
-            return Err(BlockError::at(v, "view: needs the name of a saved task view, such as view:today"));
+            return Err(BlockError::at(
+                v,
+                "view: needs the name of a saved task view, such as view:today",
+            ));
         }
         return Ok(Source::View(name.to_string()));
     }
@@ -518,7 +616,9 @@ fn parse_source(v: &Yaml) -> Result<Source, BlockError> {
             };
             return Err(BlockError::at(
                 v,
-                format!("unknown source `{other}`{hint} The sources are notes, tasks, links, tags, headings and view:<name>."),
+                format!(
+                    "unknown source `{other}`{hint} The sources are notes, tasks, links, tags, headings and view:<name>."
+                ),
             ));
         }
     };
@@ -529,10 +629,21 @@ fn parse_source(v: &Yaml) -> Result<Source, BlockError> {
 fn field_ref(name: &str, kind: RowKind, line: u32, col: u32) -> Result<FieldRef, BlockError> {
     if let Some(key) = name.strip_prefix("props.") {
         if kind != RowKind::Notes {
-            return Err(BlockError::new(line, col, format!("only notes have properties; `{name}` does not apply to {}", kind.word())));
+            return Err(BlockError::new(
+                line,
+                col,
+                format!(
+                    "only notes have properties; `{name}` does not apply to {}",
+                    kind.word()
+                ),
+            ));
         }
         if key.is_empty() || key.len() > 64 || key.chars().any(|c| c.is_control()) {
-            return Err(BlockError::new(line, col, "props.<key> needs the name of a frontmatter property"));
+            return Err(BlockError::new(
+                line,
+                col,
+                "props.<key> needs the name of a frontmatter property",
+            ));
         }
         return Ok(FieldRef::Prop(key.to_string()));
     }
@@ -542,7 +653,11 @@ fn field_ref(name: &str, kind: RowKind, line: u32, col: u32) -> Result<FieldRef,
             let names: Vec<&str> = kind.fields().iter().map(|f| f.name).collect();
             let msg = match closest(name, &names) {
                 Some(k) => format!("{} has no field `{name}`; did you mean `{k}`?", kind.word()),
-                None => format!("{} has no field `{name}`; the fields are {}", kind.word(), names.join(", ")),
+                None => format!(
+                    "{} has no field `{name}`; the fields are {}",
+                    kind.word(),
+                    names.join(", ")
+                ),
             };
             Err(BlockError::new(line, col, msg))
         }
@@ -551,7 +666,10 @@ fn field_ref(name: &str, kind: RowKind, line: u32, col: u32) -> Result<FieldRef,
 
 fn parse_where(v: &Yaml, kind: RowKind) -> Result<Vec<Cond>, BlockError> {
     let Some(entries) = v.as_map() else {
-        return Err(BlockError::at(v, "where is a mapping of field to condition, such as `status: open`"));
+        return Err(BlockError::at(
+            v,
+            "where is a mapping of field to condition, such as `status: open`",
+        ));
     };
     let mut out = Vec::new();
     for e in entries {
@@ -561,7 +679,12 @@ fn parse_where(v: &Yaml, kind: RowKind) -> Result<Vec<Cond>, BlockError> {
             "not" => match &e.value.value {
                 YamlValue::Map(_) => Cond::Not(Box::new(Cond::And(parse_where(&e.value, kind)?))),
                 YamlValue::Seq(_) => Cond::Not(Box::new(Cond::And(where_list(&e.value, kind)?))),
-                _ => return Err(BlockError::at(&e.value, "not: takes a condition or a list of conditions")),
+                _ => {
+                    return Err(BlockError::at(
+                        &e.value,
+                        "not: takes a condition or a list of conditions",
+                    ));
+                }
             },
             name => {
                 let field = field_ref(name, kind, e.line, e.col)?;
@@ -575,7 +698,10 @@ fn parse_where(v: &Yaml, kind: RowKind) -> Result<Vec<Cond>, BlockError> {
 
 fn where_list(v: &Yaml, kind: RowKind) -> Result<Vec<Cond>, BlockError> {
     let Some(items) = v.as_seq() else {
-        return Err(BlockError::at(v, "and, or and not take a list of conditions, each a mapping like `status: open`"));
+        return Err(BlockError::at(
+            v,
+            "and, or and not take a list of conditions, each a mapping like `status: open`",
+        ));
     };
     if items.is_empty() {
         return Err(BlockError::at(v, "this list of conditions is empty"));
@@ -592,34 +718,65 @@ fn parse_condition(field: &FieldRef, kind: RowKind, v: &Yaml) -> Result<(Op, Arg
     match &v.value {
         YamlValue::Map(entries) => {
             if entries.len() != 1 {
-                return Err(BlockError::at(v, "a condition has one operator; combine several with `and:` or `or:`"));
+                return Err(BlockError::at(
+                    v,
+                    "a condition has one operator; combine several with `and:` or `or:`",
+                ));
             }
             let e = &entries[0];
             let Some(op) = op_from(&e.key) else {
                 let msg = match closest(&e.key, &OPS) {
                     Some(k) => format!("unknown operator `{}`; did you mean `{k}`?", e.key),
-                    None => format!("unknown operator `{}`; the operators are {}", e.key, OPS.join(", ")),
+                    None => format!(
+                        "unknown operator `{}`; the operators are {}",
+                        e.key,
+                        OPS.join(", ")
+                    ),
                 };
                 return Err(BlockError::at_key(e, msg));
             };
             if !op_allowed(ty, op) {
                 return Err(BlockError::at_key(
                     e,
-                    format!("`{}` does not apply to {} fields (`{}`)", op_word(op), ty.word(), field.name(kind)),
+                    format!(
+                        "`{}` does not apply to {} fields (`{}`)",
+                        op_word(op),
+                        ty.word(),
+                        field.name(kind)
+                    ),
                 ));
             }
             Ok((op, build_arg(field, kind, op, &e.value)?))
         }
         YamlValue::Seq(_) => {
             if !op_allowed(ty, Op::In) {
-                return Err(BlockError::at(v, format!("a list does not apply to {} fields (`{}`)", ty.word(), field.name(kind))));
+                return Err(BlockError::at(
+                    v,
+                    format!(
+                        "a list does not apply to {} fields (`{}`)",
+                        ty.word(),
+                        field.name(kind)
+                    ),
+                ));
             }
             Ok((Op::In, build_arg(field, kind, Op::In, v)?))
         }
-        YamlValue::Null => Err(BlockError::at(v, format!("`{}` needs a value; to test for a missing value use `{{ exists: false }}`", field.name(kind)))),
+        YamlValue::Null => Err(BlockError::at(
+            v,
+            format!(
+                "`{}` needs a value; to test for a missing value use `{{ exists: false }}`",
+                field.name(kind)
+            ),
+        )),
         _ => {
             if !op_allowed(ty, Op::Is) {
-                return Err(BlockError::at(v, format!("`{}` cannot be compared with a plain value", field.name(kind))));
+                return Err(BlockError::at(
+                    v,
+                    format!(
+                        "`{}` cannot be compared with a plain value",
+                        field.name(kind)
+                    ),
+                ));
             }
             Ok((Op::Is, build_arg(field, kind, Op::Is, v)?))
         }
@@ -635,7 +792,12 @@ enum One {
 
 fn one(field: &FieldRef, kind: RowKind, y: &Yaml) -> Result<One, BlockError> {
     let ty = field.ty(kind);
-    let wrong = |what: &str| BlockError::at(y, format!("`{}` takes {what}, not {}", field.name(kind), y.kind_name()));
+    let wrong = |what: &str| {
+        BlockError::at(
+            y,
+            format!("`{}` takes {what}, not {}", field.name(kind), y.kind_name()),
+        )
+    };
     match ty {
         FieldType::Text | FieldType::List => match scalar_text(y) {
             Some(t) => Ok(One::T(fold_text(&t))),
@@ -646,7 +808,12 @@ fn one(field: &FieldRef, kind: RowKind, y: &Yaml) -> Result<One, BlockError> {
             YamlValue::Float(f) => Ok(One::N(*f)),
             YamlValue::Str(s) => match (field.name(kind).as_str(), priority_number(s)) {
                 ("priority", Some(n)) => Ok(One::N(n)),
-                ("priority", None) => Err(BlockError::at(y, format!("`{s}` is not a priority; use highest, high, medium, low, lowest or a number from 1 to 5"))),
+                ("priority", None) => Err(BlockError::at(
+                    y,
+                    format!(
+                        "`{s}` is not a priority; use highest, high, medium, low, lowest or a number from 1 to 5"
+                    ),
+                )),
                 _ => Err(wrong("a number")),
             },
             _ => Err(wrong("a number")),
@@ -657,7 +824,9 @@ fn one(field: &FieldRef, kind: RowKind, y: &Yaml) -> Result<One, BlockError> {
             _ => Err(wrong("true or false")),
         },
         FieldType::Date | FieldType::DateTime => match &y.value {
-            YamlValue::Str(s) => parse_date_expr(s).map(One::D).map_err(|m| BlockError::at(y, m)),
+            YamlValue::Str(s) => parse_date_expr(s)
+                .map(One::D)
+                .map_err(|m| BlockError::at(y, m)),
             _ => Err(wrong("a date such as 2026-10-29 or today+7d")),
         },
         FieldType::Any => match &y.value {
@@ -686,13 +855,33 @@ fn many(field: &FieldRef, kind: RowKind, items: &[Yaml], at: &Yaml) -> Result<Ar
     };
     let k = first_kind(first);
     if ones.iter().any(|o| first_kind(o) != k) {
-        return Err(BlockError::at(at, "the values of this list must all be of one kind"));
+        return Err(BlockError::at(
+            at,
+            "the values of this list must all be of one kind",
+        ));
     }
     Ok(match k {
-        0 => Arg::Texts(ones.into_iter().filter_map(|o| if let One::T(t) = o { Some(t) } else { None }).collect()),
-        1 => Arg::Nums(ones.into_iter().filter_map(|o| if let One::N(n) = o { Some(n) } else { None }).collect()),
-        3 => Arg::Dates(ones.into_iter().filter_map(|o| if let One::D(d) = o { Some(d) } else { None }).collect()),
-        _ => return Err(BlockError::at(at, "a list of true and false values makes no condition")),
+        0 => Arg::Texts(
+            ones.into_iter()
+                .filter_map(|o| if let One::T(t) = o { Some(t) } else { None })
+                .collect(),
+        ),
+        1 => Arg::Nums(
+            ones.into_iter()
+                .filter_map(|o| if let One::N(n) = o { Some(n) } else { None })
+                .collect(),
+        ),
+        3 => Arg::Dates(
+            ones.into_iter()
+                .filter_map(|o| if let One::D(d) = o { Some(d) } else { None })
+                .collect(),
+        ),
+        _ => {
+            return Err(BlockError::at(
+                at,
+                "a list of true and false values makes no condition",
+            ));
+        }
     })
 }
 
@@ -701,28 +890,45 @@ fn build_arg(field: &FieldRef, kind: RowKind, op: Op, v: &Yaml) -> Result<Arg, B
         Op::Exists | Op::Empty => match &v.value {
             YamlValue::Bool(b) => Ok(Arg::Flag(*b)),
             YamlValue::Null => Ok(Arg::Flag(true)),
-            _ => Err(BlockError::at(v, format!("{} takes true or false", op_word(op)))),
+            _ => Err(BlockError::at(
+                v,
+                format!("{} takes true or false", op_word(op)),
+            )),
         },
         Op::Between => match v.as_seq() {
             Some(items) if items.len() == 2 => many(field, kind, items, v),
-            _ => Err(BlockError::at(v, "between takes a list of two values, such as [2026-01-01, 2026-12-31]")),
+            _ => Err(BlockError::at(
+                v,
+                "between takes a list of two values, such as [2026-01-01, 2026-12-31]",
+            )),
         },
         Op::In | Op::NotIn => match v.as_seq() {
             Some(items) => {
                 if items.len() > 100 {
-                    return Err(BlockError::at(v, "a list of more than 100 values is too long"));
+                    return Err(BlockError::at(
+                        v,
+                        "a list of more than 100 values is too long",
+                    ));
                 }
                 many(field, kind, items, v)
             }
             None => many(field, kind, std::slice::from_ref(v), v),
         },
         Op::Matches => match scalar_text(v) {
-            Some(p) => TextPattern::compile(&p).map(Arg::Pattern).map_err(|m| BlockError::at(v, format!("bad pattern: {m}"))),
-            None => Err(BlockError::at(v, "matches takes a regular expression as text")),
+            Some(p) => TextPattern::compile(&p)
+                .map(Arg::Pattern)
+                .map_err(|m| BlockError::at(v, format!("bad pattern: {m}"))),
+            None => Err(BlockError::at(
+                v,
+                "matches takes a regular expression as text",
+            )),
         },
         _ => {
             if v.as_seq().is_some() || v.as_map().is_some() {
-                return Err(BlockError::at(v, format!("{} takes one value, not a {}", op_word(op), v.kind_name())));
+                return Err(BlockError::at(
+                    v,
+                    format!("{} takes one value, not a {}", op_word(op), v.kind_name()),
+                ));
             }
             Ok(match one(field, kind, v)? {
                 One::T(t) => Arg::Text(t),
@@ -745,20 +951,29 @@ fn parse_sort(v: &Yaml, kind: RowKind) -> Result<Vec<SortKey>, BlockError> {
     let mut out = Vec::new();
     for it in items {
         let Some(word) = it.as_str() else {
-            return Err(BlockError::at(it, "sort is a list of field names; put - before a name to sort downwards"));
+            return Err(BlockError::at(
+                it,
+                "sort is a list of field names; put - before a name to sort downwards",
+            ));
         };
         let (descending, name) = match word.strip_prefix('-') {
             Some(rest) => (true, rest),
             None => (false, word),
         };
-        out.push(SortKey { field: field_ref(name, kind, it.line, it.col)?, descending });
+        out.push(SortKey {
+            field: field_ref(name, kind, it.line, it.col)?,
+            descending,
+        });
     }
     Ok(out)
 }
 
 fn parse_group(v: &Yaml, kind: RowKind) -> Result<GroupSpec, BlockError> {
     let Some(word) = v.as_str() else {
-        return Err(BlockError::at(v, "group takes one field, or a date field with a bucket, as in due:week"));
+        return Err(BlockError::at(
+            v,
+            "group takes one field, or a date field with a bucket, as in due:week",
+        ));
     };
     let (name, bucket_word) = match word.rsplit_once(':') {
         Some((n, b)) => (n, Some(b)),
@@ -767,20 +982,34 @@ fn parse_group(v: &Yaml, kind: RowKind) -> Result<GroupSpec, BlockError> {
     let field = field_ref(name, kind, v.line, v.col)?;
     let ty = field.ty(kind);
     if ty == FieldType::List {
-        return Err(BlockError::at(v, format!("cannot group by a list (`{name}`); use the `tags` source to count tags")));
+        return Err(BlockError::at(
+            v,
+            format!("cannot group by a list (`{name}`); use the `tags` source to count tags"),
+        ));
     }
     let bucket = match bucket_word {
         None => None,
         Some(b) => {
             if !matches!(ty, FieldType::Date | FieldType::DateTime) {
-                return Err(BlockError::at(v, format!("a bucket (`:{b}`) only applies to date fields, and `{name}` is {}", ty.word())));
+                return Err(BlockError::at(
+                    v,
+                    format!(
+                        "a bucket (`:{b}`) only applies to date fields, and `{name}` is {}",
+                        ty.word()
+                    ),
+                ));
             }
             Some(match b {
                 "day" => Bucket::Day,
                 "week" => Bucket::Week,
                 "month" => Bucket::Month,
                 "year" => Bucket::Year,
-                _ => return Err(BlockError::at(v, "a date bucket is day, week, month or year")),
+                _ => {
+                    return Err(BlockError::at(
+                        v,
+                        "a date bucket is day, week, month or year",
+                    ));
+                }
             })
         }
     };
@@ -794,8 +1023,12 @@ fn parse_agg(word: &str, kind: RowKind, y: &Yaml) -> Result<Option<ColumnKind>, 
     if (w == "count" && kind.lookup("count").is_none()) || w == "count()" {
         return Ok(Some(ColumnKind::Agg(AggKind::Count, None)));
     }
-    let Some((name, rest)) = w.split_once('(') else { return Ok(None) };
-    let Some(arg) = rest.strip_suffix(')') else { return Ok(None) };
+    let Some((name, rest)) = w.split_once('(') else {
+        return Ok(None);
+    };
+    let Some(arg) = rest.strip_suffix(')') else {
+        return Ok(None);
+    };
     let agg = match name.trim() {
         "sum" => AggKind::Sum,
         "min" => AggKind::Min,
@@ -806,21 +1039,34 @@ fn parse_agg(word: &str, kind: RowKind, y: &Yaml) -> Result<Option<ColumnKind>, 
         other => {
             let msg = match closest(other, &["count", "sum", "min", "max", "avg"]) {
                 Some(k) => format!("unknown aggregate `{other}`; did you mean `{k}`?"),
-                None => format!("unknown aggregate `{other}`; the aggregates are count, sum, min, max and avg"),
+                None => format!(
+                    "unknown aggregate `{other}`; the aggregates are count, sum, min, max and avg"
+                ),
             };
             return Err(BlockError::at(y, msg));
         }
     };
     let field = field_ref(arg.trim(), kind, y.line, y.col)?;
     if field.ty(kind) != FieldType::Num {
-        return Err(BlockError::at(y, format!("{}() needs a number field, and `{}` is {}", name.trim(), field.name(kind), field.ty(kind).word())));
+        return Err(BlockError::at(
+            y,
+            format!(
+                "{}() needs a number field, and `{}` is {}",
+                name.trim(),
+                field.name(kind),
+                field.ty(kind).word()
+            ),
+        ));
     }
     Ok(Some(ColumnKind::Agg(agg, Some(field))))
 }
 
 fn parse_columns(v: &Yaml, kind: RowKind) -> Result<Vec<Column>, BlockError> {
     let Some(items) = v.as_seq() else {
-        return Err(BlockError::at(v, "columns is a list of fields or aggregates, such as [name, modified]"));
+        return Err(BlockError::at(
+            v,
+            "columns is a list of fields or aggregates, such as [name, modified]",
+        ));
     };
     if items.len() > 12 {
         return Err(BlockError::at(v, "columns takes at most 12 entries"));
@@ -841,23 +1087,39 @@ fn parse_columns(v: &Yaml, kind: RowKind) -> Result<Vec<Column>, BlockError> {
                 }
                 match field {
                     Some(f) => (f, label),
-                    None => return Err(BlockError::at(it, "a column mapping needs `field:`, as in { field: due, label: Due }")),
+                    None => {
+                        return Err(BlockError::at(
+                            it,
+                            "a column mapping needs `field:`, as in { field: due, label: Due }",
+                        ));
+                    }
                 }
             }
-            _ => return Err(BlockError::at(it, "a column is a field name, an aggregate, or { field: ..., label: ... }")),
+            _ => {
+                return Err(BlockError::at(
+                    it,
+                    "a column is a field name, an aggregate, or { field: ..., label: ... }",
+                ));
+            }
         };
         let kind_of = match parse_agg(&word, kind, it)? {
             Some(k) => k,
             None => ColumnKind::Field(field_ref(word.trim(), kind, it.line, it.col)?),
         };
-        out.push(Column { kind: kind_of, label });
+        out.push(Column {
+            kind: kind_of,
+            label,
+        });
     }
     Ok(out)
 }
 
 fn parse_chart_def(v: &Yaml) -> Result<ChartDef, BlockError> {
     let Some(entries) = v.as_map() else {
-        return Err(BlockError::at(v, "chart is a mapping such as { type: bar }"));
+        return Err(BlockError::at(
+            v,
+            "chart is a mapping such as { type: bar }",
+        ));
     };
     let mut def = ChartDef {
         chart_type: ChartType::Bar,
@@ -890,21 +1152,37 @@ fn parse_chart_def(v: &Yaml) -> Result<ChartDef, BlockError> {
                     Some("top") => Legend::Top,
                     Some("bottom") => Legend::Bottom,
                     Some("none") => Legend::None,
-                    _ => return Err(BlockError::at(w, "legend must be auto, top, bottom or none")),
+                    _ => {
+                        return Err(BlockError::at(
+                            w,
+                            "legend must be auto, top, bottom or none",
+                        ));
+                    }
                 }
             }
             "height" => {
                 let h = number(w, "height")?;
                 if h.fract() != 0.0 || !(120.0..=800.0).contains(&h) {
-                    return Err(BlockError::at(w, "height must be a whole number from 120 to 800"));
+                    return Err(BlockError::at(
+                        w,
+                        "height must be a whole number from 120 to 800",
+                    ));
                 }
                 def.height = h as u32;
             }
-            _ => return Err(unknown_key(e, &["type", "x", "y", "title", "legend", "height"])),
+            _ => {
+                return Err(unknown_key(
+                    e,
+                    &["type", "x", "y", "title", "legend", "height"],
+                ));
+            }
         }
     }
     if !have_type {
-        return Err(BlockError::at(v, "chart needs `type`: bar, line, area or pie"));
+        return Err(BlockError::at(
+            v,
+            "chart needs `type`: bar, line, area or pie",
+        ));
     }
     Ok(def)
 }
@@ -933,7 +1211,13 @@ mod tests {
         assert_eq!(x.filter.len(), 3);
         assert_eq!(x.sort.len(), 2);
         assert!(x.sort[1].descending);
-        assert_eq!(x.group, Some(GroupSpec { field: FieldRef::Std(super::super::schema::task::DUE), bucket: Some(Bucket::Week) }));
+        assert_eq!(
+            x.group,
+            Some(GroupSpec {
+                field: FieldRef::Std(super::super::schema::task::DUE),
+                bucket: Some(Bucket::Week)
+            })
+        );
         assert_eq!(x.limit, 100);
         assert_eq!(x.view, ViewKind::Tasks);
     }
@@ -943,7 +1227,9 @@ mod tests {
         let x = q("from: notes");
         assert_eq!(x.limit, DEFAULT_LIMIT);
         assert_eq!(x.view, ViewKind::List);
-        assert!(x.filter.is_empty() && x.sort.is_empty() && x.group.is_none() && x.columns.is_empty());
+        assert!(
+            x.filter.is_empty() && x.sort.is_empty() && x.group.is_none() && x.columns.is_empty()
+        );
         assert_eq!(q("from: notes\nlimit: 5000").limit, 5000);
     }
 
@@ -969,8 +1255,15 @@ mod tests {
         assert_eq!((e.line, e.col), (1, 7));
         assert!(e.message.contains("did you mean `tasks`"), "{e}");
         assert_eq!(q("from: view:Today\n").source, Source::View("Today".into()));
-        assert_eq!(q("from: view:Next 7 days\n").source, Source::View("Next 7 days".into()));
-        assert!(err("from: \"view:\"\n").message.contains("name of a saved task view"));
+        assert_eq!(
+            q("from: view:Next 7 days\n").source,
+            Source::View("Next 7 days".into())
+        );
+        assert!(
+            err("from: \"view:\"\n")
+                .message
+                .contains("name of a saved task view")
+        );
         for s in ["notes", "tasks", "links", "tags", "headings"] {
             q(&format!("from: {s}"));
         }
@@ -1004,30 +1297,80 @@ mod tests {
         let e = err("from: tasks\nwhere:\n  priority: urgent\n");
         assert!(e.message.contains("not a priority"), "{e}");
         let e = err("from: notes\nwhere:\n  orphan: { starts_with: x }\n");
-        assert!(e.message.contains("does not apply to true or false fields"), "{e}");
+        assert!(
+            e.message.contains("does not apply to true or false fields"),
+            "{e}"
+        );
         let e = err("from: notes\nwhere:\n  size: { contains: 3 }\n");
         assert_eq!((e.line, e.col), (3, 11));
-        assert!(e.message.contains("`contains` does not apply to number fields"), "{e}");
+        assert!(
+            e.message
+                .contains("`contains` does not apply to number fields"),
+            "{e}"
+        );
         let e = err("from: notes\nwhere:\n  name: { containz: a }\n");
         assert!(e.message.contains("did you mean `contains`"), "{e}");
-        assert!(err("from: notes\nwhere:\n  name: { is: a, not: b }\n").message.contains("one operator"));
-        assert!(err("from: notes\nwhere:\n  name:\n").message.contains("needs a value"));
+        assert!(
+            err("from: notes\nwhere:\n  name: { is: a, not: b }\n")
+                .message
+                .contains("one operator")
+        );
+        assert!(
+            err("from: notes\nwhere:\n  name:\n")
+                .message
+                .contains("needs a value")
+        );
     }
 
     #[test]
     fn every_operator_parses_for_a_field_that_allows_it() {
         let ok = [
-            "name: x", "name: { is: x }", "name: { not: x }", "name: { in: [a, b] }", "name: { not_in: [a, b] }", "name: { contains: x }",
-            "name: { starts_with: x }", "name: { ends_with: x }", "name: { matches: '^a.*z$' }", "name: { lt: m }", "name: { lte: m }",
-            "name: { gt: m }", "name: { gte: m }", "name: { between: [a, f] }", "name: { exists: true }", "name: { empty: false }",
-            "size: { between: [1, 9] }", "size: 5", "size: { gte: 5 }", "modified: { before: today }", "modified: { after: 2026-01-01 }",
-            "modified: { between: [start_of_month, end_of_month] }", "orphan: true", "orphan: { not: true }", "tags: work", "tags: { contains: work }",
-            "tags: { in: [a, b] }", "tags: [a, b]", "tags: { empty: true }", "props.status: { in: [draft, final] }", "props.rating: { gte: 3 }",
+            "name: x",
+            "name: { is: x }",
+            "name: { not: x }",
+            "name: { in: [a, b] }",
+            "name: { not_in: [a, b] }",
+            "name: { contains: x }",
+            "name: { starts_with: x }",
+            "name: { ends_with: x }",
+            "name: { matches: '^a.*z$' }",
+            "name: { lt: m }",
+            "name: { lte: m }",
+            "name: { gt: m }",
+            "name: { gte: m }",
+            "name: { between: [a, f] }",
+            "name: { exists: true }",
+            "name: { empty: false }",
+            "size: { between: [1, 9] }",
+            "size: 5",
+            "size: { gte: 5 }",
+            "modified: { before: today }",
+            "modified: { after: 2026-01-01 }",
+            "modified: { between: [start_of_month, end_of_month] }",
+            "orphan: true",
+            "orphan: { not: true }",
+            "tags: work",
+            "tags: { contains: work }",
+            "tags: { in: [a, b] }",
+            "tags: [a, b]",
+            "tags: { empty: true }",
+            "props.status: { in: [draft, final] }",
+            "props.rating: { gte: 3 }",
         ];
         for w in ok {
             q(&format!("from: notes\nwhere:\n  {w}\n"));
         }
-        for w in ["priority: high", "priority: { gte: medium }", "due: { before: today+7d }", "due: { exists: false }", "done: true", "status: [open, done]", "tags: { contains: work/sub }", "recurrence: { exists: true }", "line: { lt: 10 }"] {
+        for w in [
+            "priority: high",
+            "priority: { gte: medium }",
+            "due: { before: today+7d }",
+            "due: { exists: false }",
+            "done: true",
+            "status: [open, done]",
+            "tags: { contains: work/sub }",
+            "recurrence: { exists: true }",
+            "line: { lt: 10 }",
+        ] {
             q(&format!("from: tasks\nwhere:\n  {w}\n"));
         }
     }
@@ -1037,29 +1380,74 @@ mod tests {
         let e = err("from: notes\nwhere:\n  name: { matches: '(unclosed' }\n");
         assert_eq!((e.line, e.col), (3, 20));
         assert!(e.message.starts_with("bad pattern"), "{e}");
-        assert!(err(&format!("from: notes\nwhere:\n  name: {{ matches: '{}' }}\n", "a".repeat(300))).message.contains("longer than 200"));
+        assert!(
+            err(&format!(
+                "from: notes\nwhere:\n  name: {{ matches: '{}' }}\n",
+                "a".repeat(300)
+            ))
+            .message
+            .contains("longer than 200")
+        );
     }
 
     #[test]
     fn combinators_nest_and_must_hold_lists_of_conditions() {
-        let x = q("from: notes\nwhere:\n  and:\n    - name: a\n    - or:\n        - orphan: true\n        - size: { gt: 5 }\n  not:\n    tags: draft\n");
+        let x = q(
+            "from: notes\nwhere:\n  and:\n    - name: a\n    - or:\n        - orphan: true\n        - size: { gt: 5 }\n  not:\n    tags: draft\n",
+        );
         assert_eq!(x.filter.len(), 2);
         assert!(matches!(&x.filter[0], Cond::And(v) if v.len() == 2));
         assert!(matches!(&x.filter[1], Cond::Not(_)));
         q("from: notes\nwhere:\n  not:\n    - name: a\n    - size: 1\n");
-        assert!(err("from: notes\nwhere:\n  and: name\n").message.contains("list of conditions"));
-        assert!(err("from: notes\nwhere:\n  or: []\n").message.contains("empty"));
-        assert!(err("from: notes\nwhere:\n  not: true\n").message.contains("not:"));
-        assert!(err("from: notes\nwhere: name\n").message.contains("mapping"));
+        assert!(
+            err("from: notes\nwhere:\n  and: name\n")
+                .message
+                .contains("list of conditions")
+        );
+        assert!(
+            err("from: notes\nwhere:\n  or: []\n")
+                .message
+                .contains("empty")
+        );
+        assert!(
+            err("from: notes\nwhere:\n  not: true\n")
+                .message
+                .contains("not:")
+        );
+        assert!(
+            err("from: notes\nwhere: name\n")
+                .message
+                .contains("mapping")
+        );
     }
 
     #[test]
     fn between_and_in_check_their_lists() {
-        assert!(err("from: notes\nwhere:\n  size: { between: [1] }\n").message.contains("two values"));
-        assert!(err("from: notes\nwhere:\n  size: { between: 1 }\n").message.contains("two values"));
-        assert!(err("from: notes\nwhere:\n  size: { in: [] }\n").message.contains("empty"));
-        assert!(err("from: notes\nwhere:\n  size: { lt: [1, 2] }\n").message.contains("one value"));
-        assert!(err("from: notes\nwhere:\n  name: { exists: maybe }\n").message.contains("true or false"));
+        assert!(
+            err("from: notes\nwhere:\n  size: { between: [1] }\n")
+                .message
+                .contains("two values")
+        );
+        assert!(
+            err("from: notes\nwhere:\n  size: { between: 1 }\n")
+                .message
+                .contains("two values")
+        );
+        assert!(
+            err("from: notes\nwhere:\n  size: { in: [] }\n")
+                .message
+                .contains("empty")
+        );
+        assert!(
+            err("from: notes\nwhere:\n  size: { lt: [1, 2] }\n")
+                .message
+                .contains("one value")
+        );
+        assert!(
+            err("from: notes\nwhere:\n  name: { exists: maybe }\n")
+                .message
+                .contains("true or false")
+        );
         q("from: notes\nwhere:\n  name: { in: x }\n");
     }
 
@@ -1070,64 +1458,171 @@ mod tests {
         assert_eq!(x.group.as_ref().and_then(|g| g.bucket), Some(Bucket::Month));
         q("from: notes\nsort: name\n");
         q("from: tasks\ngroup: status\n");
-        assert!(err("from: notes\ngroup: tags\n").message.contains("cannot group by a list"));
-        assert!(err("from: notes\ngroup: name:week\n").message.contains("only applies to date fields"));
-        assert!(err("from: tasks\ngroup: due:decade\n").message.contains("day, week, month or year"));
+        assert!(
+            err("from: notes\ngroup: tags\n")
+                .message
+                .contains("cannot group by a list")
+        );
+        assert!(
+            err("from: notes\ngroup: name:week\n")
+                .message
+                .contains("only applies to date fields")
+        );
+        assert!(
+            err("from: tasks\ngroup: due:decade\n")
+                .message
+                .contains("day, week, month or year")
+        );
         assert!(err("from: notes\nlimit: 0\n").message.contains("1 to 5000"));
-        assert!(err("from: notes\nlimit: 5001\n").message.contains("1 to 5000"));
-        assert!(err("from: notes\nlimit: 2.5\n").message.contains("1 to 5000"));
+        assert!(
+            err("from: notes\nlimit: 5001\n")
+                .message
+                .contains("1 to 5000")
+        );
+        assert!(
+            err("from: notes\nlimit: 2.5\n")
+                .message
+                .contains("1 to 5000")
+        );
         assert!(err("from: notes\nlimit: many\n").message.contains("number"));
-        assert!(err("from: notes\nsort: [a, b, c, d, e, f, g, h, i]\n").message.contains("at most 8"));
+        assert!(
+            err("from: notes\nsort: [a, b, c, d, e, f, g, h, i]\n")
+                .message
+                .contains("at most 8")
+        );
         let nine = format!("from: notes\nsort: [{}]\n", vec!["name"; 9].join(", "));
         assert!(err(&nine).message.contains("at most 8"));
     }
 
     #[test]
     fn columns_take_fields_aggregates_and_labels() {
-        let x = q("from: notes\nview: table\ncolumns: [name, { field: modified, label: Changed }]\n");
+        let x =
+            q("from: notes\nview: table\ncolumns: [name, { field: modified, label: Changed }]\n");
         assert_eq!(x.columns.len(), 2);
         assert_eq!(x.columns[1].label.as_deref(), Some("Changed"));
-        let x = q("from: notes\nview: table\ngroup: folder\ncolumns: [count, sum(size), { field: avg(words), label: Words }, min(size), max(size)]\n");
+        let x = q(
+            "from: notes\nview: table\ngroup: folder\ncolumns: [count, sum(size), { field: avg(words), label: Words }, min(size), max(size)]\n",
+        );
         assert_eq!(x.columns.len(), 5);
-        assert!(matches!(&x.columns[1].kind, ColumnKind::Agg(AggKind::Sum, Some(_))));
-        assert!(err("from: notes\nview: table\ngroup: folder\ncolumns: [median(size)]\n").message.contains("unknown aggregate"));
-        assert!(err("from: notes\nview: table\ngroup: folder\ncolumns: [sum(name)]\n").message.contains("needs a number field"));
-        assert!(err("from: notes\nview: table\ngroup: folder\ncolumns: [count(size)]\n").message.contains("count takes no field"));
-        assert!(err("from: notes\nview: table\ncolumns: [nmae]\n").message.contains("did you mean `name`"));
-        assert!(err("from: notes\nview: table\ncolumns: [{ label: X }]\n").message.contains("needs `field:`"));
-        assert!(err("from: notes\nview: table\ncolumns: name\n").message.contains("list"));
+        assert!(matches!(
+            &x.columns[1].kind,
+            ColumnKind::Agg(AggKind::Sum, Some(_))
+        ));
+        assert!(
+            err("from: notes\nview: table\ngroup: folder\ncolumns: [median(size)]\n")
+                .message
+                .contains("unknown aggregate")
+        );
+        assert!(
+            err("from: notes\nview: table\ngroup: folder\ncolumns: [sum(name)]\n")
+                .message
+                .contains("needs a number field")
+        );
+        assert!(
+            err("from: notes\nview: table\ngroup: folder\ncolumns: [count(size)]\n")
+                .message
+                .contains("count takes no field")
+        );
+        assert!(
+            err("from: notes\nview: table\ncolumns: [nmae]\n")
+                .message
+                .contains("did you mean `name`")
+        );
+        assert!(
+            err("from: notes\nview: table\ncolumns: [{ label: X }]\n")
+                .message
+                .contains("needs `field:`")
+        );
+        assert!(
+            err("from: notes\nview: table\ncolumns: name\n")
+                .message
+                .contains("list")
+        );
     }
 
     #[test]
     fn views_and_their_rules() {
         for v in ["list", "table", "count", "chart", "tasks"] {
-            assert!(parse_query(&format!("from: tasks\nview: {v}\n")).is_ok() || v == "chart", "{v}");
+            assert!(
+                parse_query(&format!("from: tasks\nview: {v}\n")).is_ok() || v == "chart",
+                "{v}"
+            );
         }
-        assert!(err("from: notes\nview: tasks\n").message.contains("from: tasks"));
-        assert!(err("from: notes\nview: cloud\n").message.contains("list, table, count, chart or tasks"));
-        assert!(err("from: notes\ncolumns: [count]\n").message.contains("aggregates need"));
-        assert!(err("from: notes\nview: table\ncolumns: [count]\n").message.contains("need `group`"));
-        assert!(err("from: notes\nview: table\ngroup: folder\ncolumns: [name]\n").message.contains("not fields"));
+        assert!(
+            err("from: notes\nview: tasks\n")
+                .message
+                .contains("from: tasks")
+        );
+        assert!(
+            err("from: notes\nview: cloud\n")
+                .message
+                .contains("list, table, count, chart or tasks")
+        );
+        assert!(
+            err("from: notes\ncolumns: [count]\n")
+                .message
+                .contains("aggregates need")
+        );
+        assert!(
+            err("from: notes\nview: table\ncolumns: [count]\n")
+                .message
+                .contains("need `group`")
+        );
+        assert!(
+            err("from: notes\nview: table\ngroup: folder\ncolumns: [name]\n")
+                .message
+                .contains("not fields")
+        );
         q("from: notes\nview: count\ncolumns: [sum(size)]\n");
         q("from: notes\nview: count\n");
-        assert!(err("from: notes\nview: count\ngroup: folder\n").message.contains("one number"));
-        assert!(err("from: notes\nview: count\ncolumns: [name]\n").message.contains("at most one aggregate"));
+        assert!(
+            err("from: notes\nview: count\ngroup: folder\n")
+                .message
+                .contains("one number")
+        );
+        assert!(
+            err("from: notes\nview: count\ncolumns: [name]\n")
+                .message
+                .contains("at most one aggregate")
+        );
         q("from: view:Today\nview: tasks\n");
     }
 
     #[test]
     fn chart_views_need_a_group_a_type_and_one_aggregate() {
-        let x = q("from: tasks\nview: chart\ngroup: due:week\ncolumns: [count]\nchart: { type: bar, x: { label: Week }, y: { label: Tasks, min: 0 }, title: Open }\n");
+        let x = q(
+            "from: tasks\nview: chart\ngroup: due:week\ncolumns: [count]\nchart: { type: bar, x: { label: Week }, y: { label: Tasks, min: 0 }, title: Open }\n",
+        );
         let c = x.chart.expect("chart");
         assert_eq!(c.chart_type, ChartType::Bar);
         assert_eq!(c.x.label.as_deref(), Some("Week"));
         assert_eq!(c.y.min, Some(0.0));
         q("from: notes\nview: chart\ngroup: folder\nchart: { type: pie }\n");
-        assert!(err("from: notes\nview: chart\nchart: { type: bar }\n").message.contains("needs `group`"));
-        assert!(err("from: notes\nview: chart\ngroup: folder\n").message.contains("needs `chart:`"));
-        assert!(err("from: notes\nview: chart\ngroup: folder\nchart: { title: T }\n").message.contains("needs `type`"));
-        assert!(err("from: notes\nview: chart\ngroup: folder\nchart: { type: scatter }\n").message.contains("bar, line, area or pie"));
-        assert!(err("from: notes\nview: chart\ngroup: folder\ncolumns: [name]\nchart: { type: bar }\n").message.contains("not a field"));
+        assert!(
+            err("from: notes\nview: chart\nchart: { type: bar }\n")
+                .message
+                .contains("needs `group`")
+        );
+        assert!(
+            err("from: notes\nview: chart\ngroup: folder\n")
+                .message
+                .contains("needs `chart:`")
+        );
+        assert!(
+            err("from: notes\nview: chart\ngroup: folder\nchart: { title: T }\n")
+                .message
+                .contains("needs `type`")
+        );
+        assert!(
+            err("from: notes\nview: chart\ngroup: folder\nchart: { type: scatter }\n")
+                .message
+                .contains("bar, line, area or pie")
+        );
+        assert!(
+            err("from: notes\nview: chart\ngroup: folder\ncolumns: [name]\nchart: { type: bar }\n")
+                .message
+                .contains("not a field")
+        );
         assert!(err("from: notes\nview: chart\ngroup: folder\ncolumns: [count, sum(size)]\nchart: { type: bar }\n").message.contains("one aggregate"));
         let e = err("from: notes\nchart: { type: bar }\n");
         assert!(e.message.contains("only applies to view: chart"), "{e}");
@@ -1137,8 +1632,15 @@ mod tests {
     #[test]
     fn title_alt_and_empty_are_text() {
         let x = q("from: notes\ntitle: Recent\nalt: Recent notes\nempty: Nothing yet\n");
-        assert_eq!((x.title.as_deref(), x.alt.as_deref(), x.empty.as_deref()), (Some("Recent"), Some("Recent notes"), Some("Nothing yet")));
-        assert!(err("from: notes\ntitle: [a]\n").message.contains("title must be text"));
+        assert_eq!(
+            (x.title.as_deref(), x.alt.as_deref(), x.empty.as_deref()),
+            (Some("Recent"), Some("Recent notes"), Some("Nothing yet"))
+        );
+        assert!(
+            err("from: notes\ntitle: [a]\n")
+                .message
+                .contains("title must be text")
+        );
     }
 
     #[test]
@@ -1147,12 +1649,56 @@ mod tests {
         assert_eq!((e.line, e.col), (2, 1));
         assert!(e.message.contains("duplicate key"));
         assert!(err("from: &x notes\n").message.contains("anchors"));
-        assert!(err(&format!("from: notes\ntitle: {}\n", "x".repeat(17_000))).message.contains("16 KB"));
+        assert!(
+            err(&format!("from: notes\ntitle: {}\n", "x".repeat(17_000)))
+                .message
+                .contains("16 KB")
+        );
     }
 
     #[test]
     fn hostile_input_never_panics() {
-        let pieces = ["from: ", "notes", "tasks", "\n", "where:", "  ", "name: ", "{ ", " }", "[", "]", ",", "is: ", "in: ", "between: ", "matches: ", "'", "(", "today+", "7d", "sort: ", "-", "group: ", "due:week", "limit: ", "99999", "columns: ", "count", "sum(", ")", "view: ", "chart: ", "type: bar", "and:", "or:", "not:", "- ", "props.x", "é"];
+        let pieces = [
+            "from: ",
+            "notes",
+            "tasks",
+            "\n",
+            "where:",
+            "  ",
+            "name: ",
+            "{ ",
+            " }",
+            "[",
+            "]",
+            ",",
+            "is: ",
+            "in: ",
+            "between: ",
+            "matches: ",
+            "'",
+            "(",
+            "today+",
+            "7d",
+            "sort: ",
+            "-",
+            "group: ",
+            "due:week",
+            "limit: ",
+            "99999",
+            "columns: ",
+            "count",
+            "sum(",
+            ")",
+            "view: ",
+            "chart: ",
+            "type: bar",
+            "and:",
+            "or:",
+            "not:",
+            "- ",
+            "props.x",
+            "é",
+        ];
         let mut state: u64 = 0xBEEF_0123_4567_89AB;
         for _ in 0..3000 {
             let mut s = String::new();

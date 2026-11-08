@@ -31,22 +31,38 @@ pub struct BlockError {
 impl BlockError {
     /// An error at a position.
     pub fn new(line: u32, col: u32, message: impl Into<String>) -> Self {
-        BlockError { line, col, message: message.into() }
+        BlockError {
+            line,
+            col,
+            message: message.into(),
+        }
     }
 
     /// An error about the whole block.
     pub fn whole(message: impl Into<String>) -> Self {
-        BlockError { line: 0, col: 0, message: message.into() }
+        BlockError {
+            line: 0,
+            col: 0,
+            message: message.into(),
+        }
     }
 
     /// An error at the start of a YAML value.
     pub fn at(value: &Yaml, message: impl Into<String>) -> Self {
-        BlockError { line: value.line, col: value.col, message: message.into() }
+        BlockError {
+            line: value.line,
+            col: value.col,
+            message: message.into(),
+        }
     }
 
     /// An error at a YAML key.
     pub fn at_key(entry: &YamlEntry, message: impl Into<String>) -> Self {
-        BlockError { line: entry.line, col: entry.col, message: message.into() }
+        BlockError {
+            line: entry.line,
+            col: entry.col,
+            message: message.into(),
+        }
     }
 }
 
@@ -55,7 +71,11 @@ impl fmt::Display for BlockError {
         if self.line == 0 {
             write!(f, "{}", self.message)
         } else {
-            write!(f, "line {}, column {}: {}", self.line, self.col, self.message)
+            write!(
+                f,
+                "line {}, column {}: {}",
+                self.line, self.col, self.message
+            )
         }
     }
 }
@@ -64,7 +84,11 @@ impl std::error::Error for BlockError {}
 
 impl From<YamlError> for BlockError {
     fn from(e: YamlError) -> Self {
-        BlockError { line: e.line, col: e.col, message: e.message }
+        BlockError {
+            line: e.line,
+            col: e.col,
+            message: e.message,
+        }
     }
 }
 
@@ -94,7 +118,8 @@ pub fn closest<'a>(word: &str, known: &[&'a str]) -> Option<&'a str> {
     // A near spelling, or the start of a known word (`prio` for `priority`), or a known word
     // with something added (`dueDate` for `due`).
     let related = |k: &str| {
-        folded.chars().count() >= 3 && (k.starts_with(folded.as_str()) || (k.chars().count() >= 3 && folded.starts_with(k)))
+        folded.chars().count() >= 3
+            && (k.starts_with(folded.as_str()) || (k.chars().count() >= 3 && folded.starts_with(k)))
     };
     known
         .iter()
@@ -107,10 +132,17 @@ pub fn closest<'a>(word: &str, known: &[&'a str]) -> Option<&'a str> {
 /// The error for a key that is not known, naming the closest known key (REQ-QRY-1).
 pub fn unknown_key(entry: &YamlEntry, known: &[&str]) -> BlockError {
     match closest(&entry.key, known) {
-        Some(k) => BlockError::at_key(entry, format!("unknown key `{}`; did you mean `{k}`?", entry.key)),
+        Some(k) => BlockError::at_key(
+            entry,
+            format!("unknown key `{}`; did you mean `{k}`?", entry.key),
+        ),
         None => BlockError::at_key(
             entry,
-            format!("unknown key `{}`; the keys are {}", entry.key, known.join(", ")),
+            format!(
+                "unknown key `{}`; the keys are {}",
+                entry.key,
+                known.join(", ")
+            ),
         ),
     }
 }
@@ -128,7 +160,8 @@ pub fn scalar_text(v: &Yaml) -> Option<String> {
 
 /// A number, or an error at the value.
 pub fn number(v: &Yaml, what: &str) -> Result<f64, BlockError> {
-    v.as_f64().ok_or_else(|| BlockError::at(v, format!("{what} must be a number, not {}", v.kind_name())))
+    v.as_f64()
+        .ok_or_else(|| BlockError::at(v, format!("{what} must be a number, not {}", v.kind_name())))
 }
 
 /// Escape text for an XML text node or a double-quoted attribute.
@@ -219,7 +252,11 @@ mod tests {
         assert_eq!(closest("zzzzzz", &keys), None);
         assert_eq!(closest("lim", &keys), Some("limit"));
         assert_eq!(closest("sorting", &keys), Some("sort"));
-        assert_eq!(closest("so", &keys), None, "two letters are too few to guess from");
+        assert_eq!(
+            closest("so", &keys),
+            None,
+            "two letters are too few to guess from"
+        );
     }
 
     #[test]
@@ -242,7 +279,10 @@ mod tests {
 
     #[test]
     fn xml_escape_covers_the_five_characters_and_drops_control_characters() {
-        assert_eq!(xml_escape("<a href=\"x\">&'</a>"), "&lt;a href=&quot;x&quot;&gt;&amp;&#39;&lt;/a&gt;");
+        assert_eq!(
+            xml_escape("<a href=\"x\">&'</a>"),
+            "&lt;a href=&quot;x&quot;&gt;&amp;&#39;&lt;/a&gt;"
+        );
         assert_eq!(xml_escape("a\u{1}b"), "ab");
     }
 }

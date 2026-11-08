@@ -177,7 +177,11 @@ pub(crate) fn full_key(table: &str, key: &str) -> String {
 
 /// Write a key for a line: quoted when it is not a plain name.
 pub(crate) fn key_text(key: &str) -> String {
-    if !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-')) {
+    if !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+    {
         key.to_string()
     } else {
         quote(key)
@@ -192,7 +196,9 @@ mod tests {
     fn values_and_comments_parse() {
         let lines = parse("# c\nx = 1\n[t]\ny = \"a b\" # why\nz = [1.5, 2]\n").expect("parses");
         assert_eq!(lines.len(), 5);
-        assert!(matches!(&lines[3], Line::Entry { key, value: Value::Str(s), .. } if key == "y" && s == "a b"));
+        assert!(
+            matches!(&lines[3], Line::Entry { key, value: Value::Str(s), .. } if key == "y" && s == "a b")
+        );
         assert!(matches!(&lines[4], Line::Entry { value: Value::List(l), .. } if l.len() == 2));
     }
 

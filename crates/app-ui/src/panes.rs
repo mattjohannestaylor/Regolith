@@ -13,7 +13,11 @@ pub const MAX_RATIO: f32 = 0.85;
 
 /// A split ratio kept inside the allowed range; a value that is not a number becomes one half.
 pub fn clamp_ratio(ratio: f32) -> f32 {
-    if ratio.is_nan() { 0.5 } else { ratio.clamp(MIN_RATIO, MAX_RATIO) }
+    if ratio.is_nan() {
+        0.5
+    } else {
+        ratio.clamp(MIN_RATIO, MAX_RATIO)
+    }
 }
 
 /// The window's panes as the workspace stores them.
@@ -40,13 +44,25 @@ pub fn to_node(panes: &Panes) -> PaneNode {
 
 /// The saved layout of a window.
 pub fn to_window_layout(panes: &Panes, geometry: Option<Geometry>) -> WindowLayout {
-    WindowLayout { geometry, root: to_node(panes) }
+    WindowLayout {
+        geometry,
+        root: to_node(panes),
+    }
 }
 
-fn leaves(node: &PaneNode, out: &mut Vec<PaneLayout>, first_split: &mut Option<(SplitDirection, f32)>) {
+fn leaves(
+    node: &PaneNode,
+    out: &mut Vec<PaneLayout>,
+    first_split: &mut Option<(SplitDirection, f32)>,
+) {
     match node {
         PaneNode::Leaf(layout) => out.push(layout.clone()),
-        PaneNode::Split { direction, ratio, first, second } => {
+        PaneNode::Split {
+            direction,
+            ratio,
+            first,
+            second,
+        } => {
             if first_split.is_none() {
                 *first_split = Some((*direction, *ratio));
             }
@@ -63,8 +79,14 @@ pub fn from_node(root: &PaneNode) -> Panes {
     let mut split = None;
     leaves(root, &mut all, &mut split);
     let mut iter = all.into_iter();
-    let first = iter.next().unwrap_or(PaneLayout { tabs: Vec::new(), active: 0 });
-    let mut second = PaneLayout { tabs: Vec::new(), active: 0 };
+    let first = iter.next().unwrap_or(PaneLayout {
+        tabs: Vec::new(),
+        active: 0,
+    });
+    let mut second = PaneLayout {
+        tabs: Vec::new(),
+        active: 0,
+    };
     for (i, leaf) in iter.enumerate() {
         if i == 0 {
             second = leaf;
@@ -75,12 +97,19 @@ pub fn from_node(root: &PaneNode) -> Panes {
     let second = match (split, second.tabs.is_empty()) {
         (Some((direction, ratio)), false) => {
             let active = second.active.min(second.tabs.len() - 1);
-            Some((direction, clamp_ratio(ratio), PaneLayout { active, ..second }))
+            Some((
+                direction,
+                clamp_ratio(ratio),
+                PaneLayout { active, ..second },
+            ))
         }
         _ => None,
     };
     let active = first.active.min(first.tabs.len().saturating_sub(1));
-    Panes { first: PaneLayout { active, ..first }, second }
+    Panes {
+        first: PaneLayout { active, ..first },
+        second,
+    }
 }
 
 /// The first pane's share after the divider was dragged `delta` logical pixels (positive: towards the second pane)
@@ -117,7 +146,10 @@ mod tests {
     }
 
     fn pane(paths: &[&str], active: usize) -> PaneLayout {
-        PaneLayout { tabs: paths.iter().map(|p| tab(p)).collect(), active }
+        PaneLayout {
+            tabs: paths.iter().map(|p| tab(p)).collect(),
+            active,
+        }
     }
 
     #[test]
@@ -130,7 +162,10 @@ mod tests {
 
     #[test]
     fn one_pane_is_a_leaf_and_comes_back() {
-        let panes = Panes { first: pane(&["a.md", "b.md"], 1), second: None };
+        let panes = Panes {
+            first: pane(&["a.md", "b.md"], 1),
+            second: None,
+        };
         let node = to_node(&panes);
         assert!(matches!(node, PaneNode::Leaf(_)));
         assert_eq!(from_node(&node), panes);
@@ -176,7 +211,10 @@ mod tests {
             direction: SplitDirection::Horizontal,
             ratio: 0.5,
             first: Box::new(PaneNode::Leaf(pane(&["a.md"], 0))),
-            second: Box::new(PaneNode::Leaf(PaneLayout { tabs: Vec::new(), active: 0 })),
+            second: Box::new(PaneNode::Leaf(PaneLayout {
+                tabs: Vec::new(),
+                active: 0,
+            })),
         };
         let panes = from_node(&tree);
         assert!(panes.second.is_none());
@@ -187,7 +225,10 @@ mod tests {
     fn an_out_of_range_active_index_is_corrected() {
         let node = PaneNode::Leaf(pane(&["a.md", "b.md"], 9));
         assert_eq!(from_node(&node).first.active, 1);
-        let empty = PaneNode::Leaf(PaneLayout { tabs: Vec::new(), active: 4 });
+        let empty = PaneNode::Leaf(PaneLayout {
+            tabs: Vec::new(),
+            active: 4,
+        });
         assert_eq!(from_node(&empty).first.active, 0);
     }
 

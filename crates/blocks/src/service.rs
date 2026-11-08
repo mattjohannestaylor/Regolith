@@ -18,13 +18,15 @@
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::block::{BlockCache, BlockFailure, BlockKey, BlockOutput, DEFAULT_BLOCK_TIMEOUT, Lookup};
+use crate::block::{
+    BlockCache, BlockFailure, BlockKey, BlockOutput, DEFAULT_BLOCK_TIMEOUT, Lookup,
+};
 use crate::common::BlockError;
 
 /// A handle for a submitted job.
@@ -59,7 +61,9 @@ pub fn timeout_output(kind: &str, source: &str, timeout: Duration) -> BlockOutpu
 pub fn panic_output(kind: &str, source: &str) -> BlockOutput {
     BlockOutput::Error(BlockFailure {
         kind: kind.to_string(),
-        error: BlockError::whole("drawing failed inside the renderer; the rest of the note is unaffected"),
+        error: BlockError::whole(
+            "drawing failed inside the renderer; the rest of the note is unaffected",
+        ),
         source: source.to_string(),
     })
 }
@@ -90,7 +94,13 @@ impl RenderService {
     /// A service whose jobs time out after `timeout`.
     pub fn new(timeout: Duration) -> RenderService {
         let (tx, rx) = channel();
-        RenderService { timeout, next: 1, running: HashMap::new(), tx, rx }
+        RenderService {
+            timeout,
+            next: 1,
+            running: HashMap::new(),
+            tx,
+            rx,
+        }
     }
 
     /// A service with the default timeout of [`DEFAULT_BLOCK_TIMEOUT`] (2 s).
@@ -124,14 +134,16 @@ impl RenderService {
         let tx = self.tx.clone();
         let (kind_owned, source_owned) = (kind.to_string(), source.to_string());
         // If no thread can start, the job is never reported and `poll` times it out.
-        let _ = thread::Builder::new().name(format!("block-{id}")).spawn(move || {
-            let output = match catch_unwind(AssertUnwindSafe(|| work(&flag))) {
-                Ok(output) => output,
-                Err(_) => panic_output(&kind_owned, &source_owned),
-            };
-            // The receiver may be gone when the note was closed; that is fine.
-            let _ = tx.send(Done { id, output });
-        });
+        let _ = thread::Builder::new()
+            .name(format!("block-{id}"))
+            .spawn(move || {
+                let output = match catch_unwind(AssertUnwindSafe(|| work(&flag))) {
+                    Ok(output) => output,
+                    Err(_) => panic_output(&kind_owned, &source_owned),
+                };
+                // The receiver may be gone when the note was closed; that is fine.
+                let _ = tx.send(Done { id, output });
+            });
         self.running.insert(
             id,
             Running {
@@ -151,7 +163,12 @@ impl RenderService {
         let mut reports = Vec::new();
         while let Ok(done) = self.rx.try_recv() {
             if let Some(r) = self.running.remove(&done.id) {
-                reports.push(JobReport { id: done.id, key: r.key, output: done.output, timed_out: false });
+                reports.push(JobReport {
+                    id: done.id,
+                    key: r.key,
+                    output: done.output,
+                    timed_out: false,
+                });
             }
         }
         let mut overdue: Vec<JobId> = self
@@ -165,7 +182,12 @@ impl RenderService {
             if let Some(r) = self.running.remove(&id) {
                 r.cancel.store(true, Ordering::SeqCst);
                 let output = timeout_output(&r.kind, &r.source, self.timeout);
-                reports.push(JobReport { id, key: r.key, output, timed_out: true });
+                reports.push(JobReport {
+                    id,
+                    key: r.key,
+                    output,
+                    timed_out: true,
+                });
             }
         }
         reports
@@ -206,7 +228,11 @@ pub struct BlockRenderer {
 impl BlockRenderer {
     /// A renderer with `timeout` and a cache of `capacity` outputs.
     pub fn new(timeout: Duration, capacity: usize) -> BlockRenderer {
-        BlockRenderer { service: RenderService::new(timeout), cache: BlockCache::new(capacity), waiting: HashMap::new() }
+        BlockRenderer {
+            service: RenderService::new(timeout),
+            cache: BlockCache::new(capacity),
+            waiting: HashMap::new(),
+        }
     }
 
     /// Change the drawing timeout, for the next render. Used when the settings are read after the window opens.
@@ -263,5 +289,4 @@ impl BlockRenderer {
             self.service.cancel(id);
         }
     }
-
 }

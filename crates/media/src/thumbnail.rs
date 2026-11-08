@@ -55,7 +55,8 @@ impl ThumbnailCache {
 
     /// Where the thumbnail of `source` would be.
     pub fn path_for(&self, source: &[u8], max_side: u32) -> PathBuf {
-        self.root.join(thumbnail_rel_path(&content_hash(source), max_side))
+        self.root
+            .join(thumbnail_rel_path(&content_hash(source), max_side))
     }
 
     /// The thumbnail of `source` with a long edge of at most `max_side` (never enlarged): from the

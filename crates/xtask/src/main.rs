@@ -78,7 +78,10 @@ fn run_logged(cmd: &[String]) -> ExitCode {
     let log = Arc::new(Mutex::new(file));
     let stdout = child.stdout.take().expect("stdout was piped");
     let stderr = child.stderr.take().expect("stderr was piped");
-    let readers = [pump_stdout(stdout, Arc::clone(&log)), pump_stderr(stderr, Arc::clone(&log))];
+    let readers = [
+        pump_stdout(stdout, Arc::clone(&log)),
+        pump_stderr(stderr, Arc::clone(&log)),
+    ];
     for reader in readers {
         let _ = reader.join();
     }
@@ -148,12 +151,24 @@ fn copy_lines<R: BufRead>(mut reader: R, log: &Mutex<File>, to_stderr: bool) {
     }
 }
 
-fn write_header(file: &mut File, root: &Path, cmd: &[String], log_path: &Path, now: i64) -> io::Result<()> {
+fn write_header(
+    file: &mut File,
+    root: &Path,
+    cmd: &[String],
+    log_path: &Path,
+    now: i64,
+) -> io::Result<()> {
     writeln!(file, "# command:  {}", cmd.join(" "))?;
     let cwd = std::env::current_dir().map_or_else(|_| "?".to_string(), |d| d.display().to_string());
     writeln!(file, "# cwd:      {cwd}")?;
     writeln!(file, "# started:  {}", iso(now))?;
-    writeln!(file, "# host:     {} {} {}", std::env::consts::OS, kernel_release(), std::env::consts::ARCH)?;
+    writeln!(
+        file,
+        "# host:     {} {} {}",
+        std::env::consts::OS,
+        kernel_release(),
+        std::env::consts::ARCH
+    )?;
     if let Some(v) = capture(Command::new("rustc").arg("--version")) {
         writeln!(file, "# rustc:    {v}")?;
     }
@@ -166,14 +181,28 @@ fn write_header(file: &mut File, root: &Path, cmd: &[String], log_path: &Path, n
     if let Some(t) = toolchain {
         writeln!(file, "# toolchain: {t}")?;
     }
-    match capture(Command::new("git").arg("-C").arg(root).args(["rev-parse", "HEAD"])) {
+    match capture(
+        Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["rev-parse", "HEAD"]),
+    ) {
         Some(commit) => {
-            let changed = capture(Command::new("git").arg("-C").arg(root).args(["status", "--porcelain"]))
-                .map_or(0, |s| s.lines().count());
+            let changed = capture(
+                Command::new("git")
+                    .arg("-C")
+                    .arg(root)
+                    .args(["status", "--porcelain"]),
+            )
+            .map_or(0, |s| s.lines().count());
             writeln!(file, "# git:      {commit}")?;
             writeln!(file, "# dirty:    {changed} changed path(s)")?;
         }
-        None => writeln!(file, "# git:      none (no repository at {})", root.display())?,
+        None => writeln!(
+            file,
+            "# git:      none (no repository at {})",
+            root.display()
+        )?,
     }
     match fs::read(root.join("Cargo.lock")) {
         Ok(bytes) => writeln!(file, "# Cargo.lock: {:016x} (fnv1a64)", fnv1a64(&bytes))?,
@@ -196,7 +225,11 @@ fn write_header(file: &mut File, root: &Path, cmd: &[String], log_path: &Path, n
 
 /// Run a tool and return its trimmed standard output, or `None` if it cannot be run or fails.
 fn capture(cmd: &mut Command) -> Option<String> {
-    let out = cmd.stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    let out = cmd
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -265,7 +298,14 @@ fn civil(days: i64) -> (i64, u32, u32) {
 fn parts(secs: i64) -> (i64, u32, u32, u32, u32, u32) {
     let (y, m, d) = civil(secs.div_euclid(86_400));
     let rem = secs.rem_euclid(86_400);
-    (y, m, d, (rem / 3600) as u32, (rem % 3600 / 60) as u32, (rem % 60) as u32)
+    (
+        y,
+        m,
+        d,
+        (rem / 3600) as u32,
+        (rem % 3600 / 60) as u32,
+        (rem % 60) as u32,
+    )
 }
 
 /// `YYYY-MM-DDTHH:MM:SS+00:00`
@@ -300,11 +340,21 @@ mod tests {
 
     #[test]
     fn names_keep_only_safe_characters() {
-        let cmd: Vec<String> = ["cargo", "test", "--workspace", "--no-fail-fast", "a/b c", "x:y"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        assert_eq!(name_of(&cmd), "cargo_test_--workspace_--no-fail-fast_a_b_c_xy");
+        let cmd: Vec<String> = [
+            "cargo",
+            "test",
+            "--workspace",
+            "--no-fail-fast",
+            "a/b c",
+            "x:y",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            name_of(&cmd),
+            "cargo_test_--workspace_--no-fail-fast_a_b_c_xy"
+        );
         let long: Vec<String> = vec!["q".repeat(200)];
         assert_eq!(name_of(&long).len(), 60);
     }

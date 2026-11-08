@@ -12,7 +12,9 @@ const RASTER_EXT: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "svg"];
 
 /// A string with white space and control characters removed: how a browser reads a scheme.
 fn compact(s: &str) -> String {
-    s.chars().filter(|c| !c.is_whitespace() && !c.is_control()).collect()
+    s.chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .collect()
 }
 
 /// The scheme of `s` if it has one: the text before a `:` that comes before any `/`, `?`, `#`.
@@ -23,8 +25,14 @@ fn scheme_of(compact: &str) -> Result<Option<String>, ()> {
             let name = &compact[..i];
             let ok = !name.is_empty()
                 && name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
-                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-' || c == '.');
-            if ok { Ok(Some(name.to_ascii_lowercase())) } else { Err(()) }
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-' || c == '.');
+            if ok {
+                Ok(Some(name.to_ascii_lowercase()))
+            } else {
+                Err(())
+            }
         }
         _ => Ok(None),
     }
@@ -50,7 +58,11 @@ pub(crate) fn clean_href(raw: &str) -> Option<String> {
         return None;
     }
     if let Some(frag) = c.strip_prefix('#') {
-        return if s == c && frag.len() <= 200 && !frag.contains(['<', '>', '"', '\'']) { Some(c) } else { None };
+        return if s == c && frag.len() <= 200 && !frag.contains(['<', '>', '"', '\'']) {
+            Some(c)
+        } else {
+            None
+        };
     }
     match scheme_of(&c) {
         Err(()) => None,
@@ -79,7 +91,9 @@ pub(crate) fn clean_fragment_ref(raw: &str) -> Option<String> {
     if id.is_empty() || id.len() > 64 {
         return None;
     }
-    id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.' || c == ':').then(|| s.to_string())
+    id.chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.' || c == ':')
+        .then(|| s.to_string())
 }
 
 /// What an accepted image source is.
@@ -89,7 +103,11 @@ pub(crate) enum ImageSrc {
     Path(String),
     /// A `data:` image, re-encoded canonically (`data:<mime>;base64,<payload>`). `bytes` is the
     /// decoded size, for the per-block budget.
-    Data { uri: String, bytes: usize, removed: usize },
+    Data {
+        uri: String,
+        bytes: usize,
+        removed: usize,
+    },
 }
 
 /// `img[src]` and SVG `image[href]`. `None` removes the attribute.
@@ -129,11 +147,17 @@ fn clean_data_image(s: &str) -> Option<ImageSrc> {
         None => (head.clone(), false),
     };
     let mime = mime.trim().to_string();
-    if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "image/svg+xml") {
+    if !matches!(
+        mime.as_str(),
+        "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "image/svg+xml"
+    ) {
         return None;
     }
     let bytes = if base64 {
-        let cleaned: String = payload.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+        let cleaned: String = payload
+            .chars()
+            .filter(|c| !c.is_ascii_whitespace())
+            .collect();
         if cleaned.len() / 4 * 3 > MAX_DATA_IMAGE + 3 {
             return None;
         }
@@ -159,7 +183,11 @@ fn clean_data_image(s: &str) -> Option<ImageSrc> {
         bytes
     };
     let uri = format!("data:{mime};base64,{}", encode_base64(&bytes));
-    Some(ImageSrc::Data { uri, bytes: bytes.len(), removed })
+    Some(ImageSrc::Data {
+        uri,
+        bytes: bytes.len(),
+        removed,
+    })
 }
 
 fn magic_ok(mime: &str, b: &[u8]) -> bool {
@@ -178,12 +206,24 @@ const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 pub(crate) fn encode_base64(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
         let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
         out.push(B64[(n >> 18) as usize & 63] as char);
         out.push(B64[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 { B64[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if chunk.len() > 2 { B64[n as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 1 {
+            B64[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            B64[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
     out
 }
@@ -254,17 +294,46 @@ mod tests {
 
     #[test]
     fn hrefs_allow_anchors_vault_paths_and_three_schemes_only() {
-        for ok in ["#intro", "Notes/Plan.md", "../a b.md", "https://example.com/x?y=1#z", "http://example.com", "mailto:me@example.com", "a/b:c.md"] {
+        for ok in [
+            "#intro",
+            "Notes/Plan.md",
+            "../a b.md",
+            "https://example.com/x?y=1#z",
+            "http://example.com",
+            "mailto:me@example.com",
+            "a/b:c.md",
+        ] {
             assert_eq!(clean_href(ok).as_deref(), Some(ok), "{ok}");
         }
         for bad in [
-            "javascript:alert(1)", "JaVaScRiPt:alert(1)", " javascript:alert(1)", "java\tscript:alert(1)", "java\nscript:x",
-            "\u{a0}javascript:x", "data:text/html;base64,AAAA", "file:///etc/passwd", "ftp://x", "vbscript:x", "//evil.example/x",
-            "https://", "http:///x", "https://user@", "mailto:", "", "   ", "a\\b", "x:y", "1http://x",
+            "javascript:alert(1)",
+            "JaVaScRiPt:alert(1)",
+            " javascript:alert(1)",
+            "java\tscript:alert(1)",
+            "java\nscript:x",
+            "\u{a0}javascript:x",
+            "data:text/html;base64,AAAA",
+            "file:///etc/passwd",
+            "ftp://x",
+            "vbscript:x",
+            "//evil.example/x",
+            "https://",
+            "http:///x",
+            "https://user@",
+            "mailto:",
+            "",
+            "   ",
+            "a\\b",
+            "x:y",
+            "1http://x",
         ] {
             assert_eq!(clean_href(bad), None, "{bad:?}");
         }
-        assert_eq!(clean_href("https://a b.example/"), None, "no spaces in an absolute URL");
+        assert_eq!(
+            clean_href("https://a b.example/"),
+            None,
+            "no spaces in an absolute URL"
+        );
         assert_eq!(clean_href(&format!("https://x/{}", "a".repeat(3000))), None);
     }
 
@@ -272,28 +341,70 @@ mod tests {
     fn fragment_references_are_a_hash_and_a_safe_id() {
         assert_eq!(clean_fragment_ref("#g1").as_deref(), Some("#g1"));
         let long = format!("#{}", "a".repeat(80));
-        for bad in ["g1", "#", "#a b", "#a\"b", "javascript:x", "#<x>", long.as_str()] {
+        for bad in [
+            "g1",
+            "#",
+            "#a b",
+            "#a\"b",
+            "javascript:x",
+            "#<x>",
+            long.as_str(),
+        ] {
             assert_eq!(clean_fragment_ref(bad), None, "{bad:?}");
         }
     }
 
     #[test]
     fn image_paths_need_an_image_extension_and_no_scheme() {
-        assert_eq!(clean_image_src("img/a.PNG"), Some(ImageSrc::Path("img/a.PNG".into())));
-        assert_eq!(clean_image_src("a.svg"), Some(ImageSrc::Path("a.svg".into())));
-        for bad in ["http://x/a.png", "https://x/a.png", "file:///a.png", "a.txt", "a", "img/", "a.png?x=1", "a.png#x", "//x/a.png", "javascript:x.png", ""] {
+        assert_eq!(
+            clean_image_src("img/a.PNG"),
+            Some(ImageSrc::Path("img/a.PNG".into()))
+        );
+        assert_eq!(
+            clean_image_src("a.svg"),
+            Some(ImageSrc::Path("a.svg".into()))
+        );
+        for bad in [
+            "http://x/a.png",
+            "https://x/a.png",
+            "file:///a.png",
+            "a.txt",
+            "a",
+            "img/",
+            "a.png?x=1",
+            "a.png#x",
+            "//x/a.png",
+            "javascript:x.png",
+            "",
+        ] {
             assert_eq!(clean_image_src(bad), None, "{bad:?}");
         }
     }
 
     #[test]
     fn base64_round_trips_and_rejects_bad_input() {
-        for data in [&b""[..], b"a", b"ab", b"abc", b"abcd", &[0u8, 255, 128, 7, 9]] {
+        for data in [
+            &b""[..],
+            b"a",
+            b"ab",
+            b"abc",
+            b"abcd",
+            &[0u8, 255, 128, 7, 9],
+        ] {
             assert_eq!(decode_base64(&encode_base64(data)).as_deref(), Some(data));
         }
         assert_eq!(encode_base64(b"Man"), "TWFu");
         assert_eq!(encode_base64(b"Ma"), "TWE=");
-        for bad in ["A", "AB=", "A===", "AB=C", "AA A", "AA\u{e9}A", "=AAA", "AA=A"] {
+        for bad in [
+            "A",
+            "AB=",
+            "A===",
+            "AB=C",
+            "AA A",
+            "AA\u{e9}A",
+            "=AAA",
+            "AA=A",
+        ] {
             assert_eq!(decode_base64(bad), None, "{bad:?}");
         }
     }
@@ -302,13 +413,34 @@ mod tests {
     fn data_images_need_a_known_type_valid_bytes_and_the_size_limit() {
         let png = encode_base64(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
         let got = clean_image_src(&format!("data:image/png;base64,{png}")).expect("a png");
-        assert_eq!(got, ImageSrc::Data { uri: format!("data:image/png;base64,{png}"), bytes: 11, removed: 0 });
+        assert_eq!(
+            got,
+            ImageSrc::Data {
+                uri: format!("data:image/png;base64,{png}"),
+                bytes: 11,
+                removed: 0
+            }
+        );
         let not_png = encode_base64(b"<script>alert(1)</script>");
-        assert_eq!(clean_image_src(&format!("data:image/png;base64,{not_png}")), None, "the bytes must match the type");
-        assert_eq!(clean_image_src(&format!("data:text/html;base64,{png}")), None);
-        assert_eq!(clean_image_src("data:image/png,rawbytes"), None, "raster data must be base64");
+        assert_eq!(
+            clean_image_src(&format!("data:image/png;base64,{not_png}")),
+            None,
+            "the bytes must match the type"
+        );
+        assert_eq!(
+            clean_image_src(&format!("data:text/html;base64,{png}")),
+            None
+        );
+        assert_eq!(
+            clean_image_src("data:image/png,rawbytes"),
+            None,
+            "raster data must be base64"
+        );
         let big = encode_base64(&vec![0xffu8; MAX_DATA_IMAGE + 10]);
-        assert_eq!(clean_image_src(&format!("data:image/jpeg;base64,{big}")), None);
+        assert_eq!(
+            clean_image_src(&format!("data:image/jpeg;base64,{big}")),
+            None
+        );
         assert_eq!(clean_image_src("DATA:image/png;base64,!!!!"), None);
     }
 }

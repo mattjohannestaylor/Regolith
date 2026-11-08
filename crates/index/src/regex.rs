@@ -159,7 +159,11 @@ impl Parser {
             if p.pos == start {
                 None
             } else {
-                p.chars[start..p.pos].iter().collect::<String>().parse().ok()
+                p.chars[start..p.pos]
+                    .iter()
+                    .collect::<String>()
+                    .parse()
+                    .ok()
             }
         };
         let Some(min) = num(self) else {
@@ -222,10 +226,12 @@ impl Parser {
     fn escape(&mut self) -> Result<Node, String> {
         let c = self.peek().ok_or("trailing backslash")?;
         self.pos += 1;
-        let class = |item| Node::Class(Class {
-            negated: false,
-            items: vec![item],
-        });
+        let class = |item| {
+            Node::Class(Class {
+                negated: false,
+                items: vec![item],
+            })
+        };
         Ok(match c {
             'd' => class(ClassItem::Digit(true)),
             'D' => class(ClassItem::Digit(false)),
@@ -324,14 +330,24 @@ impl Regex {
         if parser.pos != parser.chars.len() {
             return Err("unmatched closing parenthesis".to_string());
         }
-        Ok(Regex { root, icase, fuel: std::cell::Cell::new(u64::MAX) })
+        Ok(Regex {
+            root,
+            icase,
+            fuel: std::cell::Cell::new(u64::MAX),
+        })
     }
 
     fn eq(&self, a: char, b: char) -> bool {
         a == b || (self.icase && a.to_lowercase().eq(b.to_lowercase()))
     }
 
-    fn step(&self, node: &Node, input: &[char], pos: usize, k: &mut dyn FnMut(usize) -> bool) -> bool {
+    fn step(
+        &self,
+        node: &Node,
+        input: &[char],
+        pos: usize,
+        k: &mut dyn FnMut(usize) -> bool,
+    ) -> bool {
         let left = self.fuel.get();
         if left == 0 {
             return false;
@@ -341,7 +357,9 @@ impl Regex {
             Node::Empty => k(pos),
             Node::Char(c) => pos < input.len() && self.eq(input[pos], *c) && k(pos + 1),
             Node::Any => pos < input.len() && input[pos] != '\n' && k(pos + 1),
-            Node::Class(cl) => pos < input.len() && cl.matches(input[pos], self.icase) && k(pos + 1),
+            Node::Class(cl) => {
+                pos < input.len() && cl.matches(input[pos], self.icase) && k(pos + 1)
+            }
             Node::Start => (pos == 0 || input[pos - 1] == '\n') && k(pos),
             Node::End => (pos == input.len() || input[pos] == '\n') && k(pos),
             Node::WordBoundary(want) => {
@@ -367,11 +385,20 @@ impl Regex {
         }
     }
 
-    fn seq(&self, items: &[Node], i: usize, input: &[char], pos: usize, k: &mut dyn FnMut(usize) -> bool) -> bool {
+    fn seq(
+        &self,
+        items: &[Node],
+        i: usize,
+        input: &[char],
+        pos: usize,
+        k: &mut dyn FnMut(usize) -> bool,
+    ) -> bool {
         if i == items.len() {
             return k(pos);
         }
-        self.step(&items[i], input, pos, &mut |p| self.seq(items, i + 1, input, p, k))
+        self.step(&items[i], input, pos, &mut |p| {
+            self.seq(items, i + 1, input, p, k)
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -461,7 +488,10 @@ mod tests {
 
     fn found(pattern: &str, text: &str) -> Vec<String> {
         let re = Regex::new(pattern).expect("valid");
-        re.find_all(text).into_iter().map(|r| text[r].to_string()).collect()
+        re.find_all(text)
+            .into_iter()
+            .map(|r| text[r].to_string())
+            .collect()
     }
 
     #[test]

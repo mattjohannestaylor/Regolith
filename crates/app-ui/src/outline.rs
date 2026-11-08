@@ -124,7 +124,11 @@ pub fn toggle_collapsed(collapsed: &mut BTreeSet<Vec<usize>>, path: &[usize]) {
 
 /// The rows to draw, hiding the children of collapsed nodes. When the current section is inside a
 /// collapsed node, that node is the one marked.
-pub fn outline_rows(outline: &Outline, collapsed: &BTreeSet<Vec<usize>>, caret: usize) -> Vec<OutlineRow> {
+pub fn outline_rows(
+    outline: &Outline,
+    collapsed: &BTreeSet<Vec<usize>>,
+    caret: usize,
+) -> Vec<OutlineRow> {
     let current = current_section(outline, caret);
     // Cut the current path at the first collapsed ancestor.
     let marked: Option<Vec<usize>> = current.map(|path| {
@@ -162,6 +166,12 @@ pub fn outline_rows(outline: &Outline, collapsed: &BTreeSet<Vec<usize>>, caret: 
         }
     }
     let mut out = Vec::new();
-    walk(&outline.nodes, &mut Vec::new(), collapsed, &marked, &mut out);
+    walk(
+        &outline.nodes,
+        &mut Vec::new(),
+        collapsed,
+        &marked,
+        &mut out,
+    );
     out
 }

@@ -21,7 +21,12 @@ impl Clock {
     /// A clock from an instant and the local offset; `today` follows from them.
     pub fn from_unix(now_secs: i64, utc_offset_secs: i32, week_start: Weekday) -> Clock {
         let days = (now_secs + i64::from(utc_offset_secs)).div_euclid(86_400);
-        Clock { today: date_from_days(days), now_secs, utc_offset_secs, week_start }
+        Clock {
+            today: date_from_days(days),
+            now_secs,
+            utc_offset_secs,
+            week_start,
+        }
     }
 
     /// The local date of an instant.
@@ -79,7 +84,11 @@ pub fn add_months(d: Date, months: i64) -> Date {
     let total = i64::from(d.year) * 12 + i64::from(d.month) - 1 + months;
     let year = total.div_euclid(12) as i32;
     let month = (total.rem_euclid(12) + 1) as u8;
-    Date { year, month, day: d.day.min(days_in_month(year, month)) }
+    Date {
+        year,
+        month,
+        day: d.day.min(days_in_month(year, month)),
+    }
 }
 
 fn weekday_index(w: Weekday) -> i64 {
@@ -161,11 +170,16 @@ pub fn parse_date_expr(text: &str) -> Result<DateExpr, String> {
     }
     if s.as_bytes()[0].is_ascii_digit() {
         return match Date::parse(s) {
-            Some(d) => Ok(DateExpr { anchor: Anchor::Absolute(d), offset: None }),
+            Some(d) => Ok(DateExpr {
+                anchor: Anchor::Absolute(d),
+                offset: None,
+            }),
             None => Err(format!("`{s}` is not a date; write it as YYYY-MM-DD")),
         };
     }
-    let word_end = s.find(|c: char| !(c.is_ascii_alphabetic() || c == '_')).unwrap_or(s.len());
+    let word_end = s
+        .find(|c: char| !(c.is_ascii_alphabetic() || c == '_'))
+        .unwrap_or(s.len());
     let word = s[..word_end].to_ascii_lowercase();
     let anchor = match word.as_str() {
         "today" => Anchor::Today,
@@ -186,7 +200,10 @@ pub fn parse_date_expr(text: &str) -> Result<DateExpr, String> {
     };
     let rest = s[word_end..].trim();
     if rest.is_empty() {
-        return Ok(DateExpr { anchor, offset: None });
+        return Ok(DateExpr {
+            anchor,
+            offset: None,
+        });
     }
     let (sign, body) = match rest.as_bytes()[0] {
         b'+' => (1i64, &rest[1..]),
@@ -194,20 +211,32 @@ pub fn parse_date_expr(text: &str) -> Result<DateExpr, String> {
         _ => return Err(format!("expected + or - after `{word}`, as in {word}+7d")),
     };
     let body = body.trim();
-    let unit_char = body.chars().last().ok_or_else(|| "an offset needs a number and a unit: d, w, m or y".to_string())?;
+    let unit_char = body
+        .chars()
+        .last()
+        .ok_or_else(|| "an offset needs a number and a unit: d, w, m or y".to_string())?;
     let unit = match unit_char.to_ascii_lowercase() {
         'd' => OffsetUnit::Day,
         'w' => OffsetUnit::Week,
         'm' => OffsetUnit::Month,
         'y' => OffsetUnit::Year,
-        _ => return Err(format!("`{unit_char}` is not an offset unit; use d, w, m or y")),
+        _ => {
+            return Err(format!(
+                "`{unit_char}` is not an offset unit; use d, w, m or y"
+            ));
+        }
     };
     let digits = body[..body.len() - unit_char.len_utf8()].trim();
     if digits.is_empty() || digits.len() > 6 || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return Err("an offset needs a whole number before its unit, as in +7d".to_string());
     }
-    let n: i64 = digits.parse().map_err(|_| "the offset is too large".to_string())?;
-    Ok(DateExpr { anchor, offset: Some((sign * n, unit)) })
+    let n: i64 = digits
+        .parse()
+        .map_err(|_| "the offset is too large".to_string())?;
+    Ok(DateExpr {
+        anchor,
+        offset: Some((sign * n, unit)),
+    })
 }
 
 fn shift(d: Date, n: i64, unit: OffsetUnit) -> Date {
@@ -229,12 +258,27 @@ fn anchor_day(a: Anchor, clock: &Clock) -> Date {
         Anchor::StartOfWeek | Anchor::EndOfWeek => {
             let back = (weekday_index(t.weekday()) - weekday_index(clock.week_start)).rem_euclid(7);
             let start = t.add_days(-back);
-            if a == Anchor::StartOfWeek { start } else { start.add_days(6) }
+            if a == Anchor::StartOfWeek {
+                start
+            } else {
+                start.add_days(6)
+            }
         }
         Anchor::StartOfMonth => Date { day: 1, ..t },
-        Anchor::EndOfMonth => Date { day: days_in_month(t.year, t.month), ..t },
-        Anchor::StartOfYear => Date { month: 1, day: 1, ..t },
-        Anchor::EndOfYear => Date { month: 12, day: 31, ..t },
+        Anchor::EndOfMonth => Date {
+            day: days_in_month(t.year, t.month),
+            ..t
+        },
+        Anchor::StartOfYear => Date {
+            month: 1,
+            day: 1,
+            ..t
+        },
+        Anchor::EndOfYear => Date {
+            month: 12,
+            day: 31,
+            ..t
+        },
     }
 }
 
@@ -263,16 +307,27 @@ mod tests {
     use super::*;
 
     fn d(y: i32, m: u8, day: u8) -> Date {
-        Date { year: y, month: m, day }
+        Date {
+            year: y,
+            month: m,
+            day,
+        }
     }
 
     /// 2026-10-29 is a Thursday.
     fn clock(week_start: Weekday) -> Clock {
-        Clock::from_unix(days_from_date(d(2026, 10, 29)) * 86_400 + 12 * 3600, 0, week_start)
+        Clock::from_unix(
+            days_from_date(d(2026, 10, 29)) * 86_400 + 12 * 3600,
+            0,
+            week_start,
+        )
     }
 
     fn day(text: &str, c: &Clock) -> Date {
-        resolve_day(&parse_date_expr(text).unwrap_or_else(|e| panic!("{text}: {e}")), c)
+        resolve_day(
+            &parse_date_expr(text).unwrap_or_else(|e| panic!("{text}: {e}")),
+            c,
+        )
     }
 
     #[test]
@@ -288,11 +343,26 @@ mod tests {
 
     #[test]
     fn the_clock_derives_today_from_the_instant_and_the_offset() {
-        let c = Clock::from_unix(days_from_date(d(2026, 10, 29)) * 86_400 + 23 * 3600, 2 * 3600, Weekday::Monday);
-        assert_eq!(c.today, d(2026, 10, 30), "23:00 UTC is already tomorrow at +02:00");
-        let c = Clock::from_unix(days_from_date(d(2026, 10, 29)) * 86_400 + 1800, -5 * 3600, Weekday::Monday);
+        let c = Clock::from_unix(
+            days_from_date(d(2026, 10, 29)) * 86_400 + 23 * 3600,
+            2 * 3600,
+            Weekday::Monday,
+        );
+        assert_eq!(
+            c.today,
+            d(2026, 10, 30),
+            "23:00 UTC is already tomorrow at +02:00"
+        );
+        let c = Clock::from_unix(
+            days_from_date(d(2026, 10, 29)) * 86_400 + 1800,
+            -5 * 3600,
+            Weekday::Monday,
+        );
         assert_eq!(c.today, d(2026, 10, 28));
-        assert_eq!(c.start_of_day(d(2026, 10, 28)), days_from_date(d(2026, 10, 28)) * 86_400 + 5 * 3600);
+        assert_eq!(
+            c.start_of_day(d(2026, 10, 28)),
+            days_from_date(d(2026, 10, 28)) * 86_400 + 5 * 3600
+        );
         assert_eq!(c.local_date(c.now_secs), c.today);
     }
 
@@ -319,12 +389,25 @@ mod tests {
 
     #[test]
     fn the_week_starts_where_the_locale_says() {
-        assert_eq!(day("start_of_week", &clock(Weekday::Monday)), d(2026, 10, 26));
+        assert_eq!(
+            day("start_of_week", &clock(Weekday::Monday)),
+            d(2026, 10, 26)
+        );
         assert_eq!(day("end_of_week", &clock(Weekday::Monday)), d(2026, 11, 1));
-        assert_eq!(day("start_of_week", &clock(Weekday::Sunday)), d(2026, 10, 25));
+        assert_eq!(
+            day("start_of_week", &clock(Weekday::Sunday)),
+            d(2026, 10, 25)
+        );
         assert_eq!(day("end_of_week", &clock(Weekday::Sunday)), d(2026, 10, 31));
-        assert_eq!(day("start_of_week", &clock(Weekday::Thursday)), d(2026, 10, 29));
-        assert_eq!(day("end_of_week", &clock(Weekday::Friday)), d(2026, 10, 29), "Thursday is the last day of a week that starts on Friday");
+        assert_eq!(
+            day("start_of_week", &clock(Weekday::Thursday)),
+            d(2026, 10, 29)
+        );
+        assert_eq!(
+            day("end_of_week", &clock(Weekday::Friday)),
+            d(2026, 10, 29),
+            "Thursday is the last day of a week that starts on Friday"
+        );
     }
 
     #[test]
@@ -342,17 +425,49 @@ mod tests {
     #[test]
     fn now_keeps_the_instant_and_offsets_apply_to_its_day() {
         let c = clock(Weekday::Monday);
-        assert_eq!(resolve(&parse_date_expr("now").expect("now"), &c), Resolved::Instant(c.now_secs));
-        assert_eq!(resolve(&parse_date_expr("now+1d").expect("now"), &c), Resolved::Instant(c.now_secs + 86_400));
-        assert_eq!(resolve(&parse_date_expr("today").expect("today"), &c), Resolved::Day(d(2026, 10, 29)));
+        assert_eq!(
+            resolve(&parse_date_expr("now").expect("now"), &c),
+            Resolved::Instant(c.now_secs)
+        );
+        assert_eq!(
+            resolve(&parse_date_expr("now+1d").expect("now"), &c),
+            Resolved::Instant(c.now_secs + 86_400)
+        );
+        assert_eq!(
+            resolve(&parse_date_expr("today").expect("today"), &c),
+            Resolved::Day(d(2026, 10, 29))
+        );
     }
 
     #[test]
     fn bad_dates_say_what_is_wrong() {
-        for bad in ["", "soon", "2026-13-01", "2026-02-30", "26-10-29", "today+", "today+d", "today+7", "today+7x", "today 7d", "today+-7d", "today+1e3d", "today+9999999d", "start_of_decade"] {
+        for bad in [
+            "",
+            "soon",
+            "2026-13-01",
+            "2026-02-30",
+            "26-10-29",
+            "today+",
+            "today+d",
+            "today+7",
+            "today+7x",
+            "today 7d",
+            "today+-7d",
+            "today+1e3d",
+            "today+9999999d",
+            "start_of_decade",
+        ] {
             assert!(parse_date_expr(bad).is_err(), "{bad:?}");
         }
-        assert!(parse_date_expr("2026-13-01").expect_err("month").contains("YYYY-MM-DD"));
-        assert!(parse_date_expr("soon").expect_err("word").contains("tomorrow"));
+        assert!(
+            parse_date_expr("2026-13-01")
+                .expect_err("month")
+                .contains("YYYY-MM-DD")
+        );
+        assert!(
+            parse_date_expr("soon")
+                .expect_err("word")
+                .contains("tomorrow")
+        );
     }
 }

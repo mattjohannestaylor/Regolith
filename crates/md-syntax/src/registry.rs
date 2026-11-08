@@ -18,7 +18,10 @@ pub const BLOCK_PREFIX: &str = "rg-";
 /// `dataview` and unknown `rg-*` words are not registered.
 pub fn block_kind(info: &str) -> Option<&'static str> {
     let word = info.split_whitespace().next()?;
-    BLOCK_KINDS.iter().copied().find(|k| k.eq_ignore_ascii_case(word))
+    BLOCK_KINDS
+        .iter()
+        .copied()
+        .find(|k| k.eq_ignore_ascii_case(word))
 }
 
 /// A recognized info string.
@@ -33,7 +36,10 @@ pub struct BlockInfo {
 /// Recognize an info string, noting extra words after the kind.
 pub fn block_info(info: &str) -> Option<BlockInfo> {
     let kind = block_kind(info)?;
-    Some(BlockInfo { kind, extra_words: info.split_whitespace().nth(1).is_some() })
+    Some(BlockInfo {
+        kind,
+        extra_words: info.split_whitespace().nth(1).is_some(),
+    })
 }
 
 /// An `rg-*` word that is not a registered kind: drawn as code with an "unknown block" badge and
@@ -94,10 +100,18 @@ pub fn find_blocks(text: &str, snapshot: &dyn SyntaxSnapshot) -> Vec<FoundBlock>
         if !matches!(node.attrs, Attrs::CodeBlock { fenced: true, .. }) {
             continue;
         }
-        let Some(open) = node.open_markers.first() else { continue };
-        let Some(opener) = text.get(open.clone()) else { continue };
-        let Some(info) = fence_info(opener) else { continue };
-        let Some(found) = block_info(info) else { continue };
+        let Some(open) = node.open_markers.first() else {
+            continue;
+        };
+        let Some(opener) = text.get(open.clone()) else {
+            continue;
+        };
+        let Some(info) = fence_info(opener) else {
+            continue;
+        };
+        let Some(found) = block_info(info) else {
+            continue;
+        };
         out.push(FoundBlock {
             node: node.id,
             kind: found.kind,
@@ -143,7 +157,10 @@ pub fn block_source(text: &str, block: &FoundBlock, fence_line_start: usize) -> 
 /// The offset where the line containing `offset` starts.
 pub fn line_start(text: &str, offset: usize) -> usize {
     let end = offset.min(text.len());
-    text.as_bytes()[..end].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1)
+    text.as_bytes()[..end]
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |i| i + 1)
 }
 
 #[cfg(test)]
@@ -158,15 +175,38 @@ mod tests {
         assert_eq!(block_kind("rg-chart"), Some("rg-chart"));
         assert_eq!(block_kind("RG-Query"), Some("rg-query"));
         assert_eq!(block_kind("Mermaid"), Some("mermaid"));
-        for not in ["html", "svg", "query", "dataview", "tasks", "rg-unknown", "rg-", "", "rg-chartx", "chart"] {
+        for not in [
+            "html",
+            "svg",
+            "query",
+            "dataview",
+            "tasks",
+            "rg-unknown",
+            "rg-",
+            "",
+            "rg-chartx",
+            "chart",
+        ] {
             assert_eq!(block_kind(not), None, "{not:?}");
         }
     }
 
     #[test]
     fn extra_words_are_flagged_and_unknown_rg_kinds_are_named() {
-        assert_eq!(block_info("rg-chart"), Some(BlockInfo { kind: "rg-chart", extra_words: false }));
-        assert_eq!(block_info("rg-chart wide"), Some(BlockInfo { kind: "rg-chart", extra_words: true }));
+        assert_eq!(
+            block_info("rg-chart"),
+            Some(BlockInfo {
+                kind: "rg-chart",
+                extra_words: false
+            })
+        );
+        assert_eq!(
+            block_info("rg-chart wide"),
+            Some(BlockInfo {
+                kind: "rg-chart",
+                extra_words: true
+            })
+        );
         assert_eq!(block_info("python"), None);
         assert!(is_unknown_rg_kind("rg-widget"));
         assert!(is_unknown_rg_kind("RG-X extra"));

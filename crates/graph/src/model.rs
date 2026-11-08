@@ -102,7 +102,12 @@ impl Graph for GraphImpl {
             .edges
             .iter()
             .filter(|e| kept.contains(e.from.as_str()) && kept.contains(e.to.as_str()))
-            .filter(|e| filter.edge_kinds.as_ref().is_none_or(|k| k.contains(&e.kind)))
+            .filter(|e| {
+                filter
+                    .edge_kinds
+                    .as_ref()
+                    .is_none_or(|k| k.contains(&e.kind))
+            })
             .cloned()
             .collect();
         if !filter.show_orphans {

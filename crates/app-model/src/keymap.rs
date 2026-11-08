@@ -6,8 +6,22 @@ use crate::contract::{Chord, CommandSpec, Conflict, Keymap, KeymapError};
 use crate::tomlite::{self, Line};
 
 const NAMED_KEYS: [&str; 16] = [
-    "Enter", "Tab", "Space", "Escape", "Backspace", "Delete", "Insert", "Home", "End", "PageUp",
-    "PageDown", "Up", "Down", "Left", "Right", "Menu",
+    "Enter",
+    "Tab",
+    "Space",
+    "Escape",
+    "Backspace",
+    "Delete",
+    "Insert",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+    "Up",
+    "Down",
+    "Left",
+    "Right",
+    "Menu",
 ];
 
 fn bad(text: &str) -> KeymapError {
@@ -88,7 +102,10 @@ struct KeymapImpl {
     overrides: BTreeMap<String, Option<Chord>>,
 }
 
-pub(crate) fn create(commands: &[CommandSpec], overrides: &[(String, Option<Chord>)]) -> Box<dyn Keymap> {
+pub(crate) fn create(
+    commands: &[CommandSpec],
+    overrides: &[(String, Option<Chord>)],
+) -> Box<dyn Keymap> {
     let mut km = KeymapImpl {
         commands: commands
             .iter()
@@ -97,7 +114,9 @@ pub(crate) fn create(commands: &[CommandSpec], overrides: &[(String, Option<Chor
                     c.id.clone(),
                     (
                         c.label.clone(),
-                        c.default_binding.as_deref().and_then(|b| parse_chord(b).ok()),
+                        c.default_binding
+                            .as_deref()
+                            .and_then(|b| parse_chord(b).ok()),
                     ),
                 )
             })
@@ -135,7 +154,11 @@ impl Keymap for KeymapImpl {
         if bound.len() == 1 { bound.pop() } else { None }
     }
 
-    fn set_binding(&mut self, command: &str, chord: Option<Chord>) -> Result<Vec<Conflict>, KeymapError> {
+    fn set_binding(
+        &mut self,
+        command: &str,
+        chord: Option<Chord>,
+    ) -> Result<Vec<Conflict>, KeymapError> {
         let default = self
             .commands
             .get(command)
@@ -183,14 +206,19 @@ impl Keymap for KeymapImpl {
     }
 
     fn overrides(&self) -> Vec<(String, Option<Chord>)> {
-        self.overrides.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+        self.overrides
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
     }
 
     fn cheat_sheet(&self) -> String {
         let mut rows: Vec<(String, String)> = self
             .commands
             .iter()
-            .filter_map(|(id, (label, _))| self.binding(id).map(|c| (label.clone(), chord_to_text(&c))))
+            .filter_map(|(id, (label, _))| {
+                self.binding(id).map(|c| (label.clone(), chord_to_text(&c)))
+            })
             .collect();
         rows.sort();
         let mut out = String::from("| Command | Shortcut |\n|---|---|\n");
@@ -205,7 +233,11 @@ pub(crate) fn to_toml(overrides: &[(String, Option<Chord>)]) -> String {
     let mut out = String::from("[bindings]\n");
     for (id, chord) in overrides {
         let text = chord.as_ref().map(chord_to_text).unwrap_or_default();
-        out.push_str(&format!("{} = {}\n", tomlite::quote(id), tomlite::quote(&text)));
+        out.push_str(&format!(
+            "{} = {}\n",
+            tomlite::quote(id),
+            tomlite::quote(&text)
+        ));
     }
     out
 }
@@ -230,7 +262,11 @@ pub(crate) fn from_toml(text: &str) -> Result<Vec<(String, Option<Chord>)>, Keym
                 let crate::contract::Value::Str(s) = value else {
                     return Err(KeymapError::BadFile(format!("{key} needs a string")));
                 };
-                let chord = if s.is_empty() { None } else { Some(parse_chord(&s)?) };
+                let chord = if s.is_empty() {
+                    None
+                } else {
+                    Some(parse_chord(&s)?)
+                };
                 out.push((key, chord));
             }
         }
@@ -244,8 +280,14 @@ mod tests {
 
     #[test]
     fn chords_normalize() {
-        assert_eq!(chord_to_text(&parse_chord("shift+ctrl+alt+super+f5").expect("ok")), "Ctrl+Alt+Shift+Super+F5");
-        assert_eq!(chord_to_text(&parse_chord("mod+enter").expect("ok")), "Ctrl+Enter");
+        assert_eq!(
+            chord_to_text(&parse_chord("shift+ctrl+alt+super+f5").expect("ok")),
+            "Ctrl+Alt+Shift+Super+F5"
+        );
+        assert_eq!(
+            chord_to_text(&parse_chord("mod+enter").expect("ok")),
+            "Ctrl+Enter"
+        );
         assert_eq!(chord_to_text(&parse_chord("Ctrl+,").expect("ok")), "Ctrl+,");
         for bad in ["", "Ctrl+", "Ctrl+A+B", "Ctrl+Foo", "+", "Ctrl+Ctrl"] {
             assert!(parse_chord(bad).is_err(), "{bad:?}");

@@ -83,7 +83,10 @@ pub struct PrintBlock {
 impl PrintBlock {
     /// A block; images, diagrams and table rows are not splittable.
     pub fn new(kind: PrintKind, line_heights: Vec<f32>) -> PrintBlock {
-        let splittable = !matches!(kind, PrintKind::TableRow | PrintKind::Image | PrintKind::Diagram);
+        let splittable = !matches!(
+            kind,
+            PrintKind::TableRow | PrintKind::Image | PrintKind::Diagram
+        );
         PrintBlock {
             kind,
             line_heights,

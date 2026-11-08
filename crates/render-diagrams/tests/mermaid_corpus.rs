@@ -46,11 +46,16 @@ fn req_dgm_5_the_official_examples_render_as_they_did_when_last_accepted() {
         .flatten()
         .filter_map(|e| {
             let p = e.path();
-            (p.extension().is_some_and(|x| x == "mmd")).then(|| p.file_stem().expect("stem").to_string_lossy().into_owned())
+            (p.extension().is_some_and(|x| x == "mmd"))
+                .then(|| p.file_stem().expect("stem").to_string_lossy().into_owned())
         })
         .collect();
     names.sort();
-    assert!(names.len() >= 400, "the corpus is there: {} examples", names.len());
+    assert!(
+        names.len() >= 400,
+        "the corpus is there: {} examples",
+        names.len()
+    );
 
     let mut now: BTreeMap<String, String> = BTreeMap::new();
     for name in &names {
@@ -69,18 +74,30 @@ fn req_dgm_5_the_official_examples_render_as_they_did_when_last_accepted() {
     let tags = read_table(&dir.join("tags.txt"));
     let missing: Vec<&String> = names.iter().filter(|n| !tags.contains_key(*n)).collect();
     let stray: Vec<&String> = tags.keys().filter(|k| !now.contains_key(*k)).collect();
-    assert!(missing.is_empty() && stray.is_empty(), "tags.txt out of step: missing {missing:?}, stray {stray:?}");
+    assert!(
+        missing.is_empty() && stray.is_empty(),
+        "tags.txt out of step: missing {missing:?}, stray {stray:?}"
+    );
     for (name, tag) in &tags {
-        assert!(matches!(tag.as_str(), "acceptable" | "differs" | "unreviewed"), "{name}: bad tag {tag:?}");
+        assert!(
+            matches!(tag.as_str(), "acceptable" | "differs" | "unreviewed"),
+            "{name}: bad tag {tag:?}"
+        );
     }
 
     let ok = now.values().filter(|v| *v == "ok").count();
     let unreviewed = tags.values().filter(|t| *t == "unreviewed").count();
-    println!("REQ-DGM-5: {} examples, {ok} render, {} do not, {unreviewed} unreviewed", names.len(), names.len() - ok);
+    println!(
+        "REQ-DGM-5: {} examples, {ok} render, {} do not, {unreviewed} unreviewed",
+        names.len(),
+        names.len() - ok
+    );
 
     let baseline_path = dir.join("baseline.txt");
     let render_table = |m: &BTreeMap<String, String>| {
-        let mut out = String::from("# What the renderer did with each official example when this was accepted.\n");
+        let mut out = String::from(
+            "# What the renderer did with each official example when this was accepted.\n",
+        );
         for (k, v) in m {
             out.push_str(&format!("{k}\t{v}\n"));
         }
@@ -104,7 +121,13 @@ fn req_dgm_5_the_official_examples_render_as_they_did_when_last_accepted() {
         .map(|(k, _)| k)
         .collect();
     if !improved.is_empty() {
-        println!("{} examples render now that did not; accept with REGOLITH_UPDATE_BASELINE=1: {improved:?}", improved.len());
+        println!(
+            "{} examples render now that did not; accept with REGOLITH_UPDATE_BASELINE=1: {improved:?}",
+            improved.len()
+        );
     }
-    assert!(regressions.is_empty(), "examples that used to render and no longer do: {regressions:#?}");
+    assert!(
+        regressions.is_empty(),
+        "examples that used to render and no longer do: {regressions:#?}"
+    );
 }

@@ -58,7 +58,8 @@ pub(crate) fn snapshot(
         Some(f) => format!("base {} {} {}", f.size, f.mtime_ns, f.hash),
         None => "base none".to_string(),
     };
-    let mut content = format!("{MAGIC}\npath {}\n{base_line}\ndata\n", hex(path.as_str())).into_bytes();
+    let mut content =
+        format!("{MAGIC}\npath {}\n{base_line}\ndata\n", hex(path.as_str())).into_bytes();
     content.extend_from_slice(bytes);
     let target = dir.join(file_name(id));
     vault.write_atomic(&target, &content, None)
@@ -174,7 +175,8 @@ mod tests {
     #[test]
     fn a_snapshot_file_parses_back() {
         let path = VaultPath::new("n.md").expect("valid");
-        let mut data = format!("{MAGIC}\npath {}\nbase 3 4 5\ndata\n", hex(path.as_str())).into_bytes();
+        let mut data =
+            format!("{MAGIC}\npath {}\nbase 3 4 5\ndata\n", hex(path.as_str())).into_bytes();
         data.extend_from_slice(b"raw\nbytes");
         let parsed = parse(&data).expect("parses");
         assert_eq!(parsed.path, path);

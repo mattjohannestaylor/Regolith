@@ -18,9 +18,9 @@ pub use html::{
     serialize as serialize_html, verify_output as verify_html_output,
 };
 pub use svg::{
-    SVG_ELEMENTS, SVG_NS, SVG_REMOVED_WITH_CONTENT, SanitizedSvg, SvgElement, SvgNode, is_allowed_attribute,
-    sanitize_svg, sanitize_svg_image, sanitize_svg_image_counted, sanitize_svg_with, serialize as serialize_svg,
-    verify_output as verify_svg_output,
+    SVG_ELEMENTS, SVG_NS, SVG_REMOVED_WITH_CONTENT, SanitizedSvg, SvgElement, SvgNode,
+    is_allowed_attribute, sanitize_svg, sanitize_svg_image, sanitize_svg_image_counted,
+    sanitize_svg_with, serialize as serialize_svg, verify_output as verify_svg_output,
 };
 
 /// What a sanitizer removed (REQ-BLK-8): shown with the block as a count.
@@ -64,7 +64,11 @@ impl SanitizeReport {
         add(self.properties, "style property", "style properties");
         add(self.urls, "link or image source", "links or image sources");
         let total = self.total();
-        format!("Removed {total} {}: {}", if total == 1 { "item" } else { "items" }, parts.join(", "))
+        format!(
+            "Removed {total} {}: {}",
+            if total == 1 { "item" } else { "items" },
+            parts.join(", ")
+        )
     }
 }
 
@@ -76,10 +80,21 @@ mod tests {
     fn the_report_counts_and_describes() {
         assert!(SanitizeReport::default().is_clean());
         assert_eq!(SanitizeReport::default().summary(), "");
-        let r = SanitizeReport { elements: 1, attributes: 2, properties: 0, urls: 1 };
+        let r = SanitizeReport {
+            elements: 1,
+            attributes: 2,
+            properties: 0,
+            urls: 1,
+        };
         assert_eq!(r.total(), 4);
-        assert_eq!(r.summary(), "Removed 4 items: 1 element, 2 attributes, 1 link or image source");
-        let one = SanitizeReport { properties: 1, ..Default::default() };
+        assert_eq!(
+            r.summary(),
+            "Removed 4 items: 1 element, 2 attributes, 1 link or image source"
+        );
+        let one = SanitizeReport {
+            properties: 1,
+            ..Default::default()
+        };
         assert_eq!(one.summary(), "Removed 1 item: 1 style property");
     }
 }

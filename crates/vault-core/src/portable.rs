@@ -29,7 +29,12 @@ pub enum NameProblem {
 const RESERVED: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
 
 fn is_reserved(part: &str) -> bool {
-    let stem = part.split('.').next().unwrap_or(part).trim_end().to_ascii_uppercase();
+    let stem = part
+        .split('.')
+        .next()
+        .unwrap_or(part)
+        .trim_end()
+        .to_ascii_uppercase();
     if RESERVED.contains(&stem.as_str()) {
         return true;
     }
@@ -54,7 +59,10 @@ pub fn portable_name_problems(path: &VaultPath) -> Vec<NameProblem> {
         if part.ends_with('.') || part.ends_with(' ') {
             out.push(NameProblem::TrailingDotOrSpace(part.to_string()));
         }
-        if let Some(ch) = part.chars().find(|c| matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') || (*c as u32) < 0x20) {
+        if let Some(ch) = part
+            .chars()
+            .find(|c| matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') || (*c as u32) < 0x20)
+        {
             out.push(NameProblem::IllegalCharacter {
                 part: part.to_string(),
                 ch,
@@ -88,6 +96,10 @@ pub fn name_collisions(files: &[VaultPath]) -> Vec<(VaultPath, VaultPath)> {
             }
         }
     }
-    out.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()).then(a.1.as_str().cmp(b.1.as_str())));
+    out.sort_by(|a, b| {
+        a.0.as_str()
+            .cmp(b.0.as_str())
+            .then(a.1.as_str().cmp(b.1.as_str()))
+    });
     out
 }

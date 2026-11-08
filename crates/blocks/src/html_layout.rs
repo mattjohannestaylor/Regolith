@@ -7,7 +7,9 @@
 //!
 //! Nothing here runs code, opens the network or reads a file (P12).
 
-use regolith_markdown_render_diagrams::{HtmlDocument, HtmlElement, HtmlLayout, HtmlNode, HtmlRenderer, OwnLayout, Theme};
+use regolith_markdown_render_diagrams::{
+    HtmlDocument, HtmlElement, HtmlLayout, HtmlNode, HtmlRenderer, OwnLayout, Theme,
+};
 
 use crate::sanitize::{HtmlNode as SanNode, SanitizedHtml};
 
@@ -18,7 +20,11 @@ fn convert(nodes: &[SanNode]) -> Vec<HtmlNode> {
             SanNode::Text(t) => HtmlNode::Text(t.clone()),
             SanNode::Element(e) => HtmlNode::Element(HtmlElement {
                 tag: e.tag.to_string(),
-                attrs: e.attrs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
+                attrs: e
+                    .attrs
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.clone()))
+                    .collect(),
                 style: e.style.clone(),
                 children: convert(&e.children),
             }),
@@ -28,7 +34,9 @@ fn convert(nodes: &[SanNode]) -> Vec<HtmlNode> {
 
 /// The tree of a sanitized block in the layout's own types.
 pub fn document_of(out: &SanitizedHtml) -> HtmlDocument {
-    HtmlDocument { nodes: convert(&out.nodes) }
+    HtmlDocument {
+        nodes: convert(&out.nodes),
+    }
 }
 
 /// Lay out a sanitized block at `width` with the default backend (D67, DEFAULTED to own layout).
@@ -43,12 +51,20 @@ mod tests {
 
     #[test]
     fn the_sanitized_tree_lays_out_and_hostile_parts_never_reach_it() {
-        let theme = Theme { id: "light".into(), foreground: "#000000".into(), background: "#ffffff".into() };
-        let out = sanitize_html("<p>Hi <script>alert(1)</script><b>there</b></p>").expect("sanitize");
+        let theme = Theme {
+            id: "light".into(),
+            foreground: "#000000".into(),
+            background: "#ffffff".into(),
+        };
+        let out =
+            sanitize_html("<p>Hi <script>alert(1)</script><b>there</b></p>").expect("sanitize");
         let doc = document_of(&out);
         let svg = layout_html(&out, 400.0, &theme).svg();
         assert!(svg.contains("Hi") && svg.contains("there"));
-        assert!(!svg.contains("alert"), "script content is removed before layout");
+        assert!(
+            !svg.contains("alert"),
+            "script content is removed before layout"
+        );
         assert_eq!(doc.nodes.len(), out.nodes.len());
     }
 }

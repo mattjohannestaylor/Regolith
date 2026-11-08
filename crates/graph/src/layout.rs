@@ -53,7 +53,11 @@ fn edge_pairs(data: &GraphData) -> Vec<(String, String)> {
 }
 
 fn resolve_edges(ids: &[String], raw: &[(String, String)]) -> Vec<(usize, usize)> {
-    let index: HashMap<&str, usize> = ids.iter().enumerate().map(|(i, s)| (s.as_str(), i)).collect();
+    let index: HashMap<&str, usize> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.as_str(), i))
+        .collect();
     raw.iter()
         .filter_map(|(a, b)| {
             let (a, b) = (*index.get(a.as_str())?, *index.get(b.as_str())?);
@@ -204,7 +208,11 @@ impl LayoutImpl {
 
 impl Layout for LayoutImpl {
     fn positions(&self) -> Positions {
-        self.ids.iter().cloned().zip(self.pos.iter().copied()).collect()
+        self.ids
+            .iter()
+            .cloned()
+            .zip(self.pos.iter().copied())
+            .collect()
     }
 
     fn step(&mut self) -> StepReport {
@@ -309,7 +317,9 @@ impl Layout for LayoutImpl {
                 Some(j) => self.near(pos[j]),
                 None => {
                     let angle = self.rng.unit() * std::f32::consts::TAU;
-                    let r = self.options.ideal_edge_length * (n as f32).sqrt().max(1.0) * self.rng.unit().sqrt();
+                    let r = self.options.ideal_edge_length
+                        * (n as f32).sqrt().max(1.0)
+                        * self.rng.unit().sqrt();
                     Point {
                         x: r * angle.cos(),
                         y: r * angle.sin(),
@@ -388,18 +398,30 @@ impl QuadTree {
         tree
     }
 
-    fn insert_group(&mut self, pts: &[Point], bodies: Vec<usize>, x0: f32, y0: f32, size: f32, depth: u32) -> usize {
+    fn insert_group(
+        &mut self,
+        pts: &[Point],
+        bodies: Vec<usize>,
+        x0: f32,
+        y0: f32,
+        size: f32,
+        depth: u32,
+    ) -> usize {
         let id = self.cells.len();
         let mass = bodies.len() as f32;
-        let (sx, sy) = bodies
-            .iter()
-            .fold((0.0f32, 0.0f32), |(ax, ay), &b| (ax + pts[b].x, ay + pts[b].y));
+        let (sx, sy) = bodies.iter().fold((0.0f32, 0.0f32), |(ax, ay), &b| {
+            (ax + pts[b].x, ay + pts[b].y)
+        });
         self.cells.push(Cell {
             mass,
             cx: sx / mass.max(1.0),
             cy: sy / mass.max(1.0),
             size,
-            body: if bodies.len() == 1 { Some(bodies[0]) } else { None },
+            body: if bodies.len() == 1 {
+                Some(bodies[0])
+            } else {
+                None
+            },
             children: [None; 4],
         });
         if bodies.len() > 1 && depth < 24 {

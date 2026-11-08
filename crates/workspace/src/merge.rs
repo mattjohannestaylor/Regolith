@@ -120,7 +120,10 @@ pub(crate) fn merge(base: &str, mine: &str, theirs: &str) -> Merge3 {
         } else {
             // One side's changes, or the same change made on both sides: apply once.
             let mut cursor = start;
-            for (_, h) in cluster.iter().take(if identical { 1 } else { cluster.len() }) {
+            for (_, h) in cluster
+                .iter()
+                .take(if identical { 1 } else { cluster.len() })
+            {
                 for line in &b[cursor..h.start] {
                     out.push_str(line);
                 }

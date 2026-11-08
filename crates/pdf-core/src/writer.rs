@@ -194,11 +194,20 @@ pub fn pdf_string(text: &str) -> String {
 }
 
 fn num(v: f32) -> String {
-    if v.is_finite() { format!("{v:.3}") } else { "0".to_string() }
+    if v.is_finite() {
+        format!("{v:.3}")
+    } else {
+        "0".to_string()
+    }
 }
 
 fn rgb(c: PdfRgb) -> String {
-    format!("{:.4} {:.4} {:.4}", c.r as f32 / 255.0, c.g as f32 / 255.0, c.b as f32 / 255.0)
+    format!(
+        "{:.4} {:.4} {:.4}",
+        c.r as f32 / 255.0,
+        c.g as f32 / 255.0,
+        c.b as f32 / 255.0
+    )
 }
 
 /// The content stream of one page. Coordinates are flipped from the top-left origin.
@@ -245,7 +254,14 @@ fn content(page: &PdfPage) -> String {
                     (false, false) => "n\n",
                 });
             }
-            PdfOp::Text { x, y: baseline, size, font, color, text } => {
+            PdfOp::Text {
+                x,
+                y: baseline,
+                size,
+                font,
+                color,
+                text,
+            } => {
                 let _ = writeln!(
                     s,
                     "BT /F{} {} Tf {} rg {} {} Td {} Tj ET",
@@ -266,7 +282,10 @@ fn write_pdf(pages: &[PdfPage], title: &str) -> Result<Vec<u8>, PdfWriteError> {
     if pages.is_empty() {
         return Err(PdfWriteError::NoPages);
     }
-    if pages.iter().any(|p| !(p.width.is_finite() && p.height.is_finite() && p.width > 0.0 && p.height > 0.0)) {
+    if pages
+        .iter()
+        .any(|p| !(p.width.is_finite() && p.height.is_finite() && p.width > 0.0 && p.height > 0.0))
+    {
         return Err(PdfWriteError::BadPageSize);
     }
     // Object numbers: 1 catalog, 2 page tree, 3 info, 4..8 fonts, then a page and a content stream per page.
@@ -277,9 +296,18 @@ fn write_pdf(pages: &[PdfPage], title: &str) -> Result<Vec<u8>, PdfWriteError> {
     let first_page = FONT0 + PdfFont::ALL.len();
     let mut objects: Vec<String> = Vec::new();
     objects.push(format!("<< /Type /Catalog /Pages {PAGES} 0 R >>"));
-    let kids: Vec<String> = (0..pages.len()).map(|i| format!("{} 0 R", first_page + 2 * i)).collect();
-    objects.push(format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), pages.len()));
-    objects.push(format!("<< /Title {} /Producer (Regolith) >>", pdf_string(title)));
+    let kids: Vec<String> = (0..pages.len())
+        .map(|i| format!("{} 0 R", first_page + 2 * i))
+        .collect();
+    objects.push(format!(
+        "<< /Type /Pages /Kids [{}] /Count {} >>",
+        kids.join(" "),
+        pages.len()
+    ));
+    objects.push(format!(
+        "<< /Title {} /Producer (Regolith) >>",
+        pdf_string(title)
+    ));
     let font_refs: String = PdfFont::ALL
         .iter()
         .enumerate()
@@ -301,7 +329,11 @@ fn write_pdf(pages: &[PdfPage], title: &str) -> Result<Vec<u8>, PdfWriteError> {
             num(page.height)
         ));
         let body = content(page);
-        objects.push(format!("<< /Length {} >>\nstream\n{}endstream", body.len(), body));
+        objects.push(format!(
+            "<< /Length {} >>\nstream\n{}endstream",
+            body.len(),
+            body
+        ));
     }
     let mut out: Vec<u8> = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let mut offsets = Vec::with_capacity(objects.len());
@@ -310,7 +342,9 @@ fn write_pdf(pages: &[PdfPage], title: &str) -> Result<Vec<u8>, PdfWriteError> {
         out.extend_from_slice(format!("{} 0 obj\n{}\nendobj\n", i + 1, body).as_bytes());
     }
     let xref_at = out.len();
-    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    out.extend_from_slice(
+        format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
+    );
     for off in offsets {
         out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
     }
@@ -329,7 +363,11 @@ mod tests {
     use super::*;
 
     fn page(ops: Vec<PdfOp>) -> PdfPage {
-        PdfPage { width: 595.0, height: 842.0, ops }
+        PdfPage {
+            width: 595.0,
+            height: 842.0,
+            ops,
+        }
     }
 
     #[test]
@@ -346,22 +384,51 @@ mod tests {
     fn a_document_has_a_valid_skeleton_and_offsets() {
         // The file is binary (the header carries high bytes), so the offsets are checked on bytes, not text.
         let bytes = MinimalPdfWriter
-            .write(&[page(vec![PdfOp::Text { x: 72.0, y: 100.0, size: 12.0, font: PdfFont::Helvetica, color: PdfRgb { r: 0, g: 0, b: 0 }, text: "Hello".into() }])], "Doc")
+            .write(
+                &[page(vec![PdfOp::Text {
+                    x: 72.0,
+                    y: 100.0,
+                    size: 12.0,
+                    font: PdfFont::Helvetica,
+                    color: PdfRgb { r: 0, g: 0, b: 0 },
+                    text: "Hello".into(),
+                }])],
+                "Doc",
+            )
             .expect("write");
-        let find = |needle: &[u8]| bytes.windows(needle.len()).rposition(|w| w == needle).expect("present");
+        let find = |needle: &[u8]| {
+            bytes
+                .windows(needle.len())
+                .rposition(|w| w == needle)
+                .expect("present")
+        };
         let text = String::from_utf8_lossy(&bytes).to_string();
         assert!(text.starts_with("%PDF-1.4"));
-        assert!(text.contains("/Type /Catalog") && text.contains("/Count 1") && text.contains("/MediaBox [0 0 595.000 842.000]"));
+        assert!(
+            text.contains("/Type /Catalog")
+                && text.contains("/Count 1")
+                && text.contains("/MediaBox [0 0 595.000 842.000]")
+        );
         assert!(text.contains("(Hello) Tj"));
         assert!(text.ends_with("%%EOF\n"));
         let sx = find(b"startxref\n") + "startxref\n".len();
-        let digits: String = bytes[sx..].iter().take_while(|b| b.is_ascii_digit()).map(|b| *b as char).collect();
+        let digits: String = bytes[sx..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .map(|b| *b as char)
+            .collect();
         let xref_at: usize = digits.parse().expect("offset");
-        assert!(bytes[xref_at..].starts_with(b"xref\n"), "startxref points at the xref table");
+        assert!(
+            bytes[xref_at..].starts_with(b"xref\n"),
+            "startxref points at the xref table"
+        );
         // Each entry of the table points at "n 0 obj".
         let table = &bytes[xref_at..];
         for line in table.split(|b| *b == b'\n').skip(3).take(8) {
-            let off: usize = std::str::from_utf8(&line[..10]).expect("ascii").parse().expect("offset");
+            let off: usize = std::str::from_utf8(&line[..10])
+                .expect("ascii")
+                .parse()
+                .expect("offset");
             let rest = std::str::from_utf8(&bytes[off..]).expect("ascii header");
             assert_eq!(rest.split_whitespace().nth(2), Some("obj"), "{rest:.20}");
         }
@@ -370,7 +437,11 @@ mod tests {
     #[test]
     fn paths_fill_stroke_and_flip_the_y_axis() {
         let p = page(vec![PdfOp::Path {
-            segs: vec![PathSeg::Move(10.0, 10.0), PathSeg::Line(20.0, 10.0), PathSeg::Close],
+            segs: vec![
+                PathSeg::Move(10.0, 10.0),
+                PathSeg::Line(20.0, 10.0),
+                PathSeg::Close,
+            ],
             fill: Some(PdfRgb { r: 255, g: 0, b: 0 }),
             stroke: Some((PdfRgb { r: 0, g: 0, b: 0 }, 1.0)),
         }]);
@@ -382,8 +453,18 @@ mod tests {
 
     #[test]
     fn nothing_to_write_and_bad_sizes_are_errors() {
-        assert_eq!(MinimalPdfWriter.write(&[], "x"), Err(PdfWriteError::NoPages));
-        let bad = PdfPage { width: 0.0, height: 10.0, ops: Vec::new() };
-        assert_eq!(MinimalPdfWriter.write(&[bad], "x"), Err(PdfWriteError::BadPageSize));
+        assert_eq!(
+            MinimalPdfWriter.write(&[], "x"),
+            Err(PdfWriteError::NoPages)
+        );
+        let bad = PdfPage {
+            width: 0.0,
+            height: 10.0,
+            ops: Vec::new(),
+        };
+        assert_eq!(
+            MinimalPdfWriter.write(&[bad], "x"),
+            Err(PdfWriteError::BadPageSize)
+        );
     }
 }

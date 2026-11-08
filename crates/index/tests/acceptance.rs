@@ -1019,7 +1019,12 @@ fn req_ed_9_search_p95_at_50k_notes_is_within_budget() {
         return;
     }
     let notes: Vec<(String, String)> = (0..50_000u64)
-        .map(|i| (format!("n{i:05}.md"), regolith_markdown_testkit::notes::generate_note(i, 600).text))
+        .map(|i| {
+            (
+                format!("n{i:05}.md"),
+                regolith_markdown_testkit::notes::generate_note(i, 600).text,
+            )
+        })
         .collect();
     let source = MemorySource::default();
     for (path, text) in &notes {
@@ -1027,7 +1032,11 @@ fn req_ed_9_search_p95_at_50k_notes_is_within_budget() {
     }
     let built = std::time::Instant::now();
     let index = index_of(&source);
-    println!("index built over {} notes in {:.1} s", notes.len(), built.elapsed().as_secs_f64());
+    println!(
+        "index built over {} notes in {:.1} s",
+        notes.len(),
+        built.elapsed().as_secs_f64()
+    );
 
     // Words taken from the notes themselves, so that the searches hit something.
     let terms: Vec<String> = notes
@@ -1036,7 +1045,12 @@ fn req_ed_9_search_p95_at_50k_notes_is_within_budget() {
         .take(200)
         .filter_map(|(_, text)| {
             text.split_whitespace()
-                .map(|w| w.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase())
+                .map(|w| {
+                    w.chars()
+                        .filter(|c| c.is_alphanumeric())
+                        .collect::<String>()
+                        .to_lowercase()
+                })
                 .find(|w| w.len() >= 4)
         })
         .collect();
@@ -1044,13 +1058,20 @@ fn req_ed_9_search_p95_at_50k_notes_is_within_budget() {
     for term in &terms {
         let query = regolith_markdown_index::parse_query(term);
         let started = std::time::Instant::now();
-        let _hits = index.search(&query, &SearchOptions::default()).expect("the search runs");
+        let _hits = index
+            .search(&query, &SearchOptions::default())
+            .expect("the search runs");
         samples_ms.push(started.elapsed().as_secs_f64() * 1000.0);
     }
     samples_ms.sort_by(|a, b| a.partial_cmp(b).expect("no NaN in timings"));
     let p95 = samples_ms[((samples_ms.len() as f64) * 0.95) as usize - 1];
-    let limit = regolith_markdown_app_model::budget("search_p95_50k").expect("the search budget is in the table").limit;
-    println!("search p95 over {} searches: {p95:.2} ms (budget {limit:.0} ms)", samples_ms.len());
+    let limit = regolith_markdown_app_model::budget("search_p95_50k")
+        .expect("the search budget is in the table")
+        .limit;
+    println!(
+        "search p95 over {} searches: {p95:.2} ms (budget {limit:.0} ms)",
+        samples_ms.len()
+    );
     assert!(
         regolith_markdown_app_model::within_budget("search_p95_50k", p95) == Some(true),
         "search p95 {p95:.2} ms is over the {limit:.0} ms budget"
@@ -1066,7 +1087,9 @@ fn req_ed_9_search_p95_at_50k_notes_is_within_budget() {
 #[test]
 fn req_ed_9_switcher_p95_at_50k_names_is_within_budget() {
     if std::env::var_os("REGOLITH_BENCH").is_none() {
-        println!("REQ-ED-9 switcher benchmark skipped: set REGOLITH_BENCH=1 and run in release mode");
+        println!(
+            "REQ-ED-9 switcher benchmark skipped: set REGOLITH_BENCH=1 and run in release mode"
+        );
         return;
     }
     let names: Vec<String> = (0..50_000u64)
@@ -1080,7 +1103,9 @@ fn req_ed_9_switcher_p95_at_50k_names_is_within_budget() {
             let started = std::time::Instant::now();
             let mut rows: Vec<(u32, &str)> = names
                 .iter()
-                .filter_map(|n| regolith_markdown_index::switch_match_score(prefix, n).map(|s| (s, n.as_str())))
+                .filter_map(|n| {
+                    regolith_markdown_index::switch_match_score(prefix, n).map(|s| (s, n.as_str()))
+                })
                 .collect();
             rows.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
             let _shown = rows.len().min(50);
@@ -1089,8 +1114,13 @@ fn req_ed_9_switcher_p95_at_50k_names_is_within_budget() {
     }
     samples_ms.sort_by(|a, b| a.partial_cmp(b).expect("no NaN in timings"));
     let p95 = samples_ms[((samples_ms.len() as f64) * 0.95) as usize - 1];
-    let limit = regolith_markdown_app_model::budget("switcher_p95_50k").expect("the switcher budget is in the table").limit;
-    println!("switcher p95 over {} keystrokes: {p95:.2} ms (budget {limit:.0} ms)", samples_ms.len());
+    let limit = regolith_markdown_app_model::budget("switcher_p95_50k")
+        .expect("the switcher budget is in the table")
+        .limit;
+    println!(
+        "switcher p95 over {} keystrokes: {p95:.2} ms (budget {limit:.0} ms)",
+        samples_ms.len()
+    );
     assert!(
         regolith_markdown_app_model::within_budget("switcher_p95_50k", p95) == Some(true),
         "switcher p95 {p95:.2} ms is over the {limit:.0} ms budget"
@@ -1106,7 +1136,9 @@ fn req_ed_9_switcher_p95_at_50k_names_is_within_budget() {
 #[test]
 fn req_ed_9_index_build_at_10k_notes_is_within_budget() {
     if std::env::var_os("REGOLITH_BENCH").is_none() {
-        println!("REQ-ED-9 index build benchmark skipped: set REGOLITH_BENCH=1 and run in release mode");
+        println!(
+            "REQ-ED-9 index build benchmark skipped: set REGOLITH_BENCH=1 and run in release mode"
+        );
         return;
     }
     let source = MemorySource::default();
@@ -1118,7 +1150,9 @@ fn req_ed_9_index_build_at_10k_notes_is_within_budget() {
     let index = index_of(&source);
     let seconds = started.elapsed().as_secs_f64();
     let count = index.notes().len();
-    let limit = regolith_markdown_app_model::budget("index_build_10k").expect("the index budget is in the table").limit;
+    let limit = regolith_markdown_app_model::budget("index_build_10k")
+        .expect("the index budget is in the table")
+        .limit;
     println!("index built over {count} notes in {seconds:.2} s (budget {limit:.0} s)");
     assert_eq!(count, 10_000, "every note is in the index");
     assert!(
@@ -1137,7 +1171,9 @@ fn req_ed_9_index_build_at_10k_notes_is_within_budget() {
 #[test]
 fn req_ed_9_file_change_is_searchable_within_budget() {
     if std::env::var_os("REGOLITH_BENCH").is_none() {
-        println!("REQ-ED-9 file change benchmark skipped: set REGOLITH_BENCH=1 and run in release mode");
+        println!(
+            "REQ-ED-9 file change benchmark skipped: set REGOLITH_BENCH=1 and run in release mode"
+        );
         return;
     }
     let source = MemorySource::default();
@@ -1149,17 +1185,28 @@ fn req_ed_9_file_change_is_searchable_within_budget() {
     let word = "zyxwvuniquemarker";
     // A word that no generated note contains, so the search can only find the changed file.
     let before = index
-        .search(&regolith_markdown_index::parse_query(word), &SearchOptions::default())
+        .search(
+            &regolith_markdown_index::parse_query(word),
+            &SearchOptions::default(),
+        )
         .expect("the search runs");
     assert!(before.is_empty(), "the marker is not in the index yet");
     let started = std::time::Instant::now();
-    source.set("n00042.md", &format!("# Changed\n\nA line with {word} in it.\n"));
+    source.set(
+        "n00042.md",
+        &format!("# Changed\n\nA line with {word} in it.\n"),
+    );
     index.reconcile().expect("the reconcile runs");
     let hits = index
-        .search(&regolith_markdown_index::parse_query(word), &SearchOptions::default())
+        .search(
+            &regolith_markdown_index::parse_query(word),
+            &SearchOptions::default(),
+        )
         .expect("the search runs");
     let seconds = started.elapsed().as_secs_f64();
-    let limit = regolith_markdown_app_model::budget("file_change_searchable").expect("the budget is in the table").limit;
+    let limit = regolith_markdown_app_model::budget("file_change_searchable")
+        .expect("the budget is in the table")
+        .limit;
     println!("change to searchable in {seconds:.3} s (budget {limit:.0} s)");
     assert!(
         hits.iter().any(|h| h.path == "n00042.md"),
@@ -1170,4 +1217,3 @@ fn req_ed_9_file_change_is_searchable_within_budget() {
         "the change took {seconds:.3} s to become searchable, over the {limit:.0} s budget"
     );
 }
-

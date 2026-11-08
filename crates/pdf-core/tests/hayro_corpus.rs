@@ -19,7 +19,11 @@ fn corpus() -> PathBuf {
 }
 
 fn variant(debug: &str) -> String {
-    debug.split(['(', ' ', '{']).next().unwrap_or(debug).to_string()
+    debug
+        .split(['(', ' ', '{'])
+        .next()
+        .unwrap_or(debug)
+        .to_string()
 }
 
 fn outcome(bytes: &[u8]) -> String {
@@ -30,7 +34,9 @@ fn outcome(bytes: &[u8]) -> String {
                 return "ok:no pages".to_string();
             }
             match doc.render(0, 0.5) {
-                Ok(image) if image.rgba.len() == (image.width * image.height * 4) as usize => "ok".to_string(),
+                Ok(image) if image.rgba.len() == (image.width * image.height * 4) as usize => {
+                    "ok".to_string()
+                }
                 Ok(_) => "error:render:wrong buffer size".to_string(),
                 Err(e) => format!("error:render:{}", variant(&format!("{e:?}"))),
             }
@@ -48,7 +54,11 @@ fn req_pdf_1_every_corpus_file_draws_or_fails_with_a_reason() {
         .filter(|n| n.ends_with(".pdf"))
         .collect();
     files.sort();
-    assert!(files.len() >= 100, "the corpus is there: {} files", files.len());
+    assert!(
+        files.len() >= 100,
+        "the corpus is there: {} files",
+        files.len()
+    );
 
     let mut now: BTreeMap<String, String> = BTreeMap::new();
     for name in &files {
@@ -56,11 +66,16 @@ fn req_pdf_1_every_corpus_file_draws_or_fails_with_a_reason() {
         now.insert(name.clone(), outcome(&bytes));
     }
     let ok = now.values().filter(|v| v.starts_with("ok")).count();
-    println!("REQ-PDF-1: {} files, {ok} draw, {} fail with a reason", files.len(), files.len() - ok);
+    println!(
+        "REQ-PDF-1: {} files, {ok} draw, {} fail with a reason",
+        files.len(),
+        files.len() - ok
+    );
 
     let baseline_path = dir.join("baseline.txt");
     let render_table = |m: &BTreeMap<String, String>| {
-        let mut out = String::from("# What the renderer did with each corpus file when this was accepted.\n");
+        let mut out =
+            String::from("# What the renderer did with each corpus file when this was accepted.\n");
         for (k, v) in m {
             out.push_str(&format!("{k}\t{v}\n"));
         }
@@ -80,10 +95,15 @@ fn req_pdf_1_every_corpus_file_draws_or_fails_with_a_reason() {
         .collect();
     let regressions: Vec<String> = now
         .iter()
-        .filter(|(k, v)| before.get(*k).is_some_and(|b| b.starts_with("ok")) && !v.starts_with("ok"))
+        .filter(|(k, v)| {
+            before.get(*k).is_some_and(|b| b.starts_with("ok")) && !v.starts_with("ok")
+        })
         .map(|(k, v)| format!("{k}: {v}"))
         .collect();
-    assert!(regressions.is_empty(), "files that used to draw and no longer do: {regressions:#?}");
+    assert!(
+        regressions.is_empty(),
+        "files that used to draw and no longer do: {regressions:#?}"
+    );
 }
 
 #[test]

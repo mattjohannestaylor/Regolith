@@ -88,7 +88,11 @@ fn pseudo(text: &str) -> String {
 pub(crate) fn pseudo_localize(catalog: &Catalog) -> Catalog {
     Catalog {
         locale: "en-XA".to_string(),
-        messages: catalog.messages.iter().map(|(k, v)| (k.clone(), pseudo(v))).collect(),
+        messages: catalog
+            .messages
+            .iter()
+            .map(|(k, v)| (k.clone(), pseudo(v)))
+            .collect(),
     }
 }
 
@@ -101,8 +105,15 @@ pub(crate) fn missing(base: &Catalog, other: &Catalog) -> Vec<String> {
 }
 
 pub(crate) fn is_rtl(locale: &str) -> bool {
-    let primary = locale.split(['-', '_']).next().unwrap_or("").to_ascii_lowercase();
-    matches!(primary.as_str(), "ar" | "he" | "fa" | "ur" | "ps" | "sd" | "yi" | "ug" | "dv")
+    let primary = locale
+        .split(['-', '_'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        primary.as_str(),
+        "ar" | "he" | "fa" | "ur" | "ps" | "sd" | "yi" | "ug" | "dv"
+    )
 }
 
 #[cfg(test)]
@@ -118,6 +129,10 @@ mod tests {
     fn accents_cover_every_letter() {
         let lower_count = "áƀçðéƒĝĥíĵķĺɱñóþɋŕšţúṽŵẋýž".chars().count();
         assert_eq!(lower_count, 26);
-        assert!(!pseudo("Open {name}").chars().any(|c| c.is_ascii_alphabetic() && c != 'n' && c != 'a' && c != 'm' && c != 'e'));
+        assert!(
+            !pseudo("Open {name}")
+                .chars()
+                .any(|c| c.is_ascii_alphabetic() && c != 'n' && c != 'a' && c != 'm' && c != 'e')
+        );
     }
 }

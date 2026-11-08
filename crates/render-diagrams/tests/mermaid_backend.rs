@@ -17,9 +17,15 @@ fn a_flowchart_renders_to_a_vector_document_with_a_size() {
     let backend = MermaidBackend;
     for dark in [false, true] {
         let out = backend
-            .render_mermaid("flowchart LR\n  A[Start] --> B{Choice}\n  B --> C[End]", &theme(dark))
+            .render_mermaid(
+                "flowchart LR\n  A[Start] --> B{Choice}\n  B --> C[End]",
+                &theme(dark),
+            )
             .expect("renders");
-        assert!(out.svg.contains("<svg"), "SVG text, never a bitmap (REQ-DGM-1)");
+        assert!(
+            out.svg.contains("<svg"),
+            "SVG text, never a bitmap (REQ-DGM-1)"
+        );
         assert!(out.width > 0.0 && out.height > 0.0);
         assert_eq!(out.baseline, None);
         assert!(!out.svg.contains("data:image/png"), "no embedded bitmap");
@@ -32,7 +38,10 @@ fn nonsense_is_an_error_to_show_not_a_crash() {
     let err = backend
         .render_mermaid("%%%% definitely not mermaid %%%%", &theme(false))
         .expect_err("not a diagram");
-    assert!(matches!(err.kind, ErrorKind::Syntax | ErrorKind::Unsupported | ErrorKind::Internal));
+    assert!(matches!(
+        err.kind,
+        ErrorKind::Syntax | ErrorKind::Unsupported | ErrorKind::Internal
+    ));
     assert!(!err.message.is_empty());
 }
 
@@ -43,6 +52,8 @@ fn the_backend_has_a_stable_name_for_the_cache_key() {
 
 #[test]
 fn math_is_reported_unsupported_until_a_backend_exists() {
-    let err = MermaidBackend.render_math("x^2", false, &theme(false)).expect_err("not yet");
+    let err = MermaidBackend
+        .render_math("x^2", false, &theme(false))
+        .expect_err("not yet");
     assert_eq!(err.kind, ErrorKind::Unsupported);
 }

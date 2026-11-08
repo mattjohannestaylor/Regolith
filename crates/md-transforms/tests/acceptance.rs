@@ -18,7 +18,8 @@ use regolith_markdown_testkit::rng::{DEFAULT_SEED, Rng};
 use regolith_markdown_text_buffer::Selection;
 use regolith_markdown_transforms::{
     ClipboardPayload, Command, InlineFormat, Key, ListKind, Move, PasteOptions, PasteOutcome,
-    TableCommand, TableCopyFormat, TransformError, apply_key_to_str, apply_to_str, convert_paste, copy_table,
+    TableCommand, TableCopyFormat, TransformError, apply_key_to_str, apply_to_str, convert_paste,
+    copy_table,
 };
 
 // ---- helpers ------------------------------------------------------------------------------------
@@ -999,7 +1000,11 @@ fn req_tbl_2_enter_moves_down_a_row() {
     assert_eq!(cell_at(&text, s.head), (2, 1), "same column, next row");
     let (text, s) = key(Key::Enter, T, caret_in_cell(T, 0, 0));
     assert_eq!(text, T);
-    assert_eq!(cell_at(&text, s.head), (1, 0), "from the header into the first body row");
+    assert_eq!(
+        cell_at(&text, s.head),
+        (1, 0),
+        "from the header into the first body row"
+    );
 }
 
 #[test]
@@ -1018,7 +1023,11 @@ fn req_tbl_2_shift_enter_scaffolds_the_delimiter_and_a_body_row() {
     let (text, s) = key(Key::ShiftEnter, typed, Selection::caret(8));
     assert_eq!(grid(&text), g(&[&["Name", "Age"], &["", ""]]));
     assert_eq!(parse_table(&text).delimiter.map(|d| d.len()), Some(2));
-    assert_eq!(cell_at(&text, s.head), (1, 0), "the caret lands in the first body cell");
+    assert_eq!(
+        cell_at(&text, s.head),
+        (1, 0),
+        "the caret lands in the first body cell"
+    );
     // A header typed without outer pipes works too.
     let (text, _) = key(Key::ShiftEnter, "Name | Age", Selection::caret(2));
     assert_eq!(grid(&text), g(&[&["Name", "Age"], &["", ""]]));
@@ -1037,7 +1046,7 @@ fn req_tbl_2_shift_enter_has_no_smart_meaning_elsewhere() {
 
 #[test]
 fn req_tbl_3_typing_a_header_cell_grows_the_delimiter_and_body_rows() {
-    let at = T.find('\n').expect("header line") ;
+    let at = T.find('\n').expect("header line");
     // A space after the closing pipe adds no cell: the character is inserted as usual.
     not_applicable(Key::Char(' '), T, Selection::caret(at));
     let (text, s) = type_text(T, at, " C");
@@ -1071,8 +1080,15 @@ fn req_tbl_3_growing_by_any_number_of_cells_keeps_the_grid_rectangular() {
         expected += 1;
         let rows = grid(&text);
         assert!(rows.iter().all(|r| r.len() == expected), "{text:?}");
-        assert_eq!(parse_table(&text).delimiter.map(|d| d.len()), Some(expected));
-        assert_eq!(rows[1][..2], ["1".to_string(), "2".to_string()], "body cells survive");
+        assert_eq!(
+            parse_table(&text).delimiter.map(|d| d.len()),
+            Some(expected)
+        );
+        assert_eq!(
+            rows[1][..2],
+            ["1".to_string(), "2".to_string()],
+            "body cells survive"
+        );
     }
 }
 
@@ -1087,7 +1103,11 @@ fn req_tbl_3_backspace_on_a_fresh_empty_row_removes_it() {
     let with_empty = "| A | B |\n|---|---|\n| 1 | 2 |\n|   |   |\n";
     let (text, s) = key(Key::Backspace, with_empty, caret_in_cell(with_empty, 2, 1));
     assert_eq!(text, "| A | B |\n|---|---|\n| 1 | 2 |\n");
-    assert_eq!(cell_at(&text, s.head), (1, 1), "the caret goes to the row above");
+    assert_eq!(
+        cell_at(&text, s.head),
+        (1, 1),
+        "the caret goes to the row above"
+    );
     // Without a final line break the break before the row goes instead.
     let bare = "| A | B |\n|---|---|\n| 1 | 2 |\n|   |   |";
     let (text, _) = key(Key::Backspace, bare, caret_in_cell(bare, 2, 0));
@@ -1105,13 +1125,29 @@ fn req_cmd_3_smart_enter_continues_and_ends_lists() {
     let (text, s) = key(Key::Enter, "- [x] a", Selection::caret(7));
     assert_eq!((text.as_str(), s.head), ("- [x] a\n- [ ] ", 14));
     let (text, s) = key(Key::Enter, "- ab", Selection::caret(3));
-    assert_eq!((text.as_str(), s.head), ("- a\n- b", 6), "the text after the caret moves down");
+    assert_eq!(
+        (text.as_str(), s.head),
+        ("- a\n- b", 6),
+        "the text after the caret moves down"
+    );
     let (text, s) = key(Key::Enter, "- a\n- ", Selection::caret(6));
-    assert_eq!((text.as_str(), s.head), ("- a\n", 4), "an empty top-level item drops its marker");
+    assert_eq!(
+        (text.as_str(), s.head),
+        ("- a\n", 4),
+        "an empty top-level item drops its marker"
+    );
     let (text, s) = key(Key::Enter, "- a\n  - ", Selection::caret(8));
-    assert_eq!((text.as_str(), s.head), ("- a\n- ", 6), "an empty nested item outdents");
+    assert_eq!(
+        (text.as_str(), s.head),
+        ("- a\n- ", 6),
+        "an empty nested item outdents"
+    );
     let (text, s) = key(Key::Enter, "  * a", Selection::caret(5));
-    assert_eq!((text.as_str(), s.head), ("  * a\n  * ", 10), "indent and marker character are kept");
+    assert_eq!(
+        (text.as_str(), s.head),
+        ("  * a\n  * ", 10),
+        "indent and marker character are kept"
+    );
 }
 
 #[test]
@@ -1163,10 +1199,15 @@ fn req_tbl_8_formula_text_is_never_evaluated_or_rewritten() {
     ] {
         let (text, _) = table_cmd(sheet, at, command);
         assert!(
-            grid(&text).iter().any(|row| row.iter().any(|c| c == "=SUM(B2:B3)")),
+            grid(&text)
+                .iter()
+                .any(|row| row.iter().any(|c| c == "=SUM(B2:B3)")),
             "{command:?} changed the formula cell: {text:?}"
         );
-        assert!(!text.contains("<!--"), "no formula comment is ever written: {text:?}");
+        assert!(
+            !text.contains("<!--"),
+            "no formula comment is ever written: {text:?}"
+        );
     }
     let outcome = convert_paste(
         &ClipboardPayload {
@@ -1178,7 +1219,10 @@ fn req_tbl_8_formula_text_is_never_evaluated_or_rewritten() {
     );
     match outcome {
         PasteOutcome::Converted(table) => {
-            assert!(table.contains("=1+1") && table.contains("=A1*2"), "{table:?}");
+            assert!(
+                table.contains("=1+1") && table.contains("=A1*2"),
+                "{table:?}"
+            );
         }
         other => panic!("expected a table: {other:?}"),
     }

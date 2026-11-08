@@ -294,14 +294,9 @@ impl Buffer {
             last_is_space: ins.chars().last().is_some_and(char::is_whitespace),
         });
         let join = match (&tx.typing, self.open_typing) {
-            (Some((pos, ins)), true) => {
-                self.undo
-                    .last()
-                    .and_then(|s| s.run)
-                    .is_some_and(|r| {
-                        r.next_pos == *pos && !(r.last_is_space && starts_with_non_space(ins))
-                    })
-            }
+            (Some((pos, ins)), true) => self.undo.last().and_then(|s| s.run).is_some_and(|r| {
+                r.next_pos == *pos && !(r.last_is_space && starts_with_non_space(ins))
+            }),
             _ => false,
         };
         self.open_typing = new_run.is_some();

@@ -390,9 +390,13 @@ impl TextPattern {
     /// messages that name the problem.
     pub fn compile(pattern: &str) -> Result<TextPattern, String> {
         if pattern.chars().count() > MAX_PATTERN_CHARS {
-            return Err(format!("the pattern is longer than {MAX_PATTERN_CHARS} characters"));
+            return Err(format!(
+                "the pattern is longer than {MAX_PATTERN_CHARS} characters"
+            ));
         }
-        Ok(TextPattern { re: crate::regex::Regex::new(pattern)? })
+        Ok(TextPattern {
+            re: crate::regex::Regex::new(pattern)?,
+        })
     }
 
     /// Whether the pattern matches anywhere in the first [`MAX_MATCH_CHARS`] characters of `text`.

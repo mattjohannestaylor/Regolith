@@ -12,22 +12,40 @@ use regolith_markdown_blocks::query::*;
 use regolith_markdown_tasks::{Date, IndexedTask, Priority, Task, Weekday};
 use regolith_markdown_testkit::rng::{DEFAULT_SEED, Rng};
 
-const TODAY: Date = Date { year: 2026, month: 10, day: 29 };
+const TODAY: Date = Date {
+    year: 2026,
+    month: 10,
+    day: 29,
+};
 
 fn clock() -> Clock {
-    Clock::from_unix(days_from_date(TODAY) * 86_400 + 12 * 3600, 0, Weekday::Monday)
+    Clock::from_unix(
+        days_from_date(TODAY) * 86_400 + 12 * 3600,
+        0,
+        Weekday::Monday,
+    )
 }
 
 /// A date from days since the epoch, by the tasks crate's own arithmetic.
 fn date_of(secs: i64) -> Date {
-    Date { year: 1970, month: 1, day: 1 }.add_days(secs.div_euclid(86_400))
+    Date {
+        year: 1970,
+        month: 1,
+        day: 1,
+    }
+    .add_days(secs.div_euclid(86_400))
 }
 
 const TAG_POOL: [&str; 6] = ["a", "a/b", "a/b/c", "d", "e", "ab"];
-const WORDS: [&str; 8] = ["alpha", "beta", "gamma", "delta", "report", "call", "buy", "plan"];
+const WORDS: [&str; 8] = [
+    "alpha", "beta", "gamma", "delta", "report", "call", "buy", "plan",
+];
 
 fn gen_data(rng: &mut Rng) -> MemoryData {
-    let mut data = MemoryData { version: 1, ..Default::default() };
+    let mut data = MemoryData {
+        version: 1,
+        ..Default::default()
+    };
     let n_notes = rng.range_inclusive(20, 60);
     for i in 0..n_notes {
         let path = format!("f{}/n{:03}.md", i % 3, i);
@@ -39,14 +57,19 @@ fn gen_data(rng: &mut Rng) -> MemoryData {
         }
         let mut props = Vec::new();
         if rng.chance(1, 2) {
-            props.push(("rating".to_string(), Value::Num(rng.range_inclusive(0, 5) as f64)));
+            props.push((
+                "rating".to_string(),
+                Value::Num(rng.range_inclusive(0, 5) as f64),
+            ));
         }
         data.notes.push(NoteRow {
             name: format!("n{i:03}"),
             title: format!("n{i:03}"),
             folder: format!("f{}", i % 3),
             ext: "md".into(),
-            modified_secs: clock().now_secs - (rng.range_inclusive(0, 120) as i64) * 86_400 - rng.range_inclusive(0, 80_000) as i64,
+            modified_secs: clock().now_secs
+                - (rng.range_inclusive(0, 120) as i64) * 86_400
+                - rng.range_inclusive(0, 80_000) as i64,
             size: rng.range_inclusive(0, 5000) as u64,
             tags,
             aliases: Vec::new(),
@@ -67,7 +90,11 @@ fn gen_data(rng: &mut Rng) -> MemoryData {
         let note = &data.notes[i % data.notes.len()];
         line += 1 + rng.range_inclusive(0, 3);
         let status = *rng.pick(&[' ', ' ', ' ', 'x', '-', '/']);
-        let due = if rng.chance(2, 3) { Some(TODAY.add_days(rng.range_inclusive(0, 60) as i64 - 30)) } else { None };
+        let due = if rng.chance(2, 3) {
+            Some(TODAY.add_days(rng.range_inclusive(0, 60) as i64 - 30))
+        } else {
+            None
+        };
         let priority = match rng.range_inclusive(0, 5) {
             1 => Some(Priority::Lowest),
             2 => Some(Priority::Low),
@@ -100,18 +127,30 @@ fn gen_data(rng: &mut Rng) -> MemoryData {
             tags,
         };
         data.tasks.push(TaskItem {
-            indexed: IndexedTask { path: note.path.clone(), line, line_start: line * 30, text: format!("- [{status}] {description}"), task },
+            indexed: IndexedTask {
+                path: note.path.clone(),
+                line,
+                line_start: line * 30,
+                text: format!("- [{status}] {description}"),
+                task,
+            },
             name: note.name.clone(),
             folder: note.folder.clone(),
             heading: None,
         });
     }
-    data.tasks.sort_by(|a, b| a.indexed.path.cmp(&b.indexed.path).then(a.indexed.line.cmp(&b.indexed.line)));
+    data.tasks.sort_by(|a, b| {
+        a.indexed
+            .path
+            .cmp(&b.indexed.path)
+            .then(a.indexed.line.cmp(&b.indexed.line))
+    });
     data
 }
 
 fn has_tag(tags: &[String], t: &str) -> bool {
-    tags.iter().any(|x| x == t || x.starts_with(&format!("{t}/")))
+    tags.iter()
+        .any(|x| x == t || x.starts_with(&format!("{t}/")))
 }
 
 fn prio(p: Priority) -> f64 {
@@ -158,7 +197,10 @@ impl NC {
             NC::TagHas(t) => has_tag(&n.tags, t),
             NC::Orphan(b) => n.orphan == *b,
             NC::ModBefore(k) => date_of(n.modified_secs) < TODAY.add_days(-*k),
-            NC::RatingGte(x) => n.props.iter().any(|(k, v)| k == "rating" && matches!(v, Value::Num(r) if r >= x)),
+            NC::RatingGte(x) => n
+                .props
+                .iter()
+                .any(|(k, v)| k == "rating" && matches!(v, Value::Num(r) if r >= x)),
             NC::NoRating => !n.props.iter().any(|(k, _)| k == "rating"),
         }
     }
@@ -244,10 +286,22 @@ struct Gen<C> {
 }
 
 impl<C: Clone> Gen<C> {
-    fn make(rng: &mut Rng, mut one: impl FnMut(&mut Rng) -> C, sort_fields: &[&'static str]) -> Gen<C> {
+    fn make(
+        rng: &mut Rng,
+        mut one: impl FnMut(&mut Rng) -> C,
+        sort_fields: &[&'static str],
+    ) -> Gen<C> {
         let and = (0..rng.range_inclusive(0, 3)).map(|_| one(rng)).collect();
-        let or = if rng.chance(1, 3) { Some((one(rng), one(rng))) } else { None };
-        let not = if rng.chance(1, 4) { Some(one(rng)) } else { None };
+        let or = if rng.chance(1, 3) {
+            Some((one(rng), one(rng)))
+        } else {
+            None
+        };
+        let not = if rng.chance(1, 4) {
+            Some(one(rng))
+        } else {
+            None
+        };
         let mut sort = Vec::new();
         for _ in 0..rng.range_inclusive(0, 2) {
             let f = *rng.pick(sort_fields);
@@ -255,7 +309,13 @@ impl<C: Clone> Gen<C> {
                 sort.push((f, rng.chance(1, 2)));
             }
         }
-        Gen { and, or, not, sort, limit: rng.range_inclusive(1, 80) }
+        Gen {
+            and,
+            or,
+            not,
+            sort,
+            limit: rng.range_inclusive(1, 80),
+        }
     }
 
     fn yaml(&self, source: &str, cond: impl Fn(&C) -> String) -> String {
@@ -276,7 +336,17 @@ impl<C: Clone> Gen<C> {
             }
         }
         if !self.sort.is_empty() {
-            let keys: Vec<String> = self.sort.iter().map(|(f, d)| if *d { format!("-{f}") } else { (*f).to_string() }).collect();
+            let keys: Vec<String> = self
+                .sort
+                .iter()
+                .map(|(f, d)| {
+                    if *d {
+                        format!("-{f}")
+                    } else {
+                        (*f).to_string()
+                    }
+                })
+                .collect();
             s.push_str(&format!("sort: [{}]\n", keys.join(", ")));
         }
         s.push_str(&format!("limit: {}\n", self.limit));
@@ -284,7 +354,9 @@ impl<C: Clone> Gen<C> {
     }
 
     fn holds(&self, test: impl Fn(&C) -> bool) -> bool {
-        self.and.iter().all(&test) && self.or.as_ref().is_none_or(|(a, b)| test(a) || test(b)) && self.not.as_ref().is_none_or(|c| !test(c))
+        self.and.iter().all(&test)
+            && self.or.as_ref().is_none_or(|(a, b)| test(a) || test(b))
+            && self.not.as_ref().is_none_or(|c| !test(c))
     }
 }
 
@@ -301,8 +373,16 @@ fn cmp_opt<T: PartialOrd>(a: Option<T>, b: Option<T>, desc: bool) -> Ordering {
 }
 
 fn evaluate_query(src: &str, data: &MemoryData) -> QueryResult {
-    let q = parse_query(src).unwrap_or_else(|e| panic!("the generated query must parse:\n{src}\n{e}"));
-    evaluate(&q, data, &clock(), &Budget::scan_only(MAX_SCAN), &AtomicBool::new(false)).unwrap_or_else(|e| panic!("{src}\n{e}"))
+    let q =
+        parse_query(src).unwrap_or_else(|e| panic!("the generated query must parse:\n{src}\n{e}"));
+    evaluate(
+        &q,
+        data,
+        &clock(),
+        &Budget::scan_only(MAX_SCAN),
+        &AtomicBool::new(false),
+    )
+    .unwrap_or_else(|e| panic!("{src}\n{e}"))
 }
 
 fn result_ids(r: &QueryResult) -> Vec<String> {
@@ -328,12 +408,20 @@ fn req_qry_13_the_evaluator_agrees_with_a_naive_reference_on_generated_vaults_an
             // notes
             let g = Gen::make(&mut rng, NC::generate, &["name", "size", "modified"]);
             let src = g.yaml("notes", NC::yaml);
-            let mut rows: Vec<&NoteRow> = data.notes.iter().filter(|n| g.holds(|c| c.test(n))).collect();
+            let mut rows: Vec<&NoteRow> = data
+                .notes
+                .iter()
+                .filter(|n| g.holds(|c| c.test(n)))
+                .collect();
             let matched = rows.len();
             rows.sort_by(|a, b| {
                 for (f, desc) in &g.sort {
                     let o = match *f {
-                        "name" => cmp_opt(Some(a.name.to_lowercase()), Some(b.name.to_lowercase()), *desc),
+                        "name" => cmp_opt(
+                            Some(a.name.to_lowercase()),
+                            Some(b.name.to_lowercase()),
+                            *desc,
+                        ),
                         "size" => cmp_opt(Some(a.size), Some(b.size), *desc),
                         _ => cmp_opt(Some(a.modified_secs), Some(b.modified_secs), *desc),
                     };
@@ -354,13 +442,25 @@ fn req_qry_13_the_evaluator_agrees_with_a_naive_reference_on_generated_vaults_an
             // tasks
             let g = Gen::make(&mut rng, TC::generate, &["due", "priority"]);
             let src = g.yaml("tasks", TC::yaml);
-            let mut rows: Vec<&TaskItem> = data.tasks.iter().filter(|t| g.holds(|c| c.test(t))).collect();
+            let mut rows: Vec<&TaskItem> = data
+                .tasks
+                .iter()
+                .filter(|t| g.holds(|c| c.test(t)))
+                .collect();
             let matched = rows.len();
             rows.sort_by(|a, b| {
                 for (f, desc) in &g.sort {
                     let o = match *f {
-                        "due" => cmp_opt(a.indexed.task.due.map(|d| (d.year, d.month, d.day)), b.indexed.task.due.map(|d| (d.year, d.month, d.day)), *desc),
-                        _ => cmp_opt(a.indexed.task.priority.map(prio), b.indexed.task.priority.map(prio), *desc),
+                        "due" => cmp_opt(
+                            a.indexed.task.due.map(|d| (d.year, d.month, d.day)),
+                            b.indexed.task.due.map(|d| (d.year, d.month, d.day)),
+                            *desc,
+                        ),
+                        _ => cmp_opt(
+                            a.indexed.task.priority.map(prio),
+                            b.indexed.task.priority.map(prio),
+                            *desc,
+                        ),
                     };
                     if o != Ordering::Equal {
                         return o;
@@ -369,7 +469,10 @@ fn req_qry_13_the_evaluator_agrees_with_a_naive_reference_on_generated_vaults_an
                 Ordering::Equal
             });
             rows.truncate(g.limit);
-            let want: Vec<String> = rows.iter().map(|t| format!("{}:{}", t.indexed.path, t.indexed.line)).collect();
+            let want: Vec<String> = rows
+                .iter()
+                .map(|t| format!("{}:{}", t.indexed.path, t.indexed.line))
+                .collect();
             let got = evaluate_query(&src, &data);
             assert_eq!(result_ids(&got), want, "round {round}\n{src}");
             assert_eq!(got.total, matched, "round {round}\n{src}");
@@ -378,14 +481,20 @@ fn req_qry_13_the_evaluator_agrees_with_a_naive_reference_on_generated_vaults_an
         }
     }
     assert_eq!(checked, 1200);
-    assert!(non_empty > 300, "the generated queries must select something often enough to mean something ({non_empty})");
+    assert!(
+        non_empty > 300,
+        "the generated queries must select something often enough to mean something ({non_empty})"
+    );
 }
 
 #[test]
 fn req_qry_13_grouped_counts_agree_with_a_plain_count_per_group() {
     let mut rng = Rng::derive(DEFAULT_SEED, "qry13-groups");
     let data = gen_data(&mut rng);
-    let r = evaluate_query("from: tasks\nview: table\ngroup: status\nlimit: 5000\n", &data);
+    let r = evaluate_query(
+        "from: tasks\nview: table\ngroup: status\nlimit: 5000\n",
+        &data,
+    );
     let mut want = std::collections::BTreeMap::new();
     for t in &data.tasks {
         let word = match t.indexed.task.status {
@@ -404,7 +513,10 @@ fn req_qry_13_grouped_counts_agree_with_a_plain_count_per_group() {
         })
         .collect();
     let expected: Vec<(String, f64)> = want.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-    assert_eq!(got, expected, "BTreeMap order is the folded text order of these ASCII words");
+    assert_eq!(
+        got, expected,
+        "BTreeMap order is the folded text order of these ASCII words"
+    );
     let sizes = evaluate_query("from: notes\nview: count\ncolumns: [sum(size)]\n", &data);
     let total: u64 = data.notes.iter().map(|n| n.size).sum();
     assert_eq!(sizes.count, Some(Cell::Number(total as f64)));

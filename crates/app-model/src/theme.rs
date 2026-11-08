@@ -8,7 +8,11 @@ use crate::tomlite::{self, Line};
 
 fn channel(c: u8) -> f64 {
     let c = f64::from(c) / 255.0;
-    if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    if c <= 0.03928 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 fn luminance(c: Rgba) -> f64 {
@@ -63,7 +67,8 @@ pub(crate) fn validate(theme: &Theme) -> Vec<ThemeProblem> {
             }
         }
     }
-    let ascending = |v: &[f32]| v.len() == 5 && v.iter().all(|x| *x > 0.0) && v.windows(2).all(|w| w[0] < w[1]);
+    let ascending =
+        |v: &[f32]| v.len() == 5 && v.iter().all(|x| *x > 0.0) && v.windows(2).all(|w| w[0] < w[1]);
     if !ascending(&theme.type_scale) {
         out.push(ThemeProblem::BadScale("type_scale".to_string()));
     }
@@ -121,24 +126,48 @@ pub(crate) fn builtin() -> Vec<Theme> {
             "light",
             ThemeKind::Light,
             [
-                "#ffffff", "#f5f5f5", "#1a1a1a", "#595959", "#0b5fff", "#d0d0d0", "#b3d4ff80",
-                "#0b5fff", "#b00020", "#0b5fff",
+                "#ffffff",
+                "#f5f5f5",
+                "#1a1a1a",
+                "#595959",
+                "#0b5fff",
+                "#d0d0d0",
+                "#b3d4ff80",
+                "#0b5fff",
+                "#b00020",
+                "#0b5fff",
             ],
         ),
         theme(
             "dark",
             ThemeKind::Dark,
             [
-                "#1e1e1e", "#252526", "#e6e6e6", "#a0a0a0", "#6ea8ff", "#3c3c3c", "#264f78b0",
-                "#6ea8ff", "#ff6b6b", "#6ea8ff",
+                "#1e1e1e",
+                "#252526",
+                "#e6e6e6",
+                "#a0a0a0",
+                "#6ea8ff",
+                "#3c3c3c",
+                "#264f78b0",
+                "#6ea8ff",
+                "#ff6b6b",
+                "#6ea8ff",
             ],
         ),
         theme(
             "high-contrast",
             ThemeKind::HighContrast,
             [
-                "#000000", "#0a0a0a", "#ffffff", "#e0e0e0", "#ffd700", "#ffffff", "#1aebff80",
-                "#66b3ff", "#ff8080", "#ffd700",
+                "#000000",
+                "#0a0a0a",
+                "#ffffff",
+                "#e0e0e0",
+                "#ffd700",
+                "#ffffff",
+                "#1aebff80",
+                "#66b3ff",
+                "#ff8080",
+                "#ffd700",
             ],
         ),
     ]
@@ -149,7 +178,9 @@ fn parse_color(s: &str) -> Result<Rgba, ThemeError> {
         .strip_prefix('#')
         .ok_or_else(|| ThemeError::Parse(format!("{s:?} is not a colour like #rrggbb")))?;
     if (h.len() != 6 && h.len() != 8) || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(ThemeError::Parse(format!("{s:?} is not a colour like #rrggbb")));
+        return Err(ThemeError::Parse(format!(
+            "{s:?} is not a colour like #rrggbb"
+        )));
     }
     Ok(rgba(s))
 }
@@ -164,7 +195,9 @@ fn floats(v: &Value) -> Result<Vec<f32>, ThemeError> {
                 _ => Err(ThemeError::Parse("a scale holds numbers".to_string())),
             })
             .collect(),
-        _ => Err(ThemeError::Parse("a scale is a list of numbers".to_string())),
+        _ => Err(ThemeError::Parse(
+            "a scale is a list of numbers".to_string(),
+        )),
     }
 }
 
@@ -198,7 +231,9 @@ pub(crate) fn from_toml(text: &str) -> Result<Theme, ThemeError> {
                 ("", "code_theme", Value::Str(s)) => t.code_theme = s.clone(),
                 ("", "type_scale", v) => t.type_scale = floats(v)?,
                 ("", "spacing_scale", v) => t.spacing_scale = floats(v)?,
-                ("colors", name, Value::Str(s)) => t.colors.push((name.to_string(), parse_color(s)?)),
+                ("colors", name, Value::Str(s)) => {
+                    t.colors.push((name.to_string(), parse_color(s)?))
+                }
                 ("colors", name, _) => {
                     return Err(ThemeError::Parse(format!("colour {name} needs a string")));
                 }
@@ -207,7 +242,9 @@ pub(crate) fn from_toml(text: &str) -> Result<Theme, ThemeError> {
         }
     }
     if t.id.is_empty() || !has_kind {
-        return Err(ThemeError::Parse("a theme needs an id and a kind".to_string()));
+        return Err(ThemeError::Parse(
+            "a theme needs an id and a kind".to_string(),
+        ));
     }
     Ok(t)
 }
@@ -237,10 +274,25 @@ mod tests {
 
     #[test]
     fn contrast_matches_the_textbook() {
-        let black = Rgba { r: 0, g: 0, b: 0, a: 255 };
-        let white = Rgba { r: 255, g: 255, b: 255, a: 255 };
+        let black = Rgba {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 255,
+        };
+        let white = Rgba {
+            r: 255,
+            g: 255,
+            b: 255,
+            a: 255,
+        };
         assert!((contrast(black, white) - 21.0).abs() < 1e-6);
-        let grey = Rgba { r: 0x77, g: 0x77, b: 0x77, a: 255 };
+        let grey = Rgba {
+            r: 0x77,
+            g: 0x77,
+            b: 0x77,
+            a: 255,
+        };
         assert!((contrast(grey, white) - 4.48).abs() < 0.01);
     }
 

@@ -55,7 +55,11 @@ fn fnv(parts: &[&[u8]]) -> u64 {
 pub(crate) fn key_of(source: &DiagramSource, theme: &Theme, backend: &str) -> String {
     let (kind, text, display) = match source {
         DiagramSource::Mermaid(s) => ("mermaid", s.as_str(), ""),
-        DiagramSource::Math { tex, display } => ("math", tex.as_str(), if *display { "display" } else { "inline" }),
+        DiagramSource::Math { tex, display } => (
+            "math",
+            tex.as_str(),
+            if *display { "display" } else { "inline" },
+        ),
     };
     format!(
         "{:016x}",
@@ -80,18 +84,26 @@ fn timeout_error(ms: u64) -> RenderError {
     }
 }
 
-fn render_with_timeout(backend: &Arc<dyn Renderer>, request: &RenderRequest, timeout_ms: u64) -> Result<Rendered, RenderError> {
+fn render_with_timeout(
+    backend: &Arc<dyn Renderer>,
+    request: &RenderRequest,
+    timeout_ms: u64,
+) -> Result<Rendered, RenderError> {
     let (tx, rx) = channel();
     let backend = backend.clone();
     let request = request.clone();
     // The render runs on its own thread so that a slow one can be given up on; its late result is dropped.
-    let spawned = std::thread::Builder::new().name("regolith-diagram".to_string()).spawn(move || {
-        let result = match &request.source {
-            DiagramSource::Mermaid(s) => backend.render_mermaid(s, &request.theme),
-            DiagramSource::Math { tex, display } => backend.render_math(tex, *display, &request.theme),
-        };
-        let _ = tx.send(result);
-    });
+    let spawned = std::thread::Builder::new()
+        .name("regolith-diagram".to_string())
+        .spawn(move || {
+            let result = match &request.source {
+                DiagramSource::Mermaid(s) => backend.render_mermaid(s, &request.theme),
+                DiagramSource::Math { tex, display } => {
+                    backend.render_math(tex, *display, &request.theme)
+                }
+            };
+            let _ = tx.send(result);
+        });
     if spawned.is_err() {
         return Err(RenderError {
             kind: ErrorKind::Internal,
@@ -106,7 +118,10 @@ fn render_with_timeout(backend: &Arc<dyn Renderer>, request: &RenderRequest, tim
     }
 }
 
-pub(crate) fn create(backend: Arc<dyn Renderer>, options: ServiceOptions) -> Box<dyn DiagramService> {
+pub(crate) fn create(
+    backend: Arc<dyn Renderer>,
+    options: ServiceOptions,
+) -> Box<dyn DiagramService> {
     let (job_tx, job_rx) = channel::<Job>();
     let (done_tx, done_rx) = channel::<Done>();
     let job_rx = Arc::new(Mutex::new(job_rx));
@@ -154,13 +169,19 @@ pub(crate) fn create(backend: Arc<dyn Renderer>, options: ServiceOptions) -> Box
 
 fn encode(r: &Rendered) -> String {
     let baseline = r.baseline.map_or("-".to_string(), |b| format!("{b:?}"));
-    format!("{}\n{META_MARK}{:?}:{:?}:{baseline} -->\n", r.svg, r.width, r.height)
+    format!(
+        "{}\n{META_MARK}{:?}:{:?}:{baseline} -->\n",
+        r.svg, r.width, r.height
+    )
 }
 
 fn decode(text: &str) -> Option<Rendered> {
     let at = text.rfind(META_MARK)?;
     let svg = text[..at].trim_end().to_string();
-    let meta = text[at + META_MARK.len()..].trim().strip_suffix("-->")?.trim();
+    let meta = text[at + META_MARK.len()..]
+        .trim()
+        .strip_suffix("-->")?
+        .trim();
     let mut parts = meta.split(':');
     let width = parts.next()?.parse().ok()?;
     let height = parts.next()?.parse().ok()?;
@@ -178,7 +199,10 @@ fn decode(text: &str) -> Option<Rendered> {
 
 impl Service {
     fn disk_file(&self, key: &str) -> Option<PathBuf> {
-        self.options.cache_dir.as_ref().map(|d| d.join(format!("{key}.svg")))
+        self.options
+            .cache_dir
+            .as_ref()
+            .map(|d| d.join(format!("{key}.svg")))
     }
 
     fn lookup(&self, key: &str) -> Option<Rendered> {
@@ -306,17 +330,50 @@ pub(crate) fn palette() -> Vec<Snippet> {
         starter: starter.to_string(),
     };
     vec![
-        s("Flowchart", "flowchart TD\n    A[Start] --> B{Decision}\n    B -->|Yes| C[Do it]\n    B -->|No| D[Skip]\n"),
-        s("Sequence", "sequenceDiagram\n    Alice->>Bob: Hello\n    Bob-->>Alice: Hi there\n"),
-        s("Class", "classDiagram\n    class Animal {\n        +String name\n        +speak()\n    }\n    Animal <|-- Dog\n"),
-        s("State", "stateDiagram-v2\n    [*] --> Idle\n    Idle --> Running\n    Running --> [*]\n"),
-        s("Entity-relationship", "erDiagram\n    CUSTOMER ||--o{ ORDER : places\n    ORDER ||--|{ LINE_ITEM : contains\n"),
-        s("Gantt", "gantt\n    title Plan\n    dateFormat YYYY-MM-DD\n    section Work\n    First task :a1, 2026-01-01, 7d\n"),
-        s("Pie", "pie title Pets\n    \"Dogs\" : 3\n    \"Cats\" : 2\n"),
-        s("User journey", "journey\n    title My day\n    section Morning\n      Wake up: 3: Me\n"),
-        s("Git graph", "gitGraph\n    commit\n    branch feature\n    commit\n    checkout main\n    merge feature\n"),
-        s("Mindmap", "mindmap\n  root((Topic))\n    Idea one\n    Idea two\n"),
-        s("Timeline", "timeline\n    title History\n    2026 : Started\n    2027 : Shipped\n"),
+        s(
+            "Flowchart",
+            "flowchart TD\n    A[Start] --> B{Decision}\n    B -->|Yes| C[Do it]\n    B -->|No| D[Skip]\n",
+        ),
+        s(
+            "Sequence",
+            "sequenceDiagram\n    Alice->>Bob: Hello\n    Bob-->>Alice: Hi there\n",
+        ),
+        s(
+            "Class",
+            "classDiagram\n    class Animal {\n        +String name\n        +speak()\n    }\n    Animal <|-- Dog\n",
+        ),
+        s(
+            "State",
+            "stateDiagram-v2\n    [*] --> Idle\n    Idle --> Running\n    Running --> [*]\n",
+        ),
+        s(
+            "Entity-relationship",
+            "erDiagram\n    CUSTOMER ||--o{ ORDER : places\n    ORDER ||--|{ LINE_ITEM : contains\n",
+        ),
+        s(
+            "Gantt",
+            "gantt\n    title Plan\n    dateFormat YYYY-MM-DD\n    section Work\n    First task :a1, 2026-01-01, 7d\n",
+        ),
+        s(
+            "Pie",
+            "pie title Pets\n    \"Dogs\" : 3\n    \"Cats\" : 2\n",
+        ),
+        s(
+            "User journey",
+            "journey\n    title My day\n    section Morning\n      Wake up: 3: Me\n",
+        ),
+        s(
+            "Git graph",
+            "gitGraph\n    commit\n    branch feature\n    commit\n    checkout main\n    merge feature\n",
+        ),
+        s(
+            "Mindmap",
+            "mindmap\n  root((Topic))\n    Idea one\n    Idea two\n",
+        ),
+        s(
+            "Timeline",
+            "timeline\n    title History\n    2026 : Started\n    2027 : Shipped\n",
+        ),
     ]
 }
 

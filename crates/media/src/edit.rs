@@ -169,7 +169,11 @@ struct Coverage {
 impl Coverage {
     /// An empty coverage the size of `raster`.
     fn new(raster: &Raster) -> Coverage {
-        Coverage { width: raster.width, height: raster.height, hit: vec![false; raster.width as usize * raster.height as usize] }
+        Coverage {
+            width: raster.width,
+            height: raster.height,
+            hit: vec![false; raster.width as usize * raster.height as usize],
+        }
     }
 
     /// Mark a filled disc of `radius` centred on `(cx, cy)`. A pixel is inside when its centre is.
@@ -228,7 +232,11 @@ fn clip(raster: &Raster, rect: Rect) -> Option<(u32, u32, u32, u32)> {
     let y0 = rect.y.min(raster.height);
     let x1 = rect.x.saturating_add(rect.width).min(raster.width);
     let y1 = rect.y.saturating_add(rect.height).min(raster.height);
-    if x0 >= x1 || y0 >= y1 { None } else { Some((x0, y0, x1, y1)) }
+    if x0 >= x1 || y0 >= y1 {
+        None
+    } else {
+        Some((x0, y0, x1, y1))
+    }
 }
 
 /// The mean of the pixels within `r` of `x` on row `y`, clipped to the image.
@@ -254,7 +262,9 @@ fn box_horizontal(source: &Raster, x: u32, y: u32, r: i64) -> [u8; 4] {
 /// Separable box blur of a rectangle: a horizontal pass, then a vertical pass over that result. Both
 /// passes read from a copy, so the blur does not feed on itself.
 fn blur(raster: &mut Raster, rect: Rect, radius: u32) {
-    let Some((x0, y0, x1, y1)) = clip(raster, rect) else { return };
+    let Some((x0, y0, x1, y1)) = clip(raster, rect) else {
+        return;
+    };
     if radius == 0 {
         return;
     }
@@ -266,7 +276,8 @@ fn blur(raster: &mut Raster, rect: Rect, radius: u32) {
     let mut horiz = vec![[0u8; 4]; ((y1 - y0) as usize) * cols];
     for y in y0..y1 {
         for x in x0..x1 {
-            horiz[((y - y0) as usize) * cols + (x - x0) as usize] = box_horizontal(&source, x, y, r);
+            horiz[((y - y0) as usize) * cols + (x - x0) as usize] =
+                box_horizontal(&source, x, y, r);
         }
     }
     // Vertical pass into the image. Rows above or below the region are blurred horizontally on the fly.
@@ -296,7 +307,9 @@ fn blur(raster: &mut Raster, rect: Rect, radius: u32) {
 
 /// Pixelate a rectangle with blocks aligned to the rectangle's top left corner.
 fn pixelate(raster: &mut Raster, rect: Rect, block: u32) {
-    let Some((x0, y0, x1, y1)) = clip(raster, rect) else { return };
+    let Some((x0, y0, x1, y1)) = clip(raster, rect) else {
+        return;
+    };
     let block = block.max(1);
     let mut by = y0;
     while by < y1 {
@@ -383,17 +396,19 @@ fn marker(raster: &mut Raster, center: (f32, f32), number: u32, radius: f32, col
 /// Draw one annotation onto a raster, in place. Out-of-image parts are clipped.
 pub fn draw(raster: &mut Raster, annotation: &Annotation) {
     match annotation {
-        Annotation::Line { from, to, width, color } => {
+        Annotation::Line {
+            from,
+            to,
+            width,
+            color,
+        } => {
             let mut cover = Coverage::new(raster);
             cover.segment(*from, *to, *width);
             cover.paint(raster, *color);
         }
         Annotation::Rectangle { rect, width, color } => {
             let (x0, y0) = (rect.x as f32, rect.y as f32);
-            let (x1, y1) = (
-                (rect.x + rect.width) as f32,
-                (rect.y + rect.height) as f32,
-            );
+            let (x1, y1) = ((rect.x + rect.width) as f32, (rect.y + rect.height) as f32);
             let mut cover = Coverage::new(raster);
             cover.segment((x0, y0), (x1, y0), *width);
             cover.segment((x1, y0), (x1, y1), *width);
@@ -407,7 +422,8 @@ pub fn draw(raster: &mut Raster, annotation: &Annotation) {
             let cx = rect.x as f32 + rx;
             let cy = rect.y as f32 + ry;
             // One point per half pixel of circumference, so the outline has no gaps.
-            let circumference = std::f32::consts::PI * (3.0 * (rx + ry) - ((3.0 * rx + ry) * (rx + 3.0 * ry)).sqrt());
+            let circumference = std::f32::consts::PI
+                * (3.0 * (rx + ry) - ((3.0 * rx + ry) * (rx + 3.0 * ry)).sqrt());
             let n = ((circumference * 2.0).ceil() as u32).max(16);
             let mut cover = Coverage::new(raster);
             let mut prev: Option<(f32, f32)> = None;
@@ -421,7 +437,16 @@ pub fn draw(raster: &mut Raster, annotation: &Annotation) {
             }
             cover.paint(raster, *color);
         }
-        Annotation::Pen { points, width, color } | Annotation::Highlighter { points, width, color } => {
+        Annotation::Pen {
+            points,
+            width,
+            color,
+        }
+        | Annotation::Highlighter {
+            points,
+            width,
+            color,
+        } => {
             let mut cover = Coverage::new(raster);
             for pair in points.windows(2) {
                 cover.segment(pair[0], pair[1], *width);
@@ -433,9 +458,12 @@ pub fn draw(raster: &mut Raster, annotation: &Annotation) {
         }
         Annotation::Blur { rect, radius } => blur(raster, *rect, *radius),
         Annotation::Pixelate { rect, block } => pixelate(raster, *rect, *block),
-        Annotation::Marker { center, number, radius, color } => {
-            marker(raster, *center, *number, *radius, *color)
-        }
+        Annotation::Marker {
+            center,
+            number,
+            radius,
+            color,
+        } => marker(raster, *center, *number, *radius, *color),
     }
 }
 
@@ -561,14 +589,26 @@ mod tests {
         let r = solid(10, 10, [200, 0, 0, 255]);
         let out = rotate_free(&r, 45.0, [0, 0, 255, 255]);
         assert_eq!((out.width, out.height), (15, 15), "ceil(10 * sqrt 2)");
-        assert_eq!(out.pixel(0, 0), [0, 0, 255, 255], "a corner is outside the image");
+        assert_eq!(
+            out.pixel(0, 0),
+            [0, 0, 255, 255],
+            "a corner is outside the image"
+        );
         assert_eq!(out.pixel(7, 7), [200, 0, 0, 255], "the centre is inside");
     }
 
     #[test]
     fn a_line_covers_its_end_points() {
         let mut r = solid(20, 20, [255, 255, 255, 255]);
-        draw(&mut r, &Annotation::Line { from: (2.5, 2.5), to: (17.5, 2.5), width: 1.0, color: [0, 0, 0, 255] });
+        draw(
+            &mut r,
+            &Annotation::Line {
+                from: (2.5, 2.5),
+                to: (17.5, 2.5),
+                width: 1.0,
+                color: [0, 0, 0, 255],
+            },
+        );
         assert_eq!(r.pixel(2, 2), [0, 0, 0, 255]);
         assert_eq!(r.pixel(17, 2), [0, 0, 0, 255]);
         assert_eq!(r.pixel(10, 2), [0, 0, 0, 255]);
@@ -578,19 +618,47 @@ mod tests {
     #[test]
     fn a_rectangle_is_an_outline() {
         let mut r = solid(20, 20, [255, 255, 255, 255]);
-        let rect = Rect { x: 4, y: 4, width: 10, height: 10 };
-        draw(&mut r, &Annotation::Rectangle { rect, width: 2.0, color: [255, 0, 0, 255] });
+        let rect = Rect {
+            x: 4,
+            y: 4,
+            width: 10,
+            height: 10,
+        };
+        draw(
+            &mut r,
+            &Annotation::Rectangle {
+                rect,
+                width: 2.0,
+                color: [255, 0, 0, 255],
+            },
+        );
         assert_eq!(r.pixel(4, 9), [255, 0, 0, 255]);
         assert_eq!(r.pixel(9, 4), [255, 0, 0, 255]);
-        assert_eq!(r.pixel(9, 9), [255, 255, 255, 255], "the inside is not filled");
+        assert_eq!(
+            r.pixel(9, 9),
+            [255, 255, 255, 255],
+            "the inside is not filled"
+        );
     }
 
     #[test]
     fn an_ellipse_passes_through_the_middle_of_each_side() {
         let mut r = solid(30, 30, [255, 255, 255, 255]);
         // An odd size puts the centre on a pixel centre (14.5, 14.5), so the middles fall inside pixels.
-        let rect = Rect { x: 4, y: 4, width: 21, height: 21 };
-        draw(&mut r, &Annotation::Ellipse { rect, width: 2.0, color: [0, 0, 255, 255] });
+        let rect = Rect {
+            x: 4,
+            y: 4,
+            width: 21,
+            height: 21,
+        };
+        draw(
+            &mut r,
+            &Annotation::Ellipse {
+                rect,
+                width: 2.0,
+                color: [0, 0, 255, 255],
+            },
+        );
         assert_eq!(r.pixel(14, 4), [0, 0, 255, 255], "top middle");
         assert_eq!(r.pixel(4, 14), [0, 0, 255, 255], "left middle");
         assert_eq!(r.pixel(14, 14), [255, 255, 255, 255], "the centre is empty");
@@ -599,23 +667,61 @@ mod tests {
     #[test]
     fn a_translucent_stroke_blends_with_what_is_under_it() {
         let mut r = solid(10, 10, [0, 0, 0, 255]);
-        draw(&mut r, &Annotation::Highlighter { points: vec![(1.0, 5.0), (8.0, 5.0)], width: 2.0, color: [255, 255, 255, 128] });
+        draw(
+            &mut r,
+            &Annotation::Highlighter {
+                points: vec![(1.0, 5.0), (8.0, 5.0)],
+                width: 2.0,
+                color: [255, 255, 255, 128],
+            },
+        );
         let p = r.pixel(4, 5);
-        assert!(p[0] > 100 && p[0] < 160, "about half white over black, got {p:?}");
+        assert!(
+            p[0] > 100 && p[0] < 160,
+            "about half white over black, got {p:?}"
+        );
     }
 
     #[test]
     fn pixelate_averages_each_block() {
         // Columns alternate 0 and 254; one 2x2 block averages to 127 everywhere in it.
-        let mut r = Raster::from_fn(2, 2, |x, _| if x == 0 { [0, 0, 0, 255] } else { [254, 254, 254, 255] });
-        draw(&mut r, &Annotation::Pixelate { rect: Rect { x: 0, y: 0, width: 2, height: 2 }, block: 2 });
+        let mut r = Raster::from_fn(2, 2, |x, _| {
+            if x == 0 {
+                [0, 0, 0, 255]
+            } else {
+                [254, 254, 254, 255]
+            }
+        });
+        draw(
+            &mut r,
+            &Annotation::Pixelate {
+                rect: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 2,
+                    height: 2,
+                },
+                block: 2,
+            },
+        );
         assert_eq!(r, solid(2, 2, [127, 127, 127, 255]));
     }
 
     #[test]
     fn pixelate_leaves_pixels_outside_its_rectangle_alone() {
         let mut r = Raster::from_fn(4, 1, |x, _| [x as u8 * 10, 0, 0, 255]);
-        draw(&mut r, &Annotation::Pixelate { rect: Rect { x: 0, y: 0, width: 2, height: 1 }, block: 2 });
+        draw(
+            &mut r,
+            &Annotation::Pixelate {
+                rect: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 2,
+                    height: 1,
+                },
+                block: 2,
+            },
+        );
         assert_eq!(r.pixel(2, 0), [20, 0, 0, 255]);
         assert_eq!(r.pixel(3, 0), [30, 0, 0, 255]);
     }
@@ -623,28 +729,87 @@ mod tests {
     #[test]
     fn blur_softens_an_edge_and_keeps_flat_areas_flat() {
         let mut flat = solid(12, 12, [90, 90, 90, 255]);
-        draw(&mut flat, &Annotation::Blur { rect: Rect { x: 0, y: 0, width: 12, height: 12 }, radius: 2 });
+        draw(
+            &mut flat,
+            &Annotation::Blur {
+                rect: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 12,
+                    height: 12,
+                },
+                radius: 2,
+            },
+        );
         assert_eq!(flat, solid(12, 12, [90, 90, 90, 255]));
-        let mut edge = Raster::from_fn(12, 1, |x, _| if x < 6 { [0, 0, 0, 255] } else { [255, 255, 255, 255] });
-        draw(&mut edge, &Annotation::Blur { rect: Rect { x: 0, y: 0, width: 12, height: 1 }, radius: 2 });
+        let mut edge = Raster::from_fn(12, 1, |x, _| {
+            if x < 6 {
+                [0, 0, 0, 255]
+            } else {
+                [255, 255, 255, 255]
+            }
+        });
+        draw(
+            &mut edge,
+            &Annotation::Blur {
+                rect: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 12,
+                    height: 1,
+                },
+                radius: 2,
+            },
+        );
         let (a, b) = (edge.pixel(5, 0)[0], edge.pixel(6, 0)[0]);
-        assert!(a > 0 && a < 255 && b > 0 && b < 255, "the edge is softened: {a} {b}");
+        assert!(
+            a > 0 && a < 255 && b > 0 && b < 255,
+            "the edge is softened: {a} {b}"
+        );
     }
 
     #[test]
     fn a_marker_draws_its_disc_and_white_digits() {
         let mut r = solid(30, 30, [255, 255, 255, 255]);
-        draw(&mut r, &Annotation::Marker { center: (15.0, 15.0), number: 1, radius: 9.0, color: [200, 0, 0, 255] });
+        draw(
+            &mut r,
+            &Annotation::Marker {
+                center: (15.0, 15.0),
+                number: 1,
+                radius: 9.0,
+                color: [200, 0, 0, 255],
+            },
+        );
         // The digit "1" is scaled 3x; its stem is the middle column, which covers x 14 to 16 at the centre.
-        assert_eq!(r.pixel(15, 15), [255, 255, 255, 255], "the stem of the digit is white");
-        assert_eq!(r.pixel(12, 15), [200, 0, 0, 255], "the disc is red where the digit has no ink");
-        assert_eq!(r.pixel(5, 5), [255, 255, 255, 255], "outside the disc is untouched");
+        assert_eq!(
+            r.pixel(15, 15),
+            [255, 255, 255, 255],
+            "the stem of the digit is white"
+        );
+        assert_eq!(
+            r.pixel(12, 15),
+            [200, 0, 0, 255],
+            "the disc is red where the digit has no ink"
+        );
+        assert_eq!(
+            r.pixel(5, 5),
+            [255, 255, 255, 255],
+            "outside the disc is untouched"
+        );
     }
 
     #[test]
     fn the_history_undoes_and_redoes_one_step_at_a_time() {
         let mut s = EditSession::new(solid(4, 4, [0, 0, 0, 255]));
-        s.annotate(&[Annotation::Pixelate { rect: Rect { x: 0, y: 0, width: 4, height: 4 }, block: 4 }]);
+        s.annotate(&[Annotation::Pixelate {
+            rect: Rect {
+                x: 0,
+                y: 0,
+                width: 4,
+                height: 4,
+            },
+            block: 4,
+        }]);
         s.flip(Axis::Horizontal);
         assert!(s.can_undo() && !s.can_redo());
         assert!(s.undo());

@@ -30,17 +30,50 @@ pub struct Locale {
 }
 
 /// US English.
-pub const EN_US: Locale = Locale { id: "en-US", style: Style::Us, first_weekday: 0, hour12: true };
+pub const EN_US: Locale = Locale {
+    id: "en-US",
+    style: Style::Us,
+    first_weekday: 0,
+    hour12: true,
+};
 /// UK English.
-pub const EN_GB: Locale = Locale { id: "en-GB", style: Style::Gb, first_weekday: 1, hour12: false };
+pub const EN_GB: Locale = Locale {
+    id: "en-GB",
+    style: Style::Gb,
+    first_weekday: 1,
+    hour12: false,
+};
 /// Canadian English.
-pub const EN_CA: Locale = Locale { id: "en-CA", style: Style::Ca, first_weekday: 0, hour12: true };
+pub const EN_CA: Locale = Locale {
+    id: "en-CA",
+    style: Style::Ca,
+    first_weekday: 0,
+    hour12: true,
+};
 
 const MONTHS: [&str; 12] = [
-    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
     "December",
 ];
-const WEEKDAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const WEEKDAYS: [&str; 7] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
 
 /// The locale for a tag such as `en-GB`, `en_gb` or `EN-ca`; plain `en` is US English `[A]`. Any other language
 /// is `None`: version 1 ships English only.
@@ -91,7 +124,11 @@ impl Locale {
                     0 => 12,
                     h => h,
                 };
-                let (am, pm) = if self.style == Style::Ca { ("a.m.", "p.m.") } else { ("AM", "PM") };
+                let (am, pm) = if self.style == Style::Ca {
+                    ("a.m.", "p.m.")
+                } else {
+                    ("AM", "PM")
+                };
                 format!("{h12}:{minute:02} {}", if hour < 12 { am } else { pm })
             }
         }
@@ -118,7 +155,11 @@ impl Locale {
             None => (text, None),
         };
         let grouped = self.number(whole.parse::<i64>().unwrap_or(0));
-        let sign = if value < 0.0 && text_has_nonzero(&grouped, fraction.as_deref()) { "-" } else { "" };
+        let sign = if value < 0.0 && text_has_nonzero(&grouped, fraction.as_deref()) {
+            "-"
+        } else {
+            ""
+        };
         match fraction {
             Some(f) => format!("{sign}{grouped}.{f}"),
             None => format!("{sign}{grouped}"),
@@ -127,10 +168,15 @@ impl Locale {
 
     /// The plural category of a count: one for 1, other for everything else.
     pub fn plural(&self, count: u64) -> PluralCategory {
-        if count == 1 { PluralCategory::One } else { PluralCategory::Other }
+        if count == 1 {
+            PluralCategory::One
+        } else {
+            PluralCategory::Other
+        }
     }
 }
 
 fn text_has_nonzero(whole: &str, fraction: Option<&str>) -> bool {
-    whole.chars().any(|c| c.is_ascii_digit() && c != '0') || fraction.is_some_and(|f| f.chars().any(|c| c != '0'))
+    whole.chars().any(|c| c.is_ascii_digit() && c != '0')
+        || fraction.is_some_and(|f| f.chars().any(|c| c != '0'))
 }

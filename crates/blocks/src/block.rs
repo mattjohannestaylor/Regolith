@@ -13,7 +13,9 @@ use regolith_markdown_tasks::Date;
 
 use crate::chart::{ChartSvg, ChartTheme, chart_from_yaml, parse_chart, render_chart, summary};
 use crate::common::BlockError;
-use crate::query::{Budget, Clock, QueryData, QueryResult, ViewKind, evaluate, parse_query_with_default};
+use crate::query::{
+    Budget, Clock, QueryData, QueryResult, ViewKind, evaluate, parse_query_with_default,
+};
 use crate::sanitize::{SanitizeReport, SanitizedHtml, SvgNode, sanitize_html, sanitize_svg};
 
 /// A slow block times out after this long unless the setting says otherwise (REQ-BLK-3).
@@ -103,7 +105,9 @@ impl BlockOutput {
     /// The text of the removal badge in the block's chrome (REQ-BLK-8): `SanitizeReport::summary()`
     /// when anything was removed, otherwise nothing.
     pub fn badge(&self) -> Option<String> {
-        self.removed().map(SanitizeReport::summary).filter(|s| !s.is_empty())
+        self.removed()
+            .map(SanitizeReport::summary)
+            .filter(|s| !s.is_empty())
     }
 
     /// The role the accessibility tree gives the block (REQ-BLK-13, REQ-QRY-14): a picture with its
@@ -125,7 +129,11 @@ impl BlockOutput {
 }
 
 fn fail(kind: &str, source: &str, error: BlockError) -> BlockOutput {
-    BlockOutput::Error(BlockFailure { kind: kind.to_string(), error, source: source.to_string() })
+    BlockOutput::Error(BlockFailure {
+        kind: kind.to_string(),
+        error,
+        source: source.to_string(),
+    })
 }
 
 fn svg_alt(root: &crate::sanitize::SvgElement) -> String {
@@ -136,14 +144,30 @@ fn svg_alt(root: &crate::sanitize::SvgElement) -> String {
     let text = title.map(|t| {
         t.children
             .iter()
-            .filter_map(|c| if let SvgNode::Text(s) = c { Some(s.as_str()) } else { None })
+            .filter_map(|c| {
+                if let SvgNode::Text(s) = c {
+                    Some(s.as_str())
+                } else {
+                    None
+                }
+            })
             .collect::<String>()
     });
     match text {
         Some(t) if !t.trim().is_empty() => t.trim().to_string(),
         _ => {
             fn count(e: &crate::sanitize::SvgElement) -> usize {
-                1 + e.children.iter().map(|c| if let SvgNode::Element(x) = c { count(x) } else { 0 }).sum::<usize>()
+                1 + e
+                    .children
+                    .iter()
+                    .map(|c| {
+                        if let SvgNode::Element(x) = c {
+                            count(x)
+                        } else {
+                            0
+                        }
+                    })
+                    .sum::<usize>()
             }
             format!("Drawing: SVG, {} elements", count(root))
         }
@@ -161,7 +185,11 @@ pub fn render_block(kind: &str, source: &str, ctx: &RenderContext<'_>) -> BlockO
         "rg-svg" => match sanitize_svg(source) {
             Ok(s) => {
                 let alt = svg_alt(&s.root);
-                BlockOutput::Svg { svg: s.svg, report: s.report, alt }
+                BlockOutput::Svg {
+                    svg: s.svg,
+                    report: s.report,
+                    alt,
+                }
             }
             Err(e) => fail(kind, source, e),
         },
@@ -175,12 +203,19 @@ pub fn render_block(kind: &str, source: &str, ctx: &RenderContext<'_>) -> BlockO
                 Err(e) => return fail(kind, source, e),
             };
             let Some(data) = ctx.data else {
-                return fail(kind, source, BlockError::whole("no vault index is open, so there is nothing to query"));
+                return fail(
+                    kind,
+                    source,
+                    BlockError::whole("no vault index is open, so there is nothing to query"),
+                );
             };
             match evaluate(&query, data, &ctx.clock, &ctx.budget, ctx.cancel) {
                 Ok(result) => {
                     let chart = if query.view == ViewKind::Chart {
-                        result.chart.as_ref().map(|spec| render_chart(spec, ctx.theme, ctx.width))
+                        result
+                            .chart
+                            .as_ref()
+                            .map(|spec| render_chart(spec, ctx.theme, ctx.width))
                     } else {
                         None
                     };
@@ -189,7 +224,11 @@ pub fn render_block(kind: &str, source: &str, ctx: &RenderContext<'_>) -> BlockO
                 Err(e) => fail(kind, source, e),
             }
         }
-        other => fail(other, source, BlockError::whole(format!("`{other}` is not drawn by the block renderers"))),
+        other => fail(
+            other,
+            source,
+            BlockError::whole(format!("`{other}` is not drawn by the block renderers")),
+        ),
     }
 }
 
@@ -276,7 +315,10 @@ pub struct BlockCache {
 impl BlockCache {
     /// A cache of at most `capacity` entries.
     pub fn new(capacity: usize) -> BlockCache {
-        BlockCache { capacity: capacity.max(1), entries: Vec::new() }
+        BlockCache {
+            capacity: capacity.max(1),
+            entries: Vec::new(),
+        }
     }
 
     /// Look up `key`. A hit moves the entry to the newest position.
@@ -328,21 +370,39 @@ pub struct PrintPlacement {
 /// Place a block of `w` by `h` on pages of `page_w` by `page_h` with `remaining_h` left on the
 /// current page. A block that fits a page is not split; a wider one is scaled to the page width.
 pub fn plan_print(w: f64, h: f64, page_w: f64, page_h: f64, remaining_h: f64) -> PrintPlacement {
-    let scale = if w > page_w && w > 0.0 { page_w / w } else { 1.0 };
+    let scale = if w > page_w && w > 0.0 {
+        page_w / w
+    } else {
+        1.0
+    };
     let (width, height) = (w * scale, h * scale);
-    PrintPlacement { scale, width, height, new_page: height > remaining_h && height <= page_h }
+    PrintPlacement {
+        scale,
+        width,
+        height,
+        new_page: height > remaining_h && height <= page_h,
+    }
 }
 
 /// A small valid block of each kind, for the slash menu and the "Insert block" commands
 /// (REQ-BLK-16). The text is what goes between the fences.
 pub const STARTERS: [(&str, &str); 4] = [
-    ("rg-chart", "type: bar\ntitle: Notes per month\nlabels: [Jan, Feb, Mar]\nseries:\n  - name: Notes\n    values: [12, 18, 15]\n"),
-    ("rg-query", "from: notes\nsort: [-modified]\nlimit: 10\nview: list\n"),
+    (
+        "rg-chart",
+        "type: bar\ntitle: Notes per month\nlabels: [Jan, Feb, Mar]\nseries:\n  - name: Notes\n    values: [12, 18, 15]\n",
+    ),
+    (
+        "rg-query",
+        "from: notes\nsort: [-modified]\nlimit: 10\nview: list\n",
+    ),
     (
         "rg-svg",
         "<svg viewBox=\"0 0 100 40\">\n  <rect x=\"2\" y=\"2\" width=\"96\" height=\"36\" rx=\"6\" fill=\"none\" stroke=\"currentcolor\"/>\n  <text x=\"50\" y=\"25\" text-anchor=\"middle\" font-size=\"12\">Hello</text>\n</svg>\n",
     ),
-    ("rg-html", "<div style=\"padding: 8px; border: 1px solid var(--rg-border)\">\n  <p>Hello</p>\n</div>\n"),
+    (
+        "rg-html",
+        "<div style=\"padding: 8px; border: 1px solid var(--rg-border)\">\n  <p>Hello</p>\n</div>\n",
+    ),
 ];
 
 /// The starter for a kind.
@@ -386,7 +446,10 @@ pub struct RefreshPlan {
 impl RefreshPlan {
     /// A plan that starts on `today` with nothing pending.
     pub fn new(today: Date) -> RefreshPlan {
-        RefreshPlan { last_change_ms: None, day: (today.year, today.month, today.day) }
+        RefreshPlan {
+            last_change_ms: None,
+            day: (today.year, today.month, today.day),
+        }
     }
 
     /// The index changed at `now_ms` (milliseconds on any steady clock).
@@ -419,8 +482,13 @@ mod tests {
     use crate::query::MemoryData;
     use regolith_markdown_tasks::Weekday;
 
-    fn ctx<'a>(theme: &'a ChartTheme, data: Option<&'a dyn QueryData>, cancel: &'a AtomicBool) -> RenderContext<'a> {
-        RenderContext { query_limit_default: crate::query::DEFAULT_LIMIT, 
+    fn ctx<'a>(
+        theme: &'a ChartTheme,
+        data: Option<&'a dyn QueryData>,
+        cancel: &'a AtomicBool,
+    ) -> RenderContext<'a> {
+        RenderContext {
+            query_limit_default: crate::query::DEFAULT_LIMIT,
             theme,
             width: 600,
             data,
@@ -436,10 +504,22 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let data = MemoryData::default();
         let c = ctx(&theme, Some(&data), &cancel);
-        assert!(matches!(render_block("rg-chart", starter("rg-chart").unwrap(), &c), BlockOutput::Chart(_)));
-        assert!(matches!(render_block("rg-svg", starter("rg-svg").unwrap(), &c), BlockOutput::Svg { .. }));
-        assert!(matches!(render_block("rg-html", starter("rg-html").unwrap(), &c), BlockOutput::Html(_)));
-        assert!(matches!(render_block("rg-query", starter("rg-query").unwrap(), &c), BlockOutput::Query(_)));
+        assert!(matches!(
+            render_block("rg-chart", starter("rg-chart").unwrap(), &c),
+            BlockOutput::Chart(_)
+        ));
+        assert!(matches!(
+            render_block("rg-svg", starter("rg-svg").unwrap(), &c),
+            BlockOutput::Svg { .. }
+        ));
+        assert!(matches!(
+            render_block("rg-html", starter("rg-html").unwrap(), &c),
+            BlockOutput::Html(_)
+        ));
+        assert!(matches!(
+            render_block("rg-query", starter("rg-query").unwrap(), &c),
+            BlockOutput::Query(_)
+        ));
         let bad = "type: donut\nseries: []\n";
         match render_block("rg-chart", bad, &c) {
             BlockOutput::Error(f) => {
@@ -449,8 +529,14 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
-        assert!(matches!(render_block("mermaid", "graph TD", &c), BlockOutput::Error(_)));
-        assert!(matches!(render_block("rg-query", "from: notes", &ctx(&theme, None, &cancel)), BlockOutput::Error(_)));
+        assert!(matches!(
+            render_block("mermaid", "graph TD", &c),
+            BlockOutput::Error(_)
+        ));
+        assert!(matches!(
+            render_block("rg-query", "from: notes", &ctx(&theme, None, &cancel)),
+            BlockOutput::Error(_)
+        ));
     }
 
     #[test]
@@ -464,7 +550,10 @@ mod tests {
             assert_eq!(regolith_markdown_syntax::block_kind(kind), Some(kind));
             let out = render_block(kind, text, &c);
             assert!(!matches!(out, BlockOutput::Error(_)), "{kind}: {out:?}");
-            assert!(out.removed().is_none(), "{kind} starter must not lose anything to the sanitizer");
+            assert!(
+                out.removed().is_none(),
+                "{kind} starter must not lose anything to the sanitizer"
+            );
             assert!(!out.alt().is_empty());
             let fenced = starter_block(kind).expect("starter");
             assert!(fenced.starts_with(&format!("```{kind}\n")) && fenced.ends_with("```\n"));
@@ -478,14 +567,25 @@ mod tests {
         assert_ne!(a, BlockKey::new("rg-chart", "type: line", "dark", 600));
         assert_ne!(a, BlockKey::new("rg-chart", "type: bar", "light", 600));
         assert_ne!(a, BlockKey::new("rg-chart", "type: bar", "dark", 700));
-        assert_eq!(a, BlockKey::new("rg-chart", "type: bar", "dark", 590), "same bucket");
+        assert_eq!(
+            a,
+            BlockKey::new("rg-chart", "type: bar", "dark", 590),
+            "same bucket"
+        );
         assert_eq!(width_bucket(1), 32);
         assert_eq!(width_bucket(32), 32);
         assert_eq!(width_bucket(33), 64);
-        let t = Date { year: 2026, month: 10, day: 29 };
+        let t = Date {
+            year: 2026,
+            month: 10,
+            day: 29,
+        };
         let q = BlockKey::new("rg-query", "from: notes", "dark", 600);
         assert_ne!(q.clone().with_query(1, t), q.clone().with_query(2, t));
-        assert_ne!(q.clone().with_query(1, t), q.clone().with_query(1, Date { day: 30, ..t }));
+        assert_ne!(
+            q.clone().with_query(1, t),
+            q.clone().with_query(1, Date { day: 30, ..t })
+        );
         assert_eq!(content_hash(""), 0xcbf2_9ce4_8422_2325);
         assert_eq!(content_hash("a"), 0xaf63_dc4c_8601_ec8c);
     }
@@ -503,7 +603,12 @@ mod tests {
         assert_eq!(cache.lookup(&key1), Lookup::Fresh(&out));
         let key2 = BlockKey::new("rg-chart", starter("rg-chart").unwrap(), "light", 600);
         assert_eq!(cache.lookup(&key2), Lookup::Stale(&out));
-        let other = BlockKey::new("rg-chart", "type: line\nseries:\n  - values: [1]\n", "dark", 600);
+        let other = BlockKey::new(
+            "rg-chart",
+            "type: line\nseries:\n  - values: [1]\n",
+            "dark",
+            600,
+        );
         assert_eq!(cache.lookup(&other), Lookup::Miss);
         cache.insert(key2.clone(), out.clone());
         assert_eq!(cache.lookup(&key2), Lookup::Fresh(&out));
@@ -512,13 +617,26 @@ mod tests {
     #[test]
     fn the_cache_drops_the_oldest_entry_and_never_exceeds_its_capacity() {
         let mut cache = BlockCache::new(2);
-        let out = BlockOutput::Svg { svg: "<svg/>".into(), report: SanitizeReport::default(), alt: "x".into() };
+        let out = BlockOutput::Svg {
+            svg: "<svg/>".into(),
+            report: SanitizeReport::default(),
+            alt: "x".into(),
+        };
         for i in 0..5 {
-            cache.insert(BlockKey::new("rg-svg", &format!("{i}"), "t", 100), out.clone());
+            cache.insert(
+                BlockKey::new("rg-svg", &format!("{i}"), "t", 100),
+                out.clone(),
+            );
             assert!(cache.len() <= 2);
         }
-        assert_eq!(cache.lookup(&BlockKey::new("rg-svg", "0", "t", 100)), Lookup::Miss);
-        assert!(matches!(cache.lookup(&BlockKey::new("rg-svg", "4", "t", 100)), Lookup::Fresh(_)));
+        assert_eq!(
+            cache.lookup(&BlockKey::new("rg-svg", "0", "t", 100)),
+            Lookup::Miss
+        );
+        assert!(matches!(
+            cache.lookup(&BlockKey::new("rg-svg", "4", "t", 100)),
+            Lookup::Fresh(_)
+        ));
         assert!(!cache.is_empty());
     }
 
@@ -537,7 +655,11 @@ mod tests {
 
     #[test]
     fn queries_refresh_250_ms_after_the_last_change_and_when_the_day_changes() {
-        let day = Date { year: 2026, month: 10, day: 29 };
+        let day = Date {
+            year: 2026,
+            month: 10,
+            day: 29,
+        };
         let mut r = RefreshPlan::new(day);
         assert!(!r.poll(0, day));
         r.index_changed(1000);
@@ -547,7 +669,10 @@ mod tests {
         assert!(!r.poll(1449, day));
         assert!(r.poll(1450, day));
         assert!(!r.poll(1500, day), "once per burst of changes");
-        assert!(r.poll(2000, Date { day: 30, ..day }), "a new day refreshes at once");
+        assert!(
+            r.poll(2000, Date { day: 30, ..day }),
+            "a new day refreshes at once"
+        );
         assert!(!r.poll(2001, Date { day: 30, ..day }));
     }
 
@@ -557,7 +682,15 @@ mod tests {
         let spec = parse_chart(starter("rg-chart").unwrap()).expect("starter");
         let svg = render_chart(&spec, &theme, 640);
         let r = as_rendered(&svg);
-        assert!(r.svg.starts_with("<svg") && r.width == 640.0 && r.height == 240.0 && r.baseline.is_none());
-        assert_eq!(chart_summary_of(starter("rg-chart").unwrap()).as_deref(), Some("Chart: bar, 1 series, 3 points"));
+        assert!(
+            r.svg.starts_with("<svg")
+                && r.width == 640.0
+                && r.height == 240.0
+                && r.baseline.is_none()
+        );
+        assert_eq!(
+            chart_summary_of(starter("rg-chart").unwrap()).as_deref(),
+            Some("Chart: bar, 1 series, 3 points")
+        );
     }
 }

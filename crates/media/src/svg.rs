@@ -19,7 +19,8 @@ pub fn rasterize_svg(svg: &[u8], width: u32, height: u32) -> Result<Raster, Medi
         height as f32 / size.height(),
     );
     resvg::render(&tree, transform, &mut pixmap.as_mut());
-    Raster::new(width, height, demultiply(pixmap.data())).ok_or_else(|| MediaError::Decode("bad frame".into()))
+    Raster::new(width, height, demultiply(pixmap.data()))
+        .ok_or_else(|| MediaError::Decode("bad frame".into()))
 }
 
 /// resvg draws premultiplied pixels; the rest of the pipeline wants straight alpha.

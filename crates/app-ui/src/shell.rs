@@ -51,7 +51,12 @@ pub(crate) fn bubble(selection_is_empty: bool, mode: EditorMode, pointer_down: b
     !selection_is_empty && !pointer_down && mode != EditorMode::Reading
 }
 
-pub(crate) fn slash(query: &str, registry: &dyn Registry, keymap: &dyn Keymap, ctx: &Context) -> Vec<PaletteItem> {
+pub(crate) fn slash(
+    query: &str,
+    registry: &dyn Registry,
+    keymap: &dyn Keymap,
+    ctx: &Context,
+) -> Vec<PaletteItem> {
     registry
         .palette(query, ctx, keymap)
         .into_iter()
@@ -69,7 +74,12 @@ fn token(theme: &Theme, name: &str) -> Rgba {
         .iter()
         .find(|(n, _)| n == name)
         .map(|(_, c)| *c)
-        .unwrap_or(Rgba { r: 128, g: 128, b: 128, a: 255 })
+        .unwrap_or(Rgba {
+            r: 128,
+            g: 128,
+            b: 128,
+            a: 255,
+        })
 }
 
 fn degrees(data: &GraphData) -> HashMap<&str, usize> {
@@ -144,7 +154,11 @@ pub(crate) fn scene(
                 y: center.y + r + 12.0,
             },
             text: n.label.clone(),
-            color: if hovered.is_some() && !near.contains(n.id.as_str()) { muted } else { text },
+            color: if hovered.is_some() && !near.contains(n.id.as_str()) {
+                muted
+            } else {
+                text
+            },
         });
     }
     for e in &data.edges {
@@ -283,7 +297,10 @@ fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         if path.is_dir() {
-            if matches!(name.as_str(), "tests" | "target" | "docs" | ".git" | "node_modules") {
+            if matches!(
+                name.as_str(),
+                "tests" | "target" | "docs" | ".git" | "node_modules"
+            ) {
                 continue;
             }
             walk(&path, root, out);
@@ -300,7 +317,13 @@ fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
 
 pub(crate) fn audit(root: &Path) -> Vec<Violation> {
     let rule2 = words(&[&["rip", "ple"], &["eleva", "tion"], &["ink_", "effect"]]);
-    let rule6 = words(&[&["bl", "ur"], &["back", "drop"], &["drop_", "shadow"], &["box_", "shadow"], &["gradi", "ent"]]);
+    let rule6 = words(&[
+        &["bl", "ur"],
+        &["back", "drop"],
+        &["drop_", "shadow"],
+        &["box_", "shadow"],
+        &["gradi", "ent"],
+    ]);
     let mut files: Vec<String> = Vec::new();
     for dir in ["crates/app-ui", "crates/editor-ui", "crates/app", "assets"] {
         walk(&root.join(dir), root, &mut files);
@@ -308,7 +331,10 @@ pub(crate) fn audit(root: &Path) -> Vec<Violation> {
     let mut found: Vec<Violation> = Vec::new();
     let raster = ["png", "jpg", "jpeg", "gif", "bmp", "webp", "ico", "icns"];
     for rel in files {
-        let ext = rel.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+        let ext = rel
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase())
+            .unwrap_or_default();
         if raster.contains(&ext.as_str()) {
             found.push(Violation {
                 rule: "REQ-VIS-4".to_string(),
@@ -328,7 +354,10 @@ pub(crate) fn audit(root: &Path) -> Vec<Violation> {
                     in_deps = t.contains("dependencies");
                 } else if in_deps {
                     let name = t.split('=').next().unwrap_or("").trim();
-                    if name.to_ascii_lowercase().contains(&["mate", "rial"].concat()) {
+                    if name
+                        .to_ascii_lowercase()
+                        .contains(&["mate", "rial"].concat())
+                    {
                         found.push(Violation {
                             rule: "REQ-VIS-2".to_string(),
                             path: rel.clone(),
@@ -350,11 +379,14 @@ pub(crate) fn audit(root: &Path) -> Vec<Violation> {
                     }
                 }
             }
-            if code.contains(&["mate", "rial"].concat()) && !found.iter().any(|v| v.rule == "REQ-VIS-2" && v.path == rel) {
+            if code.contains(&["mate", "rial"].concat())
+                && !found.iter().any(|v| v.rule == "REQ-VIS-2" && v.path == rel)
+            {
                 found.push(Violation {
                     rule: "REQ-VIS-2".to_string(),
                     path: rel.clone(),
-                    detail: "the source mentions a component of the excluded design system".to_string(),
+                    detail: "the source mentions a component of the excluded design system"
+                        .to_string(),
                 });
             }
         }

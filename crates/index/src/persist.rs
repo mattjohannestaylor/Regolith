@@ -73,8 +73,8 @@ impl<'a> Reader<'a> {
     }
 
     fn string(&mut self) -> Result<String, IndexError> {
-        let n = usize::try_from(self.u64()?)
-            .map_err(|_| IndexError::Corrupt("length".to_string()))?;
+        let n =
+            usize::try_from(self.u64()?).map_err(|_| IndexError::Corrupt("length".to_string()))?;
         String::from_utf8(self.take(n)?.to_vec())
             .map_err(|_| IndexError::Corrupt("text".to_string()))
     }
@@ -171,7 +171,8 @@ mod tests {
 
     #[test]
     fn a_saved_cache_loads_back_and_garbage_is_corrupt() {
-        let dir = std::env::temp_dir().join(format!("regolith-index-persist-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("regolith-index-persist-{}", std::process::id()));
         let stored = Stored {
             docs: vec![StoredDoc {
                 path: "a.md".to_string(),

@@ -50,7 +50,10 @@ fn target_span(link: &LinkRef, raw: &str) -> Option<(usize, usize)> {
             } else {
                 return None;
             };
-            let close = raw.len().checked_sub(2).filter(|c| raw.ends_with("]]") && *c >= open)?;
+            let close = raw
+                .len()
+                .checked_sub(2)
+                .filter(|c| raw.ends_with("]]") && *c >= open)?;
             let inner = &raw[open..close];
             let mut end = inner.find(['#', '|']).unwrap_or(inner.len());
             if end > 0 && inner[..end].ends_with('\\') {
@@ -162,7 +165,11 @@ pub(crate) fn relative_path(from_folder: &str, to_path: &str) -> String {
     let a: Vec<&str> = from_folder.split('/').filter(|s| !s.is_empty()).collect();
     let b: Vec<&str> = to_path.split('/').collect();
     let b_dirs = &b[..b.len() - 1];
-    let common = a.iter().zip(b_dirs.iter()).take_while(|(x, y)| x == y).count();
+    let common = a
+        .iter()
+        .zip(b_dirs.iter())
+        .take_while(|(x, y)| x == y)
+        .count();
     let mut parts: Vec<String> = Vec::new();
     for _ in common..a.len() {
         parts.push("..".to_string());
@@ -175,7 +182,9 @@ pub(crate) fn encode_markdown_path(path: &str, wrapped: bool) -> String {
     if wrapped {
         return path.to_string();
     }
-    path.replace(' ', "%20").replace('(', "%28").replace(')', "%29")
+    path.replace(' ', "%20")
+        .replace('(', "%28")
+        .replace(')', "%29")
 }
 
 fn new_markdown_target(
@@ -288,16 +297,22 @@ pub(crate) fn plan(
                     let old_text = &raw[rel_start..rel_end];
                     let new_text = if link.kind == LinkKind::Markdown {
                         let wrapped = raw[..rel_start].ends_with('<');
-                        let still_valid = join_relative(
-                            folder_of(source_after.as_str()),
-                            &link.target,
-                        )
-                        .is_some_and(|p| fold(&p) == fold(target_after.as_str())
-                            || fold(&p) == fold(link_name(target_after.as_str())));
+                        let still_valid =
+                            join_relative(folder_of(source_after.as_str()), &link.target)
+                                .is_some_and(|p| {
+                                    fold(&p) == fold(target_after.as_str())
+                                        || fold(&p) == fold(link_name(target_after.as_str()))
+                                });
                         if still_valid {
                             continue;
                         }
-                        new_markdown_target(&source_after, &target_after, old_text, &link.target, wrapped)
+                        new_markdown_target(
+                            &source_after,
+                            &target_after,
+                            old_text,
+                            &link.target,
+                            wrapped,
+                        )
                     } else {
                         if resolve(&source_after, &link, &after)
                             == Resolution::Resolved(target_after.clone())
@@ -319,11 +334,7 @@ pub(crate) fn plan(
             }
         }
     }
-    edits.sort_by(|a, b| {
-        a.path
-            .cmp(&b.path)
-            .then(a.range.start.cmp(&b.range.start))
-    });
+    edits.sort_by(|a, b| a.path.cmp(&b.path).then(a.range.start.cmp(&b.range.start)));
     ambiguous.sort_by(|a, b| {
         a.source
             .cmp(&b.source)

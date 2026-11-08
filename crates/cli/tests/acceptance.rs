@@ -129,7 +129,10 @@ fn cli_help_and_version_print_and_succeed() {
     for word in ["reindex", "search", "lint", "roundtrip-check"] {
         assert!(help.stdout.contains(word), "usage names {word}");
     }
-    assert!(!help.stdout.contains("export"), "there is no export command (D50)");
+    assert!(
+        !help.stdout.contains("export"),
+        "there is no export command (D50)"
+    );
     assert_eq!(help.stdout, usage_text());
     let version = run_args(&args(&["--version"]));
     assert_eq!(
@@ -151,7 +154,10 @@ fn cli_a_usage_error_exits_2_and_a_missing_vault_exits_3() {
     assert_eq!(missing.exit, 3);
     assert!(!missing.stderr.is_empty() && missing.stdout.is_empty());
     let export = run_args(&args(&["export", "/v", "/out"]));
-    assert_eq!(export.exit, 2, "there is no export command (D50), so it is a usage error");
+    assert_eq!(
+        export.exit, 2,
+        "there is no export command (D50), so it is a usage error"
+    );
 }
 
 // ---- the commands ------------------------------------------------------------------------------------------------

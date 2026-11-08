@@ -16,13 +16,13 @@ use regolith_markdown_media::{
     content_hash, crop, detect_kind, expand_name, find_duplicate, fixed_aspect_rect, flip,
     image_link, ingest, plan_batch, resize, rotate90, set_link_width, target_size,
 };
-use regolith_markdown_testkit::images::encode_png_gray;
 use regolith_markdown_testkit::golden::{GoldenStore, Image as GoldenImage, Tolerance};
+use regolith_markdown_testkit::images::encode_png_gray;
 
 // Items added for D89 (lossless WebP, editor operations, golden images).
 use regolith_markdown_media::{
-    Annotation, EditSession, apply_annotations, decode_png, encode_png, normalize_jpeg, rasterize_svg,
-    rotate_free, run_batch,
+    Annotation, EditSession, apply_annotations, decode_png, encode_png, normalize_jpeg,
+    rasterize_svg, rotate_free, run_batch,
 };
 
 // ---- detection (REQ-DRAW-2 to 4, REQ-IMG-1 step 1) --------------------------------------------------
@@ -730,7 +730,9 @@ fn req_img_4_a_fixed_aspect_crop_is_the_largest_centered_rectangle() {
 
 #[test]
 fn req_img_5_thumbnails_are_made_once_cached_by_content_and_never_enlarged() {
-    use regolith_markdown_media::{Raster, ThumbnailCache, content_hash, encode_png, thumbnail_rel_path};
+    use regolith_markdown_media::{
+        Raster, ThumbnailCache, content_hash, encode_png, thumbnail_rel_path,
+    };
     use regolith_markdown_testkit::tempdir::TempDir;
     let dir = TempDir::new("thumbs").expect("tempdir");
     let cache = ThumbnailCache::new(dir.path());
@@ -738,11 +740,18 @@ fn req_img_5_thumbnails_are_made_once_cached_by_content_and_never_enlarged() {
     let source = encode_png(&big);
     let path = cache.get_or_create(&source, 50).expect("thumbnail");
     let rel = thumbnail_rel_path(&content_hash(&source), 50);
-    assert!(rel.starts_with(".regolith/cache/"), "the cache lives under .regolith/cache/");
+    assert!(
+        rel.starts_with(".regolith/cache/"),
+        "the cache lives under .regolith/cache/"
+    );
     assert_eq!(path, dir.path().join(&rel));
     let made = std::fs::read(&path).expect("file");
     let thumb = regolith_markdown_media::decode_png(&made).expect("png");
-    assert_eq!((thumb.width, thumb.height), (50, 25), "the long edge is 50 and the aspect is kept");
+    assert_eq!(
+        (thumb.width, thumb.height),
+        (50, 25),
+        "the long edge is 50 and the aspect is kept"
+    );
     // A second call serves the file without making it again.
     std::fs::write(&path, &made).expect("same bytes");
     let again = cache.get_or_create(&source, 50).expect("cached");
@@ -775,13 +784,24 @@ fn the_ocr_corpus_images_decode_and_their_known_text_is_there() {
     ] {
         let bytes = std::fs::read(dir.join(image)).expect("image");
         let raster = regolith_markdown_media::decode_png(&bytes).expect("decodes");
-        assert!(raster.width >= 200 && raster.height >= 100, "{image}: {}x{}", raster.width, raster.height);
+        assert!(
+            raster.width >= 200 && raster.height >= 100,
+            "{image}: {}x{}",
+            raster.width,
+            raster.height
+        );
         let ink = raster.rgba.chunks(4).filter(|p| p[0] < 100).count();
         let paper = raster.rgba.chunks(4).filter(|p| p[0] > 200).count();
-        assert!(ink > 200 && paper > 200, "{image}: ink {ink}, paper {paper}");
+        assert!(
+            ink > 200 && paper > 200,
+            "{image}: ink {ink}, paper {paper}"
+        );
         if let Some(truth) = truth {
             let text = std::fs::read_to_string(dir.join(truth)).expect("truth text");
-            assert!(text.split_whitespace().count() >= 20, "{truth} holds real text");
+            assert!(
+                text.split_whitespace().count() >= 20,
+                "{truth} holds real text"
+            );
         }
     }
 }
@@ -795,9 +815,19 @@ fn req_draw_1_a_simple_svg_rasterises_to_the_requested_size_and_colour() {
     let r = rasterize_svg(svg, 20, 20).expect("a valid SVG renders");
     assert_eq!((r.width, r.height), (20, 20));
     let centre: usize = (10 * 20 + 10) * 4;
-    assert_eq!(&r.rgba[centre..centre + 4], &[255, 0, 0, 255], "the filled rectangle is red and opaque");
-    assert!(rasterize_svg(b"not an svg", 4, 4).is_err(), "damaged input is an error, not a blank image");
-    assert!(rasterize_svg(svg, 0, 4).is_err(), "an empty frame is out of bounds");
+    assert_eq!(
+        &r.rgba[centre..centre + 4],
+        &[255, 0, 0, 255],
+        "the filled rectangle is red and opaque"
+    );
+    assert!(
+        rasterize_svg(b"not an svg", 4, 4).is_err(),
+        "damaged input is an error, not a blank image"
+    );
+    assert!(
+        rasterize_svg(svg, 0, 4).is_err(),
+        "an empty frame is out of bounds"
+    );
 }
 
 // ---- REQ-IMG-1 step 2: EXIF orientation applied, location removed (D88) -----------------------------------
@@ -810,7 +840,9 @@ fn gradient_jpeg(width: u32, height: u32) -> Vec<u8> {
         Rgb([(x * 40) as u8, (y * 40) as u8, 0])
     }));
     let mut out = Vec::new();
-    JpegEncoder::new(&mut out).encode_image(&img).expect("encode the test photo");
+    JpegEncoder::new(&mut out)
+        .encode_image(&img)
+        .expect("encode the test photo");
     out
 }
 
@@ -862,25 +894,50 @@ fn with_app1(jpeg: &[u8], payload: &[u8]) -> Vec<u8> {
 
 #[test]
 fn req_img_1_exif_orientation_is_applied_and_location_is_stripped_from_jpeg() {
-    use regolith_markdown_media::{jpeg_exif_orientation, normalize_jpeg, strip_metadata};
     use image::GenericImageView;
+    use regolith_markdown_media::{jpeg_exif_orientation, normalize_jpeg, strip_metadata};
     let (w, h) = (4u32, 2u32);
     for orientation in 1..=8u16 {
         let src = with_app1(&gradient_jpeg(w, h), &exif_block(orientation, true));
-        assert_eq!(jpeg_exif_orientation(&src), Some(orientation), "the test photo carries its orientation");
+        assert_eq!(
+            jpeg_exif_orientation(&src),
+            Some(orientation),
+            "the test photo carries its orientation"
+        );
         let out = normalize_jpeg(&src, 95).expect("a photo with orientation normalizes");
-        let (ow, oh) = image::load_from_memory(&out).expect("the output is a JPEG").dimensions();
+        let (ow, oh) = image::load_from_memory(&out)
+            .expect("the output is a JPEG")
+            .dimensions();
         let (ew, eh) = if orientation >= 5 { (h, w) } else { (w, h) };
-        assert_eq!((ow, oh), (ew, eh), "orientation {orientation} turns the pixels");
-        assert_eq!(jpeg_exif_orientation(&out), None, "orientation {orientation}: the tag is gone");
-        assert!(!out.windows(4).any(|x| x == b"Exif"), "orientation {orientation}: no EXIF block is left");
-        assert!(!out.windows(2).any(|x| x == [0xFF, 0xE1]), "orientation {orientation}: no APP1 segment is left");
+        assert_eq!(
+            (ow, oh),
+            (ew, eh),
+            "orientation {orientation} turns the pixels"
+        );
+        assert_eq!(
+            jpeg_exif_orientation(&out),
+            None,
+            "orientation {orientation}: the tag is gone"
+        );
+        assert!(
+            !out.windows(4).any(|x| x == b"Exif"),
+            "orientation {orientation}: no EXIF block is left"
+        );
+        assert!(
+            !out.windows(2).any(|x| x == [0xFF, 0xE1]),
+            "orientation {orientation}: no APP1 segment is left"
+        );
     }
     // 180 degrees: the top-left of the output is the bottom-right of the input. Red there is 3 * 40.
     let src = with_app1(&gradient_jpeg(w, h), &exif_block(3, false));
-    let out = image::load_from_memory(&normalize_jpeg(&src, 95).expect("normalize")).expect("decode").to_rgb8();
+    let out = image::load_from_memory(&normalize_jpeg(&src, 95).expect("normalize"))
+        .expect("decode")
+        .to_rgb8();
     let red = out.get_pixel(0, 0).0[0] as i32;
-    assert!((red - 120).abs() < 40, "the top-left pixel moved: red {red}, want about 120");
+    assert!(
+        (red - 120).abs() < 40,
+        "the top-left pixel moved: red {red}, want about 120"
+    );
     // Metadata stripping alone removes the segments and leaves a decodable picture.
     let stripped = strip_metadata(&src).expect("a JPEG");
     assert!(!stripped.windows(4).any(|x| x == b"Exif"));
@@ -895,7 +952,9 @@ fn req_img_2_a_batch_run_does_exactly_the_steps_of_its_dry_run() {
     let photo = gradient_jpeg(8, 8);
     let items: Vec<BatchItem> = ["a/photo.jpg", "b/notes.md", "c/pic.jpeg"]
         .iter()
-        .map(|p| BatchItem { path: p.to_string() })
+        .map(|p| BatchItem {
+            path: p.to_string(),
+        })
         .collect();
     let existing: Vec<String> = ["a/photo.jpg", "b/notes.md", "c/pic.jpeg", "a/photo.png"]
         .iter()
@@ -905,15 +964,31 @@ fn req_img_2_a_batch_run_does_exactly_the_steps_of_its_dry_run() {
     let plan = plan_batch(&items, &existing, &op);
     let run = run_batch(&plan, &op, |_| Some(photo.clone()));
     assert!(run.failed.is_empty(), "every step ran: {:?}", run.failed);
-    assert_eq!(run.done.len(), plan.steps.len(), "one result per planned step");
+    assert_eq!(
+        run.done.len(),
+        plan.steps.len(),
+        "one result per planned step"
+    );
     for (out, step) in run.done.iter().zip(&plan.steps) {
         assert_eq!(out.path, step.path, "the result is for the planned file");
-        assert_eq!(out.write_to, step.new_path.clone().unwrap_or_else(|| step.path.clone()));
-        assert_eq!(&out.bytes[..4], &[0x89, b'P', b'N', b'G'], "the output is a PNG");
+        assert_eq!(
+            out.write_to,
+            step.new_path.clone().unwrap_or_else(|| step.path.clone())
+        );
+        assert_eq!(
+            &out.bytes[..4],
+            &[0x89, b'P', b'N', b'G'],
+            "the output is a PNG"
+        );
     }
-    assert!(run.done.iter().all(|o| o.path != "b/notes.md"), "a note is not a raster: the plan skips it");
     assert!(
-        plan.steps.iter().all(|s| s.new_path.as_deref() != Some("a/photo.png")),
+        run.done.iter().all(|o| o.path != "b/notes.md"),
+        "a note is not a raster: the plan skips it"
+    );
+    assert!(
+        plan.steps
+            .iter()
+            .all(|s| s.new_path.as_deref() != Some("a/photo.png")),
         "the plan does not write over a taken name"
     );
 }
@@ -947,7 +1022,9 @@ fn photo_fixture(w: u32, h: u32) -> Raster {
 /// Run a one-file batch on `bytes` named `name`, converting to `target`, and return the output bytes.
 /// Conversions to JPEG use the batch's fixed quality.
 fn convert_one(name: &str, bytes: Vec<u8>, target: RasterFormat) -> Vec<u8> {
-    let items = [BatchItem { path: name.to_string() }];
+    let items = [BatchItem {
+        path: name.to_string(),
+    }];
     let existing = vec![name.to_string()];
     let op = BatchOp::Convert(target);
     let plan = plan_batch(&items, &existing, &op);
@@ -998,7 +1075,10 @@ fn req_img_1_flat_images_stay_lossless_as_webp() {
     );
     let back = convert_one("flat.webp", webp, RasterFormat::Png);
     let decoded = decode_png(&back).expect("a PNG the crate wrote decodes");
-    assert_eq!(decoded, flat, "WebP is lossless here: the pixels round-trip exactly");
+    assert_eq!(
+        decoded, flat,
+        "WebP is lossless here: the pixels round-trip exactly"
+    );
 }
 
 // ---- REQ-IMG-4: editor operations (D89) -------------------------------------------------------------
@@ -1032,7 +1112,12 @@ fn req_img_4_undo_and_redo_restore_each_step_and_a_new_change_clears_redo() {
     let mut s = EditSession::new(base.clone());
     s.flip(Axis::Horizontal);
     let flipped = s.current().clone();
-    s.annotate(&[Annotation::Marker { center: (2.0, 2.0), number: 3, radius: 2.0, color: [0, 0, 255, 255] }]);
+    s.annotate(&[Annotation::Marker {
+        center: (2.0, 2.0),
+        number: 3,
+        radius: 2.0,
+        color: [0, 0, 255, 255],
+    }]);
     let marked = s.current().clone();
     assert!(s.undo());
     assert_eq!(s.current(), &flipped, "undo goes back one step");
@@ -1040,9 +1125,16 @@ fn req_img_4_undo_and_redo_restore_each_step_and_a_new_change_clears_redo() {
     assert_eq!(s.current(), &marked, "redo goes forward one step");
     assert!(s.undo());
     s.resize(2, 2);
-    assert!(!s.can_redo(), "a new change after an undo clears the redo steps");
+    assert!(
+        !s.can_redo(),
+        "a new change after an undo clears the redo steps"
+    );
     assert!(s.undo(), "the resize can be undone");
-    assert_eq!(s.current(), &flipped, "and that goes back to the flipped image");
+    assert_eq!(
+        s.current(),
+        &flipped,
+        "and that goes back to the flipped image"
+    );
     assert!(s.undo());
     assert_eq!(s.current(), &base, "the start is restored");
 }
@@ -1054,14 +1146,66 @@ fn req_img_4_editor_annotations_are_pixel_stable() {
     let scene = apply_annotations(
         &base,
         &[
-            Annotation::Rectangle { rect: Rect { x: 6, y: 6, width: 40, height: 24 }, width: 2.0, color: [220, 30, 30, 255] },
-            Annotation::Ellipse { rect: Rect { x: 56, y: 6, width: 40, height: 24 }, width: 2.0, color: [30, 160, 30, 255] },
-            Annotation::Line { from: (6.5, 40.5), to: (110.5, 40.5), width: 3.0, color: [0, 0, 0, 255] },
-            Annotation::Pen { points: vec![(10.0, 60.0), (30.0, 50.0), (50.0, 70.0), (70.0, 55.0)], width: 2.0, color: [255, 255, 255, 255] },
-            Annotation::Highlighter { points: vec![(60.0, 75.0), (110.0, 75.0)], width: 8.0, color: [255, 230, 0, 110] },
-            Annotation::Blur { rect: Rect { x: 90, y: 50, width: 20, height: 20 }, radius: 3 },
-            Annotation::Pixelate { rect: Rect { x: 0, y: 80, width: 30, height: 10 }, block: 4 },
-            Annotation::Marker { center: (100.0, 20.0), number: 12, radius: 9.0, color: [20, 20, 200, 255] },
+            Annotation::Rectangle {
+                rect: Rect {
+                    x: 6,
+                    y: 6,
+                    width: 40,
+                    height: 24,
+                },
+                width: 2.0,
+                color: [220, 30, 30, 255],
+            },
+            Annotation::Ellipse {
+                rect: Rect {
+                    x: 56,
+                    y: 6,
+                    width: 40,
+                    height: 24,
+                },
+                width: 2.0,
+                color: [30, 160, 30, 255],
+            },
+            Annotation::Line {
+                from: (6.5, 40.5),
+                to: (110.5, 40.5),
+                width: 3.0,
+                color: [0, 0, 0, 255],
+            },
+            Annotation::Pen {
+                points: vec![(10.0, 60.0), (30.0, 50.0), (50.0, 70.0), (70.0, 55.0)],
+                width: 2.0,
+                color: [255, 255, 255, 255],
+            },
+            Annotation::Highlighter {
+                points: vec![(60.0, 75.0), (110.0, 75.0)],
+                width: 8.0,
+                color: [255, 230, 0, 110],
+            },
+            Annotation::Blur {
+                rect: Rect {
+                    x: 90,
+                    y: 50,
+                    width: 20,
+                    height: 20,
+                },
+                radius: 3,
+            },
+            Annotation::Pixelate {
+                rect: Rect {
+                    x: 0,
+                    y: 80,
+                    width: 30,
+                    height: 10,
+                },
+                block: 4,
+            },
+            Annotation::Marker {
+                center: (100.0, 20.0),
+                number: 12,
+                radius: 9.0,
+                color: [20, 20, 200, 255],
+            },
         ],
     );
     golden_check("img/editor_annotations", &scene);
@@ -1071,16 +1215,24 @@ fn req_img_4_editor_annotations_are_pixel_stable() {
 fn req_img_4_free_rotation_is_pixel_stable() {
     // Golden: tests/golden/img/free_rotation_30.png.
     let src = Raster::from_fn(40, 30, |x, y| {
-        if (x / 5 + y / 5) % 2 == 0 { [250, 250, 250, 255] } else { [10, 40, 90, 255] }
+        if (x / 5 + y / 5) % 2 == 0 {
+            [250, 250, 250, 255]
+        } else {
+            [10, 40, 90, 255]
+        }
     });
-    golden_check("img/free_rotation_30", &rotate_free(&src, 30.0, [255, 255, 255, 0]));
+    golden_check(
+        "img/free_rotation_30",
+        &rotate_free(&src, 30.0, [255, 255, 255, 0]),
+    );
 }
 
 // ---- REQ-DRAW-1: SVG golden images (D89, step C of the 0.2.18 brief) -------------------------------
 
 /// A drawing with rectangles, a circle, a filled and stroked path, and a dashed line. No text: text
 /// needs fonts, and the golden must not depend on the machine's fonts.
-const GOLDEN_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60" viewBox="0 0 80 60">
+const GOLDEN_SVG: &[u8] =
+    br##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60" viewBox="0 0 80 60">
 <rect x="4" y="4" width="32" height="20" fill="#2a6fdb"/>
 <circle cx="56" cy="16" r="12" fill="#e0a000"/>
 <path d="M4 56 L24 36 L36 48 L48 30 L76 56 Z" fill="#3c9a3c" stroke="#103010" stroke-width="2"/>
@@ -1095,7 +1247,11 @@ fn req_draw_1_the_drawing_keeps_its_colours_at_two_sizes() {
     let large = rasterize_svg(GOLDEN_SVG, 160, 120).expect("the drawing renders at 160 by 120");
     assert_eq!(small.pixel(20, 14), [42, 111, 219, 255], "blue at 1x");
     assert_eq!(large.pixel(40, 28), [42, 111, 219, 255], "blue at 2x");
-    assert_eq!(large.pixel(112, 32), [224, 160, 0, 255], "the circle's centre is amber at 2x");
+    assert_eq!(
+        large.pixel(112, 32),
+        [224, 160, 0, 255],
+        "the circle's centre is amber at 2x"
+    );
 }
 
 #[test]
@@ -1104,4 +1260,3 @@ fn req_draw_1_svg_golden_scene_is_pixel_stable() {
     let r = rasterize_svg(GOLDEN_SVG, 160, 120).expect("the drawing renders at 160 by 120");
     golden_check("svg/shapes_160x120", &r);
 }
-

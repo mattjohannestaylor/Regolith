@@ -7,7 +7,12 @@ use std::path::Path;
 use crate::contract::Violation;
 
 /// Calls that put a literal on screen. A line may opt out with `// i18n-ok` and a reason.
-const PATTERNS: [&str; 4] = [".child(\"", "SharedString::from(\"", "SharedString::new_static(\"", ".child(String::from(\""];
+const PATTERNS: [&str; 4] = [
+    ".child(\"",
+    "SharedString::from(\"",
+    "SharedString::new_static(\"",
+    ".child(String::from(\"",
+];
 
 fn walk(dir: &Path, root: &Path, out: &mut Vec<Violation>) {
     let Ok(entries) = fs::read_dir(dir) else {
@@ -36,7 +41,9 @@ fn walk(dir: &Path, root: &Path, out: &mut Vec<Violation>) {
                     out.push(Violation {
                         rule: "REQ-SET-4".to_string(),
                         path: rel.clone(),
-                        detail: format!("a literal string is shown without the message catalog (`{p}`)"),
+                        detail: format!(
+                            "a literal string is shown without the message catalog (`{p}`)"
+                        ),
                     });
                 }
             }
@@ -48,7 +55,11 @@ fn walk(dir: &Path, root: &Path, out: &mut Vec<Violation>) {
 /// `crates/app-ui/src`, `crates/editor-ui/src` and `crates/app/src`. Sorted; writes nothing.
 pub fn audit_hardcoded_ui_strings(root: &Path) -> Vec<Violation> {
     let mut out = Vec::new();
-    for dir in ["crates/app-ui/src", "crates/editor-ui/src", "crates/app/src"] {
+    for dir in [
+        "crates/app-ui/src",
+        "crates/editor-ui/src",
+        "crates/app/src",
+    ] {
         walk(&root.join(dir), root, &mut out);
     }
     out.sort();

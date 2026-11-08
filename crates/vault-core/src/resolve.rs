@@ -30,7 +30,10 @@ fn folder_of(path: &str) -> &str {
 
 /// Folder distance: steps up from `from`'s folder plus steps down to `to`'s folder.
 fn distance(from: &str, to: &str) -> usize {
-    let a: Vec<&str> = folder_of(from).split('/').filter(|s| !s.is_empty()).collect();
+    let a: Vec<&str> = folder_of(from)
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
     let b: Vec<&str> = folder_of(to).split('/').filter(|s| !s.is_empty()).collect();
     let common = a.iter().zip(b.iter()).take_while(|(x, y)| x == y).count();
     (a.len() - common) + (b.len() - common)
@@ -117,7 +120,11 @@ fn name_matches(target: &str, candidates: &[LinkCandidate]) -> Vec<VaultPath> {
             }
         }
     }
-    if by_name.is_empty() { by_alias } else { by_name }
+    if by_name.is_empty() {
+        by_alias
+    } else {
+        by_name
+    }
 }
 
 fn folder_matches(target: &str, candidates: &[LinkCandidate]) -> Vec<VaultPath> {

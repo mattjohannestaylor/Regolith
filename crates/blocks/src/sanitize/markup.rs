@@ -88,7 +88,11 @@ impl<'a> Tokenizer<'a> {
         let mut depth = 1usize;
         while self.pos < self.src.len() {
             match self.next() {
-                Some(Token::Start { name: n, self_closing: false, .. }) if n == name => depth += 1,
+                Some(Token::Start {
+                    name: n,
+                    self_closing: false,
+                    ..
+                }) if n == name => depth += 1,
                 Some(Token::End { name: n }) if n == name => {
                     depth -= 1;
                     if depth == 0 {
@@ -111,7 +115,10 @@ impl<'a> Tokenizer<'a> {
 
     fn skip_ws(&mut self) {
         let rest = self.rest();
-        let n = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_whitespace()).len();
+        let n = rest.len()
+            - rest
+                .trim_start_matches(|c: char| c.is_ascii_whitespace())
+                .len();
         self.pos += n;
     }
 
@@ -143,7 +150,9 @@ impl<'a> Tokenizer<'a> {
                 _ => {
                     let rest = self.rest();
                     let end = rest
-                        .find(|ch: char| ch.is_ascii_whitespace() || ch == '=' || ch == '>' || ch == '/')
+                        .find(|ch: char| {
+                            ch.is_ascii_whitespace() || ch == '=' || ch == '>' || ch == '/'
+                        })
                         .unwrap_or(rest.len());
                     let end = if end == 0 { c.len_utf8() } else { end };
                     let name = self.name_of(&rest[..end]);
@@ -247,7 +256,12 @@ impl Iterator for Tokenizer<'_> {
                 let name = self.read_tag_name();
                 match self.read_attrs() {
                     Some((attrs, self_closing, dropped_attrs)) => {
-                        return Some(Token::Start { name, attrs, self_closing, dropped_attrs });
+                        return Some(Token::Start {
+                            name,
+                            attrs,
+                            self_closing,
+                            dropped_attrs,
+                        });
                     }
                     None => {
                         self.pos = self.src.len();
@@ -338,7 +352,10 @@ fn decode_one(s: &str) -> Option<(char, usize)> {
         let c = char::from_u32(value)?;
         return Some((c, used));
     }
-    NAMED.iter().find(|(n, _)| *n == name).map(|(_, c)| (*c, used))
+    NAMED
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, c)| (*c, used))
 }
 
 #[cfg(test)]
@@ -351,12 +368,19 @@ mod tests {
 
     #[test]
     fn tags_attributes_and_text_are_read() {
-        let t = toks("<P Class=\"a b\" data-x=1 hidden>Hi &amp; <b>bye</b></p>", Mode::Html);
+        let t = toks(
+            "<P Class=\"a b\" data-x=1 hidden>Hi &amp; <b>bye</b></p>",
+            Mode::Html,
+        );
         assert_eq!(
             t[0],
             Token::Start {
                 name: "p".into(),
-                attrs: vec![("class".into(), "a b".into()), ("data-x".into(), "1".into()), ("hidden".into(), "".into())],
+                attrs: vec![
+                    ("class".into(), "a b".into()),
+                    ("data-x".into(), "1".into()),
+                    ("hidden".into(), "".into())
+                ],
                 self_closing: false,
                 dropped_attrs: 0
             }
@@ -370,7 +394,12 @@ mod tests {
         let t = toks("<linearGradient id='g'/>", Mode::Xml);
         assert_eq!(
             t[0],
-            Token::Start { name: "linearGradient".into(), attrs: vec![("id".into(), "g".into())], self_closing: true, dropped_attrs: 0 }
+            Token::Start {
+                name: "linearGradient".into(),
+                attrs: vec![("id".into(), "g".into())],
+                self_closing: true,
+                dropped_attrs: 0
+            }
         );
     }
 
@@ -410,7 +439,10 @@ mod tests {
 
     #[test]
     fn references_are_decoded_and_unknown_ones_stay() {
-        assert_eq!(decode_entities("a&lt;b&#65;&#x42;&colon;&bogus;&amp"), "a<bAB:&bogus;&amp");
+        assert_eq!(
+            decode_entities("a&lt;b&#65;&#x42;&colon;&bogus;&amp"),
+            "a<bAB:&bogus;&amp"
+        );
         assert_eq!(decode_entities("&#0;&#1;x"), "x");
         assert_eq!(decode_entities("&#xD800;"), "&#xD800;");
         assert_eq!(decode_entities("&#99999999999;"), "&#99999999999;");
@@ -419,13 +451,43 @@ mod tests {
     #[test]
     fn a_stray_less_than_is_text_and_an_unterminated_tag_ends_the_input() {
         let t = toks("1 < 2", Mode::Html);
-        assert_eq!(t, vec![Token::Text("1 ".into()), Token::Text("<".into()), Token::Text(" 2".into())]);
+        assert_eq!(
+            t,
+            vec![
+                Token::Text("1 ".into()),
+                Token::Text("<".into()),
+                Token::Text(" 2".into())
+            ]
+        );
         assert_eq!(toks("<a href=\"x", Mode::Html), vec![]);
     }
 
     #[test]
     fn hostile_input_never_panics() {
-        let pieces = ["<", ">", "</", "<a", "<!--", "-->", "\"", "'", "=", "&", "&#", ";", "<![CDATA[", "]]>", "<!DOCTYPE", "[", "]", " ", "é", "<script>", "</script>", "/"];
+        let pieces = [
+            "<",
+            ">",
+            "</",
+            "<a",
+            "<!--",
+            "-->",
+            "\"",
+            "'",
+            "=",
+            "&",
+            "&#",
+            ";",
+            "<![CDATA[",
+            "]]>",
+            "<!DOCTYPE",
+            "[",
+            "]",
+            " ",
+            "é",
+            "<script>",
+            "</script>",
+            "/",
+        ];
         let mut state: u64 = 0xDEAD_BEEF_CAFE_F00D;
         for mode in [Mode::Html, Mode::Xml] {
             for _ in 0..2000 {
@@ -439,7 +501,12 @@ mod tests {
                 let mut tk = Tokenizer::new(&s, mode);
                 let mut guard = 0;
                 while let Some(t) = tk.next() {
-                    if let Token::Start { name, self_closing: false, .. } = &t {
+                    if let Token::Start {
+                        name,
+                        self_closing: false,
+                        ..
+                    } = &t
+                    {
                         if name == "script" {
                             tk.skip_content("script");
                         }

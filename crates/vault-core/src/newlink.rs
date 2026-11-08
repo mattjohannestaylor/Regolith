@@ -4,11 +4,19 @@
 
 use regolith_markdown_syntax::{LinkFragment, LinkKind, LinkRef};
 
-use crate::contract::{LinkCandidate, NewLinkFormat, NewLinkPath, NewLinkSyntax, Resolution, VaultPath};
+use crate::contract::{
+    LinkCandidate, NewLinkFormat, NewLinkPath, NewLinkSyntax, Resolution, VaultPath,
+};
 use crate::rename::{encode_markdown_path, folder_of, link_name, relative_path};
 use crate::resolve::resolve;
 
-fn resolves_to(from: &VaultPath, target: &VaultPath, kind: LinkKind, text: &str, candidates: &[LinkCandidate]) -> bool {
+fn resolves_to(
+    from: &VaultPath,
+    target: &VaultPath,
+    kind: LinkKind,
+    text: &str,
+    candidates: &[LinkCandidate],
+) -> bool {
     let link = LinkRef {
         range: 0..0,
         kind,
@@ -26,7 +34,11 @@ fn fragment_text(fragment: &LinkFragment, markdown: bool) -> String {
         LinkFragment::Block(id) => format!("^{id}"),
         LinkFragment::Page(n) => format!("page={n}"),
     };
-    if markdown { raw.replace(' ', "%20") } else { raw }
+    if markdown {
+        raw.replace(' ', "%20")
+    } else {
+        raw
+    }
 }
 
 pub(crate) fn format(

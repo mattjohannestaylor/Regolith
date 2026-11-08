@@ -24,7 +24,11 @@ impl Out {
 
 /// Look for `git` on `PATH`.
 pub(crate) fn find_on_path() -> Option<PathBuf> {
-    let names: &[&str] = if cfg!(windows) { &["git.exe", "git.cmd"] } else { &["git"] };
+    let names: &[&str] = if cfg!(windows) {
+        &["git.exe", "git.cmd"]
+    } else {
+        &["git"]
+    };
     let path = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path) {
         for name in names {
@@ -74,7 +78,11 @@ impl<'a> Git<'a> {
             .env("GIT_EDITOR", "true")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .stdin(if self.stdin.is_some() { Stdio::piped() } else { Stdio::null() });
+            .stdin(if self.stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            });
         for (k, v) in &self.envs {
             cmd.env(k, v);
         }
@@ -91,7 +99,9 @@ impl<'a> Git<'a> {
                 let _ = pipe.write_all(&data);
             }
         }
-        let output = child.wait_with_output().map_err(|e| VcsError::Io(e.to_string()))?;
+        let output = child
+            .wait_with_output()
+            .map_err(|e| VcsError::Io(e.to_string()))?;
         Ok(Out {
             ok: output.status.success(),
             code: output.status.code(),

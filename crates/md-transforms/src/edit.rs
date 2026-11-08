@@ -248,7 +248,13 @@ mod tests {
     fn selections_cover_whole_lines() {
         let text = "a\nb\nc";
         let l = lines_of(text);
-        assert_eq!(selected_line_indices(&l, Selection { anchor: 0, head: 2 }), 0..1);
-        assert_eq!(selected_line_indices(&l, Selection { anchor: 0, head: 3 }), 0..2);
+        assert_eq!(
+            selected_line_indices(&l, Selection { anchor: 0, head: 2 }),
+            0..1
+        );
+        assert_eq!(
+            selected_line_indices(&l, Selection { anchor: 0, head: 3 }),
+            0..2
+        );
     }
 }

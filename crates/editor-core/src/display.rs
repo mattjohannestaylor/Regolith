@@ -69,7 +69,10 @@ impl Special {
 }
 
 impl DisplayMapImpl {
-    pub(crate) fn build(snapshot: Box<dyn TextSnapshot>, decorations: &[Decoration]) -> DisplayMapImpl {
+    pub(crate) fn build(
+        snapshot: Box<dyn TextSnapshot>,
+        decorations: &[Decoration],
+    ) -> DisplayMapImpl {
         let mut specials: Vec<Special> = Vec::new();
         let mut marks: Vec<(Range<usize>, MarkStyle)> = Vec::new();
         for d in decorations {

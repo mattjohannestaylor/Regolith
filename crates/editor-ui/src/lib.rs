@@ -10,9 +10,9 @@
 #![forbid(unsafe_code)]
 
 mod a11y;
+pub mod contract;
 #[cfg(feature = "window")]
 mod zorite;
-pub mod contract;
 
 pub use contract::*;
 

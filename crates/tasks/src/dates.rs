@@ -234,7 +234,11 @@ pub(crate) fn parse_rule(text: &str) -> Option<Recurrence> {
             _ => None,
         };
         if let Some(unit) = unit {
-            return if n >= 1 { make(Every::Interval { n, unit }) } else { None };
+            return if n >= 1 {
+                make(Every::Interval { n, unit })
+            } else {
+                None
+            };
         }
     }
     // A list of weekday names.
@@ -249,7 +253,11 @@ pub(crate) fn parse_rule(text: &str) -> Option<Recurrence> {
             days.push(d);
         }
     }
-    if days.is_empty() { None } else { make(Every::Weekdays(days)) }
+    if days.is_empty() {
+        None
+    } else {
+        make(Every::Weekdays(days))
+    }
 }
 
 #[cfg(test)]

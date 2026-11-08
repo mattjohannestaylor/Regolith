@@ -26,8 +26,8 @@ use regolith_markdown_editor_core::{EditorMode, Selection};
 use regolith_markdown_vault_core::VaultPath;
 
 use crate::contract::{
-    CalloutFold, Geometry, NoteFolds, PaneLayout, PaneNode, SplitDirection, TabLayout, VaultLayout, WindowLayout,
-    WorkspaceError,
+    CalloutFold, Geometry, NoteFolds, PaneLayout, PaneNode, SplitDirection, TabLayout, VaultLayout,
+    WindowLayout, WorkspaceError,
 };
 
 fn quote(s: &str) -> String {
@@ -68,7 +68,11 @@ fn write_node(node: &PaneNode, out: &mut String) {
                     .collect();
                 out.push_str(&format!("selections = \"{}\"\n", sels.join(";")));
                 out.push_str(&format!("scroll = {:?}\n", tab.scroll));
-                let folds: Vec<String> = tab.folds.iter().map(|f| format!("{}-{}", f.start, f.end)).collect();
+                let folds: Vec<String> = tab
+                    .folds
+                    .iter()
+                    .map(|f| format!("{}-{}", f.start, f.end))
+                    .collect();
                 out.push_str(&format!("folds = \"{}\"\n", folds.join(";")));
             }
         }
@@ -82,7 +86,9 @@ fn write_node(node: &PaneNode, out: &mut String) {
                 SplitDirection::Horizontal => "horizontal",
                 SplitDirection::Vertical => "vertical",
             };
-            out.push_str(&format!("kind = \"split\"\ndirection = \"{d}\"\nratio = {ratio:?}\n"));
+            out.push_str(&format!(
+                "kind = \"split\"\ndirection = \"{d}\"\nratio = {ratio:?}\n"
+            ));
             write_node(first, out);
             write_node(second, out);
         }
@@ -242,7 +248,9 @@ fn parse_geometry(v: &str) -> Result<Geometry, WorkspaceError> {
 }
 
 fn build_tree(nodes: &[RawNode], at: &mut usize) -> Result<PaneNode, WorkspaceError> {
-    let n = nodes.get(*at).ok_or_else(|| err("the pane tree ends too soon"))?;
+    let n = nodes
+        .get(*at)
+        .ok_or_else(|| err("the pane tree ends too soon"))?;
     *at += 1;
     match n.kind.as_str() {
         "leaf" => {
@@ -272,7 +280,8 @@ fn build_tree(nodes: &[RawNode], at: &mut usize) -> Result<PaneNode, WorkspaceEr
                     .filter(|s| !s.is_empty())
                     .map(|s| {
                         let (a, b) = s.split_once('-').ok_or_else(|| err("bad fold"))?;
-                        Ok(a.parse().map_err(|_| err("bad fold"))?..b.parse().map_err(|_| err("bad fold"))?)
+                        Ok(a.parse().map_err(|_| err("bad fold"))?
+                            ..b.parse().map_err(|_| err("bad fold"))?)
                     })
                     .collect::<Result<Vec<_>, WorkspaceError>>()?;
                 tabs.push(TabLayout {
@@ -283,7 +292,10 @@ fn build_tree(nodes: &[RawNode], at: &mut usize) -> Result<PaneNode, WorkspaceEr
                     folds,
                 });
             }
-            Ok(PaneNode::Leaf(PaneLayout { tabs, active: n.active }))
+            Ok(PaneNode::Leaf(PaneLayout {
+                tabs,
+                active: n.active,
+            }))
         }
         "split" => {
             let direction = match n.direction.as_str() {
@@ -330,7 +342,11 @@ pub(crate) fn from_toml(text: &str) -> Result<VaultLayout, WorkspaceError> {
                     In::Window
                 }
                 "[[node]]" => {
-                    windows.last_mut().ok_or_else(|| err("a node outside a window"))?.nodes.push(RawNode::default());
+                    windows
+                        .last_mut()
+                        .ok_or_else(|| err("a node outside a window"))?
+                        .nodes
+                        .push(RawNode::default());
                     In::Node
                 }
                 "[[tab]]" => {
@@ -345,7 +361,13 @@ pub(crate) fn from_toml(text: &str) -> Result<VaultLayout, WorkspaceError> {
                     raw_folds.push(RawFold::default());
                     In::Fold
                 }
-                l if l.starts_with("[[") && l.ends_with("]]") && !l.starts_with("[[[") && l.len() > 4 => In::Other,
+                l if l.starts_with("[[")
+                    && l.ends_with("]]")
+                    && !l.starts_with("[[[")
+                    && l.len() > 4 =>
+                {
+                    In::Other
+                }
                 other => return Err(err(format!("cannot read the line {other:?}"))),
             };
             continue;
@@ -357,11 +379,15 @@ pub(crate) fn from_toml(text: &str) -> Result<VaultLayout, WorkspaceError> {
         match state {
             In::Window => {
                 if key == "geometry" {
-                    windows.last_mut().ok_or_else(|| err("no window"))?.geometry = Some(parse_geometry(value)?);
+                    windows.last_mut().ok_or_else(|| err("no window"))?.geometry =
+                        Some(parse_geometry(value)?);
                 }
             }
             In::Node => {
-                let n = windows.last_mut().and_then(|w| w.nodes.last_mut()).ok_or_else(|| err("no node"))?;
+                let n = windows
+                    .last_mut()
+                    .and_then(|w| w.nodes.last_mut())
+                    .ok_or_else(|| err("no node"))?;
                 match key {
                     "kind" => n.kind = unquote(value)?,
                     "direction" => n.direction = unquote(value)?,
@@ -417,7 +443,10 @@ pub(crate) fn from_toml(text: &str) -> Result<VaultLayout, WorkspaceError> {
             } else {
                 return Err(err("a callout entry starts with c or o"));
             };
-            callouts.push(CalloutFold { key: key.to_string(), collapsed });
+            callouts.push(CalloutFold {
+                key: key.to_string(),
+                collapsed,
+            });
         }
         out.note_folds.push(NoteFolds {
             path: VaultPath::new(&path).map_err(|e| err(format!("{e:?}")))?,
@@ -466,7 +495,10 @@ impl VaultLayout {
         for c in callouts {
             let key = c.key.trim().to_string();
             if !key.is_empty() && !kept.iter().any(|k| k.key == key) {
-                kept.push(CalloutFold { key, collapsed: c.collapsed });
+                kept.push(CalloutFold {
+                    key,
+                    collapsed: c.collapsed,
+                });
             }
         }
         self.note_entry(note).callouts = kept;
@@ -575,12 +607,25 @@ mod tests {
         layout.set_callout_folds(
             &note,
             vec![
-                CalloutFold { key: "> [!NOTE] a; \"b\" = c".to_string(), collapsed: true },
-                CalloutFold { key: "> [!TIP] o, [x]".to_string(), collapsed: false },
-                CalloutFold { key: "> [!NOTE] a; \"b\" = c".to_string(), collapsed: false },
+                CalloutFold {
+                    key: "> [!NOTE] a; \"b\" = c".to_string(),
+                    collapsed: true,
+                },
+                CalloutFold {
+                    key: "> [!TIP] o, [x]".to_string(),
+                    collapsed: false,
+                },
+                CalloutFold {
+                    key: "> [!NOTE] a; \"b\" = c".to_string(),
+                    collapsed: false,
+                },
             ],
         );
-        assert_eq!(layout.callout_folds(&note).len(), 2, "a repeated key keeps its first state");
+        assert_eq!(
+            layout.callout_folds(&note).len(),
+            2,
+            "a repeated key keeps its first state"
+        );
         let back = from_toml(&to_toml(&layout)).unwrap();
         assert_eq!(back, layout);
         assert!(back.callout_folds(&note)[0].collapsed);
@@ -593,6 +638,9 @@ mod tests {
         assert!(from_toml("[[fold]]\npath = \"a.md\"\nheadings = nope\n").is_err());
         assert!(from_toml("[[fold]]\npath = \"a.md\"\nheadings = [\"unclosed]\n").is_err());
         let ok = from_toml("[[fold]]\npath = \"a.md\"\nheadings = [\"## a\", ]\n").unwrap();
-        assert_eq!(ok.folded_headings(&VaultPath::new("a.md").unwrap()), &["## a".to_string()][..]);
+        assert_eq!(
+            ok.folded_headings(&VaultPath::new("a.md").unwrap()),
+            &["## a".to_string()][..]
+        );
     }
 }

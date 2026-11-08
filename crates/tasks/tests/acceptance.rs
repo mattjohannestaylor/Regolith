@@ -1861,7 +1861,13 @@ fn code_lines_of_src(dir: &std::path::Path) -> Vec<(String, String)> {
             let text = std::fs::read_to_string(&path).expect("source");
             for line in text.lines() {
                 if !line.trim_start().starts_with("//") {
-                    out.push((path.file_name().expect("name").to_string_lossy().into_owned(), line.to_string()));
+                    out.push((
+                        path.file_name()
+                            .expect("name")
+                            .to_string_lossy()
+                            .into_owned(),
+                        line.to_string(),
+                    ));
                 }
             }
         }
@@ -1879,7 +1885,13 @@ fn req_task_8_note_bodies_are_never_read_as_queries() {
             assert!(!line.contains(marker), "{file} reads a query fence: {line}");
         }
     }
-    for line in ["not done", "due before tomorrow", "sort by due", "group by folder", "path includes notes"] {
+    for line in [
+        "not done",
+        "due before tomorrow",
+        "sort by due",
+        "group by folder",
+        "path includes notes",
+    ] {
         assert!(parse_task_line(line).is_none(), "{line:?} is not a task");
     }
 }

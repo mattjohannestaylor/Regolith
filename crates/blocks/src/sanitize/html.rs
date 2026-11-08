@@ -5,30 +5,76 @@
 //! never repaired, and counted in a [`SanitizeReport`]. The returned tree is the only thing the
 //! layout sees; the source text is dropped.
 
+use super::SanitizeReport;
 use super::css::filter_style;
 use super::markup::{Mode, Token, Tokenizer};
 use super::url::{ImageSrc, MAX_DATA_TOTAL, clean_href, clean_image_src};
-use super::SanitizeReport;
 use crate::common::{BlockError, LIMIT_DEPTH, LIMIT_ELEMENTS, LIMIT_HTML_BYTES, xml_escape};
 
 /// The elements of the subset (6.18.4).
 pub const HTML_ELEMENTS: [&str; 49] = [
-    "div", "span", "p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "dl", "dt", "dd", "table",
-    "caption", "colgroup", "col", "thead", "tbody", "tfoot", "tr", "th", "td", "strong", "b", "em", "i", "u", "s", "code",
-    "kbd", "samp", "pre", "blockquote", "sub", "sup", "small", "mark", "abbr", "a", "img", "figure", "figcaption",
-    "details", "summary",
+    "div",
+    "span",
+    "p",
+    "br",
+    "hr",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "ul",
+    "ol",
+    "li",
+    "dl",
+    "dt",
+    "dd",
+    "table",
+    "caption",
+    "colgroup",
+    "col",
+    "thead",
+    "tbody",
+    "tfoot",
+    "tr",
+    "th",
+    "td",
+    "strong",
+    "b",
+    "em",
+    "i",
+    "u",
+    "s",
+    "code",
+    "kbd",
+    "samp",
+    "pre",
+    "blockquote",
+    "sub",
+    "sup",
+    "small",
+    "mark",
+    "abbr",
+    "a",
+    "img",
+    "figure",
+    "figcaption",
+    "details",
+    "summary",
 ];
 
 /// Elements removed together with everything inside them.
 pub const HTML_REMOVED_WITH_CONTENT: [&str; 29] = [
-    "script", "style", "iframe", "object", "embed", "applet", "form", "input", "button", "select", "textarea", "label",
-    "link", "meta", "base", "template", "noscript", "svg", "math", "audio", "video", "source", "track", "canvas", "head",
-    "title", "frame", "frameset", "portal",
+    "script", "style", "iframe", "object", "embed", "applet", "form", "input", "button", "select",
+    "textarea", "label", "link", "meta", "base", "template", "noscript", "svg", "math", "audio",
+    "video", "source", "track", "canvas", "head", "title", "frame", "frameset", "portal",
 ];
 
 /// Elements that never have an end tag.
 const VOID: [&str; 14] = [
-    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
+    "track", "wbr",
 ];
 
 /// A node of the sanitized tree.
@@ -56,7 +102,10 @@ pub struct HtmlElement {
 impl HtmlElement {
     /// The value of an attribute.
     pub fn attr(&self, name: &str) -> Option<&str> {
-        self.attrs.iter().find(|(n, _)| *n == name).map(|(_, v)| v.as_str())
+        self.attrs
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, v)| v.as_str())
     }
 }
 
@@ -85,9 +134,11 @@ fn should_close(top: &str, new: &str) -> bool {
         "dt" | "dd" => top == "dt" || top == "dd",
         "tr" => matches!(top, "td" | "th" | "tr"),
         "td" | "th" => matches!(top, "td" | "th"),
-        "thead" | "tbody" | "tfoot" => matches!(top, "td" | "th" | "tr" | "thead" | "tbody" | "tfoot"),
-        "p" | "div" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "ul" | "ol" | "dl" | "table" | "blockquote" | "pre"
-        | "hr" | "figure" | "details" => top == "p",
+        "thead" | "tbody" | "tfoot" => {
+            matches!(top, "td" | "th" | "tr" | "thead" | "tbody" | "tfoot")
+        }
+        "p" | "div" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "ul" | "ol" | "dl" | "table"
+        | "blockquote" | "pre" | "hr" | "figure" | "details" => top == "p",
         _ => false,
     }
 }
@@ -97,7 +148,10 @@ fn valid_lang(v: &str) -> bool {
 }
 
 pub(crate) fn valid_id(v: &str) -> bool {
-    !v.is_empty() && v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.' | '-'))
+    !v.is_empty()
+        && v.len() <= 64
+        && v.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.' | '-'))
 }
 
 fn int_in(v: &str, lo: i64, hi: i64) -> Option<String> {
@@ -156,20 +210,31 @@ impl Builder {
         Ok(())
     }
 
-    fn attributes(&mut self, tag: &'static str, attrs: Vec<(String, String)>) -> (Vec<(&'static str, String)>, String) {
+    fn attributes(
+        &mut self,
+        tag: &'static str,
+        attrs: Vec<(String, String)>,
+    ) -> (Vec<(&'static str, String)>, String) {
         let mut out: Vec<(&'static str, String)> = Vec::new();
         let mut style = String::new();
         for (name, value) in attrs {
             let kept: Option<(&'static str, String)> = match (name.as_str(), tag) {
                 ("title", _) if value.len() <= 1000 => Some(("title", value)),
                 ("lang", _) if valid_lang(&value) => Some(("lang", value)),
-                ("dir", _) if matches!(value.to_ascii_lowercase().as_str(), "ltr" | "rtl" | "auto") => {
+                ("dir", _)
+                    if matches!(value.to_ascii_lowercase().as_str(), "ltr" | "rtl" | "auto") =>
+                {
                     Some(("dir", value.to_ascii_lowercase()))
                 }
                 ("id", _) if valid_id(&value) => Some(("id", value)),
                 ("colspan", "td" | "th") => int_in(&value, 1, 1000).map(|v| ("colspan", v)),
                 ("rowspan", "td" | "th") => int_in(&value, 1, 1000).map(|v| ("rowspan", v)),
-                ("scope", "td" | "th") if matches!(value.to_ascii_lowercase().as_str(), "col" | "row" | "colgroup" | "rowgroup") => {
+                ("scope", "td" | "th")
+                    if matches!(
+                        value.to_ascii_lowercase().as_str(),
+                        "col" | "row" | "colgroup" | "rowgroup"
+                    ) =>
+                {
                     Some(("scope", value.to_ascii_lowercase()))
                 }
                 ("start", "ol") => int_in(&value, -100_000, 100_000).map(|v| ("start", v)),
@@ -184,7 +249,11 @@ impl Builder {
                 },
                 ("src", "img") => match clean_image_src(&value) {
                     Some(ImageSrc::Path(p)) => Some(("src", p)),
-                    Some(ImageSrc::Data { uri, bytes, removed }) if self.data_bytes + bytes <= MAX_DATA_TOTAL => {
+                    Some(ImageSrc::Data {
+                        uri,
+                        bytes,
+                        removed,
+                    }) if self.data_bytes + bytes <= MAX_DATA_TOTAL => {
                         self.data_bytes += bytes;
                         self.report.attributes += removed;
                         Some(("src", uri))
@@ -234,7 +303,12 @@ pub fn sanitize_html(source: &str) -> Result<SanitizedHtml, BlockError> {
                     b.push_node(HtmlNode::Text(t));
                 }
             }
-            Token::Start { name, attrs, self_closing, dropped_attrs } => {
+            Token::Start {
+                name,
+                attrs,
+                self_closing,
+                dropped_attrs,
+            } => {
                 b.report.attributes += dropped_attrs;
                 if HTML_REMOVED_WITH_CONTENT.contains(&name.as_str()) {
                     b.report.elements += 1;
@@ -256,7 +330,12 @@ pub fn sanitize_html(source: &str) -> Result<SanitizedHtml, BlockError> {
                 }
                 b.count_element()?;
                 let (attrs, style) = b.attributes(tag, attrs);
-                let element = HtmlElement { tag, attrs, style, children: Vec::new() };
+                let element = HtmlElement {
+                    tag,
+                    attrs,
+                    style,
+                    children: Vec::new(),
+                };
                 if is_void(tag) {
                     b.push_node(HtmlNode::Element(element));
                 } else {
@@ -267,7 +346,9 @@ pub fn sanitize_html(source: &str) -> Result<SanitizedHtml, BlockError> {
                 }
             }
             Token::End { name } => {
-                let Some(tag) = static_tag(&name) else { continue };
+                let Some(tag) = static_tag(&name) else {
+                    continue;
+                };
                 if is_void(tag) {
                     continue;
                 }
@@ -283,7 +364,11 @@ pub fn sanitize_html(source: &str) -> Result<SanitizedHtml, BlockError> {
         b.close_top();
     }
     let html = serialize(&b.root);
-    Ok(SanitizedHtml { nodes: b.root, html, report: b.report })
+    Ok(SanitizedHtml {
+        nodes: b.root,
+        html,
+        report: b.report,
+    })
 }
 
 /// The canonical serialization of a tree: lower-case names, double-quoted attributes, `<br/>` for
@@ -349,7 +434,12 @@ pub fn verify_output(html: &str) -> Result<(), String> {
     for t in Tokenizer::new(html, Mode::Html) {
         match t {
             Token::Text(_) => {}
-            Token::Start { name, attrs, self_closing, dropped_attrs } => {
+            Token::Start {
+                name,
+                attrs,
+                self_closing,
+                dropped_attrs,
+            } => {
                 if dropped_attrs > 0 {
                     return Err("too many attributes".into());
                 }
@@ -378,7 +468,9 @@ pub fn verify_output(html: &str) -> Result<(), String> {
                         _ => true,
                     };
                     if !ok {
-                        return Err(format!("the value of `{k}` on `{name}` is not allowlisted: {v}"));
+                        return Err(format!(
+                            "the value of `{k}` on `{name}` is not allowlisted: {v}"
+                        ));
                     }
                 }
                 if !self_closing && !is_void(&name) {
@@ -416,17 +508,31 @@ mod tests {
     fn the_element_list_is_the_specification_list() {
         let listed: Vec<&str> = HTML_ELEMENTS.to_vec();
         assert_eq!(listed.len(), 49);
-        for t in ["div", "span", "details", "summary", "figcaption", "kbd", "samp", "abbr"] {
+        for t in [
+            "div",
+            "span",
+            "details",
+            "summary",
+            "figcaption",
+            "kbd",
+            "samp",
+            "abbr",
+        ] {
             assert!(listed.contains(&t), "{t}");
         }
-        for t in ["script", "style", "iframe", "form", "input", "button", "svg", "video", "center", "font", "marquee", "section"] {
+        for t in [
+            "script", "style", "iframe", "form", "input", "button", "svg", "video", "center",
+            "font", "marquee", "section",
+        ] {
             assert!(!listed.contains(&t), "{t}");
         }
     }
 
     #[test]
     fn allowed_markup_passes_through_in_canonical_form() {
-        let r = clean("<DIV Title='T' style='color:RED'><P>Hello <B>big</B> &amp; <a href=\"#x\">link</a><br></P><img src=\"a/b.png\" alt=\"A\" width=\"10px\"></DIV>");
+        let r = clean(
+            "<DIV Title='T' style='color:RED'><P>Hello <B>big</B> &amp; <a href=\"#x\">link</a><br></P><img src=\"a/b.png\" alt=\"A\" width=\"10px\"></DIV>",
+        );
         assert_eq!(
             r.html,
             "<div title=\"T\" style=\"color:red\"><p>Hello <b>big</b> &amp; <a href=\"#x\">link</a><br/></p><img src=\"a/b.png\" alt=\"A\" width=\"10\"/></div>"
@@ -466,40 +572,67 @@ mod tests {
 
     #[test]
     fn disallowed_attributes_are_removed_and_counted() {
-        let r = clean("<p class=\"x\" onclick=\"evil()\" data-a=1 id=\"ok\" lang=\"en-CA\" dir=\"RTL\">x</p><img src=a.png srcset=\"b.png 2x\" onerror=x>");
-        assert_eq!(r.html, "<p id=\"ok\" lang=\"en-CA\" dir=\"rtl\">x</p><img src=\"a.png\"/>");
+        let r = clean(
+            "<p class=\"x\" onclick=\"evil()\" data-a=1 id=\"ok\" lang=\"en-CA\" dir=\"RTL\">x</p><img src=a.png srcset=\"b.png 2x\" onerror=x>",
+        );
+        assert_eq!(
+            r.html,
+            "<p id=\"ok\" lang=\"en-CA\" dir=\"rtl\">x</p><img src=\"a.png\"/>"
+        );
         assert_eq!(r.report.attributes, 5);
         let r = clean("<div colspan=2 href=\"#a\" src=\"a.png\" start=3>x</div>");
         assert_eq!(r.html, "<div>x</div>");
         assert_eq!(r.report.attributes, 4);
-        let r = clean("<table><tr><td colspan=\"2\" rowspan=\"x\" scope=\"col\">c</td></tr></table>");
-        assert_eq!(r.html, "<table><tr><td colspan=\"2\" scope=\"col\">c</td></tr></table>");
+        let r =
+            clean("<table><tr><td colspan=\"2\" rowspan=\"x\" scope=\"col\">c</td></tr></table>");
+        assert_eq!(
+            r.html,
+            "<table><tr><td colspan=\"2\" scope=\"col\">c</td></tr></table>"
+        );
         assert_eq!(r.report.attributes, 1);
-        let r = clean("<ol start=\"5\" reversed><li>a</li></ol><details open><summary>s</summary>t</details>");
-        assert_eq!(r.html, "<ol start=\"5\" reversed=\"\"><li>a</li></ol><details open=\"\"><summary>s</summary>t</details>");
+        let r = clean(
+            "<ol start=\"5\" reversed><li>a</li></ol><details open><summary>s</summary>t</details>",
+        );
+        assert_eq!(
+            r.html,
+            "<ol start=\"5\" reversed=\"\"><li>a</li></ol><details open=\"\"><summary>s</summary>t</details>"
+        );
     }
 
     #[test]
     fn dangerous_urls_are_removed_never_repaired() {
         for href in [
-            "javascript:alert(1)", "JAVASCRIPT:alert(1)", "java&#x09;script:alert(1)", "&#106;avascript:alert(1)", "javascript&colon;alert(1)",
-            "data:text/html;base64,PHNjcmlwdD4=", "vbscript:x", "file:///etc/passwd", "//evil.example",
+            "javascript:alert(1)",
+            "JAVASCRIPT:alert(1)",
+            "java&#x09;script:alert(1)",
+            "&#106;avascript:alert(1)",
+            "javascript&colon;alert(1)",
+            "data:text/html;base64,PHNjcmlwdD4=",
+            "vbscript:x",
+            "file:///etc/passwd",
+            "//evil.example",
         ] {
             let r = clean(&format!("<a href=\"{href}\">x</a>"));
             assert_eq!(r.html, "<a>x</a>", "{href}");
             assert_eq!(r.report.urls, 1, "{href}");
         }
-        let r = clean("<a href=\"https://example.com/a?b=1&amp;c=2\">x</a><a href=\"mailto:a@b.co\">m</a><a href=\"Notes/Plan.md\">n</a>");
+        let r = clean(
+            "<a href=\"https://example.com/a?b=1&amp;c=2\">x</a><a href=\"mailto:a@b.co\">m</a><a href=\"Notes/Plan.md\">n</a>",
+        );
         assert_eq!(r.report.urls, 0);
         assert!(r.html.contains("https://example.com/a?b=1&amp;c=2"));
-        let r = clean("<img src=\"https://example.com/pixel.gif\"><img src=\"//example.com/p.gif\"><img src=\"file:///x.png\">");
+        let r = clean(
+            "<img src=\"https://example.com/pixel.gif\"><img src=\"//example.com/p.gif\"><img src=\"file:///x.png\">",
+        );
         assert_eq!(r.html, "<img/><img/><img/>");
         assert_eq!(r.report.urls, 3);
     }
 
     #[test]
     fn style_declarations_are_filtered_and_counted() {
-        let r = clean("<p style=\"color: red; position: fixed; background: url(x); width: calc(1px+1px)\">x</p>");
+        let r = clean(
+            "<p style=\"color: red; position: fixed; background: url(x); width: calc(1px+1px)\">x</p>",
+        );
         assert_eq!(r.html, "<p style=\"color:red\">x</p>");
         assert_eq!(r.report.properties, 3);
         let r = clean("<p style=\"position:fixed\">x</p>");
@@ -509,7 +642,9 @@ mod tests {
 
     #[test]
     fn implied_end_tags_keep_lists_tables_and_paragraphs_flat() {
-        let r = clean("<ul><li>a<li>b<li>c</ul><table><tr><td>1<td>2<tr><td>3</table><p>one<p>two<div>d</div>");
+        let r = clean(
+            "<ul><li>a<li>b<li>c</ul><table><tr><td>1<td>2<tr><td>3</table><p>one<p>two<div>d</div>",
+        );
         assert_eq!(
             r.html,
             "<ul><li>a</li><li>b</li><li>c</li></ul><table><tr><td>1</td><td>2</td></tr><tr><td>3</td></tr></table><p>one</p><p>two</p><div>d</div>"
@@ -526,19 +661,37 @@ mod tests {
     #[test]
     fn comments_and_conditional_tricks_vanish() {
         assert_eq!(clean("a<!-- <script>x</script> -->b").html, "ab");
-        assert_eq!(clean("<!--[if IE]><script>x</script><![endif]-->ok").html, "ok");
-        assert_eq!(clean("<p/>x").html, "<p>x</p>", "HTML ignores the slash of a non-void tag");
+        assert_eq!(
+            clean("<!--[if IE]><script>x</script><![endif]-->ok").html,
+            "ok"
+        );
+        assert_eq!(
+            clean("<p/>x").html,
+            "<p>x</p>",
+            "HTML ignores the slash of a non-void tag"
+        );
     }
 
     #[test]
     fn limits_are_errors_that_draw_nothing() {
-        assert_eq!(sanitize_html(&"a".repeat(64 * 1024 + 1)).unwrap_err().message, "the block is larger than 64 KB");
+        assert_eq!(
+            sanitize_html(&"a".repeat(64 * 1024 + 1))
+                .unwrap_err()
+                .message,
+            "the block is larger than 64 KB"
+        );
         assert!(sanitize_html(&"a".repeat(64 * 1024)).is_ok());
         let deep = "<div>".repeat(33);
-        assert_eq!(sanitize_html(&deep).unwrap_err().message, "nesting is deeper than 32 levels");
+        assert_eq!(
+            sanitize_html(&deep).unwrap_err().message,
+            "nesting is deeper than 32 levels"
+        );
         assert!(sanitize_html(&"<div>".repeat(32)).is_ok());
         let many = "<b></b>".repeat(2001);
-        assert_eq!(sanitize_html(&many).unwrap_err().message, "the block has more than 2,000 elements");
+        assert_eq!(
+            sanitize_html(&many).unwrap_err().message,
+            "the block has more than 2,000 elements"
+        );
         assert!(sanitize_html(&"<b></b>".repeat(2000)).is_ok());
     }
 
@@ -555,8 +708,15 @@ mod tests {
     #[test]
     fn the_verifier_rejects_what_the_sanitizer_never_writes() {
         for bad in [
-            "<script>x</script>", "<p onclick=\"x\">a</p>", "<a href=\"javascript:x\">a</a>", "<p style=\"position:fixed\">a</p>",
-            "<img src=\"http://x/a.png\"/>", "<p>unclosed", "</p>", "<div class=\"x\">a</div>", "<center>a</center>",
+            "<script>x</script>",
+            "<p onclick=\"x\">a</p>",
+            "<a href=\"javascript:x\">a</a>",
+            "<p style=\"position:fixed\">a</p>",
+            "<img src=\"http://x/a.png\"/>",
+            "<p>unclosed",
+            "</p>",
+            "<div class=\"x\">a</div>",
+            "<center>a</center>",
         ] {
             assert!(verify_output(bad).is_err(), "{bad}");
         }
@@ -565,9 +725,42 @@ mod tests {
     #[test]
     fn hostile_input_never_panics_and_always_verifies() {
         let pieces = [
-            "<", ">", "</", "<p", "<a href=", "<img src=", "style=\"", "color:red", ";", "\"", "'", "=", "&", "&#", "<script>", "</script>",
-            "<!--", "-->", "javascript:", "data:image/png;base64,", " ", "é", "<div>", "</div>", "<li>", "<td>", "<table>", "onclick=", "x",
-            "<svg>", "</svg>", "<b>", "</b>", "url(", "http://x.example/", "\u{0}",
+            "<",
+            ">",
+            "</",
+            "<p",
+            "<a href=",
+            "<img src=",
+            "style=\"",
+            "color:red",
+            ";",
+            "\"",
+            "'",
+            "=",
+            "&",
+            "&#",
+            "<script>",
+            "</script>",
+            "<!--",
+            "-->",
+            "javascript:",
+            "data:image/png;base64,",
+            " ",
+            "é",
+            "<div>",
+            "</div>",
+            "<li>",
+            "<td>",
+            "<table>",
+            "onclick=",
+            "x",
+            "<svg>",
+            "</svg>",
+            "<b>",
+            "</b>",
+            "url(",
+            "http://x.example/",
+            "\u{0}",
         ];
         let mut state: u64 = 0xA5A5_5A5A_1234_4321;
         for _ in 0..3000 {

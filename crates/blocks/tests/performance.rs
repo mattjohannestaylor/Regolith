@@ -11,19 +11,30 @@ use regolith_markdown_blocks::chart::{ChartTheme, parse_chart, render_chart};
 use regolith_markdown_blocks::sanitize::{sanitize_html, verify_html_output};
 
 fn budget(ms: u64) -> Duration {
-    if cfg!(debug_assertions) { Duration::from_millis(ms * 20) } else { Duration::from_millis(ms) }
+    if cfg!(debug_assertions) {
+        Duration::from_millis(ms * 20)
+    } else {
+        Duration::from_millis(ms)
+    }
 }
 
 #[test]
 fn req_blk_3d_a_a_chart_of_1000_points_draws_within_budget() {
     let values: Vec<String> = (0..1000).map(|i| ((i * 37) % 101).to_string()).collect();
-    let src = format!("type: line\nseries:\n  - name: a\n    values: [{}]\n", values.join(", "));
+    let src = format!(
+        "type: line\nseries:\n  - name: a\n    values: [{}]\n",
+        values.join(", ")
+    );
     let started = Instant::now();
     let spec = parse_chart(&src).expect("parse");
     let svg = render_chart(&spec, &ChartTheme::default(), 640);
     let took = started.elapsed();
     assert!(svg.svg.starts_with("<svg"));
-    assert!(took <= budget(50), "a 1000-point chart took {took:?}, budget {:?}", budget(50));
+    assert!(
+        took <= budget(50),
+        "a 1000-point chart took {took:?}, budget {:?}",
+        budget(50)
+    );
 }
 
 #[test]
@@ -36,10 +47,21 @@ fn req_blk_3d_b_a_hostile_60_kb_html_block_is_sanitized_within_budget_and_the_ou
     let started = Instant::now();
     let out = sanitize_html(&src);
     let took = started.elapsed();
-    assert!(took <= budget(200), "the hostile block took {took:?}, budget {:?}", budget(200));
+    assert!(
+        took <= budget(200),
+        "the hostile block took {took:?}, budget {:?}",
+        budget(200)
+    );
     if let Ok(h) = out {
-        assert!(verify_html_output(&h.html).is_ok(), "the output passes the verifier");
-        assert!(!h.html.contains("javascript:") && !h.html.contains("onclick") && !h.html.contains("alert"));
+        assert!(
+            verify_html_output(&h.html).is_ok(),
+            "the output passes the verifier"
+        );
+        assert!(
+            !h.html.contains("javascript:")
+                && !h.html.contains("onclick")
+                && !h.html.contains("alert")
+        );
     }
 }
 
@@ -53,8 +75,13 @@ fn req_blk_3d_c_deep_nesting_and_huge_numbers_never_panic_and_stay_bounded() {
 
 #[test]
 fn req_blk_11c_yaml_anchors_aliases_and_tags_are_refused_with_a_position() {
-    for src in ["a: &x 1\nb: *x\n", "a: !!str 1\n", "base: &b\n  k: 1\nmerged:\n  <<: *b\n"] {
-        let err = regolith_markdown_syntax::parse_yaml(src).expect_err("refused by the strict subset (D71)");
+    for src in [
+        "a: &x 1\nb: *x\n",
+        "a: !!str 1\n",
+        "base: &b\n  k: 1\nmerged:\n  <<: *b\n",
+    ] {
+        let err = regolith_markdown_syntax::parse_yaml(src)
+            .expect_err("refused by the strict subset (D71)");
         assert!(err.line >= 1 && err.col >= 1, "{src:?}: {err:?}");
     }
 }
@@ -74,7 +101,11 @@ fn req_blk_3d_d_a_query_over_10000_notes_is_within_budget_cold_and_from_the_cach
             ext: "md".into(),
             modified_secs: 1_790_000_000 - i as i64 * 60,
             size: 2_000 + i as u64,
-            tags: if i % 7 == 0 { vec!["project".into()] } else { Vec::new() },
+            tags: if i % 7 == 0 {
+                vec!["project".into()]
+            } else {
+                Vec::new()
+            },
             aliases: Vec::new(),
             props: Vec::new(),
             links_out: i % 5,
@@ -86,11 +117,16 @@ fn req_blk_3d_d_a_query_over_10000_notes_is_within_budget_cold_and_from_the_cach
             words: 300,
         })
         .collect();
-    let data = MemoryData { version: 1, notes, ..Default::default() };
+    let data = MemoryData {
+        version: 1,
+        notes,
+        ..Default::default()
+    };
     let src = "from: notes\nwhere:\n  tags: project\nsort: [-modified]\nlimit: 50\nview: list\n";
     let theme = ChartTheme::default();
     let cancel = std::sync::atomic::AtomicBool::new(false);
-    let ctx = RenderContext { query_limit_default: regolith_markdown_blocks::query::DEFAULT_LIMIT, 
+    let ctx = RenderContext {
+        query_limit_default: regolith_markdown_blocks::query::DEFAULT_LIMIT,
         theme: &theme,
         width: 600,
         data: Some(&data),
@@ -101,8 +137,15 @@ fn req_blk_3d_d_a_query_over_10000_notes_is_within_budget_cold_and_from_the_cach
     let started = Instant::now();
     let out = render_block("rg-query", src, &ctx);
     let cold = started.elapsed();
-    assert!(matches!(out, regolith_markdown_blocks::BlockOutput::Query(_)), "{out:?}");
-    assert!(cold <= budget(250), "a query over 10,000 notes took {cold:?}, budget {:?}", budget(250));
+    assert!(
+        matches!(out, regolith_markdown_blocks::BlockOutput::Query(_)),
+        "{out:?}"
+    );
+    assert!(
+        cold <= budget(250),
+        "a query over 10,000 notes took {cold:?}, budget {:?}",
+        budget(250)
+    );
 
     let key = BlockKey::new("rg-query", src, "light", 600);
     let mut cache = BlockCache::new(4);
@@ -112,5 +155,8 @@ fn req_blk_3d_d_a_query_over_10000_notes_is_within_budget_cold_and_from_the_cach
         let _ = cache.lookup(&key);
     }
     let warm = started.elapsed() / 1000;
-    assert!(warm <= budget(1), "a cached lookup took {warm:?} on average");
+    assert!(
+        warm <= budget(1),
+        "a cached lookup took {warm:?} on average"
+    );
 }

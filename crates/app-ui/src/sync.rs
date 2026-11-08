@@ -125,7 +125,10 @@ impl CrMap {
 
     /// A selection of the view, `(anchor, head)`, in session offsets.
     pub fn selection_to_session(&self, anchor: usize, head: usize) -> Selection {
-        Selection { anchor: self.to_session(anchor), head: self.to_session(head) }
+        Selection {
+            anchor: self.to_session(anchor),
+            head: self.to_session(head),
+        }
     }
 }
 
@@ -190,7 +193,13 @@ pub fn compose_edits(edits: &[EditorEdit]) -> Result<Vec<Change>, SyncError> {
             }
             let start = (range.start as isize - before_shift) as usize;
             let end = (range.end as isize - before_shift) as usize;
-            changes.insert(position, Change { range: start..end, insert: text.clone() });
+            changes.insert(
+                position,
+                Change {
+                    range: start..end,
+                    insert: text.clone(),
+                },
+            );
         } else {
             let lo = touching[0];
             let hi = touching[touching.len() - 1];
@@ -209,12 +218,18 @@ pub fn compose_edits(edits: &[EditorEdit]) -> Result<Vec<Change>, SyncError> {
                 (range.end as isize - shift_after_hi) as usize
             };
             let prefix: &str = if range.start > cur_start_lo {
-                changes[lo].insert.get(..range.start - cur_start_lo).ok_or(SyncError::BadEdit)?
+                changes[lo]
+                    .insert
+                    .get(..range.start - cur_start_lo)
+                    .ok_or(SyncError::BadEdit)?
             } else {
                 ""
             };
             let suffix: &str = if range.end < cur_end_hi {
-                changes[hi].insert.get(range.end - cur_start_hi..).ok_or(SyncError::BadEdit)?
+                changes[hi]
+                    .insert
+                    .get(range.end - cur_start_hi..)
+                    .ok_or(SyncError::BadEdit)?
             } else {
                 ""
             };
@@ -222,7 +237,15 @@ pub fn compose_edits(edits: &[EditorEdit]) -> Result<Vec<Change>, SyncError> {
             insert.push_str(prefix);
             insert.push_str(text);
             insert.push_str(suffix);
-            let _merged: Vec<Change> = changes.splice(lo..=hi, [Change { range: start..end, insert }]).collect();
+            let _merged: Vec<Change> = changes
+                .splice(
+                    lo..=hi,
+                    [Change {
+                        range: start..end,
+                        insert,
+                    }],
+                )
+                .collect();
         }
     }
     changes.retain(|c| !(c.range.is_empty() && c.insert.is_empty()));
@@ -238,7 +261,8 @@ fn position_after(position: usize, changes: &[Change], map: &CrMap, newline: &st
         let new_start = (c.range.start as isize + shift_view) as usize;
         let new_end = new_start + c.insert.len();
         if position < new_start {
-            return (map.to_session((position as isize - shift_view) as usize) as isize + shift_session) as usize;
+            return (map.to_session((position as isize - shift_view) as usize) as isize
+                + shift_session) as usize;
         }
         if position <= new_end {
             let before_text = c.insert.get(..position - new_start).unwrap_or("");
@@ -287,7 +311,11 @@ pub fn edits_to_transaction(
         changes,
         selection_before,
         selection_after: vec![after],
-        origin: if keystroke { Origin::Typing } else { Origin::Command },
+        origin: if keystroke {
+            Origin::Typing
+        } else {
+            Origin::Command
+        },
     })
 }
 
@@ -298,16 +326,29 @@ pub fn diff_change(old: &str, new: &str) -> Option<Change> {
     if old == new {
         return None;
     }
-    let mut prefix = old.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count();
+    let mut prefix = old
+        .bytes()
+        .zip(new.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
     while !old.is_char_boundary(prefix) || !new.is_char_boundary(prefix) {
         prefix -= 1;
     }
     let max_suffix = old.len().min(new.len()) - prefix;
-    let mut suffix = old.bytes().rev().zip(new.bytes().rev()).take(max_suffix).take_while(|(a, b)| a == b).count();
+    let mut suffix = old
+        .bytes()
+        .rev()
+        .zip(new.bytes().rev())
+        .take(max_suffix)
+        .take_while(|(a, b)| a == b)
+        .count();
     while !old.is_char_boundary(old.len() - suffix) || !new.is_char_boundary(new.len() - suffix) {
         suffix -= 1;
     }
-    Some(Change { range: prefix..old.len() - suffix, insert: new[prefix..new.len() - suffix].to_string() })
+    Some(Change {
+        range: prefix..old.len() - suffix,
+        insert: new[prefix..new.len() - suffix].to_string(),
+    })
 }
 
 /// Whether the map must be read again from the session text after `tx` was applied. A document with `\r\n` pairs is
@@ -345,13 +386,19 @@ pub fn applied_to_editor_edits(
         let new_end = new_start + d.new_len;
         let replacement = new_text.get(new_start..new_end).ok_or(SyncError::BadEdit)?;
         // The replacement must not cut a pair that continues outside it.
-        if new_start > 0 && bytes[new_start - 1] == b'\r' && replacement.as_bytes().first() == Some(&b'\n') {
+        if new_start > 0
+            && bytes[new_start - 1] == b'\r'
+            && replacement.as_bytes().first() == Some(&b'\n')
+        {
             return Err(SyncError::SplitsLineBreak);
         }
         if replacement.as_bytes().last() == Some(&b'\r') && bytes.get(new_end) == Some(&b'\n') {
             return Err(SyncError::SplitsLineBreak);
         }
-        out.push((old_map.to_editor(d.range.start)..old_map.to_editor(d.range.end), editor_text(replacement)));
+        out.push((
+            old_map.to_editor(d.range.start)..old_map.to_editor(d.range.end),
+            editor_text(replacement),
+        ));
         shift += d.new_len as isize - (d.range.end - d.range.start) as isize;
     }
     out.reverse();
@@ -389,7 +436,10 @@ mod tests {
     struct Lcg(u64);
     impl Lcg {
         fn below(&mut self, n: usize) -> usize {
-            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             ((self.0 >> 33) as usize) % n
         }
         fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
@@ -404,7 +454,10 @@ mod tests {
     }
 
     fn ch(range: Range<usize>, insert: &str) -> Change {
-        Change { range, insert: insert.to_string() }
+        Change {
+            range,
+            insert: insert.to_string(),
+        }
     }
 
     #[test]
@@ -453,9 +506,18 @@ mod tests {
 
     #[test]
     fn the_dominant_break_follows_the_buffer_rule() {
-        assert_eq!(CrMap::from_session_text("a\r\nb\r\nc\n").dominant_newline(), Newline::CrLf);
-        assert_eq!(CrMap::from_session_text("a\r\nb\nc\n").dominant_newline(), Newline::Lf); // a tie is Lf
-        assert_eq!(CrMap::from_session_text("no break").dominant_newline(), Newline::Lf);
+        assert_eq!(
+            CrMap::from_session_text("a\r\nb\r\nc\n").dominant_newline(),
+            Newline::CrLf
+        );
+        assert_eq!(
+            CrMap::from_session_text("a\r\nb\nc\n").dominant_newline(),
+            Newline::Lf
+        ); // a tie is Lf
+        assert_eq!(
+            CrMap::from_session_text("no break").dominant_newline(),
+            Newline::Lf
+        );
     }
 
     #[test]
@@ -479,10 +541,16 @@ mod tests {
     fn disjoint_edits_stay_separate_and_sorted_in_old_coordinates() {
         // Insert 3 bytes at 10, then 2 bytes at 2: the second is earlier in the text.
         let edits = vec![(10..10, "abc".to_string()), (2..2, "xy".to_string())];
-        assert_eq!(compose_edits(&edits).unwrap(), vec![ch(2..2, "xy"), ch(10..10, "abc")]);
+        assert_eq!(
+            compose_edits(&edits).unwrap(),
+            vec![ch(2..2, "xy"), ch(10..10, "abc")]
+        );
         // Insert at 2, then at 12 (which was 10 in the old text).
         let edits = vec![(2..2, "xy".to_string()), (12..12, "abc".to_string())];
-        assert_eq!(compose_edits(&edits).unwrap(), vec![ch(2..2, "xy"), ch(10..10, "abc")]);
+        assert_eq!(
+            compose_edits(&edits).unwrap(),
+            vec![ch(2..2, "xy"), ch(10..10, "abc")]
+        );
     }
 
     #[test]
@@ -528,9 +596,16 @@ mod tests {
             }
             let changes = compose_edits(&edits).unwrap();
             for w in changes.windows(2) {
-                assert!(w[0].range.end < w[1].range.start, "changes touch or overlap: {changes:?}");
+                assert!(
+                    w[0].range.end < w[1].range.start,
+                    "changes touch or overlap: {changes:?}"
+                );
             }
-            assert_eq!(apply_changes(&text, &changes), current, "text {text:?} edits {edits:?}");
+            assert_eq!(
+                apply_changes(&text, &changes),
+                current,
+                "text {text:?} edits {edits:?}"
+            );
         }
     }
 
@@ -629,7 +704,10 @@ mod tests {
             new_version: Version(1),
             deltas: changes
                 .iter()
-                .map(|c| EditDelta { range: c.range.clone(), new_len: c.insert.len() })
+                .map(|c| EditDelta {
+                    range: c.range.clone(),
+                    new_len: c.insert.len(),
+                })
                 .collect(),
             selection: vec![],
         }
@@ -640,8 +718,13 @@ mod tests {
         let old = "one two three";
         let changes = vec![ch(0..3, "1"), ch(8..13, "3!")];
         let new = apply_changes(old, &changes);
-        let edits = applied_to_editor_edits(&applied_of(&changes), &CrMap::from_session_text(old), &new).unwrap();
-        assert_eq!(edits, vec![(8..13, "3!".to_string()), (0..3, "1".to_string())]);
+        let edits =
+            applied_to_editor_edits(&applied_of(&changes), &CrMap::from_session_text(old), &new)
+                .unwrap();
+        assert_eq!(
+            edits,
+            vec![(8..13, "3!".to_string()), (0..3, "1".to_string())]
+        );
         assert_eq!(apply_edits(&editor_text(old), &edits), editor_text(&new));
     }
 
@@ -652,13 +735,17 @@ mod tests {
         let changes = vec![ch(1..3, "")];
         let new = apply_changes(old, &changes);
         assert_eq!(new, "ab\r\nc");
-        let edits = applied_to_editor_edits(&applied_of(&changes), &CrMap::from_session_text(old), &new).unwrap();
+        let edits =
+            applied_to_editor_edits(&applied_of(&changes), &CrMap::from_session_text(old), &new)
+                .unwrap();
         assert_eq!(edits, vec![(1..2, String::new())]);
         assert_eq!(apply_edits(&editor_text(old), &edits), editor_text(&new));
         // An insertion with a break in it arrives as a view break.
         let changes = vec![ch(0..0, "x\r\ny")];
         let new = apply_changes(old, &changes);
-        let edits = applied_to_editor_edits(&applied_of(&changes), &CrMap::from_session_text(old), &new).unwrap();
+        let edits =
+            applied_to_editor_edits(&applied_of(&changes), &CrMap::from_session_text(old), &new)
+                .unwrap();
         assert_eq!(edits, vec![(0..0, "x\ny".to_string())]);
     }
 
@@ -687,7 +774,10 @@ mod tests {
         let applied = Applied {
             old_version: Version(0),
             new_version: Version(1),
-            deltas: vec![EditDelta { range: 0..0, new_len: 50 }],
+            deltas: vec![EditDelta {
+                range: 0..0,
+                new_len: 50,
+            }],
             selection: vec![],
         };
         assert_eq!(
@@ -724,20 +814,37 @@ mod tests {
             }
             let b = boundaries(&current);
             let q = b[rng.below(b.len())];
-            let tx = edits_to_transaction(&edits, &map, vec![Selection::caret(0)], (q, q), true).unwrap();
+            let tx = edits_to_transaction(&edits, &map, vec![Selection::caret(0)], (q, q), true)
+                .unwrap();
             let after = apply_changes(&session, &tx.changes);
-            assert_eq!(editor_text(&after), current, "round {round}: session {session:?} edits {edits:?}");
+            assert_eq!(
+                editor_text(&after),
+                current,
+                "round {round}: session {session:?} edits {edits:?}"
+            );
             if let (Some(first), Some(last)) = (tx.changes.first(), tx.changes.last()) {
-                assert_eq!(&after[..first.range.start], &session[..first.range.start], "round {round}");
+                assert_eq!(
+                    &after[..first.range.start],
+                    &session[..first.range.start],
+                    "round {round}"
+                );
                 assert!(after.ends_with(&session[last.range.end..]), "round {round}");
             } else {
                 assert_eq!(after, session, "round {round}");
             }
             let new_map = CrMap::from_session_text(&after);
-            assert_eq!(new_map.to_editor(tx.selection_after[0].head), q, "round {round}: caret");
+            assert_eq!(
+                new_map.to_editor(tx.selection_after[0].head),
+                q,
+                "round {round}: caret"
+            );
             let applied = applied_of(&tx.changes);
             let shown = applied_to_editor_edits(&applied, &map, &after).unwrap();
-            assert_eq!(apply_edits(&view, &shown), current, "round {round}: other view");
+            assert_eq!(
+                apply_edits(&view, &shown),
+                current,
+                "round {round}: other view"
+            );
         }
     }
 }

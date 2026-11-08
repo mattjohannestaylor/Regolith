@@ -3,13 +3,15 @@
 use std::collections::{BTreeSet, HashSet};
 
 use crate::contract::{
-    Axis, BatchItem, BatchOp, BatchPlan, BatchStep, ImageClass, Ingested, IngestOptions, LinkStyle,
-    MediaError, MediaKind, NameContext, RasterFormat, Raster, Rect, StoragePolicy,
+    Axis, BatchItem, BatchOp, BatchPlan, BatchStep, ImageClass, IngestOptions, Ingested, LinkStyle,
+    MediaError, MediaKind, NameContext, Raster, RasterFormat, Rect, StoragePolicy,
 };
 use crate::png;
 
 fn ext_of(name: &str) -> String {
-    name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
+    name.rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default()
 }
 
 fn unescape_xml(s: &str) -> String {
@@ -36,7 +38,9 @@ fn svg_root_tag(bytes: &[u8]) -> Option<String> {
             break;
         }
     }
-    if !rest.starts_with("<svg") || !rest[4..].starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/') {
+    if !rest.starts_with("<svg")
+        || !rest[4..].starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/')
+    {
         return None;
     }
     // The tag ends at the first `>` outside a quoted attribute value.
@@ -62,10 +66,16 @@ fn is_drawio(root: &str) -> bool {
             continue;
         }
         let after = root[at + 7..].trim_start();
-        let Some(after) = after.strip_prefix('=') else { continue };
+        let Some(after) = after.strip_prefix('=') else {
+            continue;
+        };
         let after = after.trim_start();
-        let Some(q) = after.chars().next().filter(|c| *c == '"' || *c == '\'') else { continue };
-        let Some(end) = after[1..].find(q) else { continue };
+        let Some(q) = after.chars().next().filter(|c| *c == '"' || *c == '\'') else {
+            continue;
+        };
+        let Some(end) = after[1..].find(q) else {
+            continue;
+        };
         if unescape_xml(&after[1..1 + end]).contains("<mxfile") {
             return true;
         }
@@ -96,13 +106,21 @@ pub(crate) fn detect(file_name: &str, bytes: &[u8]) -> MediaKind {
     }
     if b.len() >= 12 && &b[4..8] == b"ftyp" {
         let brand = &b[8..12];
-        return if brand == b"avif" || brand == b"avis" { raster(RasterFormat::Avif) } else { MediaKind::Unknown };
+        return if brand == b"avif" || brand == b"avis" {
+            raster(RasterFormat::Avif)
+        } else {
+            MediaKind::Unknown
+        };
     }
     if b.starts_with(b"%PDF-") {
         return MediaKind::Pdf;
     }
     if let Some(root) = svg_root_tag(b) {
-        return if is_drawio(&root) { MediaKind::DrawioSvg } else { MediaKind::Svg };
+        return if is_drawio(&root) {
+            MediaKind::DrawioSvg
+        } else {
+            MediaKind::Svg
+        };
     }
     match ext_of(file_name).as_str() {
         "drawio" => MediaKind::DrawioRaw,
@@ -119,9 +137,14 @@ pub(crate) fn target(width: u32, height: u32, max_long_edge: u32) -> (u32, u32) 
         return (width, height);
     }
     let scale = |side: u32| -> u32 {
-        ((u64::from(side) * u64::from(max_long_edge) + u64::from(long) / 2) / u64::from(long)).max(1) as u32
+        ((u64::from(side) * u64::from(max_long_edge) + u64::from(long) / 2) / u64::from(long))
+            .max(1) as u32
     };
-    if width >= height { (max_long_edge, scale(height)) } else { (scale(width), max_long_edge) }
+    if width >= height {
+        (max_long_edge, scale(height))
+    } else {
+        (scale(width), max_long_edge)
+    }
 }
 
 pub(crate) fn classify(raster: &Raster) -> ImageClass {
@@ -137,7 +160,13 @@ pub(crate) fn classify(raster: &Raster) -> ImageClass {
 
 fn sanitize(s: &str) -> String {
     s.chars()
-        .map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '-' } else { c })
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '-'
+            } else {
+                c
+            }
+        })
         .collect()
 }
 
@@ -194,7 +223,12 @@ pub(crate) fn attachment(policy: &StoragePolicy, note_path: &str, file_name: &st
     };
     let stem = stem.rsplit_once('.').map_or(stem, |(s, _)| s);
     let join = |parts: &[&str]| -> String {
-        parts.iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join("/")
+        parts
+            .iter()
+            .filter(|p| !p.is_empty())
+            .copied()
+            .collect::<Vec<_>>()
+            .join("/")
     };
     match policy {
         StoragePolicy::VaultFolder(f) => join(&[f.trim_matches('/'), file_name]),
@@ -211,7 +245,10 @@ pub(crate) fn link(style: LinkStyle, target: &str, alt: &str, width: Option<u32>
             None => format!("![[{target}]]"),
         },
         LinkStyle::Markdown => {
-            let encoded = target.replace(' ', "%20").replace('(', "%28").replace(')', "%29");
+            let encoded = target
+                .replace(' ', "%20")
+                .replace('(', "%28")
+                .replace(')', "%29");
             let text = match width {
                 Some(w) => format!("{alt}|{w}"),
                 None => alt.to_string(),
@@ -252,7 +289,11 @@ pub(crate) fn set_width(link: &str, width: u32) -> Option<String> {
         parts.pop();
     }
     parts.push(width.to_string());
-    let alt_text = if alt.is_empty() { format!("|{width}") } else { parts.join("|") };
+    let alt_text = if alt.is_empty() {
+        format!("|{width}")
+    } else {
+        parts.join("|")
+    };
     Some(format!("![{alt_text}]({dest})"))
 }
 
@@ -266,7 +307,10 @@ pub(crate) fn hash(bytes: &[u8]) -> String {
 }
 
 pub(crate) fn duplicate<'a>(existing: &'a [(String, String)], hash: &str) -> Option<&'a str> {
-    existing.iter().find(|(_, h)| h == hash).map(|(p, _)| p.as_str())
+    existing
+        .iter()
+        .find(|(_, h)| h == hash)
+        .map(|(p, _)| p.as_str())
 }
 
 /// Width and height from a file header, for formats that are not decoded here.
@@ -368,10 +412,15 @@ pub(crate) fn ingest(bytes: &[u8], options: &IngestOptions) -> Result<Ingested, 
                 orientation_applied: false,
             })
         }
-        MediaKind::Raster(format @ (RasterFormat::Jpeg | RasterFormat::Gif | RasterFormat::Bmp | RasterFormat::WebP)) => {
+        MediaKind::Raster(
+            format @ (RasterFormat::Jpeg
+            | RasterFormat::Gif
+            | RasterFormat::Bmp
+            | RasterFormat::WebP),
+        ) => {
             // No decoder for these yet: the bytes are kept as they are and the size is read from the header.
-            let (width, height) =
-                header_size(format, bytes).ok_or_else(|| MediaError::Decode("damaged image header".to_string()))?;
+            let (width, height) = header_size(format, bytes)
+                .ok_or_else(|| MediaError::Decode("damaged image header".to_string()))?;
             Ok(Ingested {
                 kind,
                 bytes: bytes.to_vec(),
@@ -384,8 +433,13 @@ pub(crate) fn ingest(bytes: &[u8], options: &IngestOptions) -> Result<Ingested, 
                 orientation_applied: false,
             })
         }
-        MediaKind::Raster(other) => Err(MediaError::Unsupported(format!("{} images are not supported yet", other.extension()))),
-        _ => Err(MediaError::Unsupported("this kind of file is not an image".to_string())),
+        MediaKind::Raster(other) => Err(MediaError::Unsupported(format!(
+            "{} images are not supported yet",
+            other.extension()
+        ))),
+        _ => Err(MediaError::Unsupported(
+            "this kind of file is not an image".to_string(),
+        )),
     }
 }
 
@@ -406,7 +460,11 @@ pub(crate) fn plan(items: &[BatchItem], existing: &[String], op: &BatchOp) -> Ba
             _ => None,
         };
         let Some(format) = format else {
-            let reason = if ext == "svg" { "SVG is a vector image" } else { "not an image" };
+            let reason = if ext == "svg" {
+                "SVG is a vector image"
+            } else {
+                "not an image"
+            };
             plan.skipped.push((path.to_string(), reason.to_string()));
             continue;
         };
@@ -415,10 +473,9 @@ pub(crate) fn plan(items: &[BatchItem], existing: &[String], op: &BatchOp) -> Ba
                 path: path.to_string(),
                 new_path: None,
             }),
-            BatchOp::Convert(target) if *target == format => plan.skipped.push((
-                path.to_string(),
-                format!("already {}", target.extension()),
-            )),
+            BatchOp::Convert(target) if *target == format => plan
+                .skipped
+                .push((path.to_string(), format!("already {}", target.extension()))),
             BatchOp::Convert(target) => {
                 let stem = &path[..path.len() - ext.len() - 1];
                 let mut candidate = format!("{stem}.{}", target.extension());
@@ -444,7 +501,9 @@ pub(crate) fn crop(raster: &Raster, rect: Rect) -> Result<Raster, MediaError> {
     if rect.width == 0 || rect.height == 0 || !in_x || !in_y {
         return Err(MediaError::OutOfBounds);
     }
-    Ok(Raster::from_fn(rect.width, rect.height, |x, y| raster.pixel(rect.x + x, rect.y + y)))
+    Ok(Raster::from_fn(rect.width, rect.height, |x, y| {
+        raster.pixel(rect.x + x, rect.y + y)
+    }))
 }
 
 pub(crate) fn rotate(raster: &Raster, quarter_turns: u32) -> Raster {
@@ -471,9 +530,13 @@ pub(crate) fn resize(raster: &Raster, width: u32, height: u32) -> Raster {
     let (sw, sh) = (u64::from(raster.width), u64::from(raster.height));
     Raster::from_fn(dw, dh, |x, y| {
         let x0 = (u64::from(x) * sw / u64::from(dw)).min(sw - 1);
-        let x1 = ((u64::from(x) + 1) * sw).div_ceil(u64::from(dw)).clamp(x0 + 1, sw);
+        let x1 = ((u64::from(x) + 1) * sw)
+            .div_ceil(u64::from(dw))
+            .clamp(x0 + 1, sw);
         let y0 = (u64::from(y) * sh / u64::from(dh)).min(sh - 1);
-        let y1 = ((u64::from(y) + 1) * sh).div_ceil(u64::from(dh)).clamp(y0 + 1, sh);
+        let y1 = ((u64::from(y) + 1) * sh)
+            .div_ceil(u64::from(dh))
+            .clamp(y0 + 1, sh);
         let mut sum = [0u64; 4];
         let mut n = 0u64;
         for yy in y0..y1 {
@@ -496,7 +559,12 @@ pub(crate) fn resize(raster: &Raster, width: u32, height: u32) -> Raster {
 
 pub(crate) fn fixed_aspect(width: u32, height: u32, rw: u32, rh: u32) -> Rect {
     if rw == 0 || rh == 0 {
-        return Rect { x: 0, y: 0, width, height };
+        return Rect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
     }
     let (w, h) = (u64::from(width), u64::from(height));
     let (cw, ch) = if w * u64::from(rh) >= h * u64::from(rw) {
@@ -525,13 +593,27 @@ mod tests {
 
     #[test]
     fn width_goes_into_link_text() {
-        assert_eq!(set_width("![[a.webp|my alt]]", 300).as_deref(), Some("![[a.webp|my alt|300]]"));
-        assert_eq!(set_width("![](p.png)", 300).as_deref(), Some("![|300](p.png)"));
+        assert_eq!(
+            set_width("![[a.webp|my alt]]", 300).as_deref(),
+            Some("![[a.webp|my alt|300]]")
+        );
+        assert_eq!(
+            set_width("![](p.png)", 300).as_deref(),
+            Some("![|300](p.png)")
+        );
         assert_eq!(set_width("[x](y.png)", 300), None);
     }
 
     #[test]
     fn aspect_rectangles_are_centred() {
-        assert_eq!(fixed_aspect(1000, 600, 1, 1), Rect { x: 200, y: 0, width: 600, height: 600 });
+        assert_eq!(
+            fixed_aspect(1000, 600, 1, 1),
+            Rect {
+                x: 200,
+                y: 0,
+                width: 600,
+                height: 600
+            }
+        );
     }
 }

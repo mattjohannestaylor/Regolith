@@ -46,7 +46,11 @@ fn shown_chars_before(text: &str, segments: &[Segment], at: usize) -> usize {
                     n += text[src_range.start..at].chars().count();
                 }
             }
-            Segment::Substitution { src_range, text: glyph, .. } => {
+            Segment::Substitution {
+                src_range,
+                text: glyph,
+                ..
+            } => {
                 if src_range.end <= at {
                     n += glyph.chars().count();
                 }
@@ -147,7 +151,10 @@ impl ImeSession for Ime {
         self.preedit = None;
         editor.set_composition(false);
         let selections = editor.selections().to_vec();
-        let primary: Selection = selections.first().copied().unwrap_or_else(|| Selection::caret(0));
+        let primary: Selection = selections
+            .first()
+            .copied()
+            .unwrap_or_else(|| Selection::caret(0));
         let range: Range<usize> = primary.range();
         let caret = range.start + text.len();
         editor.apply(Transaction {
@@ -223,7 +230,11 @@ pub(crate) fn spell_issues(editor: &dyn Editor, checker: &dyn SpellChecker) -> V
 }
 
 pub(crate) fn font_role(style: &MarkStyle) -> FontRole {
-    if style.code { FontRole::Code } else { FontRole::Prose }
+    if style.code {
+        FontRole::Code
+    } else {
+        FontRole::Prose
+    }
 }
 
 #[cfg(test)]
@@ -232,8 +243,20 @@ mod tests {
 
     #[test]
     fn code_is_the_only_style_that_changes_the_family() {
-        assert_eq!(font_role(&MarkStyle { code: true, ..MarkStyle::default() }), FontRole::Code);
-        assert_eq!(font_role(&MarkStyle { bold: true, ..MarkStyle::default() }), FontRole::Prose);
+        assert_eq!(
+            font_role(&MarkStyle {
+                code: true,
+                ..MarkStyle::default()
+            }),
+            FontRole::Code
+        );
+        assert_eq!(
+            font_role(&MarkStyle {
+                bold: true,
+                ..MarkStyle::default()
+            }),
+            FontRole::Prose
+        );
     }
 
     #[test]

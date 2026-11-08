@@ -13,7 +13,11 @@ use crate::{blocks, run, table};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Marker {
     Bullet(char),
-    Numbered { number: u64, delimiter: char, width: usize },
+    Numbered {
+        number: u64,
+        delimiter: char,
+        width: usize,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -100,7 +104,13 @@ fn in_code_fence(text: &str, lines: &[Line], index: usize) -> bool {
 }
 
 /// The numbered siblings after line `from`: (offset of the digits, number of digits, number).
-fn following_siblings(text: &str, lines: &[Line], from: usize, base_indent: usize, delimiter: char) -> Vec<(usize, usize, u64)> {
+fn following_siblings(
+    text: &str,
+    lines: &[Line],
+    from: usize,
+    base_indent: usize,
+    delimiter: char,
+) -> Vec<(usize, usize, u64)> {
     let mut out = Vec::new();
     for l in lines.iter().skip(from) {
         let t = &text[l.start..l.end];
@@ -116,7 +126,12 @@ fn following_siblings(text: &str, lines: &[Line], from: usize, base_indent: usiz
         }
         match parse_item(t) {
             Some(Item {
-                marker: Marker::Numbered { number, delimiter: d, width },
+                marker:
+                    Marker::Numbered {
+                        number,
+                        delimiter: d,
+                        width,
+                    },
                 ..
             }) if d == delimiter => out.push((l.start + indent, width, number)),
             _ => break,
@@ -132,7 +147,9 @@ fn list_enter(text: &str, sel: Selection, nl: &str) -> Result<Outcome, Transform
     let line = &text[l.start..l.end];
     let item = parse_item(line).ok_or(TransformError::NotApplicable)?;
     let col = sel.head - l.start;
-    if col < item.content_start || (item.checkbox && col < item.text_start && col != item.content_start) {
+    if col < item.content_start
+        || (item.checkbox && col < item.text_start && col != item.content_start)
+    {
         return Err(TransformError::NotApplicable);
     }
     if line[item.text_start..].trim().is_empty() {
@@ -155,7 +172,9 @@ fn list_enter(text: &str, sel: Selection, nl: &str) -> Result<Outcome, Transform
             insert.push(ch);
             insert.push_str(&gap);
         }
-        Marker::Numbered { number, delimiter, .. } => {
+        Marker::Numbered {
+            number, delimiter, ..
+        } => {
             let siblings = following_siblings(text, &lines, i + 1, item.indent.len(), delimiter);
             // A list numbered 1. 1. 1. keeps its style; a counting list is renumbered after the new item.
             let counting = siblings.first().is_none_or(|&(_, _, n)| n != number);
@@ -217,14 +236,25 @@ fn run_key(key: Key, text: &str, sel: Selection, nl: &str) -> Result<Outcome, Tr
     }
 }
 
-pub(crate) fn apply_key(key: Key, ctx: &TransformContext<'_>) -> Result<Transaction, TransformError> {
+pub(crate) fn apply_key(
+    key: Key,
+    ctx: &TransformContext<'_>,
+) -> Result<Transaction, TransformError> {
     let text = ctx.text.text();
-    let primary = ctx.selections.first().copied().unwrap_or_else(|| Selection::caret(0));
+    let primary = ctx
+        .selections
+        .first()
+        .copied()
+        .unwrap_or_else(|| Selection::caret(0));
     let outcome = run_key(key, &text, primary, ctx.newline.as_str())?;
     Ok(run::to_transaction(outcome, ctx, &text, Origin::Typing))
 }
 
-pub(crate) fn apply_key_to_str(key: Key, text: &str, selection: Selection) -> Result<(String, Selection), TransformError> {
+pub(crate) fn apply_key_to_str(
+    key: Key,
+    text: &str,
+    selection: Selection,
+) -> Result<(String, Selection), TransformError> {
     let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let outcome = run_key(key, text, selection, nl)?;
     let edits = normalize(outcome.edits);
@@ -238,9 +268,24 @@ mod tests {
     #[test]
     fn items_parse_with_markers_gaps_and_boxes() {
         let it = parse_item("  - [x] done").expect("item");
-        assert_eq!((it.indent.as_str(), it.checkbox, it.content_start, it.text_start), ("  ", true, 4, 8));
+        assert_eq!(
+            (
+                it.indent.as_str(),
+                it.checkbox,
+                it.content_start,
+                it.text_start
+            ),
+            ("  ", true, 4, 8)
+        );
         let n = parse_item("12) text").expect("item");
-        assert_eq!(n.marker, Marker::Numbered { number: 12, delimiter: ')', width: 2 });
+        assert_eq!(
+            n.marker,
+            Marker::Numbered {
+                number: 12,
+                delimiter: ')',
+                width: 2
+            }
+        );
         assert!(parse_item("-text").is_none());
         assert!(parse_item("1.5 apples").is_none());
         assert!(parse_item("plain").is_none());

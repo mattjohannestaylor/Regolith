@@ -77,7 +77,9 @@ fn decode_entities(s: &str) -> String {
 fn parse_html_table(html: &str) -> Option<Vec<Vec<String>>> {
     let lower = html.to_ascii_lowercase();
     let start = lower.find("<table")?;
-    let end = lower[start..].find("</table").map_or(html.len(), |e| start + e);
+    let end = lower[start..]
+        .find("</table")
+        .map_or(html.len(), |e| start + e);
     let body = &html[start..end];
     let low = &lower[start..end];
     let mut rows = Vec::new();
@@ -135,7 +137,10 @@ fn clean_html_cell(html: &str) -> String {
         rest = &rest[lt + gt + 1..];
     }
     out.push_str(rest);
-    decode_entities(out.trim()).split_whitespace().collect::<Vec<_>>().join(" ")
+    decode_entities(out.trim())
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn sanitize(cell: &str) -> String {
@@ -202,7 +207,11 @@ fn looks_like_url(s: &str) -> bool {
 }
 
 /// Decide how to paste (REQ-XLS-1).
-pub(crate) fn convert(payload: &ClipboardPayload, selected: &str, options: &PasteOptions) -> PasteOutcome {
+pub(crate) fn convert(
+    payload: &ClipboardPayload,
+    selected: &str,
+    options: &PasteOptions,
+) -> PasteOutcome {
     if let Some(plain) = &payload.plain {
         if looks_like_url(plain) && !selected.trim().is_empty() {
             return PasteOutcome::Converted(format!("[{}]({})", selected, plain.trim()));
@@ -244,14 +253,22 @@ mod tests {
     fn tsv_handles_quotes_and_trailing_cells() {
         let rows = parse_tsv("\"a\nb\"\tx\n1\t2\n");
         assert_eq!(rows, vec![vec!["a\nb", "x"], vec!["1", "2"]]);
-        assert_eq!(parse_tsv("a\tb\t\n1\t2\t"), vec![vec!["a", "b", ""], vec!["1", "2", ""]]);
-        assert_eq!(parse_tsv("\"say \"\"hi\"\"\"\tx"), vec![vec!["say \"hi\"", "x"]]);
+        assert_eq!(
+            parse_tsv("a\tb\t\n1\t2\t"),
+            vec![vec!["a", "b", ""], vec!["1", "2", ""]]
+        );
+        assert_eq!(
+            parse_tsv("\"say \"\"hi\"\"\"\tx"),
+            vec![vec!["say \"hi\"", "x"]]
+        );
     }
 
     #[test]
     fn html_tables_are_read() {
-        let rows = parse_html_table("<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2&amp;3</td></tr></table>")
-            .expect("rows");
+        let rows = parse_html_table(
+            "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2&amp;3</td></tr></table>",
+        )
+        .expect("rows");
         assert_eq!(rows, vec![vec!["A", "B"], vec!["1", "2&3"]]);
     }
 

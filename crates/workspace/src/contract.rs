@@ -23,12 +23,12 @@ use regolith_markdown_editor_core::{
     Applied, Editor, EditorError, EditorMode, OpenError, Selection, Transaction, Version,
 };
 use regolith_markdown_index::Index;
+use regolith_markdown_media::BatchOp;
 use regolith_markdown_vault_core::{
     CivilDate, CivilDateTime, DailySettings, DayDirection, FileEntry, Fingerprint, NoteFile,
     RecoveryEntry, RenamePlan, RenameReport, Resolution, VaultError, VaultOptions, VaultPath,
 };
 use regolith_markdown_vcs::{CommitId, SnapshotTrigger, Vcs, VcsError, VcsOptions};
-use regolith_markdown_media::BatchOp;
 
 // ---- identifiers ----------------------------------------------------------------------------------
 

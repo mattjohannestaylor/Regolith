@@ -9,8 +9,8 @@
 //! in `docs/contributor/interfaces/editor-core.md`.
 
 use regolith_markdown_editor_core::{
-    Affinity, ClipboardPayload, DecorationKind, Editor, EditorError, EditorMode, FindQuery, Key, PasteMode,
-    PasteOptions, PasteResult, Segment, WidgetKind, concealed_ranges, new_editor,
+    Affinity, ClipboardPayload, DecorationKind, Editor, EditorError, EditorMode, FindQuery, Key,
+    PasteMode, PasteOptions, PasteResult, Segment, WidgetKind, concealed_ranges, new_editor,
 };
 use regolith_markdown_testkit::rng::{DEFAULT_SEED, Rng};
 use regolith_markdown_testkit::roundtrip::load_corpus;
@@ -671,19 +671,33 @@ fn req_xls_3_the_plain_paste_shortcut_always_bypasses_conversion() {
         .paste(&plain_payload(tsv), PasteMode::Smart, &options)
         .expect("smart paste");
     assert!(matches!(done, PasteResult::Done(_)));
-    assert!(is_pipe_table(&smart.text()), "spreadsheet text becomes a table: {:?}", smart.text());
+    assert!(
+        is_pipe_table(&smart.text()),
+        "spreadsheet text becomes a table: {:?}",
+        smart.text()
+    );
     let mut plain = editor_with("", caret(0));
     plain
         .paste(&plain_payload(tsv), PasteMode::Plain, &options)
         .expect("plain paste");
-    assert_eq!(plain.text(), tsv, "the plain-paste shortcut inserts the text untouched");
+    assert_eq!(
+        plain.text(),
+        tsv,
+        "the plain-paste shortcut inserts the text untouched"
+    );
     // A URL over a selection: smart makes a link, plain replaces the selection.
     let url = plain_payload("https://example.com");
     let mut e = editor_with("see text here", sel(4, 8));
-    e.paste(&url, PasteMode::Smart, &options).expect("smart paste");
-    assert!(e.text().contains("](https://example.com)"), "got {:?}", e.text());
+    e.paste(&url, PasteMode::Smart, &options)
+        .expect("smart paste");
+    assert!(
+        e.text().contains("](https://example.com)"),
+        "got {:?}",
+        e.text()
+    );
     let mut e = editor_with("see text here", sel(4, 8));
-    e.paste(&url, PasteMode::Plain, &options).expect("plain paste");
+    e.paste(&url, PasteMode::Plain, &options)
+        .expect("plain paste");
     assert_eq!(e.text(), "see https://example.com here");
 }
 
@@ -698,7 +712,9 @@ fn req_xls_3_a_paste_is_one_undo_step_and_large_ones_ask_first() {
     let asked = e.paste(&tsv, PasteMode::Smart, &options).expect("paste");
     assert_eq!(asked, PasteResult::NeedsConfirmation { cells: 4 });
     assert_eq!(e.text(), "start ", "asking changes nothing");
-    let done = e.paste(&tsv, PasteMode::SmartConfirmed, &options).expect("confirmed");
+    let done = e
+        .paste(&tsv, PasteMode::SmartConfirmed, &options)
+        .expect("confirmed");
     assert!(matches!(done, PasteResult::Done(_)));
     // The table goes in where the caret was, after the text already on the line.
     let pasted = e.text();
@@ -724,14 +740,21 @@ fn req_cmd_3_smart_keys_are_one_undo_step_and_off_while_composing() {
     assert!(applied.is_some());
     assert_eq!(e.text(), "- a\n- ");
     assert_eq!(e.selections()[0], caret(6));
-    assert!(e.type_key(Key::Char('x')).expect("char").is_none(), "no smart meaning: caller inserts");
+    assert!(
+        e.type_key(Key::Char('x')).expect("char").is_none(),
+        "no smart meaning: caller inserts"
+    );
     assert_eq!(e.text(), "- a\n- ");
     e.undo().expect("undo");
     assert_eq!(e.text(), "- a", "continuing a list is one undo step");
     e.set_selections(vec![caret(3)]);
     e.set_composition(true);
     assert!(e.type_key(Key::Enter).expect("enter").is_none());
-    assert_eq!(e.text(), "- a", "R4: smart typing is off during composition");
+    assert_eq!(
+        e.text(),
+        "- a",
+        "R4: smart typing is off during composition"
+    );
     e.set_composition(false);
     e.set_mode(EditorMode::Reading);
     assert_eq!(e.type_key(Key::Enter), Err(EditorError::ReadOnly));
@@ -751,10 +774,17 @@ fn req_toc_2_a_toc_line_is_a_widget_outside_and_source_inside_and_the_text_never
             .collect::<Vec<_>>()
     };
     let outside = editor_with(text, caret(0));
-    assert_eq!(toc(outside.as_ref()), vec![at..at + 5], "drawn while the caret is elsewhere");
+    assert_eq!(
+        toc(outside.as_ref()),
+        vec![at..at + 5],
+        "drawn while the caret is elsewhere"
+    );
     assert_eq!(outside.text(), text, "drawing it generates no text");
     let inside = editor_with(text, caret(at + 2));
-    assert!(toc(inside.as_ref()).is_empty(), "the source shows while the caret is in the line");
+    assert!(
+        toc(inside.as_ref()).is_empty(),
+        "the source shows while the caret is in the line"
+    );
     // Not inside code, and not when other text shares the paragraph.
     let fenced = "```\n[TOC]\n```\n";
     assert!(toc(editor_with(fenced, caret(fenced.len())).as_ref()).is_empty());
@@ -789,7 +819,13 @@ fn req_ed_14_a_5_mb_note_opens_and_edits_within_budget() {
     let mut samples: Vec<f64> = Vec::with_capacity(300);
     for _ in 0..300 {
         let t = Instant::now();
-        e.apply(Transaction::single(at..at, "x", caret(at + 1), Origin::Typing)).expect("typing");
+        e.apply(Transaction::single(
+            at..at,
+            "x",
+            caret(at + 1),
+            Origin::Typing,
+        ))
+        .expect("typing");
         let view_end = (at + 4000).min(e.text().len());
         let _ = e.decorations(at.saturating_sub(2000)..view_end);
         samples.push(t.elapsed().as_secs_f64() * 1000.0);
@@ -797,7 +833,10 @@ fn req_ed_14_a_5_mb_note_opens_and_edits_within_budget() {
     }
     samples.sort_by(|a, b| a.partial_cmp(b).expect("no NaN"));
     let p99 = samples[(samples.len() * 99) / 100];
-    println!("REQ-ED-14: {bytes} bytes, {lines} lines; open {open_ms:.1} ms; edit p50 {:.2} ms, p99 {p99:.2} ms", samples[samples.len() / 2]);
+    println!(
+        "REQ-ED-14: {bytes} bytes, {lines} lines; open {open_ms:.1} ms; edit p50 {:.2} ms, p99 {p99:.2} ms",
+        samples[samples.len() / 2]
+    );
     // The budgets of 7.5 come from the table in app-model (REQ-ED-9). The table gives them for a 1 MB note. This
     // benchmark runs on the 5 MB note, so the opening budget scales with size: 300 ms per MB. That scaling is an
     // assumption [A], not a number the specification gives, and it is named here so that it can be changed.
@@ -812,7 +851,10 @@ fn req_ed_14_a_5_mb_note_opens_and_edits_within_budget() {
         open_ms <= open_limit,
         "opening {bytes} bytes took {open_ms:.1} ms; the budget at this size is {open_limit:.0} ms"
     );
-    assert!(p99 <= edit_limit, "edit p99 {p99:.2} ms; the budget is {edit_limit:.0} ms");
+    assert!(
+        p99 <= edit_limit,
+        "edit p99 {p99:.2} ms; the budget is {edit_limit:.0} ms"
+    );
 }
 
 // ---- REQ-BLK-2: a registered block is drawn in place of its fence, and its source shows when the selection is in it
@@ -825,14 +867,20 @@ fn req_blk_2_a_block_is_a_widget_outside_and_source_inside_and_the_text_never_ch
             .iter()
             .filter_map(|d| match &d.kind {
                 DecorationKind::BlockWidget(WidgetKind::Block(k)) => Some((*k, d.range.clone())),
-                DecorationKind::BlockWidget(WidgetKind::Mermaid) => Some(("mermaid", d.range.clone())),
+                DecorationKind::BlockWidget(WidgetKind::Mermaid) => {
+                    Some(("mermaid", d.range.clone()))
+                }
                 _ => None,
             })
             .collect::<Vec<_>>()
     };
     let outside = editor_with(text, caret(0));
     let kinds: Vec<&str> = blocks(outside.as_ref()).iter().map(|(k, _)| *k).collect();
-    assert_eq!(kinds, vec!["rg-chart", "rg-query", "mermaid"], "html, rg-widget and plain code stay code");
+    assert_eq!(
+        kinds,
+        vec!["rg-chart", "rg-query", "mermaid"],
+        "html, rg-widget and plain code stay code"
+    );
     assert_eq!(outside.text(), text, "drawing a block changes no text");
     // A caret inside the first fence shows its source and only its source.
     let at = text.find("type: bar").expect("inside the fence");
@@ -841,10 +889,20 @@ fn req_blk_2_a_block_is_a_widget_outside_and_source_inside_and_the_text_never_ch
     assert_eq!(kinds, vec!["rg-query", "mermaid"]);
     assert_eq!(inside.text(), text);
     // A selection whose end is in the block also reveals it; one that only passes by does not.
-    let range = editor_with(text, Selection { anchor: 0, head: at + 1 });
+    let range = editor_with(
+        text,
+        Selection {
+            anchor: 0,
+            head: at + 1,
+        },
+    );
     assert!(!blocks(range.as_ref()).iter().any(|(k, _)| *k == "rg-chart"));
     let before = editor_with(text, Selection { anchor: 0, head: 2 });
-    assert!(blocks(before.as_ref()).iter().any(|(k, _)| *k == "rg-chart"));
+    assert!(
+        blocks(before.as_ref())
+            .iter()
+            .any(|(k, _)| *k == "rg-chart")
+    );
 }
 
 #[test]
@@ -868,4 +926,3 @@ fn req_ed_14_virtualized_decorations_match_the_full_set() {
         }
     }
 }
-

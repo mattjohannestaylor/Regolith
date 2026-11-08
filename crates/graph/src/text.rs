@@ -41,7 +41,9 @@ pub(crate) fn from_text(text: &str) -> Positions {
     let mut out = Vec::new();
     for line in text.lines() {
         let mut parts = line.split('\t');
-        let (Some(id), Some(x), Some(y), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+        let (Some(id), Some(x), Some(y), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
             continue;
         };
         let (Ok(x), Ok(y)) = (x.parse::<f32>(), y.parse::<f32>()) else {
@@ -64,7 +66,13 @@ mod tests {
     #[test]
     fn numbers_and_awkward_ids_round_trip() {
         let p: Positions = vec![
-            ("a b\tc.md".to_string(), Point { x: 1.0e-7, y: -3.0e10 }),
+            (
+                "a b\tc.md".to_string(),
+                Point {
+                    x: 1.0e-7,
+                    y: -3.0e10,
+                },
+            ),
             ("n".to_string(), Point { x: -0.0, y: 0.1 }),
         ];
         assert_eq!(from_text(&to_text(&p)), p);

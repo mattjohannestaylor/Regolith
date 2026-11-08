@@ -1188,12 +1188,25 @@ fn req_git_9_credentials_are_never_stored_or_prompted_for_by_regolith() {
             }
         }
     }
-    for word in ["credential", "askpass", "password", "passphrase", "keyring", "ssh_auth_sock"] {
-        assert!(!code.contains(word), "the vcs crate must not handle `{word}`: git does");
+    for word in [
+        "credential",
+        "askpass",
+        "password",
+        "passphrase",
+        "keyring",
+        "ssh_auth_sock",
+    ] {
+        assert!(
+            !code.contains(word),
+            "the vcs crate must not handle `{word}`: git does"
+        );
     }
     // Git is told not to ask on a terminal Regolith cannot answer, so a missing credential is git's own
     // error text in the log panel instead of a hang.
-    assert!(code.contains("git_terminal_prompt"), "prompts are switched off");
+    assert!(
+        code.contains("git_terminal_prompt"),
+        "prompts are switched off"
+    );
 }
 
 // ---- REQ-ED-9: git status at 10k files (0.2.36, benchmark) -----------------------------------------
@@ -1204,7 +1217,9 @@ fn req_git_9_credentials_are_never_stored_or_prompted_for_by_regolith() {
 #[test]
 fn req_ed_9_git_status_at_10k_files_is_within_budget() {
     if std::env::var_os("REGOLITH_BENCH").is_none() {
-        println!("REQ-ED-9 git status benchmark skipped: set REGOLITH_BENCH=1 and run in release mode");
+        println!(
+            "REQ-ED-9 git status benchmark skipped: set REGOLITH_BENCH=1 and run in release mode"
+        );
         return;
     }
     let dir = TempDir::new("vcs-bench").expect("temp dir");
@@ -1213,7 +1228,11 @@ fn req_ed_9_git_status_at_10k_files_is_within_budget() {
     for i in 0..10_000u32 {
         let sub = dir.path().join(format!("d{:03}", i % 100));
         std::fs::create_dir_all(&sub).expect("a folder");
-        std::fs::write(sub.join(format!("n{i:05}.md")), format!("# Note {i}\n\nBody {i}\n")).expect("a note");
+        std::fs::write(
+            sub.join(format!("n{i:05}.md")),
+            format!("# Note {i}\n\nBody {i}\n"),
+        )
+        .expect("a note");
     }
     git(dir.path(), &["add", "-A"]);
     git(dir.path(), &["commit", "-q", "-m", "bench"]);
@@ -1225,7 +1244,9 @@ fn req_ed_9_git_status_at_10k_files_is_within_budget() {
     let started = std::time::Instant::now();
     let status = vcs.status().expect("status runs");
     let ms = started.elapsed().as_secs_f64() * 1000.0;
-    let limit = regolith_markdown_app_model::budget("git_status_10k").expect("the budget is in the table").limit;
+    let limit = regolith_markdown_app_model::budget("git_status_10k")
+        .expect("the budget is in the table")
+        .limit;
     println!("git status over 10k files: {ms:.1} ms (budget {limit:.0} ms)");
     assert!(!status.is_empty(), "the change shows in status");
     assert!(
@@ -1233,4 +1254,3 @@ fn req_ed_9_git_status_at_10k_files_is_within_budget() {
         "git status took {ms:.1} ms, over the {limit:.0} ms budget"
     );
 }
-

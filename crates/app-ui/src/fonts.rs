@@ -6,7 +6,12 @@
 pub const PROPORTIONAL_STACK: [&str; 4] = ["Inter", "Noto Sans", "system-ui", "sans-serif"];
 
 /// Monospace families tried in order when the user chose none.
-pub const MONOSPACE_STACK: [&str; 4] = ["JetBrains Mono", "DejaVu Sans Mono", "ui-monospace", "monospace"];
+pub const MONOSPACE_STACK: [&str; 4] = [
+    "JetBrains Mono",
+    "DejaVu Sans Mono",
+    "ui-monospace",
+    "monospace",
+];
 
 fn stack(setting: &str, fallback: &[&str]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -37,5 +42,9 @@ pub fn code_font_stack(setting: &str) -> Vec<String> {
 /// The readable line length in characters for `editor.line_length`: `None` for no limit (0 or
 /// less), at most 400 `[A]`.
 pub fn line_length_chars(setting: i64) -> Option<u32> {
-    if setting <= 0 { None } else { Some(setting.min(400) as u32) }
+    if setting <= 0 {
+        None
+    } else {
+        Some(setting.min(400) as u32)
+    }
 }

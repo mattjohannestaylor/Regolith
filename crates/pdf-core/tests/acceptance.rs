@@ -527,7 +527,9 @@ impl regolith_markdown_pdf_core::PdfDocument for FakeDocument {
     }
     fn render(&self, page: u32, zoom: f32) -> Result<PageImage, PdfError> {
         if page >= self.pages {
-            return Err(PdfError::Damaged(format!("page {page} is not in the document")));
+            return Err(PdfError::Damaged(format!(
+                "page {page} is not in the document"
+            )));
         }
         let (w, h) = ((612.0 * zoom).round() as u32, (792.0 * zoom).round() as u32);
         Ok(PageImage {
@@ -575,12 +577,24 @@ fn req_pdf_2_a_backend_is_chosen_behind_the_trait() {
     let doc: Box<dyn PdfDocument> = backend.open(b"%PDF", None).expect("opens");
     assert_eq!(doc.page_count(), 3);
     assert_eq!(doc.page_size(0), Some((612.0, 792.0)));
-    assert_eq!(doc.page_size(9), None, "a page that is not there has no size");
+    assert_eq!(
+        doc.page_size(9),
+        None,
+        "a page that is not there has no size"
+    );
     let picture = doc.render(1, 2.0).expect("renders at zoom 2");
     assert_eq!((picture.width, picture.height), (1224, 1584));
-    assert!(doc.render(3, 1.0).is_err(), "a page past the end is an error, not a panic");
+    assert!(
+        doc.render(3, 1.0).is_err(),
+        "a page past the end is an error, not a panic"
+    );
     assert!(matches!(backend.open(b"", None), Err(PdfError::Damaged(_))));
-    assert!(matches!(backend.open(b"LOCKED", None), Err(PdfError::PasswordRequired)));
-    assert!(backend.open(b"LOCKED", Some("pw")).is_ok(), "the password opens it");
+    assert!(matches!(
+        backend.open(b"LOCKED", None),
+        Err(PdfError::PasswordRequired)
+    ));
+    assert!(
+        backend.open(b"LOCKED", Some("pw")).is_ok(),
+        "the password opens it"
+    );
 }
-

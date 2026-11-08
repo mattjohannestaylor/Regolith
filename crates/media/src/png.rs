@@ -18,7 +18,10 @@ struct Bits<'a> {
 impl<'a> Bits<'a> {
     fn need(&mut self, n: u32) -> Result<(), MediaError> {
         while self.count < n {
-            let b = *self.data.get(self.pos).ok_or_else(|| decode_err("truncated deflate data"))?;
+            let b = *self
+                .data
+                .get(self.pos)
+                .ok_or_else(|| decode_err("truncated deflate data"))?;
             self.pos += 1;
             self.bit |= u32::from(b) << self.count;
             self.count += 8;
@@ -98,10 +101,16 @@ const DIST_BASE: [u16; 30] = [
     2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
 ];
 const DIST_EXTRA: [u8; 30] = [
-    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
+    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13,
+    13,
 ];
 
-fn inflate_codes(bits: &mut Bits<'_>, out: &mut Vec<u8>, lit: &Huffman, dist: &Huffman) -> Result<(), MediaError> {
+fn inflate_codes(
+    bits: &mut Bits<'_>,
+    out: &mut Vec<u8>,
+    lit: &Huffman,
+    dist: &Huffman,
+) -> Result<(), MediaError> {
     loop {
         let sym = lit.decode(bits)?;
         match sym {
@@ -114,7 +123,8 @@ fn inflate_codes(bits: &mut Bits<'_>, out: &mut Vec<u8>, lit: &Huffman, dist: &H
                 if d >= 30 {
                     return Err(decode_err("bad distance code"));
                 }
-                let distance = usize::from(DIST_BASE[d]) + bits.take(u32::from(DIST_EXTRA[d]))? as usize;
+                let distance =
+                    usize::from(DIST_BASE[d]) + bits.take(u32::from(DIST_EXTRA[d]))? as usize;
                 if distance > out.len() {
                     return Err(decode_err("distance too far back"));
                 }
@@ -145,9 +155,13 @@ fn inflate(data: &[u8]) -> Result<Vec<u8>, MediaError> {
             0 => {
                 bits.align();
                 let p = bits.pos;
-                let header = data.get(p..p + 4).ok_or_else(|| decode_err("truncated stored block"))?;
+                let header = data
+                    .get(p..p + 4)
+                    .ok_or_else(|| decode_err("truncated stored block"))?;
                 let len = usize::from(u16::from_le_bytes([header[0], header[1]]));
-                let body = data.get(p + 4..p + 4 + len).ok_or_else(|| decode_err("truncated stored block"))?;
+                let body = data
+                    .get(p + 4..p + 4 + len)
+                    .ok_or_else(|| decode_err("truncated stored block"))?;
                 out.extend_from_slice(body);
                 bits.pos = p + 4 + len;
             }
@@ -161,13 +175,20 @@ fn inflate(data: &[u8]) -> Result<Vec<u8>, MediaError> {
                         _ => 8,
                     };
                 }
-                inflate_codes(&mut bits, &mut out, &Huffman::new(&l), &Huffman::new(&[5u8; 30]))?;
+                inflate_codes(
+                    &mut bits,
+                    &mut out,
+                    &Huffman::new(&l),
+                    &Huffman::new(&[5u8; 30]),
+                )?;
             }
             2 => {
                 let nlen = bits.take(5)? as usize + 257;
                 let ndist = bits.take(5)? as usize + 1;
                 let ncode = bits.take(4)? as usize + 4;
-                const ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+                const ORDER: [usize; 19] = [
+                    16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+                ];
                 let mut cl = [0u8; 19];
                 for &o in ORDER.iter().take(ncode) {
                     cl[o] = bits.take(3)? as u8;
@@ -247,7 +268,8 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Raster, MediaError> {
     let mut trns: Vec<u8> = Vec::new();
     let mut idat: Vec<u8> = Vec::new();
     while pos + 8 <= bytes.len() {
-        let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
+        let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
+            as usize;
         let kind = &bytes[pos + 4..pos + 8];
         let body = bytes
             .get(pos + 8..pos + 8 + len)
@@ -306,9 +328,17 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Raster, MediaError> {
         let filter = raw[y * (stride + 1)];
         let src = &raw[y * (stride + 1) + 1..(y + 1) * (stride + 1)];
         for x in 0..stride {
-            let a = if x >= bpp { rows[y * stride + x - bpp] } else { 0 };
+            let a = if x >= bpp {
+                rows[y * stride + x - bpp]
+            } else {
+                0
+            };
             let b = if y > 0 { rows[(y - 1) * stride + x] } else { 0 };
-            let c = if y > 0 && x >= bpp { rows[(y - 1) * stride + x - bpp] } else { 0 };
+            let c = if y > 0 && x >= bpp {
+                rows[(y - 1) * stride + x - bpp]
+            } else {
+                0
+            };
             rows[y * stride + x] = src[x].wrapping_add(match filter {
                 0 => 0,
                 1 => a,
@@ -346,7 +376,13 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Raster, MediaError> {
             let px: [u8; 4] = match color {
                 0 => {
                     let g = scale8(sample(row, x));
-                    let alpha = if trns.len() >= 2 && u16::from_be_bytes([trns[0], trns[1]]) == sample(row, x) { 0 } else { 255 };
+                    let alpha = if trns.len() >= 2
+                        && u16::from_be_bytes([trns[0], trns[1]]) == sample(row, x)
+                    {
+                        0
+                    } else {
+                        255
+                    };
                     [g, g, g, alpha]
                 }
                 2 => [
@@ -357,7 +393,9 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Raster, MediaError> {
                 ],
                 3 => {
                     let i = usize::from(sample(row, x));
-                    let c = palette.get(i).ok_or_else(|| decode_err("palette index out of range"))?;
+                    let c = palette
+                        .get(i)
+                        .ok_or_else(|| decode_err("palette index out of range"))?;
                     [c[0], c[1], c[2], trns.get(i).copied().unwrap_or(255)]
                 }
                 4 => {
@@ -382,7 +420,11 @@ fn crc_table() -> [u32; 256] {
     for (n, slot) in table.iter_mut().enumerate() {
         let mut c = n as u32;
         for _ in 0..8 {
-            c = if c & 1 == 1 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            c = if c & 1 == 1 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
         }
         *slot = c;
     }
@@ -439,13 +481,20 @@ fn filter_image(raw: &[u8], stride: usize, height: usize, bpp: usize) -> Vec<u8>
     let mut candidate: Vec<u8> = Vec::with_capacity(stride);
     for y in 0..height {
         let row = &raw[y * stride..(y + 1) * stride];
-        let prev: &[u8] = if y == 0 { &zero } else { &raw[(y - 1) * stride..y * stride] };
+        let prev: &[u8] = if y == 0 {
+            &zero
+        } else {
+            &raw[(y - 1) * stride..y * stride]
+        };
         let mut best_kind = 0u8;
         let mut best_cost = u64::MAX;
         for kind in 0..5u8 {
             candidate.clear();
             filter_row(kind, row, prev, bpp, &mut candidate);
-            let cost: u64 = candidate.iter().map(|&v| u64::from((v as i8).unsigned_abs())).sum();
+            let cost: u64 = candidate
+                .iter()
+                .map(|&v| u64::from((v as i8).unsigned_abs()))
+                .sum();
             if cost < best_cost {
                 best_cost = cost;
                 best_kind = kind;
@@ -507,21 +556,29 @@ impl BitWriter {
 }
 
 const LENGTH_BASE: [u32; 29] = [
-    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
+    163, 195, 227, 258,
 ];
-const LENGTH_EXTRA: [u32; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+const LENGTH_EXTRA: [u32; 29] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+];
 const WINDOW: usize = 32_768;
 const MAX_MATCH: usize = 258;
 const MAX_CHAIN: usize = 48;
 const HASH_BITS: usize = 15;
 
 fn hash3(data: &[u8], i: usize) -> usize {
-    (((data[i] as usize) << 10) ^ ((data[i + 1] as usize) << 5) ^ (data[i + 2] as usize)) & ((1 << HASH_BITS) - 1)
+    (((data[i] as usize) << 10) ^ ((data[i + 1] as usize) << 5) ^ (data[i + 2] as usize))
+        & ((1 << HASH_BITS) - 1)
 }
 
 /// Compress to a raw deflate stream: one final block, fixed Huffman codes, hash-chain LZ77.
 fn deflate(data: &[u8]) -> Vec<u8> {
-    let mut w = BitWriter { out: Vec::with_capacity(data.len() / 2 + 16), acc: 0, count: 0 };
+    let mut w = BitWriter {
+        out: Vec::with_capacity(data.len() / 2 + 16),
+        acc: 0,
+        count: 0,
+    };
     w.put(1, 1); // final block
     w.put(1, 2); // fixed Huffman codes
     let n = data.len();
@@ -551,12 +608,21 @@ fn deflate(data: &[u8]) -> Vec<u8> {
             }
         }
         let step = if best_len >= 3 {
-            let li = (0..29).rev().find(|&k| best_len as u32 >= LENGTH_BASE[k]).unwrap_or(0);
+            let li = (0..29)
+                .rev()
+                .find(|&k| best_len as u32 >= LENGTH_BASE[k])
+                .unwrap_or(0);
             w.put_symbol(257 + li as u32);
             w.put(best_len as u32 - LENGTH_BASE[li], LENGTH_EXTRA[li]);
-            let di = (0..30).rev().find(|&k| best_dist as u32 >= u32::from(DIST_BASE[k])).unwrap_or(0);
+            let di = (0..30)
+                .rev()
+                .find(|&k| best_dist as u32 >= u32::from(DIST_BASE[k]))
+                .unwrap_or(0);
             w.put_code(di as u32, 5);
-            w.put(best_dist as u32 - u32::from(DIST_BASE[di]), u32::from(DIST_EXTRA[di]));
+            w.put(
+                best_dist as u32 - u32::from(DIST_BASE[di]),
+                u32::from(DIST_EXTRA[di]),
+            );
             best_len
         } else {
             w.put_symbol(u32::from(data[i]));
@@ -578,7 +644,11 @@ fn deflate(data: &[u8]) -> Vec<u8> {
 /// Encode a raster as a PNG: grey if every pixel is grey and opaque, RGB if opaque, else RGBA.
 pub(crate) fn encode(raster: &Raster) -> Vec<u8> {
     let opaque = raster.rgba.chunks_exact(4).all(|p| p[3] == 255);
-    let grey = opaque && raster.rgba.chunks_exact(4).all(|p| p[0] == p[1] && p[1] == p[2]);
+    let grey = opaque
+        && raster
+            .rgba
+            .chunks_exact(4)
+            .all(|p| p[0] == p[1] && p[1] == p[2]);
     let (color, channels): (u8, usize) = if grey {
         (0, 1)
     } else if opaque {
@@ -636,7 +706,10 @@ mod tests {
 
     #[test]
     fn garbage_is_a_decode_error() {
-        assert!(matches!(decode(b"\x89PNG\r\n\x1a\ngarbage garbage"), Err(MediaError::Decode(_))));
+        assert!(matches!(
+            decode(b"\x89PNG\r\n\x1a\ngarbage garbage"),
+            Err(MediaError::Decode(_))
+        ));
         assert!(matches!(decode(b"nope"), Err(MediaError::Decode(_))));
     }
 
@@ -663,13 +736,21 @@ mod tests {
 
     #[test]
     fn every_row_filter_round_trips_and_flat_images_get_small() {
-        let gradient = Raster::from_fn(64, 48, |x, y| [(x * 4) as u8, (y * 5) as u8, ((x + y) * 2) as u8, 255]);
+        let gradient = Raster::from_fn(64, 48, |x, y| {
+            [(x * 4) as u8, (y * 5) as u8, ((x + y) * 2) as u8, 255]
+        });
         assert_eq!(decode(&encode(&gradient)).expect("decodes"), gradient);
         let flat = Raster::from_fn(200, 200, |_, _| [10, 20, 30, 255]);
         let png = encode(&flat);
-        assert!(png.len() < 2000, "flat image encoded to {} bytes", png.len());
+        assert!(
+            png.len() < 2000,
+            "flat image encoded to {} bytes",
+            png.len()
+        );
         assert_eq!(decode(&png).expect("decodes"), flat);
-        let alpha = Raster::from_fn(17, 9, |x, y| [(x * 9) as u8, (y * 9) as u8, 77, (x * y) as u8]);
+        let alpha = Raster::from_fn(17, 9, |x, y| {
+            [(x * 9) as u8, (y * 9) as u8, 77, (x * y) as u8]
+        });
         assert_eq!(decode(&encode(&alpha)).expect("decodes"), alpha);
     }
 }

@@ -2,7 +2,9 @@
 //! REQ-GRPH-7). The window holds a [`FilterState`], turns it into the graph crate's [`Filter`] with
 //! [`FilterState::to_filter`], and draws the graph that [`shown_graph`] returns. Nothing here needs GPUI.
 
-use regolith_markdown_graph::{Filter, GraphData, LargeGraphNotice, apply_large_graph_default, build_graph};
+use regolith_markdown_graph::{
+    Filter, GraphData, LargeGraphNotice, apply_large_graph_default, build_graph,
+};
 
 /// What the user has chosen to show in the graph (REQ-GRPH-1). The defaults match the graph crate's
 /// [`Filter::default`]: notes and the links between them, with orphans kept.
@@ -74,7 +76,8 @@ pub fn shown_graph(
     filter: &FilterState,
     threshold: usize,
 ) -> (GraphData, Option<LargeGraphNotice>) {
-    let (effective, notice) = apply_large_graph_default(&filter.to_filter(), vault_nodes, threshold);
+    let (effective, notice) =
+        apply_large_graph_default(&filter.to_filter(), vault_nodes, threshold);
     let shown = build_graph(scoped.clone()).filtered(&effective);
     (shown, notice)
 }
@@ -129,7 +132,12 @@ mod tests {
     use regolith_markdown_graph::{Edge, EdgeKind, LARGE_GRAPH_NODES, Node, NodeKind};
 
     fn node(id: &str, kind: NodeKind) -> Node {
-        Node { id: id.to_string(), kind, label: id.to_string(), tags: Vec::new() }
+        Node {
+            id: id.to_string(),
+            kind,
+            label: id.to_string(),
+            tags: Vec::new(),
+        }
     }
 
     #[test]
@@ -158,21 +166,30 @@ mod tests {
 
     #[test]
     fn an_empty_folder_keeps_the_whole_vault() {
-        let state = FilterState { folder: Some(String::new()), ..FilterState::new() };
+        let state = FilterState {
+            folder: Some(String::new()),
+            ..FilterState::new()
+        };
         assert_eq!(state.to_filter().path_prefix, None);
     }
 
     #[test]
     fn the_folder_prefix_is_the_notes_directory_and_root_notes_have_none() {
         assert_eq!(folder_prefix_of("notes/a.md").as_deref(), Some("notes/"));
-        assert_eq!(folder_prefix_of("deep/er/b.md").as_deref(), Some("deep/er/"));
+        assert_eq!(
+            folder_prefix_of("deep/er/b.md").as_deref(),
+            Some("deep/er/")
+        );
         assert_eq!(folder_prefix_of("root.md"), None);
     }
 
     #[test]
     fn the_preview_skips_frontmatter_and_blank_lines() {
         let note = "---\ntitle: x\ntags: [a]\n---\n\n# Plan\n\nFirst line.\nSecond line.\n";
-        assert_eq!(preview_excerpt(note, 10, 500), "# Plan\nFirst line.\nSecond line.");
+        assert_eq!(
+            preview_excerpt(note, 10, 500),
+            "# Plan\nFirst line.\nSecond line."
+        );
     }
 
     #[test]
@@ -216,8 +233,15 @@ mod tests {
         };
         let (shown, notice) = shown_graph(&data, 4, &FilterState::new(), LARGE_GRAPH_NODES);
         let ids: Vec<&str> = shown.nodes.iter().map(|n| n.id.as_str()).collect();
-        assert_eq!(ids, vec!["a.md", "b.md"], "notes only, as the default view always was");
-        assert!(shown.edges.is_empty(), "the edge to the hidden ghost goes with it");
+        assert_eq!(
+            ids,
+            vec!["a.md", "b.md"],
+            "notes only, as the default view always was"
+        );
+        assert!(
+            shown.edges.is_empty(),
+            "the edge to the hidden ghost goes with it"
+        );
         assert!(notice.is_none(), "a small graph gets no large-graph notice");
     }
 }

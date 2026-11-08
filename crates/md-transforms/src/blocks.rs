@@ -4,11 +4,15 @@ use regolith_markdown_text_buffer::Selection;
 
 use crate::contract::{ListKind, TransformError};
 use crate::edit::{
-    Edit, Line, Outcome, lines_of, line_index_at, map_selection, selected_line_indices,
+    Edit, Line, Outcome, line_index_at, lines_of, map_selection, selected_line_indices,
 };
 
 /// A prefix to swap on one line: replace `range` with `text`.
-fn swap(text: &str, sel: Selection, make: impl Fn(&str, usize) -> (usize, usize, String)) -> Outcome {
+fn swap(
+    text: &str,
+    sel: Selection,
+    make: impl Fn(&str, usize) -> (usize, usize, String),
+) -> Outcome {
     let lines = lines_of(text);
     let idx = selected_line_indices(&lines, sel);
     let mut edits = Vec::new();
@@ -22,7 +26,11 @@ fn swap(text: &str, sel: Selection, make: impl Fn(&str, usize) -> (usize, usize,
 }
 
 /// Heading level 1 to 6, or a plain paragraph for `None`.
-pub(crate) fn heading(text: &str, sel: Selection, level: Option<u8>) -> Result<Outcome, TransformError> {
+pub(crate) fn heading(
+    text: &str,
+    sel: Selection,
+    level: Option<u8>,
+) -> Result<Outcome, TransformError> {
     if let Some(n) = level {
         if !(1..=6).contains(&n) {
             return Err(TransformError::InvalidArgument(format!(
@@ -37,7 +45,9 @@ pub(crate) fn heading(text: &str, sel: Selection, level: Option<u8>) -> Result<O
         } else {
             0
         };
-        let new = level.map_or(String::new(), |n| format!("{} ", "#".repeat(usize::from(n))));
+        let new = level.map_or(String::new(), |n| {
+            format!("{} ", "#".repeat(usize::from(n)))
+        });
         (0, strip, new)
     }))
 }
@@ -70,7 +80,10 @@ fn list_marker(line: &str) -> Option<(usize, usize, ListKind)> {
 pub(crate) fn list(text: &str, sel: Selection, kind: ListKind) -> Outcome {
     let lines = lines_of(text);
     let idx = selected_line_indices(&lines, sel);
-    let non_empty: Vec<usize> = idx.clone().filter(|&i| lines[i].end > lines[i].start).collect();
+    let non_empty: Vec<usize> = idx
+        .clone()
+        .filter(|&i| lines[i].end > lines[i].start)
+        .collect();
     let all_same = !non_empty.is_empty()
         && non_empty.iter().all(|&i| {
             let l = lines[i];
@@ -140,7 +153,10 @@ pub(crate) fn callout(text: &str, sel: Selection, kind: &str, nl: &str) -> Outco
     let mut edits = vec![Edit::insert(first.start, &format!("> [!{kind}]{nl}"))];
     for i in idx {
         let l = lines[i];
-        edits.push(Edit::insert(l.start, if l.end == l.start { ">" } else { "> " }));
+        edits.push(Edit::insert(
+            l.start,
+            if l.end == l.start { ">" } else { "> " },
+        ));
     }
     let selection = map_selection(&edits, sel);
     Outcome { edits, selection }
@@ -186,7 +202,11 @@ fn block_after_line(text: &str, sel: Selection, block: &str, nl: &str) -> (Edit,
     let lines = lines_of(text);
     let l: Line = lines[line_index_at(&lines, sel.head)];
     if l.end == l.start {
-        return (Edit::replace(l.start..l.end, block), 0, l.start + block.len());
+        return (
+            Edit::replace(l.start..l.end, block),
+            0,
+            l.start + block.len(),
+        );
     }
     let new = format!("{nl}{nl}{block}{nl}");
     let after = l.end + new.len();
@@ -349,13 +369,19 @@ mod tests {
     use crate::edit::apply_edits;
 
     fn run(o: Outcome, text: &str) -> (String, Selection) {
-        (apply_edits(text, &crate::edit::normalize(o.edits)), o.selection)
+        (
+            apply_edits(text, &crate::edit::normalize(o.edits)),
+            o.selection,
+        )
     }
 
     #[test]
     fn headings_swap_the_marker() {
         let o = heading("title", Selection::caret(0), Some(2)).expect("ok");
-        assert_eq!(run(o, "title"), ("## title".to_string(), Selection::caret(3)));
+        assert_eq!(
+            run(o, "title"),
+            ("## title".to_string(), Selection::caret(3))
+        );
         let o = heading("## title", Selection::caret(3), None).expect("ok");
         assert_eq!(run(o, "## title").0, "title");
         assert!(heading("x", Selection::caret(0), Some(7)).is_err());
@@ -365,10 +391,20 @@ mod tests {
     fn lists_toggle_and_number() {
         let sel = Selection { anchor: 0, head: 3 };
         let (t, s) = run(list("a\nb", sel, ListKind::Bullet), "a\nb");
-        assert_eq!((t.as_str(), s), ("- a\n- b", Selection { anchor: 0, head: 7 }));
+        assert_eq!(
+            (t.as_str(), s),
+            ("- a\n- b", Selection { anchor: 0, head: 7 })
+        );
         let (t, _) = run(list("a\nb", sel, ListKind::Numbered), "a\nb");
         assert_eq!(t, "1. a\n2. b");
-        let (t, _) = run(list("- a\n- b", Selection { anchor: 0, head: 7 }, ListKind::Bullet), "- a\n- b");
+        let (t, _) = run(
+            list(
+                "- a\n- b",
+                Selection { anchor: 0, head: 7 },
+                ListKind::Bullet,
+            ),
+            "- a\n- b",
+        );
         assert_eq!(t, "a\nb");
     }
 

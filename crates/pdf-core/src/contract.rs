@@ -173,7 +173,13 @@ pub fn fit_zoom(
     viewport_height: f32,
     mode: FitMode,
 ) -> f32 {
-    crate::logic::fit(page_width, page_height, viewport_width, viewport_height, mode)
+    crate::logic::fit(
+        page_width,
+        page_height,
+        viewport_width,
+        viewport_height,
+        mode,
+    )
 }
 
 /// Identifies a rendered page in the cache.

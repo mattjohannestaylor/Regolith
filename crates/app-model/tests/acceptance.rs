@@ -833,7 +833,14 @@ fn req_set_4_dates_numbers_and_plurals_follow_the_english_locale() {
     assert_eq!(EN_GB.time(15, 5), "15:05");
     assert_eq!(EN_GB.time(0, 7), "00:07");
     // The week and the names.
-    assert_eq!((EN_US.first_weekday, EN_GB.first_weekday, EN_CA.first_weekday), (0, 1, 0));
+    assert_eq!(
+        (
+            EN_US.first_weekday,
+            EN_GB.first_weekday,
+            EN_CA.first_weekday
+        ),
+        (0, 1, 0)
+    );
     assert_eq!(EN_GB.month_name(1), Some("January"));
     assert_eq!(EN_US.month_name(12), Some("December"));
     assert_eq!((EN_US.month_name(0), EN_US.month_name(13)), (None, None));
@@ -877,18 +884,40 @@ fn req_ed_9_the_budgets_of_section_7_5_are_one_table() {
     use regolith_markdown_app_model::{BUDGETS, Bound, Unit, budget, within_budget};
     // The table has the 19 metrics of the specification, and four of them are assumptions (`[A]`).
     assert_eq!(BUDGETS.len(), 19, "every metric of 7.5 is in the table");
-    assert_eq!(BUDGETS.iter().filter(|b| b.assumed).count(), 4, "the four [A] budgets are marked");
+    assert_eq!(
+        BUDGETS.iter().filter(|b| b.assumed).count(),
+        4,
+        "the four [A] budgets are marked"
+    );
     // The numbers the specification gives.
-    assert_eq!(budget("open_note_1mb").map(|b| (b.limit, b.unit)), Some((300.0, Unit::Milliseconds)));
+    assert_eq!(
+        budget("open_note_1mb").map(|b| (b.limit, b.unit)),
+        Some((300.0, Unit::Milliseconds))
+    );
     assert_eq!(budget("key_latency_p99_1mb").map(|b| b.limit), Some(16.0));
-    assert_eq!(budget("idle_rss_10k").map(|b| (b.limit, b.unit)), Some((150.0, Unit::Megabytes)));
-    assert_eq!(budget("scroll_fps").map(|b| b.bound), Some(Bound::AtLeast), "scroll is a frame-rate floor");
+    assert_eq!(
+        budget("idle_rss_10k").map(|b| (b.limit, b.unit)),
+        Some((150.0, Unit::Megabytes))
+    );
+    assert_eq!(
+        budget("scroll_fps").map(|b| b.bound),
+        Some(Bound::AtLeast),
+        "scroll is a frame-rate floor"
+    );
     // Measurements are compared with the right bound.
     assert_eq!(within_budget("open_note_1mb", 250.0), Some(true));
     assert_eq!(within_budget("open_note_1mb", 320.0), Some(false));
-    assert_eq!(within_budget("scroll_fps", 59.0), Some(false), "below 60 fps is a miss");
+    assert_eq!(
+        within_budget("scroll_fps", 59.0),
+        Some(false),
+        "below 60 fps is a miss"
+    );
     assert_eq!(within_budget("scroll_fps", 60.0), Some(true));
-    assert_eq!(within_budget("open_note_1mb", f64::NAN), None, "a measurement that is not a number is not judged");
+    assert_eq!(
+        within_budget("open_note_1mb", f64::NAN),
+        None,
+        "a measurement that is not a number is not judged"
+    );
     assert_eq!(within_budget("no_such_metric", 1.0), None);
 }
 
@@ -898,10 +927,22 @@ fn req_ed_9_the_budgets_of_section_7_5_are_one_table() {
 fn req_qry_7_the_query_default_limit_is_read_through_the_settings_layers() {
     use regolith_markdown_app_model::{default_settings, parse_settings, query_limit_default};
     let defaults = default_settings();
-    assert_eq!(query_limit_default(&[&*defaults]), Some(200), "the default is 200 rows");
-    let user = parse_settings("[blocks.query]\nlimit_default = 40\n").expect("the user layer parses");
-    assert_eq!(query_limit_default(&[&*user, &*defaults]), Some(40), "the user layer wins");
+    assert_eq!(
+        query_limit_default(&[&*defaults]),
+        Some(200),
+        "the default is 200 rows"
+    );
+    let user =
+        parse_settings("[blocks.query]\nlimit_default = 40\n").expect("the user layer parses");
+    assert_eq!(
+        query_limit_default(&[&*user, &*defaults]),
+        Some(40),
+        "the user layer wins"
+    );
     let bad = parse_settings("[blocks.query]\nlimit_default = 0\n").expect("parses");
-    assert_eq!(query_limit_default(&[&*bad]), None, "zero is not a usable limit");
+    assert_eq!(
+        query_limit_default(&[&*bad]),
+        None,
+        "zero is not a usable limit"
+    );
 }
-

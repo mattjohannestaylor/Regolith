@@ -76,7 +76,11 @@ pub struct YamlError {
 
 impl fmt::Display for YamlError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "line {}, column {}: {}", self.line, self.col, self.message)
+        write!(
+            f,
+            "line {}, column {}: {}",
+            self.line, self.col, self.message
+        )
     }
 }
 
@@ -151,7 +155,10 @@ impl Yaml {
 
     /// The value for `key` in a mapping.
     pub fn get(&self, key: &str) -> Option<&Yaml> {
-        self.as_map()?.iter().find(|e| e.key == key).map(|e| &e.value)
+        self.as_map()?
+            .iter()
+            .find(|e| e.key == key)
+            .map(|e| &e.value)
     }
 }
 
@@ -162,20 +169,32 @@ pub fn parse_yaml(text: &str) -> Result<Yaml, YamlError> {
     }
     let lines = preprocess(text)?;
     if lines.is_empty() {
-        return Ok(Yaml { value: YamlValue::Null, line: 1, col: 1 });
+        return Ok(Yaml {
+            value: YamlValue::Null,
+            line: 1,
+            col: 1,
+        });
     }
     let mut p = Parser { lines, pos: 0 };
     let first_indent = p.lines[0].indent;
     let value = p.parse_block(first_indent, 1)?;
     if p.pos < p.lines.len() {
         let l = &p.lines[p.pos];
-        return Err(err(l.no, l.indent as u32 + 1, "unexpected indentation or content"));
+        return Err(err(
+            l.no,
+            l.indent as u32 + 1,
+            "unexpected indentation or content",
+        ));
     }
     Ok(value)
 }
 
 fn err(line: u32, col: u32, message: &str) -> YamlError {
-    YamlError { line, col, message: message.to_string() }
+    YamlError {
+        line,
+        col,
+        message: message.to_string(),
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -241,16 +260,28 @@ fn preprocess(text: &str) -> Result<Vec<Line>, YamlError> {
         let indent = raw.bytes().take_while(|&b| b == b' ').count();
         let rest = &raw[indent..];
         if rest.starts_with('\t') {
-            return Err(err(no, indent as u32 + 1, "tabs are not allowed for indentation"));
+            return Err(err(
+                no,
+                indent as u32 + 1,
+                "tabs are not allowed for indentation",
+            ));
         }
         let content = strip_comment(rest);
         if content.is_empty() {
             continue;
         }
         if content == "---" || content.starts_with("--- ") || content == "..." {
-            return Err(err(no, indent as u32 + 1, "document markers and multiple documents are not supported"));
+            return Err(err(
+                no,
+                indent as u32 + 1,
+                "document markers and multiple documents are not supported",
+            ));
         }
-        out.push(Line { no, indent, text: content.to_string() });
+        out.push(Line {
+            no,
+            indent,
+            text: content.to_string(),
+        });
     }
     Ok(out)
 }
@@ -294,7 +325,10 @@ fn split_key(text: &str, no: u32, col0: usize) -> Result<Option<KeySplit>, YamlE
                 while j < chars.len() && chars[j] == ' ' {
                     j += 1;
                 }
-                if j < chars.len() && chars[j] == ':' && (j + 1 == chars.len() || chars[j + 1] == ' ') {
+                if j < chars.len()
+                    && chars[j] == ':'
+                    && (j + 1 == chars.len() || chars[j + 1] == ' ')
+                {
                     (s, j + 1)
                 } else {
                     return Ok(None);
@@ -310,7 +344,11 @@ fn split_key(text: &str, no: u32, col0: usize) -> Result<Option<KeySplit>, YamlE
             Some(j) => {
                 let key: String = chars[..j].iter().collect::<String>().trim_end().to_string();
                 if key.is_empty() {
-                    return Err(err(no, col0 as u32 + 1, "a key is missing before the colon"));
+                    return Err(err(
+                        no,
+                        col0 as u32 + 1,
+                        "a key is missing before the colon",
+                    ));
                 }
                 if let Some(msg) = unsupported_indicator(first) {
                     return Err(err(no, col0 as u32 + 1, msg));
@@ -373,7 +411,9 @@ fn parse_quoted(chars: &[char], start: usize) -> Result<(String, usize), (usize,
                         let d = chars.get(i + 2 + k).and_then(|c| c.to_digit(16));
                         match d {
                             Some(d) => v = v * 16 + d,
-                            None => return Err((i, "a \\u escape needs four hex digits".to_string())),
+                            None => {
+                                return Err((i, "a \\u escape needs four hex digits".to_string()));
+                            }
                         }
                     }
                     match char::from_u32(v) {
@@ -446,7 +486,11 @@ impl Parser {
             (l.no, l.text.clone())
         };
         if depth > YAML_MAX_DEPTH {
-            return Err(err(no, indent as u32 + 1, "nesting is deeper than 8 levels"));
+            return Err(err(
+                no,
+                indent as u32 + 1,
+                "nesting is deeper than 8 levels",
+            ));
         }
         if is_seq_item(&text) {
             return self.parse_seq(indent, depth);
@@ -480,13 +524,21 @@ impl Parser {
                     let child_indent = self.lines[self.pos].indent;
                     items.push(self.parse_block(child_indent, depth + 1)?);
                 } else {
-                    items.push(Yaml { value: YamlValue::Null, line: no, col: indent as u32 + 1 });
+                    items.push(Yaml {
+                        value: YamlValue::Null,
+                        line: no,
+                        col: indent as u32 + 1,
+                    });
                 }
                 continue;
             }
             let nested = is_seq_item(rest) || split_key(rest, no, indent + offset)?.is_some();
             if nested {
-                self.lines[self.pos] = Line { no, indent: indent + offset, text: rest.to_string() };
+                self.lines[self.pos] = Line {
+                    no,
+                    indent: indent + offset,
+                    text: rest.to_string(),
+                };
                 items.push(self.parse_block(indent + offset, depth + 1)?);
             } else {
                 items.push(parse_inline(rest, no, indent + offset, depth + 1)?);
@@ -497,7 +549,11 @@ impl Parser {
             let l = &self.lines[self.pos];
             return Err(err(l.no, l.indent as u32 + 1, "unexpected indentation"));
         }
-        Ok(Yaml { value: YamlValue::Seq(items), line: start_line, col: start_col })
+        Ok(Yaml {
+            value: YamlValue::Seq(items),
+            line: start_line,
+            col: start_col,
+        })
     }
 
     fn parse_map(&mut self, indent: usize, depth: usize) -> Result<Yaml, YamlError> {
@@ -519,16 +575,21 @@ impl Parser {
                 return Err(err(no, indent as u32 + 1, "expected `key: value`"));
             };
             if entries.iter().any(|e| e.key == split.key) {
-                return Err(err(no, indent as u32 + 1, &format!("duplicate key `{}`", split.key)));
+                return Err(err(
+                    no,
+                    indent as u32 + 1,
+                    &format!("duplicate key `{}`", split.key),
+                ));
             }
             let value_text: String = text.chars().skip(split.value_at).collect();
             let value = if value_text.is_empty() {
                 self.pos += 1;
-                let next = self.lines.get(self.pos).map(|l| (l.indent, is_seq_item(&l.text)));
+                let next = self
+                    .lines
+                    .get(self.pos)
+                    .map(|l| (l.indent, is_seq_item(&l.text)));
                 match next {
-                    Some((ni, _)) if ni > indent => {
-                        self.parse_block(ni, depth + 1)?
-                    }
+                    Some((ni, _)) if ni > indent => self.parse_block(ni, depth + 1)?,
                     Some((ni, true)) if ni == indent => self.parse_block(ni, depth + 1)?,
                     _ => Yaml {
                         value: YamlValue::Null,
@@ -541,13 +602,22 @@ impl Parser {
                 self.pos += 1;
                 v
             };
-            entries.push(YamlEntry { key: split.key, line: no, col: indent as u32 + 1, value });
+            entries.push(YamlEntry {
+                key: split.key,
+                line: no,
+                col: indent as u32 + 1,
+                value,
+            });
         }
         if self.pos < self.lines.len() && self.lines[self.pos].indent > indent {
             let l = &self.lines[self.pos];
             return Err(err(l.no, l.indent as u32 + 1, "unexpected indentation"));
         }
-        Ok(Yaml { value: YamlValue::Map(entries), line: start_line, col: start_col })
+        Ok(Yaml {
+            value: YamlValue::Map(entries),
+            line: start_line,
+            col: start_col,
+        })
     }
 }
 
@@ -557,7 +627,12 @@ fn parse_inline(s: &str, no: u32, col0: usize, depth: usize) -> Result<Yaml, Yam
     let first = chars[0];
     let col = col0 as u32 + 1;
     if first == '[' || first == '{' {
-        let mut f = Flow { chars: &chars, pos: 0, no, col0 };
+        let mut f = Flow {
+            chars: &chars,
+            pos: 0,
+            no,
+            col0,
+        };
         let v = f.parse_value(depth, false)?;
         f.skip_ws();
         if f.pos < chars.len() {
@@ -569,9 +644,17 @@ fn parse_inline(s: &str, no: u32, col0: usize, depth: usize) -> Result<Yaml, Yam
         return match parse_quoted(&chars, 0) {
             Ok((text, end)) => {
                 if end < chars.len() {
-                    Err(err(no, (col0 + end) as u32 + 1, "unexpected text after the quoted string"))
+                    Err(err(
+                        no,
+                        (col0 + end) as u32 + 1,
+                        "unexpected text after the quoted string",
+                    ))
                 } else {
-                    Ok(Yaml { value: YamlValue::Str(text), line: no, col })
+                    Ok(Yaml {
+                        value: YamlValue::Str(text),
+                        line: no,
+                        col,
+                    })
                 }
             }
             Err((at, msg)) => Err(err(no, (col0 + at) as u32 + 1, &msg)),
@@ -581,12 +664,20 @@ fn parse_inline(s: &str, no: u32, col0: usize, depth: usize) -> Result<Yaml, Yam
         return Err(err(no, col, msg));
     }
     // A plain scalar. A colon followed by a space (or ending it) would start a mapping.
-    if let Some(j) = (0..chars.len())
-        .find(|&j| chars[j] == ':' && (j + 1 == chars.len() || chars[j + 1] == ' '))
+    if let Some(j) =
+        (0..chars.len()).find(|&j| chars[j] == ':' && (j + 1 == chars.len() || chars[j + 1] == ' '))
     {
-        return Err(err(no, (col0 + j) as u32 + 1, "a `:` inside text must be quoted"));
+        return Err(err(
+            no,
+            (col0 + j) as u32 + 1,
+            "a `:` inside text must be quoted",
+        ));
     }
-    Ok(Yaml { value: resolve_plain(s, no, col)?, line: no, col })
+    Ok(Yaml {
+        value: resolve_plain(s, no, col)?,
+        line: no,
+        col,
+    })
 }
 
 struct Flow<'a> {
@@ -622,7 +713,11 @@ impl Flow<'_> {
             Some(q) if q == '"' || q == '\'' => match parse_quoted(self.chars, self.pos) {
                 Ok((text, end)) => {
                     self.pos = end;
-                    Ok(Yaml { value: YamlValue::Str(text), line: self.no, col })
+                    Ok(Yaml {
+                        value: YamlValue::Str(text),
+                        line: self.no,
+                        col,
+                    })
                 }
                 Err((at, msg)) => Err(err(self.no, (self.col0 + at) as u32 + 1, &msg)),
             },
@@ -635,7 +730,12 @@ impl Flow<'_> {
                     if c == ',' || c == ']' || c == '}' {
                         break;
                     }
-                    if c == ':' && self.chars.get(self.pos + 1).is_none_or(|n| *n == ' ' || *n == ',' || *n == '}' || *n == ']') {
+                    if c == ':'
+                        && self
+                            .chars
+                            .get(self.pos + 1)
+                            .is_none_or(|n| *n == ' ' || *n == ',' || *n == '}' || *n == ']')
+                    {
                         return Err(self.fail("a `:` inside text must be quoted"));
                     }
                     self.pos += 1;
@@ -645,7 +745,11 @@ impl Flow<'_> {
                 if text.is_empty() {
                     return Err(self.fail("a value is missing"));
                 }
-                Ok(Yaml { value: resolve_plain(text, self.no, col)?, line: self.no, col })
+                Ok(Yaml {
+                    value: resolve_plain(text, self.no, col)?,
+                    line: self.no,
+                    col,
+                })
             }
         }
     }
@@ -679,7 +783,11 @@ impl Flow<'_> {
                 _ => return Err(self.fail("expected `,` or `]`")),
             }
         }
-        Ok(Yaml { value: YamlValue::Seq(items), line, col })
+        Ok(Yaml {
+            value: YamlValue::Seq(items),
+            line,
+            col,
+        })
     }
 
     fn parse_map(&mut self, depth: usize) -> Result<Yaml, YamlError> {
@@ -717,7 +825,12 @@ impl Flow<'_> {
                         if c == ',' || c == '}' || c == ']' || c == '{' || c == '[' {
                             break;
                         }
-                        if c == ':' && self.chars.get(self.pos + 1).is_none_or(|n| *n == ' ' || *n == ',' || *n == '}') {
+                        if c == ':'
+                            && self
+                                .chars
+                                .get(self.pos + 1)
+                                .is_none_or(|n| *n == ' ' || *n == ',' || *n == '}')
+                        {
                             break;
                         }
                         self.pos += 1;
@@ -750,7 +863,12 @@ impl Flow<'_> {
                 },
                 _ => self.parse_value(depth + 1, false)?,
             };
-            entries.push(YamlEntry { key, line: self.no, col: key_col, value });
+            entries.push(YamlEntry {
+                key,
+                line: self.no,
+                col: key_col,
+                value,
+            });
             self.skip_ws();
             match self.peek() {
                 Some(',') => self.pos += 1,
@@ -762,7 +880,11 @@ impl Flow<'_> {
                 _ => return Err(self.fail("expected `,` or `}`")),
             }
         }
-        Ok(Yaml { value: YamlValue::Map(entries), line, col })
+        Ok(Yaml {
+            value: YamlValue::Map(entries),
+            line,
+            col,
+        })
     }
 }
 
@@ -783,19 +905,32 @@ mod tests {
 
     #[test]
     fn the_chart_example_of_the_specification_parses() {
-        let y = ok("type: bar                  # bar | line\ntitle: Notes per month\nx: { label: Month }\ny: { label: Notes, min: 0 }\nlabels: [Jan, Feb, Mar]\nseries:\n  - name: 2026\n    values: [12, 18, 15]\n");
+        let y = ok(
+            "type: bar                  # bar | line\ntitle: Notes per month\nx: { label: Month }\ny: { label: Notes, min: 0 }\nlabels: [Jan, Feb, Mar]\nseries:\n  - name: 2026\n    values: [12, 18, 15]\n",
+        );
         assert_eq!(y.get("type").and_then(Yaml::as_str), Some("bar"));
-        assert_eq!(y.get("y").and_then(|m| m.get("min")).and_then(Yaml::as_i64), Some(0));
+        assert_eq!(
+            y.get("y").and_then(|m| m.get("min")).and_then(Yaml::as_i64),
+            Some(0)
+        );
         let series = y.get("series").and_then(Yaml::as_seq).expect("series");
         assert_eq!(series.len(), 1);
         assert_eq!(series[0].get("name").and_then(Yaml::as_i64), Some(2026));
-        let values = series[0].get("values").and_then(Yaml::as_seq).expect("values");
-        assert_eq!(values.iter().filter_map(Yaml::as_f64).collect::<Vec<_>>(), vec![12.0, 18.0, 15.0]);
+        let values = series[0]
+            .get("values")
+            .and_then(Yaml::as_seq)
+            .expect("values");
+        assert_eq!(
+            values.iter().filter_map(Yaml::as_f64).collect::<Vec<_>>(),
+            vec![12.0, 18.0, 15.0]
+        );
     }
 
     #[test]
     fn the_query_example_of_the_specification_parses() {
-        let y = ok("from: tasks\nwhere:\n  status: open\n  due: { before: today+7d }\n  tags: { contains: work }\nsort: [due, -priority]\ngroup: due:week\nlimit: 100\nview: tasks\n");
+        let y = ok(
+            "from: tasks\nwhere:\n  status: open\n  due: { before: today+7d }\n  tags: { contains: work }\nsort: [due, -priority]\ngroup: due:week\nlimit: 100\nview: tasks\n",
+        );
         assert_eq!(y.get("from").and_then(Yaml::as_str), Some("tasks"));
         assert_eq!(y.get("group").and_then(Yaml::as_str), Some("due:week"));
         assert_eq!(y.get("limit").and_then(Yaml::as_i64), Some(100));
@@ -807,7 +942,9 @@ mod tests {
 
     #[test]
     fn scalars_have_exactly_the_types_of_the_subset() {
-        let y = ok("a: 12\nb: -3\nc: 1.5\nd: 2e3\ne: true\nf: false\ng: null\nh: ~\ni: yes\nj: no\nk: 2026-10-29\nl:\nm: 'it''s'\nn: \"a\\tb\\u0041\"\n");
+        let y = ok(
+            "a: 12\nb: -3\nc: 1.5\nd: 2e3\ne: true\nf: false\ng: null\nh: ~\ni: yes\nj: no\nk: 2026-10-29\nl:\nm: 'it''s'\nn: \"a\\tb\\u0041\"\n",
+        );
         assert_eq!(y.get("a").and_then(Yaml::as_i64), Some(12));
         assert_eq!(y.get("b").and_then(Yaml::as_i64), Some(-3));
         assert_eq!(y.get("c").and_then(Yaml::as_f64), Some(1.5));
@@ -834,10 +971,21 @@ mod tests {
 
     #[test]
     fn sequences_of_mappings_and_nested_sequences_work() {
-        let y = ok("series:\n  - name: A\n    values: [1, 2]\n  - name: B\n    values: [3, 4]\npoints:\n  - [1, 2]\n  - [3, 4]\nplain:\n  - one\n  - two\nsame:\n- x\n- y\n");
-        assert_eq!(y.get("series").and_then(Yaml::as_seq).map(<[Yaml]>::len), Some(2));
-        assert_eq!(y.get("plain").and_then(Yaml::as_seq).map(<[Yaml]>::len), Some(2));
-        assert_eq!(y.get("same").and_then(Yaml::as_seq).map(<[Yaml]>::len), Some(2));
+        let y = ok(
+            "series:\n  - name: A\n    values: [1, 2]\n  - name: B\n    values: [3, 4]\npoints:\n  - [1, 2]\n  - [3, 4]\nplain:\n  - one\n  - two\nsame:\n- x\n- y\n",
+        );
+        assert_eq!(
+            y.get("series").and_then(Yaml::as_seq).map(<[Yaml]>::len),
+            Some(2)
+        );
+        assert_eq!(
+            y.get("plain").and_then(Yaml::as_seq).map(<[Yaml]>::len),
+            Some(2)
+        );
+        assert_eq!(
+            y.get("same").and_then(Yaml::as_seq).map(<[Yaml]>::len),
+            Some(2)
+        );
         let p = y.get("points").and_then(Yaml::as_seq).expect("points");
         assert_eq!(p[1].as_seq().map(<[Yaml]>::len), Some(2));
     }
@@ -845,7 +993,11 @@ mod tests {
     #[test]
     fn flow_collections_nest_and_report_columns() {
         let y = ok("a: { b: [1, { c: d }], e: '' }\n");
-        let b = y.get("a").and_then(|a| a.get("b")).and_then(Yaml::as_seq).expect("b");
+        let b = y
+            .get("a")
+            .and_then(|a| a.get("b"))
+            .and_then(Yaml::as_seq)
+            .expect("b");
         assert_eq!(b[1].get("c").and_then(Yaml::as_str), Some("d"));
         let e = bad("a: [1, 2\n");
         assert_eq!((e.line, e.col), (1, 4));
@@ -916,24 +1068,42 @@ mod tests {
         ok_deep.push_str(&" ".repeat(14));
         ok_deep.push_str("v: 1\n");
         assert!(parse_yaml(&ok_deep).is_ok());
-        assert!(bad(&"[".repeat(20)).message.contains("deeper") || bad(&"[".repeat(20)).message.contains("never closed"));
+        assert!(
+            bad(&"[".repeat(20)).message.contains("deeper")
+                || bad(&"[".repeat(20)).message.contains("never closed")
+        );
         let big = format!("a: {}\n", "x".repeat(YAML_MAX_BYTES));
         assert_eq!(bad(&big).message, "the block is larger than 16 KB");
     }
 
     #[test]
     fn numbers_out_of_range_and_control_characters_are_errors() {
-        assert!(bad("a: 99999999999999999999\n").message.contains("too large"));
+        assert!(
+            bad("a: 99999999999999999999\n")
+                .message
+                .contains("too large")
+        );
         assert!(bad("a: 1e999\n").message.contains("out of range"));
         assert!(bad("a: x\u{0}y\n").message.contains("control"));
-        assert_eq!(ok("a: .inf\n").get("a").and_then(Yaml::as_str), Some(".inf"));
+        assert_eq!(
+            ok("a: .inf\n").get("a").and_then(Yaml::as_str),
+            Some(".inf")
+        );
     }
 
     #[test]
     fn a_colon_inside_plain_text_must_be_quoted() {
         assert!(bad("title: Notes: per month\n").message.contains("quoted"));
-        assert_eq!(ok("title: 'Notes: per month'\n").get("title").and_then(Yaml::as_str), Some("Notes: per month"));
-        assert_eq!(ok("t: 12:30\n").get("t").and_then(Yaml::as_str), Some("12:30"));
+        assert_eq!(
+            ok("title: 'Notes: per month'\n")
+                .get("title")
+                .and_then(Yaml::as_str),
+            Some("Notes: per month")
+        );
+        assert_eq!(
+            ok("t: 12:30\n").get("t").and_then(Yaml::as_str),
+            Some("12:30")
+        );
     }
 
     #[test]
@@ -947,14 +1117,17 @@ mod tests {
     fn crlf_line_ends_are_accepted() {
         let y = ok("a: 1\r\nb:\r\n  - x\r\n");
         assert_eq!(y.get("a").and_then(Yaml::as_i64), Some(1));
-        assert_eq!(y.get("b").and_then(Yaml::as_seq).map(<[Yaml]>::len), Some(1));
+        assert_eq!(
+            y.get("b").and_then(Yaml::as_seq).map(<[Yaml]>::len),
+            Some(1)
+        );
     }
 
     #[test]
     fn hostile_input_never_panics() {
         let pieces = [
-            "a", ": ", "- ", "[", "]", "{", "}", ",", "\"", "'", "#", "&", "*", "!", "|", ">", "\t", "\n", "  ",
-            "---", "<<", "\\", "é", "9", ".", "e", "-", "~", " ",
+            "a", ": ", "- ", "[", "]", "{", "}", ",", "\"", "'", "#", "&", "*", "!", "|", ">",
+            "\t", "\n", "  ", "---", "<<", "\\", "é", "9", ".", "e", "-", "~", " ",
         ];
         let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
         for _ in 0..3000 {
