@@ -205,11 +205,9 @@ impl BlockParser<'_> {
     fn parse_blocks(&self, lines: &[Line], depth: usize, top: bool) -> Vec<TNode> {
         let mut out: Vec<TNode> = Vec::new();
         let mut i = 0usize;
-        if top {
-            if let Some((node, used)) = self.frontmatter(lines) {
-                out.push(node);
-                i = used;
-            }
+        if top && let Some((node, used)) = self.frontmatter(lines) {
+            out.push(node);
+            i = used;
         }
         while i < lines.len() {
             let line = lines[i];
@@ -278,8 +276,8 @@ impl BlockParser<'_> {
             let t = self.text[l.start..l.end].trim_end();
             if t == "---" || t == "..." {
                 let mut n = TNode::new(NodeKind::Frontmatter, first.start..l.start + t.len());
-                n.open = vec![first.start..first.start + 3];
-                n.close = vec![l.start..l.start + 3];
+                n.open = std::iter::once(first.start..first.start + 3).collect();
+                n.close = std::iter::once(l.start..l.start + 3).collect();
                 n.content = first.next.min(l.start)..l.start;
                 return Some((n, j + 1));
             }
@@ -324,7 +322,7 @@ impl BlockParser<'_> {
         }
         let mut n = TNode::new(NodeKind::Heading, first..e);
         n.content = after..content_end;
-        n.open = vec![first..after];
+        n.open = std::iter::once(first..after).collect();
         if let Some(c) = close {
             n.close = vec![c];
         }
@@ -442,7 +440,7 @@ impl BlockParser<'_> {
             let (_, fc) = self.indent(&last_line);
             let range_end = self.trimmed_end(fc, last_line.end);
             n = TNode::new(NodeKind::CodeBlock, first..range_end);
-            n.close = vec![fc..range_end];
+            n.close = std::iter::once(fc..range_end).collect();
             let content_start = line.next.min(range_end);
             n.content = content_start..last_line.start.max(content_start);
         } else {
@@ -451,7 +449,7 @@ impl BlockParser<'_> {
             let content_start = line.next.min(range_end);
             n.content = content_start..range_end;
         }
-        n.open = vec![first..open_end];
+        n.open = std::iter::once(first..open_end).collect();
         n.attrs = Attrs::CodeBlock {
             language,
             fenced: true,
@@ -500,8 +498,8 @@ impl BlockParser<'_> {
             let cs = after + p;
             if cs + 2 == line_end {
                 let mut n = TNode::new(NodeKind::MathBlock, first..line_end);
-                n.open = vec![first..after];
-                n.close = vec![cs..line_end];
+                n.open = std::iter::once(first..after).collect();
+                n.close = std::iter::once(cs..line_end).collect();
                 n.content = after..cs;
                 return Some((n, 1));
             }
@@ -512,8 +510,8 @@ impl BlockParser<'_> {
             if e >= lj.start + 2 && self.text[lj.start..e].ends_with("$$") {
                 let cs = e - 2;
                 let mut n = TNode::new(NodeKind::MathBlock, first..e);
-                n.open = vec![first..after];
-                n.close = vec![cs..e];
+                n.open = std::iter::once(first..after).collect();
+                n.close = std::iter::once(cs..e).collect();
                 n.content = after..cs;
                 return Some((n, j - i + 1));
             }
@@ -536,8 +534,8 @@ impl BlockParser<'_> {
             if e >= lj.start + 2 && self.text[lj.start..e].ends_with("%%") {
                 let cs = e - 2;
                 let mut n = TNode::new(NodeKind::Comment, first..e);
-                n.open = vec![first..first + 2];
-                n.close = vec![cs..e];
+                n.open = std::iter::once(first..first + 2).collect();
+                n.close = std::iter::once(cs..e).collect();
                 n.content = first + 2..cs;
                 return Some((n, j - i + 1));
             }
@@ -763,14 +761,15 @@ impl BlockParser<'_> {
             while k < lines.len() && self.blank(&lines[k]) {
                 k += 1;
             }
-            if k < lines.len() && !self.is_thematic(&lines[k]) {
-                if let Some(next) = self.list_marker(&lines[k]) {
-                    if next.ordered == first_marker.ordered && next.delim == first_marker.delim {
-                        j = k;
-                        m = next;
-                        continue;
-                    }
-                }
+            if k < lines.len()
+                && !self.is_thematic(&lines[k])
+                && let Some(next) = self.list_marker(&lines[k])
+                && next.ordered == first_marker.ordered
+                && next.delim == first_marker.delim
+            {
+                j = k;
+                m = next;
+                continue;
             }
             j = used_end;
             break;
@@ -786,11 +785,9 @@ impl BlockParser<'_> {
         let first = lines[j];
         let mut task: Option<(ByteRange, char)> = None;
         let mut first_start = m.content_start;
-        if !m.empty {
-            if let Some((range, ch, after)) = self.checkbox(m.content_start, first.end) {
-                task = Some((range, ch));
-                first_start = after;
-            }
+        if !m.empty && let Some((range, ch, after)) = self.checkbox(m.content_start, first.end) {
+            task = Some((range, ch));
+            first_start = after;
         }
         let mut inner: Vec<Line> = vec![Line {
             start: first_start.min(first.end),
@@ -853,7 +850,7 @@ impl BlockParser<'_> {
         children.extend(self.parse_blocks(&inner, depth + 1, false));
         let mut n = TNode::new(NodeKind::ListItem, m.marker_start..item_end);
         n.content = m.content_start.min(item_end)..item_end;
-        n.open = vec![m.marker_start..m.content_start.min(item_end)];
+        n.open = std::iter::once(m.marker_start..m.content_start.min(item_end)).collect();
         if !m.ordered {
             n.subst = Some(Substitution {
                 marker: m.marker_start..m.marker_end,
@@ -963,7 +960,7 @@ impl BlockParser<'_> {
         }
         let content_start = cs.min(end_pos);
         let mut node = TNode::new(NodeKind::FootnoteDefinition, first..end_pos);
-        node.open = vec![first..content_start];
+        node.open = std::iter::once(first..content_start).collect();
         node.content = content_start..end_pos;
         node.attrs = Attrs::Footnote { label };
         node.children = self.parse_blocks(&inner, depth + 1, false);
@@ -1093,10 +1090,11 @@ impl BlockParser<'_> {
         if self.fence_start(f, l) || c == b'>' || self.is_thematic(l) {
             return true;
         }
-        if let Some(m) = self.list_marker(l) {
-            if !m.empty && (!m.ordered || m.number == Some(1)) {
-                return true;
-            }
+        if let Some(m) = self.list_marker(l)
+            && !m.empty
+            && (!m.ordered || m.number == Some(1))
+        {
+            return true;
         }
         c == b'$' && f + 1 < l.end && b[f + 1] == b'$' && self.trimmed_end(f, l.end) == f + 2
     }

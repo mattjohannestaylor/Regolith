@@ -41,9 +41,12 @@ resolver = "2"
 name = "zorite_editor"
 path = "src/lib.rs"
 
-[[example]]
-name = "demo"
-path = "examples/demo.rs"
+# Regolith (0.4.1): the upstream `demo` example is switched off. It imports `os_spellcheck`, a crate of the upstream
+# workspace that is not on crates.io and not a dependency here, so `cargo test --manifest-path` failed to build it
+# (E0432). Regolith does not use the example; `examples/demo.rs` stays on disk, unchanged.
+# [[example]]
+# name = "demo"
+# path = "examples/demo.rs"
 
 [dependencies.gpui]
 version = "0.3"

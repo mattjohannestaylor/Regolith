@@ -530,10 +530,17 @@ mod tests {
     }
 }
 
+/// Like `resolve_setting`, but `layers` run from highest to lowest precedence (the window's order: vault, user-global,
+/// defaults), so the first layer that sets the key wins. `resolve_setting` takes them the other way round.
+fn resolve_first_wins(layers: &[&dyn SettingsDoc], key: &str) -> Option<Value> {
+    let lowest_first: Vec<&dyn SettingsDoc> = layers.iter().rev().copied().collect();
+    resolve_setting(&lowest_first, key)
+}
+
 /// The block drawing timeout in milliseconds from the settings layers (REQ-BLK-3, `blocks.timeout_ms`): the
 /// first layer that has the key wins. `None` when no layer gives a usable number. Pure.
 pub fn block_timeout_ms(layers: &[&dyn SettingsDoc]) -> Option<u64> {
-    match resolve_setting(layers, "blocks.timeout_ms")? {
+    match resolve_first_wins(layers, "blocks.timeout_ms")? {
         Value::Int(ms) if ms > 0 => Some(ms as u64),
         _ => None,
     }
@@ -542,7 +549,7 @@ pub fn block_timeout_ms(layers: &[&dyn SettingsDoc]) -> Option<u64> {
 /// The default number of rows a query block shows, from the settings layers (REQ-QRY-7,
 /// `blocks.query.limit_default`). The first layer that has the key wins. `None` when no layer gives a usable number.
 pub fn query_limit_default(layers: &[&dyn SettingsDoc]) -> Option<usize> {
-    match resolve_setting(layers, "blocks.query.limit_default")? {
+    match resolve_first_wins(layers, "blocks.query.limit_default")? {
         Value::Int(n) if n > 0 => Some(n as usize),
         _ => None,
     }

@@ -464,7 +464,8 @@ mod tests {
         wait(&mut v);
         let card = v.card(&id).expect("card");
         assert!(card.picture.as_deref().is_some_and(|s| s.starts_with("<svg")));
-        assert!(card.alt.starts_with("Chart: bar"));
+        // The starter chart has a title, and a title is the text alternative when there is no `alt` (REQ-BLK-13).
+        assert_eq!(card.alt, "Notes per month");
     }
 
     #[test]

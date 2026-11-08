@@ -6,5 +6,3 @@
 //! exists, move its test to `acceptance.rs`, write it against the contract, and delete the stub here.
 //! `scripts/check_traceability.py` keeps `docs/contributor/traceability.md` in step.
 
-use regolith_markdown_testkit::acceptance::pending;
-

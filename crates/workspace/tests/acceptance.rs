@@ -1803,7 +1803,6 @@ fn user_tree_digest(root: &Path) -> u64 {
 
 #[test]
 fn req_vlt_8_opening_indexing_and_browsing_leave_the_vault_tree_unchanged() {
-    use regolith_markdown_index::Index;
     let dir = vault_with(&[
         ("a.md", "# Alpha\n\nSee [[b]].\n"),
         ("b.md", "Bravo\n"),

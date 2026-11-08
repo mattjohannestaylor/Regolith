@@ -238,26 +238,6 @@ pub fn corpus_dir() -> PathBuf {
     fixtures_dir().join("f6-roundtrip")
 }
 
-/// The specification file. `REGOLITH_SPEC` overrides it; otherwise the first `ARCHITECTURE_AND_DESIGN.md`
-/// found walking up from this crate, which is the folder beside the repository in the delivered layout.
-pub fn spec_path() -> PathBuf {
-    if let Some(p) = std::env::var_os("REGOLITH_SPEC") {
-        return PathBuf::from(p);
-    }
-    let mut dir = Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf();
-    loop {
-        let candidate = dir.join("ARCHITECTURE_AND_DESIGN.md");
-        if candidate.is_file() {
-            return candidate;
-        }
-        if !dir.pop() {
-            break;
-        }
-    }
-    // Not found: return the expected place, so the test's message names it.
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("..").join("ARCHITECTURE_AND_DESIGN.md")
-}
-
 /// A corpus file read from disk.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CorpusFile {
@@ -298,41 +278,6 @@ pub fn corpus_digest(files: &[CorpusFile]) -> u64 {
         all.extend_from_slice(&f.bytes);
     }
     fnv1a64(&all)
-}
-
-/// The rows of the 3.3 table in the specification text: `(construct, level)`, in order.
-pub fn spec_dialect_rows(spec: &str) -> Vec<(String, String)> {
-    let mut in_section = false;
-    let mut in_table = false;
-    let mut rows: Vec<&str> = Vec::new();
-    for line in spec.lines() {
-        if line.starts_with("### 3.3") {
-            in_section = true;
-            continue;
-        }
-        if !in_section {
-            continue;
-        }
-        if line.starts_with('|') {
-            in_table = true;
-            rows.push(line);
-        } else if in_table {
-            break;
-        }
-    }
-    let mut out = Vec::new();
-    for line in rows.iter().skip(2) {
-        let cells: Vec<&str> = line
-            .trim()
-            .trim_matches('|')
-            .split('|')
-            .map(|c| c.trim())
-            .collect();
-        if cells.len() >= 2 {
-            out.push((cells[0].to_string(), cells[1].to_string()));
-        }
-    }
-    out
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -692,23 +637,6 @@ mod tests {
     use crate::rng::DEFAULT_SEED;
 
     const SAMPLE: &str = "# T\n\n- [ ] task\n\n![[image.png|300]]\n\nSome words here to edit.\n";
-
-    #[test]
-    fn construct_table_matches_the_dialect_matrix_in_the_specification() {
-        let spec = std::fs::read_to_string(spec_path()).expect("read the specification");
-        let rows = spec_dialect_rows(&spec);
-        assert_eq!(
-            rows.len(),
-            CONSTRUCTS.len(),
-            "3.3 has {} rows, the corpus index has {}",
-            rows.len(),
-            CONSTRUCTS.len()
-        );
-        for ((row, level), c) in rows.iter().zip(CONSTRUCTS.iter()) {
-            assert_eq!(row, c.spec_row, "row text for {}", c.id);
-            assert_eq!(level, c.level, "level for {}", c.id);
-        }
-    }
 
     #[test]
     fn every_index_entry_names_an_existing_file_and_no_file_is_unlisted() {

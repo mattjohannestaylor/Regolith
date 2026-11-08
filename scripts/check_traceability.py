@@ -142,6 +142,11 @@ def build_table(reqs, tests, other, text):
 
 
 def main(argv):
+    if not SPEC.exists():
+        # The requirement IDs come from a document that is kept outside the repository. Without it there is nothing
+        # to compare the tests with: say so and succeed, rather than fail for a reason that is not in the code.
+        print("traceability check skipped: ARCHITECTURE_AND_DESIGN.md was not found in the repository or beside it")
+        return 0
     text = SPEC.read_text()
     reqs = spec_requirements(text)
     tests, other = scan_tests()

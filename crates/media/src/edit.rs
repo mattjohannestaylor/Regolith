@@ -157,35 +157,69 @@ fn put(raster: &mut Raster, x: i64, y: i64, color: Pixel) {
     over(&mut raster.rgba[i..i + 4], color);
 }
 
-/// A filled disc of `radius` centred on `(cx, cy)`. A pixel is inside when its centre is.
-fn disc(raster: &mut Raster, cx: f32, cy: f32, radius: f32, color: Pixel) {
-    let r = radius.max(0.5);
-    let r2 = r * r;
-    let x0 = (cx - r).floor() as i64;
-    let x1 = (cx + r).ceil() as i64;
-    let y0 = (cy - r).floor() as i64;
-    let y1 = (cy + r).ceil() as i64;
-    for y in y0..=y1 {
-        for x in x0..=x1 {
-            let dx = x as f32 + 0.5 - cx;
-            let dy = y as f32 + 0.5 - cy;
-            if dx * dx + dy * dy <= r2 {
-                put(raster, x, y, color);
+/// The pixels one stroke covers. A stroke is built from discs half a pixel apart, so the discs overlap heavily: if each
+/// blended on its own, a translucent colour would stack on itself and a highlighter would come out nearly opaque.
+/// Marking the pixels first and blending each one once keeps the stroke at the colour's own opacity.
+struct Coverage {
+    width: u32,
+    height: u32,
+    hit: Vec<bool>,
+}
+
+impl Coverage {
+    /// An empty coverage the size of `raster`.
+    fn new(raster: &Raster) -> Coverage {
+        Coverage { width: raster.width, height: raster.height, hit: vec![false; raster.width as usize * raster.height as usize] }
+    }
+
+    /// Mark a filled disc of `radius` centred on `(cx, cy)`. A pixel is inside when its centre is.
+    fn disc(&mut self, cx: f32, cy: f32, radius: f32) {
+        let r = radius.max(0.5);
+        let r2 = r * r;
+        let x0 = ((cx - r).floor() as i64).max(0);
+        let x1 = ((cx + r).ceil() as i64).min(self.width as i64 - 1);
+        let y0 = ((cy - r).floor() as i64).max(0);
+        let y1 = ((cy + r).ceil() as i64).min(self.height as i64 - 1);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let dx = x as f32 + 0.5 - cx;
+                let dy = y as f32 + 0.5 - cy;
+                if dx * dx + dy * dy <= r2 {
+                    self.hit[y as usize * self.width as usize + x as usize] = true;
+                }
+            }
+        }
+    }
+
+    /// Mark a thick segment: discs along it, spaced at half a pixel, so there are no gaps.
+    fn segment(&mut self, a: (f32, f32), b: (f32, f32), width: f32) {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let len = (dx * dx + dy * dy).sqrt();
+        let steps = ((len * 2.0).ceil() as u32).max(1);
+        let radius = (width / 2.0).max(0.5);
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            self.disc(a.0 + dx * t, a.1 + dy * t, radius);
+        }
+    }
+
+    /// Blend `color` over every marked pixel, once each.
+    fn paint(&self, raster: &mut Raster, color: Pixel) {
+        for y in 0..self.height as usize {
+            for x in 0..self.width as usize {
+                if self.hit[y * self.width as usize + x] {
+                    put(raster, x as i64, y as i64, color);
+                }
             }
         }
     }
 }
 
-/// A thick segment: discs along it, spaced at half a pixel, so there are no gaps.
-fn segment(raster: &mut Raster, a: (f32, f32), b: (f32, f32), width: f32, color: Pixel) {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let len = (dx * dx + dy * dy).sqrt();
-    let steps = ((len * 2.0).ceil() as u32).max(1);
-    let radius = (width / 2.0).max(0.5);
-    for i in 0..=steps {
-        let t = i as f32 / steps as f32;
-        disc(raster, a.0 + dx * t, a.1 + dy * t, radius, color);
-    }
+/// A filled disc of `radius` centred on `(cx, cy)`, blended once per pixel.
+fn disc(raster: &mut Raster, cx: f32, cy: f32, radius: f32, color: Pixel) {
+    let mut cover = Coverage::new(raster);
+    cover.disc(cx, cy, radius);
+    cover.paint(raster, color);
 }
 
 /// Clip a rectangle to a raster: `(x0, y0, x1, y1)` exclusive on the far side, or `None` if empty.
@@ -253,8 +287,8 @@ fn blur(raster: &mut Raster, rect: Rect, radius: u32) {
                 n += 1;
             }
             let i = ((y as usize) * (raster.width as usize) + x as usize) * 4;
-            for c in 0..4 {
-                raster.rgba[i + c] = (sum[c] / n) as u8;
+            for (c, total) in sum.iter().enumerate() {
+                raster.rgba[i + c] = (total / n) as u8;
             }
         }
     }
@@ -349,17 +383,23 @@ fn marker(raster: &mut Raster, center: (f32, f32), number: u32, radius: f32, col
 /// Draw one annotation onto a raster, in place. Out-of-image parts are clipped.
 pub fn draw(raster: &mut Raster, annotation: &Annotation) {
     match annotation {
-        Annotation::Line { from, to, width, color } => segment(raster, *from, *to, *width, *color),
+        Annotation::Line { from, to, width, color } => {
+            let mut cover = Coverage::new(raster);
+            cover.segment(*from, *to, *width);
+            cover.paint(raster, *color);
+        }
         Annotation::Rectangle { rect, width, color } => {
             let (x0, y0) = (rect.x as f32, rect.y as f32);
             let (x1, y1) = (
                 (rect.x + rect.width) as f32,
                 (rect.y + rect.height) as f32,
             );
-            segment(raster, (x0, y0), (x1, y0), *width, *color);
-            segment(raster, (x1, y0), (x1, y1), *width, *color);
-            segment(raster, (x1, y1), (x0, y1), *width, *color);
-            segment(raster, (x0, y1), (x0, y0), *width, *color);
+            let mut cover = Coverage::new(raster);
+            cover.segment((x0, y0), (x1, y0), *width);
+            cover.segment((x1, y0), (x1, y1), *width);
+            cover.segment((x1, y1), (x0, y1), *width);
+            cover.segment((x0, y1), (x0, y0), *width);
+            cover.paint(raster, *color);
         }
         Annotation::Ellipse { rect, width, color } => {
             let rx = rect.width as f32 / 2.0;
@@ -369,23 +409,27 @@ pub fn draw(raster: &mut Raster, annotation: &Annotation) {
             // One point per half pixel of circumference, so the outline has no gaps.
             let circumference = std::f32::consts::PI * (3.0 * (rx + ry) - ((3.0 * rx + ry) * (rx + 3.0 * ry)).sqrt());
             let n = ((circumference * 2.0).ceil() as u32).max(16);
+            let mut cover = Coverage::new(raster);
             let mut prev: Option<(f32, f32)> = None;
             for i in 0..=n {
                 let t = i as f32 / n as f32 * std::f32::consts::TAU;
                 let p = (cx + rx * t.cos(), cy + ry * t.sin());
                 if let Some(q) = prev {
-                    segment(raster, q, p, *width, *color);
+                    cover.segment(q, p, *width);
                 }
                 prev = Some(p);
             }
+            cover.paint(raster, *color);
         }
         Annotation::Pen { points, width, color } | Annotation::Highlighter { points, width, color } => {
+            let mut cover = Coverage::new(raster);
             for pair in points.windows(2) {
-                segment(raster, pair[0], pair[1], *width, *color);
+                cover.segment(pair[0], pair[1], *width);
             }
             if let [only] = points.as_slice() {
-                disc(raster, only.0, only.1, (width / 2.0).max(0.5), *color);
+                cover.disc(only.0, only.1, (width / 2.0).max(0.5));
             }
+            cover.paint(raster, *color);
         }
         Annotation::Blur { rect, radius } => blur(raster, *rect, *radius),
         Annotation::Pixelate { rect, block } => pixelate(raster, *rect, *block),

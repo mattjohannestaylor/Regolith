@@ -1203,7 +1203,6 @@ fn req_git_9_credentials_are_never_stored_or_prompted_for_by_regolith() {
 /// It prints and skips otherwise. The limit is the `git_status_10k` budget of 7.5 (300 ms).
 #[test]
 fn req_ed_9_git_status_at_10k_files_is_within_budget() {
-    use regolith_markdown_vcs::Vcs as _;
     if std::env::var_os("REGOLITH_BENCH").is_none() {
         println!("REQ-ED-9 git status benchmark skipped: set REGOLITH_BENCH=1 and run in release mode");
         return;

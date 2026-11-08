@@ -52,7 +52,7 @@ depends_on = []
 
 [crate.render-diagrams]
 license = "MIT OR Apache-2.0"
-depends_on = []
+depends_on = ["media"]
 
 [crate.blocks]
 license = "MIT OR Apache-2.0"

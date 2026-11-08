@@ -106,10 +106,10 @@ fn fragment_of(s: &str) -> LinkFragment {
     if let Some(block) = s.strip_prefix('^') {
         return LinkFragment::Block(block.to_string());
     }
-    if let Some(page) = s.strip_prefix("page=") {
-        if let Ok(n) = page.parse::<u32>() {
-            return LinkFragment::Page(n);
-        }
+    if let Some(page) = s.strip_prefix("page=")
+        && let Ok(n) = page.parse::<u32>()
+    {
+        return LinkFragment::Page(n);
     }
     LinkFragment::Heading(s.split('#').map(|p| p.trim().to_string()).collect())
 }
@@ -319,10 +319,10 @@ fn parse_properties(text: &str, lines: &[(usize, usize)]) -> Vec<RawProp> {
                 value_start: start + value_off,
                 cont: Vec::new(),
             });
-        } else if let Some(p) = current.as_mut() {
-            if !line.trim().is_empty() {
-                p.cont.push((start, end));
-            }
+        } else if let Some(p) = current.as_mut()
+            && !line.trim().is_empty()
+        {
+            p.cont.push((start, end));
         }
     }
     if let Some(p) = current.take() {
@@ -382,10 +382,10 @@ fn parse_number(s: &str) -> Option<f64> {
     if int.is_empty() || !int.bytes().all(|c| c.is_ascii_digit()) {
         return None;
     }
-    if let Some(f) = frac {
-        if f.is_empty() || !f.bytes().all(|c| c.is_ascii_digit()) {
-            return None;
-        }
+    if let Some(f) = frac
+        && (f.is_empty() || !f.bytes().all(|c| c.is_ascii_digit()))
+    {
+        return None;
     }
     s.parse::<f64>().ok()
 }

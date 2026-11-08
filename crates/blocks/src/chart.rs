@@ -1006,9 +1006,16 @@ mod tests {
         assert_eq!(a, b);
         assert!(a.svg.starts_with("<svg "));
         assert!(a.svg.contains("<title>Notes per month</title>"));
-        assert!(a.svg.contains("<desc>Chart: bar, 1 series, 3 points</desc>"));
+        // REQ-BLK-13: with no `alt`, the `title` is the text alternative, so the description repeats it.
+        assert!(a.svg.contains("<desc>Notes per month</desc>"));
         assert!(a.svg.trim_end().ends_with("</svg>"));
-        assert_eq!(a.alt, "Chart: bar, 1 series, 3 points");
+        assert_eq!(a.alt, "Notes per month");
+        // With neither `alt` nor `title`, the generated summary is the title and the description.
+        let plain = spec("type: bar\nlabels: [Jan, Feb, Mar]\nseries:\n  - values: [12, 18, 15]\n");
+        let p = render_chart(&plain, &t, 640);
+        assert!(p.svg.contains("<title>Chart: bar, 1 series, 3 points</title>"));
+        assert!(p.svg.contains("<desc>Chart: bar, 1 series, 3 points</desc>"));
+        assert_eq!(p.alt, "Chart: bar, 1 series, 3 points");
         assert!(!a.svg.contains("NaN") && !a.svg.contains("inf"));
     }
 

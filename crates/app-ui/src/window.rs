@@ -35,7 +35,6 @@ use crate::applog::{AppLog, default_log_dir, describe_key, install_panic_hook, u
 use crate::foldstore;
 use crate::pdfview::{PAGE_GAP, PdfFailure, PdfView, dark_invert};
 use regolith_markdown_pdf_core::{FitMode, HayroBackend, PageImage};
-use regolith_markdown_vcs::Vcs;
 use regolith_markdown_workspace::CalloutFold;
 use crate::blockviews::{BlockViews, CardAction, CardState, toggle_task_bytes, visible_rows};
 use crate::tabs::{TabId, TabList};
@@ -50,7 +49,7 @@ use crate::clock::SystemClock;
 use crate::panes::{self, Panes};
 use crate::sync::{self, CrMap};
 use crate::shell::{list_view, radius};
-use regolith_markdown_graph::{CancelToken, Direction, GraphData, LARGE_GRAPH_NODES, Layout, LargeGraphNotice, LayoutOptions, NodeKind, Point, Positions, new_layout, positions_from_text, positions_to_text};
+use regolith_markdown_graph::{CancelToken, Direction, GraphData, LARGE_GRAPH_NODES, LargeGraphNotice, LayoutOptions, NodeKind, Point, Positions, new_layout, positions_from_text, positions_to_text};
 use crate::graphfilter;
 use gpui::{Image, ImageFormat, MouseButton, MouseDownEvent, MouseUpEvent, ObjectFit, ScrollWheelEvent, img};
 use regolith_markdown_blocks::TocEntry;
@@ -1238,7 +1237,7 @@ impl RootView {
 
     /// The tab bar above the note: one button per tab, with its unsaved mark and a close button, and a button for a new
     /// tab (REQ-WIN-5, BV-2).
-    fn tab_bar(&self, cx: &mut Context<Self>) -> Div {
+    fn tab_bar(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let p = self.palette;
         let active_id = self.tabs.active().map(|t| t.id);
         let untitled = self.msg("tab.untitled");
@@ -1614,6 +1613,7 @@ impl RootView {
                 centre,
                 depth,
                 direction,
+                ..
             } => graphview::local_view(&full, centre, *depth, *direction),
         };
         let (data, notice) = graphfilter::shown_graph(&scoped, vault_nodes, &g.filter, LARGE_GRAPH_NODES);
@@ -3816,8 +3816,7 @@ impl Render for RootView {
         let chevron_right = icon("chevron-right").map_or("", |i| i.glyph);
         let chevron_down = icon("chevron-down").map_or("", |i| i.glyph);
         let current_name = self
-            .open
-            .as_ref()
+            .open_ref()
             .map(|o| o.path.file_name().to_string())
             .unwrap_or_default();
         let title = if self.is_dirty() {

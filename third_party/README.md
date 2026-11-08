@@ -52,3 +52,11 @@ that holds `zorite-editor-0.11.2/`). Each also updates `API.md` and adds tests i
 
 Why: the workspace session owns each document, its undo and its dirty state (REQ-WIN-1, REQ-WIN-2); this editor is a
 per-view input and display layer fed with exact deltas (DECISIONS D101).
+
+## Manifest change (0.4.1)
+
+`zorite-editor-0.11.2-regolith/Cargo.toml` has its `[[example]] demo` entry commented out. The upstream example imports
+`os_spellcheck`, which is part of the upstream workspace and is neither on crates.io nor a dependency here, so
+`cargo test --manifest-path third_party/zorite-editor-0.11.2-regolith/Cargo.toml` failed with E0432 while building it.
+`examples/demo.rs` is unchanged on disk. The patches touch only `src/` and `API.md`, so the pristine-plus-patches check
+is not affected.

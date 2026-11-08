@@ -30,6 +30,8 @@ pub mod tabs;
 pub mod printing;
 mod rasterpolicy;
 mod shell;
+// Only the window build draws the graph; the headless build still compiles it and runs its unit tests.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 mod graphview;
 mod graphnav;
 mod templates;

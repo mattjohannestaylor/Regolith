@@ -61,7 +61,7 @@ struct Inline<'a> {
     ends: Vec<usize>,
     defs: &'a HashSet<String>,
     /// Result of `find_delim` by `(position, limit)`: marker length and closer position.
-    memo: RefCell<HashMap<(usize, usize), Option<(usize, usize)>>>,
+    memo: RefCell<HashMap<(usize, usize), DelimMemo>>,
 }
 
 /// The pieces of a link that depend on how it is written.
@@ -72,6 +72,9 @@ struct LinkParts {
 }
 
 /// Destination, title and the position after the closing parenthesis, in buffer coordinates.
+/// A remembered `find_delim` answer: the marker length and the closer position, or `None` when there is no closer.
+type DelimMemo = Option<(usize, usize)>;
+
 type DestParse = (Option<(usize, usize)>, Option<(usize, usize)>, usize);
 
 fn is_autolink_inner(s: &str) -> bool {
@@ -612,35 +615,37 @@ impl Inline<'_> {
         }
         let close = close?;
         let after = close + 1;
-        if after < hi && b[after] == b'(' {
-            if let Some((dest, title, end)) = self.parse_dest(after + 1, hi) {
+        if after < hi
+            && b[after] == b'('
+            && let Some((dest, title, end)) = self.parse_dest(after + 1, hi)
+        {
+            let parts = LinkParts {
+                destination: dest.map(|(a, z)| self.r(a, z)),
+                title: title.map(|(a, z)| self.r(a, z)),
+                reference: None,
+            };
+            return Some((self.make_link(i, close, end, image, parts, depth), end));
+        }
+        if after < hi
+            && b[after] == b'['
+            && let Some(rel) = self.buf[after + 1..hi].find(']')
+        {
+            let label_close = after + 1 + rel;
+            let label_start = after + 1;
+            let (key_a, key_z) = if label_close == label_start {
+                (ts, close)
+            } else {
+                (label_start, label_close)
+            };
+            let key = normalize_label(&self.buf[key_a..key_z]);
+            if !key.is_empty() && self.defs.contains(&key) {
+                let end = label_close + 1;
                 let parts = LinkParts {
-                    destination: dest.map(|(a, z)| self.r(a, z)),
-                    title: title.map(|(a, z)| self.r(a, z)),
-                    reference: None,
+                    destination: None,
+                    title: None,
+                    reference: Some(self.r(key_a, key_z)),
                 };
                 return Some((self.make_link(i, close, end, image, parts, depth), end));
-            }
-        }
-        if after < hi && b[after] == b'[' {
-            if let Some(rel) = self.buf[after + 1..hi].find(']') {
-                let label_close = after + 1 + rel;
-                let label_start = after + 1;
-                let (key_a, key_z) = if label_close == label_start {
-                    (ts, close)
-                } else {
-                    (label_start, label_close)
-                };
-                let key = normalize_label(&self.buf[key_a..key_z]);
-                if !key.is_empty() && self.defs.contains(&key) {
-                    let end = label_close + 1;
-                    let parts = LinkParts {
-                        destination: None,
-                        title: None,
-                        reference: Some(self.r(key_a, key_z)),
-                    };
-                    return Some((self.make_link(i, close, end, image, parts, depth), end));
-                }
             }
         }
         let key = normalize_label(&self.buf[ts..close]);
@@ -721,12 +726,11 @@ impl Inline<'_> {
             if next.is_whitespace() {
                 continue;
             }
-            if c == b'_' {
-                if let Some(pc) = self.prev_char(i) {
-                    if pc.is_alphanumeric() {
-                        continue;
-                    }
-                }
+            if c == b'_'
+                && let Some(pc) = self.prev_char(i)
+                && pc.is_alphanumeric()
+            {
+                continue;
             }
             if let Some(closer) = self.find_closer(hi, c, m, p) {
                 return Some((m, closer));
@@ -881,10 +885,10 @@ impl Inline<'_> {
         } else {
             return None;
         };
-        if let Some(pc) = self.prev_char(i) {
-            if pc.is_alphanumeric() {
-                return None;
-            }
+        if let Some(pc) = self.prev_char(i)
+            && pc.is_alphanumeric()
+        {
+            return None;
         }
         let mut end = i;
         for (off, ch) in rest.char_indices() {

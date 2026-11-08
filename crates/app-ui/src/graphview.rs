@@ -346,12 +346,17 @@ mod tests {
             ("a".to_string(), Point { x: -10.0, y: -10.0 }),
             ("b".to_string(), Point { x: 10.0, y: 10.0 }),
         ];
-        let f = fit(&positions, 200.0, 100.0, 0.0);
-        // 20 units across 100 pixels high is the tighter constraint: a scale of 5.
-        assert_eq!(f.to_view(Point { x: 0.0, y: 0.0 }), (100.0, 50.0));
-        assert_eq!(f.to_view(Point { x: 10.0, y: 10.0 }), (150.0, 100.0));
-        let back = f.to_layout(150.0, 100.0);
+        let f = fit(&positions, 200.0, 40.0, 0.0);
+        // 20 units across 40 pixels high is the tighter constraint: a scale of 2, under the cap.
+        assert_eq!(f.scale(), 2.0);
+        assert_eq!(f.to_view(Point { x: 0.0, y: 0.0 }), (100.0, 20.0));
+        assert_eq!(f.to_view(Point { x: 10.0, y: 10.0 }), (120.0, 40.0));
+        let back = f.to_layout(120.0, 40.0);
         assert!((back.x - 10.0).abs() < 1e-4 && (back.y - 10.0).abs() < 1e-4);
+        // In a roomy view the scale stops at MAX_SCALE instead of growing to 5.
+        let roomy = fit(&positions, 200.0, 100.0, 0.0);
+        assert_eq!(roomy.scale(), MAX_SCALE);
+        assert_eq!(roomy.to_view(Point { x: 10.0, y: 10.0 }), (140.0, 90.0));
     }
 
     fn chain() -> GraphData {

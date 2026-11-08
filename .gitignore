@@ -1,14 +1,30 @@
-/target
+# Build output. Not anchored on purpose: the workspace builds into /target, but the crates it excludes (third_party/*,
+# fuzz, docs/evidence/*) are built on their own and each makes its own target/ folder.
+target/
+
+# cargo-fuzz output
+/fuzz/artifacts/
+/fuzz/corpus/
+/fuzz/coverage/
+
+# Profiling and coverage output
+*.profraw
+*.profdata
+perf.data*
+flamegraph.svg
+
+# Editor and OS files
 *.swp
+*~
 .DS_Store
+
+# Generated fixtures and per-machine vault state
 /fixtures/vaults/generated/
-/docs/evidence/**/target/
 /fixtures/generated/
 /test-vault/.regolith/
-/Logs/
 
-# run logs (cargo xtask logged)
+# Run logs (`cargo xtask logged`), at the root and anywhere below it
 Logs/
 
-# golden-image failure artifacts (testkit GoldenStore writes them here)
+# Golden-image failure artifacts (testkit GoldenStore writes them here)
 golden-failures/
