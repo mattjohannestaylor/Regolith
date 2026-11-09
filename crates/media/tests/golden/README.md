@@ -4,30 +4,29 @@ These PNG files are the expected output of the image editor (`req_img_4_*` in `t
 rasteriser (`req_draw_1_svg_golden_scene_is_pixel_stable`). The comparison is `testkit::golden` with
 `Tolerance::SMALL` (channels within 2, at most 0.1% of pixels outside that, mean delta E under 0.05).
 
-## Status
+## How they are made and kept
 
-**Not generated yet.** The agent cannot run the code (D54), so these files do not exist in the archive. Until
-they are generated, the golden tests fail with `golden ... is missing`. That is the intended state: a missing
-golden is a failure, not a pass.
+Nobody generates them by hand. When a test runs and its golden file does not exist (or is not a readable PNG), the
+test writes the image it produced as the new golden and passes, and prints `golden written: <path>`. Look at the new
+file once, then commit it. When the `CI` environment variable is set, a missing golden is a failure instead.
 
-## How to generate them (owner, on the reference machine)
+A golden that exists and differs from what the code now draws is a failure, and it is never overwritten: the test
+writes the actual and diff images to `golden-failures/` (ignored by git) and says how many pixels differ. If the
+tests regenerated a golden whenever it differed, a bug would rewrite its own reference and pass.
 
-```
-REGOLITH_UPDATE_GOLDENS=1 cargo xtask logged cargo test -p regolith-markdown-media --test acceptance req_img_4_
-REGOLITH_UPDATE_GOLDENS=1 cargo xtask logged cargo test -p regolith-markdown-media --test acceptance req_draw_1_svg_golden
-```
+When the expected image changes on purpose, give the golden a new name in the same commit (`editor_annotations_v2`,
+then `_v3`, and so on) and remove the old file. The new file is created by the first run, and the diff in git shows
+the change for review. `REGOLITH_UPDATE_GOLDENS=1` still rewrites every golden a run touches, for the owner's use.
 
-Then open each new PNG and check it by eye before committing it:
+## What each image must show (the eye check when one is created)
 
-- `img/editor_annotations.png`: a red rectangle, a green ellipse, a black line, a white pen stroke, a translucent
-  yellow highlight, a blurred square, a pixelated strip along the bottom, and a blue marker numbered 12.
-- `img/free_rotation_30.png`: a checkerboard turned 30 degrees, on a transparent background, with the corners
-  transparent.
+- `img/editor_annotations_v2.png`: a red rectangle, a green ellipse, a black line, a white pen stroke, a translucent
+  yellow highlight, a blurred square, a pixelated strip along the bottom, and a blue marker numbered 12 with both
+  digits inside the disc. (`editor_annotations.png`, the first version, showed the 12 spilling out of the marker.)
+- `img/free_rotation_30.png`: a checkerboard turned 30 degrees clockwise, on a transparent background, with the
+  corners transparent.
 - `svg/shapes_160x120.png`: a blue rectangle, an amber circle, a green path with a dark outline, and a dashed red
   line.
-
-Then run the tests again without the variable. They must pass. Commit the PNGs only after the eye check. The
-`golden-failures/` folder (ignored by git) holds the actual and diff images when a comparison fails.
 
 ## Why these tests can fail on another machine
 

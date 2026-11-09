@@ -630,6 +630,9 @@ pub enum GoldenOutcome {
     Matched,
     /// The golden was (re)written. It needs human review before it is committed.
     Updated(PathBuf),
+    /// There was no golden (or the file was not a readable PNG), so the image was written as the new golden. It needs
+    /// human review before it is committed.
+    Created(PathBuf),
 }
 
 /// A directory of goldens and the rules for checking against it.
@@ -638,14 +641,19 @@ pub struct GoldenStore {
     dir: PathBuf,
     failures: PathBuf,
     update: bool,
+    create_missing: bool,
 }
 
 impl GoldenStore {
-    /// Goldens in `dir`. Update mode is on when `REGOLITH_UPDATE_GOLDENS=1`. Failure artifacts (the
-    /// actual image and a diff) go to `<dir>/../golden-failures/`, which git ignores.
+    /// Goldens in `dir`. Update mode is on when `REGOLITH_UPDATE_GOLDENS=1`. A golden that is missing, or that is
+    /// not a readable PNG, is created from the image under test, unless the `CI` variable is set (there a missing
+    /// golden is a failure). A golden that is readable but different is always a failure and is never overwritten:
+    /// only update mode replaces it. Failure artifacts (the actual image and a diff) go to
+    /// `<dir>/../golden-failures/`, which git ignores.
     pub fn new(dir: &Path) -> GoldenStore {
         let update = std::env::var(UPDATE_ENV).is_ok_and(|v| v == "1");
         GoldenStore::with_mode(dir, &dir.join("..").join("golden-failures"), update)
+            .creating_missing(std::env::var_os("CI").is_none())
     }
 
     /// Goldens in `dir`, failure artifacts in `failures`, with update mode chosen explicitly.
@@ -654,7 +662,23 @@ impl GoldenStore {
             dir: dir.to_path_buf(),
             failures: failures.to_path_buf(),
             update,
+            create_missing: false,
         }
+    }
+
+    /// Whether a missing (or unreadable) golden is created from the image under test instead of failing.
+    pub fn creating_missing(mut self, on: bool) -> GoldenStore {
+        self.create_missing = on;
+        self
+    }
+
+    fn write(&self, path: &Path, image: &Image) -> Result<PathBuf, String> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let _ = std::fs::remove_file(path);
+        std::fs::write(path, encode_png(image)).map_err(|e| e.to_string())?;
+        Ok(path.to_path_buf())
     }
 
     fn safe_name(name: &str) -> Result<(), String> {
@@ -685,16 +709,24 @@ impl GoldenStore {
         GoldenStore::safe_name(name)?;
         let path = self.dir.join(format!("{name}.png"));
         if self.update {
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            std::fs::write(&path, encode_png(actual)).map_err(|e| e.to_string())?;
-            return Ok(GoldenOutcome::Updated(path));
+            return self.write(&path, actual).map(GoldenOutcome::Updated);
         }
-        let bytes = std::fs::read(&path).map_err(|e| {
-            format!("golden {} is missing ({e}). Create it with {UPDATE_ENV}=1, then review the image before committing it", path.display())
-        })?;
-        let golden = decode_png(&bytes).map_err(|e| format!("golden {}: {e}", path.display()))?;
+        let golden = match std::fs::read(&path) {
+            Ok(bytes) => match decode_png(&bytes) {
+                Ok(golden) => golden,
+                // A file that is not a readable PNG is a reference for nothing: it is replaced.
+                Err(_) if self.create_missing => {
+                    return self.write(&path, actual).map(GoldenOutcome::Created);
+                }
+                Err(e) => return Err(format!("golden {}: {e}", path.display())),
+            },
+            Err(_) if self.create_missing => {
+                return self.write(&path, actual).map(GoldenOutcome::Created);
+            }
+            Err(e) => {
+                return Err(format!("golden {} is missing ({e}). Create it with {UPDATE_ENV}=1, then review the image before committing it", path.display()));
+            }
+        };
         let comparison = compare(actual, &golden, tolerance.channel);
         if comparison.within(tolerance) {
             return Ok(GoldenOutcome::Matched);
@@ -979,6 +1011,66 @@ mod tests {
             diff.get(0, 0),
             [255, 0, 0, 255],
             "changed pixels are red in the diff"
+        );
+    }
+
+    #[test]
+    fn a_missing_golden_is_created_but_a_different_one_is_never_overwritten() {
+        let dir = TempDir::new("golden-create").expect("temp dir");
+        let goldens = dir.path().join("goldens");
+        let failures = dir.path().join("failures");
+        let img = checker(60, 40);
+        let store = GoldenStore::with_mode(&goldens, &failures, false).creating_missing(true);
+        let path = goldens.join("a/b.png");
+
+        assert_eq!(
+            store.check("a/b", &img, &Tolerance::EXACT),
+            Ok(GoldenOutcome::Created(path.clone()))
+        );
+        assert_eq!(
+            store.check("a/b", &img, &Tolerance::EXACT),
+            Ok(GoldenOutcome::Matched)
+        );
+
+        let mut changed = img.clone();
+        changed.fill_rect(0, 0, 20, 20, [255, 0, 0, 255]);
+        let before = std::fs::read(&path).expect("read the golden");
+        let report = store
+            .check("a/b", &changed, &Tolerance::EXACT)
+            .expect_err("a different image is a failure, not a new golden");
+        assert!(report.contains("differs"), "{report}");
+        assert_eq!(
+            std::fs::read(&path).expect("read the golden"),
+            before,
+            "the golden is untouched"
+        );
+    }
+
+    #[test]
+    fn a_damaged_golden_is_replaced_only_where_creation_is_on() {
+        let dir = TempDir::new("golden-damaged").expect("temp dir");
+        let goldens = dir.path().join("goldens");
+        let failures = dir.path().join("failures");
+        let img = checker(30, 20);
+        std::fs::create_dir_all(&goldens).expect("dir");
+        std::fs::write(goldens.join("x.png"), b"not a png").expect("write");
+
+        let strict = GoldenStore::with_mode(&goldens, &failures, false);
+        assert!(strict.check("x", &img, &Tolerance::EXACT).is_err());
+        assert_eq!(
+            std::fs::read(goldens.join("x.png")).expect("read"),
+            b"not a png",
+            "a store that does not create leaves the file alone"
+        );
+
+        let creating = strict.clone().creating_missing(true);
+        assert_eq!(
+            creating.check("x", &img, &Tolerance::EXACT),
+            Ok(GoldenOutcome::Created(goldens.join("x.png")))
+        );
+        assert_eq!(
+            strict.check("x", &img, &Tolerance::EXACT),
+            Ok(GoldenOutcome::Matched)
         );
     }
 

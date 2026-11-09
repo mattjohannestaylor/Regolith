@@ -117,13 +117,13 @@ fn cache_put(options: &ExtractOptions, key: &str, text: &str) -> Option<(String,
     let Some(file) = cache_file(options, key) else {
         return Some((key.to_string(), text.to_string()));
     };
-    if let Some(dir) = file.parent() {
-        if std::fs::create_dir_all(dir).is_ok() {
-            let n = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-            let tmp = dir.join(format!(".{key}.{n}.tmp"));
-            if std::fs::write(&tmp, text).is_ok() {
-                let _ = std::fs::rename(&tmp, &file);
-            }
+    if let Some(dir) = file.parent()
+        && std::fs::create_dir_all(dir).is_ok()
+    {
+        let n = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = dir.join(format!(".{key}.{n}.tmp"));
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, &file);
         }
     }
     None

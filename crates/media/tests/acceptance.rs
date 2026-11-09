@@ -16,7 +16,9 @@ use regolith_markdown_media::{
     content_hash, crop, detect_kind, expand_name, find_duplicate, fixed_aspect_rect, flip,
     image_link, ingest, plan_batch, resize, rotate90, set_link_width, target_size,
 };
-use regolith_markdown_testkit::golden::{GoldenStore, Image as GoldenImage, Tolerance};
+use regolith_markdown_testkit::golden::{
+    GoldenOutcome, GoldenStore, Image as GoldenImage, Tolerance,
+};
 use regolith_markdown_testkit::images::encode_png_gray;
 
 // Items added for D89 (lossless WebP, editor operations, golden images).
@@ -1083,8 +1085,9 @@ fn req_img_1_flat_images_stay_lossless_as_webp() {
 
 // ---- REQ-IMG-4: editor operations (D89) -------------------------------------------------------------
 
-/// Compare a raster with a golden image (PNG under `tests/golden/`). Update with
-/// `REGOLITH_UPDATE_GOLDENS=1 cargo test -p regolith-markdown-media --test acceptance`, then review.
+/// Compare a raster with a golden image (PNG under `tests/golden/`). A golden that does not exist yet is created from
+/// the raster (look at it before committing it); one that exists and differs fails the test and is never overwritten.
+/// A deliberate change of the expected image is made by giving it a new name (`..._v2`) in the same commit.
 fn golden_check(name: &str, raster: &Raster) {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
     let store = GoldenStore::new(&dir);
@@ -1093,8 +1096,12 @@ fn golden_check(name: &str, raster: &Raster) {
         height: raster.height,
         rgba: raster.rgba.clone(),
     };
-    if let Err(e) = store.check(name, &image, &Tolerance::SMALL) {
-        panic!("{e}");
+    match store.check(name, &image, &Tolerance::SMALL) {
+        Ok(GoldenOutcome::Matched) => {}
+        Ok(GoldenOutcome::Created(path) | GoldenOutcome::Updated(path)) => {
+            eprintln!("golden written: {} (look at it before committing it)", path.display());
+        }
+        Err(e) => panic!("{e}"),
     }
 }
 
@@ -1141,7 +1148,8 @@ fn req_img_4_undo_and_redo_restore_each_step_and_a_new_change_clears_redo() {
 
 #[test]
 fn req_img_4_editor_annotations_are_pixel_stable() {
-    // Golden: tests/golden/img/editor_annotations.png. Written and not yet generated (see CHANGELOG 0.2.20).
+    // Golden: tests/golden/img/editor_annotations_v2.png (v1 showed the two-digit marker spilling out of its disc; see
+    // CHANGELOG 0.3.3).
     let base = Raster::from_fn(120, 90, |x, y| [(x * 2) as u8, (y * 2) as u8, 128, 255]);
     let scene = apply_annotations(
         &base,
@@ -1208,7 +1216,7 @@ fn req_img_4_editor_annotations_are_pixel_stable() {
             },
         ],
     );
-    golden_check("img/editor_annotations", &scene);
+    golden_check("img/editor_annotations_v2", &scene);
 }
 
 #[test]

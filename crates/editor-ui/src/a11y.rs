@@ -50,10 +50,8 @@ fn shown_chars_before(text: &str, segments: &[Segment], at: usize) -> usize {
                 src_range,
                 text: glyph,
                 ..
-            } => {
-                if src_range.end <= at {
-                    n += glyph.chars().count();
-                }
+            } if src_range.end <= at => {
+                n += glyph.chars().count();
             }
             _ => {}
         }
@@ -74,18 +72,19 @@ pub(crate) fn tree(editor: &dyn Editor) -> AccessTree {
         let role = {
             let mut role = AccessRole::Paragraph;
             for d in &decorations {
-                if d.range.start <= start && start < d.range.end.max(d.range.start + 1) {
-                    if let DecorationKind::LineStyle(style) = &d.kind {
-                        match style {
-                            LineStyle::Heading(n) => role = AccessRole::Heading(*n),
-                            LineStyle::Quote(_) if !matches!(role, AccessRole::Heading(_)) => {
-                                role = AccessRole::Quote;
-                            }
-                            LineStyle::Callout(_) if !matches!(role, AccessRole::Heading(_)) => {
-                                role = AccessRole::Callout;
-                            }
-                            _ => {}
+                if d.range.start <= start
+                    && start < d.range.end.max(d.range.start + 1)
+                    && let DecorationKind::LineStyle(style) = &d.kind
+                {
+                    match style {
+                        LineStyle::Heading(n) => role = AccessRole::Heading(*n),
+                        LineStyle::Quote(_) if !matches!(role, AccessRole::Heading(_)) => {
+                            role = AccessRole::Quote;
                         }
+                        LineStyle::Callout(_) if !matches!(role, AccessRole::Heading(_)) => {
+                            role = AccessRole::Callout;
+                        }
+                        _ => {}
                     }
                 }
             }

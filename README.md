@@ -42,7 +42,7 @@ See section 11.1 of the specification for the rules behind the split.
 
 Work in progress: see `HANDOFF.md` for the state of Gate 0 and what to do next.
 
-## Status (0.3.2)
+## Status (0.3.3)
 
 Repository tasks are a Rust crate now: `cargo xtask logged COMMAND` keeps a log of any command in `Logs/` (see
 `crates/xtask`). The shell scripts it replaces are removed. Written, not compiled, not run.

@@ -360,12 +360,16 @@ const DIGITS: [[u8; 5]; 10] = [
     [0b111, 0b101, 0b111, 0b001, 0b111], // 9
 ];
 
-/// A numbered marker: the disc, then the digits in white, scaled so they fill about half the disc.
+/// A numbered marker: the disc, then the digits in white. One digit fills about half the disc; more digits are drawn
+/// smaller, so that the whole number stays inside the disc (the box of `4n - 1` columns by 5 rows must have its
+/// corners within the radius).
 fn marker(raster: &mut Raster, center: (f32, f32), number: u32, radius: f32, color: Pixel) {
     disc(raster, center.0, center.1, radius, color);
     let text = number.min(99_999).to_string();
     let digits: Vec<usize> = text.bytes().map(|b| (b - b'0') as usize).collect();
-    let scale = ((radius / 3.0).floor() as i64).max(1);
+    let columns = (4 * digits.len() - 1) as f32;
+    let fit = (2.0 * radius / (columns * columns + 25.0).sqrt()).floor() as i64;
+    let scale = ((radius / 3.0).floor() as i64).min(fit).max(1);
     let glyph_w = 3 * scale;
     let gap = scale;
     let total_w = digits.len() as i64 * glyph_w + (digits.len() as i64 - 1) * gap;
@@ -575,6 +579,57 @@ mod tests {
 
     fn solid(w: u32, h: u32, c: Pixel) -> Raster {
         Raster::from_fn(w, h, |_, _| c)
+    }
+
+    /// The white pixels of a marker's digits, for a marker at the centre of a black 100 by 100 raster.
+    fn marker_ink(number: u32, radius: f32) -> Vec<(u32, u32)> {
+        let mut r = solid(100, 100, [0, 0, 0, 255]);
+        let annotation = Annotation::Marker {
+            center: (50.0, 50.0),
+            number,
+            radius,
+            color: [200, 0, 0, 255],
+        };
+        draw(&mut r, &annotation);
+        let mut ink = Vec::new();
+        for y in 0..100u32 {
+            for x in 0..100u32 {
+                if r.pixel(x, y) == [255, 255, 255, 255] {
+                    ink.push((x, y));
+                }
+            }
+        }
+        ink
+    }
+
+    #[test]
+    fn a_marker_number_stays_inside_its_disc_however_many_digits_it_has() {
+        for radius in [10.0f32, 14.0, 20.0] {
+            for number in [7u32, 12, 123, 1234, 12345] {
+                let ink = marker_ink(number, radius);
+                assert!(!ink.is_empty(), "number {number}, radius {radius}: digits are drawn");
+                for (x, y) in ink {
+                    let dx = x as f32 + 0.5 - 50.0;
+                    let dy = y as f32 + 0.5 - 50.0;
+                    let d = dx.hypot(dy);
+                    assert!(
+                        d <= radius + 1.0,
+                        "number {number}, radius {radius}: ink at distance {d}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_one_digit_marker_keeps_its_size() {
+        // The scale of a single digit is a third of the radius, rounded down, as before the fit rule.
+        for (radius, scale) in [(9.0f32, 3u32), (12.0, 4), (21.0, 7)] {
+            let ink = marker_ink(8, radius);
+            let top = ink.iter().map(|p| p.1).min().expect("ink");
+            let bottom = ink.iter().map(|p| p.1).max().expect("ink");
+            assert_eq!(bottom - top + 1, 5 * scale, "radius {radius}");
+        }
     }
 
     #[test]

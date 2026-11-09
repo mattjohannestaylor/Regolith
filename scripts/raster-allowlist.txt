@@ -2,3 +2,6 @@
 # One path or one folder (ending in /) per line, relative to the repository root.
 # Only application icons that an operating system requires belong here (REQ-VIS-7 c); they are
 # generated from the vector source at build time and never edited by hand.
+# The golden images of the pixel-stability tests are also listed (test data, made with REGOLITH_UPDATE_GOLDENS=1 and
+# reviewed before they are committed; the application never loads them).
+crates/media/tests/golden/
