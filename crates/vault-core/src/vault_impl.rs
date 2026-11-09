@@ -36,6 +36,9 @@ pub(crate) fn same_content(a: &Fingerprint, b: &Fingerprint) -> bool {
     a.size == b.size && a.hash == b.hash
 }
 
+/// A cached alias list: the note's size and modification time when it was read, and the aliases found.
+type AliasEntry = (u64, i128, Vec<String>);
+
 pub(crate) struct VaultImpl {
     root: PathBuf,
     options: VaultOptions,
@@ -43,7 +46,7 @@ pub(crate) struct VaultImpl {
     /// What the last scan saw, for change detection: path to (size, mtime).
     known: BTreeMap<String, (u64, i128)>,
     /// Aliases per note, cached by (size, mtime).
-    aliases: Mutex<HashMap<String, (u64, i128, Vec<String>)>>,
+    aliases: Mutex<HashMap<String, AliasEntry>>,
 }
 
 impl VaultImpl {
@@ -219,12 +222,12 @@ impl VaultImpl {
     }
 
     fn aliases_of(&self, path: &VaultPath, meta: &FileMeta) -> Vec<String> {
-        if let Ok(cache) = self.aliases.lock() {
-            if let Some((size, mtime, list)) = cache.get(path.as_str()) {
-                if *size == meta.size && *mtime == meta.mtime_ns {
-                    return list.clone();
-                }
-            }
+        if let Ok(cache) = self.aliases.lock()
+            && let Some((size, mtime, list)) = cache.get(path.as_str())
+            && *size == meta.size
+            && *mtime == meta.mtime_ns
+        {
+            return list.clone();
         }
         let list = match self.fs.read(&self.abs(path)) {
             Ok(bytes) => aliases_in(&String::from_utf8_lossy(&bytes)),
@@ -348,10 +351,10 @@ impl VaultImpl {
                 if self.fs.metadata(&abs).is_ok() {
                     return Err(VaultError::AlreadyExists(path.clone()));
                 }
-                if let Some(parent) = abs.parent() {
-                    if self.fs.metadata(parent).is_err() {
-                        self.fs.create_dir_all(parent).map_err(io_err)?;
-                    }
+                if let Some(parent) = abs.parent()
+                    && self.fs.metadata(parent).is_err()
+                {
+                    self.fs.create_dir_all(parent).map_err(io_err)?;
                 }
                 (abs, None)
             }
@@ -360,18 +363,15 @@ impl VaultImpl {
         let meta = self.fs.metadata(&target).map_err(io_err)?;
         let fp = self.fingerprint_of(&target, &meta, bytes);
         // The application's own write must not come back as an event (REQ-VLT-4).
-        if let Some(rel) = self.relative_to_root(&target) {
-            if !self.ignored(&rel) {
-                self.known.insert(rel, (meta.size, meta.mtime_ns));
-            }
+        if let Some(rel) = self.relative_to_root(&target)
+            && !self.ignored(&rel)
+        {
+            self.known.insert(rel, (meta.size, meta.mtime_ns));
         }
-        if let Ok(link_meta) = self.fs.metadata(&self.abs(path)) {
-            if !self.ignored(path.as_str()) {
-                self.known.insert(
-                    path.as_str().to_string(),
-                    (link_meta.size, link_meta.mtime_ns),
-                );
-            }
+        if let Ok(link_meta) = self.fs.metadata(&self.abs(path))
+            && !self.ignored(path.as_str())
+        {
+            self.known.insert(path.as_str().to_string(), (link_meta.size, link_meta.mtime_ns));
         }
         Ok(SaveOutcome::Saved(fp))
     }
@@ -485,10 +485,10 @@ impl Vault for VaultImpl {
             }
         }
         for path in self.known.keys() {
-            if !fresh.contains_key(path) {
-                if let Ok(vp) = VaultPath::new(path) {
-                    events.push(VaultEvent::Removed(vp));
-                }
+            if !fresh.contains_key(path)
+                && let Ok(vp) = VaultPath::new(path)
+            {
+                events.push(VaultEvent::Removed(vp));
             }
         }
         self.known = fresh;

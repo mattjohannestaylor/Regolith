@@ -183,12 +183,10 @@ fn list_enter(text: &str, sel: Selection, nl: &str) -> Result<Outcome, Transform
             insert.push(delimiter);
             insert.push_str(&gap);
             if counting {
-                let mut expected = new_number + 1;
-                for (at, width, n) in siblings {
+                for (expected, (at, width, n)) in (new_number + 1..).zip(siblings) {
                     if n != expected {
                         edits.push(Edit::replace(at..at + width, &expected.to_string()));
                     }
-                    expected += 1;
                 }
             }
         }

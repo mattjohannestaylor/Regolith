@@ -141,12 +141,11 @@ fn folder_matches(target: &str, candidates: &[LinkCandidate]) -> Vec<VaultPath> 
     let mut pages = Vec::new();
     for folder in folders {
         let f = fold(&folder);
-        if f == wanted || f.ends_with(&format!("/{wanted}")) {
-            if let Ok(vp) = VaultPath::new(&folder) {
-                if let Some(page) = crate::dates::find_folder_page(&files, &vp, &[]) {
-                    pages.push(page);
-                }
-            }
+        if (f == wanted || f.ends_with(&format!("/{wanted}")))
+            && let Ok(vp) = VaultPath::new(&folder)
+            && let Some(page) = crate::dates::find_folder_page(&files, &vp, &[])
+        {
+            pages.push(page);
         }
     }
     pages
@@ -163,17 +162,17 @@ pub(crate) fn resolve(
         return Resolution::Resolved(from.clone());
     }
     let target = fold(raw);
-    if link.kind == LinkKind::Markdown {
-        if let Some(joined) = join_relative(folder_of(from.as_str()), raw) {
-            let wanted = fold(&joined);
-            let exact: Vec<VaultPath> = candidates
-                .iter()
-                .filter(|c| fold(c.path.as_str()) == wanted)
-                .map(|c| c.path.clone())
-                .collect();
-            if !exact.is_empty() {
-                return choose(from, exact);
-            }
+    if link.kind == LinkKind::Markdown
+        && let Some(joined) = join_relative(folder_of(from.as_str()), raw)
+    {
+        let wanted = fold(&joined);
+        let exact: Vec<VaultPath> = candidates
+            .iter()
+            .filter(|c| fold(c.path.as_str()) == wanted)
+            .map(|c| c.path.clone())
+            .collect();
+        if !exact.is_empty() {
+            return choose(from, exact);
         }
     }
     let target = target.trim_start_matches('/').to_string();

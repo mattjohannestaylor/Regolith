@@ -3,6 +3,29 @@
 Notable changes to Regolith. The version is `[workspace.package] version` in `Cargo.toml`. Before 0.2.2 the
 per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there and links back to them.
 
+## 0.3.2 - 2026-11-08
+
+Fixes after the owner's run of 0.3.1 (`cargo test` and `cargo clippy`). The source edits were written, not compiled,
+not run (D54); the owner's reruns are the check.
+
+### Fixed
+
+- Clippy (`-D warnings`) in the crates the earlier runs never reached: `render-diagrams` (the negated float
+  comparisons in `display_size` now say `is_nan() || <= 0.0`), `md-transforms` (collapsible `if`s, two
+  `needless_range_loop`s and an `explicit_counter_loop`) and `vault-core` (collapsible `if`s as let chains,
+  `is_multiple_of`, and an `AliasEntry` type alias for the alias cache). No behaviour change intended. Crates after
+  these in the build order may still have errors that these hid.
+
+### Notes
+
+- `req_win_4_a_second_launch_is_handed_to_the_running_instance` fails on the owner's machine because a firewall utility
+  asks for approval of each new connection, so the loopback connect times out. It is the machine, not the code, and
+  it is why the test passed alone and failed in full runs (README, 0.2.3).
+- The 0.3.1 run confirmed the fixes of 0.3.1: the settings precedence, chart alternative text, graph fit and stroke
+  blending tests pass, and `cargo check -p regolith-markdown-app --features window` finishes.
+- Still failing on purpose or by environment: the stubs in `acceptance_pending.rs`, and the three golden image tests
+  until `REGOLITH_UPDATE_GOLDENS=1 cargo test -p regolith-markdown-media --test acceptance` has made the images.
+
 ## 0.3.1 - 2026-11-08
 
 Fixes for what the owner's runs of 2026-11-07 (Logs/, on 0.3.0) reported. Written, not compiled, not run (D54): the

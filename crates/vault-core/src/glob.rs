@@ -18,12 +18,11 @@ pub fn default_ignored(path: &str) -> bool {
         if is_temp_name(comp) {
             return true;
         }
-        if *comp == ".regolith" {
-            if let Some(next) = comps.get(i + 1) {
-                if matches!(*next, "cache" | "recovery" | "snapshots") {
-                    return true;
-                }
-            }
+        if *comp == ".regolith"
+            && let Some(next) = comps.get(i + 1)
+            && matches!(*next, "cache" | "recovery" | "snapshots")
+        {
+            return true;
         }
     }
     false

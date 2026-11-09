@@ -31,12 +31,12 @@ pub(crate) fn heading(
     sel: Selection,
     level: Option<u8>,
 ) -> Result<Outcome, TransformError> {
-    if let Some(n) = level {
-        if !(1..=6).contains(&n) {
-            return Err(TransformError::InvalidArgument(format!(
-                "heading level {n} is not between 1 and 6"
-            )));
-        }
+    if let Some(n) = level
+        && !(1..=6).contains(&n)
+    {
+        return Err(TransformError::InvalidArgument(format!(
+            "heading level {n} is not between 1 and 6"
+        )));
     }
     Ok(swap(text, sel, |line, _| {
         let hashes = line.bytes().take_while(|&b| b == b'#').count();

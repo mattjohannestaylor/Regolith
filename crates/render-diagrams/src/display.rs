@@ -15,7 +15,13 @@ pub const MAX_SIDE: f32 = 8192.0;
 /// scale, rounded up, at least one pixel. `None` for a scale that is not positive and finite, a diagram with no
 /// size, or a picture too large to make.
 pub fn display_size(rendered: &Rendered, scale: f32) -> Option<(u32, u32)> {
-    if !scale.is_finite() || scale <= 0.0 || !(rendered.width > 0.0) || !(rendered.height > 0.0) {
+    if !scale.is_finite()
+        || scale <= 0.0
+        || rendered.width.is_nan()
+        || rendered.width <= 0.0
+        || rendered.height.is_nan()
+        || rendered.height <= 0.0
+    {
         return None;
     }
     let w = (rendered.width * scale).ceil();

@@ -1607,10 +1607,10 @@ fn decompose_char(c: char, out: &mut Vec<char>) {
         if let Some(first) = char::from_u32(a) {
             decompose_char(first, out);
         }
-        if b != 0 {
-            if let Some(second) = char::from_u32(b) {
-                decompose_char(second, out);
-            }
+        if b != 0
+            && let Some(second) = char::from_u32(b)
+        {
+            decompose_char(second, out);
         }
     } else {
         out.push(c);
@@ -1642,12 +1642,12 @@ pub(crate) fn nfc(text: &str) -> String {
     let decomposed: Vec<char> = nfd(text).chars().collect();
     let mut out: Vec<char> = Vec::with_capacity(decomposed.len());
     for c in decomposed {
-        if let Some(&last) = out.last() {
-            if let Some(composed) = compose_pair(last, c) {
-                let n = out.len();
-                out[n - 1] = composed;
-                continue;
-            }
+        if let Some(&last) = out.last()
+            && let Some(composed) = compose_pair(last, c)
+        {
+            let n = out.len();
+            out[n - 1] = composed;
+            continue;
         }
         out.push(c);
     }

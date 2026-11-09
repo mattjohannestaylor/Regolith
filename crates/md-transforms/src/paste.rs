@@ -224,12 +224,12 @@ pub(crate) fn convert(
             }
         }
     }
-    if let Some(html) = &payload.html {
-        if let Some(rows) = parse_html_table(html) {
-            let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
-            if cols >= 1 && !(rows.len() == 1 && cols == 1) {
-                return finish(rows, options);
-            }
+    if let Some(html) = &payload.html
+        && let Some(rows) = parse_html_table(html)
+    {
+        let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+        if cols >= 1 && !(rows.len() == 1 && cols == 1) {
+            return finish(rows, options);
         }
     }
     PasteOutcome::Plain

@@ -113,13 +113,13 @@ fn pieces(format: &str) -> Vec<Piece> {
         }
     };
     while i < chars.len() {
-        if chars[i] == '[' {
-            if let Some(close) = chars[i + 1..].iter().position(|&c| c == ']') {
-                let lit: String = chars[i + 1..i + 1 + close].iter().collect();
-                push_lit(&mut out, &lit);
-                i += close + 2;
-                continue;
-            }
+        if chars[i] == '['
+            && let Some(close) = chars[i + 1..].iter().position(|&c| c == ']')
+        {
+            let lit: String = chars[i + 1..i + 1 + close].iter().collect();
+            push_lit(&mut out, &lit);
+            i += close + 2;
+            continue;
         }
         let rest: String = chars[i..].iter().collect();
         let mut matched = None;

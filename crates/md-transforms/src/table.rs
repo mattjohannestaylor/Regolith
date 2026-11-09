@@ -198,9 +198,8 @@ impl Table {
         };
         emit(&self.headers, &mut text, &mut starts);
         text.push_str(nl);
-        for c in 0..n {
+        for (c, &w) in widths.iter().enumerate().take(n) {
             text.push_str(if c == 0 { "| " } else { " " });
-            let w = widths[c];
             let cell = match self.aligns[c] {
                 Alignment::None => "-".repeat(w),
                 Alignment::Left => format!(":{}", "-".repeat(w - 1)),
@@ -268,8 +267,8 @@ fn parse(text: &str, lines: &[Line], head: usize, last: usize, offset: usize) ->
     table.normalize();
     let n = table.columns();
     let mut starts: Vec<Vec<usize>> = vec![cell_offsets(line_text(head), lines[head].start, n)];
-    for i in head + 2..=last {
-        starts.push(cell_offsets(line_text(i), lines[i].start, n));
+    for (i, line) in lines.iter().enumerate().take(last + 1).skip(head + 2) {
+        starts.push(cell_offsets(line_text(i), line.start, n));
     }
     let caret_line = line_index_at(lines, offset).clamp(head, last);
     let row = if caret_line <= head + 1 {

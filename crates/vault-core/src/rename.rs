@@ -416,14 +416,12 @@ pub(crate) fn apply(vault: &mut VaultImpl, plan: &RenamePlan) -> Result<RenameRe
         }
     }
 
-    if failure.is_none() {
-        if let Some(parent) = to_abs.parent() {
-            if vault.fs().metadata(parent).is_err() {
-                if let Err(e) = vault.fs().create_dir_all(parent) {
-                    failure = Some(io_err(e));
-                }
-            }
-        }
+    if failure.is_none()
+        && let Some(parent) = to_abs.parent()
+        && vault.fs().metadata(parent).is_err()
+        && let Err(e) = vault.fs().create_dir_all(parent)
+    {
+        failure = Some(io_err(e));
     }
     if failure.is_none() {
         if let Err(e) = vault.fs().rename(&from_abs, &to_abs) {

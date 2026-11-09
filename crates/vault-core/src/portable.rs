@@ -39,10 +39,12 @@ fn is_reserved(part: &str) -> bool {
         return true;
     }
     for prefix in ["COM", "LPT"] {
-        if let Some(n) = stem.strip_prefix(prefix) {
-            if n.len() == 1 && n.as_bytes()[0].is_ascii_digit() && n != "0" {
-                return true;
-            }
+        if let Some(n) = stem.strip_prefix(prefix)
+            && n.len() == 1
+            && n.as_bytes()[0].is_ascii_digit()
+            && n != "0"
+        {
+            return true;
         }
     }
     false
