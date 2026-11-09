@@ -15,6 +15,10 @@ not run (D54); the owner's reruns are the check.
   `needless_range_loop`s and an `explicit_counter_loop`) and `vault-core` (collapsible `if`s as let chains,
   `is_multiple_of`, and an `AliasEntry` type alias for the alias cache). No behaviour change intended. Crates after
   these in the build order may still have errors that these hid.
+- Clippy in `editor-core` (4 collapsible `if`s), `vcs` (5: a collapsible `if` in `git.rs`, an unneeded late
+  initialization of `examined` and three collapsible `if`s in `repo.rs`) and `index` (8: six collapsible `if`s, a
+  `needless_range_loop` in `fuzzy.rs` and an `explicit_counter_loop` in `text.rs`). No behaviour change intended.
+- `crates/vault-core/src/vault_impl.rs`: back to the line layout rustfmt wants (`cargo fmt --check` reported one diff).
 
 ### Notes
 

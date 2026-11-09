@@ -223,12 +223,11 @@ pub(crate) fn compute_in(inp: &Inputs<'_>, view: Option<ByteRange>) -> Vec<Decor
                             out.push(conceal(m.clone(), None));
                         }
                     }
-                    if let Attrs::Wikilink(w) = &node.attrs {
-                        if let Some(alias) = &w.alias {
-                            if node.content_range.start < alias.start {
-                                out.push(conceal(node.content_range.start..alias.start, None));
-                            }
-                        }
+                    if let Attrs::Wikilink(w) = &node.attrs
+                        && let Some(alias) = &w.alias
+                        && node.content_range.start < alias.start
+                    {
+                        out.push(conceal(node.content_range.start..alias.start, None));
                     }
                 }
             }
@@ -293,21 +292,21 @@ pub(crate) fn compute_in(inp: &Inputs<'_>, view: Option<ByteRange>) -> Vec<Decor
                 }
             }
             NodeKind::ListItem => {
-                if let Some(sub) = &node.substitution {
-                    if !on_line(sub.marker.start) {
-                        let has_task = node
-                            .children
-                            .iter()
-                            .any(|&c| inp.syntax.node(c).kind == NodeKind::TaskCheckbox);
-                        out.push(conceal(
-                            sub.marker.clone(),
-                            if has_task {
-                                None
-                            } else {
-                                Some(sub.text.clone())
-                            },
-                        ));
-                    }
+                if let Some(sub) = &node.substitution
+                    && !on_line(sub.marker.start)
+                {
+                    let has_task = node
+                        .children
+                        .iter()
+                        .any(|&c| inp.syntax.node(c).kind == NodeKind::TaskCheckbox);
+                    out.push(conceal(
+                        sub.marker.clone(),
+                        if has_task {
+                            None
+                        } else {
+                            Some(sub.text.clone())
+                        },
+                    ));
                 }
             }
             NodeKind::TaskCheckbox => {

@@ -93,11 +93,11 @@ impl<'a> Git<'a> {
                 VcsError::Io(e.to_string())
             }
         })?;
-        if let Some(data) = self.stdin {
-            if let Some(mut pipe) = child.stdin.take() {
-                // A command that exits early closes the pipe; its own exit status says what happened.
-                let _ = pipe.write_all(&data);
-            }
+        if let Some(data) = self.stdin
+            && let Some(mut pipe) = child.stdin.take()
+        {
+            // A command that exits early closes the pipe; its own exit status says what happened.
+            let _ = pipe.write_all(&data);
         }
         let output = child
             .wait_with_output()

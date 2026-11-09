@@ -335,12 +335,11 @@ impl Editor for EditorImpl {
             if node.kind == NodeKind::TaskCheckbox
                 && node.range.start <= checkbox_offset
                 && checkbox_offset < node.range.end
+                && let regolith_markdown_syntax::Attrs::TaskCheckbox { status } = node.attrs
             {
-                if let regolith_markdown_syntax::Attrs::TaskCheckbox { status } = node.attrs {
-                    // The status character sits right after the opening bracket.
-                    let at = node.range.start + 1;
-                    target = Some((at..at + status.len_utf8(), status));
-                }
+                // The status character sits right after the opening bracket.
+                let at = node.range.start + 1;
+                target = Some((at..at + status.len_utf8(), status));
             }
         }
         let Some((range, status)) = target else {

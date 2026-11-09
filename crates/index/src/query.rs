@@ -94,15 +94,13 @@ pub(crate) fn parse(input: &str) -> Query {
             continue;
         }
         let word: String = chars[start..i].iter().collect();
-        if !negated {
-            if let Some((k, v)) = word.split_once(':') {
-                let key = k.to_lowercase();
-                if KEYS.contains(&key.as_str()) {
-                    if let Some(f) = filter_of(&key, v) {
-                        q.filters.push(f);
-                        continue;
-                    }
-                }
+        if !negated && let Some((k, v)) = word.split_once(':') {
+            let key = k.to_lowercase();
+            if KEYS.contains(&key.as_str())
+                && let Some(f) = filter_of(&key, v)
+            {
+                q.filters.push(f);
+                continue;
             }
         }
         q.terms.push(Term {

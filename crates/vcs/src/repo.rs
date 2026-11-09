@@ -266,8 +266,7 @@ impl Repo {
         prev: Option<&str>,
     ) -> Result<(String, usize, bool), VcsError> {
         let incremental = changed.is_some() && prev.is_some();
-        let examined;
-        if incremental {
+        let examined = if incremental {
             let paths = changed.unwrap_or(&[]);
             let prev = prev.unwrap_or_default();
             let out = self
@@ -317,7 +316,7 @@ impl Repo {
                     return Err(failure(&out, "update-index"));
                 }
             }
-            examined = paths.len();
+            paths.len()
         } else {
             // Start from a copy of the real index so that git's stat cache saves rehashing, then let
             // `add -A` bring it in line with the working tree. Only the copy is written.
@@ -337,12 +336,12 @@ impl Repo {
                 .git()
                 .env("GIT_INDEX_FILE", tmp.as_os_str())
                 .run(&["ls-files", "-z"])?;
-            examined = listed
+            listed
                 .stdout
                 .split(|b| *b == 0)
                 .filter(|s| !s.is_empty())
-                .count();
-        }
+                .count()
+        };
         let tree = self
             .git()
             .env("GIT_INDEX_FILE", tmp.as_os_str())
@@ -510,15 +509,15 @@ impl Vcs for Repo {
         ])?;
         for raw in files.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()) {
             let rp = String::from_utf8_lossy(raw).into_owned();
-            if let Ok(meta) = std::fs::metadata(self.info.root.join(&rp)) {
-                if meta.is_file() && meta.len() > LARGE_FILE {
-                    if let Some(vp) = self.vault_path(&rp) {
-                        out.push(RepoWarning::LargeFile {
-                            path: vp.as_str().to_string(),
-                            size: meta.len(),
-                        });
-                    }
-                }
+            if let Ok(meta) = std::fs::metadata(self.info.root.join(&rp))
+                && meta.is_file()
+                && meta.len() > LARGE_FILE
+                && let Some(vp) = self.vault_path(&rp)
+            {
+                out.push(RepoWarning::LargeFile {
+                    path: vp.as_str().to_string(),
+                    size: meta.len(),
+                });
             }
         }
         Ok(out)
@@ -965,13 +964,13 @@ impl Vcs for Repo {
         });
         let mut out: Vec<(HistoryEntry, String)> = Vec::new();
         for (entry, blob) in entries {
-            if let Some((last, last_blob)) = out.last_mut() {
-                if *last_blob == blob {
-                    if last.kind == HistoryKind::Snapshot && entry.kind == HistoryKind::Checkpoint {
-                        *last = entry;
-                    }
-                    continue;
+            if let Some((last, last_blob)) = out.last_mut()
+                && *last_blob == blob
+            {
+                if last.kind == HistoryKind::Snapshot && entry.kind == HistoryKind::Checkpoint {
+                    *last = entry;
                 }
+                continue;
             }
             out.push((entry, blob));
         }

@@ -371,7 +371,10 @@ impl VaultImpl {
         if let Ok(link_meta) = self.fs.metadata(&self.abs(path))
             && !self.ignored(path.as_str())
         {
-            self.known.insert(path.as_str().to_string(), (link_meta.size, link_meta.mtime_ns));
+            self.known.insert(
+                path.as_str().to_string(),
+                (link_meta.size, link_meta.mtime_ns),
+            );
         }
         Ok(SaveOutcome::Saved(fp))
     }

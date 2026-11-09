@@ -280,10 +280,10 @@ impl IndexImpl {
         ids.sort_unstable();
         for id in ids {
             for (i, (row, _)) in rows[id].iter().enumerate() {
-                if let Some(t) = &row.target {
-                    if *t != row.source {
-                        incoming.entry(t.clone()).or_default().push((*id, i));
-                    }
+                if let Some(t) = &row.target
+                    && *t != row.source
+                {
+                    incoming.entry(t.clone()).or_default().push((*id, i));
                 }
             }
         }
@@ -460,11 +460,9 @@ impl IndexImpl {
                 let exactish = key == t
                     || (last && key.starts_with(t.as_str()))
                     || (is_cjk_token(t) && key.contains(t.as_str()));
-                if exactish {
-                    if let Some(list) = self.vocab.get(key) {
-                        for p in list.iter().filter(|p| ok(p.field)) {
-                            exact_docs.insert(p.doc);
-                        }
+                if exactish && let Some(list) = self.vocab.get(key) {
+                    for p in list.iter().filter(|p| ok(p.field)) {
+                        exact_docs.insert(p.doc);
                     }
                 }
             }
@@ -856,10 +854,10 @@ impl Index for IndexImpl {
             }
             let mut best: Option<(u32, SwitchField, String)> = None;
             let mut consider = |field: SwitchField, text: &str| {
-                if let Some(s) = subsequence_score(&q, &fold_name(text)) {
-                    if best.as_ref().is_none_or(|b| s > b.0) {
-                        best = Some((s, field, text.to_string()));
-                    }
+                if let Some(s) = subsequence_score(&q, &fold_name(text))
+                    && best.as_ref().is_none_or(|b| s > b.0)
+                {
+                    best = Some((s, field, text.to_string()));
                 }
             };
             consider(SwitchField::FileName, &file_text(doc));

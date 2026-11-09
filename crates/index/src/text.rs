@@ -436,10 +436,10 @@ pub(crate) fn analyze(
             }
         }
         doc.tags = tags;
-        if let Some(first) = doc.headings.first() {
-            if !first.text.trim().is_empty() {
-                doc.title = first.text.trim().to_string();
-            }
+        if let Some(first) = doc.headings.first()
+            && !first.text.trim().is_empty()
+        {
+            doc.title = first.text.trim().to_string();
         }
         doc.raw_links = scanned.links.clone();
 
@@ -466,16 +466,13 @@ pub(crate) fn analyze(
         }
         let first_line = text[..fm_end.min(text.len())].matches('\n').count();
         let mut offset = fm_end.min(text.len());
-        let mut line_no = first_line;
         let mut fence: Option<(char, usize)> = None;
         let mut carry = 0usize;
-        for raw_line in text[offset..].split_inclusive('\n') {
+        for (this_line, raw_line) in (first_line..).zip(text[offset..].split_inclusive('\n')) {
             let line_start = offset;
             let line_end = offset + raw_line.len();
             let line = raw_line.trim_end_matches(['\n', '\r']);
             offset = line_end;
-            let this_line = line_no;
-            line_no += 1;
             if let Some(open) = fence {
                 code.push_str(raw_line);
                 doc.masks.push(line_start..line_end);

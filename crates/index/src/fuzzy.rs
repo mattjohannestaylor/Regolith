@@ -77,7 +77,7 @@ pub(crate) fn subsequence_score(pattern: &str, text: &str) -> Option<u32> {
             best_end[j] = s;
         }
     }
-    for pi in 1..p.len() {
+    for pc in p.iter().skip(1) {
         let mut next: Vec<i64> = vec![neg; n];
         let mut running_best = neg;
         for j in 1..n {
@@ -85,7 +85,7 @@ pub(crate) fn subsequence_score(pattern: &str, text: &str) -> Option<u32> {
             if j >= 2 && best_end[j - 2] > neg {
                 running_best = running_best.max(best_end[j - 2]);
             }
-            if t[j] != p[pi] {
+            if t[j] != *pc {
                 continue;
             }
             let mut cand = neg;
