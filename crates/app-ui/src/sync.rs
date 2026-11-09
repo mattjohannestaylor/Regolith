@@ -2,7 +2,7 @@
 //! REQ-ED-11, AC-WIN-1). Pure: nothing here knows gpui, so all of it is tested without a window.
 //!
 //! The session owns each document as a rope-backed `editor_core::Editor`: the text, the undo history and the dirty
-//! state. The window's editor is the vendored zorite-editor, which keeps one `String` and is only a per-view input and
+//! state. The window's editor is the vendored regolith-markdown-editor-engine, which keeps one `String` and is only a per-view input and
 //! display layer. They stay in step through exact deltas:
 //!
 //! - **View to document.** zorite queues every edit as `(range, replacement)` in the coordinates of the text just before

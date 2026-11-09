@@ -580,11 +580,11 @@ fn scan_line(text: &str, start: usize, end: usize, st: &SyntaxStyle, out: &mut V
     // place (Logseq-style; the anchor hitbox/click emit `refs:^id`).
     // Hidden BEFORE the heading fast-path — heading lines carry anchors too
     // (`### Notes ^id` used to show the raw tail).
-    let end = match zorite_markdown::syntax::block_id(&text[start..end]) {
+    let end = match crate::syntax::block_id(&text[start..end]) {
         Some((at, id)) => {
             let refs = st.block_ref_count.as_ref().map_or(0, |f| f(id));
             if refs > 0 {
-                let badge = format!(" {}", zorite_markdown::syntax::superscript(refs));
+                let badge = format!(" {}", crate::syntax::superscript(refs));
                 out.push(Span {
                     range: start + at..end,
                     style: Style {
@@ -849,7 +849,7 @@ fn scan_inline(
             && !is_backslash_escaped(b, i)
             && i + 1 < end
             && b[i + 1] == b'='
-            && let Some(close) = zorite_markdown::syntax::highlight_close(&text[..end], i)
+            && let Some(close) = crate::syntax::highlight_close(&text[..end], i)
         {
             let id = *next_id;
             *next_id += 1;
@@ -1097,10 +1097,10 @@ fn scan_inline(
         // views can't disagree about which tags count.
         if c == b'<'
             && let Some(gt) = text[i..end].find('>')
-            && let Some(tag) = zorite_markdown::syntax::styled_tag(&text[i..i + gt + 1])
+            && let Some(tag) = crate::syntax::styled_tag(&text[i..i + gt + 1])
             && let Some(rel) = text[i + gt + 1..end].find(tag.kind.close())
         {
-            use zorite_markdown::syntax::StyledKind;
+            use crate::syntax::StyledKind;
             let body = i + gt + 1;
             let close = body + rel;
             let close_len = tag.kind.close().len();
@@ -1130,11 +1130,11 @@ fn scan_inline(
         // Bare URL: colored like a link (it clicks like one — see the shared
         // `links()` grammar; `url_end` keeps styling and hit-tests identical).
         // Compare BYTES: `i` walks bytes, so a str slice here would panic
-        // mid-char on any non-ASCII text (`¯\_(ツ)_/¯` did, v0.5.0 dev).
+        // mid-char on any non-ASCII text (`¯\_(ツ)_/¯` did, v0.3.4 dev).
         if (b[i..end].starts_with(b"http://") || b[i..end].starts_with(b"https://"))
             && (i == start || !is_word(b[i - 1]))
         {
-            let j = i + zorite_markdown::syntax::url_end(&text[i..end], 0);
+            let j = i + crate::syntax::url_end(&text[i..end], 0);
             if j > i + 8 {
                 push(
                     out,
@@ -1229,9 +1229,9 @@ fn find_underscore_close(b: &[u8], from: usize, end: usize, double: bool) -> Opt
 }
 
 // Linkables (wiki/tag/url/bare-url) are shared with the reader
-// (`zorite_markdown::syntax`) — one grammar for clicks, hover cursors, and
+// (`crate::syntax`) — one grammar for clicks, hover cursors, and
 // styling in every renderer.
-pub(crate) use zorite_markdown::syntax::{LinkHit, link_at, links};
+pub(crate) use crate::syntax::{LinkHit, link_at, links};
 
 /// ATX heading depth (1–6) if `line` is a heading: 1–6 leading `#` followed by
 /// a space or end-of-line. `None` otherwise.
@@ -1261,7 +1261,7 @@ pub(crate) fn line_heading_level(line: &str) -> Option<(u8, Option<usize>)> {
 /// sections: `folded` holds the trimmed source lines of folded headings
 /// (`## Goals`). A top-level section runs from its heading to the next
 /// heading of the same or a higher level, fence-aware — mirrors
-/// [`zorite_markdown::syntax::extract_section`]. A LIST heading's section
+/// [`crate::syntax::extract_section`]. A LIST heading's section
 /// (`- ### Notes`) is its indented children: it runs while lines sit deeper
 /// than the heading's own indent (blank lines included). Every line matching
 /// a folded key folds (duplicate headings fold together; the key is the line
@@ -1359,10 +1359,10 @@ pub(crate) fn html_block(line: &str) -> bool {
 /// each with an optional trailing space — if `line` is a blockquote. `None`
 /// otherwise. The editor hides this marker (reveal-on-caret) and renders the line
 /// with a muted color + a left border.
-// Alert recognition is shared with the reader (`zorite_markdown::syntax`) —
+// Alert recognition is shared with the reader (`crate::syntax`) —
 // what a marker IS lives in one place; this crate only decides how to paint
 // it (hide the prefix, label + colored bar, reveal on caret).
-pub(crate) use zorite_markdown::syntax::{AlertKind, alert_prefix};
+pub(crate) use crate::syntax::{AlertKind, alert_prefix};
 
 /// Per-kind SVG asset paths for the alert title icons.
 #[derive(Clone)]
@@ -1401,7 +1401,7 @@ impl SyntaxStyle {
 }
 
 /// The alert kind if `body` — a blockquote line's text after its `>` prefix —
-/// starts with an alert marker (see [`zorite_markdown::syntax::alert_prefix`]).
+/// starts with an alert marker (see [`crate::syntax::alert_prefix`]).
 pub(crate) fn alert_kind(body: &str) -> Option<AlertKind> {
     alert_prefix(body).map(|(kind, ..)| kind)
 }
@@ -2050,15 +2050,15 @@ pub(crate) enum Align {
     Right,
 }
 
-/// The shared table-style enum — recognition lives in `zorite_markdown::syntax`
+/// The shared table-style enum — recognition lives in `crate::syntax`
 /// (the sanctioned dependency), including the marker's `cols=` widths.
-pub(crate) use zorite_markdown::syntax::TableStyle;
+pub(crate) use crate::syntax::TableStyle;
 
 /// Parse a `<!-- table:STYLE -->` marker line into its [`TableStyle`]. `None` if
 /// the line isn't a recognized table-style marker (so an unknown marker stays a
 /// plain HTML comment).
 pub(crate) fn table_style_marker(line: &str) -> Option<TableStyle> {
-    zorite_markdown::syntax::table_style_marker(line)
+    crate::syntax::table_style_marker(line)
 }
 
 /// A detected GFM table region: the half-open range of logical line indices it
@@ -2115,14 +2115,14 @@ pub(crate) fn table_regions(content: &str) -> Vec<TableRegion> {
                 _ => (TableStyle::Grid, None),
             };
             let col_widths_attr =
-                marker_line.and_then(|m| zorite_markdown::syntax::table_col_widths(lines[m]));
+                marker_line.and_then(|m| crate::syntax::table_col_widths(lines[m]));
             // Writing direction of the whole table (#66) — the reader runs
             // `base_direction` over the table's byte span, so join the region's
             // lines and ask the same question: the first strong character
             // anywhere in the table decides (pipes, dashes and digits are
             // neutral under UAX #9). Once per scan, not per frame.
             let rtl =
-                zorite_markdown::syntax::base_direction(&lines[start..end].join("\n")).is_rtl();
+                crate::syntax::base_direction(&lines[start..end].join("\n")).is_rtl();
             out.push(TableRegion {
                 lines: start..end,
                 aligns,
@@ -2163,12 +2163,12 @@ pub(crate) fn property_regions(content: &str) -> Vec<Range<usize>> {
             i += 1;
             continue;
         }
-        if !in_fence && zorite_markdown::syntax::prefixed_property(lines[i]).is_some() {
+        if !in_fence && crate::syntax::prefixed_property(lines[i]).is_some() {
             let start = i;
             i += 1;
             while i < lines.len()
                 && !lines[i].trim_start().starts_with("```")
-                && zorite_markdown::syntax::prefixed_property(lines[i]).is_some()
+                && crate::syntax::prefixed_property(lines[i]).is_some()
             {
                 i += 1;
             }
@@ -2272,7 +2272,7 @@ fn is_word(c: u8) -> bool {
 }
 
 // One tag grammar with the reader (namespaced `#a/b` included).
-use zorite_markdown::syntax::is_tag_char as is_tag;
+use crate::syntax::is_tag_char as is_tag;
 
 #[cfg(test)]
 mod tests {

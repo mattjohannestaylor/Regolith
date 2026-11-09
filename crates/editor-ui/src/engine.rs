@@ -1,9 +1,9 @@
-//! The adapter to `zorite-editor` (D1, D2): turns the palette into its `SyntaxStyle`. Compiled only
+//! The adapter to `regolith-markdown-editor-engine` (D1, D2): turns the palette into its `SyntaxStyle`. Compiled only
 //! with the `window` feature. The editor entity itself is created and owned by the window code, which
 //! has the `Window` and `Context` it needs.
 
 use gpui::{Hsla, rgb};
-use zorite_editor::SyntaxStyle;
+use regolith_markdown_editor_engine::SyntaxStyle;
 
 use crate::contract::EditorPalette;
 

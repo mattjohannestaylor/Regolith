@@ -1,9 +1,9 @@
-//! The window (D1, D2): file tree, note editor and outline, in GPUI with `zorite-editor` as the
+//! The window (D1, D2): file tree, note editor and outline, in GPUI with `regolith-markdown-editor-engine` as the
 //! editing surface. Compiled only with the `window` feature, so tests and every other crate stay
 //! headless. All decisions it draws are made by the headless models of this crate: `FileTreeState`
 //! (REQ-FOLD-2), the outline (REQ-TOC-1), the catalog (REQ-SET-3) and the icons (REQ-VIS-4).
 //!
-//! Written against the GPUI snapshot `gpui-pre =0.3.9` and `zorite-editor 0.11` from their published
+//! Written against the GPUI snapshot `gpui-pre =0.3.9` and `regolith-markdown-editor-engine 0.11` from their published
 //! API notes, not compiled. Expect small API mismatches on the first build.
 
 use std::cell::RefCell;
@@ -31,7 +31,7 @@ use regolith_markdown_blocks::DEFAULT_BLOCK_TIMEOUT;
 use regolith_markdown_editor_ui::{EditorPalette, syntax_style};
 use regolith_markdown_syntax::scan;
 use regolith_markdown_vault_core::{FileKind, RenamePlan, Resolution, VaultPath};
-use zorite_editor::{EditorEvent, EditorState};
+use regolith_markdown_editor_engine::{EditorEvent, EditorState};
 
 use crate::applog::{
     AppLog, default_log_dir, describe_key, install_panic_hook, user_settings_path,
@@ -784,7 +784,7 @@ struct RootView {
     /// The editing mode (REQ-ED-1, D91).
     editor_mode: regolith_markdown_editor_core::EditorMode,
     /// The inline-styling palette, kept so that live preview can be turned back on (REQ-ED-1).
-    markdown_style: zorite_editor::SyntaxStyle,
+    markdown_style: regolith_markdown_editor_engine::SyntaxStyle,
     collapsed: BTreeSet<Vec<usize>>,
     palette: Palette,
     catalog: Catalog,
@@ -5006,7 +5006,7 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
     eprintln!("regolith: log {}", log.path().display());
     install_panic_hook(log.clone());
     gpui_platform::application().run(move |cx: &mut App| {
-        zorite_editor::bind_keys(cx);
+        regolith_markdown_editor_engine::bind_keys(cx);
         let key_log = log.clone();
         // Every keystroke that reaches the app, with the action it resolved to, or none.
         cx.observe_keystrokes(move |ev, _window, _cx| {

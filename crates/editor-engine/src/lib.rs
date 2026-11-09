@@ -1,3 +1,5 @@
+// Forked from zorite-editor 0.11.2 (MIT, Will Lehnertz) with the Regolith patches in ../patches/,
+// with zorite-markdown's syntax module and gpui-bidi. Licence notices: ../licenses/. See ../README.md.
 //! Zorite's **WYSIWYG** (live-preview) markdown editor — and, without a
 //! [`SyntaxStyle`] installed, its **raw**-markdown editor. A from-scratch
 //! multi-line text editor for GPUI. (The third view, the read-only
@@ -29,6 +31,9 @@
 //!
 //! Usage: create an [`EditorState`] entity and render it; call [`bind_keys`]
 //! once at startup so the editing actions resolve while it's focused.
+
+pub mod bidi;
+pub mod syntax;
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -540,7 +545,7 @@ pub enum EditorEvent {
     /// link's window-space box, from this frame's layout) or off every link
     /// (`None`). Emitted only on change, so a host can show a preview card
     /// anchored to the link.
-    HoverLink(Option<(zorite_markdown::syntax::LinkHit, Bounds<Pixels>)>),
+    HoverLink(Option<(crate::syntax::LinkHit, Bounds<Pixels>)>),
     /// The Undo action fired while the host owns the history (`set_host_history(true)`). The editor changed
     /// nothing; the host undoes in its own document and shows the result with `apply_external_edit`.
     UndoRequested,
@@ -1027,12 +1032,12 @@ pub struct EditorState {
     editing_inline: Option<EditingInline>,
     /// Painted bounds + target of each property-panel pill (from the last paint),
     /// so a left-click opens it (`OpenWikiLink` / `OpenLink`).
-    prop_pill_rects: Vec<(Bounds<Pixels>, zorite_markdown::syntax::LinkHit)>,
+    prop_pill_rects: Vec<(Bounds<Pixels>, crate::syntax::LinkHit)>,
     /// Inline links' painted boxes + targets from the last paint (the same
     /// geometry as the hand-cursor hitboxes), for hover → `HoverLink`.
-    link_rects: Vec<(Bounds<Pixels>, zorite_markdown::syntax::LinkHit)>,
+    link_rects: Vec<(Bounds<Pixels>, crate::syntax::LinkHit)>,
     /// The link under the pointer, if any — `HoverLink` fires on change.
-    hovered_link: Option<(zorite_markdown::syntax::LinkHit, Bounds<Pixels>)>,
+    hovered_link: Option<(crate::syntax::LinkHit, Bounds<Pixels>)>,
     /// Painted bounds of each property-panel row (from the last paint), so
     /// `on_mouse_move` repaints when the hovered row changes (the panel's hover
     /// border reads the live pointer during paint).
@@ -1331,11 +1336,7 @@ impl EditorState {
     /// The callout fold states the host has set, as (callout key, collapsed) pairs, sorted by key (D92). Callouts
     /// with no entry follow their marker in the note.
     pub fn callout_folds(&self) -> Vec<(String, bool)> {
-        let mut out: Vec<(String, bool)> = self
-            .callout_folds
-            .iter()
-            .map(|(k, v)| (k.clone(), *v))
-            .collect();
+        let mut out: Vec<(String, bool)> = self.callout_folds.iter().map(|(k, v)| (k.clone(), *v)).collect();
         out.sort();
         out
     }
@@ -1343,11 +1344,7 @@ impl EditorState {
     /// Replace the callout fold states with `folds`, keyed as [`EditorState::callout_folds`] returns them. A key whose
     /// callout is no longer in the text has no effect. The note's text is not changed, so this is not an edit and
     /// does not emit `Changed`.
-    pub fn set_callout_folds(
-        &mut self,
-        folds: impl IntoIterator<Item = (String, bool)>,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn set_callout_folds(&mut self, folds: impl IntoIterator<Item = (String, bool)>, cx: &mut Context<Self>) {
         self.callout_folds = folds.into_iter().collect();
         self.content_gen += 1;
         cx.notify();
@@ -1369,7 +1366,7 @@ impl EditorState {
         let starts = self.line_starts();
         let start = starts[rows.start];
         let line = self.line_str(rows.start).to_string();
-        let Some((at, folded)) = zorite_markdown::syntax::alert_fold_char(&line) else {
+        let Some((at, folded)) = crate::syntax::alert_fold_char(&line) else {
             return;
         };
         self.callout_folds.remove(&callout_key(&line, at));
@@ -1391,7 +1388,7 @@ impl EditorState {
             .into_iter()
             .map(|(rows, marker_collapsed)| {
                 let line = self.line_str(rows.start);
-                let collapsed = match zorite_markdown::syntax::alert_fold_char(line) {
+                let collapsed = match crate::syntax::alert_fold_char(line) {
                     Some((at, _)) => self
                         .callout_folds
                         .get(&callout_key(line, at))
@@ -1523,11 +1520,7 @@ impl EditorState {
     /// Replace the folded headings with `headings`, keyed as [`EditorState::folded_headings`] returns them. A key
     /// whose heading is no longer in the text has no effect, as when the heading is edited. Regolith patch: fold
     /// persistence.
-    pub fn set_folded_headings(
-        &mut self,
-        headings: impl IntoIterator<Item = String>,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn set_folded_headings(&mut self, headings: impl IntoIterator<Item = String>, cx: &mut Context<Self>) {
         self.folded_headings = headings.into_iter().collect();
         cx.notify();
     }
@@ -1946,7 +1939,7 @@ impl EditorState {
             if caret_row == Some(row) {
                 continue;
             }
-            let Some(inner) = zorite_markdown::syntax::embed_line(line) else {
+            let Some(inner) = crate::syntax::embed_line(line) else {
                 continue;
             };
             let (Some(top), Some((view, height))) = (self.line_tops.get(row), provider(inner))
@@ -2840,7 +2833,7 @@ impl EditorState {
     /// outside it), whatever its color. `true` when one was removed; the
     /// caller emits `Changed`.
     fn strip_color(&mut self, kind: ColorKind) -> bool {
-        use zorite_markdown::syntax::{StyledKind, styled_tag};
+        use crate::syntax::{StyledKind, styled_tag};
         let sel = self.selected_range.clone();
         if sel.is_empty() {
             return false;
@@ -2896,7 +2889,7 @@ impl EditorState {
         }
         match rgba {
             Some(c) => {
-                let hex = zorite_markdown::syntax::hex_color(c);
+                let hex = crate::syntax::hex_color(c);
                 let (open, close) = match kind {
                     ColorKind::Text => (format!("<span style=\"color:{hex}\">"), "</span>"),
                     ColorKind::Highlight => {
@@ -3175,15 +3168,12 @@ impl EditorState {
                         .replace('\n', " ")
                         .replace("\\|", "|")
                         .replace('|', "\\|");
-                } else if self.normalize_math_on_edit
-                    && self.markdown_style.is_some()
-                    && text.contains("$$")
-                {
+                } else if self.normalize_math_on_edit && self.markdown_style.is_some() && text.contains("$$") {
                     // Words-attached `$$` fences / words-mixed pairs in pasted
                     // text split onto their own lines (issue #54) — same
                     // normalization typing gets.
                     if let std::borrow::Cow::Owned(n) =
-                        zorite_markdown::syntax::normalize_math_fences(&text)
+                        crate::syntax::normalize_math_fences(&text)
                     {
                         text = n;
                     }
@@ -3342,8 +3332,7 @@ impl EditorState {
         self.content_gen += 1;
         // Regolith host sync: every edit path calls this just before it changes `content`, with exactly the range
         // and text it is about to splice, so this queue replays the document from any earlier text.
-        self.pending_edits
-            .push((range.clone(), new_text.to_string()));
+        self.pending_edits.push((range.clone(), new_text.to_string()));
         let kind = if new_text.is_empty() {
             EditKind::Delete
         } else if range.start == range.end
@@ -3356,10 +3345,7 @@ impl EditorState {
         };
         // REQ-ED-11: typing coalesces by word. A word that starts after whitespace opens a new undo step, so
         // "ab cd" undoes to "ab " (the model's rule in editor-core). Deletes are unchanged.
-        let starts_word = match (
-            new_text.chars().next(),
-            self.content[..range.start].chars().next_back(),
-        ) {
+        let starts_word = match (new_text.chars().next(), self.content[..range.start].chars().next_back()) {
             (Some(c), Some(prev)) => !c.is_whitespace() && prev.is_whitespace(),
             _ => false,
         };
@@ -3605,7 +3591,7 @@ impl EditorState {
         // works in reading mode too, because it is view state.
         if let Some(row) = self.alert_fold_at(event.position) {
             let line = self.line_str(row).to_string();
-            if let Some((at, folded)) = zorite_markdown::syntax::alert_fold_char(&line) {
+            if let Some((at, folded)) = crate::syntax::alert_fold_char(&line) {
                 let key = callout_key(&line, at);
                 let collapsed = self.callout_folds.get(&key).copied().unwrap_or(folded);
                 self.callout_folds.insert(key, !collapsed);
@@ -3673,13 +3659,13 @@ impl EditorState {
                 .find(|(b, _)| b.contains(&event.position))
         {
             match hit {
-                zorite_markdown::syntax::LinkHit::Page(t) => {
+                crate::syntax::LinkHit::Page(t) => {
                     cx.emit(EditorEvent::OpenWikiLink(t.clone().into()))
                 }
-                zorite_markdown::syntax::LinkHit::BlockRef(id) => {
+                crate::syntax::LinkHit::BlockRef(id) => {
                     cx.emit(EditorEvent::OpenWikiLink(format!("#^{id}").into()))
                 }
-                zorite_markdown::syntax::LinkHit::Url(u) => {
+                crate::syntax::LinkHit::Url(u) => {
                     cx.emit(EditorEvent::OpenLink(u.clone().into()))
                 }
             }
@@ -3749,7 +3735,7 @@ impl EditorState {
             // the anchor is hidden — with the caret on the line the raw text
             // is revealed for editing and clicks place the caret as usual.
             if self.row_col(self.selected_range.start).0 != row
-                && let Some((at, id)) = zorite_markdown::syntax::block_id(line)
+                && let Some((at, id)) = crate::syntax::block_id(line)
                 && offset - start >= at
                 && self
                     .markdown_style
@@ -4350,7 +4336,7 @@ impl EditorState {
         if !para.contains("$$") {
             return;
         }
-        let normalized = match zorite_markdown::syntax::normalize_math_fences(para) {
+        let normalized = match crate::syntax::normalize_math_fences(para) {
             std::borrow::Cow::Borrowed(_) => return,
             std::borrow::Cow::Owned(s) => s,
         };
@@ -6679,7 +6665,7 @@ enum PanelSeg {
     Pill {
         text: SharedString,
         color: Hsla,
-        target: zorite_markdown::syntax::LinkHit,
+        target: crate::syntax::LinkHit,
     },
 }
 
@@ -6884,7 +6870,7 @@ struct ShapedDoc {
     /// rows we broke in logical order. `None` for lines with no RTL at all,
     /// which keep gpui's own wrapping. Drives that line's paint, caret,
     /// selection and hit-testing.
-    rtl_rows: Vec<Option<(bool, Vec<gpui_bidi::paragraph::Row>)>>,
+    rtl_rows: Vec<Option<(bool, Vec<crate::bidi::paragraph::Row>)>>,
 }
 
 impl ShapedDoc {
@@ -7010,14 +6996,14 @@ fn line_index_at(line: &WrappedLine, rtl: Option<&RtlRow>, p: Point<Pixels>, lh:
 
 /// A right-to-left row's editor-side geometry, built in prepaint (#66).
 ///
-/// Only rows whose source reads RTL ([`zorite_markdown::syntax::base_direction`])
+/// Only rows whose source reads RTL ([`crate::syntax::base_direction`])
 /// get one — the flag *is* `Option::is_some`, so an LTR document allocates
 /// nothing and keeps taking gpui's own (cheaper) lookups.
 pub(crate) struct RtlRow {
     /// The line's visual rows, broken in LOGICAL order (gpui's own wrapping
     /// slices the reordered glyph run and gets them backwards). Each carries
     /// the map that turns an offset inside it into an x and back.
-    rows: Vec<gpui_bidi::paragraph::Row>,
+    rows: Vec<crate::bidi::paragraph::Row>,
     /// Each row's right-align shift, parallel to `rows`: added to the text
     /// origin so the row right-aligns in the content width (see [`rtl_shift`]).
     /// Per ROW, not per line — a short last row shifts further than a full one.
@@ -7107,9 +7093,7 @@ fn rtl_marker_x(content_width: Pixels, marker_x: Pixels, marker_width: Pixels) -
 /// The key of a callout for the host's fold state (D92): its line with the fold character at byte `at` removed, so
 /// the key stays the same when the default changes. Two callouts with the same header share a key.
 pub fn callout_key(line: &str, at: usize) -> String {
-    format!("{}{}", &line[..at], &line[at + 1..])
-        .trim()
-        .to_string()
+    format!("{}{}", &line[..at], &line[at + 1..]).trim().to_string()
 }
 
 fn checkbox_x(bullet_x: Pixels, size: Pixels, content_width: Pixels, rtl: bool) -> Pixels {

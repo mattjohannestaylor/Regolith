@@ -4,7 +4,7 @@
 Does not call cargo or rustc (AGENTS.md D54). A rough tokenizer: it removes comments, strings and char literals, then
 follows braces. `#[cfg(...)]`-gated alternatives are legal and are skipped, as are `#[test]`-less trait declarations.
 
-usage: python3 scripts/check_duplicates.py [paths...]     (default: crates/ third_party/patches is not scanned)
+usage: python3 scripts/check_duplicates.py [paths...]     (default: crates/)
 exit status 1 when a duplicate is found.
        python3 scripts/check_duplicates.py --impl-across TYPE FILE    (the same method in two `impl TYPE` blocks)
 """

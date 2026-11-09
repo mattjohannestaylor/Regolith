@@ -79,9 +79,9 @@ high contrast, reduced motion), REQ-ED-11 (undo coalescing), REQ-ED-14 (large fi
 
 ## Correction and findings from the third-party editor (0.2.41)
 
-- **The zorite-editor source is present** at `third_party/zorite-editor-0.11.2-regolith`. Earlier notes in this
+- **The zorite-editor source is present** at `crates/editor-engine`. Earlier notes in this
   archive said it was missing. That was wrong, and those notes are corrected here.
-- **The window's editor is `zorite_editor::EditorState`**, not `editor-ui`. The window never calls the modes of
+- **The window's editor is `regolith_markdown_editor_engine::EditorState`**, not `editor-ui`. The window never calls the modes of
   `editor-core`.
 - **REQ-ED-1 is blocked by a design decision, not by wiring.** The third-party editor is a live-preview (WYSIWYG)
   editor. Its API has no source mode and no reading mode (`API.md` mentions "edit mode" only). Source and reading modes
@@ -106,7 +106,7 @@ high contrast, reduced motion), REQ-ED-11 (undo coalescing), REQ-ED-14 (large fi
 ## REQ-ED-13 update (0.2.43)
 
 - The editor's heading folds are kept only for the editor's lifetime and had no public API. A second vendored patch,
-  `third_party/patches/regolith-fold-state.patch`, adds `folded_headings()` and `set_folded_headings()`. It was checked:
+  `crates/editor-engine/patches/regolith-fold-state.patch`, adds `folded_headings()` and `set_folded_headings()`. It was checked:
   pristine + both patches reproduces the vendored source exactly.
 - **Not done:** the window does not yet save and restore heading folds in `.regolith/state.toml`. The layout file stores
   folds as byte ranges, which is the wrong key for heading folds; it needs a heading-keyed entry.

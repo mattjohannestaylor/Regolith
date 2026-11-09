@@ -18,7 +18,7 @@ crates/                      21 crates (directory names are short; packages are 
 fixtures/                    test inputs; f6-roundtrip/ is the committed corpus, the rest is generated (see fixtures/README.md)
 docs/                        bakeoff/ evidence/ user/ contributor/
 scripts/                     check_arch.py, check_traceability.py, check-licenses.sh
-deny.toml, deny-strict.toml  license and advisory policy (untested)
+deny.toml  license and advisory policy (untested)
 .github/workflows/ci.yml     CI (untested until first push)
 ```
 
@@ -34,15 +34,10 @@ The acceptance tests (`cargo test --workspace --tests --no-fail-fast`) **fail on
 Version 0.1.2 compiled and its tests ran on rustc 1.92 (checked once on Linux). Version 0.1.5 has had two cargo runs (manifest error fixed in 0.1.4; the first compile errors in `media` and `editor-core` fixed in 0.1.5); nothing else in it has been through `cargo check`, `cargo test` or `cargo fmt`:  Clippy and CI have not been run yet, so expect a first round of lint findings. The acceptance tests fail on purpose until the Gate 1 implementations exist.
 
 ## Licensing
-- `app`, `app-ui`, `editor-ui`: GPL-3.0-or-later (`LICENSE-GPL-3.0-or-later`).
-- All other crates: MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`).
-- The copyright holder in `LICENSE-MIT` is a placeholder, "The Regolith contributors". Replace it before the first public release.
-
-See section 11.1 of the specification for the rules behind the split.
-
-Work in progress: see `HANDOFF.md` for the state of Gate 0 and what to do next.
-
-## Status (0.3.3)
+- Every crate in this workspace is GPL-3.0-or-later (`LICENSE-GPL-3.0-or-later`), per D102.
+- Code forked from zorite-editor, zorite-markdown and gpui-bidi (MIT, Will Lehnertz) keeps its MIT notices in
+  `crates/editor-engine/licenses/`.
+## Status (0.3.4)
 
 Repository tasks are a Rust crate now: `cargo xtask logged COMMAND` keeps a log of any command in `Logs/` (see
 `crates/xtask`). The shell scripts it replaces are removed. Written, not compiled, not run.
@@ -55,4 +50,4 @@ That test passes when run alone and fails in the full run; its cause is not yet 
 handoff did not fix it. 0.2.4 adds a stderr diagnostic line to the handoff (not yet run). The headless `app` warnings were fixed, but the owner's clippy run did not enforce
 `-D warnings`. The window build (`--features window`) and the rest of the checklist at the top of `HANDOFF.md` are
 not reported yet. The authoring sessions did not run cargo (D54). The editor hook is a vendored, patched
-zorite-editor 0.11.2 under `third_party/`; see `third_party/README.md`.
+`crates/editor-engine`: zorite-editor 0.11.2 with the Regolith patches, hard-forked into the workspace (D102); see its README.md.
