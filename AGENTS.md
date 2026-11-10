@@ -35,7 +35,7 @@ Read ARCHITECTURE_AND_DESIGN.md first. It is the specification.
 - Licences: every crate is GPL-3.0-or-later (D102). Forked MIT code keeps its notices in `crates/editor-engine/licenses/`.
 - Visual language: terminal-inspired, flat, never Material Design. Vector-only UI; raster only for vault images, PDF pages and caches of them (HC-8, HC-9, 6.14).
 - Engine: `crates/editor-engine` (zorite-editor 0.11.2 with the Regolith patches, hard-forked in D102) on GPUI is the provisional choice (D1, D2). Its known gaps are ZG1 to ZG6 in section 5.12.
-- Reference machine: Fedora 44 KDE, NVIDIA RTX 3060 Mobile plus Intel iGPU, 32 GB RAM. Windows 11 runs in a GPU-passthrough VM. macOS is not a supported target (D46).
+- Reference machine: Fedora 44 KDE, NVIDIA RTX 3060 Mobile plus Intel iGPU, 32 GB RAM. Windows 11 runs in a GPU-passthrough VM. Platforms: Linux first, Windows second; macOS is not supported at all (D107, D46).
 
 ## Commands (for the owner to run, not the agent)
 Run every cargo and script command through `cargo xtask logged`, so its output is kept in `Logs/` (see Logging below).

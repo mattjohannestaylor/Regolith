@@ -4,6 +4,12 @@ A native, local-first markdown vault in Rust, inspired by Obsidian. Plain `.md` 
 
 **Status: Gate 0 (foundations). There is no application yet.** Rich blocks and query blocks (section 6.18) are written as a library (`crates/blocks`) and are not wired into the window yet; see `HANDOFF.md`. This repository holds the specification, the decision log, the crate skeleton and the checks that keep the design honest.
 
+## Platforms
+Linux is the first target (Wayland and X11), developed and tested on Fedora 44 KDE. Windows 11 is the second
+target and is not promised for the first release. **macOS is not supported at all**: it is not built, tested or
+packaged, and no issue about it is a commitment. The code stays portable, so a macOS user can build from source
+at their own risk (D107, D48, D46).
+
 ## Read this first
 1. `ARCHITECTURE_AND_DESIGN.md`: the specification. Section 8.5 is the roadmap and the next steps.
 2. `DECISIONS.md`: every open, defaulted and decided question.
@@ -37,7 +43,7 @@ Version 0.1.2 compiled and its tests ran on rustc 1.92 (checked once on Linux). 
 - Every crate in this workspace is GPL-3.0-or-later (`LICENSE-GPL-3.0-or-later`), per D102.
 - Code forked from zorite-editor, zorite-markdown and gpui-bidi (MIT, Will Lehnertz) keeps its MIT notices in
   `crates/editor-engine/licenses/`.
-## Status (0.3.17)
+## Status (0.3.18)
 
 Repository tasks are a Rust crate now: `cargo xtask logged COMMAND` keeps a log of any command in `Logs/` (see
 `crates/xtask`). The shell scripts it replaces are removed. Written, not compiled, not run.
