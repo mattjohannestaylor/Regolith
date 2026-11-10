@@ -5,6 +5,31 @@ per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there an
 
 ## Unreleased
 
+## 0.3.5 - 2026-11-09
+
+The test-log classifier no longer hides real failures, and the test commands in AGENTS.md go through the logging task.
+Written, not compiled, not run (D54). The classifier's own tests need no cargo: `python3 scripts/test_test_summary.py`.
+
+### Changed
+
+- `scripts/test_summary.py`: a failure counts as a pending stub only if all of these hold. It is defined in
+  `tests/acceptance_pending.rs`; its name follows `req_<area>_<n>_<rest>`; it panicked once; and the panic message is
+  `ACCEPTANCE PENDING [REQ-<AREA>-<n>]: <check>` with the requirement ID of its name. Before, the phrase was matched
+  anywhere in a test's output, so a real failure that quoted it was counted as an expected stub. Every real failure now
+  says why it was not classified as a stub.
+- `scripts/test_summary.py` reads the newest cargo-test log in `Logs/` when no path is given, and prints which log it read.
+- AGENTS.md, Commands: the separate `cargo test --workspace --lib` run is removed. One run,
+  `cargo test --workspace --no-fail-fast`, is summarized by `scripts/test_summary.py`. Every command goes through
+  `cargo xtask logged`. This replaces the command list in the 0.3.4 notes.
+- Workspace version is 0.3.5. The `regolith-markdown-*` entries in `Cargo.lock` follow it.
+
+### Added
+
+- `scripts/test_test_summary.py`: 18 unit tests for the classifier. They cover a real assertion that quotes the phrase, the
+  phrase printed before a real panic, `pending()` called outside the stub file, a stub whose ID names another requirement,
+  a stub that panics twice, a name outside the convention, a failure with no output, the same name in two test binaries,
+  an old-style panic line, a backtrace after a stub, build errors and exit status, and the default log lookup.
+
 ## 0.3.4 - 2026-11-09
 
 The whole workspace is one licence, GPL-3.0-or-later, and the editor engine is a crate in this repository rather than a
@@ -41,8 +66,10 @@ are the check. `Cargo.lock` was edited by hand for the version numbers only; it 
 
 - `regolith-markdown-editor-engine` is not in `Cargo.lock` yet. Cargo adds it, and any packages it needs that the lock
   lacks, on the first build. Do not use `--locked` for that build, and review the `Cargo.lock` diff afterwards.
-- Checks to run, in order: `cargo check --workspace`, `cargo test --workspace --no-fail-fast`,
-  `cargo clippy --workspace --all-targets -- -D warnings`, `python3 scripts/check_arch.py`, `scripts/check-licenses.sh`.
+- Checks to run, in order, each through the logging task so that its output is kept in `Logs/`:
+  `cargo xtask logged cargo check --workspace`, `cargo xtask logged cargo test --workspace --lib`,
+  `cargo xtask logged cargo fmt --all --check`, `cargo xtask logged cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo xtask logged python3 scripts/check_arch.py`, `cargo xtask logged scripts/check-licenses.sh`.
 
 ## 0.3.3 - 2026-11-09
 

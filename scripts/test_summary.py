@@ -1,40 +1,172 @@
 #!/usr/bin/env python3
 """Summarize a `cargo test` log: real failures first, pending-requirement stubs counted apart.
 
-    cargo test --workspace --no-fail-fast 2>&1 | tee test.log
-    python3 scripts/test_summary.py test.log
+    cargo xtask logged cargo test --workspace --no-fail-fast
+    python3 scripts/test_summary.py            # reads the newest cargo-test log in Logs/
+    python3 scripts/test_summary.py Logs/<file>.log
 
-A stub is a test that fails with `ACCEPTANCE PENDING` on purpose (task G0-6). Everything else that
-fails, and every build error, is printed in full.
+A failing test counts as a pending stub (the stubs of Gate 0, task G0-6) only when all of these hold:
+
+  1. It is defined in `tests/acceptance_pending.rs` of its crate (cargo prints the test binary it ran).
+  2. Its name follows `req_<area>_<n>_<rest>`, which gives its requirement `REQ-<AREA>-<n>`.
+  3. It panicked exactly once, and that panic's message is `ACCEPTANCE PENDING [REQ-<AREA>-<n>]: <check>`,
+     with the same requirement ID as its name.
+
+Anything else that fails, and every build error, is reported in full with the reason it was not
+classified as a stub. A log with no cargo-test output is an error.
+
+Exit status is 0 only when there are no real failures and no build errors.
 """
+import pathlib
 import re
 import sys
 
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+LOG_DIR = ROOT / "Logs"
+STUB_BINARY = "tests/acceptance_pending.rs"
 
-def main():
-    text = open(sys.argv[1], encoding="utf-8", errors="replace").read() if len(sys.argv) > 1 else sys.stdin.read()
-    blocks = {}
-    for m in re.finditer(r"^---- (\S+) stdout ----\n(.*?)(?=^---- \S+ stdout ----\n|^failures:\n|^test result:|\Z)", text, re.M | re.S):
-        blocks[m.group(1)] = m.group(2).strip()
-    failed = sorted(set(re.findall(r"^test (\S+) \.\.\. FAILED", text, re.M)))
-    pending = [t for t in failed if "ACCEPTANCE PENDING" in blocks.get(t, "")]
-    real = [t for t in failed if t not in pending]
-    passed = sum(int(n) for n in re.findall(r"(\d+) passed", text))
-    build_errors = re.findall(r"^error(?:\[E\d+\])?: .*", text, re.M)
-    build_errors = [e for e in build_errors if "test failed" not in e and "could not compile" not in e or "could not compile" in e]
-    print(f"passed: {passed}   pending stubs: {len(pending)}   REAL failures: {len(real)}")
-    compile_failures = [e for e in build_errors if "could not compile" in e]
-    if compile_failures:
-        print("\nBUILD FAILURES:")
-        for e in compile_failures:
-            print(" ", e)
-    for t in real:
-        print(f"\n=== FAILED: {t}")
-        print(blocks.get(t, "(no output captured)"))
-    if not real and not compile_failures:
+RUNNING_RE = re.compile(r"^\s*Running (.+?) \(", re.M)
+FAILED_RE = re.compile(r"^test (\S+) \.\.\. FAILED$", re.M)
+BLOCK_RE = re.compile(r"^---- (\S+) stdout ----\n(.*?)(?=^---- \S+ stdout ----\n|^failures:\n|^test result:|\Z)", re.M | re.S)
+RESULT_RE = re.compile(r"^test result: \w+\. (\d+) passed", re.M)
+TEST_NAME_RE = re.compile(r"^req_([a-z]+)_(\d+)[a-z]?_(\w+)$")
+OLD_PANIC_RE = re.compile(r"^thread '.*' panicked at '(.*)', \S+:\d+:\d+$")
+PENDING_MSG_RE = re.compile(r"^ACCEPTANCE PENDING \[(REQ-[A-Z]+-\d+)\]: (.+)$", re.S)
+
+
+def panic_message(block):
+    """Return (number of panics, message or None) for one test's captured output."""
+    lines = block.split("\n")
+    headers = [i for i, line in enumerate(lines) if "panicked at" in line]
+    if len(headers) != 1:
+        return len(headers), None
+    line = lines[headers[0]]
+    old = OLD_PANIC_RE.match(line)
+    if old:  # older rustc: thread 'x' panicked at 'MESSAGE', file:line:col
+        return 1, old.group(1)
+    message = []  # newer rustc: the message follows on the next lines, up to a blank line or a note
+    for following in lines[headers[0] + 1:]:
+        if following.strip() == "" or following.startswith("note:"):
+            break
+        message.append(following)
+    return 1, "\n".join(message) if message else None
+
+
+def expected_requirement(test_name):
+    """REQ-<AREA>-<n> for a test named req_<area>_<n>_<rest>, or None."""
+    m = TEST_NAME_RE.match(test_name)
+    if not m:
+        return None
+    return "REQ-%s-%s" % (m.group(1).upper(), m.group(2))
+
+
+def classify(name, binary, output, panics, message):
+    """Return ('pending', None) or ('real', reason) for one failed test."""
+    if output is None:
+        return "real", "no output captured for the failure"
+    if binary != STUB_BINARY:
+        where = binary or "an unknown binary"
+        if message and PENDING_MSG_RE.match(message):
+            return "real", "calls pending() outside %s (found in %s)" % (STUB_BINARY, where)
+        return "real", "not in %s (found in %s)" % (STUB_BINARY, where)
+    want = expected_requirement(name)
+    if want is None:
+        return "real", "name does not follow req_<area>_<n>_<rest>"
+    if panics != 1:
+        return "real", "panicked %d times (a stub panics once)" % panics
+    m = PENDING_MSG_RE.match(message or "")
+    if not m:
+        return "real", "the panic message is not an ACCEPTANCE PENDING message"
+    if m.group(1) != want:
+        return "real", "the stub's message names %s but the test is for %s" % (m.group(1), want)
+    return "pending", None
+
+
+def analyze(text):
+    """Classify every failure in a cargo-test log."""
+    if not RESULT_RE.search(text) and not RUNNING_RE.search(text):
+        raise ValueError("no cargo test output in this log")
+    runs = [(m.start(), m.group(1)) for m in RUNNING_RE.finditer(text)]
+    blocks = [(m.start(), m.group(1), m.group(2).strip()) for m in BLOCK_RE.finditer(text)]
+
+    def binary_at(pos):
+        found = None
+        for start, name in runs:
+            if start < pos:
+                found = name
+            else:
+                break
+        return found
+
+    def next_run_after(pos):
+        for start, _ in runs:
+            if start > pos:
+                return start
+        return len(text)
+
+    pending, real = [], []
+    for m in FAILED_RE.finditer(text):
+        name, pos = m.group(1), m.start()
+        binary = binary_at(pos)
+        limit = next_run_after(pos)
+        output = next((out for start, bname, out in blocks if bname == name and pos < start < limit), None)
+        panics, message = panic_message(output) if output is not None else (0, None)
+        kind, reason = classify(name, binary, output, panics, message)
+        if kind == "pending":
+            pending.append(name)
+        else:
+            real.append((name, binary, reason, output))
+
+    passed = sum(int(n) for n in RESULT_RE.findall(text))
+    build_errors = [line for line in text.split("\n")
+                    if re.match(r"^error(\[E\d+\])?: ", line) and "test failed" not in line]
+    return {"passed": passed, "pending": pending, "real": real, "build_errors": build_errors}
+
+
+def newest_test_log():
+    """The newest log in Logs/ whose header records a `cargo test` command."""
+    if not LOG_DIR.is_dir():
+        return None
+    for path in sorted(LOG_DIR.glob("*.log"), reverse=True):
+        head = path.read_text(encoding="utf-8", errors="replace")[:2000]
+        if re.search(r"^# command:.*cargo test", head, re.M):
+            return path
+    return None
+
+
+def main(argv):
+    if len(argv) > 1:
+        path = pathlib.Path(argv[1])
+    else:
+        path = newest_test_log()
+        if path is None:
+            print("no cargo-test log found in Logs/; pass the log path as an argument", file=sys.stderr)
+            return 2
+    if not path.is_file():
+        print("no such log: %s" % path, file=sys.stderr)
+        return 2
+    text = path.read_text(encoding="utf-8", errors="replace")
+    try:
+        result = analyze(text)
+    except ValueError as e:
+        print("%s: %s" % (path, e), file=sys.stderr)
+        return 2
+
+    print("log: %s" % path)
+    print("passed: %d   pending stubs: %d   REAL failures: %d   build errors: %d" % (
+        result["passed"], len(result["pending"]), len(result["real"]), len(result["build_errors"])))
+    if result["build_errors"]:
+        print("\nBUILD ERRORS:")
+        for line in result["build_errors"]:
+            print(" ", line)
+    for name, binary, reason, output in result["real"]:
+        print("\n=== FAILED: %s   (in %s)" % (name, binary or "unknown binary"))
+        print("why not a pending stub: %s" % reason)
+        print(output or "(no output captured)")
+    if not result["real"] and not result["build_errors"]:
         print("\nno real failures")
-    return 1 if real or compile_failures else 0
+    return 1 if result["real"] or result["build_errors"] else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv))

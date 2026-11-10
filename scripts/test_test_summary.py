@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Tests for scripts/test_summary.py. Run with: python3 scripts/test_test_summary.py
+
+The logs below imitate cargo's output. They need no cargo, so they can be run in any environment.
+"""
+import os
+import pathlib
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_summary as ts  # noqa: E402
+
+STUB = "tests/acceptance_pending.rs"
+ACCEPTANCE = "tests/acceptance.rs"
+
+
+def section(binary, name, panic, stdout_before=""):
+    """One test binary's run in which `name` fails, laid out the way cargo prints it.
+
+    `panic` is the list of lines printed after the panic header (the message and anything else).
+    """
+    body = "\n".join(panic)
+    return f"""     Running {binary} (target/debug/deps/t-1)
+
+running 1 test
+test {name} ... FAILED
+
+failures:
+
+---- {name} stdout ----
+{stdout_before}thread '{name}' panicked at {binary.split()[-1]}:3:5:
+{body}
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+failures:
+    {name}
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+"""
+
+
+def pending_msg(req, check="the check text"):
+    return "ACCEPTANCE PENDING [%s]: %s" % (req, check)
+
+
+class Classification(unittest.TestCase):
+    def assert_pending(self, text):
+        result = ts.analyze(text)
+        self.assertEqual(result["real"], [], result["real"])
+        return result
+
+    def assert_real(self, text, reason_part=None):
+        result = ts.analyze(text)
+        self.assertEqual(result["pending"], [])
+        self.assertEqual(len(result["real"]), 1, result)
+        if reason_part is not None:
+            self.assertIn(reason_part, result["real"][0][2])
+        return result
+
+    def test_a_stub_in_the_stub_file_with_its_own_id_is_pending(self):
+        text = section(STUB, "req_blk_3_pending", [pending_msg("REQ-BLK-3")])
+        result = self.assert_pending(text)
+        self.assertEqual(result["pending"], ["req_blk_3_pending"])
+
+    def test_a_clause_letter_in_the_name_still_matches_its_base_requirement(self):
+        text = section(STUB, "req_blk_3b_pending", [pending_msg("REQ-BLK-3")])
+        self.assertEqual(ts.analyze(text)["pending"], ["req_blk_3b_pending"])
+
+    def test_an_old_style_panic_line_is_read_too(self):
+        text = f"""     Running {STUB} (target/debug/deps/t-1)
+
+test req_vis_1_pending ... FAILED
+
+failures:
+
+---- req_vis_1_pending stdout ----
+thread 'req_vis_1_pending' panicked at '{pending_msg("REQ-VIS-1")}', {STUB}:3:5
+
+failures:
+    req_vis_1_pending
+
+test result: FAILED. 0 passed; 1 failed
+"""
+        self.assertEqual(ts.analyze(text)["pending"], ["req_vis_1_pending"])
+
+    def test_a_real_assertion_that_quotes_the_phrase_is_not_pending(self):
+        # The old classifier hid this: the phrase appears in the output, but the panic is an assertion.
+        text = section(ACCEPTANCE, "req_blk_3_real", [
+            "assertion `left == right` failed: ACCEPTANCE PENDING [REQ-BLK-3]: looks like a stub",
+            "  left: 1", " right: 2"])
+        self.assert_real(text, "not in tests/acceptance_pending.rs")
+
+    def test_the_phrase_printed_before_a_real_panic_is_not_pending(self):
+        text = section(STUB, "req_blk_3_pending", ["assertion failed: x == 2"],
+                       stdout_before="ACCEPTANCE PENDING [REQ-BLK-3]: printed, then a real assertion\n")
+        self.assert_real(text, "not an ACCEPTANCE PENDING message")
+
+    def test_pending_called_outside_the_stub_file_is_real(self):
+        text = section(ACCEPTANCE, "req_blk_3_real", [pending_msg("REQ-BLK-3")])
+        self.assert_real(text, "calls pending() outside")
+
+    def test_a_stub_whose_message_names_another_requirement_is_real(self):
+        text = section(STUB, "req_blk_3_pending", [pending_msg("REQ-BLK-4")])
+        self.assert_real(text, "names REQ-BLK-4 but the test is for REQ-BLK-3")
+
+    def test_a_stub_that_panics_twice_is_real(self):
+        text = section(STUB, "req_blk_3_pending", [pending_msg("REQ-BLK-3"), "panicked at again"])
+        self.assert_real(text, "panicked 2 times")
+
+    def test_a_stub_with_a_name_outside_the_convention_is_real(self):
+        text = section(STUB, "pending_blk", [pending_msg("REQ-BLK-3")])
+        self.assert_real(text, "does not follow req_<area>_<n>_<rest>")
+
+    def test_a_failure_with_no_captured_output_is_real(self):
+        text = f"""     Running {ACCEPTANCE} (target/debug/deps/t-1)
+
+test req_blk_3_real ... FAILED
+
+test result: FAILED. 0 passed; 1 failed
+"""
+        self.assert_real(text, "no output captured")
+
+    def test_the_same_name_in_two_binaries_is_classified_per_binary(self):
+        text = (section(STUB, "req_blk_3_same", [pending_msg("REQ-BLK-3")])
+                + section(ACCEPTANCE, "req_blk_3_same", ["assertion failed"]))
+        result = ts.analyze(text)
+        self.assertEqual(result["pending"], ["req_blk_3_same"])
+        self.assertEqual(len(result["real"]), 1)
+        self.assertEqual(result["real"][0][1], ACCEPTANCE)
+
+    def test_a_build_error_is_reported_even_with_no_failing_test(self):
+        text = """error[E0308]: mismatched types
+error: could not compile `regolith-markdown-blocks` (test "acceptance") due to 1 previous error
+"""
+        result = ts.analyze(text + "test result: ok. 3 passed; 0 failed\n")
+        self.assertTrue(result["build_errors"])
+
+    def test_a_stub_followed_by_a_backtrace_is_still_pending(self):
+        # logged sets RUST_BACKTRACE=1, so a backtrace follows the message instead of the note.
+        text = section(STUB, "req_blk_3_pending", [pending_msg("REQ-BLK-3"), "", "stack backtrace:",
+                                                    "   0: std::panicking::begin_panic"])
+        self.assertEqual(ts.analyze(text)["pending"], ["req_blk_3_pending"])
+
+    def test_a_log_without_cargo_output_is_an_error(self):
+        with self.assertRaises(ValueError):
+            ts.analyze("just some text\n")
+
+
+class ExitStatus(unittest.TestCase):
+    def run_main(self, text):
+        with tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(d) / "test.log"
+            path.write_text(text, encoding="utf-8")
+            return ts.main(["test_summary.py", str(path)])
+
+    def test_only_stubs_gives_zero(self):
+        self.assertEqual(self.run_main(section(STUB, "req_blk_3_pending", [pending_msg("REQ-BLK-3")])), 0)
+
+    def test_any_real_failure_gives_one(self):
+        self.assertEqual(self.run_main(section(ACCEPTANCE, "req_blk_3_real", ["assertion failed"])), 1)
+
+    def test_a_build_error_gives_one(self):
+        text = "error: could not compile `x` due to 1 previous error\ntest result: ok. 1 passed; 0 failed\n"
+        self.assertEqual(self.run_main(text), 1)
+
+
+class NewestLog(unittest.TestCase):
+    def test_the_newest_cargo_test_log_is_chosen_and_others_are_skipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            logs = pathlib.Path(d)
+            (logs / "20261109-100000_cargo_check.log").write_text("# command:  cargo check --workspace\n")
+            (logs / "20261109-110000_cargo_test.log").write_text("# command:  cargo test --workspace\n")
+            (logs / "20261109-120000_python3_scripts_test_summary.py.log").write_text("# command:  python3 scripts/test_summary.py\n")
+            saved = ts.LOG_DIR
+            ts.LOG_DIR = logs
+            try:
+                self.assertEqual(ts.newest_test_log().name, "20261109-110000_cargo_test.log")
+            finally:
+                ts.LOG_DIR = saved
+
+
+if __name__ == "__main__":
+    unittest.main()

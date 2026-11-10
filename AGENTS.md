@@ -38,24 +38,27 @@ Read ARCHITECTURE_AND_DESIGN.md first. It is the specification.
 - Reference machine: Fedora 44 KDE, NVIDIA RTX 3060 Mobile plus Intel iGPU, 32 GB RAM. Windows 11 runs in a GPU-passthrough VM. macOS is not a supported target (D46).
 
 ## Commands (for the owner to run, not the agent)
-After a change, list which of these the owner should run and what you expect each to show. Do not run them yourself.
+Run every cargo and script command through `cargo xtask logged`, so its output is kept in `Logs/` (see Logging below).
+Run them in this order and send back the output or the log paths that each run prints (`log written to: ...`):
 ```
-cargo check --workspace
-cargo test --workspace
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-python3 scripts/check_arch.py        # dependency edges, names, licences
-scripts/check-licenses.sh            # cargo-deny: needs `cargo install cargo-deny`
+cargo xtask logged cargo check --workspace
+cargo xtask logged cargo test --workspace --no-fail-fast
+cargo xtask logged python3 scripts/test_summary.py
+cargo xtask logged cargo fmt --all --check
+cargo xtask logged cargo clippy --workspace --all-targets -- -D warnings
+cargo xtask logged python3 scripts/check_arch.py
+cargo xtask logged scripts/check-licenses.sh
 ```
-```
-cargo test --workspace --lib         # unit tests: expected to pass
-cargo test --workspace --tests --no-fail-fast   # at Gate 0: the acceptance tests are expected to FAIL
-cargo run -p regolith-markdown-testkit --bin regolith-fixtures -- digests --write   # once, then commit fixtures/DIGESTS.txt
-```
+One test run covers unit and acceptance tests. `scripts/test_summary.py` separates the pending stubs (expected at Gate 0)
+from real failures and build errors, and exits 0 only when there are no real failures and no build errors. With no path
+it reads the newest cargo-test log in `Logs/`; pass a path to choose another. Expected at Gate 0: "REAL failures: 0"
+and "build errors: 0"; the pending count is the number of stubs.
+
 Checks the agent may run, because they do not use Rust:
 ```
 python3 scripts/check_traceability.py          # every REQ ID has a named test; the table is current
 python3 scripts/check_traceability.py --write  # regenerate docs/contributor/traceability.md
+python3 scripts/test_test_summary.py           # tests of the test-log classifier, no cargo needed
 ```
 Golden harness, benchmarks and fuzzing: not set up yet (Gate 1).
 
