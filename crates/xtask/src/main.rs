@@ -11,8 +11,10 @@
 //! The task has no dependencies (standard library only). It shells out only to the tools it reports on
 //! (`rustc`, `cargo`, `rustup`, `git`), never through a shell.
 //!
-//! Only the newest `KEEP_RUNS` run logs are kept. When a new run starts, the older run logs are deleted. A run log
-//! is a file named `YYYYMMDD-HHMMSS_<command>.log`; the application's own logs (`regolith-*.log`) are not touched.
+//! Each run has its own folder, `Logs/<run>/`, and every command in the run writes its log there. The run's name is
+//! the `REGOLITH_RUN` timestamp the block sets; a command run on its own is a run of its own. Only the newest
+//! `KEEP_RUNS` run folders are kept: when a new run starts, the older ones are deleted whole. The application's own
+//! logs (`regolith-*.log`) are not touched.
 
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
@@ -24,7 +26,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const USAGE: &str = "usage: cargo xtask logged COMMAND [ARGS...]\n  e.g.  cargo xtask logged cargo test --workspace --no-fail-fast";
 
-/// How many run logs are kept. When a new run starts, the oldest run logs beyond this number are deleted.
+/// How many runs are kept, counted in run folders. When a new run starts, the oldest runs beyond this number are deleted.
 const KEEP_RUNS: usize = 5;
 
 fn main() -> ExitCode {
@@ -49,15 +51,16 @@ fn repo_root() -> PathBuf {
 
 fn run_logged(cmd: &[String]) -> ExitCode {
     let root = repo_root();
-    let log_dir = std::env::var_os("REGOLITH_LOG_DIR")
+    let base = std::env::var_os("REGOLITH_LOG_DIR")
         .filter(|d| !d.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("Logs"));
+    let now = unix_now();
+    let log_dir = base.join(run_name(now));
     if let Err(e) = fs::create_dir_all(&log_dir) {
         eprintln!("xtask: cannot create {}: {e}", log_dir.display());
         return ExitCode::from(1);
     }
-    let now = unix_now();
     let log_path = log_dir.join(format!("{}_{}.log", stamp(now), name_of(cmd)));
     let mut file = match File::create(&log_path) {
         Ok(f) => f,
@@ -71,13 +74,13 @@ fn run_logged(cmd: &[String]) -> ExitCode {
         return ExitCode::from(1);
     }
 
-    match prune_old_runs(&log_dir, KEEP_RUNS) {
+    match prune_old_runs(&base, KEEP_RUNS) {
         Ok(deleted) => {
-            for name in deleted {
-                eprintln!("xtask: deleted old log {name} (keeping the newest {KEEP_RUNS})");
+            for run in deleted {
+                eprintln!("xtask: deleted old run {run} (keeping the newest {KEEP_RUNS})");
             }
         }
-        Err(e) => eprintln!("xtask: could not clean up old logs in {}: {e}", log_dir.display()),
+        Err(e) => eprintln!("xtask: could not clean up old runs in {}: {e}", base.display()),
     }
 
     let mut child = match spawn(cmd) {
@@ -279,31 +282,63 @@ fn name_of(cmd: &[String]) -> String {
     out.chars().take(60).collect()
 }
 
-/// The timestamp part of a run log's name, `YYYYMMDD-HHMMSS`, or `None` for any other file name.
-fn run_stamp(name: &str) -> Option<&str> {
-    let stamp = name.get(..15)?;
-    let shape_ok = stamp
-        .bytes()
-        .enumerate()
-        .all(|(i, b)| if i == 8 { b == b'-' } else { b.is_ascii_digit() });
-    let rest = &name[15..];
-    (shape_ok && rest.starts_with('_') && rest.ends_with(".log")).then_some(stamp)
+/// `YYYYMMDD-HHMMSS`: fifteen characters, a dash after the eighth, digits everywhere else.
+fn is_stamp(s: &str) -> bool {
+    s.len() == 15
+        && s.bytes()
+            .enumerate()
+            .all(|(i, b)| if i == 8 { b == b'-' } else { b.is_ascii_digit() })
 }
 
-/// Keep the newest `keep` run logs in `log_dir` and delete the others. The names start with the timestamp, so
-/// sorting them by name sorts them by age. Returns the names that were deleted, oldest first.
-fn prune_old_runs(log_dir: &Path, keep: usize) -> io::Result<Vec<String>> {
-    let mut runs: Vec<String> = fs::read_dir(log_dir)?
-        .filter_map(Result::ok)
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| run_stamp(name).is_some())
-        .collect();
+/// The name of the run a command belongs to: the `REGOLITH_RUN` value the block set, when it is a timestamp.
+/// Otherwise the command's own timestamp, so a command run on its own is a run of its own.
+fn run_name(now: i64) -> String {
+    match std::env::var("REGOLITH_RUN") {
+        Ok(v) if is_stamp(v.trim()) => v.trim().to_string(),
+        _ => stamp(now),
+    }
+}
+
+/// The run an entry of the log folder belongs to, if it is one. A run folder is a directory named with a
+/// timestamp. Before run folders existed, each run's logs sat loose in the folder, as `YYYYMMDD-HHMMSS_<command>.log`;
+/// those count as runs too, so they are retired like any other.
+fn run_of_entry(name: &str, is_dir: bool) -> Option<&str> {
+    if is_dir {
+        return is_stamp(name).then_some(name);
+    }
+    let stamp = name.get(..15)?;
+    let rest = &name[15..];
+    (is_stamp(stamp) && rest.starts_with('_') && rest.ends_with(".log")).then_some(stamp)
+}
+
+/// Keep the newest `keep` runs in `base` and delete the rest, whole: the run folder and any loose logs of that run.
+/// Other entries, such as the application's own logs, are not touched. Returns the runs deleted, oldest first.
+fn prune_old_runs(base: &Path, keep: usize) -> io::Result<Vec<String>> {
+    let mut runs: Vec<String> = Vec::new();
+    for entry in fs::read_dir(base)?.filter_map(Result::ok) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+        if let Some(run) = run_of_entry(&name, is_dir) {
+            runs.push(run.to_string());
+        }
+    }
     runs.sort();
+    runs.dedup();
     let excess = runs.len().saturating_sub(keep);
     let mut deleted = Vec::new();
-    for name in runs.drain(..excess) {
-        fs::remove_file(log_dir.join(&name))?;
-        deleted.push(name);
+    for run in runs.drain(..excess) {
+        let folder = base.join(&run);
+        if folder.is_dir() {
+            fs::remove_dir_all(&folder)?;
+        }
+        for entry in fs::read_dir(base)?.filter_map(Result::ok) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+            if !is_dir && run_of_entry(&name, false) == Some(run.as_str()) {
+                fs::remove_file(entry.path())?;
+            }
+        }
+        deleted.push(run);
     }
     Ok(deleted)
 }
@@ -383,45 +418,42 @@ mod tests {
     }
 
     #[test]
-    fn only_run_logs_are_recognised() {
-        assert_eq!(
-            run_stamp("20261110-221943_cargo_fmt_--all.log"),
-            Some("20261110-221943")
-        );
-        assert_eq!(run_stamp("regolith-2026-11-10_170541.log"), None);
-        assert_eq!(run_stamp("20261110-221943_cargo_fmt.txt"), None);
-        assert_eq!(run_stamp("2026111X-221943_x.log"), None);
-        assert_eq!(run_stamp("20261110_221943_x.log"), None);
-        assert_eq!(run_stamp("short.log"), None);
+    fn only_timestamps_name_a_run() {
+        assert!(is_stamp("20261110-221943"));
+        assert!(!is_stamp("20261110_221943"));
+        assert!(!is_stamp("2026111X-221943"));
+        assert!(!is_stamp("20261110-221943_cargo"));
+        assert!(!is_stamp("regolith-2026-11-10"));
     }
 
     #[test]
-    fn the_oldest_run_logs_are_deleted_and_the_newest_are_kept() {
-        let dir = std::env::temp_dir().join(format!("xtask-prune-test-{}", std::process::id()));
-        fs::create_dir_all(&dir).expect("create the test folder");
+    fn the_oldest_runs_are_deleted_whole_and_the_newest_are_kept() {
+        let base = std::env::temp_dir().join(format!("xtask-prune-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).expect("create the test folder");
         for n in 0..7 {
-            let name = format!("20261110-22000{n}_cargo_test.log");
-            fs::write(dir.join(name), "output").expect("write a run log");
+            let run = format!("20261110-22000{n}");
+            let folder = base.join(&run);
+            fs::create_dir_all(&folder).expect("create a run folder");
+            for command in ["cargo_fmt", "cargo_test"] {
+                fs::write(folder.join(format!("{run}_{command}.log")), "output").expect("write a log");
+            }
         }
-        fs::write(dir.join("regolith-2026-11-10_170541.log"), "app log").expect("write an app log");
+        fs::write(base.join("20260101-000000_old.log"), "a loose log from before run folders")
+            .expect("write a loose log");
+        fs::write(base.join("regolith-2026-11-10_170541.log"), "app log").expect("write an app log");
+        fs::create_dir_all(base.join("notes")).expect("create a folder that is not a run");
 
-        let deleted = prune_old_runs(&dir, 5).expect("prune");
+        let deleted = prune_old_runs(&base, 5).expect("prune");
 
-        assert_eq!(
-            deleted,
-            [
-                "20261110-220000_cargo_test.log",
-                "20261110-220001_cargo_test.log",
-            ]
-        );
-        assert!(!dir.join("20261110-220000_cargo_test.log").exists());
-        assert!(dir.join("20261110-220002_cargo_test.log").exists());
-        assert!(dir.join("20261110-220006_cargo_test.log").exists());
-        assert!(
-            dir.join("regolith-2026-11-10_170541.log").exists(),
-            "the application's logs are not run logs and are not touched"
-        );
-        fs::remove_dir_all(&dir).expect("remove the test folder");
+        assert_eq!(deleted, ["20260101-000000", "20261110-220000", "20261110-220001"]);
+        assert!(!base.join("20261110-220000").exists(), "a deleted run is deleted whole");
+        assert!(!base.join("20260101-000000_old.log").exists(), "a loose log of a deleted run goes too");
+        assert!(base.join("20261110-220002").join("20261110-220002_cargo_fmt.log").exists());
+        assert!(base.join("20261110-220006").join("20261110-220006_cargo_test.log").exists());
+        assert!(base.join("regolith-2026-11-10_170541.log").exists(), "the application's logs are not runs");
+        assert!(base.join("notes").exists(), "a folder that is not a run is not touched");
+        fs::remove_dir_all(&base).expect("remove the test folder");
     }
 
     #[test]

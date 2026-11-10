@@ -5,6 +5,45 @@ per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there an
 
 ## Unreleased
 
+## 0.3.23 - 2026-11-10
+
+Run retention, rebuilt. The 0.3.21 change kept the newest five log files, and a block of ten commands writes ten files, so
+the 0.3.22 run deleted the first half of its own block. This release keeps five runs instead. Written, not compiled, not
+run (D54); the owner's run is the check.
+
+### Changed
+
+- `crates/xtask/src/main.rs`: each run gets a folder, `Logs/<run>/`, and every logged command writes its log there. The run
+  is the `REGOLITH_RUN` timestamp that the command block sets; a command run on its own is a run of its own. Retention keeps
+  the newest five run folders and deletes older ones whole. The application's own logs (`regolith-*.log`) are not touched.
+  Loose logs from before this release are treated as runs of their own and are retired on the same count.
+- `scripts/test_summary.py`: finds the newest test log in run folders as well as at the top of `Logs/`.
+- `AGENTS.md`: the logging rule describes run folders and the block's third line.
+
+### Tests
+
+- `crates/xtask`: `only_timestamps_name_a_run` and `the_oldest_runs_are_deleted_whole_and_the_newest_are_kept`, which
+  replace the two file-based tests from 0.3.21.
+
+### Verified by the owner's logs (`Logs_a2eb68.zip`, the 0.3.22 tree, 23:08 to 23:09 UTC)
+
+Only five logs survived, because the 0.3.21 retention deleted the rest. The fmt, check, ZG1 and workspace test logs are gone
+from the zip, so nothing here verifies them.
+
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0.
+- `cargo clippy --workspace --all-targets --all-features -- -D warnings`: exit 0.
+- `python3 scripts/test_summary.py`: reports 1226 passed, 16 pending, 0 real failures, 0 build errors, for workspace test log
+  `230808`, which is not in the zip. 1226 is 1224 plus the two xtask tests from 0.3.21, which fits those tests passing.
+- `python3 scripts/check_arch.py`: ok, 23 crates.
+- `scripts/check-licenses.sh`: licences ok. Its 45 warning lines match the earlier runs.
+
+### Not known
+
+- The new retention has not run. The first run on 0.3.23 is the first to test it.
+- The loose files in the owner's `Logs/` from 0.3.22 are treated as runs of their own, and are retired only once more than
+  five runs exist.
+- The ZG1 result, the fmt and check results, and the workspace test log for 0.3.22 are not in any zip the agent has seen.
+
 ## 0.3.22 - 2026-11-10
 
 The owner's logs `Logs_942517.zip` (23:02 to 23:04 UTC, ten commands) were made by the 0.3.20 tree. They show no failing
