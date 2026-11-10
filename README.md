@@ -37,7 +37,7 @@ Version 0.1.2 compiled and its tests ran on rustc 1.92 (checked once on Linux). 
 - Every crate in this workspace is GPL-3.0-or-later (`LICENSE-GPL-3.0-or-later`), per D102.
 - Code forked from zorite-editor, zorite-markdown and gpui-bidi (MIT, Will Lehnertz) keeps its MIT notices in
   `crates/editor-engine/licenses/`.
-## Status (0.3.14)
+## Status (0.3.15)
 
 Repository tasks are a Rust crate now: `cargo xtask logged COMMAND` keeps a log of any command in `Logs/` (see
 `crates/xtask`). The shell scripts it replaces are removed. Written, not compiled, not run.

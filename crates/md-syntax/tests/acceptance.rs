@@ -558,7 +558,13 @@ fn appendix_a9_contained_constructs_are_not_recognized_by_the_scanner() {
 // ---- Index-and-export tier: REQ-LNK-1 data, REQ-LNK-5, REQ-LNK-6 -------------------------------
 
 /// One link as the scanner reports it: kind, target, fragment, alias, and the exact source text.
-type LinkRow<'a> = (LinkKind, &'a str, Option<LinkFragment>, Option<&'a str>, &'a str);
+type LinkRow<'a> = (
+    LinkKind,
+    &'a str,
+    Option<LinkFragment>,
+    Option<&'a str>,
+    &'a str,
+);
 
 #[test]
 fn req_lnk_2_scan_reports_every_link_form_with_its_exact_range() {
