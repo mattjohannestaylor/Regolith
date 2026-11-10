@@ -646,9 +646,14 @@ fn req_task_4_the_supported_rules_parse() {
     }
 }
 
+/// One row of the table: a recurrence rule and three dates, as the test below uses them.
+type NextCase = (&'static str, (i32, u8, u8), (i32, u8, u8), (i32, u8, u8));
+/// One row of the table: a start date, a number of days to add, and the expected date.
+type AddCase = ((i32, u8, u8), i64, (i32, u8, u8));
+
 #[test]
 fn req_task_4_next_occurrence_table() {
-    let table: &[(&str, (i32, u8, u8), (i32, u8, u8), (i32, u8, u8))] = &[
+    let table: &[NextCase] = &[
         ("every day", (2026, 10, 12), (2026, 10, 20), (2026, 10, 13)),
         ("every day", (2028, 2, 29), (2026, 10, 20), (2028, 3, 1)),
         ("every day", (2026, 12, 31), (2026, 10, 20), (2027, 1, 1)),
@@ -1199,7 +1204,7 @@ fn req_task_4_month_ends_and_leap_years_by_name() {
 
 #[test]
 fn req_task_4_add_days_table() {
-    let table: &[((i32, u8, u8), i64, (i32, u8, u8))] = &[
+    let table: &[AddCase] = &[
         ((2026, 10, 12), 1, (2026, 10, 13)),
         ((2026, 10, 12), -1, (2026, 10, 11)),
         ((2026, 10, 12), 365, (2027, 10, 12)),

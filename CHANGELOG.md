@@ -5,6 +5,21 @@ per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there an
 
 ## Unreleased
 
+## 0.3.12 - 2026-11-10
+
+The two clippy errors left in the `tasks` tests after the 0.3.11 run (`Logs/`, 2026-11-10 20:04). Written, not compiled, not run
+(D54).
+
+### Fixed
+
+- `crates/tasks/tests/acceptance.rs`: `type_complexity` at the two test tables. The types are `NextCase` and `AddCase`, which
+  are the same tuples. No value or assertion changed.
+
+### Not known yet
+
+- Clippy in the 0.3.11 run stopped after `tasks` and did not check `regolith-markdown-app`, so lints in `app` are still unknown.
+  The next clippy run will show them.
+
 ## 0.3.11 - 2026-11-10
 
 The rustfmt differences and the clippy errors that the 0.3.10 tree still had (`Logs/`, 2026-11-10 19:55). Written, not
