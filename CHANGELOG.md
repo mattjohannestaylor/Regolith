@@ -5,6 +5,26 @@ per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there an
 
 ## Unreleased
 
+## 0.3.17 - 2026-11-10
+
+The five clippy errors the owner's `--all-features` run reported after 0.3.16 (`Logs/`, commit `9114d5d`, 2026-11-10 16:46).
+The default-feature block passed on 0.3.15 and is unaffected by these. Written, not compiled, not run (D54).
+
+### Fixed
+
+- `crates/media/src/batch.rs`, a test (feature `jpegxl`): `useless_vec`. `vec![255, 0, 0, 255].repeat(4)` is
+  `[255, 0, 0, 255].repeat(4)`, the same `Vec<u8>`.
+- `crates/app-ui/src/window.rs`, the restore of the window geometry: `clone_on_copy`. `Option<Geometry>` is `Copy`, so the
+  `.clone()` calls are removed.
+- `crates/app-ui/src/window.rs`, the page-picture cache: `collapsible_if`. Three nested ifs are one let chain. The body is
+  the same, and the conditions are checked in the same order.
+- `crates/app-ui/src/window.rs`, the tab's open path: `collapsible_if`. Two nested `if let`s are one let chain.
+
+### Not known yet
+
+- The `--all-features` clippy run stopped at `app-ui` (lib and lib test), so `app` and the crates after `app-ui` were not
+  linted with all features in this run.
+
 ## 0.3.16 - 2026-11-10
 
 The one clippy error the owner's `--all-features` run reported (`Logs/`, 2026-11-10 21:45, commit `f116fb3`, version 0.3.15).

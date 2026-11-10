@@ -1593,7 +1593,7 @@ impl RootView {
             restoring: false,
             launch: options.clone(),
             windows: shared.windows.clone(),
-            geometry: shared.restore.as_ref().and_then(|l| l.geometry.clone()),
+            geometry: shared.restore.as_ref().and_then(|l| l.geometry),
             layouts: shared.layouts.clone(),
             last_layout: None,
             index_checked: Instant::now(),
@@ -3101,20 +3101,19 @@ impl RootView {
                         .images
                         .get(&index)
                         .is_some_and(|d| d.zoom_percent == zoom_percent);
-                    if !current {
-                        if let Some(bitmap) = pane.view.page_bitmap(index) {
-                            if let Some(image) = page_picture(&bitmap, dark) {
-                                pane.images.insert(
-                                    index,
-                                    PageDrawn {
-                                        zoom_percent,
-                                        width: bitmap.width,
-                                        height: bitmap.height,
-                                        image,
-                                    },
-                                );
-                            }
-                        }
+                    if !current
+                        && let Some(bitmap) = pane.view.page_bitmap(index)
+                        && let Some(image) = page_picture(&bitmap, dark)
+                    {
+                        pane.images.insert(
+                            index,
+                            PageDrawn {
+                                zoom_percent,
+                                width: bitmap.width,
+                                height: bitmap.height,
+                                image,
+                            },
+                        );
                     }
                     if let Some(drawn) = pane.images.get(&index) {
                         // The picture has `scale` pixels per logical unit, so it is drawn at its logical size.
@@ -3382,10 +3381,10 @@ impl RootView {
             let current = self
                 .with_session(|s| s.document(doc).map(|d| d.path))
                 .flatten();
-            if let (Some(path), Some(tab)) = (current, self.slot_mut(view)) {
-                if let Some(open) = tab.open.as_mut() {
-                    open.path = path;
-                }
+            if let (Some(path), Some(tab)) = (current, self.slot_mut(view))
+                && let Some(open) = tab.open.as_mut()
+            {
+                open.path = path;
             }
         }
     }
@@ -4187,7 +4186,7 @@ impl RootView {
                 second: None,
             },
         };
-        let layout = panes::to_window_layout(&panes, self.geometry.clone());
+        let layout = panes::to_window_layout(&panes, self.geometry);
         if !remove_this_window && self.last_layout.as_ref() == Some(&layout) {
             return;
         }

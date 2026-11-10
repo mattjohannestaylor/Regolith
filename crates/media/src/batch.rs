@@ -221,7 +221,7 @@ mod tests {
         let raster = Raster {
             width: 2,
             height: 2,
-            rgba: vec![255, 0, 0, 255].repeat(4),
+            rgba: [255, 0, 0, 255].repeat(4),
         };
         let bytes = encode(&raster, RasterFormat::JpegXl, 90).expect("encodes");
         let codestream = bytes.starts_with(&[0xFF, 0x0A]);
