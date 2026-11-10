@@ -5,6 +5,25 @@ per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there an
 
 ## Unreleased
 
+## 0.3.13 - 2026-11-10
+
+The three clippy errors in test targets after the 0.3.12 run (`Logs/`, 2026-11-10 20:07). Written, not compiled, not run (D54).
+This is the first clippy run that reached all 23 crates, so this release is the first with the full list.
+
+### Fixed
+
+- `crates/graph/tests/acceptance.rs`, `req_grph_7`: `field_reassign_with_default`. The `Filter` is built with a struct
+  literal and `..Default::default()`. The three fields are the same and are not changed later.
+- `crates/editor-core/tests/acceptance.rs`, `req_ed_13`: `single_range_in_vec_init` allowed on the test. The test asserts
+  that a fold is a one-range `Vec`, so the lint's suggestion would change what is tested. The assertions are unchanged.
+- `crates/editor-core/tests/acceptance.rs`, the typing-latency test: `explicit_counter_loop`. `at` rises by one each
+  iteration, so the loop is `for at in mid..mid + 300`. `at` is not used after the loop.
+
+### Not known yet
+
+- The next clippy run will show whether any further lints appear in the test targets. The 0.3.12 run stopped at these three,
+  so the lib targets are the first clippy run to pass, if the test targets pass.
+
 ## 0.3.12 - 2026-11-10
 
 The two clippy errors left in the `tasks` tests after the 0.3.11 run (`Logs/`, 2026-11-10 20:04). Written, not compiled, not run

@@ -604,10 +604,12 @@ fn req_grph_7_a_layout_started_from_the_cache_shows_it_before_any_step() {
 #[test]
 fn req_grph_7_above_the_node_limit_the_default_hides_ghosts_attachments_and_tags_and_says_so() {
     use regolith_markdown_graph::{LARGE_GRAPH_NODES, apply_large_graph_default};
-    let mut f = Filter::default();
-    f.show_unresolved = true;
-    f.show_attachments = true;
-    f.show_tags = true;
+    let f = Filter {
+        show_unresolved: true,
+        show_attachments: true,
+        show_tags: true,
+        ..Default::default()
+    };
     // At the limit nothing changes and nothing is said.
     let (same, notice) = apply_large_graph_default(&f, LARGE_GRAPH_NODES, LARGE_GRAPH_NODES);
     assert_eq!(same, f);

@@ -463,6 +463,8 @@ fn req_ed_12_replace_all_is_one_undo_step() {
 
 // ---- REQ-ED-13: folds are state, never text --------------------------------------------------------
 
+// The folds are one-range Vecs by design: the test asserts that shape.
+#[allow(clippy::single_range_in_vec_init)]
 #[test]
 fn req_ed_13_folds_are_kept_beside_the_note_and_never_change_it() {
     let text = "# One\nbody\n\n# Two\nmore\n";
@@ -815,9 +817,8 @@ fn req_ed_14_a_5_mb_note_opens_and_edits_within_budget() {
     // Edit in the middle, 300 single-character edits, timing each one together with the decorations of
     // a screenful around the caret: what a keystroke costs before the toolkit paints.
     let mid = note.text[..bytes / 2].rfind('\n').map_or(0, |i| i + 1);
-    let mut at = mid;
     let mut samples: Vec<f64> = Vec::with_capacity(300);
-    for _ in 0..300 {
+    for at in mid..mid + 300 {
         let t = Instant::now();
         e.apply(Transaction::single(
             at..at,
@@ -829,7 +830,6 @@ fn req_ed_14_a_5_mb_note_opens_and_edits_within_budget() {
         let view_end = (at + 4000).min(e.text().len());
         let _ = e.decorations(at.saturating_sub(2000)..view_end);
         samples.push(t.elapsed().as_secs_f64() * 1000.0);
-        at += 1;
     }
     samples.sort_by(|a, b| a.partial_cmp(b).expect("no NaN"));
     let p99 = samples[(samples.len() * 99) / 100];
