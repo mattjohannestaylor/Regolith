@@ -158,6 +158,55 @@ test result: FAILED. 0 passed; 1 failed
             ts.analyze("just some text\n")
 
 
+def without_running_line(text):
+    """Drop the `Running` line of a section, as if cargo printed it elsewhere."""
+    return "\n".join(line for line in text.split("\n") if not line.lstrip().startswith("Running "))
+
+
+class SourceAttribution(unittest.TestCase):
+    # The log of the owner's 0.3.19 run (Logs_1.zip, 22:57): the editor-ui stub's failure sits under the
+    # `Running` line of a different binary, so the binary named in the log is wrong for it.
+    def misattributed_stub(self, name):
+        return (f"     Running {ACCEPTANCE} (target/debug/deps/t-2)\n"
+                + without_running_line(section(STUB, name, [pending_msg("REQ-BLK-3")])))
+
+    def test_a_stub_named_under_another_binary_is_pending_when_its_source_says_so(self):
+        text = self.misattributed_stub("req_blk_3_pending")
+        result = ts.analyze(text, sources=({"req_blk_3_pending"}, set()))
+        self.assertEqual(result["pending"], ["req_blk_3_pending"])
+        self.assertEqual(result["real"], [])
+
+    def test_without_source_information_the_logged_binary_still_decides(self):
+        text = self.misattributed_stub("req_blk_3_pending")
+        result = ts.analyze(text)
+        self.assertEqual(result["pending"], [])
+        self.assertIn("calls pending() outside tests/acceptance_pending.rs", result["real"][0][2])
+
+    def test_a_name_defined_in_both_kinds_of_file_is_not_a_stub(self):
+        text = self.misattributed_stub("req_blk_3_pending")
+        result = ts.analyze(text, sources=({"req_blk_3_pending"}, {"req_blk_3_pending"}))
+        self.assertEqual(result["pending"], [])
+        self.assertEqual(len(result["real"]), 1)
+
+    def test_a_stub_with_a_wrong_message_is_still_real_under_source_attribution(self):
+        text = (f"     Running {ACCEPTANCE} (target/debug/deps/t-2)\n"
+                + without_running_line(section(STUB, "req_blk_3_pending", ["assertion failed: x == 2"])))
+        result = ts.analyze(text, sources=({"req_blk_3_pending"}, set()))
+        self.assertEqual(result["pending"], [])
+        self.assertIn("not an ACCEPTANCE PENDING message", result["real"][0][2])
+
+    def test_stub_sources_reads_the_names_each_kind_of_file_defines(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            tests = root / "crates" / "a" / "tests"
+            tests.mkdir(parents=True)
+            (tests / "acceptance_pending.rs").write_text("#[test]\nfn req_a_1_pending() {}\n")
+            (tests / "acceptance.rs").write_text("#[test]\nfn req_a_2_real() {}\n")
+            stubs, real = ts.stub_sources(root)
+            self.assertEqual(stubs, {"req_a_1_pending"})
+            self.assertEqual(real, {"req_a_2_real"})
+
+
 class ExitStatus(unittest.TestCase):
     def run_main(self, text):
         with tempfile.TemporaryDirectory() as d:

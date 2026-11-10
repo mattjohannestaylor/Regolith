@@ -60,11 +60,34 @@ def expected_requirement(test_name):
     return "REQ-%s-%s" % (m.group(1).upper(), m.group(2))
 
 
-def classify(name, binary, output, panics, message):
-    """Return ('pending', None) or ('real', reason) for one failed test."""
+def stub_sources(root):
+    """(names defined in a tests/acceptance_pending.rs, names defined in a tests/acceptance.rs) under `root`.
+
+    Cargo prints each test binary's failures in an order that does not always match its `Running` lines (the lines
+    for all binaries come first), so the binary a failure belongs to cannot always be read from the log. The source
+    files say where each name is defined instead.
+    """
+    fn_re = re.compile(r"^\s*fn (\w+)\s*\(", re.M)
+    stubs, real = set(), set()
+    for path in (root / "crates").glob("*/tests/*.rs"):
+        names = set(fn_re.findall(path.read_text(encoding="utf-8", errors="replace")))
+        if path.name == "acceptance_pending.rs":
+            stubs |= names
+        elif path.name == "acceptance.rs":
+            real |= names
+    return stubs, real
+
+
+def classify(name, binary, output, panics, message, sources=None):
+    """Return ('pending', None) or ('real', reason) for one failed test.
+
+    `sources` is the pair from `stub_sources`, or None. With it, a name defined only in a stub file is a stub
+    whatever binary the log attributes the failure to. Without it, the binary named in the log decides.
+    """
     if output is None:
         return "real", "no output captured for the failure"
-    if binary != STUB_BINARY:
+    stub_by_source = sources is not None and name in sources[0] and name not in sources[1]
+    if binary != STUB_BINARY and not stub_by_source:
         where = binary or "an unknown binary"
         if message and PENDING_MSG_RE.match(message):
             return "real", "calls pending() outside %s (found in %s)" % (STUB_BINARY, where)
@@ -82,8 +105,8 @@ def classify(name, binary, output, panics, message):
     return "pending", None
 
 
-def analyze(text):
-    """Classify every failure in a cargo-test log."""
+def analyze(text, sources=None):
+    """Classify every failure in a cargo-test log. `sources` is as in `classify`."""
     if not RESULT_RE.search(text) and not RUNNING_RE.search(text):
         raise ValueError("no cargo test output in this log")
     runs = [(m.start(), m.group(1)) for m in RUNNING_RE.finditer(text)]
@@ -111,7 +134,7 @@ def analyze(text):
         limit = next_run_after(pos)
         output = next((out for start, bname, out in blocks if bname == name and pos < start < limit), None)
         panics, message = panic_message(output) if output is not None else (0, None)
-        kind, reason = classify(name, binary, output, panics, message)
+        kind, reason = classify(name, binary, output, panics, message, sources)
         if kind == "pending":
             pending.append(name)
         else:
@@ -149,7 +172,7 @@ def main(argv):
         return 2
     text = path.read_text(encoding="utf-8", errors="replace")
     try:
-        result = analyze(text)
+        result = analyze(text, sources=stub_sources(ROOT))
     except ValueError as e:
         print("%s: %s" % (path, e), file=sys.stderr)
         return 2
