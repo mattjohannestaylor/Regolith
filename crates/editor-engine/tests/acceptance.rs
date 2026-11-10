@@ -4,7 +4,7 @@
 //! The app turns the `$$` rewrite off before any edit (`crates/app-ui/src/window.rs`), so this test uses that
 //! configuration. Written, not compiled, not run (D54); the owner's `cargo test` run is its first check.
 
-use gpui::TestAppContext;
+use gpui::{AppContext, TestAppContext};
 use regolith_markdown_editor_engine::EditorState;
 
 /// The corpus file. Read here directly, so the test adds no dependency edge.
