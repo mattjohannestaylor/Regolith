@@ -72,6 +72,8 @@ through `cargo xtask logged`. Example: `cargo xtask logged cargo clippy --worksp
 or `cargo xtask logged python3 scripts/check_arch.py` for a script. The task is `crates/xtask` (standard library only).
 Each log begins with the command, the working directory, rustc and cargo versions, the git commit and the number of
 changed paths, and ends with the exit code. A failure is reported by sending the log file. Logs are not committed.
+`cargo xtask logged` keeps the newest five run logs (`KEEP_RUNS` in `crates/xtask/src/main.rs`); when a new run starts,
+the older ones are deleted. The application's own logs (`regolith-*.log`) are not touched by this.
 
 ## Owner's logs (standing rule, 2026-11-10)
 

@@ -5,6 +5,69 @@ per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there an
 
 ## Unreleased
 
+## 0.3.22 - 2026-11-10
+
+The owner's logs `Logs_942517.zip` (23:02 to 23:04 UTC, ten commands) were made by the 0.3.20 tree. They show no failing
+item, so this release changes no code. It folds in the 0.3.21 run-log retention, which these logs do not exercise: they
+were written by the 0.3.20 xtask, which does not delete old logs.
+
+### Verified by the owner's logs (the 0.3.20 tree)
+
+- `cargo fmt --all` and `--check`: exit 0.
+- `cargo check --workspace`: exit 0.
+- `cargo test -p regolith-markdown-editor-engine --test acceptance -- req_buf_2b`: 1 passed. This is the ZG1 check, with the
+  `$$` rewrite switched off, for inserts at every character position of `92-math-zg1.md`.
+- `cargo test --workspace --no-fail-fast`: exit 101, from the ten `acceptance_pending` targets, as intended. Their eleven
+  error lines are the ten targets and cargo's summary of them; there are no compile errors. `test_summary.py` reports 1224
+  passed, 16 pending stubs, 0 real failures, 0 build errors, and exit 0. The classifier fix from 0.3.20 holds on this log.
+- `cargo clippy --workspace --all-targets -- -D warnings` and with `--all-features`: exit 0.
+- `python3 scripts/check_arch.py`: ok, 23 crates.
+- `scripts/check-licenses.sh`: licences ok. Its 45 warning lines match the 0.3.17 warnings exactly.
+
+### Changed
+
+- The version is 0.3.22 in `Cargo.toml`, in the 23 `regolith-markdown-*` entries of `Cargo.lock`, in the README status
+  heading and in the HANDOFF version line.
+
+### Carried from 0.3.21, not yet run
+
+- `cargo xtask logged` keeps the newest five run logs (`KEEP_RUNS`) and has the two tests
+  `only_run_logs_are_recognised` and `the_oldest_run_logs_are_deleted_and_the_newest_are_kept`. The first run of 0.3.22
+  is the first to exercise it. It deletes every run log except the newest five, so zip `Logs/` before that run.
+
+### Not known
+
+- The rewrite-on setting, typing and paste through the window, and a byte comparison of the file on disk are still not
+  tested, as in 0.3.20.
+- The window screenshot test is not written; see 0.3.21.
+
+## 0.3.21 - 2026-11-10
+
+Logging change. Written, not compiled, not run (D54); the owner's run is the check.
+
+### Changed
+
+- `crates/xtask/src/main.rs`: `cargo xtask logged` keeps the newest five run logs. When a new run starts, after its log
+  is created, the older run logs are deleted, and the command prints one line for each file it deletes. A run log is a
+  file named `YYYYMMDD-HHMMSS_<command>.log`. The application's own logs (`regolith-*.log`) are not touched. The limit is
+  the constant `KEEP_RUNS`.
+- `AGENTS.md`: the logging section records the rule.
+
+### Added
+
+- `crates/xtask` tests: `only_run_logs_are_recognised` and `the_oldest_run_logs_are_deleted_and_the_newest_are_kept`.
+
+### Not done
+
+- The window screenshot test, asked for in the same request. Nothing in the repository captures the window or drives it to
+  a page, so the test needs decisions first. See the reply that came with this release.
+
+### Not known
+
+- A block of ten logged commands leaves only its last five logs in `Logs/`. The first run after this release deletes all
+  but the newest five run logs, including the logs of the 0.3.19 and 0.3.20 runs. Zip `Logs/` before the first run of 0.3.21.
+- The application's own logs keep twenty runs, by the application's own rule, not this one.
+
 ## 0.3.20 - 2026-11-10
 
 The owner's 0.3.19 run (`Logs_1.zip`, 22:56 to 22:58 UTC) passed the ZG1 byte test and found one problem in the test
