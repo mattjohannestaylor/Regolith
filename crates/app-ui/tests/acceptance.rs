@@ -966,6 +966,8 @@ fn req_vis_4_icons_are_vector_path_data_with_a_text_stand_in() {
     assert!(parse_path("M 1 1 Q 2 2").is_err() && parse_path("L 1").is_err());
 }
 
+// `MAX_MOTION_MS <= 250` is checked on a constant on purpose: the test is the record of REQ-VIS-6.
+#[allow(clippy::assertions_on_constants)]
 #[test]
 fn req_vis_6_motion_is_short_and_off_when_reduced() {
     assert_eq!(motion_duration_ms(150, false), 150);

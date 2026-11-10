@@ -5,6 +5,20 @@ per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there an
 
 ## Unreleased
 
+## 0.3.14 - 2026-11-10
+
+The one clippy error left after the 0.3.13 run (`Logs/`, 2026-11-10 20:21). Written, not compiled, not run (D54).
+
+### Fixed
+
+- `crates/app-ui/tests/acceptance.rs`, `req_vis_6`: `assertions_on_constants` allowed on the test. The check that
+  `MAX_MOTION_MS` is at most 250 stays in the test, so the failure is reported against REQ-VIS-6 rather than at build time.
+  No assertion changed.
+
+### Not known yet
+
+- This is the first run where clippy reached all 23 crates with the test targets passing; the next clippy run confirms it.
+
 ## 0.3.13 - 2026-11-10
 
 The three clippy errors in test targets after the 0.3.12 run (`Logs/`, 2026-11-10 20:07). Written, not compiled, not run (D54).
