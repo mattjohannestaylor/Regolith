@@ -5,6 +5,21 @@ per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there an
 
 ## Unreleased
 
+## 0.3.16 - 2026-11-10
+
+The one clippy error the owner's `--all-features` run reported (`Logs/`, 2026-11-10 21:45, commit `f116fb3`, version 0.3.15).
+The default-feature run of the whole block passed. Written, not compiled, not run (D54).
+
+### Fixed
+
+- `crates/render-diagrams/src/mermaid_backend.rs`, `svg_size` (feature `mermaid` or as enabled by `--all-features`):
+  `manual_pattern_char_comparison`. The split on `' '` or `','` is `split([' ', ','])`, which is the same split.
+
+### Not known yet
+
+- The `--all-features` clippy run stopped at `render-diagrams` (lib), so crates after it were not linted under all features.
+  The next all-features run shows them.
+
 ## 0.3.15 - 2026-11-10
 
 Two things from the owner's 2026-11-10 21:34 run (`Logs/`, commit `a6d8d1e`, version 0.3.14): the `jpegxl` feature did not

@@ -56,7 +56,7 @@ fn number(text: &str) -> Option<f32> {
 pub(crate) fn svg_size(svg: &str) -> Option<(f32, f32)> {
     if let Some(vb) = attribute(svg, "viewBox") {
         let parts: Vec<f32> = vb
-            .split(|c: char| c == ' ' || c == ',')
+            .split([' ', ','])
             .filter(|p| !p.is_empty())
             .filter_map(|p| p.parse::<f32>().ok())
             .collect();
