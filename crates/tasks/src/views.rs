@@ -274,8 +274,8 @@ fn parse_value(text: &str) -> Result<Value, TaskError> {
             return Err(bad("text after a string"));
         }
         Ok(Value::Str(s))
-    } else if t.starts_with('[') {
-        let mut rest = t[1..].trim_start();
+    } else if let Some(stripped) = t.strip_prefix('[') {
+        let mut rest = stripped.trim_start();
         let mut items = Vec::new();
         loop {
             if let Some(after) = rest.strip_prefix(']') {

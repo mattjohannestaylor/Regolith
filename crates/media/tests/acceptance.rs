@@ -1099,7 +1099,10 @@ fn golden_check(name: &str, raster: &Raster) {
     match store.check(name, &image, &Tolerance::SMALL) {
         Ok(GoldenOutcome::Matched) => {}
         Ok(GoldenOutcome::Created(path) | GoldenOutcome::Updated(path)) => {
-            eprintln!("golden written: {} (look at it before committing it)", path.display());
+            eprintln!(
+                "golden written: {} (look at it before committing it)",
+                path.display()
+            );
         }
         Err(e) => panic!("{e}"),
     }

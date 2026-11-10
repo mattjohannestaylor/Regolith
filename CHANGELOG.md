@@ -5,6 +5,127 @@ per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there an
 
 ## Unreleased
 
+## 0.3.8 - 2026-11-10
+
+Every network timeout allows five seconds, and every network operation makes at least four retries with five seconds between
+them (D105). Written, not compiled, not run (D54).
+
+### Changed
+
+- `crates/workspace/src/instance.rs`: the connect timeout is 5 seconds (was 500 ms). There are five tries (the first and four
+  retries) and five seconds between tries. Compile-time assertions keep all three at or above the minimum. A launch against a
+  running instance that never answers now reports it after up to 45 seconds.
+- `crates/vcs/src/git.rs`: `NET_ATTEMPTS` (5) and `NET_RETRY_DELAY` (5 s), with compile-time assertions, and
+  `is_transient_network_failure`, which says whether a failed network command failed for a reason a retry can fix.
+- `crates/vcs/src/repo.rs`: `net()` runs `git fetch` and `git push` with those retries. It runs git with `LC_ALL=C`, so the
+  failure text it checks is in English, and it records each try in the log as `(try n of 5)`.
+- Only transient network failures are retried: a host that cannot be resolved, a connection that times out, is refused or is
+  reset, and a connection that drops. Authentication failures, rejected pushes and every other failure return at once. A
+  retry cannot change them, and with `GIT_TERMINAL_PROMPT=0` they would otherwise wait 20 seconds for nothing.
+- Decision D105 records the rule and its cost. It supersedes the timing in D104.
+- Workspace version is 0.3.8. The 23 `regolith-markdown-*` entries in `Cargo.lock` follow it.
+
+### Tests
+
+- `crates/vcs/src/git.rs`: two unit tests: transient failures are retried, and authentication failures and rejected pushes
+  are not.
+
+### Not changed
+
+- The server-side read timeout in `instance.rs` (300 ms, in `poll_requests`). It is not a retry, so the rule does not reach it,
+  and `poll_requests` runs on the thread that polls for requests. A 5-second read timeout there would block that thread for up
+  to 5 seconds per slow client. Tell me if you want it changed anyway, and whether the reads should move off that thread.
+- The git sync is not called from the window yet; only the vcs tests call it. Once it is wired, run it off the UI thread: its
+  retries sleep for up to 20 seconds.
+
+### What to run
+
+Same seven logged commands as 0.3.6 (see that entry). Expected: `req_win_4` passes if the approval arrives within one 5-second
+attempt after the firewall prompt appears. The two new vcs unit tests pass.
+
+## 0.3.7 - 2026-11-10
+
+The pause between handoff attempts in the single-instance check is five seconds (D104), not 40 milliseconds. Written, not
+compiled, not run (D54).
+
+### Changed
+
+- `crates/workspace/src/instance.rs`: `FORWARD_RETRY_DELAY` is 5 seconds. Before, the five attempts ran back to back, within
+  about 2.5 seconds, so a firewall that asks for approval of each new connection had no time to be answered between them. A
+  compile-time assertion keeps the delay at 5 seconds or more.
+- Worst case: a launch against a running instance that never answers now reports it after about 22.5 seconds (five connect
+  timeouts of 500 ms and four pauses of 5 s), instead of about 2.5 seconds. A refused connection, which means a stale lock
+  file, still returns at once.
+- Decision D104 records the choice and its cost.
+- Workspace version is 0.3.7. The 23 `regolith-markdown-*` entries in `Cargo.lock` follow it.
+
+### Not changed
+
+- `CONNECT_TIMEOUT` (500 ms) and `FORWARD_ATTEMPTS` (5). If an approval takes longer than 500 ms, each attempt still times out,
+  and the timeout would need to change too.
+- `req_win_4_a_second_launch_is_handed_to_the_running_instance` still runs the same way. It takes longer when the handoff needs
+  a retry; its wait for the request to arrive starts after the handoff returns, so it is not affected by the new pause.
+
+### What to run
+
+Same seven logged commands as 0.3.6 (see that entry). Expected: `req_win_4` passes if the approval arrives within one
+500 ms attempt after the firewall prompt appears; if it does not, it fails after about 22.5 seconds with the attempts listed.
+
+## 0.3.6 - 2026-11-10
+
+The fixes for the owner's run of 0.3.5 (`Logs/`, 2026-11-10): the test-summary build-error count, the clippy errors in
+`tasks`, the rustfmt differences, the licence check, and a real failure in the editor engine. Written, not compiled, not
+run (D54). Nothing here has been checked by a Rust toolchain; the owner's runs of the commands in AGENTS.md are the check.
+The `Cargo.lock` is the one cargo wrote on the owner's machine for 0.3.5; this release only changed the workspace versions.
+
+### Fixed
+
+- `scripts/test_summary.py`: cargo's summary lines (`error: 12 targets failed:`, `error: test failed, ...`) were counted
+  as build errors. Only rustc's `error[E....]` lines and cargo's `could not compile` lines count now. A test for it is in
+  `scripts/test_test_summary.py` (19 tests in all).
+- `crates/editor-engine/src/lib.rs`, `EditorState::set_host_history`: the failing test
+  `host_history_keeps_no_snapshots_and_undo_changes_nothing`. With host history on, edits push no snapshots, but they still
+  set the last edit. The first edit after the switch back to the built-in history could then merge into a run whose start
+  was never recorded, so the undo stack stayed empty and the edit could not be undone. The switch now resets the last edit.
+  The test is unchanged.
+- `crates/tasks/src/parse.rs`: eight `collapsible_if` lints (`-D clippy::collapsible-if`) fixed by let chains, the
+  structure clippy suggested. Lines 242, 272, 336, 345, 351, 358, 369 and 553 of the 0.3.5 file. Behaviour is meant to be
+  unchanged: the conditions are evaluated in the same order.
+- `crates/tasks/src/views.rs`: one `manual_strip` lint; `t.starts_with('[')` plus `t[1..]` is now `strip_prefix('[')`.
+- Rustfmt: the 21 hunks in `cargo fmt --all --check` of 0.3.5, applied from the diff in the log, in `app-ui/src/window.rs`,
+  `editor-engine` (`element.rs`, `lib.rs`, `markdown_syntax.rs`, `tables.rs`), `media` (`src/edit.rs`, `tests/acceptance.rs`)
+  and `testkit/src/golden.rs`. They were not produced by rustfmt, so `cargo fmt --all --check` is still the check.
+
+### Changed
+
+- `deny.toml`: `GPL-3.0-or-later` is allowed for third-party code, and the comment now says LGPL and AGPL stay denied.
+  The licence check failed on `jpegxl-rs` and `jpegxl-sys` (GPL, optional `jpegxl` feature of `media`) because 0.3.4 did
+  not update this file. Decision D103 records the choice (approved by the owner in conversation, 2026-11-10).
+- `DECISIONS.md`: D103.
+- Workspace version is 0.3.6. The 23 `regolith-markdown-*` entries in `Cargo.lock` follow it.
+
+### Known, not fixed here
+
+- `req_win_4_a_second_launch_is_handed_to_the_running_instance` fails on the owner's machine because the loopback connect
+  times out (see 0.3.2 and HANDOFF). This is the environment, and it is still a failing test in the run. It needs the owner's
+  decision: fix the machine's firewall rule, or change the test.
+- Clippy stopped at the first crate with errors, so crates after `tasks` have not been linted. More lints may appear.
+- The 16 pending stubs are expected at Gate 0; the classifier counts them and must still count them after this release.
+
+### What to run
+
+```
+cargo xtask logged cargo check --workspace
+cargo xtask logged cargo test --workspace --no-fail-fast
+cargo xtask logged python3 scripts/test_summary.py
+cargo xtask logged cargo fmt --all --check
+cargo xtask logged cargo clippy --workspace --all-targets -- -D warnings
+cargo xtask logged python3 scripts/check_arch.py
+cargo xtask logged scripts/check-licenses.sh
+```
+Expected: no real failures except `req_win_4`, no build errors, no fmt diffs, and the licence check passing. Clippy may still
+stop in a crate after `tasks`.
+
 ## 0.3.5 - 2026-11-09
 
 The test-log classifier no longer hides real failures, and the test commands in AGENTS.md go through the logging task.

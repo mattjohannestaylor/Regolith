@@ -28,10 +28,10 @@ use regolith_markdown_app_model::{
     new_registry,
 };
 use regolith_markdown_blocks::DEFAULT_BLOCK_TIMEOUT;
+use regolith_markdown_editor_engine::{EditorEvent, EditorState};
 use regolith_markdown_editor_ui::{EditorPalette, syntax_style};
 use regolith_markdown_syntax::scan;
 use regolith_markdown_vault_core::{FileKind, RenamePlan, Resolution, VaultPath};
-use regolith_markdown_editor_engine::{EditorEvent, EditorState};
 
 use crate::applog::{
     AppLog, default_log_dir, describe_key, install_panic_hook, user_settings_path,

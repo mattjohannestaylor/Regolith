@@ -145,6 +145,14 @@ error: could not compile `regolith-markdown-blocks` (test "acceptance") due to 1
                                                     "   0: std::panicking::begin_panic"])
         self.assertEqual(ts.analyze(text)["pending"], ["req_blk_3_pending"])
 
+    def test_cargos_summary_lines_are_not_counted_as_build_errors(self):
+        # The owner's log of 0.3.5 had "error: 12 targets failed:" and "error: test failed, to rerun pass ...".
+        text = """error: test failed, to rerun pass `-p regolith-markdown-editor-engine --lib`
+error: 12 targets failed:
+test result: FAILED. 0 passed; 1 failed
+"""
+        self.assertEqual(ts.analyze(text)["build_errors"], [])
+
     def test_a_log_without_cargo_output_is_an_error(self):
         with self.assertRaises(ValueError):
             ts.analyze("just some text\n")

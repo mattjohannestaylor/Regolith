@@ -2121,8 +2121,7 @@ pub(crate) fn table_regions(content: &str) -> Vec<TableRegion> {
             // lines and ask the same question: the first strong character
             // anywhere in the table decides (pipes, dashes and digits are
             // neutral under UAX #9). Once per scan, not per frame.
-            let rtl =
-                crate::syntax::base_direction(&lines[start..end].join("\n")).is_rtl();
+            let rtl = crate::syntax::base_direction(&lines[start..end].join("\n")).is_rtl();
             out.push(TableRegion {
                 lines: start..end,
                 aligns,

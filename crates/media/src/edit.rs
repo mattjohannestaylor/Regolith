@@ -607,7 +607,10 @@ mod tests {
         for radius in [10.0f32, 14.0, 20.0] {
             for number in [7u32, 12, 123, 1234, 12345] {
                 let ink = marker_ink(number, radius);
-                assert!(!ink.is_empty(), "number {number}, radius {radius}: digits are drawn");
+                assert!(
+                    !ink.is_empty(),
+                    "number {number}, radius {radius}: digits are drawn"
+                );
                 for (x, y) in ink {
                     let dx = x as f32 + 0.5 - 50.0;
                     let dy = y as f32 + 0.5 - 50.0;

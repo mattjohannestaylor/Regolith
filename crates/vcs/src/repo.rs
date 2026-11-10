@@ -12,7 +12,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use regolith_markdown_vault_core::VaultPath;
 
 use crate::contract::*;
-use crate::git::{Git, Out, failure, find_on_path, missing_hint};
+use crate::git::{
+    Git, NET_ATTEMPTS, NET_RETRY_DELAY, Out, failure, find_on_path, is_transient_network_failure, missing_hint,
+};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 const LARGE_FILE: u64 = 10 * 1024 * 1024;
@@ -449,10 +451,19 @@ impl Repo {
         Ok((ahead, behind))
     }
 
+    /// Run a git command that talks to a remote. A transient network failure is tried again, up to `NET_ATTEMPTS`
+    /// tries, with `NET_RETRY_DELAY` between two tries (D105). Other failures return at once.
     fn net(&mut self, args: &[&str]) -> Result<Out, VcsError> {
-        let out = self.net_git()?.run(args)?;
-        self.record(&args.join(" "), &out);
-        Ok(out)
+        let mut attempt = 1;
+        loop {
+            let out = self.net_git()?.env("LC_ALL", "C").run(args)?;
+            self.record(&format!("{} (try {attempt} of {NET_ATTEMPTS})", args.join(" ")), &out);
+            if out.ok || attempt >= NET_ATTEMPTS || !is_transient_network_failure(&out.stderr) {
+                return Ok(out);
+            }
+            std::thread::sleep(NET_RETRY_DELAY);
+            attempt += 1;
+        }
     }
 
     fn push_branch(&mut self, remote: &str) -> Result<(), VcsError> {

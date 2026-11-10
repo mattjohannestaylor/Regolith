@@ -132,12 +132,21 @@ fn read_lock(path: &Path) -> Option<(u16, String)> {
     Some((port, token))
 }
 
-/// How long one attempt to reach the running instance may take.
-const CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
-/// How many times a launch tries to reach the running instance before it decides the lock file is stale.
+/// How long one attempt to reach the running instance may take. Five seconds: every network timeout in the
+/// workspace allows this long, and the retries below wait between tries (D105).
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const _: () = assert!(CONNECT_TIMEOUT.as_secs() >= 5);
+/// How many times a launch tries to reach the running instance before it decides the lock file is stale: the first
+/// try and four retries (D105).
 const FORWARD_ATTEMPTS: u32 = 5;
-/// The pause between two attempts.
-const FORWARD_RETRY_DELAY: Duration = Duration::from_millis(40);
+const _: () = assert!(FORWARD_ATTEMPTS >= 5);
+/// The pause between two attempts. Five seconds, so that a retry is never back to back with the attempt before it:
+/// the approval of a per-connection firewall prompt, or a briefly busy network, can take longer than 40 ms (0.3.7,
+/// D104). Worst case, a launch against a running instance that never answers gives up after
+/// `FORWARD_ATTEMPTS * CONNECT_TIMEOUT + (FORWARD_ATTEMPTS - 1) * FORWARD_RETRY_DELAY`, which is 45 seconds (D105).
+const FORWARD_RETRY_DELAY: Duration = Duration::from_secs(5);
+// A retry must never be back to back with the attempt before it (D104). This fails the build if the delay is shortened.
+const _: () = assert!(FORWARD_RETRY_DELAY.as_secs() >= 5);
 
 /// What the handoff to a running instance found.
 enum Handoff {

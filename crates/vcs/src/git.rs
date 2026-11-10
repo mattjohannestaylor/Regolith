@@ -41,6 +41,38 @@ pub(crate) fn find_on_path() -> Option<PathBuf> {
     None
 }
 
+/// How many times a network git command (`fetch`, `push`) is tried: the first try and four retries (D105).
+pub(crate) const NET_ATTEMPTS: u32 = 5;
+/// The pause between two tries of a network git command (D105). Never back to back.
+pub(crate) const NET_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
+const _: () = assert!(NET_ATTEMPTS >= 5);
+const _: () = assert!(NET_RETRY_DELAY.as_secs() >= 5);
+
+/// Whether a failed network git command failed for a reason that a later try can fix: the host could not be reached,
+/// or the connection timed out or broke. Authentication failures, rejected pushes and every other failure are not
+/// retried, because a retry cannot change their outcome (D105). The text is git's (or curl's, or ssh's), read with
+/// `LC_ALL=C` so that it is in English.
+pub(crate) fn is_transient_network_failure(stderr: &str) -> bool {
+    const TRANSIENT: &[&str] = &[
+        "could not resolve host",
+        "temporary failure in name resolution",
+        "name or service not known",
+        "failed to connect",
+        "connection timed out",
+        "operation timed out",
+        "connection refused",
+        "connection reset",
+        "network is unreachable",
+        "no route to host",
+        "the remote end hung up unexpectedly",
+        "early eof",
+        "broken pipe",
+        "kex_exchange_identification",
+    ];
+    let text = stderr.to_lowercase();
+    TRANSIENT.iter().any(|p| text.contains(p))
+}
+
 /// A git invocation in progress.
 pub(crate) struct Git<'a> {
     pub binary: &'a Path,
@@ -131,6 +163,29 @@ pub(crate) fn failure(out: &Out, what: &str) -> VcsError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_host_that_cannot_be_reached_or_a_timed_out_connection_is_retried() {
+        assert!(is_transient_network_failure(
+            "fatal: unable to access 'https://example.invalid/r.git/': Could not resolve host: example.invalid"
+        ));
+        assert!(is_transient_network_failure(
+            "ssh: connect to host example.invalid port 22: Connection timed out"
+        ));
+        assert!(is_transient_network_failure("fatal: the remote end hung up unexpectedly"));
+    }
+
+    #[test]
+    fn an_authentication_failure_or_a_rejected_push_is_not_retried() {
+        assert!(!is_transient_network_failure("remote: Permission denied (publickey)."));
+        assert!(!is_transient_network_failure("fatal: Authentication failed for 'https://x/r.git/'"));
+        assert!(!is_transient_network_failure(
+            " ! [rejected]        main -> main (non-fast-forward)"
+        ));
+        assert!(!is_transient_network_failure(
+            "fatal: 'origin' does not appear to be a git repository"
+        ));
+    }
 
     #[test]
     fn the_hint_names_what_to_install() {

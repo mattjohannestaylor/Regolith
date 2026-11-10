@@ -409,7 +409,6 @@ impl Element for EditorElement {
                 editor.block_image.as_ref(),
                 editor.block_chip.as_ref(),
                 editor.embed_view.as_ref(),
-
                 editor.block_view.as_ref(),
                 editor.block_mermaid.as_ref(),
                 editor.block_math.as_ref(),
@@ -1531,8 +1530,7 @@ impl Element for EditorElement {
         let mut inline_math_rects: Vec<(Range<usize>, SharedString, Bounds<Pixels>)> = Vec::new();
         // Property-panel pill bounds + targets (click-to-open) and row bounds
         // (hover change-detection), committed for the next frame's handlers.
-        let mut prop_pill_rects: Vec<(Bounds<Pixels>, crate::syntax::LinkHit)> =
-            Vec::new();
+        let mut prop_pill_rects: Vec<(Bounds<Pixels>, crate::syntax::LinkHit)> = Vec::new();
         let mut prop_row_rects: Vec<(Bounds<Pixels>, usize)> = Vec::new();
         // The span being structurally edited (if any): skip painting its raster — the seated
         // editor overlays its spot.
@@ -3054,10 +3052,11 @@ fn shape_document(
     // Regolith patch (D68, REQ-BLK-17): the host's fenced blocks, decided once per layout.
     let width_px = wrap_width.map_or(gpui::px(600.), |w| w);
     caches.block_width.set(f32::from(width_px));
-    let view_blocks: Vec<(std::ops::Range<usize>, gpui::AnyView, Pixels)> = match block_view.filter(|_| md.is_some()) {
-        Some(provider) => crate::view_fences(&lines, provider, width_px),
-        None => Vec::new(),
-    };
+    let view_blocks: Vec<(std::ops::Range<usize>, gpui::AnyView, Pixels)> =
+        match block_view.filter(|_| md.is_some()) {
+            Some(provider) => crate::view_fences(&lines, provider, width_px),
+            None => Vec::new(),
+        };
     let mut line_start = 0;
     let mut in_fence = false;
     // Active GitHub alert run (`> [!NOTE]` …): set by a marker line, carried
@@ -3394,7 +3393,9 @@ fn shape_document(
             !is_code && table.is_none() && (widget.is_none() || img_inset > px(0.))
         }) {
             if let Some(plen) = markdown_syntax::blockquote_prefix(line) {
-                if let Some((kind, mlen, marker_fold)) = markdown_syntax::alert_prefix(&line[plen..]) {
+                if let Some((kind, mlen, marker_fold)) =
+                    markdown_syntax::alert_prefix(&line[plen..])
+                {
                     // D92: the chevron shows the state the scan collapses by (the host's, if it set one, else the
                     // marker's), so the glyph and the body always agree.
                     let fold = marker_fold.map(|marker| {
@@ -4421,8 +4422,6 @@ fn paint_chip(
 
 /// The previewable target of a link range: a real link, or `None` for the
 /// reference-count badge that rides along in the same loop.
-fn hit_target(
-    hit: &Option<crate::syntax::LinkHit>,
-) -> Option<crate::syntax::LinkHit> {
+fn hit_target(hit: &Option<crate::syntax::LinkHit>) -> Option<crate::syntax::LinkHit> {
     hit.clone()
 }

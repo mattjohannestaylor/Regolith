@@ -773,10 +773,9 @@ impl EditorState {
         let Some(region) = self.caret_table_region() else {
             return;
         };
-        let style = crate::syntax::TableStyle::from_name(name.unwrap_or("grid"))
-            .unwrap_or_default();
-        let marker =
-            crate::syntax::table_marker_text(style, region.col_widths_attr.as_deref());
+        let style =
+            crate::syntax::TableStyle::from_name(name.unwrap_or("grid")).unwrap_or_default();
+        let marker = crate::syntax::table_marker_text(style, region.col_widths_attr.as_deref());
         self.rewrite_table_marker(&region, marker, cx);
     }
 

@@ -118,8 +118,10 @@ def analyze(text):
             real.append((name, binary, reason, output))
 
     passed = sum(int(n) for n in RESULT_RE.findall(text))
+    # Compile errors only: rustc's `error[E....]` lines and cargo's `could not compile` lines. Cargo's own summary
+    # lines (`error: test failed ...`, `error: 12 targets failed`) report failures already counted above.
     build_errors = [line for line in text.split("\n")
-                    if re.match(r"^error(\[E\d+\])?: ", line) and "test failed" not in line]
+                    if re.match(r"^error\[E\d+\]: ", line) or "could not compile" in line]
     return {"passed": passed, "pending": pending, "real": real, "build_errors": build_errors}
 
 

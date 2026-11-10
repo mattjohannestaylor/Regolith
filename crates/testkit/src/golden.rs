@@ -724,7 +724,10 @@ impl GoldenStore {
                 return self.write(&path, actual).map(GoldenOutcome::Created);
             }
             Err(e) => {
-                return Err(format!("golden {} is missing ({e}). Create it with {UPDATE_ENV}=1, then review the image before committing it", path.display()));
+                return Err(format!(
+                    "golden {} is missing ({e}). Create it with {UPDATE_ENV}=1, then review the image before committing it",
+                    path.display()
+                ));
             }
         };
         let comparison = compare(actual, &golden, tolerance.channel);

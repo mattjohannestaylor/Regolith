@@ -239,21 +239,22 @@ fn analyze(line: &str) -> Option<Analysis> {
             if let Some(field) = date_field_of(c) {
                 let ws = body[j..].len() - body[j..].trim_start().len();
                 let ds = j + ws;
-                if body.len() >= ds + 10 && body.is_char_boundary(ds + 10) {
-                    if let Some(d) = parse_date(&body[ds..ds + 10]) {
-                        let boundary = body[ds + 10..]
-                            .chars()
-                            .next()
-                            .is_none_or(|n| n.is_whitespace() || is_marker_emoji(n));
-                        if boundary && set_date(&mut task, field, d) {
-                            spans.push(Span {
-                                slot: Slot::Date(field),
-                                range: at..body_start + ds + 10,
-                                inline_key: None,
-                            });
-                            i = ds + 10;
-                            continue;
-                        }
+                if body.len() >= ds + 10
+                    && body.is_char_boundary(ds + 10)
+                    && let Some(d) = parse_date(&body[ds..ds + 10])
+                {
+                    let boundary = body[ds + 10..]
+                        .chars()
+                        .next()
+                        .is_none_or(|n| n.is_whitespace() || is_marker_emoji(n));
+                    if boundary && set_date(&mut task, field, d) {
+                        spans.push(Span {
+                            slot: Slot::Date(field),
+                            range: at..body_start + ds + 10,
+                            inline_key: None,
+                        });
+                        i = ds + 10;
+                        continue;
                     }
                 }
             } else if c == REPEAT {
@@ -269,17 +270,15 @@ fn analyze(line: &str) -> Option<Analysis> {
                     }
                 }
                 let text = body[ts..te].trim_end();
-                if task.recurrence.is_none() {
-                    if let Some(r) = parse_rule(text) {
-                        task.recurrence = Some(r);
-                        spans.push(Span {
-                            slot: Slot::Recurrence,
-                            range: at..body_start + ts + text.len(),
-                            inline_key: None,
-                        });
-                        i = ts + text.len();
-                        continue;
-                    }
+                if task.recurrence.is_none() && let Some(r) = parse_rule(text) {
+                    task.recurrence = Some(r);
+                    spans.push(Span {
+                        slot: Slot::Recurrence,
+                        range: at..body_start + ts + text.len(),
+                        inline_key: None,
+                    });
+                    i = ts + text.len();
+                    continue;
                 }
             } else if let Some(p) = priority_of_emoji(c) {
                 if task.priority.is_none() {
@@ -333,60 +332,52 @@ fn analyze(line: &str) -> Option<Analysis> {
                     continue;
                 }
             }
-        } else if c == '[' {
-            if let Some(close) = body[i..].find(']') {
-                let inner = &body[i + 1..i + close];
-                if let Some((key, value)) = inner.split_once("::") {
-                    let key_l = key.trim().to_lowercase();
-                    let value = value.trim();
-                    let end = body_start + i + close + 1;
-                    let mut accepted: Option<Slot> = None;
-                    if let Some(field) = field_by_name(&key_l) {
-                        if let Some(d) = parse_date(value) {
-                            if set_date(&mut task, field, d) {
-                                accepted = Some(Slot::Date(field));
-                            }
-                        }
-                    } else if key_l == "priority" {
-                        if let Some(p) = priority_by_word(value) {
-                            if task.priority.is_none() {
-                                task.priority = Some(p);
-                                accepted = Some(Slot::Priority);
-                            }
-                        }
-                    } else if key_l == "recurrence" || key_l == "repeat" {
-                        if let Some(r) = parse_rule(value) {
-                            if task.recurrence.is_none() {
-                                task.recurrence = Some(r);
-                                accepted = Some(Slot::Recurrence);
-                            }
-                        }
-                    } else if key_l == "id" {
-                        if !value.is_empty() && value.chars().all(is_id_char) && task.id.is_none() {
-                            task.id = Some(value.to_string());
-                            accepted = Some(Slot::Id);
-                        }
-                    } else if key_l == "dependson" || key_l == "depends_on" {
-                        if task.depends_on.is_empty() {
-                            task.depends_on = value
-                                .split(',')
-                                .map(|s| s.trim().to_string())
-                                .filter(|s| !s.is_empty())
-                                .collect();
-                            if !task.depends_on.is_empty() {
-                                accepted = Some(Slot::Depends);
-                            }
-                        }
+        } else if c == '[' && let Some(close) = body[i..].find(']') {
+            let inner = &body[i + 1..i + close];
+            if let Some((key, value)) = inner.split_once("::") {
+                let key_l = key.trim().to_lowercase();
+                let value = value.trim();
+                let end = body_start + i + close + 1;
+                let mut accepted: Option<Slot> = None;
+                if let Some(field) = field_by_name(&key_l) {
+                    if let Some(d) = parse_date(value) && set_date(&mut task, field, d) {
+                        accepted = Some(Slot::Date(field));
                     }
-                    if let Some(slot) = accepted {
-                        spans.push(Span {
-                            slot,
-                            range: at..end,
-                            inline_key: Some(key.trim().to_string()),
-                        });
-                        i = end - body_start;
-                        continue;
+                } else if key_l == "priority" {
+                    if let Some(p) = priority_by_word(value) && task.priority.is_none() {
+                        task.priority = Some(p);
+                        accepted = Some(Slot::Priority);
                     }
+                } else if key_l == "recurrence" || key_l == "repeat" {
+                    if let Some(r) = parse_rule(value) && task.recurrence.is_none() {
+                        task.recurrence = Some(r);
+                        accepted = Some(Slot::Recurrence);
+                    }
+                } else if key_l == "id" {
+                    if !value.is_empty() && value.chars().all(is_id_char) && task.id.is_none() {
+                        task.id = Some(value.to_string());
+                        accepted = Some(Slot::Id);
+                    }
+                } else if (key_l == "dependson" || key_l == "depends_on")
+                    && task.depends_on.is_empty()
+                {
+                    task.depends_on = value
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    if !task.depends_on.is_empty() {
+                        accepted = Some(Slot::Depends);
+                    }
+                }
+                if let Some(slot) = accepted {
+                    spans.push(Span {
+                        slot,
+                        range: at..end,
+                        inline_key: Some(key.trim().to_string()),
+                    });
+                    i = end - body_start;
+                    continue;
                 }
             }
         }
@@ -550,10 +541,10 @@ pub(crate) fn toggle_line(
         )?;
     }
     let mut lines = vec![completed];
-    if let Some(rule) = &task.recurrence {
-        if let Some(next_line) = next_occurrence_line(line, &analysis, rule, today, options)? {
-            lines.push(next_line);
-        }
+    if let Some(rule) = &task.recurrence
+        && let Some(next_line) = next_occurrence_line(line, &analysis, rule, today, options)?
+    {
+        lines.push(next_line);
     }
     Ok(Toggled { lines })
 }
