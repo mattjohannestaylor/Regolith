@@ -182,9 +182,10 @@ pub fn local_view(data: &GraphData, centre: &str, depth: u32, direction: Directi
                     _ => None,
                 };
                 if let Some(other) = step
-                    && reached.insert(other.clone()) {
-                        next.push(other.clone());
-                    }
+                    && reached.insert(other.clone())
+                {
+                    next.push(other.clone());
+                }
             }
         }
         if next.is_empty() {
@@ -257,7 +258,7 @@ impl Fit {
     }
 
     /// The view position of a layout point, in pixels from the view's top left.
-    pub fn to_view(&self, p: Point) -> (f32, f32) {
+    pub fn to_view(self, p: Point) -> (f32, f32) {
         (
             (p.x - self.centre.x) * self.scale + self.half_width,
             (p.y - self.centre.y) * self.scale + self.half_height,
@@ -266,7 +267,7 @@ impl Fit {
 
     /// The layout point under a view position: the inverse of `to_view`.
     #[cfg_attr(not(test), allow(dead_code))] // the window does not use it yet; the tests do
-    pub fn to_layout(&self, x: f32, y: f32) -> Point {
+    pub fn to_layout(self, x: f32, y: f32) -> Point {
         Point {
             x: (x - self.half_width) / self.scale + self.centre.x,
             y: (y - self.half_height) / self.scale + self.centre.y,

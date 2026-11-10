@@ -1722,9 +1722,12 @@ fn req_qry_11_a_saved_view_is_the_filter_and_a_missing_view_lists_the_saved_ones
 }
 
 // A vault in memory that counts every file read, to show that queries read none.
+/// Path to (bytes, modified time in ms).
+type MemFiles = BTreeMap<String, (Vec<u8>, i128)>;
+
 #[derive(Clone, Default)]
 struct MemorySource {
-    files: Arc<Mutex<BTreeMap<String, (Vec<u8>, i128)>>>,
+    files: Arc<Mutex<MemFiles>>,
     reads: Arc<AtomicUsize>,
 }
 

@@ -509,9 +509,10 @@ mod tests {
                         self_closing: false,
                         ..
                     } = &t
-                        && name == "script" {
-                            tk.skip_content("script");
-                        }
+                        && name == "script"
+                    {
+                        tk.skip_content("script");
+                    }
                     guard += 1;
                     assert!(guard < 10_000);
                 }

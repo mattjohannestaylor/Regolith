@@ -116,7 +116,7 @@ pub fn from_node(root: &PaneNode) -> Panes {
 /// from where it started at `start_ratio`, in a column `total` pixels long. Kept inside the allowed range; a column
 /// with no length changes nothing.
 pub fn ratio_from_drag(start_ratio: f32, delta: f32, total: f32) -> f32 {
-    if !(total > 0.0) || !delta.is_finite() {
+    if total.is_nan() || total <= 0.0 || !delta.is_finite() {
         return clamp_ratio(start_ratio);
     }
     clamp_ratio(start_ratio + delta / total)
@@ -135,6 +135,8 @@ mod tests {
     use regolith_markdown_vault_core::VaultPath;
     use regolith_markdown_workspace::TabLayout;
 
+    // `folds` is a Vec of ranges; one fold is the case under test.
+    #[allow(clippy::single_range_in_vec_init)]
     fn tab(path: &str) -> TabLayout {
         TabLayout {
             path: VaultPath::new(path).expect("a valid path"),

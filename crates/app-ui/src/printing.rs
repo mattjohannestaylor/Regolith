@@ -331,10 +331,7 @@ fn tokens(d: &str) -> Vec<String> {
             if !cur.is_empty() {
                 out.push(std::mem::take(&mut cur));
             }
-        } else if (c == '-' || c == '+') && !cur.is_empty() && !cur.ends_with(['e', 'E']) {
-            out.push(std::mem::take(&mut cur));
-            cur.push(c);
-        } else if c == '.' && cur.contains('.') {
+        } else if ((c == '-' || c == '+') && !cur.is_empty() && !cur.ends_with(['e', 'E'])) || (c == '.' && cur.contains('.')) {
             out.push(std::mem::take(&mut cur));
             cur.push(c);
         } else {

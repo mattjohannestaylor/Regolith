@@ -155,10 +155,11 @@ pub fn generate_note(seed: u64, target_bytes: usize) -> GeneratedNote {
             g.pick_kind(total)
         };
         if let Some(p) = prev
-            && needs_gap(p, kind) {
-                g.out.push('\n');
-                g.stats.blank_lines += 1;
-            }
+            && needs_gap(p, kind)
+        {
+            g.out.push('\n');
+            g.stats.blank_lines += 1;
+        }
         let n = g.emit(kind);
         g.stats.lines[kind.index()] += n;
         g.stats.blocks[kind.index()] += 1;

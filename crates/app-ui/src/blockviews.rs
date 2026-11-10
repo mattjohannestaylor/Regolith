@@ -67,7 +67,7 @@ pub enum CardAction {
     /// Open the row's note, at its heading or task (REQ-QRY-10).
     Open(RowTarget),
     /// Toggle the task by the verified edit (REQ-TASK-6).
-    Toggle(IndexedTask),
+    Toggle(Box<IndexedTask>),
     /// Move the caret to this byte offset of the open note (a `[TOC]` entry).
     Jump(usize),
 }
@@ -212,7 +212,7 @@ fn row_of(view: ViewKind, row: &ResultRow) -> CardRow {
     let (toggle, done) = match (&row.target, view) {
         (Some(RowTarget::Task(task)), ViewKind::Tasks) => {
             let done = task.task.status == 'x' || task.task.status == 'X';
-            (Some(CardAction::Toggle((**task).clone())), done)
+            (Some(CardAction::Toggle(Box::new((**task).clone()))), done)
         }
         _ => (None, false),
     };

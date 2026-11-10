@@ -269,6 +269,8 @@ fn marker_contract_fenced_code() {
     }
 }
 
+// `open_markers` and `close_markers` are Vecs of one range by design: the assertion is about that shape.
+#[allow(clippy::single_range_in_vec_init)]
 #[test]
 fn marker_contract_wikilinks_embeds_tags_and_block_ids() {
     let text = "[[Note#Head|alias]]";
@@ -555,11 +557,14 @@ fn appendix_a9_contained_constructs_are_not_recognized_by_the_scanner() {
 
 // ---- Index-and-export tier: REQ-LNK-1 data, REQ-LNK-5, REQ-LNK-6 -------------------------------
 
+/// One link as the scanner reports it: kind, target, fragment, alias, and the exact source text.
+type LinkRow<'a> = (LinkKind, &'a str, Option<LinkFragment>, Option<&'a str>, &'a str);
+
 #[test]
 fn req_lnk_2_scan_reports_every_link_form_with_its_exact_range() {
     let text = "[[Note]] [[Note|Alias]] [[Note#Heading#Sub]] [[Note#^blk]] [[#Local]] ![[img.png|300]] ![[doc.pdf#page=3]] [t](a%20b.md) [e](https://example.com) ![i](pic.png) [a](<My Note.md>)\n";
     let s = scan(text);
-    let got: Vec<(LinkKind, &str, Option<LinkFragment>, Option<&str>, &str)> = s
+    let got: Vec<LinkRow<'_>> = s
         .links
         .iter()
         .map(|l| {
@@ -572,7 +577,7 @@ fn req_lnk_2_scan_reports_every_link_form_with_its_exact_range() {
             )
         })
         .collect();
-    let expected: Vec<(LinkKind, &str, Option<LinkFragment>, Option<&str>, &str)> = vec![
+    let expected: Vec<LinkRow<'_>> = vec![
         (LinkKind::Wikilink, "Note", None, None, "[[Note]]"),
         (
             LinkKind::Wikilink,

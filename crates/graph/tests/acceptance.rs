@@ -150,10 +150,11 @@ fn reference_local(data: &GraphData, center: &str, depth: u32, direction: Direct
                     None
                 };
                 if let Some(o) = other
-                    && !seen.contains(o) {
-                        seen.push(o.clone());
-                        next.push(o.clone());
-                    }
+                    && !seen.contains(o)
+                {
+                    seen.push(o.clone());
+                    next.push(o.clone());
+                }
             }
         }
         frontier = next;

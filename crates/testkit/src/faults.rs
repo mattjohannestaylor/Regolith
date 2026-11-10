@@ -207,12 +207,13 @@ impl<F: FileSystem> FaultInjectingFs<F> {
             Err(poisoned) => poisoned.into_inner().push(operation.to_string()),
         }
         if let Some(limit) = self.plan.crash_after
-            && n >= limit {
-                self.crashed.store(true, Ordering::SeqCst);
-                return Err(io::Error::other(format!(
-                    "injected crash before {operation} (mutating operation {n})"
-                )));
-            }
+            && n >= limit
+        {
+            self.crashed.store(true, Ordering::SeqCst);
+            return Err(io::Error::other(format!(
+                "injected crash before {operation} (mutating operation {n})"
+            )));
+        }
         Ok(())
     }
 }
