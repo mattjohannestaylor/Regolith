@@ -408,12 +408,13 @@ pub fn sanitize_svg_with(source: &str, max_bytes: usize) -> Result<SanitizedSvg,
     while let Some(token) = tk.next() {
         match token {
             Token::Text(t) => {
-                if let Some(top) = b.stack.last_mut() {
-                    if TEXT_ELEMENTS.contains(&top.tag) && !t.is_empty() {
-                        match top.children.last_mut() {
-                            Some(SvgNode::Text(last)) => last.push_str(&t),
-                            _ => top.children.push(SvgNode::Text(t)),
-                        }
+                if let Some(top) = b.stack.last_mut()
+                    && TEXT_ELEMENTS.contains(&top.tag)
+                    && !t.is_empty()
+                {
+                    match top.children.last_mut() {
+                        Some(SvgNode::Text(last)) => last.push_str(&t),
+                        _ => top.children.push(SvgNode::Text(t)),
                     }
                 }
             }

@@ -78,10 +78,8 @@ impl WorkspaceImpl {
             .sessions
             .get(&sid)
             .is_some_and(|s| s.windows.is_empty());
-        if empty {
-            if let Some(mut s) = self.sessions.remove(&sid) {
-                s.release();
-            }
+        if empty && let Some(mut s) = self.sessions.remove(&sid) {
+            s.release();
         }
         empty
     }

@@ -5,6 +5,51 @@ per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there an
 
 ## Unreleased
 
+## 0.3.9 - 2026-11-10
+
+The nine rustfmt differences and the 27 clippy errors in `blocks` and `workspace` that the owner's 0.3.8 run reported
+(`Logs/`, 2026-11-10 01:05). Written, not compiled, not run (D54). The fmt hunks were applied from the diff rustfmt printed.
+The clippy changes were written by hand and are not rustfmt-formatted by construction, so `cargo fmt --all --check` may
+report new differences in the files below.
+
+### Fixed
+
+- Rustfmt: the nine hunks of `cargo fmt --all --check` in 0.3.8, in `tasks/src/parse.rs`, `vcs/src/git.rs` and `vcs/src/repo.rs`.
+- `crates/workspace/src/instance.rs`: `collapsible_match` (the `vault` arm checks its condition in a match guard).
+- `crates/workspace/src/session.rs`, `workspace_impl.rs`, `blocks/src/block.rs`, `blocks/src/query/eval.rs`,
+  `blocks/src/query/spec.rs`, `blocks/src/sanitize/markup.rs`, `blocks/src/sanitize/svg.rs`, `blocks/src/chart.rs`:
+  `collapsible_if` (12 sites). Nested conditions with no other statement between them are now let chains, outside in.
+- `session.rs`: `clone_on_copy` (three sites; `Option<Fingerprint>` is `Copy`) and `needless_borrow` in `stem`.
+- `blocks/src/chart.rs`: `neg_cmp_op_on_partial_ord` (two sites). `!(x > 0.0)` is now `x.is_nan() || x <= 0.0`, and
+  `!(hi > lo)` is `hi.is_nan() || lo.is_nan() || hi <= lo`. These are the same conditions, including for NaN.
+- `blocks/src/chart.rs`: `needless_range_loop`. The area chart walks `below` with `iter_mut().enumerate()`.
+- `blocks/src/common.rs`: `explicit_auto_deref`.
+- `blocks/src/query/data.rs`: `filter_next`. `filter(..).next_back()` is `rfind(..)`.
+- `blocks/src/query/eval.rs`: `large_enum_variant`. `RowTarget::Task` holds its `IndexedTask` in a `Box`, which shrinks the enum
+  from at least 280 bytes to the size of its largest other variant. The two places that build or match it are updated
+  (`target_of`, and `app-ui/src/blockviews.rs`, which now clones `(**task)`). Matches elsewhere deref automatically.
+- `blocks/src/sanitize/markup.rs`: `type_complexity` (the attribute tuple is `ReadAttrs`), and two `manual_strip` sites
+  (`strip_prefix` of `<!--` and `</`).
+- `blocks/src/sanitize/url.rs`: `manual_is_multiple_of` (`!bytes.len().is_multiple_of(4)`).
+
+### Changed
+
+- `RowTarget::Task` is now `Task(Box<IndexedTask>)`. This is a public type in the `blocks` crate. Nothing outside the workspace
+  uses it.
+- Workspace version is 0.3.9. The 23 `regolith-markdown-*` entries in `Cargo.lock` follow it.
+
+### Not known yet
+
+- Clippy stops at the first crate with errors in dependency order. `blocks` and `workspace` were the failures in the 0.3.8 run,
+  so crates after them may have lints that have not been reported yet.
+- `req_win_4` passed in the 0.3.8 run, and the classifier reported no real failures. Nothing in this release touches the handoff
+  timing or the git retry, so no test should change its result.
+
+### What to run
+
+Same seven logged commands as 0.3.6 (see that entry). Expected: no fmt diffs, or only in the files listed above; clippy may fail
+in a crate after `blocks` and `workspace`, and that is the next thing to fix.
+
 ## 0.3.8 - 2026-11-10
 
 Every network timeout allows five seconds, and every network operation makes at least four retries with five seconds between

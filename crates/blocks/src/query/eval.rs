@@ -98,7 +98,7 @@ pub enum RowTarget {
         heading: String,
     },
     /// A task: open its note at its line; its checkbox toggles by the verified edit of REQ-TASK-6.
-    Task(IndexedTask),
+    Task(Box<IndexedTask>),
     /// A tag.
     Tag(String),
 }
@@ -689,7 +689,7 @@ fn target_of(row: &RowRef<'_>) -> Option<RowTarget> {
         RowRef::Note(n) => Some(RowTarget::Note {
             path: n.path.clone(),
         }),
-        RowRef::Task(t) => Some(RowTarget::Task(t.indexed.clone())),
+        RowRef::Task(t) => Some(RowTarget::Task(Box::new(t.indexed.clone()))),
         RowRef::Link(l) => Some(RowTarget::Note {
             path: l.source.clone(),
         }),
@@ -708,13 +708,12 @@ fn field_cell(row: &RowRef<'_>, field: &FieldRef, clock: &Clock) -> Cell {
         RowRef::Note(n),
         FieldRef::Std(schema::note::NAME | schema::note::TITLE | schema::note::PATH),
     ) = (row, field)
+        && let Value::Text(t) = &v
     {
-        if let Value::Text(t) = &v {
-            return Cell::Link {
-                text: t.clone(),
-                path: n.path.clone(),
-            };
-        }
+        return Cell::Link {
+            text: t.clone(),
+            path: n.path.clone(),
+        };
     }
     cell_of(v, clock)
 }
@@ -735,11 +734,9 @@ impl Gate<'_> {
             self.partial = true;
             return true;
         }
-        if let Some(limit) = self.budget.max_time {
-            if self.started.elapsed() > limit {
-                self.partial = true;
-                return true;
-            }
+        if let Some(limit) = self.budget.max_time && self.started.elapsed() > limit {
+            self.partial = true;
+            return true;
         }
         false
     }
@@ -1007,37 +1004,37 @@ pub fn evaluate(
                     target: None,
                 });
             }
-            if q.view == ViewKind::Chart {
-                if let (Some(def), false) = (&q.chart, out_rows.is_empty()) {
-                    let label = columns
-                        .first()
-                        .map(|c| column_label(c, kind))
-                        .unwrap_or_default();
-                    let pie_empty = def.chart_type == crate::chart::ChartType::Pie
-                        && chart_values.iter().sum::<f64>() <= 0.0;
-                    let plotted: Vec<f64> = if def.chart_type == crate::chart::ChartType::Pie {
-                        chart_values.iter().map(|v| v.max(0.0)).collect()
-                    } else {
-                        chart_values.clone()
-                    };
-                    if !pie_empty {
-                        result.chart = Some(ChartSpec {
-                            chart_type: def.chart_type,
-                            title: def.title.clone().or_else(|| q.title.clone()),
-                            alt: q.alt.clone(),
-                            x: def.x.clone(),
-                            y: def.y.clone(),
-                            labels: chart_labels,
-                            series: vec![Series {
-                                name: Some(label),
-                                values: plotted,
-                                points: Vec::new(),
-                            }],
-                            legend: def.legend,
-                            height: def.height,
-                            stacked: false,
-                        });
-                    }
+            if q.view == ViewKind::Chart
+                && let (Some(def), false) = (&q.chart, out_rows.is_empty())
+            {
+                let label = columns
+                    .first()
+                    .map(|c| column_label(c, kind))
+                    .unwrap_or_default();
+                let pie_empty = def.chart_type == crate::chart::ChartType::Pie
+                    && chart_values.iter().sum::<f64>() <= 0.0;
+                let plotted: Vec<f64> = if def.chart_type == crate::chart::ChartType::Pie {
+                    chart_values.iter().map(|v| v.max(0.0)).collect()
+                } else {
+                    chart_values.clone()
+                };
+                if !pie_empty {
+                    result.chart = Some(ChartSpec {
+                        chart_type: def.chart_type,
+                        title: def.title.clone().or_else(|| q.title.clone()),
+                        alt: q.alt.clone(),
+                        x: def.x.clone(),
+                        y: def.y.clone(),
+                        labels: chart_labels,
+                        series: vec![Series {
+                            name: Some(label),
+                            values: plotted,
+                            points: Vec::new(),
+                        }],
+                        legend: def.legend,
+                        height: def.height,
+                        stacked: false,
+                    });
                 }
             }
             result.groups = vec![ResultGroup {

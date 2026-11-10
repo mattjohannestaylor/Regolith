@@ -172,13 +172,19 @@ mod tests {
         assert!(is_transient_network_failure(
             "ssh: connect to host example.invalid port 22: Connection timed out"
         ));
-        assert!(is_transient_network_failure("fatal: the remote end hung up unexpectedly"));
+        assert!(is_transient_network_failure(
+            "fatal: the remote end hung up unexpectedly"
+        ));
     }
 
     #[test]
     fn an_authentication_failure_or_a_rejected_push_is_not_retried() {
-        assert!(!is_transient_network_failure("remote: Permission denied (publickey)."));
-        assert!(!is_transient_network_failure("fatal: Authentication failed for 'https://x/r.git/'"));
+        assert!(!is_transient_network_failure(
+            "remote: Permission denied (publickey)."
+        ));
+        assert!(!is_transient_network_failure(
+            "fatal: Authentication failed for 'https://x/r.git/'"
+        ));
         assert!(!is_transient_network_failure(
             " ! [rejected]        main -> main (non-fast-forward)"
         ));

@@ -45,6 +45,9 @@ fn is_name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ':' || c == '.'
 }
 
+/// The attributes of a start tag, whether it was self-closing, and how many were dropped.
+type ReadAttrs = (Vec<(String, String)>, bool, usize);
+
 impl<'a> Tokenizer<'a> {
     pub(crate) fn new(src: &'a str, mode: Mode) -> Self {
         Tokenizer { src, pos: 0, mode }
@@ -123,7 +126,7 @@ impl<'a> Tokenizer<'a> {
     }
 
     /// Read attributes up to and including the closing `>`. `None` when the tag never ends.
-    fn read_attrs(&mut self) -> Option<(Vec<(String, String)>, bool, usize)> {
+    fn read_attrs(&mut self) -> Option<ReadAttrs> {
         let mut attrs: Vec<(String, String)> = Vec::new();
         let mut dropped = 0usize;
         let mut self_closing = false;
@@ -206,8 +209,8 @@ impl Iterator for Tokenizer<'_> {
                 self.pos += end;
                 return Some(Token::Text(text));
             }
-            if rest.starts_with("<!--") {
-                match rest[4..].find("-->") {
+            if let Some(after) = rest.strip_prefix("<!--") {
+                match after.find("-->") {
                     Some(i) => self.pos += 4 + i + 3,
                     None => self.pos = self.src.len(),
                 }
@@ -226,21 +229,21 @@ impl Iterator for Tokenizer<'_> {
             if rest.starts_with("<!") || rest.starts_with("<?") {
                 if self.mode == Mode::Xml && rest.starts_with("<!") {
                     // A DOCTYPE with an internal subset ends at `]>`; entities are never expanded.
-                    if let Some(open) = rest.find('[') {
-                        if rest.find('>').is_none_or(|gt| open < gt) {
-                            match rest.find("]>") {
-                                Some(i) => self.pos += i + 2,
-                                None => self.pos = self.src.len(),
-                            }
-                            continue;
+                    if let Some(open) = rest.find('[')
+                        && rest.find('>').is_none_or(|gt| open < gt)
+                    {
+                        match rest.find("]>") {
+                            Some(i) => self.pos += i + 2,
+                            None => self.pos = self.src.len(),
                         }
+                        continue;
                     }
                 }
                 self.skip_past_gt();
                 continue;
             }
             if rest.starts_with("</") {
-                let after = rest[2..].chars().next();
+                let after = rest.strip_prefix("</").and_then(|r| r.chars().next());
                 if after.is_some_and(|c| c.is_ascii_alphabetic()) {
                     self.pos += 2;
                     let name = self.read_tag_name();

@@ -13,7 +13,8 @@ use regolith_markdown_vault_core::VaultPath;
 
 use crate::contract::*;
 use crate::git::{
-    Git, NET_ATTEMPTS, NET_RETRY_DELAY, Out, failure, find_on_path, is_transient_network_failure, missing_hint,
+    Git, NET_ATTEMPTS, NET_RETRY_DELAY, Out, failure, find_on_path, is_transient_network_failure,
+    missing_hint,
 };
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -457,7 +458,10 @@ impl Repo {
         let mut attempt = 1;
         loop {
             let out = self.net_git()?.env("LC_ALL", "C").run(args)?;
-            self.record(&format!("{} (try {attempt} of {NET_ATTEMPTS})", args.join(" ")), &out);
+            self.record(
+                &format!("{} (try {attempt} of {NET_ATTEMPTS})", args.join(" ")),
+                &out,
+            );
             if out.ok || attempt >= NET_ATTEMPTS || !is_transient_network_failure(&out.stderr) {
                 return Ok(out);
             }

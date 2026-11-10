@@ -235,8 +235,7 @@ impl QueryData for IndexData<'_> {
                     .or_insert_with(|| self.index.headings(&t.path));
                 let heading = hs
                     .iter()
-                    .filter(|h| h.range.start <= t.line_start)
-                    .next_back()
+                    .rfind(|h| h.range.start <= t.line_start)
                     .map(|h| h.text.clone());
                 let (folder, name, _) = split_path(&t.path);
                 TaskItem {

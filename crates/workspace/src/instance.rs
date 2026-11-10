@@ -57,10 +57,8 @@ fn decode(text: &str) -> Option<LaunchRequest> {
         let (k, v) = line.split_once('=')?;
         match k {
             "new_window" => new_window = v == "true",
-            "vault" => {
-                if !v.is_empty() {
-                    vault = Some(PathBuf::from(unhex(v)?));
-                }
+            "vault" if !v.is_empty() => {
+                vault = Some(PathBuf::from(unhex(v)?));
             }
             _ => {}
         }

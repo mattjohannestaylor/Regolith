@@ -270,7 +270,9 @@ fn analyze(line: &str) -> Option<Analysis> {
                     }
                 }
                 let text = body[ts..te].trim_end();
-                if task.recurrence.is_none() && let Some(r) = parse_rule(text) {
+                if task.recurrence.is_none()
+                    && let Some(r) = parse_rule(text)
+                {
                     task.recurrence = Some(r);
                     spans.push(Span {
                         slot: Slot::Recurrence,
@@ -332,7 +334,9 @@ fn analyze(line: &str) -> Option<Analysis> {
                     continue;
                 }
             }
-        } else if c == '[' && let Some(close) = body[i..].find(']') {
+        } else if c == '['
+            && let Some(close) = body[i..].find(']')
+        {
             let inner = &body[i + 1..i + close];
             if let Some((key, value)) = inner.split_once("::") {
                 let key_l = key.trim().to_lowercase();
@@ -340,16 +344,22 @@ fn analyze(line: &str) -> Option<Analysis> {
                 let end = body_start + i + close + 1;
                 let mut accepted: Option<Slot> = None;
                 if let Some(field) = field_by_name(&key_l) {
-                    if let Some(d) = parse_date(value) && set_date(&mut task, field, d) {
+                    if let Some(d) = parse_date(value)
+                        && set_date(&mut task, field, d)
+                    {
                         accepted = Some(Slot::Date(field));
                     }
                 } else if key_l == "priority" {
-                    if let Some(p) = priority_by_word(value) && task.priority.is_none() {
+                    if let Some(p) = priority_by_word(value)
+                        && task.priority.is_none()
+                    {
                         task.priority = Some(p);
                         accepted = Some(Slot::Priority);
                     }
                 } else if key_l == "recurrence" || key_l == "repeat" {
-                    if let Some(r) = parse_rule(value) && task.recurrence.is_none() {
+                    if let Some(r) = parse_rule(value)
+                        && task.recurrence.is_none()
+                    {
                         task.recurrence = Some(r);
                         accepted = Some(Slot::Recurrence);
                     }

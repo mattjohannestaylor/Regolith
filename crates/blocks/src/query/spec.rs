@@ -414,10 +414,8 @@ pub fn query_from_yaml_with_default(
     // `from` first: every other key is checked against its fields.
     let from = entries.iter().find(|e| e.key == "from");
     let Some(from) = from else {
-        if let Some(first) = entries.first() {
-            if !QUERY_KEYS.contains(&first.key.as_str()) {
-                return Err(unknown_key(first, &QUERY_KEYS));
-            }
+        if let Some(first) = entries.first() && !QUERY_KEYS.contains(&first.key.as_str()) {
+            return Err(unknown_key(first, &QUERY_KEYS));
         }
         return Err(BlockError::at(
             root,

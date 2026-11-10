@@ -136,7 +136,7 @@ fn io_err(e: std::io::Error) -> WorkspaceError {
 
 fn stem(path: &VaultPath) -> String {
     let name = path.file_name();
-    name.strip_suffix(".md").unwrap_or(&name).to_string()
+    name.strip_suffix(".md").unwrap_or(name).to_string()
 }
 
 fn map_offset(deltas: &[regolith_markdown_editor_core::EditDelta], offset: usize) -> usize {
@@ -447,7 +447,7 @@ impl SessionImpl {
             dirty: d.editor.is_dirty(),
             unsaved_new: d.unsaved_new,
             in_conflict: d.conflict.is_some(),
-            disk: d.fingerprint.clone(),
+            disk: d.fingerprint,
             views: self.views.values().filter(|v| v.doc == id).count(),
         })
     }
@@ -504,7 +504,7 @@ impl SessionImpl {
                 d.unsaved_new,
                 d.path.clone(),
                 d.editor.to_bytes(),
-                d.fingerprint.clone(),
+                d.fingerprint,
             )
         };
         if !dirty {
@@ -671,11 +671,12 @@ impl Session for SessionImpl {
             return Ok(Vec::new());
         }
         let mut due: Vec<SnapshotTrigger> = Vec::new();
-        if let Some(since) = self.blur_since {
-            if !self.blur_fired && now_ms >= since + self.options.blur_debounce_ms {
-                self.blur_fired = true;
-                due.push(SnapshotTrigger::FocusLost);
-            }
+        if let Some(since) = self.blur_since
+            && !self.blur_fired
+            && now_ms >= since + self.options.blur_debounce_ms
+        {
+            self.blur_fired = true;
+            due.push(SnapshotTrigger::FocusLost);
         }
         if self.changes_pending {
             let since = *self.idle_since.get_or_insert(now_ms);
@@ -869,20 +870,21 @@ impl Session for SessionImpl {
             } else {
                 IndexChange::Upsert(path.as_str().to_string())
             });
-            if !removed {
-                if let Some((id, d)) = self.docs.iter().find(|(_, d)| d.path == path) {
-                    if d.conflict.is_none() && !d.editor.is_dirty() && !d.unsaved_new {
-                        let disk_differs = match (self.vault.read(&path), &d.fingerprint) {
-                            (Ok(note), Some(fp)) => {
-                                note.fingerprint.hash != fp.hash || note.fingerprint.size != fp.size
-                            }
-                            (Ok(_), None) => true,
-                            (Err(_), _) => false,
-                        };
-                        if disk_differs {
-                            reload.push(*id);
-                        }
+            if !removed
+                && let Some((id, d)) = self.docs.iter().find(|(_, d)| d.path == path)
+                && d.conflict.is_none()
+                && !d.editor.is_dirty()
+                && !d.unsaved_new
+            {
+                let disk_differs = match (self.vault.read(&path), &d.fingerprint) {
+                    (Ok(note), Some(fp)) => {
+                        note.fingerprint.hash != fp.hash || note.fingerprint.size != fp.size
                     }
+                    (Ok(_), None) => true,
+                    (Err(_), _) => false,
+                };
+                if disk_differs {
+                    reload.push(*id);
                 }
             }
             self.emit(SessionEvent::FileChanged(path));
@@ -977,7 +979,7 @@ impl Session for SessionImpl {
                     if d.unsaved_new {
                         None
                     } else {
-                        d.fingerprint.clone()
+                        d.fingerprint
                     },
                 )
             })

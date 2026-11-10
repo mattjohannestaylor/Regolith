@@ -212,7 +212,7 @@ fn row_of(view: ViewKind, row: &ResultRow) -> CardRow {
     let (toggle, done) = match (&row.target, view) {
         (Some(RowTarget::Task(task)), ViewKind::Tasks) => {
             let done = task.task.status == 'x' || task.task.status == 'X';
-            (Some(CardAction::Toggle(task.clone())), done)
+            (Some(CardAction::Toggle((**task).clone())), done)
         }
         _ => (None, false),
     };

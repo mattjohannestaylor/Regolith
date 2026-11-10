@@ -124,7 +124,7 @@ pub fn closest<'a>(word: &str, known: &[&'a str]) -> Option<&'a str> {
     known
         .iter()
         .map(|k| (edit_distance(&folded, k), *k))
-        .filter(|(d, k)| *d <= limit || related(*k))
+        .filter(|(d, k)| *d <= limit || related(k))
         .min_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(b.1)))
         .map(|(_, k)| k)
 }

@@ -326,13 +326,11 @@ pub fn chart_from_yaml(root: &Yaml) -> Result<ChartSpec, BlockError> {
         }
     }
     for (axis, name) in [(&spec.x, "x"), (&spec.y, "y")] {
-        if let (Some(lo), Some(hi)) = (axis.min, axis.max) {
-            if lo >= hi {
-                return Err(BlockError::at(
-                    root,
-                    format!("{name}.min must be less than {name}.max"),
-                ));
-            }
+        if let (Some(lo), Some(hi)) = (axis.min, axis.max) && lo >= hi {
+            return Err(BlockError::at(
+                root,
+                format!("{name}.min must be less than {name}.max"),
+            ));
         }
     }
     Ok(spec)
@@ -492,7 +490,7 @@ pub fn summary(spec: &ChartSpec) -> String {
 /// which `[lo, hi]` needs no more than 8 ticks (4 to 8 in practice).
 pub fn nice_step(lo: f64, hi: f64, target: usize) -> f64 {
     let range = hi - lo;
-    if !(range > 0.0) || !range.is_finite() {
+    if range.is_nan() || range <= 0.0 || !range.is_finite() {
         return 1.0;
     }
     let max_ticks = if target > 6 { target + 2 } else { 8 };
@@ -534,7 +532,7 @@ fn axis_range(dmin: f64, dmax: f64, axis: &Axis, include_zero: bool) -> (f64, f6
         lo = lo.min(0.0);
         hi = hi.max(0.0);
     }
-    if !(hi > lo) {
+    if hi.is_nan() || lo.is_nan() || hi <= lo {
         lo -= 1.0;
         hi += 1.0;
         if include_zero && dmin >= 0.0 {
@@ -1061,10 +1059,10 @@ pub fn render_chart(spec: &ChartSpec, theme: &ChartTheme, width: u32) -> ChartSv
                 for (i, s) in spec.series.iter().enumerate() {
                     let mut top_pts = Vec::new();
                     let mut base_pts = Vec::new();
-                    for c in 0..n_cat {
+                    for (c, below_c) in below.iter_mut().enumerate() {
                         let v = s.values.get(c).copied().unwrap_or(0.0);
                         let (lo_v, hi_v) = if stacked {
-                            (below[c], below[c] + v)
+                            (*below_c, *below_c + v)
                         } else {
                             (0.0, v)
                         };
@@ -1080,7 +1078,7 @@ pub fn render_chart(spec: &ChartSpec, theme: &ChartTheme, width: u32) -> ChartSv
                             coord(ymap(lo_v.clamp(ylo, yhi)))
                         ));
                         if stacked {
-                            below[c] += v;
+                            *below_c += v;
                         }
                     }
                     base_pts.reverse();
