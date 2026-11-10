@@ -118,7 +118,7 @@ fn reference_filter(data: &GraphData, f: &Filter) -> GraphData {
         .filter(|e| {
             f.edge_kinds
                 .as_ref()
-                .map_or(true, |kinds| kinds.contains(&e.kind))
+                .is_none_or(|kinds| kinds.contains(&e.kind))
         })
         .cloned()
         .collect();
@@ -149,12 +149,11 @@ fn reference_local(data: &GraphData, center: &str, depth: u32, direction: Direct
                 } else {
                     None
                 };
-                if let Some(o) = other {
-                    if !seen.contains(o) {
+                if let Some(o) = other
+                    && !seen.contains(o) {
                         seen.push(o.clone());
                         next.push(o.clone());
                     }
-                }
             }
         }
         frontier = next;

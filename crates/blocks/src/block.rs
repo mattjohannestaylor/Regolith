@@ -466,7 +466,9 @@ impl RefreshPlan {
             self.day = day;
             fire = true;
         }
-        if let Some(t) = self.last_change_ms && now_ms.saturating_sub(t) >= QUERY_DEBOUNCE_MS {
+        if let Some(t) = self.last_change_ms
+            && now_ms.saturating_sub(t) >= QUERY_DEBOUNCE_MS
+        {
             self.last_change_ms = None;
             fire = true;
         }

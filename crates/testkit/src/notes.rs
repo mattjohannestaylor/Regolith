@@ -154,12 +154,11 @@ pub fn generate_note(seed: u64, target_bytes: usize) -> GeneratedNote {
         } else {
             g.pick_kind(total)
         };
-        if let Some(p) = prev {
-            if needs_gap(p, kind) {
+        if let Some(p) = prev
+            && needs_gap(p, kind) {
                 g.out.push('\n');
                 g.stats.blank_lines += 1;
             }
-        }
         let n = g.emit(kind);
         g.stats.lines[kind.index()] += n;
         g.stats.blocks[kind.index()] += 1;
@@ -210,7 +209,7 @@ struct Gen {
 
 impl Gen {
     fn word(&mut self) -> &'static str {
-        *self.rng.pick(WORDS)
+        self.rng.pick(WORDS)
     }
 
     fn words(&mut self, count: usize) -> String {
@@ -301,7 +300,7 @@ impl Gen {
             1 | 2 => 2,
             _ => 3,
         };
-        let with_link = self.paragraph_counter % 5 == 0;
+        let with_link = self.paragraph_counter.is_multiple_of(5);
         let needed = wanted + usize::from(with_link);
         let mut chosen: Vec<usize> = Vec::new();
         while chosen.len() < needed {

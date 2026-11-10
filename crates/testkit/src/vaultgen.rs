@@ -82,7 +82,7 @@ fn folder_of(i: usize) -> String {
 /// The path of note `i`: every fiftieth note is at the root, the rest in one of three folder depths.
 pub fn note_path(i: usize) -> String {
     let stem = note_stem(i);
-    if i % 50 == 0 {
+    if i.is_multiple_of(50) {
         format!("{stem}.md")
     } else {
         format!("{}/{stem}.md", folder_of(i))
@@ -213,7 +213,7 @@ impl VaultSpec {
         let mut rng = Rng::derive(self.seed, &format!("vault-note-{i}"));
         let stem = note_stem(i);
         let mut s = String::new();
-        if i % 5 == 0 {
+        if i.is_multiple_of(5) {
             let tag_a = *rng.pick(TAGS);
             let tag_b = *rng.pick(TAGS);
             let status = if rng.chance(1, 2) { "open" } else { "done" };
@@ -242,13 +242,13 @@ impl VaultSpec {
             }
             s.push(' ');
             s.push_str(&words(&mut rng, 6));
-            if p % 3 == 0 && i % 3 == 0 {
+            if p % 3 == 0 && i.is_multiple_of(3) {
                 let tag = *rng.pick(TAGS);
                 s.push_str(&format!(" #{tag}"));
             }
             s.push_str("\n\n");
         }
-        if i % 4 == 0 {
+        if i.is_multiple_of(4) {
             for t in 0..rng.range_inclusive(1, 3) {
                 let month = rng.range_inclusive(1, 12);
                 let day = rng.range_inclusive(1, 28);
@@ -266,10 +266,10 @@ impl VaultSpec {
             }
             s.push('\n');
         }
-        if self.image_every > 0 && i % self.image_every == 0 {
+        if self.image_every > 0 && i.is_multiple_of(self.image_every) {
             s.push_str(&format!("![[img-{:04}.png|300]]\n\n", i / self.image_every));
         }
-        if self.pdf_every > 0 && i % self.pdf_every == 0 {
+        if self.pdf_every > 0 && i.is_multiple_of(self.pdf_every) {
             s.push_str(&format!(
                 "See [[doc-{:03}.pdf#page=1]].\n\n",
                 i / self.pdf_every
@@ -281,7 +281,7 @@ impl VaultSpec {
         if i % 97 == 3 {
             s.push_str(&format!("\u{645}\u{631}\u{62D}\u{628}\u{627} \u{628}\u{627}\u{644}\u{639}\u{627}\u{644}\u{645} {i}\n\n"));
         }
-        if i % 31 == 0 {
+        if i.is_multiple_of(31) {
             s.push_str(&format!("Unresolved: [[Missing Note {i}]]\n"));
         }
         VaultFile {

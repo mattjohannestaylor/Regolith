@@ -880,7 +880,7 @@ fn req_blk_15_parsers_and_sanitizers_never_panic_and_finish_in_bounded_time() {
     for round in 0..4000 {
         let mut s = String::new();
         for _ in 0..rng.range_inclusive(1, 60) {
-            s.push_str(*rng.pick(&pieces));
+            s.push_str(rng.pick(&pieces));
         }
         let _ = regolith_markdown_syntax::parse_yaml(&s);
         let ctx = RenderContext {

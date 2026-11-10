@@ -26,14 +26,14 @@ fn all_nodes(snap: &dyn SyntaxSnapshot) -> Vec<&Node> {
         .collect()
 }
 
-fn nodes_of<'a>(snap: &'a dyn SyntaxSnapshot, kind: NodeKind) -> Vec<&'a Node> {
+fn nodes_of(snap: &dyn SyntaxSnapshot, kind: NodeKind) -> Vec<&Node> {
     all_nodes(snap)
         .into_iter()
         .filter(|n| n.kind == kind)
         .collect()
 }
 
-fn only<'a>(snap: &'a dyn SyntaxSnapshot, kind: NodeKind) -> &'a Node {
+fn only(snap: &dyn SyntaxSnapshot, kind: NodeKind) -> &Node {
     let found = nodes_of(snap, kind);
     assert_eq!(
         found.len(),
@@ -946,7 +946,7 @@ fn req_blk_11_hostile_yaml_never_panics_and_finishes_quickly() {
         let n = rng.range_inclusive(1, 60);
         let mut s = String::new();
         for _ in 0..n {
-            s.push_str(*rng.pick(&pieces));
+            s.push_str(rng.pick(&pieces));
         }
         let _ = parse_yaml(&s);
     }

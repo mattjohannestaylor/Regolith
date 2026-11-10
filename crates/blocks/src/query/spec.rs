@@ -414,7 +414,9 @@ pub fn query_from_yaml_with_default(
     // `from` first: every other key is checked against its fields.
     let from = entries.iter().find(|e| e.key == "from");
     let Some(from) = from else {
-        if let Some(first) = entries.first() && !QUERY_KEYS.contains(&first.key.as_str()) {
+        if let Some(first) = entries.first()
+            && !QUERY_KEYS.contains(&first.key.as_str())
+        {
             return Err(unknown_key(first, &QUERY_KEYS));
         }
         return Err(BlockError::at(
@@ -1488,7 +1490,7 @@ mod tests {
                 .message
                 .contains("at most 8")
         );
-        let nine = format!("from: notes\nsort: [{}]\n", vec!["name"; 9].join(", "));
+        let nine = format!("from: notes\nsort: [{}]\n", ["name"; 9].join(", "));
         assert!(err(&nine).message.contains("at most 8"));
     }
 

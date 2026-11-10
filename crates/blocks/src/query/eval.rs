@@ -734,7 +734,9 @@ impl Gate<'_> {
             self.partial = true;
             return true;
         }
-        if let Some(limit) = self.budget.max_time && self.started.elapsed() > limit {
+        if let Some(limit) = self.budget.max_time
+            && self.started.elapsed() > limit
+        {
             self.partial = true;
             return true;
         }

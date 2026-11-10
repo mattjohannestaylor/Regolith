@@ -181,11 +181,10 @@ pub fn local_view(data: &GraphData, centre: &str, depth: u32, direction: Directi
                     Direction::Both if e.to == *id => Some(&e.from),
                     _ => None,
                 };
-                if let Some(other) = step {
-                    if reached.insert(other.clone()) {
+                if let Some(other) = step
+                    && reached.insert(other.clone()) {
                         next.push(other.clone());
                     }
-                }
             }
         }
         if next.is_empty() {

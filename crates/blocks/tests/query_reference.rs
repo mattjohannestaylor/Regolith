@@ -269,7 +269,7 @@ impl TC {
             0 => TC::DueBefore(rng.range_inclusive(0, 60) as i64 - 30),
             1 => TC::DueNone,
             2 => TC::PrioGte(rng.range_inclusive(1, 5) as u8),
-            3 => TC::Status(*rng.pick(&["open", "done", "cancelled"])),
+            3 => TC::Status(rng.pick(&["open", "done", "cancelled"])),
             4 => TC::TagHas(rng.pick(&TAG_POOL).to_string()),
             _ => TC::TextContains(rng.pick(&WORDS).to_string()),
         }

@@ -326,7 +326,9 @@ pub fn chart_from_yaml(root: &Yaml) -> Result<ChartSpec, BlockError> {
         }
     }
     for (axis, name) in [(&spec.x, "x"), (&spec.y, "y")] {
-        if let (Some(lo), Some(hi)) = (axis.min, axis.max) && lo >= hi {
+        if let (Some(lo), Some(hi)) = (axis.min, axis.max)
+            && lo >= hi
+        {
             return Err(BlockError::at(
                 root,
                 format!("{name}.min must be less than {name}.max"),

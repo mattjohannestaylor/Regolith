@@ -976,11 +976,7 @@ impl Session for SessionImpl {
                 (
                     d.path.clone(),
                     d.editor.to_bytes(),
-                    if d.unsaved_new {
-                        None
-                    } else {
-                        d.fingerprint
-                    },
+                    if d.unsaved_new { None } else { d.fingerprint },
                 )
             })
             .collect();
