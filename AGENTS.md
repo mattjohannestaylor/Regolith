@@ -79,4 +79,7 @@ starts, the older ones are deleted whole. The application's own logs (`regolith-
 
 ## Owner's logs (standing rule, 2026-11-10)
 
+Every command block the agent gives the owner starts with `git add -A` and then `git commit -m "<version>"`, with the
+version being the release the block tests. The third line is the `export REGOLITH_RUN` line.
+
 When the owner sends back a `Logs/` folder or zip, the agent reads every log first. Then it makes a patch release with every fix the logs show applied: the version bumped in `Cargo.toml`, the 23 `regolith-markdown-*` entries of `Cargo.lock`, the README status heading and the HANDOFF version line; a `CHANGELOG.md` entry that says what changed, what the logs verify (only what they show), and what is not known; and a repacked repository zip. No log is ignored, and no fix waits for a separate request.
