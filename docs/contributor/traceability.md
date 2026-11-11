@@ -17,7 +17,7 @@ Test names start with `req_<area>_<n>_`; that prefix is what ties a test to its 
 | REQ-BLK-7 | executable | blocks | `req_blk_7_a_block_reaches_no_network_and_no_file_but_the_images_it_names`, `req_blk_7b_drawing_every_kind_leaves_the_vault_tree_and_the_note_byte_identical` |
 | REQ-BLK-8 | executable | blocks | `req_blk_8_html_is_sanitized_against_the_allowlist_and_what_was_removed_is_counted`, `req_blk_8b_an_svg_embedded_in_img_counts_what_its_nested_sanitizer_removed`, `req_blk_8b_the_removal_badge_counts_what_was_removed_and_is_absent_when_nothing_was`, `req_blk_8c_a_sanitized_block_is_laid_out_and_the_removed_parts_never_reach_the_layout` |
 | REQ-BLK-9 | executable | blocks | `req_blk_9_svg_is_sanitized_with_no_scripts_animation_foreign_objects_or_external_references` |
-| REQ-BLK-10 | executable | app-ui, blocks | `req_blk_10_a_chart_is_deterministic_and_takes_its_colors_from_the_theme`, `req_blk_10b_golden_sanitized_svg_is_compared_when_present_and_is_idempotent`, `req_blk_10c_golden_sanitized_html_tree_and_its_layout_are_compared_when_present`, `req_blk_10d_an_html_block_is_a_picture_of_its_layout_and_its_removals_are_badged` |
+| REQ-BLK-10 | executable | app-ui, blocks | `req_blk_10_a_chart_is_deterministic_and_takes_its_colors_from_the_theme`, `req_blk_10b_golden_sanitized_svg_is_compared_when_present_and_is_idempotent`, `req_blk_10c_golden_sanitized_html_tree_and_its_layout_are_compared_when_present`, `req_blk_10d_an_html_block_is_a_picture_of_its_layout_and_its_removals_are_badged`, `req_blk_10e_a_picture_card_is_as_tall_as_its_picture_and_a_chart_is_drawn_in_ink_that_shows_on_the_page` |
 | REQ-BLK-11 | executable | blocks, md-syntax | `req_blk_11_anchors_aliases_tags_merge_keys_documents_tabs_duplicates_depth_and_size_are_errors_with_a_line_and_column`, `req_blk_11_hostile_yaml_never_panics_and_finishes_quickly`, `req_blk_11_the_yaml_subset_accepts_the_documented_forms`, `req_blk_11c_yaml_anchors_aliases_and_tags_are_refused_with_a_position` |
 | REQ-BLK-12 | executable | blocks | `req_blk_12_a_failing_block_shows_message_position_and_source_and_nothing_else_fails` |
 | REQ-BLK-13 | executable | blocks | `req_blk_13_every_block_has_a_text_alternative_and_query_results_are_rows_with_counts`, `req_blk_13b_a_title_or_alt_key_replaces_the_generated_summary`, `req_blk_13c_each_kind_exposes_the_role_of_its_text_alternative` |
@@ -121,7 +121,7 @@ Test names start with `req_<area>_<n>_`; that prefix is what ties a test to its 
 | REQ-QRY-6 | executable | blocks | `req_qry_6_views_truncation_notice_and_the_empty_text` |
 | REQ-QRY-7 | executable | app-model, blocks | `req_qry_7_limits_budgets_and_cancellation`, `req_qry_7_the_default_limit_follows_the_setting_when_no_limit_is_given`, `req_qry_7_the_query_default_limit_is_read_through_the_settings_layers` |
 | REQ-QRY-8 | executable | blocks | `req_qry_8_a_result_is_a_pure_function_of_the_query_the_data_and_the_clock` |
-| REQ-QRY-9 | executable | blocks | `req_qry_9_results_refresh_250_ms_after_the_last_index_change_and_when_the_day_changes`, `req_qry_9b_a_midnight_rollover_refreshes_a_today_query_with_a_fake_clock` |
+| REQ-QRY-9 | executable | app-ui, blocks | `req_qry_9_results_refresh_250_ms_after_the_last_index_change_and_when_the_day_changes`, `req_qry_9b_a_midnight_rollover_refreshes_a_today_query_with_a_fake_clock`, `req_qry_9c_a_query_card_reads_a_copy_of_the_index_and_is_drawn_again_when_the_index_changes` |
 | REQ-QRY-10 | executable | app-ui, blocks | `req_qry_10_a_row_names_where_a_click_goes_and_a_task_toggle_is_the_verified_edit`, `req_qry_10c_a_row_of_a_query_card_has_an_open_action_for_its_note`, `req_qry_10b_pending` |
 | REQ-QRY-11 | executable | blocks | `req_qry_11_a_saved_view_is_the_filter_and_a_missing_view_lists_the_saved_ones` |
 | REQ-QRY-12 | executable | blocks | `req_qry_12_a_query_reads_only_the_index_never_a_note_body_or_a_file` |
@@ -237,7 +237,7 @@ Informational: which test files mention each AC or INV ID in a name, comment or 
 | AC-SRCH-3 | - |
 | AC-SRCH-4 | index |
 | AC-SRCH-5 | - |
-| AC-VIS-1 | - |
+| AC-VIS-1 | app-ui |
 | AC-VIS-2 | - |
 | AC-VIS-3 | - |
 | AC-VIS-4 | - |
@@ -253,20 +253,20 @@ Informational: which test files mention each AC or INV ID in a name, comment or 
 | AC-WIN-5 | app-ui, workspace |
 | AC-WIN-6 | app-ui, workspace |
 | INV-ARCH-1 | cli, editor-core |
-| INV-ATOMIC | - |
+| INV-ATOMIC | vault-core |
 | INV-BLK-1 | blocks |
 | INV-BLK-2 | blocks |
 | INV-ED-1 | editor-core |
-| INV-ED-2 | - |
-| INV-ED-3 | - |
-| INV-ED-4 | - |
+| INV-ED-2 | editor-core |
+| INV-ED-3 | editor-core |
+| INV-ED-4 | editor-core |
 | INV-ED-5 | editor-core |
 | INV-ED-6 | - |
 | INV-GIT-1 | vcs |
 | INV-HTML | - |
 | INV-INDEX | - |
 | INV-NOWRITE | cli, vault-core, workspace |
-| INV-PERF | - |
+| INV-PERF | graph |
 | INV-QRY-1 | - |
 | INV-RT | editor-core, md-transforms, tasks, text-buffer |
 | INV-RT-1 | editor-core, text-buffer |
@@ -283,6 +283,7 @@ Contract-level tests (the marker contract of 5.4, display-map invariants, Append
 - `app-ui`: `app_log_keeps_the_newest_runs_and_never_overwrites_a_file`
 - `app-ui`: `app_log_never_records_what_is_typed`
 - `app-ui`: `app_log_writes_one_flushed_line_per_event_in_a_logs_folder`
+- `app-ui`: `every_test_vault_page_is_drawn_and_saved`
 - `cli`: `cli_a_bad_command_line_is_a_usage_error_with_a_reason`
 - `cli`: `cli_a_usage_error_exits_2_and_a_missing_vault_exits_3`
 - `cli`: `cli_every_command_is_parsed`

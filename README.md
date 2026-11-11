@@ -43,17 +43,14 @@ Version 0.1.2 compiled and its tests ran on rustc 1.92 (checked once on Linux). 
 - Every crate in this workspace is GPL-3.0-or-later (`LICENSE-GPL-3.0-or-later`), per D102.
 - Code forked from zorite-editor, zorite-markdown and gpui-bidi (MIT, Will Lehnertz) keeps its MIT notices in
   `crates/editor-engine/licenses/`.
-## Status (0.3.27)
+## Status (0.3.28)
 
-Repository tasks are a Rust crate now: `cargo xtask logged COMMAND` keeps a log of any command in `Logs/` (see
-`crates/xtask`). The shell scripts it replaces are removed. Written, not compiled, not run.
+Repository tasks are a Rust crate: `cargo xtask logged COMMAND` keeps a log of any command in `Logs/` (see
+`crates/xtask`). The authoring sessions do not run cargo (D54); the owner's logs are the only check.
 
-
-Rich blocks (charts, sanitized SVG and HTML, query blocks) are written for the window, the print pipeline and the
-block cards. The owner's `cargo test --workspace --no-fail-fast` on 0.2.3 (2026-11-02) ran 948 tests to a pass, 23
-Gate 0 stubs that fail on purpose, and one real failure: `req_win_4_a_second_launch_is_handed_to_the_running_instance`.
-That test passes when run alone and fails in the full run; its cause is not yet known. The 0.2.3 change to the
-handoff did not fix it. 0.2.4 adds a stderr diagnostic line to the handoff (not yet run). The headless `app` warnings were fixed, but the owner's clippy run did not enforce
-`-D warnings`. The window build (`--features window`) and the rest of the checklist at the top of `HANDOFF.md` are
-not reported yet. The authoring sessions did not run cargo (D54). The editor hook is a vendored, patched
+The owner's last logged run is on 0.3.27 (2026-11-11): 1226 tests passed, 16 requirement stubs pending on purpose, no
+real failures, formatting, `cargo check`, clippy with `-D warnings` (default features and `--all-features`), the
+architecture check and the licence check all clean, and the screenshot test drew 20 pages of the test vault. Those
+pictures showed query blocks, charts and `[TOC]` as their source text. 0.3.28 is written to draw them (the window now
+gives queries the index and waits for blocks before the picture is taken) and has not been run. The editor hook is a vendored, patched
 `crates/editor-engine`: zorite-editor 0.11.2 with the Regolith patches, hard-forked into the workspace (D102); see its README.md.

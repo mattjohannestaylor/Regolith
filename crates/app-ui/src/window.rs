@@ -36,7 +36,7 @@ use regolith_markdown_vault_core::{FileKind, RenamePlan, Resolution, VaultPath};
 use crate::applog::{
     AppLog, default_log_dir, describe_key, install_panic_hook, user_settings_path,
 };
-use crate::blockviews::{BlockViews, CardAction, CardState, toggle_task_bytes, visible_rows};
+use crate::blockviews::{BlockViews, CardAction, CardState, picture_box, toggle_task_bytes};
 use crate::catalog::english_catalog;
 use crate::clock::SystemClock;
 use crate::filetree::{FileTreeState, RowKind, TreeAction};
@@ -194,7 +194,11 @@ impl Render for BlockCard {
             .flex()
             .flex_col()
             .gap_1()
-            .p_2();
+            .p_2()
+            // The card is as tall as the editor reserved for it (D109); what does not fit is cut, not drawn over the
+            // text that follows.
+            .h(px(self.state.height))
+            .overflow_hidden();
         // A picture is drawn as an image (SVG, 6.18.9); the text alternative stays for screen readers.
         match &self.state.picture {
             Some(svg) => {
@@ -203,7 +207,7 @@ impl Render for BlockCard {
                     svg.clone().into_bytes(),
                 )))
                 .w_full()
-                .h(px(self.state.height))
+                .h(px(picture_box(&self.state)))
                 .object_fit(ObjectFit::Contain);
                 card = card.child(picture);
             }
@@ -238,7 +242,8 @@ impl Render for BlockCard {
         } else if !self.state.columns.is_empty() {
             card = card.child(self.state.columns.join("  ·  "));
         }
-        for row in self.state.rows.iter().take(visible_rows(self.state.height)) {
+        // The state holds only the rows that fit, and a last row saying how many were left out.
+        for row in &self.state.rows {
             serial += 1;
             let mut line = div()
                 .id((self.id.clone(), serial))
@@ -2734,9 +2739,36 @@ impl RootView {
         }
     }
 
+    /// Keep the query cards' copy of the index current (REQ-QRY-9, REQ-QRY-12). A copy reads every note's rows, so it
+    /// is made only when the open note has a query block: at once the first time, then 250 ms after the last change of
+    /// the index and when the day changes. Each query card is then drawn again, and keeps its old rows marked as
+    /// refreshing until the new ones arrive.
+    fn sync_query_data(&mut self) {
+        if !self.blocks.borrow().wants_data() {
+            return;
+        }
+        let Some(version) = self.with_session(|s| s.index().version()) else {
+            return;
+        };
+        if !self.blocks.borrow_mut().index_due(version, now_ms()) {
+            return;
+        }
+        // The saved task views of the vault (REQ-TASK-5) are not read from the session yet, so there are none.
+        let copy = self.with_session(|s| {
+            let rows = regolith_markdown_blocks::query::IndexData::new(s.index(), Vec::new());
+            regolith_markdown_blocks::query::MemoryData::snapshot(&rows)
+        });
+        if let Some(copy) = copy {
+            let mut blocks = self.blocks.borrow_mut();
+            blocks.set_data(Some(Arc::new(copy)));
+            blocks.sync_queries();
+        }
+    }
+
     fn tick_blocks(&mut self, cx: &mut Context<Self>) {
         self.pump_session(cx);
         self.poll_graph_index(cx);
+        self.sync_query_data();
         let new = self.blocks.borrow_mut().take_new_requests();
         let had_new = !new.is_empty();
         let refreshing_label = lookup(&self.catalog, "blocks.refreshing")
@@ -2769,14 +2801,29 @@ impl RootView {
         }
         let now = Instant::now();
         let changed = self.blocks.borrow_mut().pump(now);
+        let mut resized = false;
         for id in changed {
             let state = self.blocks.borrow().card(&id).cloned();
             if let (Some(state), Some(entity)) = (state, self.cards.get(&id)) {
+                // A card is as tall as its output (D109): the editor reads the height from this map when it lays out.
+                let height = state.height;
+                let mut views = self.block_views.borrow_mut();
+                if let Some(entry) = views.get_mut(&id)
+                    && (entry.1 - height).abs() > 0.5
+                {
+                    entry.1 = height;
+                    resized = true;
+                }
+                drop(views);
                 entity.update(cx, |card, cx| {
                     card.state = state;
                     cx.notify();
                 });
             }
+        }
+        if resized {
+            // The editor lays out again so the new heights are used.
+            self.editor().update(cx, |_, cx| cx.notify());
         }
     }
 
@@ -5159,6 +5206,10 @@ pub struct PageShot {
     pub path: std::path::PathBuf,
     /// The number of different colours in the frame.
     pub colours: usize,
+    /// The blocks and `[TOC]` cards the page has.
+    pub cards: usize,
+    /// How many of them had their output when the frame was drawn.
+    pub cards_ready: usize,
 }
 
 /// Every note of the vault, as vault-relative paths with `/` separators. Hidden folders (such as `.regolith`) are skipped.
@@ -5241,9 +5292,9 @@ pub fn capture_vault_pages(
         Arc::new(()),
         gpui_platform::current_headless_renderer,
     );
-    headless.update(move |cx| -> Result<Vec<PageShot>, String> {
-        let root_window = cx
-            .open_window(
+    let root_window = headless
+        .update(move |cx| {
+            cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
                         origin: point(px(0.), px(0.)),
@@ -5253,41 +5304,85 @@ pub fn capture_vault_pages(
                 },
                 move |window, cx| cx.new(|cx| RootView::new(options, shared, log, window, cx)),
             )
-            .map_err(|e| format!("the window did not open: {e:#}"))?;
-        let mut shots = Vec::new();
-        for note in &notes {
-            let vault_path =
-                VaultPath::new(note).map_err(|e| format!("cannot use {note}: {e:?}"))?;
-            root_window
-                .update(cx, |root, _window, cx| root.open_note(&vault_path, cx))
-                .map_err(|e| format!("cannot open {note}: {e:#}"))?;
-            // `update_window`, not `WindowHandle::update`: the latter leases the root view for the whole closure,
-            // and drawing renders that same view, which panics ("cannot update RootView while it is already
-            // being updated"). `update_window` hands over the window without leasing the root.
-            let image = cx
-                .update_window(root_window.into(), |_root_view, window, cx| {
+        })
+        .map_err(|e| format!("the window did not open: {e:#}"))?;
+    let handle: gpui::AnyWindowHandle = root_window.into();
+
+    // One frame. `update_window`, not `WindowHandle::update`: the latter leases the root view for the whole closure,
+    // and drawing renders that same view, which panics ("cannot update RootView while it is already being updated").
+    // `update_window` hands over the window without leasing the root.
+    let draw = |headless: &mut gpui::HeadlessAppContext| -> Result<regolith_markdown_media::Raster, String> {
+        let image = headless
+            .update(|cx| {
+                cx.update_window(handle, |_root_view, window, cx| {
                     window.draw(cx).clear(cx);
                     window.render_to_image()
                 })
-                .map_err(|e| format!("cannot draw {note}: {e:#}"))?
-                .map_err(|e| format!("cannot draw {note}: {e:#}"))?;
-            let raster = regolith_markdown_media::Raster {
-                width: image.width(),
-                height: image.height(),
-                rgba: image.into_raw(),
-            };
-            let colours = raster
-                .rgba
-                .chunks_exact(4)
-                .collect::<std::collections::HashSet<_>>()
-                .len();
-            let png = regolith_markdown_media::encode_png(&raster);
-            let path = out_dir.join(format!("{}.png", note.replace('/', "__")));
-            std::fs::write(&path, png).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-            shots.push(PageShot { path, colours });
+            })
+            .map_err(|e| format!("cannot draw: {e:#}"))?
+            .map_err(|e| format!("cannot draw: {e:#}"))?;
+        Ok(regolith_markdown_media::Raster {
+            width: image.width(),
+            height: image.height(),
+            rgba: image.into_raw(),
+        })
+    };
+    // What the running window does every 50 ms: make the views of new blocks and move finished drawings into them.
+    // Returns the drawings still going, the cards the page has, and how many of them have their output.
+    let tick = |headless: &mut gpui::HeadlessAppContext| -> Result<(usize, usize, usize), String> {
+        headless
+            .update(|cx| {
+                root_window.update(cx, |root, _window, cx| {
+                    root.tick_blocks(cx);
+                    let views = root.blocks.borrow();
+                    let (cards, ready) = views.card_counts();
+                    (views.pending(), cards, ready)
+                })
+            })
+            .map_err(|e| format!("cannot update the blocks: {e:#}"))
+    };
+
+    let mut shots = Vec::new();
+    for note in &notes {
+        let vault_path = VaultPath::new(note).map_err(|e| format!("cannot use {note}: {e:?}"))?;
+        headless
+            .update(|cx| root_window.update(cx, |root, _window, cx| root.open_note(&vault_path, cx)))
+            .map_err(|e| format!("cannot open {note}: {e:#}"))?;
+        // The first frame is the one the editor asks for the page's blocks in.
+        let mut raster = draw(&mut headless).map_err(|e| format!("{note}: {e}"))?;
+        let (mut pending, mut cards, mut ready) = tick(&mut headless)?;
+        if cards > 0 {
+            // The blocks are drawn on worker threads, and gpui decodes their pictures on its executor: let both
+            // finish (a block that takes too long reports its error at the drawing timeout), then draw the page again
+            // with the cards in place, at the heights their output needs, and with the pictures decoded.
+            let mut waited = 0;
+            while pending > 0 && waited < 200 {
+                std::thread::sleep(Duration::from_millis(25));
+                waited += 1;
+                pending = tick(&mut headless)?.0;
+            }
+            (_, cards, ready) = tick(&mut headless)?;
+            headless.run_until_parked();
+            draw(&mut headless).map_err(|e| format!("{note}: {e}"))?;
+            headless.run_until_parked();
+            raster = draw(&mut headless).map_err(|e| format!("{note}: {e}"))?;
         }
-        Ok(shots)
-    })
+        let colours = raster
+            .rgba
+            .chunks_exact(4)
+            .collect::<std::collections::HashSet<_>>()
+            .len();
+        let png = regolith_markdown_media::encode_png(&raster);
+        let path = out_dir.join(format!("{}.png", note.replace('/', "__")));
+        std::fs::write(&path, png).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        shots.push(PageShot {
+            path,
+            colours,
+            cards,
+            cards_ready: ready,
+        });
+    }
+    Ok(shots)
 }
 
 #[cfg(test)]

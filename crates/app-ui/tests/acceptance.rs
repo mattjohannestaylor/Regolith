@@ -858,6 +858,7 @@ fn req_cmd_6_an_image_that_does_not_fit_moves_whole_and_a_huge_one_sits_alone() 
     assert!(pages[2].overflow && pages[2].items.len() == 1);
 }
 
+// AC-VIS-1 (the same check as `scripts/check_raster.py`): no raster file exists under the crates outside the allowlist.
 #[test]
 fn req_vis_1_no_raster_file_exists_outside_the_allowlist() {
     let root = repo_root();
@@ -2410,4 +2411,113 @@ fn req_win_5_an_edit_in_one_view_reaches_the_other_view_of_the_note_exactly() {
         other_view.replace_range(range.clone(), text);
     }
     assert_eq!(other_view, editor_text(&after));
+}
+
+// ---- query refresh and card size (0.3.28; written, not compiled, D54) ---------------------------------------
+
+#[test]
+fn req_qry_9c_a_query_card_reads_a_copy_of_the_index_and_is_drawn_again_when_the_index_changes() {
+    use regolith_markdown_app_ui::blockviews::{BlockViews, CardState, QUERY_KIND, ROW_HEIGHT};
+    use regolith_markdown_blocks::query::{MemoryData, NoteRow};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+    let note = |path: &str| NoteRow {
+        path: path.into(),
+        name: path.trim_end_matches(".md").into(),
+        folder: String::new(),
+        title: path.into(),
+        ext: "md".into(),
+        modified_secs: 1_790_000_000,
+        size: 10,
+        tags: Vec::new(),
+        aliases: Vec::new(),
+        props: Vec::new(),
+        links_out: 0,
+        links_in: 0,
+        orphan: false,
+        headings: 0,
+        open_tasks: 0,
+        unresolved_links: 0,
+        words: 3,
+    };
+    let index = |version: u64, paths: &[&str]| {
+        Arc::new(MemoryData {
+            version,
+            notes: paths.iter().map(|p| note(p)).collect(),
+            ..Default::default()
+        })
+    };
+    let wait_for_rows = |views: &mut BlockViews, id: &str, rows: usize| -> CardState {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            views.pump(Instant::now());
+            if let Some(card) = views.card(id)
+                && card.rows.len() == rows
+                && !card.refreshing
+            {
+                return card.clone();
+            }
+            assert!(Instant::now() < deadline, "the card never showed {rows} rows");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+
+    let mut views = BlockViews::new("light", Duration::from_secs(30), 16);
+    let id = views
+        .request(QUERY_KIND, "from: notes\nview: table\ncolumns: [name]\n", 600)
+        .expect("a query is drawn in place");
+    assert!(views.wants_data(), "a page with a query asks for the index");
+    views.take_new_requests();
+
+    // REQ-QRY-9: with no copy of the index the window is told to make one at once; then only 250 ms after the last
+    // change of the index, once.
+    assert!(views.index_due(1, 0));
+    views.set_data(Some(index(1, &["a.md", "b.md"])));
+    views.sync_queries();
+    assert!(!views.index_due(1, 100), "nothing changed");
+    assert!(!views.index_due(2, 1_000), "the index changed just now");
+    assert!(views.index_due(2, 1_250), "250 ms after the last change");
+    assert!(!views.index_due(2, 1_300), "once");
+
+    let two = wait_for_rows(&mut views, &id, 2);
+    // The index changed: a copy with one more note draws the card again, and the card is one row taller.
+    views.set_data(Some(index(2, &["a.md", "b.md", "c.md"])));
+    views.sync_queries();
+    let three = wait_for_rows(&mut views, &id, 3);
+    assert_eq!(three.height - two.height, ROW_HEIGHT);
+    assert_eq!(views.data_version(), Some(2));
+}
+
+#[test]
+fn req_blk_10e_a_picture_card_is_as_tall_as_its_picture_and_a_chart_is_drawn_in_ink_that_shows_on_the_page() {
+    use regolith_markdown_app_ui::blockviews::{
+        BlockViews, CARD_PAD, chart_theme, picture_box, picture_height, svg_size,
+    };
+    use regolith_markdown_blocks::chart::ChartTheme;
+    use std::time::{Duration, Instant};
+    let mut views = BlockViews::new("light", Duration::from_secs(30), 16);
+    for kind in ["rg-chart", "rg-svg"] {
+        let source = regolith_markdown_blocks::starter(kind).expect("every kind has a starter");
+        let id = views.request(kind, source, 600).expect("drawn in place");
+        views.take_new_requests();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while views.card(&id).is_some_and(|c| !c.ready) && Instant::now() < deadline {
+            views.pump(Instant::now());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let card = views.card(&id).expect("card");
+        let picture = card.picture.as_deref().expect("a picture");
+        let size = svg_size(picture);
+        assert!(size.is_some(), "{kind}: a picture declares its size");
+        assert_eq!(card.height, CARD_PAD + picture_height(600, size), "{kind}");
+        assert_eq!(picture_box(card), picture_height(600, size), "{kind}");
+        if kind == "rg-chart" {
+            assert!(
+                picture.contains("#1a1a1a") && !picture.contains("#c5c8c6"),
+                "the light page needs dark ink, not the default light-on-dark palette"
+            );
+        }
+    }
+    assert_eq!(chart_theme("dark").foreground, ChartTheme::default().foreground);
+    assert_ne!(chart_theme("light").foreground, ChartTheme::default().foreground);
 }

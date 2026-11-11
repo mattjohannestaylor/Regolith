@@ -526,6 +526,8 @@ fn inv_ed_1_caret_valid_offsets_round_trip_through_the_display() {
     }
 }
 
+// INV-ED-2: a caret may not rest strictly inside a concealed range (`is_caret_valid`); INV-ED-1: such an offset snaps
+// to an edge by affinity.
 #[test]
 fn inv_ed_1_offsets_inside_a_concealed_range_snap_to_its_edges_by_affinity() {
     let e = editor_with(BOLD, caret(0)); // the markers 2..4 and 8..10 are concealed
@@ -539,6 +541,7 @@ fn inv_ed_1_offsets_inside_a_concealed_range_snap_to_its_edges_by_affinity() {
     );
 }
 
+// INV-ED-3: copying a selection yields exactly the buffer bytes between its endpoints.
 #[test]
 fn inv_ed_3_copy_yields_exactly_the_buffer_bytes() {
     let files = load_corpus().expect("read the F6 corpus");
@@ -609,6 +612,7 @@ fn inv_ed_5_decorations_and_display_map_depend_only_on_their_inputs() {
     }
 }
 
+// INV-ED-4: the display lines tile the source without gaps.
 #[test]
 fn inv_ed_4_display_lines_tile_the_source_without_gaps() {
     let files = load_corpus().expect("read the F6 corpus");

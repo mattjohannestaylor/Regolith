@@ -339,6 +339,22 @@ pub struct MemoryData {
     pub views: Vec<View>,
 }
 
+impl MemoryData {
+    /// A copy of every row `data` offers, with its version. The copy owns its rows, so a drawing that runs on another
+    /// thread can read it while the index goes on changing under the window (REQ-BLK-3, REQ-QRY-12).
+    pub fn snapshot(data: &dyn QueryData) -> MemoryData {
+        MemoryData {
+            version: data.version(),
+            notes: data.notes(),
+            tasks: data.tasks(),
+            links: data.links(),
+            tags: data.tags(),
+            headings: data.headings(),
+            views: data.saved_views(),
+        }
+    }
+}
+
 impl QueryData for MemoryData {
     fn version(&self) -> u64 {
         self.version
@@ -481,5 +497,42 @@ mod tests {
             "^x1"
         );
         assert_eq!(fragment_text(&Some(LinkFragment::Page(3))), "page=3");
+    }
+
+    /// Compile-time check: a drawing thread holds a snapshot, so it must be `Send` and `Sync`.
+    fn assert_send_sync<T: Send + Sync>() {}
+
+    #[test]
+    fn a_snapshot_copies_every_row_and_the_version_and_can_cross_threads() {
+        assert_send_sync::<MemoryData>();
+        let note = |path: &str| NoteRow {
+            path: path.to_string(),
+            name: path.trim_end_matches(".md").to_string(),
+            folder: String::new(),
+            title: path.to_string(),
+            ext: "md".to_string(),
+            modified_secs: 0,
+            size: 0,
+            tags: vec!["demo".to_string()],
+            aliases: Vec::new(),
+            props: Vec::new(),
+            links_out: 0,
+            links_in: 0,
+            orphan: true,
+            headings: 0,
+            open_tasks: 0,
+            unresolved_links: 0,
+            words: 0,
+        };
+        let source = MemoryData {
+            version: 7,
+            notes: vec![note("a.md"), note("b.md")],
+            ..MemoryData::default()
+        };
+        let copy = MemoryData::snapshot(&source);
+        assert_eq!(copy.version(), 7);
+        assert_eq!(copy.notes(), source.notes());
+        assert_eq!(copy.tags(), source.tags());
+        assert!(copy.tasks().is_empty() && copy.links().is_empty() && copy.headings().is_empty());
     }
 }

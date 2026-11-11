@@ -10,8 +10,12 @@ except what you type: the drawing is made from the text each time. Other editors
 | ` ```rg-query ` | a live list, table, count, chart or task list from your notes |
 | ` ```rg-svg ` | a vector drawing; scripts, links out and animation are removed |
 | ` ```rg-html ` | simple formatted text; only a safe subset is kept |
+| `[TOC]` on its own line | the headings of the note, each a link to its heading |
 
 Use the slash menu (`/chart`, `/query`, `/svg`, `/html`) to insert a block that already works.
+
+One page for each kind has all its keys, limits and examples: [chart](block-chart.md), [query](block-query.md),
+[SVG](block-svg.md), [HTML](block-html.md) and [table of contents](block-toc.md). What follows is the short version.
 
 ## Chart
 

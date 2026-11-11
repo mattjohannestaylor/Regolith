@@ -5,6 +5,97 @@ per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there an
 
 ## Unreleased
 
+## 0.3.28 - 2026-11-11
+
+From the owner's `Logs_1.zip`: one run folder, `20261111-005305`, on the 0.3.27 tree (git `ff8309c6`), started
+00:53 UTC. Every log was read, and the 20 screenshots were looked at. Written, not compiled, not run (D54); the owner's
+run is the check.
+
+### Verified by the owner's logs (the 0.3.27 tree)
+
+- Both 0.3.27 fixes work. The screenshot test passes (`every_test_vault_page_is_drawn_and_saved`, 72.9 s) and wrote 20
+  PNGs, and clippy with `--all-features` exits 0.
+- `cargo fmt --all` and `--check`: exit 0. The changed-path count goes from 1 to 4 again, so `fmt --all` rewrote three
+  files in the working tree. The zip of 0.3.27 carried those files unformatted; unzipping a release over a formatted tree
+  brings that back each time. `cargo fmt --all` in the owner's block removes it.
+- `cargo test --workspace --no-fail-fast`: exit 101 from the ten `acceptance_pending` targets, as intended.
+  `test_summary.py`: 1226 passed, 16 pending, 0 real failures, 0 build errors. `cargo check --workspace`, clippy (both
+  feature sets), `check_arch.py` and `check-licenses.sh`: exit 0.
+
+### What the screenshots show, and why
+
+The Queries page showed its three query blocks as their YAML source in grey boxes, the Rich blocks page showed the chart,
+HTML and SVG blocks as source, and the Welcome page showed `[TOC]` as text. The Outline panel was filled. The editor
+shows the source of a block until the window has a card for it, and cards are made by `tick_blocks`, which the running
+window calls every 50 ms and the capture never called: it drew one frame. So the pictures could not show whether blocks
+draw. Separately, queries could never show rows: `RenderContext.data` was `None` (UNFINISHED_WORK 3).
+
+### Changed
+
+- **Query cards read the index (REQ-QRY-9, REQ-QRY-12).** `MemoryData::snapshot` (blocks) copies every row of a
+  `QueryData` into an owned value a drawing thread can hold. `BlockViews` keeps that copy (`set_data`) and gives it to the
+  drawing of each query; the window makes it from `IndexData::new(session.index(), [])` in `sync_query_data`, only when
+  the open note has a query block. `RefreshPlan`, written and tested before but never used by the window, decides when:
+  at once for the first copy, then 250 ms after the last change of the index version, and on a change of day
+  (`BlockViews::index_due`). A query's cache key now includes the copy's version and the date (`BlockKey::with_query`),
+  so a new copy draws the card again, and the card keeps its old rows marked refreshing until the new ones arrive
+  (`sync_queries`, and a `dirty` flag so `pump` reports a card that went stale).
+- **Cards are as tall as their output (D109).** A card reserves a height by kind, then takes the height of what it shows:
+  a picture in proportion to the size it declares (`svg_size`, `picture_height`; a chart's own width and height), or its
+  text alternative, the header line and the rows (`text_lines`, 22 units a line), at most 480. A query with more rows than
+  fit shows the rows that fit and a last row "… and N more". `tick_blocks` writes the new height into the map the editor
+  reads and asks the editor to lay out again. The card is clipped at its height (`overflow_hidden`) instead of being drawn
+  over the text after it. `BlockCard` no longer cuts rows by a fixed count.
+- **Charts are drawn in the window's ink (D108).** `BlockViews` drew every chart with `ChartTheme::default()`, the dark
+  palette (text `#c5c8c6`), on the light page. `chart_theme(theme_id)` gives dark ink on light and the default on dark.
+- **Chart drawing is decided (D108).** SVG as a picture through GPUI's own SVG decoder, which is what the window already
+  did for `rg-chart`, `rg-svg` and `rg-html`. Read from the `gpui-pre` 0.3.9 source: its SVG path is `usvg`/`resvg`, loads
+  system and bundled fonts, resolves generic families and rasterizes at a smoothing factor of 2, so chart text is drawn.
+  The media crate's rasterizer stays the fallback if a screenshot shows chart text missing.
+- **The screenshot capture waits for blocks.** After the first frame it calls `tick_blocks`, waits (up to 5 s) for the
+  drawings, runs the headless executor (`run_until_parked`, so GPUI decodes the pictures) and draws two more frames. A
+  page with no blocks is drawn once, as before. `PageShot` gains `cards` and `cards_ready`, and the one screenshot test now
+  also asserts that every card has its output, and that the Queries, Rich blocks and Welcome pages hold at least 3, 3 and
+  1 cards. (One test, not two: a capture owns the scratch folder and the headless window of its process.)
+
+### Added: tests
+
+- `blockviews` unit tests: `svg_size`, `picture_height`, `text_lines`, a chart's height and ink, a query with no index then
+  two then three notes (the card follows, one row taller, nothing redrawn when nothing changed), the 250 ms index copy,
+  and a page without queries wanting no index copy. `blocks`: `a_snapshot_copies_every_row_and_the_version_and_can_cross_threads`.
+- `req_qry_9c_*` and `req_blk_10e_*` in the app-ui acceptance tests.
+- The IDs `INV-ED-2`, `INV-ED-3`, `INV-ED-4`, `INV-ATOMIC`, `INV-PERF` and `AC-VIS-1` are now named in a comment on the
+  existing test that checks them, so the generated table finds them. `traceability.md` was regenerated with the checker's
+  own functions from the committed table's ID list, and it reproduced the committed file exactly except for one stale
+  line, the screenshot test (added in 0.3.21), which is now listed.
+- `docs/contributor/invariants-and-acceptance.md`: for each of the 70 `AC-` and `INV-` IDs, what stands behind it. 28 are
+  still not covered; 22 of those need the specification text, which is outside the repository. No test is written for an
+  ID whose wording is not in the repository.
+
+### Added: documentation
+
+- User pages for each block kind: `docs/user/block-chart.md`, `block-query.md`, `block-svg.md`, `block-html.md`,
+  `block-toc.md`, linked from `blocks.md` and `docs/user/README.md`. Keys, limits and allowlists are taken from the code.
+  `README.md` status text, which still described 0.2.3, is replaced.
+- `DECISIONS.md` D108 and D109, both DEFAULTED.
+
+### Not known
+
+- Whether any of this compiles. Assumptions the compiler can refuse: `MemoryData` is `Send + Sync` (the drawing closure
+  needs it; a test states it), `Styled::overflow_hidden` and `Option::as_deref` as used, and destructuring assignment in
+  the capture loop.
+- Whether the blocks now draw in the screenshots, and whether chart text is drawn by GPUI's SVG decoder with the system
+  fonts. `render_single_frame` gives a raster at its own size, so a 2x window is sharp and a larger factor is soft.
+- Whether the heights fit. 22 units a line and 7.5 units a character are estimates, a badge adds a line and the card's
+  4-unit gaps are not counted. A line too few clips a row.
+- Cost: the index copy reads every note's rows on the interface thread. It is made only for a note with a query block and
+  at most once per quiet 250 ms, but no budget has been measured.
+- The vault's saved task views (REQ-TASK-5) are not read from the session, so `from: view:Name` finds none.
+- `BlockViews` is built with the theme id `light` whatever the window theme, so in dark mode charts still get the light page's ink.
+- The editor's own box for a long one-line block (the SVG fallback in the Rich blocks screenshot is shorter than its
+  wrapped text) is the engine's, not the card's, and is unchanged.
+- 22 `AC-`/`INV-` IDs have no wording in the repository.
+
 ## 0.3.27 - 2026-11-10
 
 Two fixes from the owner's logs `Logs.zip`, which hold four run folders (the 0.3.23, 0.3.24, 0.3.25 and 0.3.26 trees) and

@@ -341,6 +341,7 @@ fn req_grph_3_the_same_graph_and_seed_give_the_same_layout_bit_for_bit() {
     assert_ne!(a, other, "a different seed gives a different layout");
 }
 
+// INV-PERF: a settled layout does no work, so a caller that stops redrawing on `settled` uses no CPU.
 #[test]
 fn req_grph_3_a_settled_layout_does_no_work_and_moves_nothing() {
     let data = ring_with_chords(30);

@@ -39,4 +39,42 @@ fn every_test_vault_page_is_drawn_and_saved() {
             shot.path.display()
         );
     }
+
+    // The pictures are only worth looking at when the blocks in them were drawn: a page whose blocks never arrived
+    // still makes a plausible PNG, because the editor shows the code of a block until its drawing is in. The capture
+    // lets the blocks finish before the last frame; this says what a right run holds (REQ-BLK-17, REQ-QRY-10,
+    // REQ-TOC-1). It is one test, not several: a capture owns the scratch folder and the headless window of its process.
+    for shot in &shots {
+        println!(
+            "{}: {} colours, {} of {} blocks drawn",
+            shot.path.display(),
+            shot.colours,
+            shot.cards_ready,
+            shot.cards
+        );
+        assert_eq!(
+            shot.cards_ready,
+            shot.cards,
+            "{}: a block had no output when the picture was taken",
+            shot.path.display()
+        );
+    }
+    let cards_of = |name: &str| {
+        shots
+            .iter()
+            .find(|s| s.path.file_name().is_some_and(|f| f == name))
+            .map(|s| s.cards)
+    };
+    assert!(
+        cards_of("blocks__Queries.md.png") >= Some(3),
+        "the Queries page holds three query blocks"
+    );
+    assert!(
+        cards_of("blocks__Rich blocks.md.png") >= Some(3),
+        "the Rich blocks page holds a chart, an html block and an svg block"
+    );
+    assert!(
+        cards_of("Welcome.md.png") >= Some(1),
+        "the Welcome page holds a [TOC]"
+    );
 }

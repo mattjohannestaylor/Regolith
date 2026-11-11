@@ -1054,6 +1054,7 @@ fn req_lnk_1_the_pure_resolver_applies_the_same_rules_as_the_vault() {
 
 // ---- AC-VLT-2: a crash at every step of a save --------------------------------------------------------
 
+// INV-ATOMIC: a save leaves the target file entirely old or entirely new, whatever step the crash comes at.
 #[test]
 fn req_vlt_3_a_crash_at_every_step_of_a_save_leaves_the_file_entirely_old_or_entirely_new() {
     use regolith_markdown_testkit::faults::{FaultPlan, SharedFaultFs, StdFs};

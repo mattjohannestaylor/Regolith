@@ -12,18 +12,26 @@
 //! toggles the task by the verified edit of REQ-TASK-6. The actions go into a queue shared with the
 //! window, which performs them where it has the editor and the vault.
 //!
+//! A query reads a copy of the index rows ([`BlockViews::set_data`]). When the index changes or the day
+//! turns, [`BlockViews::sync_queries`] draws every query card again; each keeps its old rows, marked as
+//! refreshing, until the new ones arrive (REQ-BLK-3, REQ-QRY-9). A card is as tall as what it shows, up to
+//! [`MAX_CARD_HEIGHT`] (D109); charts are drawn in the window's own ink (D108).
+//!
 //! Everything here is headless and testable. Written, not compiled (D54).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use regolith_markdown_blocks::chart::ChartTheme;
-use regolith_markdown_blocks::query::{Budget, Cell, Clock, ResultRow, RowTarget, ViewKind};
+use regolith_markdown_blocks::query::{
+    Budget, Cell, Clock, MemoryData, QueryData, ResultRow, RowTarget, ViewKind,
+};
 use regolith_markdown_blocks::{
-    BlockKey, BlockOutput, BlockRenderer, Display, RenderContext, TocEntry, content_hash,
+    BlockKey, BlockOutput, BlockRenderer, Display, RefreshPlan, RenderContext, TocEntry, content_hash,
     layout_html, render_block, toc_depth, toc_height, toc_key, width_bucket,
 };
 use regolith_markdown_render_diagrams::Theme;
@@ -39,6 +47,127 @@ pub const TOC_KIND: &str = "toc";
 
 /// Height of one query row, in layout units.
 pub const ROW_HEIGHT: f32 = 22.0;
+
+/// The kind of a query block.
+pub const QUERY_KIND: &str = "rg-query";
+
+/// The tallest a card grows, in layout units. A result that needs more is cut to fit and says how many rows are left.
+pub const MAX_CARD_HEIGHT: f32 = 480.0;
+
+/// The room a card's padding takes, top and bottom together, in layout units.
+pub const CARD_PAD: f32 = 16.0;
+
+/// The least height of a picture, in layout units.
+pub const MIN_PICTURE_HEIGHT: f32 = 48.0;
+
+/// The lines of text a card may show: what fits [`MAX_CARD_HEIGHT`] after its padding and the two lines a badge and
+/// a refreshing mark may add.
+pub fn max_lines() -> usize {
+    ((MAX_CARD_HEIGHT - CARD_PAD - 2.0 * ROW_HEIGHT) / ROW_HEIGHT).floor() as usize
+}
+
+/// How many lines `text` takes in a card `width` units wide, at about 7.5 units a character. At least one.
+pub fn text_lines(text: &str, width: u32) -> usize {
+    let per_line = (((width as f32 - CARD_PAD) / 7.5).floor() as usize).max(8);
+    text.lines()
+        .map(|line| line.chars().count().div_ceil(per_line).max(1))
+        .sum::<usize>()
+        .max(1)
+}
+
+/// The size an SVG document declares on its root element: `width` and `height`, else the `viewBox`.
+/// `None` when it declares neither (or a size in percent).
+pub fn svg_size(svg: &str) -> Option<(f32, f32)> {
+    let start = svg.find("<svg")?;
+    let tag = &svg[start..start + svg[start..].find('>')?];
+    let attr = |name: &str| -> Option<String> {
+        let needle = format!("{name}=\"");
+        let mut from = 0;
+        while let Some(i) = tag[from..].find(&needle) {
+            let at = from + i;
+            let value_start = at + needle.len();
+            // The name must begin here: `width` must not match inside `stroke-width`.
+            if at == 0 || tag.as_bytes()[at - 1].is_ascii_whitespace() {
+                let end = tag[value_start..].find('"')?;
+                return Some(tag[value_start..value_start + end].to_string());
+            }
+            from = value_start;
+        }
+        None
+    };
+    let number = |text: &str| text.trim().trim_end_matches("px").trim().parse::<f32>().ok();
+    if let (Some(w), Some(h)) = (
+        attr("width").and_then(|t| number(&t)),
+        attr("height").and_then(|t| number(&t)),
+    ) && w > 0.0
+        && h > 0.0
+    {
+        return Some((w, h));
+    }
+    let view_box = attr("viewBox")?;
+    let parts: Vec<f32> = view_box
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| part.parse().ok())
+        .collect();
+    match parts.as_slice() {
+        [_, _, w, h] if *w > 0.0 && *h > 0.0 => Some((*w, *h)),
+        _ => None,
+    }
+}
+
+/// The height of a picture in a card `width` units wide, from the size the picture declares: in proportion, shrunk to
+/// the card's width, never enlarged past its own size, and kept within [`MIN_PICTURE_HEIGHT`] and the card's maximum.
+/// A picture that declares no size gets the height of an SVG block.
+pub fn picture_height(width: u32, size: Option<(f32, f32)>) -> f32 {
+    let inner = (width as f32 - CARD_PAD).max(1.0);
+    match size {
+        Some((w, h)) if w > 0.0 && h > 0.0 => {
+            let natural = if w < inner { h } else { h * inner / w };
+            natural.clamp(MIN_PICTURE_HEIGHT, MAX_CARD_HEIGHT - CARD_PAD)
+        }
+        _ => reserved_height("rg-svg") - CARD_PAD,
+    }
+}
+
+/// What the badge and the refreshing mark add to a card's height.
+pub fn extra_height(badge: bool, refreshing: bool) -> f32 {
+    (usize::from(badge) + usize::from(refreshing)) as f32 * ROW_HEIGHT
+}
+
+/// The height of the picture inside a card that shows one: what is left after the padding and the extra lines.
+pub fn picture_box(state: &CardState) -> f32 {
+    (state.height - CARD_PAD - extra_height(state.badge.is_some(), state.refreshing))
+        .max(MIN_PICTURE_HEIGHT)
+}
+
+/// The colours charts are drawn with, for a window theme: dark ink on the light page, light ink on the dark one.
+/// `ChartTheme::default()` is the dark palette, which would be unreadable on the light page the cards sit on (D108).
+pub fn chart_theme(theme_id: &str) -> ChartTheme {
+    let base = ChartTheme::default();
+    if theme_id == "dark" {
+        return ChartTheme {
+            id: theme_id.to_string(),
+            ..base
+        };
+    }
+    ChartTheme {
+        id: theme_id.to_string(),
+        foreground: "#1a1a1a".to_string(),
+        muted: "#555555".to_string(),
+        grid: "#d4d4d4".to_string(),
+        font_family: base.font_family,
+        series: base.series,
+    }
+}
+
+/// Seconds since the Unix epoch, now.
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
 
 /// Whether a fence of this kind is drawn by [`BlockViews`].
 pub fn is_drawn_kind(kind: &str) -> bool {
@@ -125,8 +254,10 @@ impl CardState {
         }
     }
 
-    /// The state that shows `output`, drawn `width` layout units wide in a card of `height`.
-    pub fn of(output: &BlockOutput, refreshing: bool, width: u32, height: f32) -> CardState {
+    /// The state that shows `output`, drawn `width` layout units wide. The card is as tall as what it shows
+    /// (D109); `reserved` is the height it held before its output came, and is kept only for a card that shows
+    /// nothing more than that.
+    pub fn of(output: &BlockOutput, refreshing: bool, width: u32, reserved: f32) -> CardState {
         let mut st = CardState {
             alt: output.alt(),
             role: output.role(),
@@ -134,22 +265,42 @@ impl CardState {
             refreshing,
             ready: true,
             picture: None,
-            height,
+            height: reserved,
             columns: Vec::new(),
             rows: Vec::new(),
         };
+        let mut picture_size: Option<(f32, f32)> = None;
         match output {
-            BlockOutput::Chart(c) => st.picture = Some(c.svg.clone()),
-            BlockOutput::Svg { svg, .. } => st.picture = Some(svg.clone()),
+            BlockOutput::Chart(c) => {
+                st.picture = Some(c.svg.clone());
+                picture_size = Some((c.width as f32, c.height as f32));
+            }
+            BlockOutput::Svg { svg, .. } => {
+                picture_size = svg_size(svg);
+                st.picture = Some(svg.clone());
+            }
             BlockOutput::Html(h) => {
-                st.picture = Some(layout_html(h, width as f32, &page_theme()).svg());
+                let svg = layout_html(h, width as f32, &page_theme()).svg();
+                picture_size = svg_size(&svg);
+                st.picture = Some(svg);
             }
             BlockOutput::Query(q) => {
                 st.columns = q.result.columns.clone();
-                let visible = visible_rows(height);
+                // The lines the card may show. Above the rows it draws its text alternative and the header; after
+                // them, one line says that rows were left out, and the alternative then grows by a sentence.
+                let alt_lines = text_lines(&st.alt, width) + 1;
+                let budget = max_lines()
+                    .saturating_sub(usize::from(!st.columns.is_empty()))
+                    .saturating_sub(alt_lines)
+                    .saturating_sub(1);
+                let mut used = 0usize;
                 let mut shown = 0usize;
                 'groups: for group in &q.result.groups {
                     if let Some(title) = &group.title {
+                        if used >= budget {
+                            break 'groups;
+                        }
+                        used += 1;
                         st.rows.push(CardRow {
                             cells: vec![title.clone()],
                             open: None,
@@ -158,22 +309,39 @@ impl CardState {
                         });
                     }
                     for row in &group.rows {
-                        if shown == visible {
+                        if used >= budget {
                             break 'groups;
                         }
+                        used += 1;
                         shown += 1;
                         st.rows.push(row_of(q.result.view, row));
                     }
                 }
                 if q.result.total > shown {
+                    let left = q.result.total - shown;
                     st.alt = format!(
                         "{} Showing {shown} of {} rows; the rest is cut to fit the block.",
                         st.alt, q.result.total
                     );
+                    st.rows.push(CardRow {
+                        cells: vec![format!("… and {left} more")],
+                        open: None,
+                        toggle: None,
+                        done: false,
+                    });
                 }
             }
             BlockOutput::Error(_) => {}
         }
+        // The card is as tall as what it shows: a picture in proportion, or its text alternative (drawn above the
+        // rows of a query, which the `BlockCard` shows too), the header line and the rows.
+        let body = if st.picture.is_some() {
+            picture_height(width, picture_size)
+        } else {
+            (text_lines(&st.alt, width) + usize::from(!st.columns.is_empty()) + st.rows.len()) as f32
+                * ROW_HEIGHT
+        };
+        st.height = (CARD_PAD + body + extra_height(st.badge.is_some(), refreshing)).min(MAX_CARD_HEIGHT);
         st
     }
 }
@@ -287,6 +455,16 @@ pub struct BlockViews {
     actions: Rc<RefCell<Vec<CardAction>>>,
     /// Rows a query block shows when it gives no `limit` (REQ-QRY-7). Set from the settings by `configure`.
     query_limit: usize,
+    /// The index rows queries read, copied from the session's index (REQ-QRY-12); none until the window supplies them.
+    data: Option<Arc<MemoryData>>,
+    /// The index version and the day the query cards were last started for, so a change of either draws them again.
+    query_stamp: Option<(u64, i32, u8, u8)>,
+    /// A card's state changed outside a finished drawing (a query went stale); `pump` reports it.
+    dirty: bool,
+    /// When the index copy is made again: 250 ms after the last change of the index, and when the day changes (REQ-QRY-9).
+    plan: RefreshPlan,
+    /// The index version last reported by the window.
+    seen_version: Option<u64>,
 }
 
 impl BlockViews {
@@ -306,7 +484,121 @@ impl BlockViews {
             cards: HashMap::new(),
             outline: Vec::new(),
             actions: Rc::new(RefCell::new(Vec::new())),
+            data: None,
+            query_stamp: None,
+            dirty: false,
+            plan: RefreshPlan::new(Clock::from_unix(unix_now(), 0, Weekday::Monday).today),
+            seen_version: None,
         }
+    }
+
+    /// The cache key of a block drawn now. A query also depends on the index version and on today's date, so its
+    /// drawing is made again when either changes (REQ-BLK-3).
+    fn key_for(&self, kind: &str, source: &str, width: u32, now: i64) -> BlockKey {
+        let key = BlockKey::new(kind, source, &self.theme_id, width);
+        if kind != QUERY_KIND {
+            return key;
+        }
+        let today = Clock::from_unix(now, 0, Weekday::Monday).today;
+        key.with_query(self.data.as_ref().map_or(0, |d| d.version()), today)
+    }
+
+    /// Start drawing a block on a worker thread. A query reads the index copy held now.
+    fn submit(&mut self, kind: &str, source: &str, width: u32, key: BlockKey, now: i64) {
+        let query_limit = self.query_limit;
+        let data = self.data.clone();
+        let theme_id = self.theme_id.clone();
+        let (kind_owned, source_owned) = (kind.to_string(), source.to_string());
+        self.renderer
+            .want(key, kind, source, move |cancel: &AtomicBool| {
+                let theme = chart_theme(&theme_id);
+                let ctx = RenderContext {
+                    query_limit_default: query_limit,
+                    theme: &theme,
+                    width,
+                    data: data.as_deref().map(|d| d as &dyn QueryData),
+                    clock: Clock::from_unix(now, 0, Weekday::Monday),
+                    budget: Budget::scan_only(10_000),
+                    cancel,
+                };
+                render_block(&kind_owned, &source_owned, &ctx)
+            });
+    }
+
+    /// Give queries a copy of the index rows. Cards already drawn keep what they show until
+    /// [`BlockViews::sync_queries`] draws them again.
+    pub fn set_data(&mut self, data: Option<Arc<MemoryData>>) {
+        self.data = data;
+    }
+
+    /// The window reports the index version on every tick. Returns whether queries need a fresh copy of the index now
+    /// (REQ-QRY-9): at once when there is no copy yet, then 250 ms after the last change of the version and when the day
+    /// changes, and each of those once. `now_ms` is a steady clock in milliseconds.
+    pub fn index_due(&mut self, version: u64, now_ms: u64) -> bool {
+        if self.data.is_none() {
+            self.seen_version = Some(version);
+            return true;
+        }
+        if self.seen_version != Some(version) {
+            self.seen_version = Some(version);
+            self.plan.index_changed(now_ms);
+        }
+        let today = Clock::from_unix(unix_now(), 0, Weekday::Monday).today;
+        self.plan.poll(now_ms, today)
+    }
+
+    /// The version of the index copy queries read, or `None` when there is none yet.
+    pub fn data_version(&self) -> Option<u64> {
+        self.data.as_ref().map(|d| d.version())
+    }
+
+    /// Whether any query card is on the page or asked for, so the window knows an index copy is worth making.
+    pub fn wants_data(&self) -> bool {
+        self.queue.iter().any(|r| r.kind == QUERY_KIND)
+            || self.cards.values().any(|c| c.request.kind == QUERY_KIND)
+    }
+
+    /// Draw every query card again when the index copy or the date is not the one they were drawn for. Each card
+    /// keeps its old rows, marked as refreshing, until the new ones arrive. Cheap when nothing changed.
+    pub fn sync_queries(&mut self) {
+        let now = unix_now();
+        let today = Clock::from_unix(now, 0, Weekday::Monday).today;
+        let version = self.data.as_ref().map_or(0, |d| d.version());
+        let stamp = (version, today.year, today.month, today.day);
+        if self.query_stamp == Some(stamp) {
+            return;
+        }
+        self.query_stamp = Some(stamp);
+        let ids: Vec<String> = self
+            .cards
+            .iter()
+            .filter(|(_, c)| c.request.kind == QUERY_KIND)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            let Some(card) = self.cards.get(&id) else {
+                continue;
+            };
+            let (kind, source, width) = (
+                card.request.kind.clone(),
+                card.request.source.clone(),
+                card.request.width,
+            );
+            let key = self.key_for(&kind, &source, width, now);
+            if let Some(card) = self.cards.get_mut(&id) {
+                card.request.key = key.clone();
+            }
+            self.submit(&kind, &source, width, key, now);
+            self.dirty = true;
+        }
+    }
+
+    /// How many cards the open note has, and how many of them have their output.
+    pub fn card_counts(&self) -> (usize, usize) {
+        (
+            self.cards.len(),
+            self.cards.values().filter(|c| c.state.ready).count(),
+        )
     }
 
     /// The queue of clicks, shared with the window, which performs them.
@@ -336,7 +628,7 @@ impl BlockViews {
         let id = card_id(&kind_key, &source_key, width);
         let known = self.cards.contains_key(&id) || self.queue.iter().any(|r| r.id == id);
         if !known {
-            let key = BlockKey::new(&kind_key, &source_key, &self.theme_id, width);
+            let key = self.key_for(&kind_key, &source_key, width, unix_now());
             self.queue.push(CardRequest {
                 id: id.clone(),
                 key,
@@ -390,44 +682,31 @@ impl BlockViews {
                 );
                 continue;
             }
+            // The index copy may have changed since the request was made: the drawing is keyed by the one it reads.
+            let now = unix_now();
+            let key = self.key_for(&req.kind, &req.source, req.width, now);
             self.cards.insert(
                 req.id.clone(),
                 Card {
-                    request: req.clone(),
+                    request: CardRequest {
+                        key: key.clone(),
+                        ..req.clone()
+                    },
                     state: CardState::placeholder(req.height),
                 },
             );
-            let (kind, source, width) = (req.kind.clone(), req.source.clone(), req.width);
-            let key = req.key.clone();
-            let query_limit = self.query_limit;
-            self.renderer
-                .want(key, &req.kind, &req.source, move |cancel: &AtomicBool| {
-                    let theme = ChartTheme::default();
-                    let now = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_secs() as i64)
-                        .unwrap_or(0);
-                    // Queries read the index the window supplies; until it is connected they report that.
-                    let ctx = RenderContext {
-                        query_limit_default: query_limit,
-                        theme: &theme,
-                        width,
-                        data: None,
-                        clock: Clock::from_unix(now, 0, Weekday::Monday),
-                        budget: Budget::scan_only(10_000),
-                        cancel,
-                    };
-                    render_block(&kind, &source, &ctx)
-                });
+            self.submit(&req.kind, &req.source, req.width, key, now);
         }
         new
     }
 
     /// Move finished drawings into their cards. Returns the ids of the cards that changed.
     pub fn pump(&mut self, now: Instant) -> Vec<String> {
-        if !self.renderer.pump(now) {
+        let arrived = self.renderer.pump(now);
+        if !arrived && !self.dirty {
             return Vec::new();
         }
+        self.dirty = false;
         let renderer = &mut self.renderer;
         let mut changed = Vec::new();
         for (id, card) in self.cards.iter_mut() {
@@ -621,5 +900,164 @@ mod tests {
     fn visible_rows_fit_the_height() {
         assert_eq!(visible_rows(220.0), 8);
         assert_eq!(visible_rows(10.0), 1);
+    }
+
+    fn note(path: &str) -> regolith_markdown_blocks::query::NoteRow {
+        let name = path.trim_end_matches(".md").to_string();
+        regolith_markdown_blocks::query::NoteRow {
+            path: path.to_string(),
+            name: name.clone(),
+            folder: String::new(),
+            title: name,
+            ext: "md".to_string(),
+            modified_secs: 0,
+            size: 0,
+            tags: Vec::new(),
+            aliases: Vec::new(),
+            props: Vec::new(),
+            links_out: 0,
+            links_in: 0,
+            orphan: true,
+            headings: 0,
+            open_tasks: 0,
+            unresolved_links: 0,
+            words: 0,
+        }
+    }
+
+    fn index_of(version: u64, paths: &[&str]) -> Arc<MemoryData> {
+        Arc::new(MemoryData {
+            version,
+            notes: paths.iter().map(|p| note(p)).collect(),
+            ..MemoryData::default()
+        })
+    }
+
+    /// Pump until the card is in the state `done` asks for, or fail after ten seconds.
+    fn wait_for(views: &mut BlockViews, id: &str, done: impl Fn(&CardState) -> bool) -> CardState {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            views.pump(Instant::now());
+            if let Some(card) = views.card(id)
+                && done(card)
+            {
+                return card.clone();
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the card never reached the state asked for"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn an_svg_size_comes_from_width_and_height_then_the_viewbox_and_not_from_stroke_width() {
+        let own = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40"><path stroke-width="3"/></svg>"#;
+        assert_eq!(svg_size(own), Some((120.0, 40.0)));
+        assert_eq!(
+            svg_size(r#"<svg width="300px" height="150" viewBox="0 0 10 10">"#),
+            Some((300.0, 150.0))
+        );
+        assert_eq!(
+            svg_size(r#"<svg stroke-width="9" viewBox="0 0 8 4">"#),
+            Some((8.0, 4.0))
+        );
+        assert_eq!(
+            svg_size(r#"<svg width="100%" height="100%" viewBox="0,0,50,25">"#),
+            Some((50.0, 25.0))
+        );
+        assert_eq!(svg_size("<svg></svg>"), None);
+        assert_eq!(svg_size("not a picture"), None);
+    }
+
+    #[test]
+    fn a_picture_keeps_its_proportion_shrinks_to_the_card_and_is_never_enlarged() {
+        assert_eq!(picture_height(700, Some((600.0, 300.0))), 300.0);
+        assert_eq!(picture_height(316, Some((600.0, 300.0))), 150.0);
+        assert_eq!(picture_height(700, Some((600.0, 2.0))), MIN_PICTURE_HEIGHT);
+        assert_eq!(
+            picture_height(700, Some((10.0, 5000.0))),
+            MAX_CARD_HEIGHT - CARD_PAD
+        );
+        assert_eq!(
+            picture_height(700, None),
+            reserved_height("rg-svg") - CARD_PAD
+        );
+    }
+
+    #[test]
+    fn text_takes_a_line_for_each_wrapped_stretch_and_at_least_one() {
+        assert_eq!(text_lines("", 400), 1);
+        assert_eq!(text_lines("short", 400), 1);
+        assert_eq!(text_lines(&"x".repeat(120), 400), 3);
+        assert_eq!(text_lines("a\n\nb", 400), 3);
+        assert_eq!(max_lines(), 19);
+    }
+
+    #[test]
+    fn a_chart_is_as_tall_as_its_picture_and_drawn_in_ink_that_shows_on_the_light_page() {
+        let mut v = BlockViews::new("light", Duration::from_secs(30), 16);
+        let src = regolith_markdown_blocks::starter("rg-chart").expect("starter");
+        let id = v.request("rg-chart", src, 600).expect("drawn");
+        v.take_new_requests();
+        let card = wait_for(&mut v, &id, |c| c.ready);
+        let picture = card.picture.as_deref().expect("a chart is a picture");
+        let size = svg_size(picture);
+        assert!(size.is_some(), "a chart declares its size");
+        assert_eq!(card.height, CARD_PAD + picture_height(600, size));
+        assert_eq!(picture_box(&card), picture_height(600, size));
+        assert!(
+            picture.contains("#1a1a1a") && !picture.contains("#c5c8c6"),
+            "the light page needs dark ink, not the default light-on-dark palette"
+        );
+        assert_eq!(chart_theme("dark").foreground, ChartTheme::default().foreground);
+    }
+
+    #[test]
+    fn a_query_says_so_without_an_index_then_shows_its_rows_and_follows_the_index() {
+        let mut v = BlockViews::new("light", Duration::from_secs(30), 16);
+        let src = "from: notes\nview: table\ncolumns: [name]\n";
+        let id = v.request(QUERY_KIND, src, 600).expect("drawn");
+        assert!(v.wants_data(), "a query card asks for the index copy");
+        v.take_new_requests();
+        // No index copy yet: the card is ready and shows a message, not rows.
+        let none = wait_for(&mut v, &id, |c| c.ready);
+        assert!(none.rows.is_empty());
+        assert_eq!(v.data_version(), None);
+        // An index of two notes.
+        v.set_data(Some(index_of(1, &["a.md", "b.md"])));
+        v.sync_queries();
+        let two = wait_for(&mut v, &id, |c| c.rows.len() == 2 && !c.refreshing);
+        assert_eq!(v.data_version(), Some(1));
+        // The index changes: the card follows it and is one row taller.
+        v.set_data(Some(index_of(2, &["a.md", "b.md", "c.md"])));
+        v.sync_queries();
+        let three = wait_for(&mut v, &id, |c| c.rows.len() == 3 && !c.refreshing);
+        assert_eq!(three.height - two.height, ROW_HEIGHT);
+        // Nothing changed since: no card is drawn again.
+        v.sync_queries();
+        assert_eq!(v.pending(), 0);
+        let (cards, ready) = v.card_counts();
+        assert_eq!((cards, ready), (1, 1));
+    }
+
+    #[test]
+    fn a_page_without_queries_wants_no_index_copy() {
+        let mut v = BlockViews::new("light", Duration::from_secs(30), 16);
+        v.request("rg-chart", "type: bar", 600);
+        assert!(!v.wants_data());
+    }
+
+    #[test]
+    fn the_index_copy_is_due_at_once_when_there_is_none_then_250_ms_after_the_last_change() {
+        let mut v = BlockViews::new("light", Duration::from_secs(30), 16);
+        assert!(v.index_due(1, 0), "no copy yet: due at once");
+        v.set_data(Some(index_of(1, &["a.md"])));
+        assert!(!v.index_due(1, 10), "nothing changed");
+        assert!(!v.index_due(2, 1_000), "the index changed just now");
+        assert!(!v.index_due(2, 1_249));
+        assert!(v.index_due(2, 1_250), "250 ms after the last change (REQ-QRY-9)");
+        assert!(!v.index_due(2, 1_300), "once, not on every tick");
     }
 }
