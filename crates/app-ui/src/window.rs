@@ -5166,3 +5166,139 @@ mod accessibility_tests {
         assert_eq!(accessible_role("img"), Role::Image);
     }
 }
+
+/// One page of the vault as the window drew it: the PNG written, and how many different colours the frame held. A frame
+/// with one colour did not draw.
+#[cfg(feature = "screenshots")]
+pub struct PageShot {
+    /// The PNG file written.
+    pub path: std::path::PathBuf,
+    /// The number of different colours in the frame.
+    pub colours: usize,
+}
+
+/// Every note of the vault, as vault-relative paths with `/` separators. Hidden folders (such as `.regolith`) are skipped.
+#[cfg(feature = "screenshots")]
+fn collect_notes(
+    root: &std::path::Path,
+    dir: &std::path::Path,
+    found: &mut Vec<String>,
+) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if name.starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            collect_notes(root, &path, found)?;
+        } else if path.extension().is_some_and(|e| e == "md")
+            && let Ok(rel) = path.strip_prefix(root)
+        {
+            let parts: Vec<String> = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            found.push(parts.join("/"));
+        }
+    }
+    Ok(())
+}
+
+/// Open each note of the vault in a headless window, draw it and write the frame as a PNG into `out_dir`, one file
+/// per note (the `/` in its path becomes `__`). No display is needed: the frames are drawn offscreen by the headless
+/// renderer. The state folder is a temporary one, so the user's settings and session files are not touched.
+#[cfg(feature = "screenshots")]
+pub fn capture_vault_pages(
+    vault_root: &std::path::Path,
+    out_dir: &std::path::Path,
+) -> Result<Vec<PageShot>, String> {
+    let mut notes = Vec::new();
+    collect_notes(vault_root, vault_root, &mut notes)
+        .map_err(|e| format!("cannot list the vault: {e}"))?;
+    notes.sort();
+    std::fs::create_dir_all(out_dir)
+        .map_err(|e| format!("cannot create {}: {e}", out_dir.display()))?;
+
+    let scratch = std::env::temp_dir().join(format!("regolith-screenshots-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).map_err(|e| format!("cannot create {}: {e}", scratch.display()))?;
+    let log = Arc::new(AppLog::open(&scratch).map_err(|e| format!("cannot open the log: {e}"))?);
+    let options = LaunchOptions {
+        log_dir: Some(scratch.clone()),
+        vault_root: vault_root.to_path_buf(),
+        dark: false,
+    };
+    let workspace = new_workspace(WorkspaceOptions {
+        state_dir: scratch.join("state"),
+        clock: Arc::new(SystemClock),
+        device: "screenshots".to_string(),
+    })
+    .map_err(|e| format!("the workspace did not start: {e:?}"))?;
+    let ws: SharedWorkspace = Rc::new(RefCell::new(workspace));
+    let opened = ws
+        .borrow_mut()
+        .open_vault(vault_root, &SessionOptions::default());
+    let layouts: LayoutMap = Rc::new(RefCell::new(std::collections::BTreeMap::new()));
+    let windows: WindowRegistry = Rc::new(RefCell::new(std::collections::HashMap::new()));
+    let shared = Shared {
+        ws: ws.clone(),
+        opened,
+        restore: None,
+        layouts: layouts.clone(),
+        windows: windows.clone(),
+    };
+
+    let mut headless = gpui::HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        Arc::new(()),
+        gpui_platform::current_headless_renderer,
+    );
+    headless.update(move |cx| -> Result<Vec<PageShot>, String> {
+        let root_window = cx
+            .open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: point(px(0.), px(0.)),
+                        size: size(px(1280.), px(800.)),
+                    })),
+                    ..Default::default()
+                },
+                move |window, cx| cx.new(|cx| RootView::new(options, shared, log, window, cx)),
+            )
+            .map_err(|e| format!("the window did not open: {e:#}"))?;
+        let mut shots = Vec::new();
+        for note in &notes {
+            let vault_path =
+                VaultPath::new(note).map_err(|e| format!("cannot use {note}: {e:?}"))?;
+            root_window
+                .update(cx, |root, _window, cx| root.open_note(&vault_path, cx))
+                .map_err(|e| format!("cannot open {note}: {e:#}"))?;
+            let image = root_window
+                .update(cx, |_root, window, cx| {
+                    window.draw(cx).clear(cx);
+                    window.render_to_image()
+                })
+                .map_err(|e| format!("cannot draw {note}: {e:#}"))?
+                .map_err(|e| format!("cannot draw {note}: {e:#}"))?;
+            let raster = regolith_markdown_media::Raster {
+                width: image.width(),
+                height: image.height(),
+                rgba: image.into_raw(),
+            };
+            let colours = raster
+                .rgba
+                .chunks_exact(4)
+                .collect::<std::collections::HashSet<_>>()
+                .len();
+            let png = regolith_markdown_media::encode_png(&raster);
+            let path = out_dir.join(format!("{}.png", note.replace('/', "__")));
+            std::fs::write(&path, png).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+            shots.push(PageShot { path, colours });
+        }
+        Ok(shots)
+    })
+}
