@@ -5,6 +5,35 @@ per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there an
 
 ## Unreleased
 
+## 0.3.25 - 2026-11-10
+
+The owner's logs `Logs_b6bb47.zip` hold two run folders. `Logs/20261110-235543/` is the run from 0.3.24, complete with ten
+logs. `Logs/20261111-000200/` is a second complete run of the same block. This release changes no code: it is a version bump
+with the record of that run. Written, not compiled, not run by the agent (D54).
+
+### Verified by the owner's logs (the 0.3.24 tree, 00:02 to 00:03 UTC on 2026-11-11)
+
+- `cargo fmt --all` and `--check`: exit 0.
+- `cargo test -p regolith-markdown-editor-engine --test acceptance -- req_buf_2b`: 1 passed. This is the ZG1 check.
+- `cargo check --workspace`: exit 0.
+- `cargo test --workspace --no-fail-fast`: exit 101 from the ten `acceptance_pending` targets, as intended. No compile
+  errors. `test_summary.py` reports 1226 passed, 16 pending, 0 real failures, 0 build errors, exit 0.
+- `cargo clippy --workspace --all-targets -- -D warnings` and with `--all-features`: exit 0.
+- `python3 scripts/check_arch.py`: ok, 23 crates.
+- `scripts/check-licenses.sh`: licences ok. Its 45 warning lines match the earlier runs.
+
+### Run folders
+
+- Both runs wrote every command into one folder each, and both folders hold all ten logs.
+- Two runs are within the limit of five, so retention did not delete anything in this upload.
+- The loose logs from 0.3.22 are still in `Logs/` and are counted as runs of their own.
+
+### Not known
+
+- Retention past five runs is still not exercised.
+- The git lines are not logged, so the commits are not in any zip the agent has seen.
+- The window screenshot test is still not written; see 0.3.21.
+
 ## 0.3.24 - 2026-11-10
 
 The owner's logs `Logs_185414.zip` are the first made with run folders. They show one folder, `Logs/20261110-235543/`, holding
