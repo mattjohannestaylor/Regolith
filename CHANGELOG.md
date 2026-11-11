@@ -5,6 +5,50 @@ per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there an
 
 ## Unreleased
 
+## 0.3.27 - 2026-11-10
+
+Two fixes from the owner's logs `Logs.zip`, which hold four run folders (the 0.3.23, 0.3.24, 0.3.25 and 0.3.26 trees) and
+one loose 0.3.22 log. Every log was read. Written, not compiled, not run (D54); the owner's run is the check.
+
+### Fixed
+
+- `crates/app-ui/src/window.rs`, `clippy::items_after_test_module` under `--all-features`. The `accessibility_tests` module
+  stood in the middle of the file, with the `screenshots` items after it. Those items only exist with that feature, which is
+  why the default clippy run passed and the `--all-features` run did not. The module is now the last item of the file. No code
+  inside it changed.
+- `crates/app-ui/src/window.rs`, `capture_vault_pages`: the panic `cannot update RootView while it is already being updated`.
+  The draw ran inside `WindowHandle::update`, which holds the root view for the whole closure, and `Window::draw` renders
+  that same view. The draw and `render_to_image` now go through `App::update_window`, which hands over the window without
+  holding the root view. Basis: the source of `gpui-pre` 0.3.9 (`WindowHandle::update` calls `view.update`; the trait method
+  `update_window` does not). `AppContext` is in scope through `gpui::prelude::*`, and `WindowHandle` is `Copy`, so
+  `root_window` is still usable in the loop.
+
+### Verified by the owner's logs (the 0.3.26 tree, 00:32 to 00:34 UTC on 2026-11-11)
+
+- `cargo fmt --all --check`: exit 0. The changed-path count in the log headers goes from 1 to 4 between `fmt --all` and
+  `fmt --all --check`, so `cargo fmt --all` rewrote files in the working tree in this run (earlier runs went from 0 to 1).
+  The agent cannot say which files without running rustfmt; `git status` shows them.
+- `cargo test -p regolith-markdown-editor-engine --test acceptance -- req_buf_2b`: 1 passed.
+- `cargo check --workspace`: exit 0.
+- `cargo test --workspace --no-fail-fast`: exit 101 from the ten `acceptance_pending` targets, as intended. `test_summary.py`:
+  1226 passed, 16 pending, 0 real failures, 0 build errors, exit 0. The three earlier run folders show the same counts.
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0.
+- `cargo clippy --workspace --all-targets --all-features -- -D warnings`: exit 101, one error, the lint fixed above.
+- `cargo test -p regolith-markdown-app-ui --features screenshots --test screenshots`: exit 101, the panic fixed above. The
+  panic is in `Window::draw` at `window.rs:5283`, so the window opened and the test reached a draw. `Logs/20261111-003235/screenshots/`
+  is empty: no PNG was written.
+- `python3 scripts/check_arch.py`: ok, 23 crates.
+- `scripts/check-licenses.sh`: advisories, bans, licences and sources ok. Its 45 warning lines are all `duplicate` notices
+  (two versions of one crate in the lock), the same in all five licence logs.
+
+### Not known
+
+- Whether the screenshot test passes now. `render_to_image` and the PNG write have not run yet, and a second problem may sit
+  behind the first one.
+- Whether the headless frame looks like the real window. The test checks only that a frame has more than one colour.
+- Whether the `--all-features` clippy run is clean after the one lint. Cargo stopped at the first failing target ("waiting for
+  other jobs to finish"), so the targets after `app-ui` (lib test) may not have been linted with that feature set.
+
 ## 0.3.26 - 2026-11-10
 
 The window screenshot test, asked for in 0.3.21. Written, not compiled, not run (D54). It has never drawn a frame, so treat

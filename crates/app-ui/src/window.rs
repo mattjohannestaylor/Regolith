@@ -5151,22 +5151,6 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
     });
 }
 
-#[cfg(test)]
-mod accessibility_tests {
-    use super::*;
-
-    /// REQ-QRY-14, REQ-BLK-13: a query list is a list, a query table is a table, a count is a status,
-    /// a failed block is an alert and a picture is an image.
-    #[test]
-    fn req_qry_14_query_cards_take_list_and_table_roles() {
-        assert_eq!(accessible_role("list"), Role::List);
-        assert_eq!(accessible_role("table"), Role::Table);
-        assert_eq!(accessible_role("status"), Role::Status);
-        assert_eq!(accessible_role("alert"), Role::Alert);
-        assert_eq!(accessible_role("img"), Role::Image);
-    }
-}
-
 /// One page of the vault as the window drew it: the PNG written, and how many different colours the frame held. A frame
 /// with one colour did not draw.
 #[cfg(feature = "screenshots")]
@@ -5277,8 +5261,11 @@ pub fn capture_vault_pages(
             root_window
                 .update(cx, |root, _window, cx| root.open_note(&vault_path, cx))
                 .map_err(|e| format!("cannot open {note}: {e:#}"))?;
-            let image = root_window
-                .update(cx, |_root, window, cx| {
+            // `update_window`, not `WindowHandle::update`: the latter leases the root view for the whole closure,
+            // and drawing renders that same view, which panics ("cannot update RootView while it is already
+            // being updated"). `update_window` hands over the window without leasing the root.
+            let image = cx
+                .update_window(root_window.into(), |_root_view, window, cx| {
                     window.draw(cx).clear(cx);
                     window.render_to_image()
                 })
@@ -5301,4 +5288,20 @@ pub fn capture_vault_pages(
         }
         Ok(shots)
     })
+}
+
+#[cfg(test)]
+mod accessibility_tests {
+    use super::*;
+
+    /// REQ-QRY-14, REQ-BLK-13: a query list is a list, a query table is a table, a count is a status,
+    /// a failed block is an alert and a picture is an image.
+    #[test]
+    fn req_qry_14_query_cards_take_list_and_table_roles() {
+        assert_eq!(accessible_role("list"), Role::List);
+        assert_eq!(accessible_role("table"), Role::Table);
+        assert_eq!(accessible_role("status"), Role::Status);
+        assert_eq!(accessible_role("alert"), Role::Alert);
+        assert_eq!(accessible_role("img"), Role::Image);
+    }
 }
