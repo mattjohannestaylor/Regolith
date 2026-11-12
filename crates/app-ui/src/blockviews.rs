@@ -52,6 +52,12 @@ pub const ROW_HEIGHT: f32 = 30.0;
 /// The kind of a query block.
 pub const QUERY_KIND: &str = "rg-query";
 
+/// The width the editor lays out at when it has none to give (its default), in layout units.
+pub const DEFAULT_LAYOUT_WIDTH: u32 = 600;
+
+/// How many frames the editor may go without asking at a width of its own before the default is taken as its real width.
+const REAL_WIDTH_FRAMES: u64 = 8;
+
 /// The tallest a card grows, in layout units. A result that needs more is cut to fit and says how many rows are left.
 pub const MAX_CARD_HEIGHT: f32 = 480.0;
 
@@ -482,6 +488,10 @@ pub struct BlockViews {
     plan: RefreshPlan,
     /// The index version last reported by the window.
     seen_version: Option<u64>,
+    /// The width the editor really has, from the last request that was not a probe (see [`BlockViews::layout_width`]).
+    real_width: Option<u32>,
+    /// The frame that request came in.
+    real_width_frame: u64,
     /// The frame being drawn; the window moves it on once for every frame. Used to say which cards the last frame
     /// asked for, not to drop any: the editor may reuse a layout and not ask for a visible block in a frame.
     epoch: u64,
@@ -510,8 +520,27 @@ impl BlockViews {
             dirty: false,
             plan: RefreshPlan::new(Clock::from_unix(unix_now(), 0, Weekday::Monday).today),
             seen_version: None,
+            real_width: None,
+            real_width_frame: 0,
             epoch: 0,
         }
+    }
+
+    /// The width to draw a block at. The editor asks in several passes of one frame: at 1 (the least a line can be given),
+    /// at [`DEFAULT_LAYOUT_WIDTH`] (when it has no width), and at the width it really has. The first two only measure
+    /// the editor; a card and a drawing made for them are never seen (the 0.3.29 log lists every block three times). Once
+    /// a real width is known they get it. If for [`REAL_WIDTH_FRAMES`] frames the editor asks only at the default, the
+    /// editor really is that wide.
+    fn layout_width(&mut self, width: u32) -> u32 {
+        if width > 1 && width != DEFAULT_LAYOUT_WIDTH {
+            self.real_width = Some(width);
+            self.real_width_frame = self.epoch;
+            return width;
+        }
+        if self.epoch.saturating_sub(self.real_width_frame) > REAL_WIDTH_FRAMES {
+            self.real_width = None;
+        }
+        self.real_width.unwrap_or(DEFAULT_LAYOUT_WIDTH)
     }
 
     /// The cache key of a block drawn now. A query also depends on the index version and on today's date, so its
@@ -666,6 +695,7 @@ impl BlockViews {
         } else {
             return None;
         };
+        let width = self.layout_width(width);
         let id = card_id(&kind_key, &source_key, width);
         if let Some(card) = self.cards.get_mut(&id) {
             card.seen = self.epoch;
@@ -1162,5 +1192,30 @@ mod tests {
         v.request("rg-chart", "type: bar", 600);
         assert_eq!(v.card_counts().0, 1);
         assert_eq!(v.card_list(), vec!["rg-chart@600".to_string()]);
+    }
+
+    #[test]
+    fn the_editors_measuring_passes_share_the_card_of_its_real_width() {
+        let mut v = BlockViews::new("light", Duration::from_secs(30), 16);
+        let src = "type: bar";
+        let real = v.request("rg-chart", src, 712).expect("drawn");
+        // The passes of one frame: a width of 1, the default of 600, and the real one.
+        assert_eq!(v.request("rg-chart", src, 1), Some(real.clone()));
+        assert_eq!(v.request("rg-chart", src, 600), Some(real.clone()));
+        v.take_new_requests();
+        assert_eq!(v.card_list(), vec!["rg-chart@712".to_string()]);
+        assert_eq!(v.pending(), 1, "one drawing, not three");
+    }
+
+    #[test]
+    fn an_editor_that_only_asks_at_the_default_width_is_that_wide() {
+        let mut v = BlockViews::new("light", Duration::from_secs(30), 16);
+        let src = "type: bar";
+        let wide = v.request("rg-chart", src, 712).expect("drawn");
+        for _ in 0..10 {
+            v.next_frame();
+        }
+        let narrow = v.request("rg-chart", src, 600).expect("drawn");
+        assert_ne!(wide, narrow, "after a while the default is the real width");
     }
 }
