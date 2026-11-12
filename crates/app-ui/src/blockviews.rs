@@ -67,6 +67,43 @@ pub const CARD_PAD: f32 = 16.0;
 /// The least height of a picture, in layout units.
 pub const MIN_PICTURE_HEIGHT: f32 = 48.0;
 
+/// The width a character takes in a table cell, in layout units. The text measured 7.2 on the 0.3.28 screenshots; a
+/// little over keeps a cell from wrapping.
+pub const CHAR_UNITS: f32 = 8.0;
+
+/// The narrowest and the widest a table column is drawn, in layout units.
+pub const MIN_COLUMN_WIDTH: f32 = 40.0;
+pub const MAX_COLUMN_WIDTH: f32 = 320.0;
+
+/// The width of each column of a table card: the longest of its header and its cells, so the columns line up and an empty
+/// cell keeps its place. A wide character (three bytes or more in UTF-8: Japanese, an emoji) counts as two.
+pub fn column_widths(columns: &[String], rows: &[CardRow]) -> Vec<f32> {
+    fn weight(text: &str) -> usize {
+        text.chars()
+            .map(|c| if c.len_utf8() >= 3 { 2 } else { 1 })
+            .sum()
+    }
+    // Only rows of a grid count: a group title or the "… and N more" line is one cell.
+    let grid = || rows.iter().filter(|r| r.cells.len() > 1);
+    let count = grid()
+        .map(|r| r.cells.len())
+        .chain([columns.len()])
+        .max()
+        .unwrap_or(0);
+    (0..count)
+        .map(|i| {
+            let longest = columns
+                .get(i)
+                .map(|c| weight(c.as_str()))
+                .into_iter()
+                .chain(grid().filter_map(|r| r.cells.get(i)).map(|c| weight(c.as_str())))
+                .max()
+                .unwrap_or(0);
+            (longest as f32 * CHAR_UNITS).clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH)
+        })
+        .collect()
+}
+
 /// The lines of text a card may show: what fits [`MAX_CARD_HEIGHT`] after its padding and the two lines a badge and
 /// a refreshing mark may add.
 pub fn max_lines() -> usize {
@@ -305,6 +342,11 @@ impl CardState {
             }
             BlockOutput::Query(q) => {
                 st.columns = q.result.columns.clone();
+                // A count is one number, which the text alternative already says ("Count: 9"): a header line over
+                // nothing says nothing more.
+                if matches!(q.result.view, ViewKind::Count) {
+                    st.columns.clear();
+                }
                 // The lines the card may show. Above the rows it draws its text alternative and the header; after
                 // them, one line says that rows were left out, and the alternative then grows by a sentence.
                 let alt_lines = text_lines(&st.alt, width) + 1;
@@ -1217,5 +1259,56 @@ mod tests {
         }
         let narrow = v.request("rg-chart", src, 600).expect("drawn");
         assert_ne!(wide, narrow, "after a while the default is the real width");
+    }
+
+    fn grid_row(cells: &[&str]) -> CardRow {
+        CardRow {
+            cells: cells.iter().map(|c| c.to_string()).collect(),
+            open: None,
+            toggle: None,
+            done: false,
+        }
+    }
+
+    #[test]
+    fn a_column_is_as_wide_as_its_longest_cell_within_limits() {
+        let columns: Vec<String> = ["name", "folder", "modified"].iter().map(|c| c.to_string()).collect();
+        let rows = vec![
+            grid_row(&["Welcome", "", "2026-11-11 02:47"]),
+            grid_row(&["A much longer note name", "notes", "2026-10-01 09:00"]),
+            // A group title and the "more" line are one cell and take no part.
+            grid_row(&["… and 31 more"]),
+        ];
+        let widths = column_widths(&columns, &rows);
+        assert_eq!(widths.len(), 3);
+        assert_eq!(widths[0], "A much longer note name".chars().count() as f32 * CHAR_UNITS);
+        assert_eq!(widths[1], 6.0 * CHAR_UNITS, "the header `folder` is longer than `notes`");
+        assert_eq!(widths[2], 16.0 * CHAR_UNITS);
+        // An empty column keeps a place, and a huge cell is held to the limit.
+        let narrow = column_widths(&["x".to_string()], &[grid_row(&["", ""])]);
+        assert_eq!(narrow, vec![MIN_COLUMN_WIDTH, MIN_COLUMN_WIDTH]);
+        let long = "w".repeat(500);
+        let huge = column_widths(&[], &[grid_row(&[long.as_str(), "b"])]);
+        assert_eq!(huge[0], MAX_COLUMN_WIDTH);
+        assert_eq!(column_widths(&[], &[]), Vec::<f32>::new());
+    }
+
+    #[test]
+    fn a_wide_character_counts_as_two() {
+        let widths = column_widths(&[], &[grid_row(&["日本語のノート", "ab"])]);
+        assert_eq!(widths[0], (7.0 * 2.0 * CHAR_UNITS).clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH));
+    }
+
+    #[test]
+    fn a_count_view_has_no_header_line() {
+        let mut v = BlockViews::new("light", Duration::from_secs(30), 16);
+        v.set_data(Some(index_of(1, &["a.md", "b.md"])));
+        let id = v
+            .request(QUERY_KIND, "from: notes\nview: count\n", 600)
+            .expect("drawn");
+        v.take_new_requests();
+        let card = wait_for(&mut v, &id, |c| c.ready && !c.refreshing);
+        assert!(card.columns.is_empty(), "the number is in the description: {}", card.alt);
+        assert!(card.alt.contains('2'), "the description says the count: {}", card.alt);
     }
 }

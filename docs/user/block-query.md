@@ -93,6 +93,12 @@ chart: { type: bar }
 ```
 ````
 
+## What a result looks like
+
+Every result starts with its description ("Query results from tasks. List of 4 items"). A table follows with a header line
+and its rows; its columns line up, each as wide as its longest cell, up to 320 units. A count is one line, the
+description with the number ("Count: 9"). A task list has a checkbox in front of each task.
+
 ## Using the result
 
 - Click a row to open its note.

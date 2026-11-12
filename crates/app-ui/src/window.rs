@@ -36,7 +36,9 @@ use regolith_markdown_vault_core::{FileKind, RenamePlan, Resolution, VaultPath};
 use crate::applog::{
     AppLog, default_log_dir, describe_key, install_panic_hook, user_settings_path,
 };
-use crate::blockviews::{BlockViews, CardAction, CardState, picture_box, toggle_task_bytes};
+use crate::blockviews::{
+    BlockViews, CardAction, CardState, column_widths, picture_box, toggle_task_bytes,
+};
 use crate::catalog::english_catalog;
 use crate::clock::SystemClock;
 use crate::filetree::{FileTreeState, RowKind, TreeAction};
@@ -221,6 +223,13 @@ impl Render for BlockCard {
         }
         // Element ids only need to be unique among siblings of this card; a running number does that.
         let mut serial = 0usize;
+        // The columns of a table line up: each is as wide as its longest cell.
+        let widths = if is_table {
+            column_widths(&self.state.columns, &self.state.rows)
+        } else {
+            Vec::new()
+        };
+        let column = |i: usize| px(widths.get(i).copied().unwrap_or(80.0));
         if is_table && !self.state.columns.is_empty() {
             serial += 1;
             let mut header = div()
@@ -229,12 +238,14 @@ impl Render for BlockCard {
                 .flex()
                 .flex_row()
                 .gap_2();
-            for name in &self.state.columns {
+            for (i, name) in self.state.columns.iter().enumerate() {
                 serial += 1;
                 header = header.child(
                     div()
                         .id((self.id.clone(), serial))
                         .role(Role::ColumnHeader)
+                        .flex_none()
+                        .w(column(i))
                         .child(name.clone()),
                 );
             }
@@ -272,12 +283,14 @@ impl Render for BlockCard {
             let mut text = if is_table && row.cells.len() > 1 {
                 // A table row: one cell per column, each a cell of the row for assistive technology.
                 let mut cells = div().flex().flex_row().gap_2();
-                for cell in &row.cells {
+                for (i, cell) in row.cells.iter().enumerate() {
                     serial += 1;
                     cells = cells.child(
                         div()
                             .id((self.id.clone(), serial))
                             .role(Role::Cell)
+                            .flex_none()
+                            .w(column(i))
                             .child(cell.clone()),
                     );
                 }

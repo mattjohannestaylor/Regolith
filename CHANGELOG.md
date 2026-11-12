@@ -5,6 +5,42 @@ per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there an
 
 ## Unreleased
 
+## 0.3.31 - 2026-11-12
+
+From the owner's `Logs_782963.zip`: four run folders, the new one `20261112-040238` on the 0.3.30 tree (git `f623a89e`,
+04:02 UTC); the other three are the runs already read. Every log was read and the 20 screenshots were compared with the
+ones of 0.3.29. Written, not compiled, not run (D54); the owner's run is the check.
+
+### Verified by the owner's logs (the 0.3.30 tree)
+
+- `cargo test --workspace --no-fail-fast`: exit 101 from the ten `acceptance_pending` targets only. `test_summary.py`: 1242
+  passed (1240 and the 2 tests 0.3.30 added), 16 pending, 0 real failures, 0 build errors. `cargo fmt --all --check`,
+  `cargo check --workspace`, clippy with `-D warnings` on both feature sets, `check_arch.py` and `check-licenses.sh`: exit
+  0. `cargo fmt --all` rewrote five files again (changed paths 1 to 6).
+- The screenshot test passed in 78.1 s. Each block is now one card: Welcome `toc@712`; Queries three `rg-query@712`; Rich
+  blocks `rg-chart@712`, `rg-html@712`, `rg-svg@712`. The two measuring passes no longer make cards.
+- All 20 screenshots are pixel-for-pixel the pictures of 0.3.29. The change of 0.3.30 was meant to be invisible, and the
+  editor's layout is not affected by it.
+
+### Changed
+
+- **A table's columns line up.** The cells of a table card were laid out with no widths, so an empty cell collapsed and the
+  columns of one row did not sit under the header. `column_widths` gives each column the width of its longest cell or
+  header (8 units a character, a Japanese or emoji character counting two, between 40 and 320), and `BlockCard` applies it
+  to the header and every row. A group title and the "… and N more" line are not part of the grid.
+- **A count has no header line.** `view: count` drew its description ("Count: 9") and then a header "count" over no row. The
+  number is in the description, so the header is gone, and the card is a line shorter.
+- Three unit tests (`a_column_is_as_wide_as_its_longest_cell_within_limits`, `a_wide_character_counts_as_two`,
+  `a_count_view_has_no_header_line`). `docs/user/block-query.md` says what a result looks like.
+
+### Not known
+
+- Whether this compiles, and whether 8 units a character holds a cell without wrapping in every font size (7.2 was
+  measured on one page).
+- A cell wider than 320 units wraps or is cut by the card; the line count of such a card is then short.
+- Not done, as before: the vault's saved task views, blocks in a dark window, the HTML layout's glyph widths, dropping the
+  cards of closed tabs.
+
 ## 0.3.30 - 2026-11-12
 
 From the owner's `Logs_ac9ac5.zip`: three run folders, the new one `20261112-015209` on the 0.3.29 tree (git `e23c2478`,
