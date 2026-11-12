@@ -32,7 +32,7 @@ use regolith_markdown_blocks::query::{
 };
 use regolith_markdown_blocks::{
     BlockKey, BlockOutput, BlockRenderer, Display, RefreshPlan, RenderContext, TocEntry, content_hash,
-    layout_html, render_block, toc_depth, toc_height, toc_key, width_bucket,
+    layout_html, render_block, toc_depth, toc_key, width_bucket,
 };
 use regolith_markdown_render_diagrams::Theme;
 use regolith_markdown_tasks::{
@@ -45,8 +45,9 @@ pub const DRAWN_KINDS: [&str; 4] = ["rg-chart", "rg-svg", "rg-html", "rg-query"]
 /// The kind of the `[TOC]` widget. It is not a fence; the editor asks for it with this kind.
 pub const TOC_KIND: &str = "toc";
 
-/// Height of one query row, in layout units.
-pub const ROW_HEIGHT: f32 = 22.0;
+/// Height of one line of a card, in layout units. Measured on the 0.3.28 screenshots (2x): 60 px between lines, which
+/// is 30 units, not the 22 first guessed.
+pub const ROW_HEIGHT: f32 = 30.0;
 
 /// The kind of a query block.
 pub const QUERY_KIND: &str = "rg-query";
@@ -159,6 +160,18 @@ pub fn chart_theme(theme_id: &str) -> ChartTheme {
         font_family: base.font_family,
         series: base.series,
     }
+}
+
+/// The height of a `[TOC]` card: its text alternative on the first line, then a line for each heading, within the
+/// card's limits. The blocks crate's `toc_height` counts 22 units a line, which clips the card.
+pub fn toc_card_height(entries: usize) -> f32 {
+    (CARD_PAD + (1 + entries) as f32 * ROW_HEIGHT).clamp(60.0, MAX_CARD_HEIGHT)
+}
+
+/// An SVG with `currentcolor` replaced by `ink`. The sanitizer writes the keyword in lower case, which the SVG decoder
+/// does not know as `currentColor`, so a stroke or fill that asked for the text color was drawn as nothing.
+pub fn with_ink(svg: &str, ink: &str) -> String {
+    svg.replace("=\"currentcolor\"", &format!("=\"{ink}\""))
 }
 
 /// Seconds since the Unix epoch, now.
@@ -317,11 +330,13 @@ impl CardState {
                         st.rows.push(row_of(q.result.view, row));
                     }
                 }
-                if q.result.total > shown {
-                    let left = q.result.total - shown;
+                // Rows the result holds, not its `total`: a count view's total is the count, and it has no rows.
+                let available: usize = q.result.groups.iter().map(|g| g.rows.len()).sum();
+                if available > shown {
+                    let left = available - shown;
                     st.alt = format!(
-                        "{} Showing {shown} of {} rows; the rest is cut to fit the block.",
-                        st.alt, q.result.total
+                        "{} Showing {shown} of {available} rows; the rest is cut to fit the block.",
+                        st.alt
                     );
                     st.rows.push(CardRow {
                         cells: vec![format!("… and {left} more")],
@@ -443,6 +458,8 @@ pub struct CardRequest {
 struct Card {
     request: CardRequest,
     state: CardState,
+    /// The frame this card was last asked for in (see [`BlockViews::next_frame`]).
+    seen: u64,
 }
 
 /// The block views of one open note.
@@ -465,7 +482,11 @@ pub struct BlockViews {
     plan: RefreshPlan,
     /// The index version last reported by the window.
     seen_version: Option<u64>,
+    /// The frame being drawn; the window moves it on once for every frame. Used to say which cards the last frame
+    /// asked for, not to drop any: the editor may reuse a layout and not ask for a visible block in a frame.
+    epoch: u64,
 }
+
 
 impl BlockViews {
     /// Views that draw with `timeout` (`blocks.timeout_ms`) and remember `capacity` drawings.
@@ -489,6 +510,7 @@ impl BlockViews {
             dirty: false,
             plan: RefreshPlan::new(Clock::from_unix(unix_now(), 0, Weekday::Monday).today),
             seen_version: None,
+            epoch: 0,
         }
     }
 
@@ -593,12 +615,31 @@ impl BlockViews {
         }
     }
 
-    /// How many cards the open note has, and how many of them have their output.
+    /// Start a frame. The window calls this once every time it draws; a card the editor asks for in the frame is
+    /// `seen` in it.
+    pub fn next_frame(&mut self) {
+        self.epoch += 1;
+    }
+
+    /// How many cards the last frame asked for, and how many of them have their output.
     pub fn card_counts(&self) -> (usize, usize) {
+        let now = self.cards.values().filter(|c| c.seen == self.epoch);
         (
-            self.cards.len(),
-            self.cards.values().filter(|c| c.state.ready).count(),
+            now.clone().count(),
+            now.filter(|c| c.state.ready).count(),
         )
+    }
+
+    /// The cards the last frame asked for, as `kind@width`, sorted: what a page holds, for the log.
+    pub fn card_list(&self) -> Vec<String> {
+        let mut list: Vec<String> = self
+            .cards
+            .values()
+            .filter(|c| c.seen == self.epoch)
+            .map(|c| format!("{}@{}", c.request.kind, c.request.width))
+            .collect();
+        list.sort();
+        list
     }
 
     /// The queue of clicks, shared with the window, which performs them.
@@ -618,7 +659,7 @@ impl BlockViews {
             (
                 TOC_KIND.to_string(),
                 toc_key(&self.outline),
-                toc_height(self.outline.len()),
+                toc_card_height(self.outline.len()),
             )
         } else if is_drawn_kind(kind) {
             (kind.to_string(), source.to_string(), reserved_height(kind))
@@ -626,6 +667,9 @@ impl BlockViews {
             return None;
         };
         let id = card_id(&kind_key, &source_key, width);
+        if let Some(card) = self.cards.get_mut(&id) {
+            card.seen = self.epoch;
+        }
         let known = self.cards.contains_key(&id) || self.queue.iter().any(|r| r.id == id);
         if !known {
             let key = self.key_for(&kind_key, &source_key, width, unix_now());
@@ -678,6 +722,7 @@ impl BlockViews {
                     Card {
                         request: req.clone(),
                         state,
+                        seen: self.epoch,
                     },
                 );
                 continue;
@@ -693,6 +738,7 @@ impl BlockViews {
                         ..req.clone()
                     },
                     state: CardState::placeholder(req.height),
+                    seen: self.epoch,
                 },
             );
             self.submit(&req.kind, &req.source, req.width, key, now);
@@ -707,6 +753,7 @@ impl BlockViews {
             return Vec::new();
         }
         self.dirty = false;
+        let ink = chart_theme(&self.theme_id).foreground;
         let renderer = &mut self.renderer;
         let mut changed = Vec::new();
         for (id, card) in self.cards.iter_mut() {
@@ -714,11 +761,14 @@ impl BlockViews {
                 continue;
             }
             let (width, height) = (card.request.width, card.request.height);
-            let next = match renderer.display(&card.request.key) {
+            let mut next = match renderer.display(&card.request.key) {
                 Display::Ready(out) => CardState::of(out, false, width, height),
                 Display::Refreshing(out) => CardState::of(out, true, width, height),
                 Display::Placeholder => continue,
             };
+            if let Some(picture) = next.picture.as_mut() {
+                *picture = with_ink(picture, &ink);
+            }
             if next != card.state {
                 card.state = next;
                 changed.push(id.clone());
@@ -898,7 +948,7 @@ mod tests {
 
     #[test]
     fn visible_rows_fit_the_height() {
-        assert_eq!(visible_rows(220.0), 8);
+        assert_eq!(visible_rows(220.0), 6);
         assert_eq!(visible_rows(10.0), 1);
     }
 
@@ -992,7 +1042,7 @@ mod tests {
         assert_eq!(text_lines("short", 400), 1);
         assert_eq!(text_lines(&"x".repeat(120), 400), 3);
         assert_eq!(text_lines("a\n\nb", 400), 3);
-        assert_eq!(max_lines(), 19);
+        assert_eq!(max_lines(), 13);
     }
 
     #[test]
@@ -1059,5 +1109,58 @@ mod tests {
         assert!(!v.index_due(2, 1_249));
         assert!(v.index_due(2, 1_250), "250 ms after the last change (REQ-QRY-9)");
         assert!(!v.index_due(2, 1_300), "once, not on every tick");
+    }
+
+    #[test]
+    fn a_toc_card_has_a_line_for_its_alternative_and_one_for_each_heading() {
+        assert_eq!(toc_card_height(0), 60.0);
+        assert_eq!(toc_card_height(4), CARD_PAD + 5.0 * ROW_HEIGHT);
+        assert_eq!(toc_card_height(500), MAX_CARD_HEIGHT);
+    }
+
+    #[test]
+    fn currentcolor_becomes_the_ink_in_attributes_only() {
+        let svg = r#"<path stroke="currentcolor" fill="none"/><text>currentcolor</text>"#;
+        assert_eq!(
+            with_ink(svg, "#1a1a1a"),
+            r##"<path stroke="#1a1a1a" fill="none"/><text>currentcolor</text>"##
+        );
+        assert_eq!(with_ink("<g/>", "#fff"), "<g/>");
+    }
+
+    #[test]
+    fn a_count_view_has_no_rows_to_cut_and_says_nothing_about_rows_left_out() {
+        let mut v = BlockViews::new("light", Duration::from_secs(30), 16);
+        v.set_data(Some(index_of(1, &["a.md", "b.md", "c.md"])));
+        let id = v
+            .request(QUERY_KIND, "from: notes\nview: count\n", 600)
+            .expect("drawn");
+        v.take_new_requests();
+        let card = wait_for(&mut v, &id, |c| c.ready && !c.refreshing);
+        assert!(
+            !card.alt.contains("Showing"),
+            "a count is not a list of rows: {}",
+            card.alt
+        );
+        assert!(
+            card.rows
+                .iter()
+                .all(|r| r.cells.iter().all(|c| !c.contains("more"))),
+            "no row says that rows were left out"
+        );
+    }
+
+    #[test]
+    fn the_counts_are_of_the_cards_the_last_frame_asked_for() {
+        let mut v = BlockViews::new("light", Duration::from_secs(30), 16);
+        v.request("rg-chart", "type: bar", 600);
+        assert_eq!(v.card_list(), Vec::<String>::new(), "a request is not a card yet");
+        v.take_new_requests();
+        assert_eq!(v.card_list(), vec!["rg-chart@600".to_string()]);
+        v.next_frame();
+        assert_eq!(v.card_counts().0, 0, "the new frame has not asked for it");
+        v.request("rg-chart", "type: bar", 600);
+        assert_eq!(v.card_counts().0, 1);
+        assert_eq!(v.card_list(), vec!["rg-chart@600".to_string()]);
     }
 }

@@ -43,14 +43,15 @@ Version 0.1.2 compiled and its tests ran on rustc 1.92 (checked once on Linux). 
 - Every crate in this workspace is GPL-3.0-or-later (`LICENSE-GPL-3.0-or-later`), per D102.
 - Code forked from zorite-editor, zorite-markdown and gpui-bidi (MIT, Will Lehnertz) keeps its MIT notices in
   `crates/editor-engine/licenses/`.
-## Status (0.3.28)
+## Status (0.3.29)
 
 Repository tasks are a Rust crate: `cargo xtask logged COMMAND` keeps a log of any command in `Logs/` (see
 `crates/xtask`). The authoring sessions do not run cargo (D54); the owner's logs are the only check.
 
-The owner's last logged run is on 0.3.27 (2026-11-11): 1226 tests passed, 16 requirement stubs pending on purpose, no
+The owner's last logged run is on 0.3.28 (2026-11-11): 1236 tests passed, 16 requirement stubs pending on purpose, no
 real failures, formatting, `cargo check`, clippy with `-D warnings` (default features and `--all-features`), the
-architecture check and the licence check all clean, and the screenshot test drew 20 pages of the test vault. Those
-pictures showed query blocks, charts and `[TOC]` as their source text. 0.3.28 is written to draw them (the window now
-gives queries the index and waits for blocks before the picture is taken) and has not been run. The editor hook is a vendored, patched
+architecture check and the licence check all clean, and the screenshot test drew 20 pages of the test vault. In those
+pictures query blocks show their rows, the chart is drawn with its text, an HTML block and an SVG are drawn, and `[TOC]`
+is a list of headings. The cards were clipped, and the SVG's line was missing; 0.3.29 is written to fix both and has not
+been run. The editor hook is a vendored, patched
 `crates/editor-engine`: zorite-editor 0.11.2 with the Regolith patches, hard-forked into the workspace (D102); see its README.md.

@@ -46,11 +46,12 @@ fn every_test_vault_page_is_drawn_and_saved() {
     // REQ-TOC-1). It is one test, not several: a capture owns the scratch folder and the headless window of its process.
     for shot in &shots {
         println!(
-            "{}: {} colours, {} of {} blocks drawn",
+            "{}: {} colours, {} of {} blocks drawn {:?}",
             shot.path.display(),
             shot.colours,
             shot.cards_ready,
-            shot.cards
+            shot.cards,
+            shot.card_list
         );
         assert_eq!(
             shot.cards_ready,
@@ -77,4 +78,14 @@ fn every_test_vault_page_is_drawn_and_saved() {
         cards_of("Welcome.md.png") >= Some(1),
         "the Welcome page holds a [TOC]"
     );
+    // The counts are of the last frame, so a page does not carry the blocks of the one before it.
+    for shot in &shots {
+        let name = shot.path.file_name().and_then(|f| f.to_str()).unwrap_or("");
+        let has_blocks = ["blocks__Queries.md.png", "blocks__Rich blocks.md.png", "Welcome.md.png"].contains(&name);
+        assert!(
+            has_blocks || shot.cards == 0,
+            "{name} holds no blocks, but the last frame asked for {:?}",
+            shot.card_list
+        );
+    }
 }

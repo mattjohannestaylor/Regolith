@@ -4513,6 +4513,8 @@ impl RootView {
 
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A new frame: the blocks the editor asks for in it are the ones on the page now.
+        self.blocks.borrow_mut().next_frame();
         self.perform_block_actions(window, cx);
         let p = self.palette;
         let (text, caret) = {
@@ -5210,6 +5212,8 @@ pub struct PageShot {
     pub cards: usize,
     /// How many of them had their output when the frame was drawn.
     pub cards_ready: usize,
+    /// The cards the last frame asked for, as `kind@width`, sorted.
+    pub card_list: Vec<String>,
 }
 
 /// Every note of the vault, as vault-relative paths with `/` separators. Hidden folders (such as `.regolith`) are skipped.
@@ -5328,15 +5332,26 @@ pub fn capture_vault_pages(
         })
     };
     // What the running window does every 50 ms: make the views of new blocks and move finished drawings into them.
-    // Returns the drawings still going, the cards the page has, and how many of them have their output.
-    let tick = |headless: &mut gpui::HeadlessAppContext| -> Result<(usize, usize, usize), String> {
+    // Returns the drawings still going and the cards the last frame asked for.
+    struct Tally {
+        pending: usize,
+        cards: usize,
+        ready: usize,
+        list: Vec<String>,
+    }
+    let tick = |headless: &mut gpui::HeadlessAppContext| -> Result<Tally, String> {
         headless
             .update(|cx| {
                 root_window.update(cx, |root, _window, cx| {
                     root.tick_blocks(cx);
                     let views = root.blocks.borrow();
                     let (cards, ready) = views.card_counts();
-                    (views.pending(), cards, ready)
+                    Tally {
+                        pending: views.pending(),
+                        cards,
+                        ready,
+                        list: views.card_list(),
+                    }
                 })
             })
             .map_err(|e| format!("cannot update the blocks: {e:#}"))
@@ -5350,22 +5365,28 @@ pub fn capture_vault_pages(
             .map_err(|e| format!("cannot open {note}: {e:#}"))?;
         // The first frame is the one the editor asks for the page's blocks in.
         let mut raster = draw(&mut headless).map_err(|e| format!("{note}: {e}"))?;
-        let (mut pending, mut cards, mut ready) = tick(&mut headless)?;
-        if cards > 0 {
-            // The blocks are drawn on worker threads, and gpui decodes their pictures on its executor: let both
-            // finish (a block that takes too long reports its error at the drawing timeout), then draw the page again
-            // with the cards in place, at the heights their output needs, and with the pictures decoded.
-            let mut waited = 0;
-            while pending > 0 && waited < 200 {
-                std::thread::sleep(Duration::from_millis(25));
-                waited += 1;
-                pending = tick(&mut headless)?.0;
+        let mut tally = tick(&mut headless)?;
+        if tally.cards > 0 {
+            // The blocks are drawn on worker threads, and gpui decodes their pictures on its executor. Wait for the
+            // first (a block that takes too long reports its error at the drawing timeout), then draw twice with the
+            // executor run in between: the first frame asks for the pictures, the second shows them. A frame may ask
+            // for a block the earlier ones did not (another width), so go round again until nothing is pending.
+            for _round in 0..3 {
+                let mut waited = 0;
+                while tally.pending > 0 && waited < 200 {
+                    std::thread::sleep(Duration::from_millis(25));
+                    waited += 1;
+                    tally = tick(&mut headless)?;
+                }
+                headless.run_until_parked();
+                draw(&mut headless).map_err(|e| format!("{note}: {e}"))?;
+                headless.run_until_parked();
+                raster = draw(&mut headless).map_err(|e| format!("{note}: {e}"))?;
+                tally = tick(&mut headless)?;
+                if tally.pending == 0 && tally.ready == tally.cards {
+                    break;
+                }
             }
-            (_, cards, ready) = tick(&mut headless)?;
-            headless.run_until_parked();
-            draw(&mut headless).map_err(|e| format!("{note}: {e}"))?;
-            headless.run_until_parked();
-            raster = draw(&mut headless).map_err(|e| format!("{note}: {e}"))?;
         }
         let colours = raster
             .rgba
@@ -5378,8 +5399,9 @@ pub fn capture_vault_pages(
         shots.push(PageShot {
             path,
             colours,
-            cards,
-            cards_ready: ready,
+            cards: tally.cards,
+            cards_ready: tally.ready,
+            card_list: tally.list,
         });
     }
     Ok(shots)

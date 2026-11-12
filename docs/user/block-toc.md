@@ -10,8 +10,8 @@ by its level; the line itself shows as text while the cursor is on it. Nothing i
 
 - Click a heading in the list to jump to it.
 - The list follows the note: when you add, rename or remove a heading, it is drawn again.
-- The block is as tall as its list, between about 60 and 400 units. A longer list is cut at the bottom; the outline panel
-  shows every heading.
+- The block is as tall as its list: a line for its description and one for each heading, up to 480 units (about fourteen
+  headings). A longer list is cut at the bottom; the outline panel shows every heading.
 - It is announced to a screen reader as a list, "Table of contents, N headings".
 - It is not a code fence, so other editors show `[TOC]` as plain text.
 

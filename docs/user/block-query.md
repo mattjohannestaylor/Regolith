@@ -103,8 +103,8 @@ chart: { type: bar }
 
 ## When the result is long
 
-The block is as tall as its result, up to about 20 lines in all, which leaves room for about fifteen rows. When more rows
-matched than fit, the block shows the rows that fit and a last line such as "… and 31 more". Its description says "Showing 18 of 49 rows". To see fewer, narrower rows,
+The block is as tall as its result, up to 480 units, which leaves room for about nine rows after its description and
+header. When more rows matched than fit, the block shows the rows that fit and a last line such as "… and 31 more". Its description says "Showing 18 of 49 rows". To see fewer, narrower rows,
 add a `where`, a smaller `limit` or a `group`.
 
 ## Keeping up with your notes

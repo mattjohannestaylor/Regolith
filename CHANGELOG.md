@@ -5,6 +5,82 @@ per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there an
 
 ## Unreleased
 
+## 0.3.29 - 2026-11-11
+
+From the owner's `Logs_60bf6d.zip`: five run folders, the new one `20261111-212349` on the 0.3.28 tree (git `4ec1f596`,
+21:23 UTC); the older four are the runs already read. Every log was read, and the 20 screenshots were looked at. Written,
+not compiled, not run (D54); the owner's run is the check.
+
+### Verified by the owner's logs (the 0.3.28 tree)
+
+- 0.3.28 compiled and passed everything the owner ran. `cargo test --workspace --no-fail-fast`: exit 101 from the ten
+  `acceptance_pending` targets only. `test_summary.py`: 1236 passed (1226 and the 10 tests 0.3.28 added), 16 pending,
+  0 real failures, 0 build errors. `cargo fmt --all --check`, `cargo check --workspace`, clippy with `-D warnings` on both
+  feature sets, `check_arch.py` and `check-licenses.sh`: exit 0.
+- `cargo fmt --all` rewrote five files in the working tree (changed paths 1 to 6): the new code was not written in
+  rustfmt's layout. `cargo fmt --all` in the owner's block removes it.
+- The screenshot test passed in 73.0 s and wrote 20 PNGs. Its new assertions held: every card had its output, and the
+  Queries, Rich blocks and Welcome pages had 12, 21 and 3 cards. Those numbers were wrong in a way the test could not see
+  (see Fixed).
+
+### What the screenshots show
+
+- **Queries** draw with the index: a task list of 4 items, a table of 1 row, a count. All three were clipped at the bottom.
+- **The chart** is drawn, with its title, axis labels and category names, in dark ink on the light page. D108 holds: GPUI's
+  SVG decoder draws chart text.
+- **The HTML block** is drawn in its border. Its bold run overlaps the next word ("HTMLblock"): the built-in layout
+  estimates glyph widths (the HTML layout bake-off, UNFINISHED_WORK 4, is still open). Not changed.
+- **The SVG block** shows the circle but not the line, whose `stroke="currentColor"` the sanitizer writes as `currentcolor`.
+- **`[TOC]`** is drawn as a list of headings, clipped: 3 of the 4 showed.
+- The window is drawn at 2x (2560 by 1600 px for 1280 by 800 units). Lines in a card are 60 px apart, 30 units.
+
+### Fixed
+
+- **Cards were clipped** because a line was taken as 22 units; it is 30 (`ROW_HEIGHT`, measured). The `[TOC]` card took its
+  height from the blocks crate's `toc_height` (22 a line); it now has `toc_card_height`: its description line plus a line for
+  each heading. `max_lines` is 13 and `visible_rows(220.0)` is 6; two unit tests were changed to say so.
+- **A count view said "Showing 0 of 9 rows; the rest is cut to fit the block." and drew a row "… and 9 more".** The 9 was
+  the count (`result.total`), and a count has no rows. The cut is now judged by the rows the groups hold.
+- **A stroke or fill of `currentcolor` was drawn as nothing.** The sanitizer writes the keyword in lower case, its golden and
+  verifier expect that, and the SVG decoder reads only `currentColor`. `with_ink` replaces it in the attributes of a picture
+  with the theme's ink as `pump` makes the card, as printing already did. The sanitizer is unchanged.
+- **The counts were cumulative** (3, 12, 21 and 21 on every page after): `card_counts` counted every card ever made, and
+  cards are kept for the life of the window. It now counts the cards the last frame asked for: the window calls
+  `next_frame` at the start of each `render`, and a card is stamped with the frame it was last asked for. The test also
+  says that a page with no blocks holds none.
+- **Each block was made three times**: Welcome, with one `[TOC]` and no fence, held 3 cards; Queries and Rich blocks, 3
+  blocks each, added 9. A card's id includes the width bucket (and the outline), so the editor asked at a different width
+  (or the outline changed) between the three frames the capture draws. Why is not known; `PageShot::card_list` and the test
+  output now print `kind@width` for each card of the last frame, so the next log says.
+- **The capture** goes round up to three times (draw, run the executor, draw, run the executor, tick) until nothing is pending
+  and every card has its output, because a frame can ask for a block the earlier ones did not.
+
+### Added: tests
+
+`a_toc_card_has_a_line_for_its_alternative_and_one_for_each_heading`,
+`currentcolor_becomes_the_ink_in_attributes_only`,
+`a_count_view_has_no_rows_to_cut_and_says_nothing_about_rows_left_out`,
+`the_counts_are_of_the_cards_the_last_frame_asked_for` (blockviews), and in the screenshot test, that a page without
+blocks holds no cards. `traceability.md` is unchanged: no file under `tests/` gained a test.
+
+### Documentation
+
+`docs/user/block-query.md` and `block-toc.md` say how tall a card can be (480 units, about nine query rows, about fourteen
+headings). D109 records 30 units a line as measured. README status describes the 0.3.28 run.
+
+### Not known
+
+- Whether any of this compiles.
+- Whether 30 units a line makes the cards fit. It is measured from one page; a badge line, the 4-unit gap between lines
+  and a query alternative that wraps are estimated.
+- Whether the SVG's line is drawn now. The cause is inferred from the decoder, not shown.
+- Why a block is asked for at three ids (the next log lists them).
+- Cards are kept for the life of the window, including those of closed tabs and of widths the window no longer has. A
+  version that dropped cards by frame was written and removed: if the editor reuses a layout it does not ask for a visible
+  block in that frame, and a few caret moves would have stranded the block as source text.
+- A count view shows its description ("Count: 9"), a header line ("count") and no row with the number.
+- The first-frame cost of the index copy on a large vault, and the saved task views (REQ-TASK-5), as in 0.3.28.
+
 ## 0.3.28 - 2026-11-11
 
 From the owner's `Logs_1.zip`: one run folder, `20261111-005305`, on the 0.3.27 tree (git `ff8309c6`), started
