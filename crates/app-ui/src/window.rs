@@ -246,6 +246,8 @@ impl Render for BlockCard {
                         .role(Role::ColumnHeader)
                         .flex_none()
                         .w(column(i))
+                        .whitespace_nowrap()
+                        .overflow_hidden()
                         .child(name.clone()),
                 );
             }
@@ -291,6 +293,8 @@ impl Render for BlockCard {
                             .role(Role::Cell)
                             .flex_none()
                             .w(column(i))
+                            .whitespace_nowrap()
+                            .overflow_hidden()
                             .child(cell.clone()),
                     );
                 }

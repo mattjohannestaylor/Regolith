@@ -5,6 +5,43 @@ per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there an
 
 ## Unreleased
 
+## 0.3.32 - 2026-11-12
+
+From the owner's `Logs_5e8ac9.zip`: five run folders, the new one `20261112-170649` on the 0.3.31 tree (git `7a1a63ad`,
+17:06 UTC); the other four are the runs already read. Every log was read and the 20 screenshots were compared with the
+ones of 0.3.30. Written, not compiled, not run (D54); the owner's run is the check.
+
+### Verified by the owner's logs (the 0.3.31 tree)
+
+- `cargo test --workspace --no-fail-fast`: exit 101 from the ten `acceptance_pending` targets only. `test_summary.py`: 1245
+  passed (1242 and the 3 tests 0.3.31 added), 16 pending, 0 real failures, 0 build errors. `cargo fmt --all --check`,
+  `cargo check --workspace`, clippy with `-D warnings` on both feature sets, `check_arch.py` and `check-licenses.sh`: exit
+  0. `cargo fmt --all` rewrote five files again (changed paths 1 to 6).
+- The screenshot test passed in 73.2 s. Cards: Welcome `toc@712`, Queries three `rg-query@712`, Rich blocks chart, html and
+  svg at `@712`. Only `blocks__Queries.md.png` differs from the pictures of 0.3.30.
+
+### What the screenshots show
+
+- **The count** is one line, "Query results from notes. Count: 9", with no header under it. As intended.
+- **The table is worse.** Its columns now sit where they should, but "Welcome" wrapped to "Welco" and "me", and the date to
+  "2026-11-11" and "02:47", so the card clipped. The widths were 8 units a character. Measured on the 0.3.30 pictures
+  (2x), `2026-11-11 02:47` is 126.5 units of ink for 16 characters and `Welcome` is 51 for 7; the advance widths the layout
+  wraps by are a little more, so a 128-unit column was 1 to 2 units short, and the 56-unit column too.
+
+### Fixed
+
+- `CHAR_UNITS` is 9.5, and header and cells of a table are `whitespace_nowrap` and `overflow_hidden`: a cell that is still
+  too narrow is cut at its edge instead of breaking a word onto a second line that the card has no height for. The unit
+  tests state the width through `CHAR_UNITS` and did not change.
+
+### Not known
+
+- Whether this compiles (the two methods are already used in `window.rs`) and whether 9.5 leaves every cell room. Capital
+  letters and digits are the widest; a column of capitals would need more.
+- A cell wider than 320 units is cut at 320.
+- Not done, as before: the vault's saved task views, blocks in a dark window, the HTML layout's glyph widths, dropping the
+  cards of closed tabs.
+
 ## 0.3.31 - 2026-11-12
 
 From the owner's `Logs_782963.zip`: four run folders, the new one `20261112-040238` on the 0.3.30 tree (git `f623a89e`,

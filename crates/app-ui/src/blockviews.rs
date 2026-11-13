@@ -67,9 +67,10 @@ pub const CARD_PAD: f32 = 16.0;
 /// The least height of a picture, in layout units.
 pub const MIN_PICTURE_HEIGHT: f32 = 48.0;
 
-/// The width a character takes in a table cell, in layout units. The text measured 7.2 on the 0.3.28 screenshots; a
-/// little over keeps a cell from wrapping.
-pub const CHAR_UNITS: f32 = 8.0;
+/// The width a character takes in a table cell, in layout units. Measured on the 0.3.30 screenshots (2x): a date
+/// `2026-11-11 02:47` is 126.5 units of ink for 16 characters, a word such as `Welcome` 51 for 7, and the advance widths
+/// the layout wraps by are a little more. 8.0 wrapped both; 9.5 leaves room.
+pub const CHAR_UNITS: f32 = 9.5;
 
 /// The narrowest and the widest a table column is drawn, in layout units.
 pub const MIN_COLUMN_WIDTH: f32 = 40.0;

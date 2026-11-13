@@ -43,15 +43,15 @@ Version 0.1.2 compiled and its tests ran on rustc 1.92 (checked once on Linux). 
 - Every crate in this workspace is GPL-3.0-or-later (`LICENSE-GPL-3.0-or-later`), per D102.
 - Code forked from zorite-editor, zorite-markdown and gpui-bidi (MIT, Will Lehnertz) keeps its MIT notices in
   `crates/editor-engine/licenses/`.
-## Status (0.3.31)
+## Status (0.3.32)
 
 Repository tasks are a Rust crate: `cargo xtask logged COMMAND` keeps a log of any command in `Logs/` (see
 `crates/xtask`). The authoring sessions do not run cargo (D54); the owner's logs are the only check.
 
-The owner's last logged run is on 0.3.30 (2026-11-12): 1242 tests passed, 16 requirement stubs pending on purpose, no
+The owner's last logged run is on 0.3.31 (2026-11-12): 1245 tests passed, 16 requirement stubs pending on purpose, no
 real failures, formatting, `cargo check`, clippy with `-D warnings` (default features and `--all-features`), the
-architecture check and the licence check all clean, and the screenshot test drew 20 pages of the test vault in 78 s. In
+architecture check and the licence check all clean, and the screenshot test drew 20 pages of the test vault in 73 s. In
 those pictures query blocks show their rows, the chart is drawn with its text, an HTML block and an SVG are drawn, and
-`[TOC]` is a list of its headings; none is clipped, and each block is one card. 0.3.31 lines up the columns of a table
-and drops the empty header of a count, and has not been run. The editor hook is a vendored, patched
+`[TOC]` is a list of its headings; each block is one card. A count is one line; a table's cells wrapped, which 0.3.32 is
+written to fix and has not been run. The editor hook is a vendored, patched
 `crates/editor-engine`: zorite-editor 0.11.2 with the Regolith patches, hard-forked into the workspace (D102); see its README.md.
