@@ -43,15 +43,15 @@ Version 0.1.2 compiled and its tests ran on rustc 1.92 (checked once on Linux). 
 - Every crate in this workspace is GPL-3.0-or-later (`LICENSE-GPL-3.0-or-later`), per D102.
 - Code forked from zorite-editor, zorite-markdown and gpui-bidi (MIT, Will Lehnertz) keeps its MIT notices in
   `crates/editor-engine/licenses/`.
-## Status (0.3.34)
+## Status (0.3.35)
 
 Repository tasks are a Rust crate: `cargo xtask logged COMMAND` keeps a log of any command in `Logs/` (see
 `crates/xtask`). The authoring sessions do not run cargo (D54); the owner's logs are the only check.
 
-The owner's last logged run is on 0.3.32 (2026-11-13): 1245 tests passed, 16 requirement stubs failing on purpose, no
-real failures (that run's `test_summary.py` miscounted 7 of the stubs, which 0.3.33 fixed in the script), formatting,
-`cargo check`, clippy with `-D warnings` (default features and `--all-features`), the architecture check and the licence
-check all clean, and the screenshot test drew 20 pages of the test vault. 0.3.34 is written, not run: it does the code
-that differs by operating system properly for each system (D110), starting with `cargo xtask logged`, which now keeps one
-pipe for a command's two streams so its logs are in the order the command wrote them. The editor hook is a vendored, patched
+The owner's last logged run is on 0.3.34 (2026-11-14): everything compiled, formatting, `cargo check`, clippy with
+`-D warnings` (both feature sets), the architecture check, the licence check and the screenshot test (20 pages, one card
+per block) were clean, 1272 tests passed and 16 requirement stubs failed on purpose, and one real test failed:
+`req_win_4_a_second_launch_is_handed_to_the_running_instance`, whose runtime directory was mode 0755 and was correctly
+refused by the new private-directory check (D110). That run's log is the first made through one pipe, and is in order.
+0.3.35 makes the test's directory private and adds two tests of the lock file's guarantees; it has not been run. The editor hook is a vendored, patched
 `crates/editor-engine`: zorite-editor 0.11.2 with the Regolith patches, hard-forked into the workspace (D102); see its README.md.

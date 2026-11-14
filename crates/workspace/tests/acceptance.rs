@@ -289,9 +289,25 @@ fn req_win_4_the_endpoint_name_is_stable_short_and_per_user() {
     );
 }
 
+/// A runtime directory is private to its user, as the system's own is: the lock file in it holds the secret that lets a
+/// program send the running instance a request, and the instance refuses a directory other users can open. `TempDir`
+/// makes the usual mode (0755), so a test that locks in it makes it private first. Nothing to do where there are no modes.
+fn make_private(dir: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).expect("make the directory private");
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+    }
+}
+
 #[test]
 fn req_win_4_a_second_launch_is_handed_to_the_running_instance() {
     let runtime = TempDir::new("runtime").expect("temp dir");
+    make_private(runtime.path());
     let vault = vault_with(&[("a.md", "alpha\n")]);
     let before = tree_digest(vault.path()).expect("digest");
     let options = InstanceOptions {
@@ -1918,3 +1934,66 @@ fn req_win_1_a_window_lists_reads_and_resolves_through_the_session() {
         regolith_markdown_vault_core::Resolution::Unresolved
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn req_win_4b_no_lock_file_is_written_into_a_directory_other_users_can_open() {
+    use std::os::unix::fs::PermissionsExt;
+    let runtime = TempDir::new("runtime-open").expect("temp dir");
+    std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let options = InstanceOptions {
+        runtime_dir: runtime.path().to_path_buf(),
+        user: "alice".to_string(),
+    };
+    let request = LaunchRequest {
+        vault: None,
+        new_window: false,
+    };
+    match acquire_instance(&options, &request) {
+        Err(WorkspaceError::Ipc(why)) => assert!(why.contains("open to other users"), "{why}"),
+        Err(other) => panic!("a different error: {other:?}"),
+        Ok(_) => panic!("a lock file was written into a directory other users can open"),
+    }
+    assert!(
+        std::fs::read_dir(runtime.path()).expect("dir").next().is_none(),
+        "nothing was written"
+    );
+    let mode = std::fs::metadata(runtime.path()).expect("dir").permissions().mode();
+    assert_eq!(mode & 0o777, 0o755, "the directory is not ours to change");
+}
+
+#[cfg(unix)]
+#[test]
+fn req_win_4c_the_lock_file_is_readable_by_its_user_alone_and_its_secret_is_random() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut secrets = Vec::new();
+    let mut alive = Vec::new();
+    for user in ["alice", "bob"] {
+        let runtime = TempDir::new("runtime-private").expect("temp dir");
+        make_private(runtime.path());
+        let options = InstanceOptions {
+            runtime_dir: runtime.path().to_path_buf(),
+            user: user.to_string(),
+        };
+        let request = LaunchRequest {
+            vault: None,
+            new_window: false,
+        };
+        let primary = match acquire_instance(&options, &request).expect("acquire") {
+            Instance::Primary(p) => p,
+            Instance::Forwarded => panic!("nothing was running, so this launch is the instance"),
+        };
+        let file = runtime.path().join(format!("{}.lock", endpoint_name(user)));
+        let mode = std::fs::metadata(&file).expect("lock file").permissions().mode();
+        assert_eq!(mode & 0o077, 0, "the lock file of {user} is mode {mode:o}");
+        let text = std::fs::read_to_string(&file).expect("read");
+        let secret = text.lines().nth(1).expect("the secret is on the second line").to_string();
+        assert_eq!(secret.len(), 32, "128 bits as hex: {secret}");
+        assert!(secret.bytes().all(|b| b.is_ascii_hexdigit()), "{secret}");
+        secrets.push(secret);
+        alive.push((primary, runtime));
+    }
+    assert_ne!(secrets[0], secrets[1], "a new secret for every instance");
+    drop(alive);
+}
+
