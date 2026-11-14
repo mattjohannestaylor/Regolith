@@ -26,7 +26,8 @@ pub enum NameProblem {
     PathTooLong,
 }
 
-const RESERVED: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
+/// The device names Windows reserves, besides `COM1` to `COM9` and `LPT1` to `LPT9` (and their superscript forms).
+const RESERVED: [&str; 6] = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
 
 fn is_reserved(part: &str) -> bool {
     let stem = part
@@ -40,9 +41,8 @@ fn is_reserved(part: &str) -> bool {
     }
     for prefix in ["COM", "LPT"] {
         if let Some(n) = stem.strip_prefix(prefix)
-            && n.len() == 1
-            && n.as_bytes()[0].is_ascii_digit()
-            && n != "0"
+            && ((n.len() == 1 && n.as_bytes()[0].is_ascii_digit() && n != "0")
+                || matches!(n, "\u{b9}" | "\u{b2}" | "\u{b3}"))
         {
             return true;
         }
@@ -105,3 +105,26 @@ pub fn name_collisions(files: &[VaultPath]) -> Vec<(VaultPath, VaultPath)> {
     });
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_windows_device_names_are_reserved_with_or_without_an_extension_and_in_any_case() {
+        for name in [
+            "CON", "con.txt", "Prn", "AUX.md", "nul", "COM1", "com9.txt", "LPT5", "lpt1.md", "CONIN$", "conout$.txt",
+            "COM\u{b9}", "LPT\u{b2}.md", "COM\u{b3}",
+        ] {
+            assert!(is_reserved(name), "{name} is a Windows device name");
+        }
+    }
+
+    #[test]
+    fn names_that_only_look_like_device_names_are_fine() {
+        for name in ["COM0", "COM10", "LPT0", "CONSOLE", "console.md", "NULL", "COM", "notes", "CONIN"] {
+            assert!(!is_reserved(name), "{name} is not reserved");
+        }
+    }
+}
+

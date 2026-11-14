@@ -5,6 +5,127 @@ per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there an
 
 ## Unreleased
 
+## 0.3.34 - 2026-11-13
+
+No new logs. The owner asked that where systems differ the code be written for each system, "best, not easiest", and
+whether anything else had been done the easy way. The workspace was searched for it (every `cfg`, and every place that
+should differ and had no `cfg`: environment variables, file locking, fsync, rename, paths, shells, `uname`). Written, not
+compiled, not run (D54), except the Python tests, which were run. Recorded as D110.
+
+### Changed
+
+- **`cargo xtask logged` keeps one pipe for a command's two streams.** `crates/xtask` read cargo's stderr and the command's
+  stdout on two threads, so which lines reached the log first was a race (the cause of the 0.3.32 `test_summary.py`
+  miscount). `spawn` now makes one `std::io::pipe()` (stable since Rust 1.87, the same call on Unix and on Windows, no
+  dependency) and gives the command its two ends as stdout and stderr; one reader copies it. The log holds the lines in the
+  order the command wrote them, and the terminal echo is that one stream on stdout: the two streams are no longer told
+  apart (the price of the order, noted in the module). The parent drops its copy of the write end after starting the
+  command, or the reader would never see the end. Tests: `copy_lines` (line endings, bytes that are not UTF-8), and a real
+  command (`sh -c` or `cmd /C`) that writes 20 stdout and stderr pairs, run five times and required to come back in order,
+  with a ten second limit that fails with a plain message if the pipe never ends. `test_summary.py` still copes with logs
+  made before this (0.3.33).
+- **The single-instance lock file is private to the user** (`workspace/src/instance.rs`). The file holds the port and the
+  secret that lets a program send the running instance a request. Before: the secret was an FNV hash of the time, the
+  process id and the port, which another user of the machine could guess; the file was written with the default mode;
+  and without `XDG_RUNTIME_DIR` the directory was the shared `/tmp`. Now: the secret is 128 bits from the system
+  (`/dev/urandom` on Unix, else `std`'s `RandomState`, whose keys `std` takes from `getrandom` or `BCryptGenRandom`),
+  compared in constant time; the directory is made with mode 0700 and refused, never changed, if other users can open it;
+  the file is created new with mode 0600; and `default_runtime_dir(user)` gives `$XDG_RUNTIME_DIR` on Linux,
+  `%LOCALAPPDATA%\Regolith\run` on Windows, else a directory of our own in the temporary directory, never the temporary
+  directory itself (a root user was passed `/tmp`). `app` uses it. Six tests, three on Unix only.
+- **A path is canonicalized without Windows' `\\?\` prefix.** `std::fs::canonicalize` returns `\\?\C:\dir` on Windows, which
+  does not compare equal to the ordinary spelling. `vault_core::canonical_path` is `canonicalize` plus removal of the prefix
+  where the ordinary form names the same place (a drive path, `\\?\UNC\` as `\\server\share`; not over 259 characters, not
+  `\\?\Volume{...}`). Used by `StdFileSystem`, `workspace`, `vcs`, `app` and the window; nothing changes on Linux.
+- **A rename over a file another program holds open is retried on Windows** (`stdfs.rs`): access denied, a sharing violation
+  or a lock violation, six pauses of 10 to 320 ms (about 0.6 s, `[A]`). Elsewhere a refused rename is a real failure and is
+  not retried. The retry is a function that takes the rename, the test for "busy" and the pause, so it is tested on Linux.
+- **The device name** (the name a conflict copy says it came from) was `$HOSTNAME`, which bash sets without exporting, so a
+  program started from a menu or a service never had it: every copy said "this device". `app_ui::device_name` reads
+  `/proc/sys/kernel/hostname`, then `/etc/hostname`, then `$HOSTNAME`/`$HOST` on Linux, and `%COMPUTERNAME%` on Windows.
+- **`xtask`'s kernel version** read only `/proc`, so a Windows log header said "unknown". Linux: `/proc`, then `uname -r`;
+  Windows: the number in the brackets of `ver` (any language); elsewhere `uname -r`.
+- **Reserved Windows names** now include `CONIN$`, `CONOUT$` and the superscript digits of `COM` and `LPT`.
+- **The licence check is Python** (`scripts/check_licenses.py`, with tests), so it runs on Windows; `check-licenses.sh` is a
+  one-line shim, so the command line is unchanged.
+- **`.gitattributes`**: text is LF on every checkout (`* text=auto eol=lf`). Checked first: no text file outside the
+  protected data folders has CRLF, so nothing is rewritten.
+
+### Searched and left alone, because it already is right for each system
+
+The log's state directory (`applog.rs`: `%LOCALAPPDATA%`, `Library/Application Support`, `XDG_STATE_HOME`); the directory
+fsync of a save (Unix only: NTFS has no equivalent call, and `sync_dir` is already a no-op there); file modes (Unix only);
+the `git` lookup (`git.exe` on Windows); the portable-name rules of `portable.rs` apart from the three gaps above;
+`xtask`'s own `repo_root` (it has no dependency to use `canonical_path` through, and the prefix is harmless where it is only
+joined).
+
+### Not known
+
+- Whether this compiles. The Windows-only lines (`cfg!(windows)` branches, the `cmd /C` test, the Windows rename codes)
+  have never run on Windows; the choices around them are tested on Linux, and that is all that can be said.
+- Whether 0.6 s is the right total for the rename retry (`[A]`).
+- The access list of the Windows lock file is the one it inherits from `%LOCALAPPDATA%`; no ACL is set by hand.
+- `python3` is the command the scripts are run by in `AGENTS.md`; on Windows it is usually `python` or `py`.
+- Not done, as before: the vault's saved task views, blocks in a dark window, the HTML layout's glyph widths, dropping the
+  cards of closed tabs.
+
+## 0.3.33 - 2026-11-13
+
+From the owner's `Logs_4dce89.zip`: six run folders, the new one `20261113-061542` on the 0.3.32 tree (git `03fa1ad1`,
+06:15 UTC); the other five are the runs already read. Every log was read and the 20 screenshots were compared with the
+ones of 0.3.31. Written, not compiled, not run (D54) except the Python tests of `scripts/test_summary.py`, which need no
+cargo and were run.
+
+### Verified by the owner's logs (the 0.3.32 tree)
+
+- `cargo test --workspace --no-fail-fast`: exit 101 from the ten `acceptance_pending` targets, 1245 passed, and 16 failures
+  that are the 16 stubs, by name (the same sixteen as in every run). `cargo fmt --all --check`, `cargo check --workspace`,
+  clippy with `-D warnings` on both feature sets, `check_arch.py` and `check-licenses.sh`: exit 0. `cargo fmt --all`
+  rewrote five files again (changed paths 1 to 6).
+- The screenshot test passed in 73.1 s. Cards: Welcome `toc@712`, Queries three `rg-query@712`, Rich blocks chart, html and
+  svg at `@712`. Only `blocks__Queries.md.png` differs from the pictures of 0.3.31.
+- `python3 scripts/test_summary.py` exited 1: **9 pending stubs and 7 real failures**, with 0 build errors. This is the
+  script's mistake, not the code's (see Fixed).
+
+### What the screenshots show
+
+The table's row is on one line: `Welcome`, an empty folder, `2026-11-11 02:47`, under their header, and the card is tall
+enough. The last letter of `Welcome` is cut at the column edge: the column was 66.5 units (7 characters at 9.5) and the word
+is about 66.
+
+### Fixed
+
+- **`test_summary.py` read an interleaved log wrongly.** All 16 failing tests were the stubs, but 7 were reported as real:
+  five "no output captured for the failure", two "the panic message is not an ACCEPTANCE PENDING message". The log shows why.
+  `cargo xtask logged` reads cargo's stderr and the test binaries' stdout on two threads and writes each line as it
+  arrives, so the order is a race. In this run a `Running unittests ...` line of a later binary came between a `FAILED` line
+  and its failure block, and an `error: test failed, to rerun pass ...` line (or a `Running tests/hayro_backend.rs`) came
+  inside a panic's output. The script bounded its search for a block by the next `Running` line, and read the message up
+  to the first blank line, so both broke. It now takes a failure's block as the nearest unclaimed block of that name after
+  its `FAILED` line, and drops cargo's stderr lines (`Running`, `Doc-tests`, `Compiling`, `Finished`,
+  `error: test failed, to rerun pass`, `error: N targets failed`, and the backticked command lines under it) from a block
+  before it reads the panic. On this run's log it now gives 1245 passed, 16 pending, 0 real failures. Earlier runs passed
+  only because the race went the other way.
+- Five tests in `scripts/test_test_summary.py` (29 in all, all run and passing). Four of them fail on the old script, with the
+  shapes of this log: a `Running` line between the `FAILED` line and its block, a cargo line right after the panic header,
+  blocks that all come after all the `FAILED` lines, and noise that must not show in a real failure's report.
+- **Table columns have room.** Every column is `COLUMN_PAD` (12 units) wider than its longest cell at 9.5 a character, so
+  `Welcome` is no longer cut. The width tests state it through the constant.
+
+### Not fixed
+
+- The cause of the interleaving, in `crates/xtask/src/main.rs` (`pump_stdout` and `pump_stderr`, two threads). One pipe for
+  both streams would keep cargo's order, but it needs the operating system's redirection (`2>&1`), which is not
+  portable to the Windows target (D107) without a dependency; the script is now independent of it instead.
+- Without the source files, `analyze` cannot say which binary an interleaved failure belongs to; `main` always gives it
+  them (`stub_sources`), and the test for that is unchanged.
+
+### Not known
+
+- Whether the table padding compiles and is enough (capitals and digits are the widest; a column of capitals may need more).
+- Not done, as before: the vault's saved task views, blocks in a dark window, the HTML layout's glyph widths, dropping the
+  cards of closed tabs.
+
 ## 0.3.32 - 2026-11-12
 
 From the owner's `Logs_5e8ac9.zip`: five run folders, the new one `20261112-170649` on the 0.3.31 tree (git `7a1a63ad`,

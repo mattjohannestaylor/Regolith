@@ -89,7 +89,7 @@ fn binaries(options: &VcsOptions) -> (Option<PathBuf>, Option<PathBuf>) {
 }
 
 fn find_repo_root(start: &Path) -> Option<PathBuf> {
-    let mut dir = std::fs::canonicalize(start).ok()?;
+    let mut dir = regolith_markdown_vault_core::canonical_path(start).ok()?;
     loop {
         if dir.join(".git").exists() {
             return Some(dir);
@@ -109,7 +109,8 @@ pub(crate) fn detect(
     };
     let (info_bin, local) = binaries(options);
     let local = local.ok_or_else(|| VcsError::GitBinaryMissing(missing_hint()))?;
-    let vault = std::fs::canonicalize(vault_root).map_err(|e| VcsError::Io(e.to_string()))?;
+    let vault = regolith_markdown_vault_core::canonical_path(vault_root)
+        .map_err(|e| VcsError::Io(e.to_string()))?;
     let prefix = vault
         .strip_prefix(&root)
         .map(|p| {

@@ -97,7 +97,7 @@ impl WorkspaceImpl {
             ));
         }
         let canonical =
-            std::fs::canonicalize(root).map_err(|e| WorkspaceError::Io(e.to_string()))?;
+            regolith_markdown_vault_core::canonical_path(root).map_err(|e| WorkspaceError::Io(e.to_string()))?;
         let existing = self
             .sessions
             .iter()
@@ -183,7 +183,7 @@ impl Workspace for WorkspaceImpl {
         }
         // Join the new vault first, so that a failure leaves the window where it was.
         let canonical =
-            std::fs::canonicalize(root).map_err(|e| WorkspaceError::Io(e.to_string()))?;
+            regolith_markdown_vault_core::canonical_path(root).map_err(|e| WorkspaceError::Io(e.to_string()))?;
         if self
             .sessions
             .get(&old)
@@ -281,7 +281,7 @@ impl Workspace for WorkspaceImpl {
                 .ok_or_else(|| WorkspaceError::Unknown("no vault to open".to_string()))?,
         };
         let canonical =
-            std::fs::canonicalize(&root).map_err(|e| WorkspaceError::Io(e.to_string()))?;
+            regolith_markdown_vault_core::canonical_path(&root).map_err(|e| WorkspaceError::Io(e.to_string()))?;
         let existing = self
             .sessions
             .iter()
@@ -354,7 +354,7 @@ impl Workspace for WorkspaceImpl {
     }
 
     fn forget_recent(&mut self, root: &Path) -> Result<(), WorkspaceError> {
-        let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let canonical = regolith_markdown_vault_core::canonical_path(root).unwrap_or_else(|_| root.to_path_buf());
         self.recent.retain(|p| p != &canonical && p != root);
         self.save_recent()
     }

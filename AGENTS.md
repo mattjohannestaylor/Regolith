@@ -4,7 +4,7 @@
 
 **Do not run `cargo`, `rustc`, `rustfmt`, `clippy`, `rustdoc`, `cargo-deny` or any Rust build, test or lint command in the agent's sandbox, ever. The owner decided this on 2026-10-21 (D54); an approval in one conversation is not a standing exception.** Running them wastes a large number of tokens. The owner runs them on their own machine and reports the results.
 
-This also covers anything that calls them. `scripts/check_arch.py` runs `cargo metadata` and `scripts/check-licenses.sh` runs `cargo deny`, so both count. Do not install a Rust toolchain or fetch crates to work around the rule.
+This also covers anything that calls them. `scripts/check_arch.py` runs `cargo metadata` and `scripts/check-licenses.sh` (which runs `scripts/check_licenses.py`, the one that works on Windows) runs `cargo deny`, so both count. Do not install a Rust toolchain or fetch crates to work around the rule.
 
 Your job is the code, the tests and the architecture. Write them carefully by reading and reasoning, then hand the owner the exact commands to run (see Commands below) and wait for the output.
 

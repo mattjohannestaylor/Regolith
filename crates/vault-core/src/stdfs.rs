@@ -8,6 +8,38 @@ use crate::contract::{DirEntryInfo, FileMeta, FileSystem};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// The pauses between the tries of a rename that Windows refused because another program has the target open, in
+/// milliseconds: about 0.6 s in all. `[A]`: not measured.
+const RENAME_RETRY_MS: [u64; 6] = [10, 20, 40, 80, 160, 320];
+
+/// Whether a failed rename failed only because another program has the file open at this moment, so that trying again a
+/// little later can succeed. On Windows a rename over a file that an indexer, a virus scanner or another editor holds
+/// open without sharing deletion is refused with access denied (5), a sharing violation (32) or a lock violation (33); a
+/// reader that has it open for a moment is common, and a save that fails on it loses the user's work for nothing.
+/// Everywhere else a refused rename is a real failure, and is not retried.
+fn is_busy_rename_error(e: &io::Error) -> bool {
+    cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33))
+}
+
+/// Run `rename`, and again after each pause of [`RENAME_RETRY_MS`] while `busy` says the failure can pass. The error
+/// of the last try is returned when the pauses run out. `pause` is `std::thread::sleep`, or a recorder in a test.
+fn rename_with_retry(
+    mut rename: impl FnMut() -> io::Result<()>,
+    busy: impl Fn(&io::Error) -> bool,
+    mut pause: impl FnMut(std::time::Duration),
+) -> io::Result<()> {
+    let mut pauses = RENAME_RETRY_MS.iter();
+    loop {
+        match rename() {
+            Err(e) if busy(&e) => match pauses.next() {
+                Some(ms) => pause(std::time::Duration::from_millis(*ms)),
+                None => return Err(e),
+            },
+            other => return other,
+        }
+    }
+}
+
 /// The real disk.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct StdFileSystem;
@@ -58,7 +90,7 @@ impl FileSystem for StdFileSystem {
     }
 
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
-        std::fs::canonicalize(path)
+        crate::canonical::canonical_path(path)
     }
 
     fn create_temp_file(&self, dir: &Path, stem: &str) -> io::Result<PathBuf> {
@@ -102,7 +134,11 @@ impl FileSystem for StdFileSystem {
     }
 
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
-        std::fs::rename(from, to)
+        rename_with_retry(
+            || std::fs::rename(from, to),
+            is_busy_rename_error,
+            std::thread::sleep,
+        )
     }
 
     fn sync_dir(&self, dir: &Path) -> io::Result<()> {
@@ -125,3 +161,76 @@ impl FileSystem for StdFileSystem {
         std::fs::create_dir_all(path)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn busy() -> io::Error {
+        io::Error::new(io::ErrorKind::PermissionDenied, "held open")
+    }
+
+    #[test]
+    fn a_rename_that_is_busy_is_tried_again_after_a_pause_and_then_succeeds() {
+        let mut calls = 0;
+        let mut pauses = Vec::new();
+        let result = rename_with_retry(
+            || {
+                calls += 1;
+                if calls < 3 { Err(busy()) } else { Ok(()) }
+            },
+            |_| true,
+            |d| pauses.push(d),
+        );
+        assert!(result.is_ok());
+        assert_eq!(calls, 3);
+        assert_eq!(pauses, vec![Duration::from_millis(10), Duration::from_millis(20)]);
+    }
+
+    #[test]
+    fn a_rename_that_stays_busy_gives_up_with_its_error_after_every_pause() {
+        let mut pauses = Vec::new();
+        let result = rename_with_retry(|| Err(busy()), |_| true, |d| pauses.push(d));
+        assert_eq!(result.expect_err("still busy").kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(pauses.len(), RENAME_RETRY_MS.len());
+    }
+
+    #[test]
+    fn a_rename_that_is_not_busy_fails_at_once() {
+        let mut calls = 0;
+        let mut pauses = Vec::new();
+        let result = rename_with_retry(
+            || {
+                calls += 1;
+                Err(io::Error::new(io::ErrorKind::NotFound, "gone"))
+            },
+            |_| false,
+            |d| pauses.push(d),
+        );
+        assert!(result.is_err());
+        assert_eq!((calls, pauses.len()), (1, 0));
+    }
+
+    #[test]
+    fn only_windows_treats_access_denied_as_a_file_held_open() {
+        let denied = io::Error::from_raw_os_error(5);
+        assert_eq!(is_busy_rename_error(&denied), cfg!(windows));
+        let not_found = io::Error::from_raw_os_error(2);
+        assert!(!is_busy_rename_error(&not_found));
+    }
+
+    #[test]
+    fn the_real_rename_replaces_an_existing_file() {
+        let dir = std::env::temp_dir().join(format!("regolith-stdfs-rename-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let (from, to) = (dir.join("new"), dir.join("old"));
+        std::fs::write(&from, b"new").expect("write");
+        std::fs::write(&to, b"old").expect("write");
+        StdFileSystem.rename(&from, &to).expect("rename over an existing file");
+        assert_eq!(std::fs::read(&to).expect("read"), b"new");
+        assert!(!from.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+

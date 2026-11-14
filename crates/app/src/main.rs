@@ -19,11 +19,10 @@ use std::path::PathBuf;
 /// platform's state folder instead.
 #[cfg(feature = "window")]
 fn repo_logs() -> Option<PathBuf> {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .canonicalize()
-        .ok()?;
+    let repo = regolith_markdown_vault_core::canonical_path(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(".."),
+    )
+    .ok()?;
     (repo.join("Cargo.toml").is_file() && repo.join("crates").is_dir()).then(|| repo.join("Logs"))
 }
 
@@ -74,19 +73,21 @@ fn main() {
     #[cfg(feature = "window")]
     let instance = {
         use regolith_markdown_workspace::{
-            Instance, InstanceOptions, LaunchRequest, acquire_instance,
+            Instance, InstanceOptions, LaunchRequest, acquire_instance, default_runtime_dir,
         };
+        let user = std::env::var("USER")
+            .or_else(|_| std::env::var("USERNAME"))
+            .unwrap_or_else(|_| "user".to_string());
+        // A directory no other user can open: the lock file holds the secret that lets a program send this instance a
+        // request. The system's runtime directory on Linux, the profile on Windows (never the shared `/tmp`).
         let options = InstanceOptions {
-            runtime_dir: std::env::var_os("XDG_RUNTIME_DIR")
-                .filter(|d| !d.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(std::env::temp_dir),
-            user: std::env::var("USER")
-                .or_else(|_| std::env::var("USERNAME"))
-                .unwrap_or_else(|_| "user".to_string()),
+            runtime_dir: default_runtime_dir(&user),
+            user,
         };
         let request = LaunchRequest {
-            vault: Some(root.canonicalize().unwrap_or_else(|_| root.clone())),
+            vault: Some(
+                regolith_markdown_vault_core::canonical_path(&root).unwrap_or_else(|_| root.clone()),
+            ),
             new_window,
         };
         match acquire_instance(&options, &request) {

@@ -6,7 +6,9 @@
 //! Every log starts with a header that says how the run was made: the command, the working directory, the
 //! start time (UTC), the host, rustc and cargo versions, the toolchain, the git commit and the number of
 //! changed paths, a fingerprint of `Cargo.lock`, and the `RUST*`/`CARGO*` environment. Then comes the
-//! command's output, stdout and stderr together in the order they arrive, and the exit code.
+//! command's output, and the exit code. The command's stdout and stderr are the two ends of one pipe, so the log holds
+//! its lines in the order it wrote them (before 0.3.34 they were two pipes read by two threads, and which line reached
+//! the log first was a race). The price is that the log, and the terminal echo, cannot tell the two streams apart.
 //!
 //! The task has no dependencies (standard library only). It shells out only to the tools it reports on
 //! (`rustc`, `cargo`, `rustup`, `git`), never through a shell.
@@ -19,9 +21,7 @@
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, ChildStdout, Command, ExitCode, Stdio};
-use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const USAGE: &str = "usage: cargo xtask logged COMMAND [ARGS...]\n  e.g.  cargo xtask logged cargo test --workspace --no-fail-fast";
@@ -83,8 +83,8 @@ fn run_logged(cmd: &[String]) -> ExitCode {
         Err(e) => eprintln!("xtask: could not clean up old runs in {}: {e}", base.display()),
     }
 
-    let mut child = match spawn(cmd) {
-        Ok(child) => child,
+    let (mut child, output) = match spawn(cmd) {
+        Ok(started) => started,
         Err(e) => {
             let _ = writeln!(file, "# spawn failed: {e}");
             let _ = writeln!(file, "# exit:     127");
@@ -93,39 +93,38 @@ fn run_logged(cmd: &[String]) -> ExitCode {
             return ExitCode::from(127);
         }
     };
-    let log = Arc::new(Mutex::new(file));
-    let stdout = child.stdout.take().expect("stdout was piped");
-    let stderr = child.stderr.take().expect("stderr was piped");
-    let readers = [
-        pump_stdout(stdout, Arc::clone(&log)),
-        pump_stderr(stderr, Arc::clone(&log)),
-    ];
-    for reader in readers {
-        let _ = reader.join();
-    }
+    // One pipe carries both of the command's streams, so reading it gives the lines in the order the command wrote them.
+    copy_lines(BufReader::new(output), &mut file, &mut io::stdout());
     let code = wait_code(&mut child);
 
-    if let Ok(mut f) = log.lock() {
-        let _ = writeln!(f, "{}", "-".repeat(70));
-        let _ = writeln!(f, "# exit:     {code}");
-        let _ = writeln!(f, "# finished: {}", iso(unix_now()));
-    }
+    let _ = writeln!(file, "{}", "-".repeat(70));
+    let _ = writeln!(file, "# exit:     {code}");
+    let _ = writeln!(file, "# finished: {}", iso(unix_now()));
     eprintln!("log written to: {}", log_path.display());
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
 
-/// Start the command with the settings the logs assume: plain text, and a backtrace on panic unless the
-/// caller set one.
-fn spawn(cmd: &[String]) -> io::Result<Child> {
+/// Start the command with the settings the logs assume: plain text, and a backtrace on panic unless the caller set one.
+///
+/// Its stdout and stderr are the same pipe (`std::io::pipe`, stable since Rust 1.87, on Unix and on Windows alike). The
+/// operating system then keeps the order of the writes, which two pipes read by two threads did not: cargo's stderr lines
+/// were spliced into a test binary's output in a different place in every run. Returns the child and the read end.
+fn spawn(cmd: &[String]) -> io::Result<(Child, io::PipeReader)> {
     let backtrace = std::env::var("RUST_BACKTRACE").unwrap_or_else(|_| "1".to_string());
-    Command::new(&cmd[0])
+    let (reader, writer) = io::pipe()?;
+    let mut command = Command::new(&cmd[0]);
+    command
         .args(&cmd[1..])
         .env("CARGO_TERM_COLOR", "never")
         .env("RUST_BACKTRACE", backtrace)
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stdout(writer.try_clone()?)
+        .stderr(writer);
+    let child = command.spawn()?;
+    // The command holds this process's copies of the write end until it is dropped, and the reader sees the end of the
+    // output only when the last copy is closed: without this the copy below would wait for ever.
+    drop(command);
+    Ok((child, reader))
 }
 
 fn wait_code(child: &mut Child) -> i32 {
@@ -138,17 +137,9 @@ fn wait_code(child: &mut Child) -> i32 {
     }
 }
 
-fn pump_stdout(reader: ChildStdout, log: Arc<Mutex<File>>) -> JoinHandle<()> {
-    thread::spawn(move || copy_lines(BufReader::new(reader), &log, false))
-}
-
-fn pump_stderr(reader: ChildStderr, log: Arc<Mutex<File>>) -> JoinHandle<()> {
-    thread::spawn(move || copy_lines(BufReader::new(reader), &log, true))
-}
-
-/// Copy a stream line by line to the terminal (stderr or stdout) and to the log. Bytes that are not UTF-8
-/// are shown with replacement characters rather than stopping the copy.
-fn copy_lines<R: BufRead>(mut reader: R, log: &Mutex<File>, to_stderr: bool) {
+/// Copy the command's output line by line to the log and to `echo`, in the order it arrives. Bytes that are not UTF-8
+/// are shown with replacement characters rather than stopping the copy; a last line with no newline is kept.
+fn copy_lines<R: BufRead, L: Write, E: Write>(mut reader: R, log: &mut L, echo: &mut E) {
     let mut buf = Vec::new();
     loop {
         buf.clear();
@@ -158,14 +149,8 @@ fn copy_lines<R: BufRead>(mut reader: R, log: &Mutex<File>, to_stderr: bool) {
         }
         let text = String::from_utf8_lossy(&buf);
         let line = text.trim_end_matches(['\n', '\r']);
-        if let Ok(mut f) = log.lock() {
-            let _ = writeln!(f, "{line}");
-        }
-        if to_stderr {
-            let _ = writeln!(io::stderr(), "{line}");
-        } else {
-            let _ = writeln!(io::stdout(), "{line}");
-        }
+        let _ = writeln!(log, "{line}");
+        let _ = writeln!(echo, "{line}");
     }
 }
 
@@ -254,10 +239,31 @@ fn capture(cmd: &mut Command) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// The operating system's kernel version, for the log header. Linux: the kernel's own file, then `uname -r`; Windows: the
+/// version number `ver` prints (`10.0.22631.4460`); anywhere else `uname -r`.
 fn kernel_release() -> String {
-    fs::read_to_string("/proc/sys/kernel/osrelease")
-        .map(|s| s.trim().to_string())
-        .unwrap_or_else(|_| "unknown".to_string())
+    let found = if cfg!(windows) {
+        capture(Command::new("cmd").args(["/C", "ver"])).and_then(|text| windows_version(&text))
+    } else {
+        fs::read_to_string("/proc/sys/kernel/osrelease")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| capture(Command::new("uname").arg("-r")))
+    };
+    found.unwrap_or_else(|| "unknown".to_string())
+}
+
+/// The version number in what `ver` prints, `Microsoft Windows [Version 10.0.22631.4460]`. It takes the number inside the
+/// brackets rather than the word before it, which a localized Windows translates.
+fn windows_version(text: &str) -> Option<String> {
+    let inside = text.split('[').nth(1)?.split(']').next()?;
+    let start = inside.find(|c: char| c.is_ascii_digit())?;
+    let version: String = inside[start..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    (!version.is_empty()).then_some(version)
 }
 
 /// The log file name, from the command: words joined by `_`, limited to letters, digits and `_ . = -`,
@@ -476,4 +482,84 @@ mod tests {
         let long: Vec<String> = vec!["q".repeat(200)];
         assert_eq!(name_of(&long).len(), 60);
     }
+
+    #[test]
+    fn lines_go_to_the_log_and_the_echo_with_their_endings_normalised() {
+        let (mut log, mut echo) = (Vec::new(), Vec::new());
+        copy_lines(&b"one\r\ntwo\nthree"[..], &mut log, &mut echo);
+        assert_eq!(String::from_utf8(log).expect("utf-8"), "one\ntwo\nthree\n");
+        assert_eq!(String::from_utf8(echo).expect("utf-8"), "one\ntwo\nthree\n");
+    }
+
+    #[test]
+    fn bytes_that_are_not_utf8_do_not_stop_the_copy() {
+        let (mut log, mut echo) = (Vec::new(), Vec::new());
+        copy_lines(&b"a\xffb\nc\n"[..], &mut log, &mut echo);
+        assert_eq!(String::from_utf8(log).expect("utf-8"), "a\u{fffd}b\nc\n");
+    }
+
+    /// A command that writes `pairs` lines to stdout, each followed by a line to stderr.
+    fn interleaving_command(pairs: usize) -> Vec<String> {
+        if cfg!(windows) {
+            let steps: Vec<String> = (1..=pairs)
+                .flat_map(|i| [format!("echo out{i}"), format!("echo err{i} 1>&2")])
+                .collect();
+            vec!["cmd".into(), "/C".into(), steps.join("& ")]
+        } else {
+            let script = format!(
+                "i=1; while [ $i -le {pairs} ]; do echo out$i; echo err$i >&2; i=$((i+1)); done"
+            );
+            vec!["sh".into(), "-c".into(), script]
+        }
+    }
+
+    /// Run `cmd` through `spawn` and return the lines the log would hold. Fails if the output does not end within ten
+    /// seconds, which is what a copy of the write end still open in this process looks like.
+    fn logged_lines(cmd: &[String]) -> Vec<String> {
+        let (mut child, output) = spawn(cmd).expect("the command starts");
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut log = Vec::new();
+            copy_lines(BufReader::new(output), &mut log, &mut io::sink());
+            let _ = sender.send(log);
+        });
+        let log = receiver
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the output ended: this process holds no copy of the write end");
+        child.wait().expect("the command ends");
+        String::from_utf8_lossy(&log)
+            .lines()
+            .map(|l| l.trim_end().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn what_a_command_writes_to_stdout_and_to_stderr_is_logged_in_the_order_it_was_written() {
+        let expected: Vec<String> = (1..=20)
+            .flat_map(|i| [format!("out{i}"), format!("err{i}")])
+            .collect();
+        // The same command several times: with two pipes and two threads the order differed from run to run.
+        for _ in 0..5 {
+            assert_eq!(logged_lines(&interleaving_command(20)), expected);
+        }
+    }
+
+    #[test]
+    fn the_windows_version_is_the_number_in_the_brackets_in_any_language() {
+        for (text, want) in [
+            ("\r\nMicrosoft Windows [Version 10.0.22631.4460]\r\n", "10.0.22631.4460"),
+            ("Microsoft Windows [version 10.0.19045.3803]", "10.0.19045.3803"),
+            ("Microsoft Windows [Versione 11.0.26100.1]", "11.0.26100.1"),
+        ] {
+            assert_eq!(windows_version(text).as_deref(), Some(want), "{text}");
+        }
+        assert_eq!(windows_version("no brackets here"), None);
+        assert_eq!(windows_version("[no digits]"), None);
+    }
+
+    #[test]
+    fn this_system_has_a_kernel_release_to_put_in_a_log() {
+        assert!(!kernel_release().is_empty());
+    }
 }
+

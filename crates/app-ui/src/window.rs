@@ -3543,7 +3543,7 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let root = root.canonicalize().unwrap_or(root);
+        let root = regolith_markdown_vault_core::canonical_path(&root).unwrap_or(root);
         if !here {
             let request = LaunchRequest {
                 vault: Some(root),
@@ -5129,7 +5129,7 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
         let workspace = new_workspace(WorkspaceOptions {
             state_dir,
             clock: Arc::new(SystemClock),
-            device: std::env::var("HOSTNAME").unwrap_or_else(|_| "this device".to_string()),
+            device: crate::applog::device_name(),
         });
         let ws: SharedWorkspace = match workspace {
             Ok(w) => Rc::new(RefCell::new(w)),

@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+mod canonical;
 pub mod contract;
 mod dates;
 mod glob;
@@ -21,6 +22,7 @@ mod resolve;
 mod stdfs;
 mod vault_impl;
 
+pub use canonical::canonical_path;
 pub use contract::*;
 pub use portable::{NameProblem, name_collisions, portable_name_problems};
 

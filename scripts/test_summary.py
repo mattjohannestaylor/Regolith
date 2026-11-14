@@ -15,6 +15,13 @@ A failing test counts as a pending stub (the stubs of Gate 0, task G0-6) only wh
 Anything else that fails, and every build error, is reported in full with the reason it was not
 classified as a stub. A log with no cargo-test output is an error.
 
+Until 0.3.34 `cargo xtask logged` read cargo's stderr and the test binaries' stdout as two pipes on two threads and wrote
+each line as it arrived, so cargo's own lines (`Running ...`, `error: test failed, to rerun pass ...`, `Doc-tests ...`)
+could land in the middle of a test binary's output, and a later binary's `Running` line could come before an earlier
+binary's failure block. Logs made since 0.3.34 are in the order the command wrote them (one pipe). This script still finds
+a failure's block by its name, not by where the `Running` lines fall, and drops cargo's stderr lines from a block before it
+reads the panic message, so the logs made before 0.3.34 read correctly too (0.3.33).
+
 Exit status is 0 only when there are no real failures and no build errors.
 """
 import pathlib
@@ -29,9 +36,25 @@ RUNNING_RE = re.compile(r"^\s*Running (.+?) \(", re.M)
 FAILED_RE = re.compile(r"^test (\S+) \.\.\. FAILED$", re.M)
 BLOCK_RE = re.compile(r"^---- (\S+) stdout ----\n(.*?)(?=^---- \S+ stdout ----\n|^failures:\n|^test result:|\Z)", re.M | re.S)
 RESULT_RE = re.compile(r"^test result: \w+\. (\d+) passed", re.M)
+# Lines cargo writes to stderr, which the log can splice into a test binary's stdout (see the module docstring).
+CARGO_NOISE_RE = re.compile(
+    r"^(?:\s*Running .+ \(.+\)"
+    r"|\s*Doc-tests .+"
+    r"|\s*(?:Compiling|Finished|Fresh|Blocking) .*"
+    r"|error: test failed, to rerun pass .*"
+    r"|error: \d+ targets? failed:?"
+    r"|\s+`cargo test .*`)$"
+)
 TEST_NAME_RE = re.compile(r"^req_([a-z]+)_(\d+)[a-z]?_(\w+)$")
 OLD_PANIC_RE = re.compile(r"^thread '.*' panicked at '(.*)', \S+:\d+:\d+$")
 PENDING_MSG_RE = re.compile(r"^ACCEPTANCE PENDING \[(REQ-[A-Z]+-\d+)\]: (.+)$", re.S)
+
+
+def without_cargo_noise(output):
+    """A test's captured output without the cargo stderr lines that were spliced into it."""
+    if output is None:
+        return None
+    return "\n".join(line for line in output.split("\n") if not CARGO_NOISE_RE.match(line)).strip()
 
 
 def panic_message(block):
@@ -121,18 +144,22 @@ def analyze(text, sources=None):
                 break
         return found
 
-    def next_run_after(pos):
-        for start, _ in runs:
-            if start > pos:
-                return start
-        return len(text)
+    # A failure's block is the nearest one of that name after its `FAILED` line that no earlier failure has taken. The
+    # `Running` lines are not used to bound the search: they can come before the block they precede (see the docstring).
+    taken = set()
+
+    def block_for(name, pos):
+        for i, (start, bname, out) in enumerate(blocks):
+            if bname == name and start > pos and i not in taken:
+                taken.add(i)
+                return without_cargo_noise(out)
+        return None
 
     pending, real = [], []
     for m in FAILED_RE.finditer(text):
         name, pos = m.group(1), m.start()
         binary = binary_at(pos)
-        limit = next_run_after(pos)
-        output = next((out for start, bname, out in blocks if bname == name and pos < start < limit), None)
+        output = block_for(name, pos)
         panics, message = panic_message(output) if output is not None else (0, None)
         kind, reason = classify(name, binary, output, panics, message, sources)
         if kind == "pending":

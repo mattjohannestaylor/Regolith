@@ -22,6 +22,40 @@ use jiff::Zoned;
 /// How many run logs are kept; older ones are deleted when a new run starts.
 pub const KEEP_RUNS: usize = 20;
 
+/// The name of this computer, as the user knows it: what a conflict copy says it came from.
+///
+/// - Linux: the kernel's host name (`/proc/sys/kernel/hostname`), else `/etc/hostname`, else `$HOSTNAME` or `$HOST`.
+///   `$HOSTNAME` alone is not enough: bash sets it without exporting it, so a program started from a menu, a launcher or
+///   a service never sees it, and every conflict copy said "this device".
+/// - Windows: `%COMPUTERNAME%`.
+///
+/// Anything else that is not set gives "this device".
+pub fn device_name() -> String {
+    device_name_from(
+        cfg!(windows),
+        &|path| std::fs::read_to_string(path).ok(),
+        &|name| std::env::var(name).ok(),
+    )
+}
+
+/// [`device_name`] with the file reads and the environment passed in, so that both systems are tested on any system.
+pub(crate) fn device_name_from(
+    windows: bool,
+    read: &dyn Fn(&str) -> Option<String>,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> String {
+    let clean = |v: Option<String>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let found = if windows {
+        clean(env("COMPUTERNAME"))
+    } else {
+        clean(read("/proc/sys/kernel/hostname"))
+            .or_else(|| clean(read("/etc/hostname")))
+            .or_else(|| clean(env("HOSTNAME")))
+            .or_else(|| clean(env("HOST")))
+    };
+    found.unwrap_or_else(|| "this device".to_string())
+}
+
 /// One run's log file.
 #[derive(Debug)]
 pub struct AppLog {
@@ -194,3 +228,43 @@ pub fn describe_key(
         unparsed.to_string()
     }
 }
+
+#[cfg(test)]
+mod device_name_tests {
+    use super::*;
+
+    fn none(_: &str) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn linux_asks_the_kernel_first_and_trims_the_newline() {
+        let read = |path: &str| (path == "/proc/sys/kernel/hostname").then(|| "fedora-box\n".to_string());
+        assert_eq!(device_name_from(false, &read, &none), "fedora-box");
+    }
+
+    #[test]
+    fn linux_falls_back_to_etc_hostname_then_the_environment() {
+        let etc = |path: &str| (path == "/etc/hostname").then(|| "from-etc\n".to_string());
+        assert_eq!(device_name_from(false, &etc, &none), "from-etc");
+        let env = |name: &str| (name == "HOSTNAME").then(|| "from-env".to_string());
+        assert_eq!(device_name_from(false, &none, &env), "from-env");
+        let host = |name: &str| (name == "HOST").then(|| "from-host".to_string());
+        assert_eq!(device_name_from(false, &none, &host), "from-host");
+    }
+
+    #[test]
+    fn an_empty_name_is_no_name() {
+        let blank = |_: &str| Some("  \n".to_string());
+        assert_eq!(device_name_from(false, &blank, &blank), "this device");
+    }
+
+    #[test]
+    fn windows_uses_its_computer_name_and_ignores_unix_files() {
+        let env = |name: &str| (name == "COMPUTERNAME").then(|| "DESKTOP-7K2".to_string());
+        let read = |_: &str| Some("not-used".to_string());
+        assert_eq!(device_name_from(true, &read, &env), "DESKTOP-7K2");
+        assert_eq!(device_name_from(true, &read, &none), "this device");
+    }
+}
+

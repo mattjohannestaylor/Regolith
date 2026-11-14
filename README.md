@@ -43,15 +43,15 @@ Version 0.1.2 compiled and its tests ran on rustc 1.92 (checked once on Linux). 
 - Every crate in this workspace is GPL-3.0-or-later (`LICENSE-GPL-3.0-or-later`), per D102.
 - Code forked from zorite-editor, zorite-markdown and gpui-bidi (MIT, Will Lehnertz) keeps its MIT notices in
   `crates/editor-engine/licenses/`.
-## Status (0.3.32)
+## Status (0.3.34)
 
 Repository tasks are a Rust crate: `cargo xtask logged COMMAND` keeps a log of any command in `Logs/` (see
 `crates/xtask`). The authoring sessions do not run cargo (D54); the owner's logs are the only check.
 
-The owner's last logged run is on 0.3.31 (2026-11-12): 1245 tests passed, 16 requirement stubs pending on purpose, no
-real failures, formatting, `cargo check`, clippy with `-D warnings` (default features and `--all-features`), the
-architecture check and the licence check all clean, and the screenshot test drew 20 pages of the test vault in 73 s. In
-those pictures query blocks show their rows, the chart is drawn with its text, an HTML block and an SVG are drawn, and
-`[TOC]` is a list of its headings; each block is one card. A count is one line; a table's cells wrapped, which 0.3.32 is
-written to fix and has not been run. The editor hook is a vendored, patched
+The owner's last logged run is on 0.3.32 (2026-11-13): 1245 tests passed, 16 requirement stubs failing on purpose, no
+real failures (that run's `test_summary.py` miscounted 7 of the stubs, which 0.3.33 fixed in the script), formatting,
+`cargo check`, clippy with `-D warnings` (default features and `--all-features`), the architecture check and the licence
+check all clean, and the screenshot test drew 20 pages of the test vault. 0.3.34 is written, not run: it does the code
+that differs by operating system properly for each system (D110), starting with `cargo xtask logged`, which now keeps one
+pipe for a command's two streams so its logs are in the order the command wrote them. The editor hook is a vendored, patched
 `crates/editor-engine`: zorite-editor 0.11.2 with the Regolith patches, hard-forked into the workspace (D102); see its README.md.

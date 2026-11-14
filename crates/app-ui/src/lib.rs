@@ -39,7 +39,8 @@ mod templates;
 mod window;
 
 pub use applog::{
-    AppLog, KEEP_RUNS, default_log_dir, describe_key, install_panic_hook, user_settings_path,
+    AppLog, KEEP_RUNS, default_log_dir, describe_key, device_name, install_panic_hook,
+    user_settings_path,
 };
 pub use catalog::english_catalog;
 pub use contract::*;

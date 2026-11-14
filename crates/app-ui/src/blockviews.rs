@@ -72,12 +72,17 @@ pub const MIN_PICTURE_HEIGHT: f32 = 48.0;
 /// the layout wraps by are a little more. 8.0 wrapped both; 9.5 leaves room.
 pub const CHAR_UNITS: f32 = 9.5;
 
+/// Room added to every column, in layout units. A flat width a character cannot fit a proportional font: on the 0.3.32
+/// screenshot `Welcome` (7 characters, with a wide W and m) is 66 units, 9.5 a character, and was cut at its last letter
+/// in a column of exactly that; `2026-11-11 02:47` is 129, 8 a character.
+pub const COLUMN_PAD: f32 = 12.0;
+
 /// The narrowest and the widest a table column is drawn, in layout units.
 pub const MIN_COLUMN_WIDTH: f32 = 40.0;
 pub const MAX_COLUMN_WIDTH: f32 = 320.0;
 
-/// The width of each column of a table card: the longest of its header and its cells, so the columns line up and an empty
-/// cell keeps its place. A wide character (three bytes or more in UTF-8: Japanese, an emoji) counts as two.
+/// The width of each column of a table card: the longest of its header and its cells, and [`COLUMN_PAD`], so the columns
+/// line up and an empty cell keeps its place. A wide character (three bytes or more in UTF-8: Japanese, an emoji) counts as two.
 pub fn column_widths(columns: &[String], rows: &[CardRow]) -> Vec<f32> {
     fn weight(text: &str) -> usize {
         text.chars()
@@ -100,7 +105,7 @@ pub fn column_widths(columns: &[String], rows: &[CardRow]) -> Vec<f32> {
                 .chain(grid().filter_map(|r| r.cells.get(i)).map(|c| weight(c.as_str())))
                 .max()
                 .unwrap_or(0);
-            (longest as f32 * CHAR_UNITS).clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH)
+            (longest as f32 * CHAR_UNITS + COLUMN_PAD).clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH)
         })
         .collect()
 }
@@ -1282,9 +1287,9 @@ mod tests {
         ];
         let widths = column_widths(&columns, &rows);
         assert_eq!(widths.len(), 3);
-        assert_eq!(widths[0], "A much longer note name".chars().count() as f32 * CHAR_UNITS);
-        assert_eq!(widths[1], 6.0 * CHAR_UNITS, "the header `folder` is longer than `notes`");
-        assert_eq!(widths[2], 16.0 * CHAR_UNITS);
+        assert_eq!(widths[0], 23.0 * CHAR_UNITS + COLUMN_PAD);
+        assert_eq!(widths[1], 6.0 * CHAR_UNITS + COLUMN_PAD, "the header `folder` is longer than `notes`");
+        assert_eq!(widths[2], 16.0 * CHAR_UNITS + COLUMN_PAD);
         // An empty column keeps a place, and a huge cell is held to the limit.
         let narrow = column_widths(&["x".to_string()], &[grid_row(&["", ""])]);
         assert_eq!(narrow, vec![MIN_COLUMN_WIDTH, MIN_COLUMN_WIDTH]);
@@ -1297,7 +1302,10 @@ mod tests {
     #[test]
     fn a_wide_character_counts_as_two() {
         let widths = column_widths(&[], &[grid_row(&["日本語のノート", "ab"])]);
-        assert_eq!(widths[0], (7.0 * 2.0 * CHAR_UNITS).clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH));
+        assert_eq!(
+            widths[0],
+            (7.0 * 2.0 * CHAR_UNITS + COLUMN_PAD).clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH)
+        );
     }
 
     #[test]

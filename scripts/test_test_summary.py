@@ -240,5 +240,90 @@ class NewestLog(unittest.TestCase):
                 ts.LOG_DIR = saved
 
 
+class Interleaving(unittest.TestCase):
+    """cargo's stderr lines spliced into a test binary's output, as `cargo xtask logged` can write them (0.3.32 log)."""
+
+    HEAD = f"""     Running {STUB} (target/debug/deps/t-1)
+
+running 1 test
+test req_blk_3_pending ... FAILED
+"""
+
+    def failure(self, between_failed_and_block="", after_panic_header="", in_backtrace="", message=None):
+        message = message if message is not None else pending_msg("REQ-BLK-3")
+        return (self.HEAD + between_failed_and_block + """
+failures:
+
+---- req_blk_3_pending stdout ----
+thread 'req_blk_3_pending' panicked at tests/acceptance_pending.rs:3:5:
+""" + after_panic_header + message + """
+
+stack backtrace:
+   0: rust_begin_unwind
+""" + in_backtrace + """note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+failures:
+    req_blk_3_pending
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+""")
+
+    def test_a_running_line_between_the_failed_line_and_its_block_does_not_hide_the_block(self):
+        text = self.failure(between_failed_and_block="     Running unittests src/lib.rs (target/debug/deps/other-2)\n")
+        result = ts.analyze(text)
+        self.assertEqual(result["real"], [], result["real"])
+        self.assertEqual(result["pending"], ["req_blk_3_pending"])
+
+    def test_a_cargo_line_right_after_the_panic_header_does_not_replace_the_message(self):
+        text = self.failure(after_panic_header="error: test failed, to rerun pass `-p regolith-markdown-media --test acceptance_pending`\n")
+        result = ts.analyze(text)
+        self.assertEqual(result["real"], [], result["real"])
+        self.assertEqual(result["pending"], ["req_blk_3_pending"])
+
+    def test_a_running_line_inside_the_backtrace_changes_nothing(self):
+        text = self.failure(in_backtrace="     Running tests/hayro_backend.rs (target/debug/deps/h-3)\n")
+        self.assertEqual(ts.analyze(text)["pending"], ["req_blk_3_pending"])
+
+    def test_the_noise_is_not_shown_in_the_report_of_a_real_failure(self):
+        text = self.failure(
+            after_panic_header="error: test failed, to rerun pass `-p x --test acceptance_pending`\n",
+            message="assertion `left == right` failed\n  left: 1\n right: 2",
+        )
+        result = ts.analyze(text)
+        self.assertEqual(result["pending"], [])
+        self.assertEqual(len(result["real"]), 1)
+        shown = result["real"][0][3]
+        self.assertIn("left: 1", shown)
+        self.assertNotIn("to rerun pass", shown)
+
+    def test_every_failure_finds_its_own_block_when_the_blocks_come_after_all_the_failed_lines(self):
+        text = f"""     Running {STUB} (target/debug/deps/t-1)
+
+running 2 tests
+test req_blk_3_pending ... FAILED
+test req_blk_4_pending ... FAILED
+     Running tests/other.rs (target/debug/deps/o-2)
+
+failures:
+
+---- req_blk_3_pending stdout ----
+thread 'req_blk_3_pending' panicked at tests/acceptance_pending.rs:3:5:
+{pending_msg("REQ-BLK-3")}
+
+---- req_blk_4_pending stdout ----
+thread 'req_blk_4_pending' panicked at tests/acceptance_pending.rs:9:5:
+{pending_msg("REQ-BLK-4")}
+
+failures:
+    req_blk_3_pending
+    req_blk_4_pending
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+"""
+        result = ts.analyze(text)
+        self.assertEqual(result["real"], [], result["real"])
+        self.assertEqual(sorted(result["pending"]), ["req_blk_3_pending", "req_blk_4_pending"])
+
+
 if __name__ == "__main__":
     unittest.main()

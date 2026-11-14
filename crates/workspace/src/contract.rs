@@ -811,6 +811,13 @@ pub fn endpoint_name(user: &str) -> String {
     crate::instance::endpoint_name(user)
 }
 
+/// The directory for the single-instance lock file of `user`, one that other users cannot open: `$XDG_RUNTIME_DIR` on
+/// Linux, `%LOCALAPPDATA%\Regolith\run` on Windows, else a private directory of our own in the temporary directory.
+/// Pass it as [`InstanceOptions::runtime_dir`].
+pub fn default_runtime_dir(user: &str) -> std::path::PathBuf {
+    crate::instance::default_runtime_dir(user)
+}
+
 /// Become the running instance, or send `request` to the one that is running. Writes only inside
 /// `options.runtime_dir`, never inside a vault (REQ-VLT-1, INV-NOWRITE).
 pub fn acquire_instance(

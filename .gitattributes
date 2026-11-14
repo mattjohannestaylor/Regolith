@@ -1,3 +1,16 @@
+# Text is stored and checked out with LF on every system, so that a Windows checkout does not turn the source, the
+# golden files and the scripts into CRLF (the golden comparisons are byte for byte, and bash rejects a CRLF script).
+# Anything git detects as binary is left alone.
+* text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.rs text eol=lf
+*.toml text eol=lf
+*.md text eol=lf
+*.png binary
+*.pdf binary
+*.zip binary
+
 fixtures/f6-roundtrip/* -text
 
 # The test vault is data; never rewrite its line endings.

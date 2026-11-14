@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# License and advisory checks (ARCHITECTURE_AND_DESIGN.md 11.1, D102). Needs: cargo install cargo-deny
-# UNTESTED: written without running cargo-deny.
+# Kept so that `cargo xtask logged scripts/check-licenses.sh` keeps working. The check is scripts/check_licenses.py, which
+# also runs on Windows (`python scripts/check_licenses.py`), where there is no bash.
 set -euo pipefail
-cd "$(dirname "$0")/.."
-cargo deny --config deny.toml check
-echo "license checks ok"
+exec python3 "$(dirname "$0")/check_licenses.py" "$@"
