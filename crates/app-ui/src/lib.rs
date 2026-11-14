@@ -58,4 +58,4 @@ pub use templates::*;
 #[cfg(feature = "window")]
 pub use window::{LaunchOptions, run_window};
 #[cfg(feature = "screenshots")]
-pub use window::{PageShot, capture_vault_pages};
+pub use window::{PageShot, capture_vault_pages, capture_vault_pages_with};

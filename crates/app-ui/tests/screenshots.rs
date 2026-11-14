@@ -6,6 +6,14 @@
 #![cfg(feature = "screenshots")]
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+/// A capture owns the scratch folder and the headless window of its process, so the tests take turns.
+static CAPTURE: Mutex<()> = Mutex::new(());
+
+fn take_turn() -> MutexGuard<'static, ()> {
+    CAPTURE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 fn screenshot_folder() -> PathBuf {
     let logs = std::env::var_os("REGOLITH_LOG_DIR")
@@ -22,6 +30,7 @@ fn screenshot_folder() -> PathBuf {
 
 #[test]
 fn every_test_vault_page_is_drawn_and_saved() {
+    let _turn = take_turn();
     let vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vault");
     let out = screenshot_folder();
     let shots = regolith_markdown_app_ui::capture_vault_pages(&vault, &out)
@@ -78,6 +87,15 @@ fn every_test_vault_page_is_drawn_and_saved() {
         cards_of("Welcome.md.png") >= Some(1),
         "the Welcome page holds a [TOC]"
     );
+    for shot in &shots {
+        assert!(
+            shot.average_luma > 150,
+            "{} is not a light frame (mean brightness {})",
+            shot.path.display(),
+            shot.average_luma
+        );
+    }
+
     // The counts are of the last frame, so a page does not carry the blocks of the one before it.
     for shot in &shots {
         let name = shot.path.file_name().and_then(|f| f.to_str()).unwrap_or("");
@@ -89,3 +107,43 @@ fn every_test_vault_page_is_drawn_and_saved() {
         );
     }
 }
+
+/// Blocks follow the window's theme (D111). The three pages that hold blocks are drawn in a dark window: the pictures
+/// are kept as `<page>.dark.png` beside the light ones, and this checks that the frame is dark and every block drew.
+/// It is a test of its own so that a second headless window in the process cannot take the light test down with it.
+#[test]
+fn the_block_pages_are_drawn_in_a_dark_window() {
+    let _turn = take_turn();
+    let vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vault");
+    let out = screenshot_folder();
+    let pages = ["Welcome.md", "blocks/Queries.md", "blocks/Rich blocks.md"];
+    let shots = regolith_markdown_app_ui::capture_vault_pages_with(&vault, &out, true, &pages)
+        .expect("capture the dark pages");
+    assert_eq!(shots.len(), pages.len());
+    for shot in &shots {
+        println!(
+            "{}: {} colours, mean brightness {}, {} of {} blocks drawn {:?}",
+            shot.path.display(),
+            shot.colours,
+            shot.average_luma,
+            shot.cards_ready,
+            shot.cards,
+            shot.card_list
+        );
+        assert!(shot.colours > 1, "{} is one colour", shot.path.display());
+        assert!(
+            shot.average_luma < 110,
+            "{} is not a dark frame (mean brightness {})",
+            shot.path.display(),
+            shot.average_luma
+        );
+        assert!(shot.cards >= 1, "{} holds blocks", shot.path.display());
+        assert_eq!(
+            shot.cards_ready,
+            shot.cards,
+            "{}: a block had no output when the picture was taken",
+            shot.path.display()
+        );
+    }
+}
+

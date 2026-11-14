@@ -37,7 +37,7 @@ use crate::applog::{
     AppLog, default_log_dir, describe_key, install_panic_hook, user_settings_path,
 };
 use crate::blockviews::{
-    BlockViews, CardAction, CardState, column_widths, picture_box, toggle_task_bytes,
+    BlockColors, BlockViews, CardAction, CardState, column_widths, picture_box, toggle_task_bytes,
 };
 use crate::catalog::english_catalog;
 use crate::clock::SystemClock;
@@ -166,6 +166,8 @@ struct BlockCard {
     refreshing_label: String,
     /// The queue of clicks, performed by the window (REQ-QRY-10, REQ-TASK-6, REQ-TOC-1).
     actions: Rc<RefCell<Vec<CardAction>>>,
+    /// The window's text color, `0xRRGGBB`: a card's text is drawn in it whatever the text style around it says.
+    ink: u32,
 }
 
 /// The accessibility role of a card (REQ-BLK-13, REQ-QRY-14), from the role word `BlockOutput::role`
@@ -200,6 +202,7 @@ impl Render for BlockCard {
             // The card is as tall as the editor reserved for it (D109); what does not fit is cut, not drawn over the
             // text that follows.
             .h(px(self.state.height))
+            .text_color(rgb(self.ink))
             .overflow_hidden();
         // A picture is drawn as an image (SVG, 6.18.9); the text alternative stays for screen readers.
         match &self.state.picture {
@@ -1592,7 +1595,16 @@ impl RootView {
             &*regolith_markdown_app_model::default_settings(),
         ])
         .map_or(DEFAULT_BLOCK_TIMEOUT, Duration::from_millis);
-        let blocks = Rc::new(RefCell::new(BlockViews::new("light", timeout, 64)));
+        // Blocks are drawn in the window's own colors, light or dark (D111).
+        let theme_id = if options.dark { "dark" } else { "light" };
+        let blocks = Rc::new(RefCell::new(BlockViews::new(theme_id, timeout, 64)));
+        blocks.borrow_mut().set_colors(BlockColors::from_rgb(
+            theme_id,
+            palette.background,
+            palette.text,
+            palette.muted,
+            palette.border,
+        ));
         let (registry, graph_requests) = graph_registry();
         let block_views: Rc<RefCell<HashMap<String, (AnyView, f32)>>> =
             Rc::new(RefCell::new(HashMap::new()));
@@ -2800,11 +2812,13 @@ impl RootView {
                 .unwrap_or_else(|| CardState::placeholder(req.height));
             let actions = Rc::clone(&self.block_actions);
             let card_id = SharedString::from(req.id.clone());
+            let ink = self.palette.text;
             let entity = cx.new(|_| BlockCard {
                 id: card_id,
                 state,
                 actions,
                 refreshing_label: refreshing_label.clone(),
+                ink,
             });
             let height = req.height;
             self.block_views
@@ -5231,6 +5245,8 @@ pub struct PageShot {
     pub cards_ready: usize,
     /// The cards the last frame asked for, as `kind@width`, sorted.
     pub card_list: Vec<String>,
+    /// The mean brightness of the frame, 0 (black) to 255 (white): a dark window is far below a light one.
+    pub average_luma: u8,
 }
 
 /// Every note of the vault, as vault-relative paths with `/` separators. Hidden folders (such as `.regolith`) are skipped.
@@ -5272,10 +5288,28 @@ pub fn capture_vault_pages(
     vault_root: &std::path::Path,
     out_dir: &std::path::Path,
 ) -> Result<Vec<PageShot>, String> {
+    capture_vault_pages_with(vault_root, out_dir, false, &[])
+}
+
+/// [`capture_vault_pages`] in a light or a dark window, and of only the notes named in `only` (their paths in the vault,
+/// such as `blocks/Queries.md`) unless it is empty. A dark capture writes `<note>.dark.png`.
+#[cfg(feature = "screenshots")]
+pub fn capture_vault_pages_with(
+    vault_root: &std::path::Path,
+    out_dir: &std::path::Path,
+    dark: bool,
+    only: &[&str],
+) -> Result<Vec<PageShot>, String> {
     let mut notes = Vec::new();
     collect_notes(vault_root, vault_root, &mut notes)
         .map_err(|e| format!("cannot list the vault: {e}"))?;
     notes.sort();
+    if !only.is_empty() {
+        notes.retain(|n| only.contains(&n.as_str()));
+        if notes.len() != only.len() {
+            return Err(format!("not every note of {only:?} is in the vault: found {notes:?}"));
+        }
+    }
     std::fs::create_dir_all(out_dir)
         .map_err(|e| format!("cannot create {}: {e}", out_dir.display()))?;
 
@@ -5286,7 +5320,7 @@ pub fn capture_vault_pages(
     let options = LaunchOptions {
         log_dir: Some(scratch.clone()),
         vault_root: vault_root.to_path_buf(),
-        dark: false,
+        dark,
     };
     let workspace = new_workspace(WorkspaceOptions {
         state_dir: scratch.join("state"),
@@ -5410,8 +5444,17 @@ pub fn capture_vault_pages(
             .chunks_exact(4)
             .collect::<std::collections::HashSet<_>>()
             .len();
+        let suffix = if dark { ".dark" } else { "" };
+        let path = out_dir.join(format!("{}{suffix}.png", note.replace('/', "__")));
+        let average_luma = {
+            let pixels = raster.rgba.chunks_exact(4);
+            let count = pixels.len().max(1) as u64;
+            let sum: u64 = pixels
+                .map(|p| (u64::from(p[0]) + u64::from(p[1]) + u64::from(p[2])) / 3)
+                .sum();
+            (sum / count) as u8
+        };
         let png = regolith_markdown_media::encode_png(&raster);
-        let path = out_dir.join(format!("{}.png", note.replace('/', "__")));
         std::fs::write(&path, png).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
         shots.push(PageShot {
             path,
@@ -5419,6 +5462,7 @@ pub fn capture_vault_pages(
             cards: tally.cards,
             cards_ready: tally.ready,
             card_list: tally.list,
+            average_luma,
         });
     }
     Ok(shots)

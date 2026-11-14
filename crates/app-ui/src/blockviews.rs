@@ -191,24 +191,71 @@ pub fn picture_box(state: &CardState) -> f32 {
         .max(MIN_PICTURE_HEIGHT)
 }
 
-/// The colours charts are drawn with, for a window theme: dark ink on the light page, light ink on the dark one.
-/// `ChartTheme::default()` is the dark palette, which would be unreadable on the light page the cards sit on (D108).
+/// The colors blocks are drawn in: the window's own, so that a chart, an HTML block or an SVG reads on the page it sits
+/// on, light or dark (D111). Before 0.3.36 every block was drawn for the light page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockColors {
+    /// The theme id (`light`, `dark`): part of a drawing's cache key.
+    pub id: String,
+    /// Text and line color, `#rrggbb`.
+    pub foreground: String,
+    /// The muted text color.
+    pub muted: String,
+    /// The color of grid lines and rules.
+    pub grid: String,
+    /// The page color.
+    pub background: String,
+}
+
+impl BlockColors {
+    /// From the window's theme, as the `0xRRGGBB` values its palette holds.
+    pub fn from_rgb(id: &str, background: u32, text: u32, muted: u32, border: u32) -> BlockColors {
+        let hex = |c: u32| format!("#{:06x}", c & 0x00ff_ffff);
+        BlockColors {
+            id: id.to_string(),
+            foreground: hex(text),
+            muted: hex(muted),
+            grid: hex(border),
+            background: hex(background),
+        }
+    }
+
+    /// The colors of the built-in light or dark theme, for a `BlockViews` that is not given the window's.
+    pub fn builtin(theme_id: &str) -> BlockColors {
+        if theme_id == "dark" {
+            BlockColors::from_rgb("dark", 0x1e_1e_1e, 0xc5_c8_c6, 0x80_80_80, 0x3a_3a_3a)
+        } else {
+            BlockColors::from_rgb("light", 0xff_ff_ff, 0x1a_1a_1a, 0x55_55_55, 0xd4_d4_d4)
+        }
+    }
+
+    /// What a chart is drawn with: these colors and the chart's own series colors.
+    pub fn chart_theme(&self) -> ChartTheme {
+        let base = ChartTheme::default();
+        ChartTheme {
+            id: self.id.clone(),
+            foreground: self.foreground.clone(),
+            muted: self.muted.clone(),
+            grid: self.grid.clone(),
+            font_family: base.font_family,
+            series: base.series,
+        }
+    }
+
+    /// What an HTML block is laid out with.
+    pub fn page_theme(&self) -> Theme {
+        Theme {
+            id: self.id.clone(),
+            foreground: self.foreground.clone(),
+            background: self.background.clone(),
+        }
+    }
+}
+
+/// The colors charts are drawn with, for a built-in window theme: dark ink on the light page, light ink on the dark one.
+/// `ChartTheme::default()` is the dark palette, which would be unreadable on the light page (D108).
 pub fn chart_theme(theme_id: &str) -> ChartTheme {
-    let base = ChartTheme::default();
-    if theme_id == "dark" {
-        return ChartTheme {
-            id: theme_id.to_string(),
-            ..base
-        };
-    }
-    ChartTheme {
-        id: theme_id.to_string(),
-        foreground: "#1a1a1a".to_string(),
-        muted: "#555555".to_string(),
-        grid: "#d4d4d4".to_string(),
-        font_family: base.font_family,
-        series: base.series,
-    }
+    BlockColors::builtin(theme_id).chart_theme()
 }
 
 /// The height of a `[TOC]` card: its text alternative on the first line, then a line for each heading, within the
@@ -320,6 +367,23 @@ impl CardState {
     /// (D109); `reserved` is the height it held before its output came, and is kept only for a card that shows
     /// nothing more than that.
     pub fn of(output: &BlockOutput, refreshing: bool, width: u32, reserved: f32) -> CardState {
+        CardState::of_themed(
+            output,
+            refreshing,
+            width,
+            reserved,
+            &BlockColors::builtin("light").page_theme(),
+        )
+    }
+
+    /// [`CardState::of`] with the page colors an HTML block is laid out in.
+    pub fn of_themed(
+        output: &BlockOutput,
+        refreshing: bool,
+        width: u32,
+        reserved: f32,
+        page: &Theme,
+    ) -> CardState {
         let mut st = CardState {
             alt: output.alt(),
             role: output.role(),
@@ -342,7 +406,7 @@ impl CardState {
                 st.picture = Some(svg.clone());
             }
             BlockOutput::Html(h) => {
-                let svg = layout_html(h, width as f32, &page_theme()).svg();
+                let svg = layout_html(h, width as f32, page).svg();
                 picture_size = svg_size(&svg);
                 st.picture = Some(svg);
             }
@@ -416,14 +480,6 @@ impl CardState {
 }
 
 /// The colors pictures are drawn with: the light paper of the printed page.
-fn page_theme() -> Theme {
-    Theme {
-        id: "light".to_string(),
-        foreground: "#1a1a1a".to_string(),
-        background: "#ffffff".to_string(),
-    }
-}
-
 /// The text of one cell.
 pub fn cell_text(cell: &Cell) -> String {
     match cell {
@@ -536,6 +592,8 @@ pub struct BlockViews {
     plan: RefreshPlan,
     /// The index version last reported by the window.
     seen_version: Option<u64>,
+    /// The colors blocks are drawn in; the window's own once it has given them.
+    colors: BlockColors,
     /// The width the editor really has, from the last request that was not a probe (see [`BlockViews::layout_width`]).
     real_width: Option<u32>,
     /// The frame that request came in.
@@ -568,6 +626,7 @@ impl BlockViews {
             dirty: false,
             plan: RefreshPlan::new(Clock::from_unix(unix_now(), 0, Weekday::Monday).today),
             seen_version: None,
+            colors: BlockColors::builtin(theme_id),
             real_width: None,
             real_width_frame: 0,
             epoch: 0,
@@ -606,14 +665,13 @@ impl BlockViews {
     fn submit(&mut self, kind: &str, source: &str, width: u32, key: BlockKey, now: i64) {
         let query_limit = self.query_limit;
         let data = self.data.clone();
-        let theme_id = self.theme_id.clone();
+        let chart = self.colors.chart_theme();
         let (kind_owned, source_owned) = (kind.to_string(), source.to_string());
         self.renderer
             .want(key, kind, source, move |cancel: &AtomicBool| {
-                let theme = chart_theme(&theme_id);
                 let ctx = RenderContext {
                     query_limit_default: query_limit,
-                    theme: &theme,
+                    theme: &chart,
                     width,
                     data: data.as_deref().map(|d| d as &dyn QueryData),
                     clock: Clock::from_unix(now, 0, Weekday::Monday),
@@ -622,6 +680,12 @@ impl BlockViews {
                 };
                 render_block(&kind_owned, &source_owned, &ctx)
             });
+    }
+
+    /// Draw blocks in the window's colors. Set once, before the first block is asked for: a drawing is cached by theme id,
+    /// not by color, so a change of colors under the same id would not draw cards again.
+    pub fn set_colors(&mut self, colors: BlockColors) {
+        self.colors = colors;
     }
 
     /// Give queries a copy of the index rows. Cards already drawn keep what they show until
@@ -831,7 +895,8 @@ impl BlockViews {
             return Vec::new();
         }
         self.dirty = false;
-        let ink = chart_theme(&self.theme_id).foreground;
+        let ink = self.colors.foreground.clone();
+        let page = self.colors.page_theme();
         let renderer = &mut self.renderer;
         let mut changed = Vec::new();
         for (id, card) in self.cards.iter_mut() {
@@ -840,8 +905,8 @@ impl BlockViews {
             }
             let (width, height) = (card.request.width, card.request.height);
             let mut next = match renderer.display(&card.request.key) {
-                Display::Ready(out) => CardState::of(out, false, width, height),
-                Display::Refreshing(out) => CardState::of(out, true, width, height),
+                Display::Ready(out) => CardState::of_themed(out, false, width, height, &page),
+                Display::Refreshing(out) => CardState::of_themed(out, true, width, height, &page),
                 Display::Placeholder => continue,
             };
             if let Some(picture) = next.picture.as_mut() {
@@ -1320,4 +1385,40 @@ mod tests {
         assert!(card.columns.is_empty(), "the number is in the description: {}", card.alt);
         assert!(card.alt.contains('2'), "the description says the count: {}", card.alt);
     }
+
+    #[test]
+    fn block_colors_come_from_the_windows_palette_and_the_builtins_match_the_themes() {
+        let c = BlockColors::from_rgb("dark", 0x10_20_30, 0xaa_bb_cc, 0x11_22_33, 0x0a_0b_0c);
+        assert_eq!(
+            (c.foreground.as_str(), c.muted.as_str(), c.grid.as_str(), c.background.as_str()),
+            ("#aabbcc", "#112233", "#0a0b0c", "#102030")
+        );
+        assert_eq!(c.chart_theme().foreground, "#aabbcc");
+        assert_eq!(c.chart_theme().grid, "#0a0b0c");
+        assert_eq!(c.page_theme().background, "#102030");
+        assert_eq!(c.page_theme().id, "dark");
+        // The built-in dark colors are the chart's own default palette, and the light ones are not.
+        assert_eq!(BlockColors::builtin("dark").chart_theme().foreground, ChartTheme::default().foreground);
+        assert_eq!(BlockColors::builtin("dark").chart_theme().grid, ChartTheme::default().grid);
+        assert_ne!(BlockColors::builtin("light").foreground, BlockColors::builtin("dark").foreground);
+    }
+
+    #[test]
+    fn a_dark_window_draws_charts_in_light_ink_and_svg_strokes_in_the_windows_text_color() {
+        let mut v = BlockViews::new("dark", Duration::from_secs(30), 16);
+        v.set_colors(BlockColors::from_rgb("dark", 0x1e_1e_1e, 0xc5_c8_c6, 0x80_80_80, 0x3a_3a_3a));
+        let chart = regolith_markdown_blocks::starter("rg-chart").expect("starter");
+        let chart_id = v.request("rg-chart", chart, 600).expect("drawn");
+        let svg_id = v
+            .request("rg-svg", "<svg viewBox=\"0 0 10 10\"><path d=\"M0 0 L9 9\" stroke=\"currentColor\"/></svg>", 600)
+            .expect("drawn");
+        v.take_new_requests();
+        let chart_card = wait_for(&mut v, &chart_id, |c| c.ready);
+        let picture = chart_card.picture.as_deref().expect("a picture");
+        assert!(picture.contains("#c5c8c6") && !picture.contains("#1a1a1a"), "light ink on the dark page");
+        let svg_card = wait_for(&mut v, &svg_id, |c| c.ready);
+        let svg = svg_card.picture.as_deref().expect("a picture");
+        assert!(svg.contains("stroke=\"#c5c8c6\""), "currentcolor is the window's text color: {svg}");
+    }
 }
+

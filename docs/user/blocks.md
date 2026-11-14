@@ -14,6 +14,9 @@ except what you type: the drawing is made from the text each time. Other editors
 
 Use the slash menu (`/chart`, `/query`, `/svg`, `/html`) to insert a block that already works.
 
+Blocks are drawn in the colors of your theme, light or dark: a chart's ink, an HTML block's page and the color an SVG
+gets for `currentColor` are the theme's.
+
 One page for each kind has all its keys, limits and examples: [chart](block-chart.md), [query](block-query.md),
 [SVG](block-svg.md), [HTML](block-html.md) and [table of contents](block-toc.md). What follows is the short version.
 

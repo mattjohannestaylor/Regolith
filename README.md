@@ -43,15 +43,13 @@ Version 0.1.2 compiled and its tests ran on rustc 1.92 (checked once on Linux). 
 - Every crate in this workspace is GPL-3.0-or-later (`LICENSE-GPL-3.0-or-later`), per D102.
 - Code forked from zorite-editor, zorite-markdown and gpui-bidi (MIT, Will Lehnertz) keeps its MIT notices in
   `crates/editor-engine/licenses/`.
-## Status (0.3.35)
+## Status (0.3.36)
 
 Repository tasks are a Rust crate: `cargo xtask logged COMMAND` keeps a log of any command in `Logs/` (see
 `crates/xtask`). The authoring sessions do not run cargo (D54); the owner's logs are the only check.
 
-The owner's last logged run is on 0.3.34 (2026-11-14): everything compiled, formatting, `cargo check`, clippy with
-`-D warnings` (both feature sets), the architecture check, the licence check and the screenshot test (20 pages, one card
-per block) were clean, 1272 tests passed and 16 requirement stubs failed on purpose, and one real test failed:
-`req_win_4_a_second_launch_is_handed_to_the_running_instance`, whose runtime directory was mode 0755 and was correctly
-refused by the new private-directory check (D110). That run's log is the first made through one pipe, and is in order.
-0.3.35 makes the test's directory private and adds two tests of the lock file's guarantees; it has not been run. The editor hook is a vendored, patched
+The owner's last logged run is on 0.3.35 (2026-11-14, twice): 1275 tests passed, 16 requirement stubs failing on purpose,
+no real failures, formatting, `cargo check`, clippy with `-D warnings` (both feature sets), the architecture check, the
+licence check and the screenshot test (20 pages, one card per block) all clean, and the log in order. 0.3.36 draws blocks
+in the window's own colors, so they read in a dark window; it has not been run. The editor hook is a vendored, patched
 `crates/editor-engine`: zorite-editor 0.11.2 with the Regolith patches, hard-forked into the workspace (D102); see its README.md.
