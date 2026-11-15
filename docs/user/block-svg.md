@@ -31,6 +31,9 @@ Only these elements are drawn: `svg`, `g`, `defs`, `title`, `desc`, `path`, `rec
 
 ## What you see
 
+A shape with no `fill` is drawn in your theme's text color, not in SVG's default black, which cannot be seen on a dark
+page. Say `fill="none"` or give a color to draw it otherwise; a shape with a fill of its own always keeps it.
+
 Nothing is repaired into something else: a part that is not allowed is simply not drawn, and the block shows a badge that
 counts what was removed. The drawing is shown in proportion, at most as large as it declares itself (its `width` and
 `height`, or its `viewBox`), and shrunk to the width of the note.

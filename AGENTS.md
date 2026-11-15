@@ -82,4 +82,17 @@ starts, the older ones are deleted whole. The application's own logs (`regolith-
 Every command block the agent gives the owner starts with `git add -A` and then `git commit -m "<version>"`, with the
 version being the release the block tests. The third line is the `export REGOLITH_RUN` line.
 
+### The working tree after a run (2026-11-14)
+
+After a run `git status` shows modified tracked files. This is not `.gitignore` (it hides untracked files; these are tracked).
+Two things in the run rewrite them: the first command, `cargo fmt --all`, reformats the code the agent wrote without rustfmt
+(D54), and the first `cargo xtask` build writes `Cargo.lock` in cargo's own form (the lock hash in the first log's header is
+not the hash of the lock the agent shipped). So a block, after the three lines above, commits the result right after
+`cargo fmt --all` (`git add -A`, then `git commit -m "<version> rustfmt and Cargo.lock"`), and every later command runs on a
+clean tree: the `git:` line of its log then names the tree that was tested, and `dirty:` reads 0.
+
+To end the churn at its source the owner sends the repository zip made *after* a run (without `target/` and `Logs/`) with the
+logs. The agent takes that tree as the base of the next release, formatted and with `Cargo.lock` as cargo wrote it, and
+applies its changes on top; it bumps the 23 workspace versions of `Cargo.lock` and changes nothing else in it.
+
 When the owner sends back a `Logs/` folder or zip, the agent reads every log first. Then it makes a patch release with every fix the logs show applied: the version bumped in `Cargo.toml`, the 23 `regolith-markdown-*` entries of `Cargo.lock`, the README status heading and the HANDOFF version line; a `CHANGELOG.md` entry that says what changed, what the logs verify (only what they show), and what is not known; and a repacked repository zip. No log is ignored, and no fix waits for a separate request.

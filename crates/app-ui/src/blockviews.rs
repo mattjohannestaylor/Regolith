@@ -270,6 +270,29 @@ pub fn with_ink(svg: &str, ink: &str) -> String {
     svg.replace("=\"currentcolor\"", &format!("=\"{ink}\""))
 }
 
+/// An SVG with a default `fill` on its root element, unless it has one. In SVG a shape with no fill is black, which on a
+/// dark page is the one color that cannot be seen, and a drawing in a note is meant for the page it is on (the starter
+/// drawing is a circle with no fill beside a stroke of `currentColor`). Only the root's fill, which a shape inherits, is
+/// set: a shape with a fill of its own, `none` included, keeps it.
+pub fn with_default_fill(svg: &str, ink: &str) -> String {
+    let Some(start) = svg.find("<svg") else {
+        return svg.to_string();
+    };
+    let Some(length) = svg[start..].find('>') else {
+        return svg.to_string();
+    };
+    let tag = &svg[start..start + length];
+    // A `fill=` that starts an attribute: `fill-rule=` and `stroke-fill=` are not it.
+    let has_fill = tag
+        .match_indices("fill=")
+        .any(|(i, _)| tag[..i].ends_with(|c: char| c.is_ascii_whitespace()));
+    if has_fill {
+        return svg.to_string();
+    }
+    let at = start + "<svg".len();
+    format!("{} fill=\"{ink}\"{}", &svg[..at], &svg[at..])
+}
+
 /// Seconds since the Unix epoch, now.
 fn unix_now() -> i64 {
     std::time::SystemTime::now()
@@ -909,8 +932,14 @@ impl BlockViews {
                 Display::Refreshing(out) => CardState::of_themed(out, true, width, height, &page),
                 Display::Placeholder => continue,
             };
+            let is_svg = card.request.kind == "rg-svg";
             if let Some(picture) = next.picture.as_mut() {
-                *picture = with_ink(picture, &ink);
+                let inked = with_ink(picture, &ink);
+                *picture = if is_svg {
+                    with_default_fill(&inked, &ink)
+                } else {
+                    inked
+                };
             }
             if next != card.state {
                 card.state = next;
@@ -1419,6 +1448,29 @@ mod tests {
         let svg_card = wait_for(&mut v, &svg_id, |c| c.ready);
         let svg = svg_card.picture.as_deref().expect("a picture");
         assert!(svg.contains("stroke=\"#c5c8c6\""), "currentcolor is the window's text color: {svg}");
+        assert!(svg.contains("<svg fill=\"#c5c8c6\""), "a shape with no fill is not black: {svg}");
+    }
+
+    #[test]
+    fn a_default_fill_is_added_to_the_root_only_when_it_has_none() {
+        assert_eq!(
+            with_default_fill(r#"<svg viewBox="0 0 1 1"><circle r="1"/></svg>"#, "#ccc"),
+            r##"<svg fill="#ccc" viewBox="0 0 1 1"><circle r="1"/></svg>"##
+        );
+        // The root already says what the default is, or only a shape inside it has a fill.
+        let own = r#"<svg fill="none" viewBox="0 0 1 1"><circle r="1"/></svg>"#;
+        assert_eq!(with_default_fill(own, "#ccc"), own);
+        assert_eq!(
+            with_default_fill(r#"<svg><circle fill="red" r="1"/></svg>"#, "#ccc"),
+            r##"<svg fill="#ccc"><circle fill="red" r="1"/></svg>"##
+        );
+        // `fill-rule` and `stroke-fill` are not a fill.
+        assert_eq!(
+            with_default_fill(r#"<svg fill-rule="evenodd" stroke-fill="x"></svg>"#, "#ccc"),
+            r##"<svg fill="#ccc" fill-rule="evenodd" stroke-fill="x"></svg>"##
+        );
+        assert_eq!(with_default_fill("not an svg", "#ccc"), "not an svg");
+        assert_eq!(with_default_fill("<svg", "#ccc"), "<svg");
     }
 }
 

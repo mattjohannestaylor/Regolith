@@ -43,13 +43,14 @@ Version 0.1.2 compiled and its tests ran on rustc 1.92 (checked once on Linux). 
 - Every crate in this workspace is GPL-3.0-or-later (`LICENSE-GPL-3.0-or-later`), per D102.
 - Code forked from zorite-editor, zorite-markdown and gpui-bidi (MIT, Will Lehnertz) keeps its MIT notices in
   `crates/editor-engine/licenses/`.
-## Status (0.3.36)
+## Status (0.3.37)
 
 Repository tasks are a Rust crate: `cargo xtask logged COMMAND` keeps a log of any command in `Logs/` (see
 `crates/xtask`). The authoring sessions do not run cargo (D54); the owner's logs are the only check.
 
-The owner's last logged run is on 0.3.35 (2026-11-14, twice): 1275 tests passed, 16 requirement stubs failing on purpose,
-no real failures, formatting, `cargo check`, clippy with `-D warnings` (both feature sets), the architecture check, the
-licence check and the screenshot test (20 pages, one card per block) all clean, and the log in order. 0.3.36 draws blocks
-in the window's own colors, so they read in a dark window; it has not been run. The editor hook is a vendored, patched
+The owner's last logged run is on 0.3.36 (2026-11-14): 1277 tests passed, 16 requirement stubs failing on purpose, no real
+failures, formatting, `cargo check`, clippy with `-D warnings` (both feature sets), the architecture check, the licence
+check and both screenshot tests clean, and the log in order. Blocks are drawn in the window's own colors: in the dark
+pictures the chart, the HTML block, the query text and the table read on the dark page. One flaw showed: an SVG shape with
+no fill was black on dark; 0.3.37 gives it the text color and has not been run. The editor hook is a vendored, patched
 `crates/editor-engine`: zorite-editor 0.11.2 with the Regolith patches, hard-forked into the workspace (D102); see its README.md.
