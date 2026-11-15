@@ -185,14 +185,20 @@ mod tests {
         );
         assert!(result.is_ok());
         assert_eq!(calls, 3);
-        assert_eq!(pauses, vec![Duration::from_millis(10), Duration::from_millis(20)]);
+        assert_eq!(
+            pauses,
+            vec![Duration::from_millis(10), Duration::from_millis(20)]
+        );
     }
 
     #[test]
     fn a_rename_that_stays_busy_gives_up_with_its_error_after_every_pause() {
         let mut pauses = Vec::new();
         let result = rename_with_retry(|| Err(busy()), |_| true, |d| pauses.push(d));
-        assert_eq!(result.expect_err("still busy").kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            result.expect_err("still busy").kind(),
+            io::ErrorKind::PermissionDenied
+        );
         assert_eq!(pauses.len(), RENAME_RETRY_MS.len());
     }
 
@@ -222,15 +228,17 @@ mod tests {
 
     #[test]
     fn the_real_rename_replaces_an_existing_file() {
-        let dir = std::env::temp_dir().join(format!("regolith-stdfs-rename-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("regolith-stdfs-rename-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("scratch dir");
         let (from, to) = (dir.join("new"), dir.join("old"));
         std::fs::write(&from, b"new").expect("write");
         std::fs::write(&to, b"old").expect("write");
-        StdFileSystem.rename(&from, &to).expect("rename over an existing file");
+        StdFileSystem
+            .rename(&from, &to)
+            .expect("rename over an existing file");
         assert_eq!(std::fs::read(&to).expect("read"), b"new");
         assert!(!from.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-

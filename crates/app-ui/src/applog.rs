@@ -239,7 +239,8 @@ mod device_name_tests {
 
     #[test]
     fn linux_asks_the_kernel_first_and_trims_the_newline() {
-        let read = |path: &str| (path == "/proc/sys/kernel/hostname").then(|| "fedora-box\n".to_string());
+        let read =
+            |path: &str| (path == "/proc/sys/kernel/hostname").then(|| "fedora-box\n".to_string());
         assert_eq!(device_name_from(false, &read, &none), "fedora-box");
     }
 
@@ -267,4 +268,3 @@ mod device_name_tests {
         assert_eq!(device_name_from(true, &read, &none), "this device");
     }
 }
-

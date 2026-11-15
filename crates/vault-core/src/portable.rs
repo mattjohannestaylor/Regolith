@@ -113,8 +113,20 @@ mod tests {
     #[test]
     fn the_windows_device_names_are_reserved_with_or_without_an_extension_and_in_any_case() {
         for name in [
-            "CON", "con.txt", "Prn", "AUX.md", "nul", "COM1", "com9.txt", "LPT5", "lpt1.md", "CONIN$", "conout$.txt",
-            "COM\u{b9}", "LPT\u{b2}.md", "COM\u{b3}",
+            "CON",
+            "con.txt",
+            "Prn",
+            "AUX.md",
+            "nul",
+            "COM1",
+            "com9.txt",
+            "LPT5",
+            "lpt1.md",
+            "CONIN$",
+            "conout$.txt",
+            "COM\u{b9}",
+            "LPT\u{b2}.md",
+            "COM\u{b3}",
         ] {
             assert!(is_reserved(name), "{name} is a Windows device name");
         }
@@ -122,9 +134,18 @@ mod tests {
 
     #[test]
     fn names_that_only_look_like_device_names_are_fine() {
-        for name in ["COM0", "COM10", "LPT0", "CONSOLE", "console.md", "NULL", "COM", "notes", "CONIN"] {
+        for name in [
+            "COM0",
+            "COM10",
+            "LPT0",
+            "CONSOLE",
+            "console.md",
+            "NULL",
+            "COM",
+            "notes",
+            "CONIN",
+        ] {
             assert!(!is_reserved(name), "{name} is not reserved");
         }
     }
 }
-

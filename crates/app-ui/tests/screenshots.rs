@@ -12,7 +12,9 @@ use std::sync::{Mutex, MutexGuard};
 static CAPTURE: Mutex<()> = Mutex::new(());
 
 fn take_turn() -> MutexGuard<'static, ()> {
-    CAPTURE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    CAPTURE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn screenshot_folder() -> PathBuf {
@@ -41,7 +43,11 @@ fn every_test_vault_page_is_drawn_and_saved() {
         shots.len()
     );
     for shot in &shots {
-        assert!(shot.path.is_file(), "{} was not written", shot.path.display());
+        assert!(
+            shot.path.is_file(),
+            "{} was not written",
+            shot.path.display()
+        );
         assert!(
             shot.colours > 1,
             "{} is one colour: the window did not draw the page",
@@ -99,7 +105,12 @@ fn every_test_vault_page_is_drawn_and_saved() {
     // The counts are of the last frame, so a page does not carry the blocks of the one before it.
     for shot in &shots {
         let name = shot.path.file_name().and_then(|f| f.to_str()).unwrap_or("");
-        let has_blocks = ["blocks__Queries.md.png", "blocks__Rich blocks.md.png", "Welcome.md.png"].contains(&name);
+        let has_blocks = [
+            "blocks__Queries.md.png",
+            "blocks__Rich blocks.md.png",
+            "Welcome.md.png",
+        ]
+        .contains(&name);
         assert!(
             has_blocks || shot.cards == 0,
             "{name} holds no blocks, but the last frame asked for {:?}",
@@ -146,4 +157,3 @@ fn the_block_pages_are_drawn_in_a_dark_window() {
         );
     }
 }
-

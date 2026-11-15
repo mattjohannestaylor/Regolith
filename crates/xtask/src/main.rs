@@ -80,7 +80,10 @@ fn run_logged(cmd: &[String]) -> ExitCode {
                 eprintln!("xtask: deleted old run {run} (keeping the newest {KEEP_RUNS})");
             }
         }
-        Err(e) => eprintln!("xtask: could not clean up old runs in {}: {e}", base.display()),
+        Err(e) => eprintln!(
+            "xtask: could not clean up old runs in {}: {e}",
+            base.display()
+        ),
     }
 
     let (mut child, output) = match spawn(cmd) {
@@ -291,9 +294,13 @@ fn name_of(cmd: &[String]) -> String {
 /// `YYYYMMDD-HHMMSS`: fifteen characters, a dash after the eighth, digits everywhere else.
 fn is_stamp(s: &str) -> bool {
     s.len() == 15
-        && s.bytes()
-            .enumerate()
-            .all(|(i, b)| if i == 8 { b == b'-' } else { b.is_ascii_digit() })
+        && s.bytes().enumerate().all(|(i, b)| {
+            if i == 8 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        })
 }
 
 /// The name of the run a command belongs to: the `REGOLITH_RUN` value the block set, when it is a timestamp.
@@ -442,23 +449,51 @@ mod tests {
             let folder = base.join(&run);
             fs::create_dir_all(&folder).expect("create a run folder");
             for command in ["cargo_fmt", "cargo_test"] {
-                fs::write(folder.join(format!("{run}_{command}.log")), "output").expect("write a log");
+                fs::write(folder.join(format!("{run}_{command}.log")), "output")
+                    .expect("write a log");
             }
         }
-        fs::write(base.join("20260101-000000_old.log"), "a loose log from before run folders")
-            .expect("write a loose log");
-        fs::write(base.join("regolith-2026-11-10_170541.log"), "app log").expect("write an app log");
+        fs::write(
+            base.join("20260101-000000_old.log"),
+            "a loose log from before run folders",
+        )
+        .expect("write a loose log");
+        fs::write(base.join("regolith-2026-11-10_170541.log"), "app log")
+            .expect("write an app log");
         fs::create_dir_all(base.join("notes")).expect("create a folder that is not a run");
 
         let deleted = prune_old_runs(&base, 5).expect("prune");
 
-        assert_eq!(deleted, ["20260101-000000", "20261110-220000", "20261110-220001"]);
-        assert!(!base.join("20261110-220000").exists(), "a deleted run is deleted whole");
-        assert!(!base.join("20260101-000000_old.log").exists(), "a loose log of a deleted run goes too");
-        assert!(base.join("20261110-220002").join("20261110-220002_cargo_fmt.log").exists());
-        assert!(base.join("20261110-220006").join("20261110-220006_cargo_test.log").exists());
-        assert!(base.join("regolith-2026-11-10_170541.log").exists(), "the application's logs are not runs");
-        assert!(base.join("notes").exists(), "a folder that is not a run is not touched");
+        assert_eq!(
+            deleted,
+            ["20260101-000000", "20261110-220000", "20261110-220001"]
+        );
+        assert!(
+            !base.join("20261110-220000").exists(),
+            "a deleted run is deleted whole"
+        );
+        assert!(
+            !base.join("20260101-000000_old.log").exists(),
+            "a loose log of a deleted run goes too"
+        );
+        assert!(
+            base.join("20261110-220002")
+                .join("20261110-220002_cargo_fmt.log")
+                .exists()
+        );
+        assert!(
+            base.join("20261110-220006")
+                .join("20261110-220006_cargo_test.log")
+                .exists()
+        );
+        assert!(
+            base.join("regolith-2026-11-10_170541.log").exists(),
+            "the application's logs are not runs"
+        );
+        assert!(
+            base.join("notes").exists(),
+            "a folder that is not a run is not touched"
+        );
         fs::remove_dir_all(&base).expect("remove the test folder");
     }
 
@@ -547,8 +582,14 @@ mod tests {
     #[test]
     fn the_windows_version_is_the_number_in_the_brackets_in_any_language() {
         for (text, want) in [
-            ("\r\nMicrosoft Windows [Version 10.0.22631.4460]\r\n", "10.0.22631.4460"),
-            ("Microsoft Windows [version 10.0.19045.3803]", "10.0.19045.3803"),
+            (
+                "\r\nMicrosoft Windows [Version 10.0.22631.4460]\r\n",
+                "10.0.22631.4460",
+            ),
+            (
+                "Microsoft Windows [version 10.0.19045.3803]",
+                "10.0.19045.3803",
+            ),
             ("Microsoft Windows [Versione 11.0.26100.1]", "11.0.26100.1"),
         ] {
             assert_eq!(windows_version(text).as_deref(), Some(want), "{text}");
@@ -562,4 +603,3 @@ mod tests {
         assert!(!kernel_release().is_empty());
     }
 }
-

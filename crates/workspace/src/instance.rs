@@ -497,15 +497,26 @@ mod tests {
         let own = temp.join(endpoint_name("ann"));
         // Linux: the runtime directory if there is one, else a directory of our own, never the shared temp itself.
         let xdg = |name: &str| (name == "XDG_RUNTIME_DIR").then(|| PathBuf::from("/run/user/1000"));
-        assert_eq!(runtime_dir_for(false, &xdg, temp.clone(), "ann"), PathBuf::from("/run/user/1000"));
+        assert_eq!(
+            runtime_dir_for(false, &xdg, temp.clone(), "ann"),
+            PathBuf::from("/run/user/1000")
+        );
         assert_eq!(runtime_dir_for(false, &none, temp.clone(), "ann"), own);
         let empty = |name: &str| (name == "XDG_RUNTIME_DIR").then(PathBuf::new);
-        assert_eq!(runtime_dir_for(false, &empty, temp.clone(), "ann"), own, "an empty value is not a directory");
+        assert_eq!(
+            runtime_dir_for(false, &empty, temp.clone(), "ann"),
+            own,
+            "an empty value is not a directory"
+        );
         // Windows: under the profile, else a directory of our own in %TEMP%.
-        let local = |name: &str| (name == "LOCALAPPDATA").then(|| PathBuf::from("C:/Users/ann/AppData/Local"));
+        let local = |name: &str| {
+            (name == "LOCALAPPDATA").then(|| PathBuf::from("C:/Users/ann/AppData/Local"))
+        };
         assert_eq!(
             runtime_dir_for(true, &local, temp.clone(), "ann"),
-            PathBuf::from("C:/Users/ann/AppData/Local").join("Regolith").join("run")
+            PathBuf::from("C:/Users/ann/AppData/Local")
+                .join("Regolith")
+                .join("run")
         );
         assert_eq!(runtime_dir_for(true, &none, temp.clone(), "ann"), own);
         // XDG_RUNTIME_DIR means nothing on Windows.
@@ -519,7 +530,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         fn scratch(name: &str) -> PathBuf {
-            let dir = std::env::temp_dir().join(format!("regolith-instance-{name}-{}", std::process::id()));
+            let dir = std::env::temp_dir()
+                .join(format!("regolith-instance-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             dir
         }
@@ -543,7 +555,10 @@ mod tests {
             let dir_mode = std::fs::metadata(&dir).expect("dir").permissions().mode();
             assert_eq!(dir_mode & 0o077, 0, "the directory is {dir_mode:o}");
             let file = dir.join(format!("{}.lock", endpoint_name("private")));
-            let file_mode = std::fs::metadata(&file).expect("lock file").permissions().mode();
+            let file_mode = std::fs::metadata(&file)
+                .expect("lock file")
+                .permissions()
+                .mode();
             assert_eq!(file_mode & 0o077, 0, "the lock file is {file_mode:o}");
             let text = std::fs::read_to_string(&file).expect("read");
             assert_eq!(text.lines().nth(1).map(str::len), Some(32), "{text:?}");
@@ -558,13 +573,18 @@ mod tests {
             std::fs::create_dir_all(&dir).expect("scratch");
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("chmod");
             match launch(&dir) {
-                Err(WorkspaceError::Ipc(why)) => assert!(why.contains("open to other users"), "{why}"),
+                Err(WorkspaceError::Ipc(why)) => {
+                    assert!(why.contains("open to other users"), "{why}")
+                }
                 Err(other) => panic!("a different error: {other:?}"),
                 Ok(_) => panic!("a lock file was written into a directory other users can open"),
             }
             let mode = std::fs::metadata(&dir).expect("dir").permissions().mode();
             assert_eq!(mode & 0o777, 0o755, "the directory is not ours to change");
-            assert!(std::fs::read_dir(&dir).expect("dir").next().is_none(), "nothing was written");
+            assert!(
+                std::fs::read_dir(&dir).expect("dir").next().is_none(),
+                "nothing was written"
+            );
             let _ = std::fs::remove_dir_all(&dir);
         }
 
@@ -572,7 +592,11 @@ mod tests {
         fn a_leftover_temporary_file_does_not_stop_a_launch() {
             let dir = scratch("leftover");
             create_private_dir(&dir).expect("scratch");
-            std::fs::write(dir.join(format!("{}.lock.tmp", endpoint_name("private"))), "junk").expect("junk");
+            std::fs::write(
+                dir.join(format!("{}.lock.tmp", endpoint_name("private"))),
+                "junk",
+            )
+            .expect("junk");
             assert!(matches!(launch(&dir), Ok(Instance::Primary(_))));
             let _ = std::fs::remove_dir_all(&dir);
         }

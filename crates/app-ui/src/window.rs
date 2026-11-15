@@ -5307,7 +5307,9 @@ pub fn capture_vault_pages_with(
     if !only.is_empty() {
         notes.retain(|n| only.contains(&n.as_str()));
         if notes.len() != only.len() {
-            return Err(format!("not every note of {only:?} is in the vault: found {notes:?}"));
+            return Err(format!(
+                "not every note of {only:?} is in the vault: found {notes:?}"
+            ));
         }
     }
     std::fs::create_dir_all(out_dir)
@@ -5315,7 +5317,8 @@ pub fn capture_vault_pages_with(
 
     let scratch = std::env::temp_dir().join(format!("regolith-screenshots-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
-    std::fs::create_dir_all(&scratch).map_err(|e| format!("cannot create {}: {e}", scratch.display()))?;
+    std::fs::create_dir_all(&scratch)
+        .map_err(|e| format!("cannot create {}: {e}", scratch.display()))?;
     let log = Arc::new(AppLog::open(&scratch).map_err(|e| format!("cannot open the log: {e}"))?);
     let options = LaunchOptions {
         log_dir: Some(scratch.clone()),
@@ -5412,7 +5415,9 @@ pub fn capture_vault_pages_with(
     for note in &notes {
         let vault_path = VaultPath::new(note).map_err(|e| format!("cannot use {note}: {e:?}"))?;
         headless
-            .update(|cx| root_window.update(cx, |root, _window, cx| root.open_note(&vault_path, cx)))
+            .update(|cx| {
+                root_window.update(cx, |root, _window, cx| root.open_note(&vault_path, cx))
+            })
             .map_err(|e| format!("cannot open {note}: {e:#}"))?;
         // The first frame is the one the editor asks for the page's blocks in.
         let mut raster = draw(&mut headless).map_err(|e| format!("{note}: {e}"))?;

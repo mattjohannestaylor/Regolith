@@ -86,7 +86,8 @@ fn main() {
         };
         let request = LaunchRequest {
             vault: Some(
-                regolith_markdown_vault_core::canonical_path(&root).unwrap_or_else(|_| root.clone()),
+                regolith_markdown_vault_core::canonical_path(&root)
+                    .unwrap_or_else(|_| root.clone()),
             ),
             new_window,
         };

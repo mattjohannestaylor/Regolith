@@ -2457,14 +2457,21 @@ fn req_qry_9c_a_query_card_reads_a_copy_of_the_index_and_is_drawn_again_when_the
             {
                 return card.clone();
             }
-            assert!(Instant::now() < deadline, "the card never showed {rows} rows");
+            assert!(
+                Instant::now() < deadline,
+                "the card never showed {rows} rows"
+            );
             std::thread::sleep(Duration::from_millis(2));
         }
     };
 
     let mut views = BlockViews::new("light", Duration::from_secs(30), 16);
     let id = views
-        .request(QUERY_KIND, "from: notes\nview: table\ncolumns: [name]\n", 600)
+        .request(
+            QUERY_KIND,
+            "from: notes\nview: table\ncolumns: [name]\n",
+            600,
+        )
         .expect("a query is drawn in place");
     assert!(views.wants_data(), "a page with a query asks for the index");
     views.take_new_requests();
@@ -2489,7 +2496,8 @@ fn req_qry_9c_a_query_card_reads_a_copy_of_the_index_and_is_drawn_again_when_the
 }
 
 #[test]
-fn req_blk_10e_a_picture_card_is_as_tall_as_its_picture_and_a_chart_is_drawn_in_ink_that_shows_on_the_page() {
+fn req_blk_10e_a_picture_card_is_as_tall_as_its_picture_and_a_chart_is_drawn_in_ink_that_shows_on_the_page()
+ {
     use regolith_markdown_app_ui::blockviews::{
         BlockViews, CARD_PAD, chart_theme, picture_box, picture_height, svg_size,
     };
@@ -2518,6 +2526,12 @@ fn req_blk_10e_a_picture_card_is_as_tall_as_its_picture_and_a_chart_is_drawn_in_
             );
         }
     }
-    assert_eq!(chart_theme("dark").foreground, ChartTheme::default().foreground);
-    assert_ne!(chart_theme("light").foreground, ChartTheme::default().foreground);
+    assert_eq!(
+        chart_theme("dark").foreground,
+        ChartTheme::default().foreground
+    );
+    assert_ne!(
+        chart_theme("light").foreground,
+        ChartTheme::default().foreground
+    );
 }

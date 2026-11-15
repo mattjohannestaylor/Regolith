@@ -77,7 +77,10 @@ mod tests {
     #[test]
     fn a_path_too_long_for_the_ordinary_spelling_keeps_its_prefix() {
         let fits = format!(r"\\?\C:\{}", "a".repeat(MAX_PLAIN_PATH - 3));
-        assert_eq!(strip_verbatim(&fits).map(|p| p.chars().count()), Some(MAX_PLAIN_PATH));
+        assert_eq!(
+            strip_verbatim(&fits).map(|p| p.chars().count()),
+            Some(MAX_PLAIN_PATH)
+        );
         let too_long = format!(r"\\?\C:\{}", "a".repeat(MAX_PLAIN_PATH - 2));
         assert_eq!(strip_verbatim(&too_long), None);
     }

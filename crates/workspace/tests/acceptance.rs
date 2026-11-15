@@ -296,7 +296,8 @@ fn make_private(dir: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).expect("make the directory private");
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .expect("make the directory private");
     }
     #[cfg(not(unix))]
     {
@@ -1940,7 +1941,8 @@ fn req_win_1_a_window_lists_reads_and_resolves_through_the_session() {
 fn req_win_4b_no_lock_file_is_written_into_a_directory_other_users_can_open() {
     use std::os::unix::fs::PermissionsExt;
     let runtime = TempDir::new("runtime-open").expect("temp dir");
-    std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(0o755))
+        .expect("chmod");
     let options = InstanceOptions {
         runtime_dir: runtime.path().to_path_buf(),
         user: "alice".to_string(),
@@ -1955,10 +1957,16 @@ fn req_win_4b_no_lock_file_is_written_into_a_directory_other_users_can_open() {
         Ok(_) => panic!("a lock file was written into a directory other users can open"),
     }
     assert!(
-        std::fs::read_dir(runtime.path()).expect("dir").next().is_none(),
+        std::fs::read_dir(runtime.path())
+            .expect("dir")
+            .next()
+            .is_none(),
         "nothing was written"
     );
-    let mode = std::fs::metadata(runtime.path()).expect("dir").permissions().mode();
+    let mode = std::fs::metadata(runtime.path())
+        .expect("dir")
+        .permissions()
+        .mode();
     assert_eq!(mode & 0o777, 0o755, "the directory is not ours to change");
 }
 
@@ -1984,10 +1992,17 @@ fn req_win_4c_the_lock_file_is_readable_by_its_user_alone_and_its_secret_is_rand
             Instance::Forwarded => panic!("nothing was running, so this launch is the instance"),
         };
         let file = runtime.path().join(format!("{}.lock", endpoint_name(user)));
-        let mode = std::fs::metadata(&file).expect("lock file").permissions().mode();
+        let mode = std::fs::metadata(&file)
+            .expect("lock file")
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o077, 0, "the lock file of {user} is mode {mode:o}");
         let text = std::fs::read_to_string(&file).expect("read");
-        let secret = text.lines().nth(1).expect("the secret is on the second line").to_string();
+        let secret = text
+            .lines()
+            .nth(1)
+            .expect("the secret is on the second line")
+            .to_string();
         assert_eq!(secret.len(), 32, "128 bits as hex: {secret}");
         assert!(secret.bytes().all(|b| b.is_ascii_hexdigit()), "{secret}");
         secrets.push(secret);
@@ -1996,4 +2011,3 @@ fn req_win_4c_the_lock_file_is_readable_by_its_user_alone_and_its_secret_is_rand
     assert_ne!(secrets[0], secrets[1], "a new secret for every instance");
     drop(alive);
 }
-

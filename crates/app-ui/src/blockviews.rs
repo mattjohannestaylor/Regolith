@@ -31,8 +31,8 @@ use regolith_markdown_blocks::query::{
     Budget, Cell, Clock, MemoryData, QueryData, ResultRow, RowTarget, ViewKind,
 };
 use regolith_markdown_blocks::{
-    BlockKey, BlockOutput, BlockRenderer, Display, RefreshPlan, RenderContext, TocEntry, content_hash,
-    layout_html, render_block, toc_depth, toc_key, width_bucket,
+    BlockKey, BlockOutput, BlockRenderer, Display, RefreshPlan, RenderContext, TocEntry,
+    content_hash, layout_html, render_block, toc_depth, toc_key, width_bucket,
 };
 use regolith_markdown_render_diagrams::Theme;
 use regolith_markdown_tasks::{
@@ -102,7 +102,11 @@ pub fn column_widths(columns: &[String], rows: &[CardRow]) -> Vec<f32> {
                 .get(i)
                 .map(|c| weight(c.as_str()))
                 .into_iter()
-                .chain(grid().filter_map(|r| r.cells.get(i)).map(|c| weight(c.as_str())))
+                .chain(
+                    grid()
+                        .filter_map(|r| r.cells.get(i))
+                        .map(|c| weight(c.as_str())),
+                )
                 .max()
                 .unwrap_or(0);
             (longest as f32 * CHAR_UNITS + COLUMN_PAD).clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH)
@@ -145,7 +149,13 @@ pub fn svg_size(svg: &str) -> Option<(f32, f32)> {
         }
         None
     };
-    let number = |text: &str| text.trim().trim_end_matches("px").trim().parse::<f32>().ok();
+    let number = |text: &str| {
+        text.trim()
+            .trim_end_matches("px")
+            .trim()
+            .parse::<f32>()
+            .ok()
+    };
     if let (Some(w), Some(h)) = (
         attr("width").and_then(|t| number(&t)),
         attr("height").and_then(|t| number(&t)),
@@ -494,10 +504,12 @@ impl CardState {
         let body = if st.picture.is_some() {
             picture_height(width, picture_size)
         } else {
-            (text_lines(&st.alt, width) + usize::from(!st.columns.is_empty()) + st.rows.len()) as f32
+            (text_lines(&st.alt, width) + usize::from(!st.columns.is_empty()) + st.rows.len())
+                as f32
                 * ROW_HEIGHT
         };
-        st.height = (CARD_PAD + body + extra_height(st.badge.is_some(), refreshing)).min(MAX_CARD_HEIGHT);
+        st.height =
+            (CARD_PAD + body + extra_height(st.badge.is_some(), refreshing)).min(MAX_CARD_HEIGHT);
         st
     }
 }
@@ -625,7 +637,6 @@ pub struct BlockViews {
     /// asked for, not to drop any: the editor may reuse a layout and not ask for a visible block in a frame.
     epoch: u64,
 }
-
 
 impl BlockViews {
     /// Views that draw with `timeout` (`blocks.timeout_ms`) and remember `capacity` drawings.
@@ -788,10 +799,7 @@ impl BlockViews {
     /// How many cards the last frame asked for, and how many of them have their output.
     pub fn card_counts(&self) -> (usize, usize) {
         let now = self.cards.values().filter(|c| c.seen == self.epoch);
-        (
-            now.clone().count(),
-            now.filter(|c| c.state.ready).count(),
-        )
+        (now.clone().count(), now.filter(|c| c.state.ready).count())
     }
 
     /// The cards the last frame asked for, as `kind@width`, sorted: what a page holds, for the log.
@@ -1233,7 +1241,10 @@ mod tests {
             picture.contains("#1a1a1a") && !picture.contains("#c5c8c6"),
             "the light page needs dark ink, not the default light-on-dark palette"
         );
-        assert_eq!(chart_theme("dark").foreground, ChartTheme::default().foreground);
+        assert_eq!(
+            chart_theme("dark").foreground,
+            ChartTheme::default().foreground
+        );
     }
 
     #[test]
@@ -1279,7 +1290,10 @@ mod tests {
         assert!(!v.index_due(1, 10), "nothing changed");
         assert!(!v.index_due(2, 1_000), "the index changed just now");
         assert!(!v.index_due(2, 1_249));
-        assert!(v.index_due(2, 1_250), "250 ms after the last change (REQ-QRY-9)");
+        assert!(
+            v.index_due(2, 1_250),
+            "250 ms after the last change (REQ-QRY-9)"
+        );
         assert!(!v.index_due(2, 1_300), "once, not on every tick");
     }
 
@@ -1326,7 +1340,11 @@ mod tests {
     fn the_counts_are_of_the_cards_the_last_frame_asked_for() {
         let mut v = BlockViews::new("light", Duration::from_secs(30), 16);
         v.request("rg-chart", "type: bar", 600);
-        assert_eq!(v.card_list(), Vec::<String>::new(), "a request is not a card yet");
+        assert_eq!(
+            v.card_list(),
+            Vec::<String>::new(),
+            "a request is not a card yet"
+        );
         v.take_new_requests();
         assert_eq!(v.card_list(), vec!["rg-chart@600".to_string()]);
         v.next_frame();
@@ -1372,7 +1390,10 @@ mod tests {
 
     #[test]
     fn a_column_is_as_wide_as_its_longest_cell_within_limits() {
-        let columns: Vec<String> = ["name", "folder", "modified"].iter().map(|c| c.to_string()).collect();
+        let columns: Vec<String> = ["name", "folder", "modified"]
+            .iter()
+            .map(|c| c.to_string())
+            .collect();
         let rows = vec![
             grid_row(&["Welcome", "", "2026-11-11 02:47"]),
             grid_row(&["A much longer note name", "notes", "2026-10-01 09:00"]),
@@ -1382,7 +1403,11 @@ mod tests {
         let widths = column_widths(&columns, &rows);
         assert_eq!(widths.len(), 3);
         assert_eq!(widths[0], 23.0 * CHAR_UNITS + COLUMN_PAD);
-        assert_eq!(widths[1], 6.0 * CHAR_UNITS + COLUMN_PAD, "the header `folder` is longer than `notes`");
+        assert_eq!(
+            widths[1],
+            6.0 * CHAR_UNITS + COLUMN_PAD,
+            "the header `folder` is longer than `notes`"
+        );
         assert_eq!(widths[2], 16.0 * CHAR_UNITS + COLUMN_PAD);
         // An empty column keeps a place, and a huge cell is held to the limit.
         let narrow = column_widths(&["x".to_string()], &[grid_row(&["", ""])]);
@@ -1411,15 +1436,28 @@ mod tests {
             .expect("drawn");
         v.take_new_requests();
         let card = wait_for(&mut v, &id, |c| c.ready && !c.refreshing);
-        assert!(card.columns.is_empty(), "the number is in the description: {}", card.alt);
-        assert!(card.alt.contains('2'), "the description says the count: {}", card.alt);
+        assert!(
+            card.columns.is_empty(),
+            "the number is in the description: {}",
+            card.alt
+        );
+        assert!(
+            card.alt.contains('2'),
+            "the description says the count: {}",
+            card.alt
+        );
     }
 
     #[test]
     fn block_colors_come_from_the_windows_palette_and_the_builtins_match_the_themes() {
         let c = BlockColors::from_rgb("dark", 0x10_20_30, 0xaa_bb_cc, 0x11_22_33, 0x0a_0b_0c);
         assert_eq!(
-            (c.foreground.as_str(), c.muted.as_str(), c.grid.as_str(), c.background.as_str()),
+            (
+                c.foreground.as_str(),
+                c.muted.as_str(),
+                c.grid.as_str(),
+                c.background.as_str()
+            ),
             ("#aabbcc", "#112233", "#0a0b0c", "#102030")
         );
         assert_eq!(c.chart_theme().foreground, "#aabbcc");
@@ -1427,28 +1465,52 @@ mod tests {
         assert_eq!(c.page_theme().background, "#102030");
         assert_eq!(c.page_theme().id, "dark");
         // The built-in dark colors are the chart's own default palette, and the light ones are not.
-        assert_eq!(BlockColors::builtin("dark").chart_theme().foreground, ChartTheme::default().foreground);
-        assert_eq!(BlockColors::builtin("dark").chart_theme().grid, ChartTheme::default().grid);
-        assert_ne!(BlockColors::builtin("light").foreground, BlockColors::builtin("dark").foreground);
+        assert_eq!(
+            BlockColors::builtin("dark").chart_theme().foreground,
+            ChartTheme::default().foreground
+        );
+        assert_eq!(
+            BlockColors::builtin("dark").chart_theme().grid,
+            ChartTheme::default().grid
+        );
+        assert_ne!(
+            BlockColors::builtin("light").foreground,
+            BlockColors::builtin("dark").foreground
+        );
     }
 
     #[test]
     fn a_dark_window_draws_charts_in_light_ink_and_svg_strokes_in_the_windows_text_color() {
         let mut v = BlockViews::new("dark", Duration::from_secs(30), 16);
-        v.set_colors(BlockColors::from_rgb("dark", 0x1e_1e_1e, 0xc5_c8_c6, 0x80_80_80, 0x3a_3a_3a));
+        v.set_colors(BlockColors::from_rgb(
+            "dark", 0x1e_1e_1e, 0xc5_c8_c6, 0x80_80_80, 0x3a_3a_3a,
+        ));
         let chart = regolith_markdown_blocks::starter("rg-chart").expect("starter");
         let chart_id = v.request("rg-chart", chart, 600).expect("drawn");
         let svg_id = v
-            .request("rg-svg", "<svg viewBox=\"0 0 10 10\"><path d=\"M0 0 L9 9\" stroke=\"currentColor\"/></svg>", 600)
+            .request(
+                "rg-svg",
+                "<svg viewBox=\"0 0 10 10\"><path d=\"M0 0 L9 9\" stroke=\"currentColor\"/></svg>",
+                600,
+            )
             .expect("drawn");
         v.take_new_requests();
         let chart_card = wait_for(&mut v, &chart_id, |c| c.ready);
         let picture = chart_card.picture.as_deref().expect("a picture");
-        assert!(picture.contains("#c5c8c6") && !picture.contains("#1a1a1a"), "light ink on the dark page");
+        assert!(
+            picture.contains("#c5c8c6") && !picture.contains("#1a1a1a"),
+            "light ink on the dark page"
+        );
         let svg_card = wait_for(&mut v, &svg_id, |c| c.ready);
         let svg = svg_card.picture.as_deref().expect("a picture");
-        assert!(svg.contains("stroke=\"#c5c8c6\""), "currentcolor is the window's text color: {svg}");
-        assert!(svg.contains("<svg fill=\"#c5c8c6\""), "a shape with no fill is not black: {svg}");
+        assert!(
+            svg.contains("stroke=\"#c5c8c6\""),
+            "currentcolor is the window's text color: {svg}"
+        );
+        assert!(
+            svg.contains("<svg fill=\"#c5c8c6\""),
+            "a shape with no fill is not black: {svg}"
+        );
     }
 
     #[test]
@@ -1473,4 +1535,3 @@ mod tests {
         assert_eq!(with_default_fill("<svg", "#ccc"), "<svg");
     }
 }
-
