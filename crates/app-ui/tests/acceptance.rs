@@ -2592,8 +2592,13 @@ fn req_set_2_b_a_theme_switch_draws_the_blocks_again_in_the_new_colors() {
         BlockColors::from_rgb("dark", 0x0000_0000, 0x00ff_ffff, 0x0088_8888, 0x0033_3333),
     );
     assert!(v.card(&id).is_none(), "the old cards are dropped");
+    let before = v.pending();
     assert_eq!(v.request("rg-chart", "type: bar", 600).as_deref(), Some(id.as_str()));
-    assert_eq!(v.pending(), 1, "the same block is asked for again, under the new theme");
+    assert_eq!(
+        v.pending(),
+        before + 1,
+        "the same block is queued again under the new theme; the draw in the old colors still counts as in flight"
+    );
     // Switching to the theme that is already set changes nothing.
     v.take_new_requests();
     v.set_theme("dark", BlockColors::from_rgb("dark", 0, 0, 0, 0));
