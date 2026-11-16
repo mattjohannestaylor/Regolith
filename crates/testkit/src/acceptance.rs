@@ -3,8 +3,7 @@
 //! Every requirement has at least one named test. Where the code a test needs does not exist yet,
 //! the test calls [`pending`] and fails with the requirement and its acceptance text. Where the
 //! interface contract (G0-5) is detailed enough, the test is written against it for real and fails
-//! only because the entry point is still `todo!()`. Both kinds are listed in
-//! `docs/contributor/traceability.md`, and `scripts/check_traceability.py` verifies the list.
+//! only because the entry point is still `todo!()`. Both kinds are named for the requirement they cover: `req_<area>_<n>_<what>`.
 
 /// Fail a test that cannot be written for real yet.
 ///

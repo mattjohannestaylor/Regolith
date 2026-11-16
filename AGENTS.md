@@ -28,7 +28,7 @@ Read ARCHITECTURE_AND_DESIGN.md first. It is the specification.
 8. If reality contradicts the spec, stop and record a decision before continuing.
 9. Stop-the-line conditions are in section 8.3.
 10. Never run Rust or cargo commands in the agent's sandbox (see the standing instruction at the top, D54).
-11. Acceptance tests are named `req_<area>_<n>_<what>` in `crates/<crate>/tests/`. Never `#[ignore]` or weaken one; if one looks wrong, ask the owner. Stubs live in `acceptance_pending.rs` and fail on purpose; when a contract exists, write the real test in `acceptance.rs` and delete the stub. Run `python3 scripts/check_traceability.py` after any change to tests or to requirement IDs (it does not use Rust, so you may run it).
+11. Acceptance tests are named `req_<area>_<n>_<what>` in `crates/<crate>/tests/`. Never `#[ignore]` or weaken one; if one looks wrong, ask the owner. Stubs live in `acceptance_pending.rs` and fail on purpose; when a contract exists, write the real test in `acceptance.rs` and delete the stub.
 
 ## Facts to keep in mind
 - Name: Regolith. Crates are `regolith-markdown-<crate>`; directories under `crates/` are short (D29).
@@ -56,8 +56,6 @@ and "build errors: 0"; the pending count is the number of stubs.
 
 Checks the agent may run, because they do not use Rust:
 ```
-python3 scripts/check_traceability.py          # every REQ ID has a named test; the table is current
-python3 scripts/check_traceability.py --write  # regenerate docs/contributor/traceability.md
 python3 scripts/test_test_summary.py           # tests of the test-log classifier, no cargo needed
 ```
 Golden harness, benchmarks and fuzzing: not set up yet (Gate 1).

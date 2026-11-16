@@ -15,7 +15,7 @@ SPEC = "ARCHITECTURE_AND_DESIGN.md"
 OUT = "docs/contributor/audit.md"
 
 def requirements():
-    """Every requirement ID the specification names, as traceability counts them: the table rows, then any ID that
+    """Every requirement ID the specification names, as the specification's requirement table lists them: the table rows, then any ID that
     is named only in prose (REQ-PERF-1 is one, in the bake-off table)."""
     text = open(SPEC, encoding="utf-8").read()
     rows = []

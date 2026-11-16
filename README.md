@@ -23,7 +23,7 @@ AGENTS.md                    context file for people and coding tools
 crates/                      21 crates (directory names are short; packages are regolith-markdown-<name>)
 fixtures/                    test inputs; f6-roundtrip/ is the committed corpus, the rest is generated (see fixtures/README.md)
 docs/                        bakeoff/ evidence/ user/ contributor/
-scripts/                     check_arch.py, check_traceability.py, check-licenses.sh
+scripts/                     check_arch.py, check-licenses.sh
 deny.toml  license and advisory policy (untested)
 .github/workflows/ci.yml     CI (untested until first push)
 ```
@@ -34,16 +34,15 @@ Needs Rust 1.85 or newer (`rust-version` in `Cargo.toml`; developed with 1.91).
 cargo check --workspace
 cargo test --workspace --lib          # unit tests: should pass
 python3 scripts/check_arch.py
-python3 scripts/check_traceability.py
 ```
-The acceptance tests (`cargo test --workspace --tests --no-fail-fast`) **fail on purpose** at Gate 0: each names a requirement and fails until the code for it exists. `docs/contributor/traceability.md` lists them.
+The acceptance tests (`cargo test --workspace --tests --no-fail-fast`) **fail on purpose** at Gate 0: each names a requirement and fails until the code for it exists.
 Version 0.1.2 compiled and its tests ran on rustc 1.92 (checked once on Linux). Version 0.1.5 has had two cargo runs (manifest error fixed in 0.1.4; the first compile errors in `media` and `editor-core` fixed in 0.1.5); nothing else in it has been through `cargo check`, `cargo test` or `cargo fmt`:  Clippy and CI have not been run yet, so expect a first round of lint findings. The acceptance tests fail on purpose until the Gate 1 implementations exist.
 
 ## Licensing
 - Every crate in this workspace is GPL-3.0-or-later (`LICENSE-GPL-3.0-or-later`), per D102.
 - Code forked from zorite-editor, zorite-markdown and gpui-bidi (MIT, Will Lehnertz) keeps its MIT notices in
   `crates/editor-engine/licenses/`.
-## Status (0.3.39)
+## Status (0.3.40)
 
 Repository tasks are a Rust crate: `cargo xtask logged COMMAND` keeps a log of any command in `Logs/` (see
 `crates/xtask`). The authoring sessions do not run cargo (D54); the owner's logs are the only check.
@@ -54,5 +53,5 @@ check and both screenshot tests clean, and the log in order. Blocks are drawn in
 pictures the chart, the HTML block, the query text and the table read on the dark page. One flaw showed: an SVG shape with
 no fill was black on dark; 0.3.37 gives it the text color and has not been run. 0.3.38 was compiled and tested by the owner: clippy and `cargo check` pass, and the tests pass apart from the 16 stubs and one
 test of the theme switch, fixed in 0.3.39. The rest of 0.3.38 (saved task views, the theme switch, closed-note card drops, the
-row fix) has not been run on screen. 0.3.39 has not been run. The third-party notices come from `scripts/gen_notices.py`, which the owner runs. The editor hook is a vendored, patched
+row fix) has not been run on screen. 0.3.39 was run for the licence check, the screenshot tests and the notices tests, which pass; `gen_notices.py` stops on 82 crates that ship no license file. 0.3.40 removes the traceability check and has not been run. The third-party notices come from `scripts/gen_notices.py`, which the owner runs. The editor hook is a vendored, patched
 `crates/editor-engine`: zorite-editor 0.11.2 with the Regolith patches, hard-forked into the workspace (D102); see its README.md.

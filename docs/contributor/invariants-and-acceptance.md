@@ -1,6 +1,6 @@
 # Acceptance criteria and invariants: where each stands
 
-`traceability.md` is generated, and for each `AC-` and `INV-` ID it lists the crates whose test files *mention* the ID. A mention is not proof. This page says, ID by ID, what is behind it.
+This page says, for each `AC-` and `INV-` ID, what is behind it.
 
 The specification (`ARCHITECTURE_AND_DESIGN.md`) is kept outside the repository, so the repository holds the wording of only some IDs, in code comments. An ID is marked here as having a named test only when the repository itself says what the ID means and an existing test checks exactly that. No test is written for an ID whose wording nobody here can read: a test written for a guess would pass without proving anything.
 
@@ -56,6 +56,6 @@ These six IDs already had a test that checks them. The test now carries the ID i
 
 ## What closes these
 
-- **The specification text** closes 22 of the 28 IDs above, the ones whose row says "Needs the specification text". Put `ARCHITECTURE_AND_DESIGN.md` beside the repository (`scripts/check_traceability.py` already looks there), or send the acceptance and invariant tables, and a test for each can be written the way the REQ tests are.
+- **The specification text** closes 22 of the 28 IDs above, the ones whose row says "Needs the specification text". The specification is kept outside the repository, and a test for each can be written from it the way the REQ tests are.
 - **The owner** closes the ones that need a person or the reference machine: the screen-reader walkthrough (AC-BLK-5) and the measured budgets (AC-PERF-1, AC-PERF-2, and the budget side of AC-ED-7).
 - **Code that does not exist yet** closes AC-ED-8: the editor has no accessibility tree of its own (UNFINISHED_WORK, section 3).

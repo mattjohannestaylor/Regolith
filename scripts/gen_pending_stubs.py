@@ -4,8 +4,7 @@
 For every REQ ID in the specification that has NO real test (a `req_<area>_<n>_...` function in some
 crates/*/tests/acceptance.rs), write a stub that fails on purpose with the requirement text and the
 section's acceptance paragraph. It overwrites every acceptance_pending.rs and deletes the ones that end
-up empty. Real tests are never touched. Run it after writing real tests for a requirement, then run
-`python3 scripts/check_traceability.py --write`. Edit AREA/OVER below to change which crate owns a
+up empty. Real tests are never touched. Run it after writing real tests for a requirement. Edit AREA/OVER below to change which crate owns a
 requirement, and EXTRA for pending tests of sub-aspects of requirements that are otherwise covered.
 """
 import subprocess
@@ -109,7 +108,6 @@ HEAD = '''//! Acceptance tests that cannot be written for real yet (task G0-6).
 //! and carries the requirement text and the section's acceptance criteria, so the test that replaces
 //! it can be written from the specification without searching. When the interface for a requirement
 //! exists, move its test to `acceptance.rs`, write it against the contract, and delete the stub here.
-//! `scripts/check_traceability.py` keeps `docs/contributor/traceability.md` in step.
 
 use regolith_markdown_testkit::acceptance::pending;
 '''

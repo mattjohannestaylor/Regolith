@@ -11,7 +11,7 @@ with "not yet implemented" and must pass, unedited, when the implementation arri
 contract is kept honest: if a test cannot be written against it, the contract is missing something.
 
 Status: **compiled and run once** on rustc 1.85 (`cargo check`, `cargo test`, `cargo fmt --check`, and the architecture
-and traceability scripts). Every acceptance test fails, and fails for the intended reason: `not yet implemented` or
+script). Every acceptance test fails, and fails for the intended reason: `not yet implemented` or
 `ACCEPTANCE PENDING`. Clippy and CI have not been run (`[U]`).
 
 ## Evidence tags used in these files
@@ -44,7 +44,7 @@ the contract and tests assume, and it can change by editing both and recording i
 
 Requirements that cannot be tested against a contract yet (they need a toolkit, a real engine, a
 benchmark or the owner's fixtures) have **pending** acceptance tests (`tests/acceptance_pending.rs`): each
-fails on purpose and carries the requirement text and the section's acceptance criteria. See [../traceability.md](../traceability.md).
+fails on purpose and carries the requirement text and the section's acceptance criteria.
 
 ## Changes made to the contracts while writing the tests
 

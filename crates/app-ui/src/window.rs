@@ -37,8 +37,8 @@ use crate::applog::{
     AppLog, default_log_dir, describe_key, install_panic_hook, user_settings_path,
 };
 use crate::blockviews::{
-    BlockColors, BlockViews, CardAction, CardState, column_widths, drawn_blocks_in, join_cells, picture_box,
-    saved_views_from, toggle_task_bytes,
+    BlockColors, BlockViews, CardAction, CardState, column_widths, drawn_blocks_in, join_cells,
+    picture_box, saved_views_from, toggle_task_bytes,
 };
 use crate::catalog::english_catalog;
 use crate::clock::SystemClock;
@@ -634,7 +634,11 @@ impl RootView {
 
     fn apply_theme(&mut self, dark: bool, cx: &mut Context<Self>) {
         use regolith_markdown_editor_core::EditorMode;
-        let wanted = if dark { ThemeKind::Dark } else { ThemeKind::Light };
+        let wanted = if dark {
+            ThemeKind::Dark
+        } else {
+            ThemeKind::Light
+        };
         let themes = builtin_themes();
         let Some(theme) = themes.iter().find(|t| t.kind == wanted).cloned() else {
             return;
@@ -1461,7 +1465,12 @@ impl RootView {
             .filter_map(|t| t.payload.open.as_ref().map(|o| o.doc))
             .flat_map(|doc| self.drawn_blocks_of(doc))
             .collect();
-        if self.blocks.borrow_mut().drop_unused(&closed_blocks, &kept_blocks) > 0 {
+        if self
+            .blocks
+            .borrow_mut()
+            .drop_unused(&closed_blocks, &kept_blocks)
+            > 0
+        {
             self.log.event("blocks", "cards of a closed note dropped");
         }
         if let Some(view) = view {

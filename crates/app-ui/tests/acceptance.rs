@@ -2576,8 +2576,14 @@ fn req_blk_3_c_a_closed_note_drops_only_the_cards_no_open_note_draws() {
     let closed = drawn_blocks_in("```rg-chart\ntype: bar\n```\n```rg-chart\ntype: line\n```\n");
     let kept = drawn_blocks_in("```rg-chart\ntype: bar\n```\n");
     assert_eq!(v.drop_unused(&closed, &kept), 1);
-    assert!(v.card(&only_closed).is_none(), "the card of a closed block is dropped");
-    assert!(v.card(&shared).is_some(), "a block an open note draws keeps its card");
+    assert!(
+        v.card(&only_closed).is_none(),
+        "the card of a closed block is dropped"
+    );
+    assert!(
+        v.card(&shared).is_some(),
+        "a block an open note draws keeps its card"
+    );
     assert!(v.card(&shared_narrow).is_some(), "at every width");
 }
 
@@ -2593,7 +2599,10 @@ fn req_set_2_b_a_theme_switch_draws_the_blocks_again_in_the_new_colors() {
     );
     assert!(v.card(&id).is_none(), "the old cards are dropped");
     let before = v.pending();
-    assert_eq!(v.request("rg-chart", "type: bar", 600).as_deref(), Some(id.as_str()));
+    assert_eq!(
+        v.request("rg-chart", "type: bar", 600).as_deref(),
+        Some(id.as_str())
+    );
     assert_eq!(
         v.pending(),
         before + 1,
@@ -2616,7 +2625,10 @@ fn req_task_5_b_saved_views_are_read_and_a_bad_one_is_left_out() {
         text: "this = [is not valid toml".to_string(),
     };
     let (views, stamp) = saved_views_from(&[good.clone(), bad.clone()]);
-    assert_eq!(views.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), vec!["week"]);
+    assert_eq!(
+        views.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(),
+        vec!["week"]
+    );
     assert_eq!(views[0].limit, Some(5));
     let (_, again) = saved_views_from(&[good.clone(), bad]);
     assert_eq!(stamp, again, "the same files give the same stamp");
@@ -2624,5 +2636,9 @@ fn req_task_5_b_saved_views_are_read_and_a_bad_one_is_left_out() {
         name: "week".to_string(),
         text: "limit = 6\n".to_string(),
     };
-    assert_ne!(stamp, saved_views_from(&[edited]).1, "an edit changes the stamp");
+    assert_ne!(
+        stamp,
+        saved_views_from(&[edited]).1,
+        "an edit changes the stamp"
+    );
 }

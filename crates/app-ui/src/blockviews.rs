@@ -351,7 +351,10 @@ pub fn join_cells<S: AsRef<str>>(cells: &[S]) -> String {
 /// The key of a drawn block: its kind and its source, with carriage returns and trailing whitespace removed, so the
 /// source read from a note and the source the editor passes to the block provider compare equal (REQ-BLK-1).
 fn block_key(kind: &str, source: &str) -> (String, String) {
-    (kind.to_string(), source.replace('\r', "").trim_end().to_string())
+    (
+        kind.to_string(),
+        source.replace('\r', "").trim_end().to_string(),
+    )
 }
 
 /// The blocks a note draws, as keys for [`BlockViews::drop_unused`]. Found the way the editor finds them when it asks

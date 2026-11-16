@@ -2019,7 +2019,10 @@ fn req_task_5_a_session_lists_the_saved_view_files_by_name_and_none_when_there_a
     let bare = vault_with(&[("a.md", "x\n")]);
     let w = open(&mut e, &bare);
     assert!(
-        sess(&mut *e.ws, w.session).saved_view_files().expect("no folder is fine").is_empty(),
+        sess(&mut *e.ws, w.session)
+            .saved_view_files()
+            .expect("no folder is fine")
+            .is_empty(),
         "a vault with no views folder has no views"
     );
     let dir = vault_with(&[
@@ -2029,7 +2032,9 @@ fn req_task_5_a_session_lists_the_saved_view_files_by_name_and_none_when_there_a
         (".regolith/views/notes.txt", "not a view\n"),
     ]);
     let w = open(&mut e, &dir);
-    let files = sess(&mut *e.ws, w.session).saved_view_files().expect("read the views");
+    let files = sess(&mut *e.ws, w.session)
+        .saved_view_files()
+        .expect("read the views");
     let names: Vec<&str> = files.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(names, vec!["today", "week"], "name order, .toml only");
     assert_eq!(files[0].text, "limit = 3\n");

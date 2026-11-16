@@ -5,6 +5,31 @@ per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there an
 
 ## Unreleased
 
+## 0.3.40 - 2026-11-16
+
+The requirement traceability check is removed, at the owner's order. Written, not compiled, not run by the authoring session (D54).
+
+### Run of 0.3.39 (the owner's `Logs.zip`, git `d47af634`)
+
+- `scripts/check-licenses.sh`: exit 0 (advisories, bans, licenses and sources ok).
+- `cargo test -p regolith-markdown-app-ui --features screenshots --test screenshots`: 2 passed in 154.84 s.
+- `python3 -m unittest scripts/test_gen_notices.py`: 5 passed.
+- `python3 scripts/gen_notices.py`: exit 1, nothing written. **82 crates** declare a license that needs its text and ship no license
+  file in the crate (for example `accesskit`, `block`, `block2`, `taffy`, `rten-*`). The script stops rather than write notices
+  that lack a license (D115); what to write for these crates is an owner decision that is not yet recorded.
+- `python3 scripts/check_traceability.py`: exit 0, but it printed "skipped": the specification is kept outside the repository, so it was
+  not found, and the check passed without checking anything.
+- Not in the archive: clippy, `cargo test`, `cargo check` and `check_arch.py` on 0.3.39 itself.
+
+### Removed
+
+- **`scripts/check_traceability.py` and `docs/contributor/traceability.md`** (D116). A check that exits 0 when it cannot run is not
+  a check. Every reference is gone: the README, `AGENTS.md` (rule 11 and the list of checks the agent may run), four contributor
+  docs, the doc comment of the 11 `acceptance_pending.rs` files, `crates/testkit/src/acceptance.rs`, and the header
+  `scripts/gen_pending_stubs.py` writes into the stub files. Requirement coverage is no longer checked by a script: tests are
+  still named `req_<area>_<n>_<what>` (AGENTS rule 11). `scripts/audit_requirements.py` stays: it is a manual tool that writes
+  `docs/contributor/audit.md` and is not part of any run. No Rust code changed, only comments.
+
 ## 0.3.39 - 2026-11-16
 
 A fix to one test written in 0.3.38, and the owner's run of 0.3.38. Written, not compiled, not run by the authoring session (D54).

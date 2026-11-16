@@ -4,4 +4,3 @@
 //! and carries the requirement text and the section's acceptance criteria, so the test that replaces
 //! it can be written from the specification without searching. When the interface for a requirement
 //! exists, move its test to `acceptance.rs`, write it against the contract, and delete the stub here.
-//! `scripts/check_traceability.py` keeps `docs/contributor/traceability.md` in step.
