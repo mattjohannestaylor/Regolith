@@ -613,6 +613,10 @@ pub trait Session {
     /// are not documents: PDFs, images, a note that is not open.
     fn read_file(&self, path: &VaultPath) -> Result<NoteFile, WorkspaceError>;
 
+    /// The saved task view files of the vault, from `.regolith/views/`, in name order (REQ-TASK-5). A file that is
+    /// not UTF-8 is left out. The workspace crate does not parse them: `tasks` does, and the window calls it.
+    fn saved_view_files(&self) -> Result<Vec<SavedViewFile>, WorkspaceError>;
+
     /// Resolve a wiki link target (the text inside `[[...]]`, as the editor gives it) written in `from` to a vault
     /// file, by the vault's rules (REQ-LNK-1). Never guesses between matches.
     fn resolve_link(&self, from: &VaultPath, target: &str) -> Resolution;
@@ -841,6 +845,15 @@ pub fn vcs_options_for(options: &WorkspaceOptions) -> VcsOptions {
         device: options.device.clone(),
         git_binary: None,
     }
+}
+
+/// A saved task view file as the session reads it (REQ-TASK-5): its name, the file name without `.toml`, and its text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedViewFile {
+    /// The file name without `.toml`.
+    pub name: String,
+    /// The file's text.
+    pub text: String,
 }
 
 #[cfg(test)]

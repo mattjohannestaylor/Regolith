@@ -2011,3 +2011,26 @@ fn req_win_4c_the_lock_file_is_readable_by_its_user_alone_and_its_secret_is_rand
     assert_ne!(secrets[0], secrets[1], "a new secret for every instance");
     drop(alive);
 }
+
+#[test]
+fn req_task_5_a_session_lists_the_saved_view_files_by_name_and_none_when_there_are_none() {
+    // REQ-TASK-5: saved views are TOML files in `.regolith/views/`. The session hands their texts to the window.
+    let mut e = env();
+    let bare = vault_with(&[("a.md", "x\n")]);
+    let w = open(&mut e, &bare);
+    assert!(
+        sess(&mut *e.ws, w.session).saved_view_files().expect("no folder is fine").is_empty(),
+        "a vault with no views folder has no views"
+    );
+    let dir = vault_with(&[
+        ("a.md", "x\n"),
+        (".regolith/views/week.toml", "limit = 5\n"),
+        (".regolith/views/today.toml", "limit = 3\n"),
+        (".regolith/views/notes.txt", "not a view\n"),
+    ]);
+    let w = open(&mut e, &dir);
+    let files = sess(&mut *e.ws, w.session).saved_view_files().expect("read the views");
+    let names: Vec<&str> = files.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, vec!["today", "week"], "name order, .toml only");
+    assert_eq!(files[0].text, "limit = 3\n");
+}

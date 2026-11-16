@@ -7,7 +7,7 @@
 //! API notes, not compiled. Expect small API mismatches on the first build.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -37,7 +37,8 @@ use crate::applog::{
     AppLog, default_log_dir, describe_key, install_panic_hook, user_settings_path,
 };
 use crate::blockviews::{
-    BlockColors, BlockViews, CardAction, CardState, column_widths, picture_box, toggle_task_bytes,
+    BlockColors, BlockViews, CardAction, CardState, column_widths, drawn_blocks_in, join_cells, picture_box,
+    saved_views_from, toggle_task_bytes,
 };
 use crate::catalog::english_catalog;
 use crate::clock::SystemClock;
@@ -79,6 +80,7 @@ actions!(
         SaveNote,
         ShowLocalGraph,
         CycleEditorMode,
+        ToggleTheme,
         CalloutCollapsed,
         CalloutOpen,
         NewTab,
@@ -256,7 +258,7 @@ impl Render for BlockCard {
             }
             card = card.child(header);
         } else if !self.state.columns.is_empty() {
-            card = card.child(self.state.columns.join("  ·  "));
+            card = card.child(join_cells(&self.state.columns));
         }
         // The state holds only the rows that fit, and a last row saying how many were left out.
         for row in &self.state.rows {
@@ -303,7 +305,7 @@ impl Render for BlockCard {
                 }
                 cells
             } else {
-                div().child(row.cells.join("  ·  "))
+                div().child(join_cells(&row.cells))
             };
             if let Some(action) = &row.open {
                 let queue = Rc::clone(&self.actions);
@@ -623,6 +625,65 @@ impl RootView {
     }
 
     /// Moves to the next editing mode: live preview, source, reading, live preview (REQ-ED-1, D91).
+    /// Switches between the light and the dark theme while the window is open (REQ-SET-2, `ctrl-alt-t`). The window's
+    /// chrome, the editor styling of every open tab, the colors blocks are drawn in and the inversion of PDF pages
+    /// change together. The note's text is not touched.
+    fn toggle_theme(&mut self, cx: &mut Context<Self>) {
+        self.apply_theme(!self.dark, cx);
+    }
+
+    fn apply_theme(&mut self, dark: bool, cx: &mut Context<Self>) {
+        use regolith_markdown_editor_core::EditorMode;
+        let wanted = if dark { ThemeKind::Dark } else { ThemeKind::Light };
+        let themes = builtin_themes();
+        let Some(theme) = themes.iter().find(|t| t.kind == wanted).cloned() else {
+            return;
+        };
+        let palette = palette_of(&theme);
+        let style = syntax_style(
+            &EditorPalette {
+                background: palette.background,
+                surface: palette.surface,
+                text: palette.text,
+                muted: palette.muted,
+                accent: palette.accent,
+                border: palette.border,
+                link: palette.link,
+                error: palette.error,
+            },
+            "monospace",
+        );
+        let theme_id = if dark { "dark" } else { "light" };
+        self.dark = dark;
+        self.palette = palette;
+        self.markdown_style = style.clone();
+        self.blocks.borrow_mut().set_theme(
+            theme_id,
+            BlockColors::from_rgb(
+                theme_id,
+                palette.background,
+                palette.text,
+                palette.muted,
+                palette.border,
+            ),
+        );
+        // The card views are made again with the cards; the editor reads them on its next layout.
+        self.block_views.borrow_mut().clear();
+        self.cards.clear();
+        // Source mode shows no styling (apply_editor_mode), so a switch keeps it off there.
+        let styled = self.editor_mode != EditorMode::Source;
+        for tab in self.tabs.tabs() {
+            let style = style.clone();
+            tab.payload.editor.update(cx, |ed, cx| {
+                if styled {
+                    ed.set_markdown_style(style, cx);
+                }
+            });
+        }
+        self.log.event("theme", theme_id);
+        cx.notify();
+    }
+
     fn cycle_editor_mode(&mut self, cx: &mut Context<Self>) {
         use regolith_markdown_editor_core::EditorMode;
         let next = match self.editor_mode {
@@ -822,6 +883,11 @@ struct RootView {
     blocks: Rc<RefCell<BlockViews>>,
     /// Views of the blocks, by card id, with the height each reserves (read by the editor's provider).
     block_views: Rc<RefCell<HashMap<String, (AnyView, f32)>>>,
+    /// The saved task views read from the session (REQ-TASK-5), and the stamp of the files they came from.
+    saved_views: Vec<regolith_markdown_tasks::View>,
+    saved_views_stamp: Option<u64>,
+    /// When the view files were last read, in milliseconds. They are read at most once a second.
+    saved_views_checked: Option<u64>,
     /// The card entities, to update when their drawing changes.
     cards: HashMap<String, Entity<BlockCard>>,
     /// The clicks the block cards queued, performed in `render`.
@@ -1377,8 +1443,26 @@ impl RootView {
             .tabs
             .get(id)
             .and_then(|t| t.open.as_ref().map(|o| o.view));
+        // The blocks the closed note draws, read before it goes. Their cards are dropped below unless an open note
+        // still draws them (REQ-BLK-3).
+        let closed_blocks = self
+            .tabs
+            .get(id)
+            .and_then(|t| t.open.as_ref().map(|o| o.doc))
+            .map(|doc| self.drawn_blocks_of(doc))
+            .unwrap_or_default();
         if !self.tabs.close(id) {
             return;
+        }
+        let kept_blocks: HashSet<(String, String)> = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter_map(|t| t.payload.open.as_ref().map(|o| o.doc))
+            .flat_map(|doc| self.drawn_blocks_of(doc))
+            .collect();
+        if self.blocks.borrow_mut().drop_unused(&closed_blocks, &kept_blocks) > 0 {
+            self.log.event("blocks", "cards of a closed note dropped");
         }
         if let Some(view) = view {
             self.closed_views.push(view);
@@ -1394,6 +1478,13 @@ impl RootView {
             self.after_tab_change(window, cx);
         }
         cx.notify();
+    }
+
+    /// The blocks a document draws now, as keys for [`BlockViews::drop_unused`] (REQ-BLK-3).
+    fn drawn_blocks_of(&self, doc: DocumentId) -> HashSet<(String, String)> {
+        self.with_session(|s| s.editor(doc).map(|e| drawn_blocks_in(&e.text())))
+            .flatten()
+            .unwrap_or_default()
     }
 
     /// Reopens the most recently closed tab, with its text, caret and undo history (BV-2).
@@ -1644,6 +1735,9 @@ impl RootView {
             edit_seq: 0,
             blocks: blocks.clone(),
             block_views: block_views.clone(),
+            saved_views: Vec::new(),
+            saved_views_stamp: None,
+            saved_views_checked: None,
             graph: None,
             registry,
             graph_requests,
@@ -2768,6 +2862,28 @@ impl RootView {
         }
     }
 
+    /// Reads the saved task views from the session, at most once a second, so a view file edited outside the app is
+    /// seen (REQ-TASK-5). Returns whether they changed, so the query cards that name one are run again at once.
+    fn refresh_saved_views(&mut self, now: u64) -> bool {
+        if self
+            .saved_views_checked
+            .is_some_and(|at| now.saturating_sub(at) < 1_000)
+        {
+            return false;
+        }
+        self.saved_views_checked = Some(now);
+        let Some(Ok(files)) = self.with_session(|s| s.saved_view_files()) else {
+            return false;
+        };
+        let (views, stamp) = saved_views_from(&files);
+        if self.saved_views_stamp == Some(stamp) {
+            return false;
+        }
+        self.saved_views = views;
+        self.saved_views_stamp = Some(stamp);
+        true
+    }
+
     /// Keep the query cards' copy of the index current (REQ-QRY-9, REQ-QRY-12). A copy reads every note's rows, so it
     /// is made only when the open note has a query block: at once the first time, then 250 ms after the last change of
     /// the index and when the day changes. Each query card is then drawn again, and keeps its old rows marked as
@@ -2776,15 +2892,18 @@ impl RootView {
         if !self.blocks.borrow().wants_data() {
             return;
         }
+        let now = now_ms();
+        let views_changed = self.refresh_saved_views(now);
         let Some(version) = self.with_session(|s| s.index().version()) else {
             return;
         };
-        if !self.blocks.borrow_mut().index_due(version, now_ms()) {
+        let due = self.blocks.borrow_mut().index_due(version, now);
+        if !due && !views_changed {
             return;
         }
-        // The saved task views of the vault (REQ-TASK-5) are not read from the session yet, so there are none.
+        let views = self.saved_views.clone();
         let copy = self.with_session(|s| {
-            let rows = regolith_markdown_blocks::query::IndexData::new(s.index(), Vec::new());
+            let rows = regolith_markdown_blocks::query::IndexData::new(s.index(), views);
             regolith_markdown_blocks::query::MemoryData::snapshot(&rows)
         });
         if let Some(copy) = copy {
@@ -4926,6 +5045,9 @@ impl Render for RootView {
             .on_action(cx.listener(|this, _: &CycleEditorMode, _window, cx| {
                 this.cycle_editor_mode(cx);
             }))
+            .on_action(cx.listener(|this, _: &ToggleTheme, _window, cx| {
+                this.toggle_theme(cx);
+            }))
             .on_action(cx.listener(|this, _: &CalloutCollapsed, _window, cx| {
                 this.set_callout_default(true, cx);
             }))
@@ -5104,6 +5226,7 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
         })
         .detach();
         cx.bind_keys([KeyBinding::new("ctrl-alt-m", CycleEditorMode, None)]);
+        cx.bind_keys([KeyBinding::new("ctrl-alt-t", ToggleTheme, None)]);
         cx.bind_keys([
             KeyBinding::new("ctrl-t", NewTab, None),
             KeyBinding::new("cmd-t", NewTab, None),

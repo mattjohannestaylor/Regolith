@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Regolith
+Comment=A local-first Markdown notebook with live blocks
+Exec=regolith %F
+Icon=regolith
+Terminal=false
+Categories=Office;TextEditor;
+MimeType=text/markdown;
+StartupNotify=true

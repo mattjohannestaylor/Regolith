@@ -2492,3 +2492,29 @@ fn req_qry_7_the_default_limit_follows_the_setting_when_no_limit_is_given() {
     let plain = regolith_markdown_blocks::query::parse_query("from: notes\n").expect("parses");
     assert_eq!(plain.limit, regolith_markdown_blocks::query::DEFAULT_LIMIT);
 }
+
+#[test]
+fn req_qry_11_a_a_changed_saved_view_changes_the_version_of_the_index_copy() {
+    // REQ-QRY-11: a query that names a saved view must not keep rows from before the view changed.
+    let source = MemorySource::default();
+    source.put("a.md", "# a\n");
+    let mut index: Box<dyn Index> =
+        open_index(Box::new(source.clone()), &IndexOptions::default()).expect("index");
+    index.reconcile().expect("reconcile");
+    let today = regolith_markdown_tasks::View {
+        name: "today".to_string(),
+        ..regolith_markdown_tasks::View::default()
+    };
+    let later = regolith_markdown_tasks::View {
+        name: "today".to_string(),
+        limit: Some(3),
+        ..regolith_markdown_tasks::View::default()
+    };
+    let a = IndexData::new(index.as_ref(), vec![today.clone()]).version();
+    let same = IndexData::new(index.as_ref(), vec![today.clone()]).version();
+    let b = IndexData::new(index.as_ref(), vec![later]).version();
+    let none = IndexData::new(index.as_ref(), Vec::new()).version();
+    assert_eq!(a, same, "the same views give the same version");
+    assert_ne!(a, b, "a changed view changes the version");
+    assert_ne!(a, none, "no views is a different copy");
+}

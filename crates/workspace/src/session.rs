@@ -1435,6 +1435,36 @@ impl Session for SessionImpl {
         self.vault.read(path).map_err(WorkspaceError::Vault)
     }
 
+    fn saved_view_files(&self) -> Result<Vec<crate::contract::SavedViewFile>, WorkspaceError> {
+        // Read directly, like the index's own walk: `.regolith/` is skipped by the index, and the views are tracked
+        // files the user may edit outside the app (REQ-TASK-5).
+        let dir = self.root.join(".regolith").join("views");
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(WorkspaceError::Io(format!("{}: {e}", dir.display()))),
+        };
+        let mut files = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("toml") || !path.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            files.push(crate::contract::SavedViewFile {
+                name: name.to_string(),
+                text,
+            });
+        }
+        files.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(files)
+    }
+
     fn resolve_link(&self, from: &VaultPath, target: &str) -> Resolution {
         regolith_markdown_vault_core::resolve_wikilink(&*self.vault, from, target)
     }

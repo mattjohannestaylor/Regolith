@@ -20,7 +20,8 @@
 //! Everything here is headless and testable. Written, not compiled (D54).
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -36,8 +37,9 @@ use regolith_markdown_blocks::{
 };
 use regolith_markdown_render_diagrams::Theme;
 use regolith_markdown_tasks::{
-    Date, IndexedTask, ToggleOptions, Weekday, line_hash, verified_toggle,
+    Date, IndexedTask, ToggleOptions, View, Weekday, line_hash, verified_toggle, view_from_toml,
 };
+use regolith_markdown_workspace::SavedViewFile;
 
 /// The kinds the editor draws in place (D64). `mermaid` is drawn by the diagram service.
 pub const DRAWN_KINDS: [&str; 4] = ["rg-chart", "rg-svg", "rg-html", "rg-query"];
@@ -314,6 +316,70 @@ fn unix_now() -> i64 {
 /// Whether a fence of this kind is drawn by [`BlockViews`].
 pub fn is_drawn_kind(kind: &str) -> bool {
     DRAWN_KINDS.contains(&kind)
+}
+
+/// The saved task views of a vault, from the files the session reads (REQ-TASK-5, REQ-QRY-11). A file that is not a
+/// valid view is left out. Also returns a stamp of the files' names and texts, so the window can tell when they change.
+pub fn saved_views_from(files: &[SavedViewFile]) -> (Vec<View>, u64) {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut views = Vec::new();
+    for file in files {
+        file.name.hash(&mut hasher);
+        file.text.hash(&mut hasher);
+        if let Ok(view) = view_from_toml(&file.name, &file.text) {
+            views.push(view);
+        }
+    }
+    views.sort_by(|a, b| a.name.cmp(&b.name));
+    (views, hasher.finish())
+}
+
+/// The text between the cells of a row that is drawn as one line (REQ-QRY-6).
+pub const CELL_SEPARATOR: &str = "  ·  ";
+
+/// Joins a row's cells into one line. An empty cell, such as a task with no priority, is left out, so it does not
+/// leave a gap between two separators (REQ-QRY-6).
+pub fn join_cells<S: AsRef<str>>(cells: &[S]) -> String {
+    cells
+        .iter()
+        .map(AsRef::as_ref)
+        .filter(|cell| !cell.trim().is_empty())
+        .collect::<Vec<&str>>()
+        .join(CELL_SEPARATOR)
+}
+
+/// The key of a drawn block: its kind and its source, with carriage returns and trailing whitespace removed, so the
+/// source read from a note and the source the editor passes to the block provider compare equal (REQ-BLK-1).
+fn block_key(kind: &str, source: &str) -> (String, String) {
+    (kind.to_string(), source.replace('\r', "").trim_end().to_string())
+}
+
+/// The blocks a note draws, as keys for [`BlockViews::drop_unused`]. Found the way the editor finds them when it asks
+/// the block provider: a fence whose info string is a drawn kind, with the lines between the fences joined by line
+/// breaks (REQ-BLK-1). Other fences stay code and are not returned. Reads the text only.
+pub fn drawn_blocks_in(text: &str) -> HashSet<(String, String)> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut out = HashSet::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let Some(info) = lines[i].trim_start().strip_prefix("```") else {
+            i += 1;
+            continue;
+        };
+        let kind = info.trim();
+        let mut j = i + 1;
+        while j < lines.len() && !lines[j].trim_start().starts_with("```") {
+            j += 1;
+        }
+        if j >= lines.len() {
+            break;
+        }
+        if is_drawn_kind(kind) {
+            out.insert(block_key(kind, &lines[i + 1..j].join("\n")));
+        }
+        i = j + 1;
+    }
+    out
 }
 
 /// The height a card reserves while its output is unknown, in layout units.
@@ -722,6 +788,19 @@ impl BlockViews {
         self.colors = colors;
     }
 
+    /// Switches the theme blocks are drawn in (REQ-SET-2, D111). When the theme changes, every card is dropped: the
+    /// editor asks for each visible block again on its next layout, and the block is drawn in the new colors. The
+    /// renderer's cache keeps the old drawings under their old keys, so switching back is at once.
+    pub fn set_theme(&mut self, theme_id: &str, colors: BlockColors) {
+        if self.theme_id != theme_id {
+            self.theme_id = theme_id.to_string();
+            self.cards.clear();
+            self.queue.clear();
+            self.dirty = true;
+        }
+        self.colors = colors;
+    }
+
     /// Give queries a copy of the index rows. Cards already drawn keep what they show until
     /// [`BlockViews::sync_queries`] draws them again.
     pub fn set_data(&mut self, data: Option<Arc<MemoryData>>) {
@@ -961,6 +1040,25 @@ impl BlockViews {
     /// What a card shows now.
     pub fn card(&self, id: &str) -> Option<&CardState> {
         self.cards.get(id).map(|c| &c.state)
+    }
+
+    /// Drops the cards, and the queued requests, of blocks that no open note draws any more (REQ-BLK-3). A block is
+    /// dropped only when its key is in `closed` (the blocks of the note that was closed) and not in `kept` (the blocks
+    /// of every note still open), at any width. Returns how many cards were dropped.
+    pub fn drop_unused(
+        &mut self,
+        closed: &HashSet<(String, String)>,
+        kept: &HashSet<(String, String)>,
+    ) -> usize {
+        let unused = |kind: &str, source: &str| {
+            let key = block_key(kind, source);
+            closed.contains(&key) && !kept.contains(&key)
+        };
+        let before = self.cards.len();
+        self.cards
+            .retain(|_, c| !unused(&c.request.kind, &c.request.source));
+        self.queue.retain(|r| !unused(&r.kind, &r.source));
+        before - self.cards.len()
     }
 
     /// Requests queued or being drawn.

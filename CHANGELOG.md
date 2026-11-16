@@ -5,6 +5,53 @@ per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there an
 
 ## Unreleased
 
+## 0.3.38 - 2026-11-15
+
+Items 3.1 to 3.4, 3.10 and part of 3.11 of the remaining work (UNFINISHED_WORK.md). Written, not compiled, not run (D54):
+the authoring session has no cargo, so the owner's `cargo xtask logged` run is the first check of this release.
+
+### Added
+
+- **Saved task views are read from the vault (REQ-TASK-5, REQ-QRY-11).** The session lists the files in
+  `.regolith/views/` (`saved_view_files`, workspace crate); the window parses them with `tasks::view_from_toml`. A file
+  that is not a valid view is left out, so one bad file does not hide the others. The window reads the folder at most
+  once a second and runs the query cards again when a view file changes, so an edit made outside the app is seen. The
+  index copy's version now includes a hash of the views (`IndexData`), so a cached query result is not kept after a view
+  changes. Tests: `req_task_5_a` (workspace), `req_task_5_b` (app-ui) and `req_qry_11_a` (blocks).
+- **The theme can be switched while the window is open (REQ-SET-2, D112).** `ctrl-alt-t` switches between the light and
+  the dark theme: the window's chrome, the editor styling of every open tab, the colors blocks are drawn in, and the
+  inversion of PDF pages change together. Source mode stays unstyled. The note's text is not touched. Test:
+  `req_set_2_b`. The `auto` theme of REQ-SET-2 is still not built.
+- **Cards of a closed note are dropped (REQ-BLK-3, D113).** When a tab closes, the blocks the closed note draws are
+  compared with the blocks of every note still open, and only the cards of blocks no open note draws are dropped (at
+  any width). A visible block is never dropped. Tests: `req_blk_1_c` (the scanner reads the fences the way the editor
+  asks for them), `req_blk_3_c` (the sweep).
+- **Third-party notices are generated (DOD-8, section 11.1).** `scripts/gen_notices.py` reads `cargo metadata --locked`,
+  copies each crate's license files into `THIRD_PARTY_NOTICES.md`, and writes nothing if a crate that needs its license
+  text ships none. Its pure functions are tested by `scripts/test_gen_notices.py` (five tests, run without cargo; the
+  script uses Python 3.10 syntax). The owner runs it: `cargo xtask logged python3 scripts/gen_notices.py`.
+- **A Linux desktop entry (DOD-9, partial).** `packaging/linux/regolith.desktop`, with the reasons the other packages are
+  not written in `packaging/linux/README.md`.
+
+### Fixed
+
+- **Empty cells leave no gap in a row (REQ-QRY-6).** A task row with no priority showed a gap between two separators.
+  Row cells are now joined by `join_cells`, which leaves out empty cells. Test: `req_qry_6_b`.
+
+### Not done in this release, and why
+
+- **The editor's accessibility tree (3.5, AC-ED-8).** The model exists (`editor-ui`, `access_tree`), and GPUI's API for
+  attaching it is `a11y_synthetic_children` with `push_child` and `parent_node`. Attaching it needs a new hook in the
+  vendored `editor-engine` (the element is built in `EditorState::render`), because `editor-ui` cannot depend on the
+  engine. That is a decision for the owner, and no decision is recorded for it yet. It is not written blind.
+- **HTML layout glyph widths (3.6).** Bold text is measured at 1.06 times regular width, which is smaller than the real
+  bold face, so the overlap is in the estimate itself. A correct width needs measured font metrics, which belong to the
+  bake-off in 2.1. No constant is tuned without a measurement.
+- **Print library (3.7), PDF text layer (3.8), graph text filter (3.9).** Each waits for an owner decision or bake-off
+  (2.2, 1.5, 1.6).
+- **Linux packages (3.11).** The icons need a vector source (REQ-VIS-7c), which the repository does not have. The
+  AppImage, deb, rpm and Nix builds need a built binary and a system to test on.
+
 ## 0.3.37 - 2026-11-14
 
 From the owner's `Logs_7028db.zip`: the new run `20261114-173259` on the 0.3.36 tree (git `98ba881b`, 17:32 UTC), with the

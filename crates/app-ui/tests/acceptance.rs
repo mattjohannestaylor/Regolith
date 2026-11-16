@@ -10,10 +10,14 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::time::Duration;
 
 use regolith_markdown_app_model::{
     CommandSpec, Context, EnabledWhen, Rgba, Surface, Theme, ThemeKind, builtin_themes, new_keymap,
     new_registry,
+};
+use regolith_markdown_app_ui::blockviews::{
+    BlockColors, BlockViews, CELL_SEPARATOR, drawn_blocks_in, join_cells, saved_views_from,
 };
 use regolith_markdown_app_ui::{
     AdapterInfo, AdapterKind, ToolbarConfig, ToolbarItem, audit_visual_constraints,
@@ -23,6 +27,7 @@ use regolith_markdown_app_ui::{
 use regolith_markdown_editor_core::EditorMode;
 use regolith_markdown_graph::{Edge, EdgeKind, GraphData, Node, NodeKind, Point, Positions};
 use regolith_markdown_testkit::tempdir::TempDir;
+use regolith_markdown_workspace::SavedViewFile;
 
 // ---- REQ-CMD-2: toolbar, bubble, slash menu ---------------------------------------------------------
 
@@ -2534,4 +2539,85 @@ fn req_blk_10e_a_picture_card_is_as_tall_as_its_picture_and_a_chart_is_drawn_in_
         chart_theme("light").foreground,
         ChartTheme::default().foreground
     );
+}
+
+// ---- REQ-QRY-6, REQ-BLK-1, REQ-BLK-3, REQ-TASK-5 and REQ-SET-2 in the window's block views ----------------
+
+fn block(kind: &str, source: &str) -> (String, String) {
+    (kind.to_string(), source.to_string())
+}
+
+#[test]
+fn req_qry_6_b_an_empty_cell_leaves_no_gap_between_separators() {
+    assert_eq!(join_cells(&["a", "", "b"]), format!("a{CELL_SEPARATOR}b"));
+    assert_eq!(join_cells(&["", "x", " "]), "x");
+    assert_eq!(join_cells(&["", ""]), "");
+    assert_eq!(join_cells::<&str>(&[]), "");
+}
+
+#[test]
+fn req_blk_1_c_the_blocks_of_a_note_are_found_the_way_the_editor_asks_for_them() {
+    let note = "```rg-chart\ntype: bar\n```\n```rust\nfn x() {}\n```\n```rg-svg\r\n<svg/>\r\n```\n";
+    let found = drawn_blocks_in(note);
+    assert_eq!(found.len(), 2, "rust stays code: {found:?}");
+    assert!(found.contains(&block("rg-chart", "type: bar")));
+    assert!(found.contains(&block("rg-svg", "<svg/>")));
+}
+
+#[test]
+fn req_blk_3_c_a_closed_note_drops_only_the_cards_no_open_note_draws() {
+    let mut v = BlockViews::new("light", Duration::from_secs(30), 16);
+    let shared = v.request("rg-chart", "type: bar", 600).expect("drawn");
+    let shared_narrow = v.request("rg-chart", "type: bar", 300).expect("drawn");
+    let only_closed = v.request("rg-chart", "type: line", 600).expect("drawn");
+    v.take_new_requests();
+    assert!(v.card(&only_closed).is_some());
+    // The closed note drew both charts; the open note still draws `type: bar` at some width.
+    let closed = drawn_blocks_in("```rg-chart\ntype: bar\n```\n```rg-chart\ntype: line\n```\n");
+    let kept = drawn_blocks_in("```rg-chart\ntype: bar\n```\n");
+    assert_eq!(v.drop_unused(&closed, &kept), 1);
+    assert!(v.card(&only_closed).is_none(), "the card of a closed block is dropped");
+    assert!(v.card(&shared).is_some(), "a block an open note draws keeps its card");
+    assert!(v.card(&shared_narrow).is_some(), "at every width");
+}
+
+#[test]
+fn req_set_2_b_a_theme_switch_draws_the_blocks_again_in_the_new_colors() {
+    let mut v = BlockViews::new("light", Duration::from_secs(30), 16);
+    let id = v.request("rg-chart", "type: bar", 600).expect("drawn");
+    v.take_new_requests();
+    assert!(v.card(&id).is_some());
+    v.set_theme(
+        "dark",
+        BlockColors::from_rgb("dark", 0x0000_0000, 0x00ff_ffff, 0x0088_8888, 0x0033_3333),
+    );
+    assert!(v.card(&id).is_none(), "the old cards are dropped");
+    assert_eq!(v.request("rg-chart", "type: bar", 600).as_deref(), Some(id.as_str()));
+    assert_eq!(v.pending(), 1, "the same block is asked for again, under the new theme");
+    // Switching to the theme that is already set changes nothing.
+    v.take_new_requests();
+    v.set_theme("dark", BlockColors::from_rgb("dark", 0, 0, 0, 0));
+    assert!(v.card(&id).is_some());
+}
+
+#[test]
+fn req_task_5_b_saved_views_are_read_and_a_bad_one_is_left_out() {
+    let good = SavedViewFile {
+        name: "week".to_string(),
+        text: "limit = 5\n".to_string(),
+    };
+    let bad = SavedViewFile {
+        name: "broken".to_string(),
+        text: "this = [is not valid toml".to_string(),
+    };
+    let (views, stamp) = saved_views_from(&[good.clone(), bad.clone()]);
+    assert_eq!(views.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), vec!["week"]);
+    assert_eq!(views[0].limit, Some(5));
+    let (_, again) = saved_views_from(&[good.clone(), bad]);
+    assert_eq!(stamp, again, "the same files give the same stamp");
+    let edited = SavedViewFile {
+        name: "week".to_string(),
+        text: "limit = 6\n".to_string(),
+    };
+    assert_ne!(stamp, saved_views_from(&[edited]).1, "an edit changes the stamp");
 }

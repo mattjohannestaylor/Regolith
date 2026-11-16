@@ -43,7 +43,7 @@ Version 0.1.2 compiled and its tests ran on rustc 1.92 (checked once on Linux). 
 - Every crate in this workspace is GPL-3.0-or-later (`LICENSE-GPL-3.0-or-later`), per D102.
 - Code forked from zorite-editor, zorite-markdown and gpui-bidi (MIT, Will Lehnertz) keeps its MIT notices in
   `crates/editor-engine/licenses/`.
-## Status (0.3.37)
+## Status (0.3.38)
 
 Repository tasks are a Rust crate: `cargo xtask logged COMMAND` keeps a log of any command in `Logs/` (see
 `crates/xtask`). The authoring sessions do not run cargo (D54); the owner's logs are the only check.
@@ -52,5 +52,6 @@ The owner's last logged run is on 0.3.36 (2026-11-14): 1277 tests passed, 16 req
 failures, formatting, `cargo check`, clippy with `-D warnings` (both feature sets), the architecture check, the licence
 check and both screenshot tests clean, and the log in order. Blocks are drawn in the window's own colors: in the dark
 pictures the chart, the HTML block, the query text and the table read on the dark page. One flaw showed: an SVG shape with
-no fill was black on dark; 0.3.37 gives it the text color and has not been run. The editor hook is a vendored, patched
+no fill was black on dark; 0.3.37 gives it the text color and has not been run. 0.3.38 has not been run: saved task views, the theme switch (`ctrl-alt-t`), the cards of closed notes and a row fix are
+written, not compiled (D54). The third-party notices come from `scripts/gen_notices.py`, which the owner runs. The editor hook is a vendored, patched
 `crates/editor-engine`: zorite-editor 0.11.2 with the Regolith patches, hard-forked into the workspace (D102); see its README.md.

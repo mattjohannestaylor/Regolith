@@ -162,23 +162,44 @@ pub fn is_open(status: char) -> bool {
     !matches!(status, 'x' | 'X' | '-')
 }
 
+/// A hash of the saved views, from their debug text (the same views always hash the same within a run).
+fn views_stamp(views: &[View]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    format!("{views:?}").hash(&mut hasher);
+    hasher.finish()
+}
+
 /// A [`QueryData`] over an index. Reads nothing but the index (REQ-QRY-12).
 pub struct IndexData<'a> {
     index: &'a dyn Index,
     views: Vec<View>,
+    /// A hash of the saved views, so a change to one changes the version of the copy (REQ-QRY-11).
+    views_stamp: u64,
 }
 
 impl<'a> IndexData<'a> {
     /// Rows from `index`; `views` are the saved task views of the vault (`.regolith/views/`).
     pub fn new(index: &'a dyn Index, mut views: Vec<View>) -> Self {
         views.sort_by(|a, b| a.name.cmp(&b.name));
-        IndexData { index, views }
+        let views_stamp = views_stamp(&views);
+        IndexData {
+            index,
+            views,
+            views_stamp,
+        }
     }
 }
 
 impl QueryData for IndexData<'_> {
+    /// The index's version and the saved views' stamp together: the cache of query results (REQ-BLK-3) must not
+    /// keep rows a changed view no longer selects (REQ-QRY-11).
     fn version(&self) -> u64 {
-        self.index.version()
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.index.version().hash(&mut hasher);
+        self.views_stamp.hash(&mut hasher);
+        hasher.finish()
     }
 
     fn notes(&self) -> Vec<NoteRow> {
