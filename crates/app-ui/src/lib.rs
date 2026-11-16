@@ -38,6 +38,8 @@ mod templates;
 #[cfg(feature = "window")]
 mod window;
 
+mod themepref;
+
 pub use applog::{
     AppLog, KEEP_RUNS, default_log_dir, describe_key, device_name, install_panic_hook,
     user_settings_path,
@@ -54,6 +56,10 @@ pub use outline::*;
 pub use print::*;
 pub use rasterpolicy::*;
 pub use templates::*;
+pub use themepref::{
+    save_theme_choice, save_theme_choice_at, saved_theme, saved_theme_at, settings_with_theme,
+    starts_dark, theme_setting,
+};
 
 #[cfg(feature = "window")]
 pub use window::{LaunchOptions, run_window};

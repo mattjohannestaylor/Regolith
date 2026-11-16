@@ -37,8 +37,8 @@ use crate::applog::{
     AppLog, default_log_dir, describe_key, install_panic_hook, user_settings_path,
 };
 use crate::blockviews::{
-    BlockColors, BlockViews, CardAction, CardState, column_widths, drawn_blocks_in, join_cells,
-    picture_box, saved_views_from, toggle_task_bytes,
+    BlockColors, BlockViews, CardAction, CardState, column_widths, drawn_blocks_in, header_cells,
+    join_cells, picture_box, saved_views_from, toggle_task_bytes,
 };
 use crate::catalog::english_catalog;
 use crate::clock::SystemClock;
@@ -258,7 +258,10 @@ impl Render for BlockCard {
             }
             card = card.child(header);
         } else if !self.state.columns.is_empty() {
-            card = card.child(join_cells(&self.state.columns));
+            card = card.child(join_cells(&header_cells(
+                &self.state.columns,
+                &self.state.rows,
+            )));
         }
         // The state holds only the rows that fit, and a last row saying how many were left out.
         for row in &self.state.rows {
@@ -685,6 +688,11 @@ impl RootView {
             });
         }
         self.log.event("theme", theme_id);
+        // The choice is kept for the next start (D112). A failure is logged and does not stop the switch.
+        if let Err(reason) = crate::themepref::save_theme_choice(dark) {
+            self.log
+                .event("settings", &format!("the theme was not saved: {reason}"));
+        }
         cx.notify();
     }
 

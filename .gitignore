@@ -28,3 +28,6 @@ Logs/
 
 # Golden-image failure artifacts (testkit GoldenStore writes them here)
 golden-failures/
+
+# Icons are generated from assets/icon/regolith.svg by scripts/gen_icons.py (REQ-VIS-7c).
+/packaging/linux/icons/

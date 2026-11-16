@@ -17,12 +17,16 @@ use regolith_markdown_app_model::{
     new_registry,
 };
 use regolith_markdown_app_ui::blockviews::{
-    BlockColors, BlockViews, CELL_SEPARATOR, drawn_blocks_in, join_cells, saved_views_from,
+    BlockColors, BlockViews, CELL_SEPARATOR, CardRow, drawn_blocks_in, header_cells, join_cells,
+    saved_views_from,
 };
 use regolith_markdown_app_ui::{
     AdapterInfo, AdapterKind, ToolbarConfig, ToolbarItem, audit_visual_constraints,
     block_insert_commands, block_insert_text, bubble_visible, choose_adapter, graph_list_view,
     graph_scene, missing_palette_tokens, node_radius, slash_items, toolbar_items,
+};
+use regolith_markdown_app_ui::{
+    save_theme_choice_at, saved_theme_at, settings_with_theme, starts_dark, theme_setting,
 };
 use regolith_markdown_editor_core::EditorMode;
 use regolith_markdown_graph::{Edge, EdgeKind, GraphData, Node, NodeKind, Point, Positions};
@@ -2641,4 +2645,81 @@ fn req_task_5_b_saved_views_are_read_and_a_bad_one_is_left_out() {
         saved_views_from(&[edited]).1,
         "an edit changes the stamp"
     );
+}
+
+fn card_row(cells: &[&str]) -> CardRow {
+    CardRow {
+        cells: cells.iter().map(|c| (*c).to_string()).collect(),
+        open: None,
+        toggle: None,
+        done: false,
+    }
+}
+
+#[test]
+fn req_qry_6_c_a_header_names_only_the_columns_the_rows_show() {
+    let columns: Vec<String> = ["text", "due", "priority", "name"]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    let none_have_priority = vec![
+        card_row(&["Draft", "2026-10-25", "", "Alpha"]),
+        card_row(&["Review", "", "", "Notes"]),
+    ];
+    assert_eq!(
+        header_cells(&columns, &none_have_priority),
+        vec!["text", "due", "name"]
+    );
+    let one_has_priority = vec![
+        card_row(&["a", "", "high", "b"]),
+        card_row(&["c", "d", "", "e"]),
+    ];
+    assert_eq!(header_cells(&columns, &one_has_priority).len(), 4);
+    assert_eq!(
+        header_cells(&columns, &[]).len(),
+        4,
+        "with no rows every column is named"
+    );
+}
+
+#[test]
+fn req_set_2_c_the_chosen_theme_is_kept_in_the_settings_text_and_everything_else_stays() {
+    let existing = "[appearance]\nui_scale = 1.5\n\n[custom]\nkeep = \"me\"\n";
+    let text = settings_with_theme(existing, true).expect("the text parses");
+    assert_eq!(theme_setting(&text).as_deref(), Some("dark"));
+    assert!(text.contains("ui_scale"), "{text}");
+    assert!(
+        text.contains("keep = \"me\""),
+        "a key this version does not know is kept: {text}"
+    );
+    let light = settings_with_theme(&text, false).expect("the text parses");
+    assert_eq!(theme_setting(&light).as_deref(), Some("light"));
+    assert_eq!(theme_setting(""), None, "no choice saved");
+}
+
+#[test]
+fn req_set_2_d_the_settings_file_is_created_updated_and_never_overwritten_when_it_does_not_parse() {
+    let dir = TempDir::new("themepref").expect("temp dir");
+    let path = dir.path().join("state").join("settings.toml");
+    assert_eq!(saved_theme_at(&path), None, "no file yet");
+    save_theme_choice_at(&path, true).expect("creates the folder and the file");
+    assert_eq!(saved_theme_at(&path).as_deref(), Some("dark"));
+    save_theme_choice_at(&path, false).expect("updates the file");
+    assert_eq!(saved_theme_at(&path).as_deref(), Some("light"));
+    std::fs::write(&path, "this = [is not valid").expect("write");
+    assert!(save_theme_choice_at(&path, true).is_err());
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read"),
+        "this = [is not valid",
+        "a file that does not parse is left as it is"
+    );
+}
+
+#[test]
+fn req_set_2_e_a_saved_dark_starts_dark_and_the_command_line_wins() {
+    assert!(!starts_dark(false, None));
+    assert!(!starts_dark(false, Some("light")));
+    assert!(!starts_dark(false, Some("auto")));
+    assert!(starts_dark(false, Some("dark")));
+    assert!(starts_dark(true, Some("light")));
 }

@@ -5,6 +5,44 @@ per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there an
 
 ## Unreleased
 
+## 0.3.41 - 2026-11-17
+
+The owner's decisions of 2026-11-16 (D117 to D129), and the part of them that could be written and checked without the
+toolkit. Written, not compiled, not run by the authoring session (D54).
+
+### Run of 0.3.40 (the owner's logs, git `f35d443b`)
+
+- `cargo clippy --workspace --all-targets -- -D warnings`, default features and `--all-features`: exit 0, no warnings.
+- `cargo check --workspace`, default features and `--all-features`: exit 0.
+- `cargo test --workspace --no-fail-fast`: 1285 passed, 16 failed. The 16 are the requirement stubs; every failing target is an
+  `acceptance_pending` target. The theme-switch test fixed in 0.3.39 passes.
+- `check_arch.py`, `check-licenses.sh`, the screenshot tests (2 of 2, 162.9 s) and the notices unit tests: pass.
+- The Queries screenshot shows task rows with no gap between separators.
+
+### Added
+
+- **The theme is remembered (D117, REQ-SET-2).** Switching with `ctrl-alt-t` writes `appearance.theme` (`light` or `dark`) into
+  the user's settings file, keeping every other key; the next start reads it (`crates/app-ui/src/themepref.rs`, called from
+  `crates/app/src/main.rs` so screenshot captures never see it). `--dark` still wins. A settings file that does not parse is
+  never overwritten. Tests: `req_set_2_c`, `req_set_2_d`, `req_set_2_e`. `auto` (follow the system) is still not built.
+- **The logo and the icons (D129, REQ-VIS-7c).** `assets/icon/regolith.svg` is a boot print in lunar soil, flat colors only.
+  `scripts/gen_icons.py` draws the eight PNG sizes and the scalable copy from it into `packaging/linux/icons/` (not committed).
+  Run here with `cairosvg`; the output was looked at. Tests: `scripts/test_gen_icons.py`.
+- **A copyright holder (D122).** README: "Copyright (C) 2026 Blended Sigmoid".
+
+### Changed
+
+- **The notices script finds every license (D124).** `scripts/gen_notices.py` now takes the text from, in order, the crate, the
+  crate's GitHub repository at the commit it was published from (`.cargo_vcs_info.json`), and the standard SPDX text with a
+  note in the entry. Tried on the 82 crates that 0.3.39 stopped on: 72 fetched, 10 standard text, none unresolved. It needs the
+  internet and retries busy servers. Twelve unit tests, none needing the network.
+- **A one-line query header names only the columns the rows show (D127).** Test: `req_qry_6_c`.
+
+### Decisions recorded, not yet built
+
+D118 (a user colour selector, scope open), D120 (PDFium), D121 (a text box), D123 (the editor's screen-reader connection point),
+D125 (bundle one font and measure with it), D126 (krilla for printing). D119 accepts the 60 defaulted decisions.
+
 ## 0.3.40 - 2026-11-16
 
 The requirement traceability check is removed, at the owner's order. Written, not compiled, not run by the authoring session (D54).

@@ -1,5 +1,6 @@
-"""Tests for gen_notices.py. Run with `python3 -m unittest scripts/test_gen_notices.py` (no cargo needed)."""
+"""Tests for gen_notices.py. Run with `python3 -m unittest scripts/test_gen_notices.py` (no cargo and no network needed)."""
 
+import json
 import pathlib
 import sys
 import tempfile
@@ -7,6 +8,33 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import gen_notices as g  # noqa: E402
+
+
+def make_crate(root: pathlib.Path, files: dict, vcs=None) -> dict:
+    """A crate directory with the given files, and the package entry `cargo metadata` would give for it."""
+    for name, text in files.items():
+        (root / name).write_text(text)
+    if vcs is not None:
+        (root / ".cargo_vcs_info.json").write_text(json.dumps(vcs))
+    (root / "Cargo.toml").write_text("[package]\n")
+    return {"manifest_path": str(root / "Cargo.toml")}
+
+
+def never(url):
+    raise AssertionError(f"the network must not be used: {url}")
+
+
+class Fake:
+    """A fetch function that serves a dict of URL to text, 404 for the rest, and counts calls."""
+
+    def __init__(self, served):
+        self.served = served
+        self.calls = []
+
+    def __call__(self, url):
+        self.calls.append(url)
+        text = self.served.get(url)
+        return None if text is None else text.encode()
 
 
 class GenNoticesTests(unittest.TestCase):
@@ -19,38 +47,114 @@ class GenNoticesTests(unittest.TestCase):
                 {"id": "a 2.0.0 (registry+x)", "name": "alpha", "version": "2.0.0", "license": "MIT"},
             ],
         }
-        names = [p["name"] for p in g.third_party(meta)]
-        self.assertEqual(names, ["alpha", "zed"])
+        self.assertEqual([p["name"] for p in g.third_party(meta)], ["alpha", "zed"])
 
-    def test_a_permissive_crate_without_its_license_text_stops_the_notices(self):
-        pkgs = [{"name": "alpha", "version": "2.0.0", "license": "MIT OR Apache-2.0"}]
-        problems = g.find_problems(pkgs, {"alpha 2.0.0": []})
-        self.assertEqual(len(problems), 1)
-        self.assertIn("alpha 2.0.0", problems[0])
+    def test_license_identifiers_are_read_from_an_expression(self):
+        self.assertEqual(g.license_ids("MIT OR Apache-2.0"), ["MIT", "Apache-2.0"])
+        self.assertEqual(g.license_ids("(MIT OR Apache-2.0) AND Unicode-3.0"), ["MIT", "Apache-2.0", "Unicode-3.0"])
+        self.assertEqual(g.license_ids("Apache-2.0 WITH LLVM-exception OR MIT"), ["Apache-2.0", "MIT"])
+        self.assertEqual(g.license_ids("MIT/Apache-2.0"), ["MIT", "Apache-2.0"])
+        self.assertEqual(g.license_ids("MIT OR MIT"), ["MIT"])
+        self.assertEqual(g.license_ids(None), [])
 
-    def test_a_license_free_of_text_needs_no_file(self):
-        pkgs = [{"name": "tiny", "version": "0.1.0", "license": "CC0-1.0"}]
-        self.assertEqual(g.find_problems(pkgs, {"tiny 0.1.0": []}), [])
+    def test_a_github_repository_is_found_in_the_usual_url_forms(self):
+        for url in (
+            "https://github.com/AccessKit/accesskit",
+            "http://github.com/AccessKit/accesskit.git",
+            "https://www.github.com/AccessKit/accesskit/",
+            "git@github.com:AccessKit/accesskit.git",
+            "https://github.com/AccessKit/accesskit/tree/main/consumer",
+        ):
+            self.assertEqual(g.github_repo(url), ("AccessKit", "accesskit"), url)
+        self.assertIsNone(g.github_repo("https://gitlab.redox-os.org/redox-os/seahash"))
+        self.assertIsNone(g.github_repo(None))
 
-    def test_the_license_files_of_a_crate_are_found_and_others_are_not(self):
+    def test_folders_are_tried_deepest_first_and_names_follow_the_declared_licenses(self):
+        self.assertEqual(g.ancestors("crates/foo"), ["crates/foo", "crates", ""])
+        self.assertEqual(g.ancestors(""), [""])
+        names = g.candidate_names(["MIT", "Apache-2.0"])
+        self.assertLess(names.index("LICENSE-MIT"), names.index("LICENSE"))
+        self.assertIn("LICENSE-APACHE", names)
+        self.assertEqual(len(names), len(set(names)), "no name is tried twice")
+
+    def test_a_license_the_crate_ships_is_used_and_nothing_is_fetched(self):
         with tempfile.TemporaryDirectory() as d:
-            root = pathlib.Path(d)
-            (root / "LICENSE-MIT").write_text("MIT text\n")
-            (root / "NOTICE").write_text("notice\n")
-            (root / "README.md").write_text("readme\n")
-            names = [p.name for p in g.license_files(root)]
-            self.assertEqual(names, ["LICENSE-MIT", "NOTICE"])
+            pkg = make_crate(pathlib.Path(d), {"LICENSE-MIT": "MIT text\n"})
+            pkg.update({"name": "a", "version": "1", "license": "MIT"})
+            r = g.resolve(pkg, never)
+        self.assertIsNone(r["problem"])
+        self.assertEqual([(n, s) for n, s, _ in r["files"]], [("LICENSE-MIT", "shipped with the crate")])
 
-    def test_the_rendered_notices_carry_each_crate_and_its_text(self):
+    def test_a_missing_license_is_taken_from_the_repository_at_the_published_commit(self):
+        base = "https://raw.githubusercontent.com/o/r/abc123"
+        fake = Fake({f"{base}/LICENSE-MIT": "MIT from repo", f"{base}/LICENSE-APACHE": "Apache from repo"})
         with tempfile.TemporaryDirectory() as d:
-            lic = pathlib.Path(d) / "LICENSE"
-            lic.write_text("Permission is hereby granted\n")
-            pkgs = [{"name": "alpha", "version": "2.0.0", "license": "MIT", "repository": "https://example.org/a"}]
-            text = g.render(pkgs, {"alpha 2.0.0": [lic]})
-            self.assertIn("## alpha 2.0.0", text)
-            self.assertIn("License: MIT", text)
-            self.assertIn("Source: https://example.org/a", text)
-            self.assertIn("Permission is hereby granted", text)
+            pkg = make_crate(
+                pathlib.Path(d), {}, vcs={"git": {"sha1": "abc123"}, "path_in_vcs": "crates/foo"}
+            )
+            pkg.update({"name": "foo", "version": "1", "license": "MIT OR Apache-2.0", "repository": "https://github.com/o/r"})
+            r = g.resolve(pkg, fake)
+        self.assertIsNone(r["problem"])
+        self.assertIsNone(r["note"])
+        self.assertEqual([n for n, _, _ in r["files"]], ["LICENSE-MIT", "LICENSE-APACHE"], "found two folders up")
+        self.assertTrue(all("abc123" in s for _, s, _ in r["files"]), "taken at the published commit")
+
+    def test_the_newest_commit_is_tried_when_the_published_one_has_nothing(self):
+        fake = Fake({"https://raw.githubusercontent.com/o/r/HEAD/LICENSE": "from HEAD"})
+        with tempfile.TemporaryDirectory() as d:
+            pkg = make_crate(pathlib.Path(d), {}, vcs={"git": {"sha1": "gone"}, "path_in_vcs": ""})
+            pkg.update({"name": "foo", "version": "1", "license": "MIT", "repository": "https://github.com/o/r"})
+            r = g.resolve(pkg, fake)
+        self.assertEqual([(n, t) for n, _, t in r["files"]], [("LICENSE", "from HEAD")])
+
+    def test_the_standard_text_is_the_fallback_and_the_entry_says_so(self):
+        fake = Fake({g.SPDX_TEXT.format("MIT"): "standard MIT\n", g.SPDX_TEXT.format("Apache-2.0"): "standard Apache\n"})
+        with tempfile.TemporaryDirectory() as d:
+            pkg = make_crate(pathlib.Path(d), {})
+            pkg.update({"name": "foo", "version": "1", "license": "MIT OR Apache-2.0", "repository": None})
+            r = g.resolve(pkg, fake)
+        self.assertIsNone(r["problem"])
+        self.assertIn("copyright line is not included", r["note"])
+        self.assertEqual([n for n, _, _ in r["files"]], ["MIT (standard text)", "Apache-2.0 (standard text)"])
+
+    def test_a_crate_with_no_text_anywhere_is_a_problem(self):
+        with tempfile.TemporaryDirectory() as d:
+            pkg = make_crate(pathlib.Path(d), {})
+            pkg.update({"name": "foo", "version": "1", "license": "MIT-Made-Up", "repository": None})
+            r = g.resolve(pkg, Fake({}))
+        self.assertIn("MIT-Made-Up", r["problem"])
+        self.assertEqual(r["files"], [])
+
+    def test_a_server_that_cannot_be_reached_is_a_problem_not_a_silent_gap(self):
+        def broken(url):
+            raise g.FetchError(f"{url}: connection refused")
+
+        with tempfile.TemporaryDirectory() as d:
+            pkg = make_crate(pathlib.Path(d), {})
+            pkg.update({"name": "foo", "version": "1", "license": "MIT", "repository": "https://github.com/o/r"})
+            r = g.resolve(pkg, broken)
+        self.assertIn("could not be looked up", r["problem"])
+
+    def test_a_license_that_needs_no_text_and_ships_none_is_fine(self):
+        with tempfile.TemporaryDirectory() as d:
+            pkg = make_crate(pathlib.Path(d), {})
+            pkg.update({"name": "tiny", "version": "0.1.0", "license": "CC0-1.0"})
+            r = g.resolve(pkg, never)
+        self.assertEqual(r, {"files": [], "note": None, "problem": None})
+
+    def test_the_rendered_notices_carry_each_crate_its_source_and_any_note(self):
+        pkgs = [
+            {"name": "alpha", "version": "2.0.0", "license": "MIT", "repository": "https://example.org/a"},
+            {"name": "beta", "version": "1.0.0", "license": "MIT", "repository": None},
+        ]
+        resolved = {
+            "alpha 2.0.0": {"files": [("LICENSE", "shipped with the crate", "Permission is hereby granted")], "note": None, "problem": None},
+            "beta 1.0.0": {"files": [("MIT (standard text)", "the SPDX license list", "standard")], "note": "No file.", "problem": None},
+        }
+        text = g.render(pkgs, resolved)
+        for expected in ("## alpha 2.0.0", "License: MIT", "Source: https://example.org/a", "Permission is hereby granted",
+                         "Taken from: shipped with the crate", "No file.", "### MIT (standard text)"):
+            self.assertIn(expected, text)
 
 
 if __name__ == "__main__":

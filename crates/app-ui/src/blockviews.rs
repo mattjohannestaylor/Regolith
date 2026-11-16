@@ -334,6 +334,22 @@ pub fn saved_views_from(files: &[SavedViewFile]) -> (Vec<View>, u64) {
     (views, hasher.finish())
 }
 
+/// The header of a card drawn as one line per row: the column names, leaving out a column whose cell is empty in every
+/// row, so the header names only what the rows show (REQ-QRY-6). With no rows, every column is named.
+pub fn header_cells(columns: &[String], rows: &[CardRow]) -> Vec<String> {
+    columns
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| {
+            rows.is_empty()
+                || rows
+                    .iter()
+                    .any(|r| r.cells.get(*i).is_some_and(|c| !c.trim().is_empty()))
+        })
+        .map(|(_, name)| name.clone())
+        .collect()
+}
+
 /// The text between the cells of a row that is drawn as one line (REQ-QRY-6).
 pub const CELL_SEPARATOR: &str = "  ·  ";
 
