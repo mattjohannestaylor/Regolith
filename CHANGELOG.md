@@ -1,7 +1,8 @@
 # Changelog
 
-Notable changes to Regolith. The version is `[workspace.package] version` in `Cargo.toml`. Before 0.2.2 the
-per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there and links back to them.
+Notable changes to Regolith, and why. The version is `[workspace.package] version` in `Cargo.toml`. Before 0.2.2 the
+per-version record is `HANDOFF.md`. Every decision, owner or agent, is attached inline to the change it produced —
+search this file for `Decision D`.
 
 ## Unreleased
 
@@ -11,6 +12,10 @@ D54 is revoked: cargo, the tests, formatting, clippy, the licence and architectu
 in this environment, and the results are in `Logs/`. This release completes the code work that was still possible
 without a person at a window. It starts from the 0.3.43 zip and fixes what the first full run showed.
 
+Decision D54 (owner, 2026-11-22): Revoked by the owner on 2026-11-22. The agent runs `cargo check`, `cargo
+test`, `cargo fmt`, `clippy`, `cargo deny` and the checks here, and reports the actual output. Older entries
+saying "written, not compiled (D54)" are historical records.
+
 A headless sway (Wayland) harness (D137) now lets this environment *see and drive* the real window: the app runs in a
 private headless compositor, keys are sent with `wtype` and PNGs are captured with `grim` into
 `Logs/<run>/wayland-screenshots/`. It is opt-in (`--features wayland-capture`) because it needs sway, grim, wtype and a
@@ -18,7 +23,11 @@ window-enabled app binary; the normal suite stays headless. `scripts/install_hea
 root, `scripts/wayland_capture.py` drives a custom session and the integrated test asserts the window drew and a key
 changed it. Visual inspection of the notes, dark/light theme, formatting toolbar, search, palette, slash menu and graph
 was done on 2026-11-22; that is developer inspection, not a substitute for the person-at-window checks in
-`UNFINISHED_WORK.md`.
+`/workspace/UNFINISHED_WORK.md`.
+
+Decision D137 (agent, 2026-11-22): (b), adopted 2026-11-22 (agent). `scripts/wayland_capture.py` starts sway
+with the wlroots headless backend in a private `XDG_RUNTIME_DIR`, copies the vault into a temp dir, runs the
+window-enabled app, drives it with `wtype` and captures PNGs with `grim` plus a `manifest.json`.
 
 ### Fixed
 
@@ -39,8 +48,8 @@ was done on 2026-11-22; that is developer inspection, not a substitute for the p
   `cargo fmt --all` put the entries back one per line — so the generator now emits `#[rustfmt::skip]` on both tables.
   The 784 advances (and the two fonts) are unchanged; `gen_inter_widths.py --check` passes after formatting.
 - `crates/editor-engine/src/a11y.rs`: a unit test expected three 100-character runs for a 200-character line; the
-  implementation and `run_position` in the same file give two. The arithmetic in that assertion was corrected (see
-  DECISIONS.md); the bounds and word-start assertions are unchanged.
+  implementation and `run_position` in the same file give two. The arithmetic in that assertion was corrected; the
+  bounds and word-start assertions are unchanged.
 - `cargo-deny` installed and `check-licenses.sh` actually run. It found RUSTSEC-2026-0592 in `url` 2.5.8 (stack
   overflow in `Url::origin()` on nested `blob:` URLs); `cargo update -p url --precise 2.5.9` fixed it instead of
   ignoring the advisory. The result is "advisories ok, bans ok, licenses ok, sources ok".
@@ -62,6 +71,10 @@ was done on 2026-11-22; that is developer inspection, not a substitute for the p
   and PDF text selection; evidence is `Logs/review/24-appearance-bar.png` to `32-pdf-text-selection.png`. Function keys
   arrive as `alt-fN` under Xwayland, so rename is still not automated; see `progress.md` for the full list.
 
+Decision D138 (agent, 2026-11-22): (c), adopted 2026-11-22 (agent). A container gets no host input device by
+default: Podman needs an explicit `--device` and, rootless, `--group-add keep-groups` (and an SELinux boolean);
+this container has no `/dev/uinput` or `/dev/input` at all.
+
 ### Fixed after the first GUI review
 
 - `ctrl-c` in a note was shadowed by the app's global PDF-copy binding (D139): GPUI gives contextless bindings the
@@ -71,6 +84,9 @@ was done on 2026-11-22; that is developer inspection, not a substitute for the p
   fix and passes after (`Logs/x11fix-230730/`). Editing, undo, redo, autosave, clipboard copy and paste are now
   inspected (`ctrl-v` resolves to `zorite_editor::Paste`); see `progress.md` C6 and `Logs/review/33-editing-typed.png`
   to `38-pdf-copy-after-fix.png` and `45-editor-replaced.png`–`46-editor-paste.png`.
+  - Decision D139 (agent, 2026-11-23): (b), adopted 2026-11-23 (agent). Found with the D138 XTEST harness:
+    typing `XYZ`, `ctrl-z` and `ctrl-shift+z` worked, but `ctrl-c` logged `resolved ctrl-c ->
+    regolith::CopyPdfSelection` and the clipboard stayed empty even after SelectAll.
 
 - **A full VCS snapshot could record the wrong text (D141).** The temporary index was seeded from a copy of the
   real `.git/index`; because snapshots never write that index, a note rewritten with the same length inside the
@@ -78,6 +94,8 @@ was done on 2026-11-22; that is developer inspection, not a substitute for the p
   from an empty temporary index, so git hashes the working files; the user's index is still untouched. The new
   deterministic test `req_git_2_a_full_snapshot_hashes_the_working_text_when_the_stat_cache_is_stale` failed with
   the old code and passes now, and the previously flaky chain test is stable (8 VCS reruns, 2 full workspace runs).
+  - Decision D141 (agent, 2026-11-23): (c), adopted 2026-11-23 (agent). Reproduced 1/5 in the VCS crate alone.
+    `repo.rs::snapshot_tree_in` seeded its temporary index from a copy of the real `.git/index` for a full scan.
 
 - **Print verified end-to-end in the container (D140).** The opt-in harness now starts a private D-Bus session and
   the system's `xdg-desktop-portal(-gtk)` after sway's Xwayland is up, drives the real GTK folder chooser with XTEST
@@ -89,6 +107,8 @@ was done on 2026-11-22; that is developer inspection, not a substitute for the p
   click in Welcome.md scrolls to the chosen heading. The two callout fold keys were also exercised on a seeded
   callout note: `ctrl-alt-o`/`ctrl-alt-c` write `+`/`-` into the header and change the render. Evidence:
   `Logs/review/39-print-folder-dialog.png` to `49-callout-collapsed.png` and `Rich_blocks.print.pdf`.
+  - Decision D140 (agent, 2026-11-23): (c), adopted 2026-11-23 (agent). GPUI's `prompt_for_paths` asks
+    `org.freedesktop.portal.FileChooser` through ashpd.
 
 - **PDF highlights and outline (REQ-PDF-2, REQ-PDF-4, D14).** `crates/app-ui/src/pdfannotations.rs` loads and atomically
   writes `file.pdf.annotations.json` next to the PDF; the PDF itself is never changed. The PDF header has Highlight and
@@ -99,6 +119,9 @@ was done on 2026-11-22; that is developer inspection, not a substitute for the p
   dark for one run without saving. The Appearance bar offers the three modes, the built-in themes' accent colours,
   "Default" and a high-contrast switch (REQ-VIS-5). Tests: `req_set_2_auto_follows_the_system_and_a_saved_light_or_dark_wins`,
   `req_set_2_a_the_colour_selector_offers_the_built_in_themes_and_an_accent`.
+  - Decision D136 (owner, 2026-11-22): (a) and (c), the recommended option, adopted by default on 2026-11-22
+    (agent). The window's Appearance bar offers Light, Dark and Auto and swatches from the built-in themes'
+    accents, plus "Default" to clear the choice.
 - **Print command (REQ-CMD-6, D126).** `ctrl-alt-p` builds the pages from the open note, uses the bundled krilla writer
   (with the minimal writer as fallback), asks for a folder and writes the PDF there. The print writer is no longer dead code.
 - **Graph text and tag filters (D95).** The graph header has a Filters button showing two `TextBox`es; a name filter and
@@ -111,17 +134,28 @@ was done on 2026-11-22; that is developer inspection, not a substitute for the p
 - **Linux packages (DOD-9).** `packaging/linux/` has a deb script, an rpm spec, an AppImage script and a Nix flake, each
   installing the desktop entry, generated icons and licences, with PDFium supplied separately. `check_packages.py`
   verifies the scripts against the icon generator and licence sources.
-- **D54 removed** from `AGENTS.md`, `README.md`, `DECISIONS.md`, `HANDOFF.md`, `fuzz/README.md` and the "Commands" block.
-  Historical "written, not compiled" lines in older changelog entries are records, not instructions.
+- **D54 removed** from `AGENTS.md`, `README.md`, `HANDOFF.md`, `fuzz/README.md` and the "Commands" block. Its revocation
+  is recorded in this entry; historical "written, not compiled" lines in older entries are records, not instructions.
 
 ### Not verified here
 
 The 16 requirement stubs still fail on purpose (goldens, benchmarks, corpora and a person at a window), and the
 acceptance criteria that need a running window, a screen reader, a real vault or a separate CI host are still open;
-`UNFINISHED_WORK.md` lists them. The all-features test run's portal test needs a session bus, so the workspace test
+`/workspace/UNFINISHED_WORK.md` lists them. The all-features test run's portal test needs a session bus, so the workspace test
 suite is run with default features as `AGENTS.md` specifies. PDFium's library is not in the repository, so its pages
 were not exercised here.
 
+- Image size syntax (D15, agent, 2026-11-23): 300` suffix; HTML width.
+- Scope of the owner's 2026-11-23 defect ticket (`/workspace/UNFINISHED_WORK.md`, 31 items) (D142, owner,
+  2026-11-23): (b), adopted 2026-11-23 (owner order, unattended run). The owner wrote "it doesn't matter if the
+  spec requires it im requiring it right now" and "code the entire ticket and test the entire ticket".
+- Details left open by the 31-item ticket, where the spec and the ticket disagree (D143, agent, 2026-11-23):
+  (b), adopted 2026-11-23 (agent, unattended, under D142). Item 15 requires weekly notes, so D34's "daily only"
+  periodic-notes scope is overridden for this ticket: `Weekly/YYYY-Www.md` using the ISO week (week 1 contains 4
+  January), e.g.
+- PDF editing scope (item 17) (D144, agent, 2026-11-23): PDF editing in item 17 means page operations that the
+  available backend can write back — PDFium's intrinsic page rotation and `save_to_bytes`, exposed as
+  `PdfDocument::rotate_page`/`save_bytes` and driven from the PDF tab.
 ## 0.3.43 - 2026-11-17
 
 The five builds the owner ordered on 2026-11-17: the text box, PDFium, the screen-reader connection point, the Inter font and
@@ -130,11 +164,34 @@ and from code in this repository that already compiles against the same GPUI, an
 the owner's run is the first check of all of it. The new dependencies (`pdfium-render` 0.9, `krilla` 0.8, `ttf-parser`)
 are not in `Cargo.lock` yet; cargo adds them on the first run, and `check-licenses.sh` will say whether their licenses pass.
 
+Decision D120 (owner, 2026-11-16): PDFium (owner, 2026-11-16). One extra library file ships with the app.
+Whether hayro stays as a fallback is decided when the PDFium backend exists. Built in 0.3.43, not yet run: see
+D131.
+
+Decision D126 (owner, 2026-11-16): krilla; typst is skipped (owner, 2026-11-16). To be tried on the sample
+documents, and adopted if it prints non-Latin text. Built in 0.3.43, not yet run: see D134.
+
+Decision D131 (agent, 2026-11-17): (b) (agent, 2026-11-17). The library is looked for in `REGOLITH_PDFIUM`, next
+to the program, in the current folder and in the system's folders, and the reason it was not found is logged.
+
+Decision D135 (agent, 2026-11-17): (b) (agent, 2026-11-17): the window gives the editor a function that asks the
+session for the shown lines and the selection, called only when an assistive technology is connected. Each line
+is split into text runs of at most 100 characters (AccessKit keeps word starts in a byte). The runs have no
+bounds yet, so a magnifier cannot follow the caret.
+
 ### Added
 
 - **A text box (D121, D132).** `crates/app-ui/src/textbox.rs`: the window's own editor with its line breaks taken away, so
   typing, selection, copy, paste, undo and input methods are the same code as in a note. Enter, Escape, Up and Down are taken
   before the editor sees them and sent to the view that holds the box (`TextBoxEvent`). Test: `req_cmd_2_a` (`one_line`).
+  - Decision D121 (owner, 2026-11-16): Build one reusable one-line text box that takes typing the way the main
+    editor does (owner, 2026-11-16). It serves the search panel, the quick switcher, the command palette, the
+    graph filters (D95) and PDF passwords. Built in 0.3.43, not yet run: see D132.
+  - Decision D132 (agent, 2026-11-17): (b) (agent, 2026-11-17): typing, selection, copy and paste, undo and
+    input methods are the same code as in a note. Enter, Escape, Up and Down are taken before the editor sees
+    them and sent to the view that holds the box. Its text is read by a screen reader as it is stored. Used by
+    the PDF Find bar; the graph filters, the search panel, the quick switcher and the command palette are not
+    built.
 - **PDF text, search, selection, links and passwords with PDFium (D120, D131).** `crates/pdf-core/src/pdfium_backend.rs`
   implements the backend contract on `pdfium-render`: pages drawn at any zoom, the text layer (one run per line segment,
   rectangles from the top left), the outline, links and password errors. The library is looked for in `REGOLITH_PDFIUM`, next
@@ -152,6 +209,9 @@ are not in `Cargo.lock` yet; cargo adds them on the first run, and `check-licens
   session for the shown lines and the selection (`editor-ui`: `access_text`); the text box reads its own text. The function is
   called only when an assistive technology is connected. The runs have no bounds yet. Tests: six inside the engine module,
   `req_ed_8` (editor-ui, `--features window`).
+  - Decision D123 (owner, 2026-11-16): A connection point in the vendored editor, the same pattern as the block
+    provider of D68 (owner, 2026-11-16). Built in 0.3.43, not yet run: the patch `regolith-a11y`
+    (`crates/editor-engine/patches/`).
 - **The Inter font ships with the app (D125, D133).** Inter 4.1 (Regular, Bold, Italic, Bold Italic; SIL OFL 1.1) in
   `crates/app-ui/assets/fonts/`, added to the window's text system, and served to GPUI's SVG renderer through the
   application's asset source (at the two paths it loads fonts from). The HTML layout measures text with Inter's advance
@@ -159,11 +219,19 @@ are not in `Cargo.lock` yet; cargo adds them on the first run, and `check-licens
   instead of 0.52 em for every character, which is what made a bold run overlap the word after it, and its SVG names
   `Inter` first. The print pipeline wraps with the same widths. The notices list Inter. Tests: three in `html.rs`,
   `scripts/test_gen_inter_widths.py`, two in `scripts/test_gen_notices.py`.
+  - Decision D125 (owner, 2026-11-16): Bundle one font (Inter) and measure with its real widths; the library
+    comparison is skipped (owner, 2026-11-16). Built in 0.3.43, not yet run: see D133.
+  - Decision D133 (agent, 2026-11-17): (b) (agent, 2026-11-17). Inter 4.1 (SIL OFL 1.1) is in the binary and
+    added to the text system.
 - **The print writer on krilla (D126, D134).** `crates/pdf-core/src/krilla_writer.rs`: `KrillaWriter`, the print pipeline's
   writer with real embedded fonts. Text is split where the face changes and each part is drawn with the first face that has
   its characters (Inter, then fallback faces). `bundled.rs::print_writer` builds it from Inter and the system's fonts and
   falls back to Inter alone and then to the minimal writer. **No print command calls it yet** (REQ-CMD-6 is not wired).
   Tests: five inside the module (built with `--features krilla`).
+  - Decision D134 (agent, 2026-11-17): (b) (agent, 2026-11-17): krilla 0.8 with Inter, a system monospace face
+    if there is one, and fallback faces looked for by file name (Noto Sans CJK, DejaVu Sans and others). Each
+    run of text is split where the face changes. If krilla cannot start with those fonts it tries Inter alone,
+    then the minimal writer. No print command calls it yet (REQ-CMD-6).
 
 ### Changed
 
@@ -178,6 +246,12 @@ are not in `Cargo.lock` yet; cargo adds them on the first run, and `check-licens
   command, and the user colour selector.
 - PDFium's library file has to be obtained and placed by the owner (see HANDOFF.md); it is not in the repository.
 
+- Copyright holder name (D122, owner, 2026-11-16): Blended Sigmoid, the owner's company (owner, 2026-11-16).
+  Written in the README; no source file carries a header.
+- Third-party notices for crates that ship no license file (closes D115's open point) (D124, owner, 2026-11-16):
+  Fetch each crate's license from its source repository at the commit it was published from, with the standard
+  text and a note as the fallback (owner, 2026-11-16). Tried on the 82 crates of the 0.3.39 log: 72 fetched, 10
+  use the standard text, none unresolved. In `scripts/gen_notices.py`; it needs the internet when run.
 ## 0.3.42 - 2026-11-17
 
 A patch release for the owner's 0.3.41 run. Written, not compiled, not run by the authoring session (D54), except the
@@ -217,6 +291,14 @@ notices lookup, which was run against the real 82 crates.
 The owner's decisions of 2026-11-16 (D117 to D129), and the part of them that could be written and checked without the
 toolkit. Written, not compiled, not run by the authoring session (D54).
 
+Decision D117 (owner, 2026-11-16): Key `ctrl-alt-t` kept (owner, 2026-11-16). The choice is remembered in the
+user's settings file as `appearance.theme` (`light` or `dark`) and read at start; `--dark` still wins; `auto`
+(follow the system) is not built. The owner's message was cut off after the key, so remembering is the agent's
+recommendation and is not yet confirmed.
+
+Decision D129 (owner, 2026-11-16): The agent drew a boot print in lunar soil, to the owner's brief (2026-11-16):
+`assets/icon/regolith.svg`. `scripts/gen_icons.py` makes every icon size from it (REQ-VIS-7c).
+
 ### Run of 0.3.40 (the owner's logs, git `f35d443b`)
 
 - `cargo clippy --workspace --all-targets -- -D warnings`, default features and `--all-features`: exit 0, no warnings.
@@ -244,12 +326,22 @@ toolkit. Written, not compiled, not run by the authoring session (D54).
   note in the entry. Tried on the 82 crates that 0.3.39 stopped on: 72 fetched, 10 standard text, none unresolved. It needs the
   internet and retries busy servers. Twelve unit tests, none needing the network.
 - **A one-line query header names only the columns the rows show (D127).** Test: `req_qry_6_c`.
+  - Decision D127 (owner, 2026-11-16): Leave it out (owner, 2026-11-16). Done in 0.3.41 (`header_cells`).
 
 ### Decisions recorded, not yet built
 
 D118 (a user colour selector, scope open), D120 (PDFium), D121 (a text box), D123 (the editor's screen-reader connection point),
 D125 (bundle one font and measure with it), D126 (krilla for printing). D119 accepts the 60 defaulted decisions.
 
+Decision D118 (owner, 2026-11-16): D111 accepted as the default (owner, 2026-11-16). The owner also asked for a
+user colour selector. Its scope is open: choose among the built-in themes, edit individual colors, or set one
+accent colour. Not built.
+
+Decision D119 (owner, 2026-11-16): All accepted as they stand (owner, 2026-11-16), except D7, D67 and D69, which
+D120, D125 and D126 change.
+
+- Card line height (D109) (D128, owner, 2026-11-16): Accepted for now (owner, 2026-11-16); measure again after
+  the font of D125 is bundled.
 ## 0.3.40 - 2026-11-16
 
 The requirement traceability check is removed, at the owner's order. Written, not compiled, not run by the authoring session (D54).
@@ -274,7 +366,38 @@ The requirement traceability check is removed, at the owner's order. Written, no
   `scripts/gen_pending_stubs.py` writes into the stub files. Requirement coverage is no longer checked by a script: tests are
   still named `req_<area>_<n>_<what>` (AGENTS rule 11). `scripts/audit_requirements.py` stays: it is a manual tool that writes
   `docs/contributor/audit.md` and is not part of any run. No Rust code changed, only comments.
+  - Decision D116 (owner, 2026-11-16): (c) (owner, 2026-11-16): a check that passes when it cannot run checks
+    nothing, and the specification is kept outside the repository. The script and its generated table are
+    deleted.
 
+- Buffer crate (D4, owner, 2026-11-16): ropey 1.x unless the engine dictates. The engine dictates: zorite-editor
+  stores text in its own `String` `[V]`.
+- Derived stores (D5, owner, 2026-11-16): SQLite plus Tantivy; FTS5-only as fallback if complexity or size
+  bites.
+- OCR engine (D8, owner, 2026-11-16): Release scope: Latin-script languages only (owner, 2026-10-10). Default
+  engine: ocrs behind the `OcrEngine` trait, since it is pure Rust, permissively licensed and covers Latin
+  script `[V]`. Its accuracy is untested, including French and German accents `[U]`. In Gate 0, run it on the
+  owner's own sample PDFs and images; switch the default to Tesseract bindings if ocrs falls short. The HEIC and
+  AVIF part moved to D38.
+- Table formulas (D10, owner, 2026-11-16): Out (6.6).
+- Mermaid GUI editors (D11, owner, 2026-11-16): Out; snippet palette and good error display.
+- Config location and format (D13, owner, 2026-11-16): As in 4.4.
+- PDF annotation store (D14, owner, 2026-11-16): Sidecar JSON.
+- Accessible text for concealed syntax (D16, owner, 2026-11-16): Hybrid (5.10); validate with screen-reader
+  users.
+- Extensibility (D20, owner, 2026-11-16): None in this release.
+- Line-break semantics (D21, owner, 2026-11-16): Obsidian-compatible, setting available `[U]`.
+- Network policy (D22, owner, 2026-11-16): As stated.
+- Git cadence (D23, owner, 2026-11-16): As stated.
+- Task writer format (D24, owner, 2026-11-16): Emoji tokens, for compatibility with existing vaults `[U]`.
+- Editing inside embeds (`![[note]]`) (D25, owner, 2026-11-16): Read-only.
+- Callout fold chevron (D26, owner, 2026-11-16): View state only, so reading never dirties a note. A "set
+  default fold" command edits the file explicitly.
+- Embedding saved task views inside notes (D27, owner, 2026-11-16): Out (P4). Use the task panel and a dashboard
+  instead.
+- Daily note file creation (D35, owner, 2026-11-16): Create on first edit, so an untouched note leaves no file
+  `[A]`.
+- Template variable syntax (D36, owner, 2026-11-16): Obsidian-style `[U]`.
 ## 0.3.39 - 2026-11-16
 
 A fix to one test written in 0.3.38, and the owner's run of 0.3.38. Written, not compiled, not run by the authoring session (D54).
@@ -296,7 +419,7 @@ A fix to one test written in 0.3.38, and the owner's run of 0.3.38. Written, not
 
 ## 0.3.38 - 2026-11-15
 
-Items 3.1 to 3.4, 3.10 and part of 3.11 of the remaining work (UNFINISHED_WORK.md). Written, not compiled, not run (D54):
+Items 3.1 to 3.4, 3.10 and part of 3.11 of the remaining work (/workspace/UNFINISHED_WORK.md). Written, not compiled, not run (D54):
 the authoring session has no cargo, so the owner's `cargo xtask logged` run is the first check of this release.
 
 ### Added
@@ -311,10 +434,14 @@ the authoring session has no cargo, so the owner's `cargo xtask logged` run is t
   the dark theme: the window's chrome, the editor styling of every open tab, the colors blocks are drawn in, and the
   inversion of PDF pages change together. Source mode stays unstyled. The note's text is not touched. Test:
   `req_set_2_b`. The `auto` theme of REQ-SET-2 is still not built.
+  - Decision D112 (owner, 2026-11-15): (b), key `ctrl-alt-t`, not saved between runs (agent, 2026-11-15; the
+    owner is asked to confirm the key and whether the choice should persist; `auto` is not built).
 - **Cards of a closed note are dropped (REQ-BLK-3, D113).** When a tab closes, the blocks the closed note draws are
   compared with the blocks of every note still open, and only the cards of blocks no open note draws are dropped (at
   any width). A visible block is never dropped. Tests: `req_blk_1_c` (the scanner reads the fences the way the editor
   asks for them), `req_blk_3_c` (the sweep).
+  - Decision D113 (agent, 2026-11-15): (c) (agent, 2026-11-15). The compare normalizes carriage returns and
+    trailing whitespace, so it matches the source the editor passes.
 - **Third-party notices are generated (DOD-8, section 11.1).** `scripts/gen_notices.py` reads `cargo metadata --locked`,
   copies each crate's license files into `THIRD_PARTY_NOTICES.md`, and writes nothing if a crate that needs its license
   text ships none. Its pure functions are tested by `scripts/test_gen_notices.py` (five tests, run without cargo; the
@@ -341,6 +468,10 @@ the authoring session has no cargo, so the owner's `cargo xtask logged` run is t
 - **Linux packages (3.11).** The icons need a vector source (REQ-VIS-7c), which the repository does not have. The
   AppImage, deb, rpm and Nix builds need a built binary and a system to test on.
 
+- Saved views and the query cache (REQ-TASK-5, REQ-QRY-11) (D114, agent, 2026-11-15): (b) (agent, 2026-11-15):
+  the window reads the folder at most once a second, and the copy's version includes a hash of the views.
+- Third-party notices (DOD-8, section 11.1) (D115, owner, 2026-11-15): (b) (agent, 2026-11-15). Run by the owner
+  through `cargo xtask logged`.
 ## 0.3.37 - 2026-11-14
 
 From the owner's `Logs_7028db.zip`: the new run `20261114-173259` on the 0.3.36 tree (git `98ba881b`, 17:32 UTC), with the
@@ -366,6 +497,11 @@ four runs already read. Every log was read, and the dark pictures looked at. Wri
   when the root has none (an `rg-svg` picture only; `fill-rule` and `stroke-fill` do not count as a fill). A shape inherits the
   root's fill only where it has none of its own, so a fill of any kind, `none` included, is kept. Two tests: the new unit test,
   and the dark-window test now also requires `<svg fill="#c5c8c6"`. `docs/user/block-svg.md` and D111 say so.
+
+Decision D111 (owner, 2026-11-14): (c), with (b) as the fallback. `BlockColors` holds the foreground, muted,
+grid and page colors, and the window builds it from the palette of the theme it opened with
+(`BlockColors::from_rgb`), so a chart's ink and grid, an HTML block's page, and the `currentcolor` of an SVG are
+the window's text, border and background colors, and cannot drift from them.
 
 ### Explained: modified files after a run (a question of the owner)
 
@@ -497,6 +633,9 @@ No new logs. The owner asked that where systems differ the code be written for e
 whether anything else had been done the easy way. The workspace was searched for it (every `cfg`, and every place that
 should differ and had no `cfg`: environment variables, file locking, fsync, rename, paths, shells, `uname`). Written, not
 compiled, not run (D54), except the Python tests, which were run. Recorded as D110.
+
+Decision D110 (owner, 2026-11-13): (b), decided by the owner 2026-11-13: "best, not easiest". Where the systems
+differ, the program does the right thing on each, not the one thing that happens to work on Linux.
 
 ### Changed
 
@@ -757,6 +896,10 @@ not compiled, not run (D54); the owner's run is the check.
 - **Queries** draw with the index: a task list of 4 items, a table of 1 row, a count. All three were clipped at the bottom.
 - **The chart** is drawn, with its title, axis labels and category names, in dark ink on the light page. D108 holds: GPUI's
   SVG decoder draws chart text.
+  - Decision D108 (owner, 2026-11-11): (a), with (b) kept as the fallback. Basis: the source of `gpui-pre`
+    0.3.9. Its SVG path is `usvg` and `resvg` and does lay out text: it loads the system fonts, adds the bundled
+    ones from the asset source, and resolves a generic family such as `sans-serif`, which is what `ChartTheme`
+    asks for.
 - **The HTML block** is drawn in its border. Its bold run overlaps the next word ("HTMLblock"): the built-in layout
   estimates glyph widths (the HTML layout bake-off, UNFINISHED_WORK 4, is still open). Not changed.
 - **The SVG block** shows the circle but not the line, whose `stroke="currentColor"` the sanitizer writes as `currentcolor`.
@@ -796,6 +939,12 @@ blocks holds no cards. `traceability.md` is unchanged: no file under `tests/` ga
 
 `docs/user/block-query.md` and `block-toc.md` say how tall a card can be (480 units, about nine query rows, about fourteen
 headings). D109 records 30 units a line as measured. README status describes the 0.3.28 run.
+
+Decision D109 (owner, 2026-11-11): (b) and (d). A card reserves a height by kind until its output arrives, then
+takes the height of what it shows: a picture in proportion to its declared size (never enlarged past it, shrunk
+to the card's width, at least 48 and at most 464), or its text alternative plus the header line plus the rows,
+at 30 units a line (measured on the 0.3.28 screenshots; the first guess of 22 clipped every card), at most 480
+in all.
 
 ### Not known
 
@@ -882,7 +1031,7 @@ draw. Separately, queries could never show rows: `RenderContext.data` was `None`
 - User pages for each block kind: `docs/user/block-chart.md`, `block-query.md`, `block-svg.md`, `block-html.md`,
   `block-toc.md`, linked from `blocks.md` and `docs/user/README.md`. Keys, limits and allowlists are taken from the code.
   `README.md` status text, which still described 0.2.3, is replaced.
-- `DECISIONS.md` D108 and D109, both DEFAULTED.
+- D108 and D109 (recorded in this file), both DEFAULTED.
 
 ### Not known
 
@@ -945,6 +1094,19 @@ one loose 0.3.22 log. Every log was read. Written, not compiled, not run (D54); 
 - Whether the `--all-features` clippy run is clean after the one lint. Cargo stopped at the first failing target ("waiting for
   other jobs to finish"), so the targets after `app-ui` (lib test) may not have been linted with that feature set.
 
+- Third-party GPL code in the licence check (follows D102) (D103, owner, 2026-11-10): Chosen: (a), approved by
+  the owner in conversation on 2026-11-10. The workspace is GPL-3.0-or-later (D102), so GPL third-party code can
+  be shipped with it.
+- Pause between handoff attempts in the single-instance check (REQ-WIN-4) (D104, owner, 2026-11-10): Chosen:
+  (b), by the owner (2026-11-10). A firewall that asks for approval of each new connection needs time after the
+  prompt, and back-to-back attempts give it none.
+- Timeouts and retries for every network operation (supersedes the timing in D104) (D105, owner, 2026-11-10):
+  Chosen: (b), by the owner (2026-11-10): every timeout involving network activity allows 5 seconds, every
+  network operation retries at least 4 times, and each retry waits 5 seconds.
+- Logged runs record the working tree (D106, owner, 2026-11-10): Withdrawn (owner, 2026-11-10): the owner will
+  upload the repo .zip instead. Never run; the code was removed and the version kept at 0.3.9.
+- Platform support (D107, owner, 2026-11-10): Linux first, Windows second, macOS not supported at all (owner,
+  2026-11-10). Linux (Wayland and X11) is the first target, developed and tested on Fedora 44 KDE.
 ## 0.3.26 - 2026-11-10
 
 The window screenshot test, asked for in 0.3.21. Written, not compiled, not run (D54). It has never drawn a frame, so treat
@@ -1235,7 +1397,7 @@ platform decision: Linux first, Windows second, macOS not supported at all. Writ
   (REQ-BUF-2). For every character boundary of `fixtures/f6-roundtrip/92-math-zg1.md`, the engine inserts one character and
   must return the original text with only that character added. The `$$` rewrite is switched off, as the app does at
   `crates/app-ui/src/window.rs:1202`. No new dependency: the test reads the file directly.
-- D107 in `DECISIONS.md`: platform support. Linux first, Windows second, macOS not supported at all. D19 and D37 carry a
+- D107: platform support. Linux first, Windows second, macOS not supported at all. D19 and D37 carry a
   status note pointing to it; their rows are not rewritten.
 
 ### Changed
@@ -1553,7 +1715,7 @@ The `Cargo.lock` is the one cargo wrote on the owner's machine for 0.3.5; this r
 - `deny.toml`: `GPL-3.0-or-later` is allowed for third-party code, and the comment now says LGPL and AGPL stay denied.
   The licence check failed on `jpegxl-rs` and `jpegxl-sys` (GPL, optional `jpegxl` feature of `media`) because 0.3.4 did
   not update this file. Decision D103 records the choice (approved by the owner in conversation, 2026-11-10).
-- `DECISIONS.md`: D103.
+- D103.
 - Workspace version is 0.3.6. The 23 `regolith-markdown-*` entries in `Cargo.lock` follow it.
 
 ### Known, not fixed here
@@ -1603,6 +1765,9 @@ Written, not compiled, not run (D54). The classifier's own tests need no cargo: 
   a stub that panics twice, a name outside the convention, a failure with no output, the same name in two test binaries,
   an old-style panic line, a backtrace after a stub, build errors and exit status, and the default log lookup.
 
+- Licence, the GPUI dependency rule, and the editor engine (supersedes INV-ARCH-1 and the D9 layering; D68, D77
+  and D101 stand) (D102, owner, 2026-11-09): Chosen: (c), by the owner (2026-11-09). Every crate is
+  GPL-3.0-or-later; `LICENSE-MIT` and `LICENSE-APACHE` are removed from the root.
 ## 0.3.4 - 2026-11-09
 
 The whole workspace is one licence, GPL-3.0-or-later, and the editor engine is a crate in this repository rather than a
@@ -1781,7 +1946,14 @@ owner's reruns are the check. Nothing here weakens or ignores an acceptance test
 Window ↔ session integration (D101): written, not compiled, not run (D54). The window no longer holds a vault or an
 index; each tab is a view onto a document of the vault's session. See HANDOFF section 00 for what to check first.
 
-Decisions D98 to D101 (see DECISIONS.md). Written, not compiled (D54).
+Decision D101 (owner, 2026-11-05): Chosen: (b'). (a) was rejected: the session's text is a rope with no
+contiguous `&str`, and zorite's layout needs one (161 reads of `content`).
+
+Decisions D98 to D101 (recorded in this file). Written, not compiled (D54).
+
+Decision D98 (owner, 2026-11-05): Owner chose: keep lossless WebP and add JPEG XL as a conversion target. Built:
+`RasterFormat::JpegXl` (extension `jxl`), its place in the conversion dispatch, and a refusal that writes
+nothing until the encoder is approved.
 
 - PDF passwords: the viewer asks for a password when a PDF is locked and retries with it. A wrong password says so.
   The password is never logged. The old test that expected "no password support" now expects a password to be ignored
@@ -1830,6 +2002,12 @@ python3 scripts/check_traceability.py
 If the new test fails, the expectation or the resolver is the question: check `fold` and `resolve` in `vault-core` first.
 The decomposed-accent link is the case most likely to disagree with the expectation.
 
+- Tabs, splits and extra windows (REQ-WIN-5, BV-2) (D99, owner, 2026-11-05): Owner chose: build all three. Built
+  so far: the pure tab list (`app-ui::tabs`: open, activate, close to a neighbour, reopen closed, move, take and
+  adopt for a move to another window), with tests.
+- PDF passwords (REQ-PDF-1) (D100, owner, 2026-11-05): Owner chose: build password entry. Built: the backend
+  opens with a password and parses again for each page with it; a wrong password is `WrongPassword`; a password
+  given for an unencrypted file is ignored.
 ## 0.2.47 - 2026-11-05
 
 REQ-WIN-11 (focus, IME, accessibility, scale factor): read against the code, with two parts implemented. Written, not
@@ -1870,6 +2048,28 @@ cargo test -p regolith-markdown-app-ui --test acceptance req_win_11
 python3 scripts/check_traceability.py
 ```
 
+- Callout fold state (REQ-ED-13, REQ-ED-1, INV-NOWRITE) (D92, owner, 2026-11-05): B plus the explicit command.
+  The editor keeps a map from callout key to collapsed, the key being the header line without its fold
+  character, so the key does not change when the default changes.
+- When fold state is saved (REQ-ED-13) (D93, owner, 2026-11-05): C, after reading the API.
+  `Window::on_window_should_close` (gpui-pre 0.3.9, `src/window.rs`) runs before the close and can return `true`
+  to allow it. The window registers it in `RootView::new` with `Context::weak_entity`, and it saves the open
+  note's folds. No editor patch. Quit without a window close is not covered: `on_app_quit` was not used because
+  the window hook is enough for now. Switching notes and saving also save folds.
+- Git and `.regolith/state.toml` (D94, owner, 2026-11-05): A. Folds and window layout are per machine view
+  state, not the user's writing, so `/.regolith/state.toml` joins the exclusion list.
+- Graph text and tag filters (REQ-GRPH-1) (D95, owner, 2026-11-05): Toggles now, text and tags deferred. The
+  window has no text input, and a graph query needs one. The filter model (`graphfilter::FilterState`) already
+  maps the text and tag fields onto the graph crate's `Filter`, with tests. Orphans, attachments, unresolved and
+  "this folder" are buttons in the graph header. A text input (shared with the search panel) is the next step,
+  owed to the owner's decision on that widget.
+- Undo coalescing by word in the vendored editor (REQ-ED-11) (D96, owner, 2026-11-05): Word-boundary rule as the
+  fifth vendored patch `regolith-word-undo.patch`. A word that starts after whitespace opens a new undo step,
+  the rule the `editor-core` model already tests. Deletes are unchanged. Verified as a patch chain only; not run
+  in the window.
+- The PDF viewer (REQ-PDF-1, REQ-PDF-2) (D97, owner, 2026-11-05): Behind the trait. `pdfview::PdfView` holds the
+  document, zoom, scroll, a page cache and the failure, and is tested with a fake backend, so the viewer never
+  names a renderer.
 ## 0.2.46 - 2026-11-05
 
 The PDF viewer (REQ-PDF-1, REQ-PDF-2): the viewer state is built over the `pdf-core` trait, and the window has a PDF
@@ -2121,6 +2321,21 @@ diff -r zorite-editor-0.11.2/src third_party/zorite-editor-0.11.2-regolith/src
 python3 scripts/check_traceability.py
 ```
 
+- Owner approval of the D56 bitmap ruling and of the new dependencies (D87, owner, 2026-11-03): Approved by the
+  owner on 2026-11-03. Scope as the agent reads it, for the owner to confirm: the host may rasterize SVG (resvg,
+  with an `image` version matching gpui) at the final GPU stage and keep a bitmap cache of it (D31 option a,
+  D56); JPEG decoding and lossy encoding for REQ-IMG-1; an OCR engine for REQ-OCR-2.
+- Dependency versions for the owner-approved list (D87) (D88, owner, 2026-11-03): resvg 0.49.0 (Apache-2.0 OR
+  MIT): SVG rendering, REQ-DRAW-1. Added to `crates/media` in 0.2.16; its `usvg` and `tiny-skia` come through it
+  (0.49.0 and 0.12.0).
+- Lossy WebP, WebP output and the editor operations (REQ-IMG-1, REQ-IMG-2, REQ-IMG-4) (D89, owner, 2026-11-03):
+  WebP output is lossless only. The `image` 0.25.10 WebP encoder is lossless (its own documentation says lossy
+  WebP needs `libwebp`, which is not on the D88 list).
+- The `ocrs` OCR engine in `crates/extract` (REQ-OCR-2, REQ-OCR-3) (D90, owner, 2026-11-03): `ocrs` 0.13.1 is
+  now a dependency of `crates/extract`, as D88 chose it, with `rten` 0.26.0 at the feature set `ocrs` itself
+  declares (`default-features = false`).
+- The three editing modes (REQ-ED-1) on the third-party editor (D91, owner, 2026-11-03): Live preview is the
+  window's default: the editor's inline styling is on (`set_markdown_style`).
 ## 0.2.42 - 2026-11-03
 
 Editing modes (REQ-ED-1) in the window, as far as the editor allows; decision D91. Written, not compiled, not run (D54).
@@ -2134,7 +2349,7 @@ Editing modes (REQ-ED-1) in the window, as far as the editor allows; decision D9
     Reading is not built: it applies source and sets the status line to a catalog message.
   - Fields `editor_mode` and `markdown_style` on `RootView`.
 - `crates/app-ui/src/catalog.rs`: `status.reading_unbuilt`.
-- `DECISIONS.md` D91: how the modes are built on the third-party editor, and why reading mode waits for a read-only
+- D91: how the modes are built on the third-party editor, and why reading mode waits for a read-only
   patch to the vendored editor, which needs the owner's sign-off.
 
 ### Corrected
@@ -3081,7 +3296,7 @@ and the SVG golden checks. Written, not compiled, not run (D54). The golden imag
   (the stub of that name in `media` is deleted). It builds a git vault with a PNG and a note that embeds it, plans the
   batch with `plan_batch`, runs `Session::image_batch`, and checks that the report equals the plan, the file is renamed,
   the embed link now reads `pic.webp`, and the snapshot holds the original PNG bytes.
-- `DECISIONS.md` D89.
+- D89.
 - `.gitignore`: `golden-failures/`, where the golden harness writes failure images.
 
 ### Changed
@@ -3294,7 +3509,7 @@ compiled, not run (D54).
 - `crates/media/tests/acceptance.rs`: `req_draw_1_a_simple_svg_rasterises_to_the_requested_size_and_colour`. It checks
   size, colour and opacity of a red rectangle, that damaged input is an error, and that an empty frame is out of bounds.
   No golden image is needed.
-- `DECISIONS.md`, D88: the versions chosen for the approved dependencies.
+- D88: the versions chosen for the approved dependencies.
 
 ### Not done (the dependency step is partial)
 
@@ -3543,7 +3758,7 @@ Accessibility roles on block cards in the window (REQ-QRY-14, REQ-BLK-13). A cor
 
 ### Changed
 
-- `DECISIONS.md`, D87: corrected. `jiff` and `ashpd` were already in the manifest from earlier approvals. Still missing:
+- D87: corrected. `jiff` and `ashpd` were already in the manifest from earlier approvals. Still missing:
   resvg, `image`, a JPEG codec and an OCR engine. Adding them needs exact versions and checksummed lock entries, which
   the owner has to produce with cargo.
 - Version 0.2.10 to 0.2.11: `Cargo.toml`, the 22 workspace entries in `Cargo.lock`, README status, `HANDOFF.md` header.
@@ -3578,7 +3793,7 @@ First code change after the 0.2.9 audit. One pending stub replaced by a real tes
 - `crates/vault-core/tests/acceptance.rs`: `req_vlt_4_a_burst_of_ten_thousand_changes_ends_with_a_consistent_state`
   (AC-VLT-3). Writes 10,000 files in a burst, waits for `VaultEvent::NeedsReconcile`, and checks that the listing
   holds every file once and no path twice. Replaces the stub of the same name in `acceptance_pending.rs`, which is deleted.
-- `DECISIONS.md`, D87: the owner's approval of the D56 bitmap ruling and of the new dependencies. The scope is recorded
+- D87: the owner's approval of the D56 bitmap ruling and of the new dependencies. The scope is recorded
   as the agent reads it, for the owner to confirm.
 - `docs/contributor/traceability.md` regenerated. `check_traceability.py` reports 189 requirements, all with a named test,
   185 executable and 4 pending.
@@ -3621,7 +3836,7 @@ Version bump and an audit of what is still open. No Rust code changed in this re
 
 Each item below is written as a stub in an `acceptance_pending.rs` file and fails on purpose until the feature exists.
 
-- Needs a new third-party dependency, which needs a licence check and a `DECISIONS.md` entry first (AGENTS rule 7):
+- Needs a new third-party dependency, which needs a licence check and a decision recorded here first (AGENTS rule 7):
   REQ-DRAW-1 (SVG rasteriser for golden images), REQ-IMG-1 and REQ-IMG-2 (JPEG decoding and lossy encoding),
   REQ-OCR-2 (OCR engine), REQ-TPL-5 (time-zone data for the daylight-saving case), REQ-DGM-1 (a Mermaid renderer
   beyond the current backend, D11).
@@ -3658,7 +3873,7 @@ Repository tasks move from shell scripts to a Rust task. The run logs keep the s
 ### Changed
 
 - `Lock fingerprint`: the header now gives `Cargo.lock` as FNV-1a 64-bit, not SHA-256 as the shell script did. SHA-256
-  needs a hashing crate, which needs a licence check and a `DECISIONS.md` entry; that is a separate decision.
+  needs a hashing crate, which needs a licence check and a decision recorded here; that is a separate decision.
 - `AGENTS.md` (Logging section), `.gitignore` comment and the POST-COMPILE CHECKLIST in `HANDOFF.md` name the xtask.
 - Version 0.2.4 to 0.2.5: `Cargo.toml`, the 22 workspace entries in `Cargo.lock` (21 bumped, plus the new `xtask` package with
   no dependencies), the README status and this file.
@@ -3697,6 +3912,26 @@ owner ran; this release only adds output, it does not change which instance wins
 Written, not compiled, not run (D54). The cause of `req_win_4` is not yet known. See `HANDOFF.md`, section 0.2.4, for
 the commands and what to look for in the log.
 
+- The tokenizer of the HTML and SVG sanitizers (narrows D67) (D72, owner, 2026-11-02): An own tokenizer
+  (`blocks::sanitize::markup`), no new dependency (agent, 2026-11-02, awaiting the owner).
+- Query details that 6.18.7 leaves open (D73, owner, 2026-11-02): Adopted `[A]`: on a list field (tags, aliases)
+  a bare value, `is` and `contains` test membership and a nested tag counts under its parent; a bare YAML list
+  is `in`; `not:` with a list means not all of them; aggregates are written `count`, `sum(field)`, `min(field)`,
+  `max(field)`, `avg(field)` (`count()` in the `tags` source, which has a field `count`); `priority` is a
+  number, 5 for highest to 1 for lowest, and names are accepted; `status` of a task is `open` (not done, not
+  cancelled), `done` or `cancelled`; `line` is 1-based; a missing value is last in both sort directions and
+  matches only `not`, `not_in`, `exists: false` and `empty: true`; dates compare by the local day, except `now`;
+  a date bucket names its first day (`Week of 2026-10-26`, `2026-10`, `2026`); `view: chart` takes `chart: {
+  type, x, y, title, legend, height }` where the groups are the categories and the first aggregate is the
+  series.
+- What the index gives query blocks (D74, owner, 2026-11-02): Added to `index`, each with tests (agent,
+  2026-11-02): `Index::version()` (rises on every update, reconcile and rebuild; part of the cache key),
+  `Index::notes()` with `NoteInfo` (path, size, mtime, title, aliases, tags, words), `TextPattern` (the index's
+  regex engine with a step limit, so `matches` cannot hang) and `fold_text`. Queries read nothing else
+  (REQ-QRY-12).
+- Block widgets in the editor core (D75, owner, 2026-11-02): One variant, `WidgetKind::Block(&'static str)`
+  (agent, 2026-11-02). The editor core asks the registry in `md-syntax` and does not need to know the kinds; a
+  new kind needs no change there. `Mermaid` keeps its own variant.
 ## 0.2.3 - 2026-11-02
 
 First version after the owner's second full test run (`cargo test --workspace --no-fail-fast` on 0.2.2: 947 passed,
@@ -3750,7 +3985,7 @@ failed: 11 Gate 0 stub targets and one real failure).
   sources), and its fourth input, `ééé.png`, is a legal vault-relative path that must be kept. The test now expects
   `<img/>` with `report.urls == 1` for `éééé`, `dataé:x` and `データ:x`, and `<img src="ééé.png"/>` with
   `report.urls == 0`; it still checks that nothing panics and that the output passes `verify_html_output`.
-  **No production code changed.** Recorded in `DECISIONS.md` ("Corrections to tests"); the owner is asked to confirm.
+  **No production code changed.** The owner is asked to confirm this reading.
 - `docs/contributor/traceability.md` was already out of date at 0.2.1 (`scripts/check_traceability.py` failed on the
   delivered tree because two existing tests were missing from the table). Regenerated; the check passes.
 
@@ -3773,4 +4008,208 @@ and `cargo test --workspace --no-fail-fast` fails only the 23 stubs. See `HANDOF
 ## 0.2.1
 
 Blocks (charts, sanitized SVG and HTML, query blocks), the zorite-editor hook, printing and block views. See
-`HANDOFF.md` section 0.2.1, `DECISIONS.md` D76 to D86 and `ARCHITECTURE_AND_DESIGN.md` 6.18.13.
+`HANDOFF.md` section 0.2.1, D76 to D86 (recorded in this file) and `ARCHITECTURE_AND_DESIGN.md` 6.18.13.
+- Editor engine strategy (D1, owner, 2026-10-10): C1: zorite-editor on GPUI, adopted provisionally by the owner
+  on 2026-10-10. Work starts on it. The tryout in 5.12 becomes validation of this choice, and the kill-switch
+  stays: if C1 fails a MUST beyond the limits in D41, the owner decides D17.
+- UI toolkit (D2, owner, 2026-10-10): GPUI plus gpui-component, following D1. Both build on the pinned
+  `gpui-pre` snapshot (R2).
+- Editor parser (D3, owner, 2026-10-10): Editor tier: the `syntax` module of `zorite-markdown` that
+  zorite-editor already uses `[V]`, extended or forked for the Obsidian dialect. Index-and-export tier: this
+  project's own `syntax` crate, with pulldown-cmark or comrak per 5.4. The two tiers are held in agreement by
+  the shared corpus F6.
+- Git libraries (D6, owner, 2026-10-10): libgit2 (the `git2` crate) behind the `vcs` trait for local reads,
+  status, diff, log and snapshots; the real `git` binary for fetch, push and merge.
+- PDF renderer (D7, owner, 2026-10-10): hayro as the default behind the PDF trait: pure Rust, Apache-2.0 OR MIT,
+  3.1 million downloads, already used by gpui-pdf `[V]`. PDFium bindings (MIT OR Apache-2.0) stay as the
+  high-fidelity alternative. MuPDF is not used by default because it is AGPL. D32 makes raster page output
+  acceptable. The corpus comparison (scanned, math-heavy, CJK, large) is still to run, preferably on the owner's
+  own PDFs, and can change this default.
+- Application license (D9, owner, 2026-10-10): GPL-3.0-or-later for the application. MIT OR Apache-2.0 for the
+  reusable crates. A permissive crate MUST depend only on permissively licensed code; anything needing a
+  copyleft dependency lives in the GPL layer or behind a feature flag (11.1).
+- Graph view (D12, owner, 2026-10-10): In, with both a global and a local (per-note) graph (BV-13, 6.16).
+- Fallback if validation of D1 fails (D17, owner, 2026-10-25): No default. Next candidate in line is C2 (5.12,
+  Order). (c) breaks HC-1 and needs explicit owner sign-off.
+- Baseline features (D18, owner, 2026-10-10): All of BV-1 to BV-14 are in. BV-12 to BV-14 are drafted in 6.15 to
+  6.17.
+- Target platforms (D19, owner, 2026-10-10): All of these.
+- Project name (D28, owner, 2026-10-10): Regolith. Inspired by Obsidian. Names the app, the in-vault directory
+  `.regolith/` and the hidden git ref namespace `refs/regolith/`.
+- Crate naming (D29, owner, 2026-10-10): `regolith-markdown-<crate>` for every package. Directories under
+  `crates/` keep short names. Redundant `md-` is dropped. All 18 names were unclaimed on crates.io on 2026-10-10
+  `[V]`. The bare name `regolith` is taken on crates.io (v0.1.0).
+- Visual language (D30, owner, 2026-10-10): Terminal-inspired, flat, simple and lightweight. Material Design
+  excluded (HC-8, 6.14). UI font is proportional with terminal styling (REQ-VIS-3, confirmed). The palette,
+  no-effects and motion rules are still `[A]`.
+- Meaning of "vector-only" on screen (D31, owner, 2026-10-10): (a). Decided by the owner.
+- PDF pages under HC-9 (D32, owner, 2026-10-10): (a). Decided by the owner. D7 can therefore be decided on
+  fidelity and license alone.
+- Window and vault model (D33, owner, 2026-10-10): One process. A session per open vault; any number of windows
+  per vault; any number of vaults; a second launch hands off to the running instance (6.17). The owner chose
+  several windows on one vault and several vaults; this design is the recommended way to deliver it.
+- Periodic notes scope (D34, owner, 2026-10-10): Daily only, Obsidian-compatible.
+- Primary and reference platform (D37, owner, 2026-10-10): Fedora 44 KDE for development, the bake-off and
+  budgets, on a machine with an NVIDIA RTX 3060 Mobile (6 GB), 32 GB RAM and an Intel i7 with integrated
+  graphics. Windows 11 in a GPU-passthrough VM for Windows testing. macOS has no test hardware (R22).
+- HEIC and AVIF (D38, owner, 2026-10-10): Parity with Obsidian, whose accepted image formats are avif, bmp, gif,
+  jpeg, jpg, png, svg and webp `[V]`. AVIF is supported. HEIC is not: it appears as a file card that opens
+  externally. If Obsidian adds HEIC, revisit. AVIF decoding options with permissive licenses exist: the `image`
+  crate's `avif-native` feature (libdav1d bindings) or the pure-Rust `rav1d` (BSD-2-Clause) `[V]`; pick in Gate
+  0.
+- Audio and video embeds (D39, owner, 2026-10-10): File card that opens externally; no media stack (owner,
+  2026-10-10).
+- Weight of the visual look in the bake-off (D40, owner, 2026-10-10): Not scored (owner, 2026-10-10): the
+  terminal-inspired look can be built on any engine. E17 stays only as a capability check that custom vector
+  drawing is possible.
+- Bake-off time-box and fix-cost limit (D41, owner, 2026-10-10): Defaulted to: 5 working days per candidate for
+  stages 1 to 3 of the procedure in 5.12; a candidate with a failing MUST still qualifies if the fix is bounded
+  at 3 weeks for any one gap and 6 weeks in total. Placeholders; revise after the first candidate shows the real
+  pace.
+- Bake-off order (D42, owner, 2026-10-10): Front-runner first: try C1, then C2 only if C1 fails or the owner
+  wants a comparison. Based on documentation-only priors in 5.12, so it is a cost-saving default, not a verdict.
+- Snapshot storage location (D43, owner, 2026-10-10): Hidden ref (as in REQ-GIT-2). Known side effects `[V]`:
+  `git log --all` lists snapshot commits and `git push --mirror` pushes the hidden ref. Switch to a shadow
+  repository only if this proves a real problem.
+- Fixture generator conventions (D44, owner, 2026-10-12): Standard library only (2026-10-12). The testkit has
+  its own SplitMix64 generator, PNG encoder (stored deflate blocks), temporary directory and tree digest, so a
+  dependency update can never change a fixture, no licence check is needed, and `scripts/check_arch.py` is
+  unaffected.
+- F5 raster formats (D45, owner, 2026-10-12): PNG and SVG are generated; JPEG, WebP and AVIF are in the F5
+  manifest but not generated (`render` returns `None`) until Gate 1 chooses the decoders (D38 for AVIF). They
+  then use the same crates in dev-dependencies, after the licence check of 11.1. Nothing downstream changes:
+  names, sizes and delays are already fixed (2026-10-12).
+- macOS as a target (D46, owner, 2026-10-12): Dropped (owner, 2026-10-12). There is no macOS tester and there
+  will not be one, so macOS is not a supported target: an untested platform is an unsupported one.
+- `index` depends on `md-syntax` (D47, owner, 2026-10-12): Add the edge (2026-10-12). `index` calls `scan` and
+  stores `LinkRef`, `LinkFragment` and `PropertyValue`; a re-export would hide a real dependency from
+  `scripts/check_arch.py`. Found while writing the `index` contract (G0-5). Link resolution, which both `index`
+  and `vault-core`'s rename need, is one pure function in `vault-core` (`resolve_link_among`).
+- Platform scope of the first release (D48, owner, 2026-10-17): Linux first, Windows 11 later (owner,
+  2026-10-17). The first release targets Linux (Wayland and X11), developed and tested on Fedora 44 KDE.
+- How `workspace` reaches the buffer (D49, owner, 2026-10-17): Re-export and extend (2026-10-17). `workspace`
+  owns documents (4.5): it must write exact bytes, know whether a document is dirty and reload it from disk
+  (REQ-VLT-5), and `editor-core` is its only way to the buffer (4.2).
+- Export and print (D50, owner, 2026-10-17): No export; a print function (owner, 2026-10-17). Notes are already
+  plain Markdown, so there is nothing to export. HTML pages are not wanted. PDF output is the operating system's
+  "Print to PDF", not ours. Regolith provides a Print command (REQ-CMD-6) that prints through the system dialog.
+  The `cli` has no `export` command and the `export` mention in section 8.2 is removed.
+- Smart-typing API (D51, owner, 2026-10-21): Separate input API (2026-10-21). `md-transforms` gains `Key`
+  (`Enter`, `ShiftEnter`, `Backspace`, `Char`), `apply_key` and `apply_key_to_str`.
+- New links that the chosen style cannot express (D52, owner, 2026-10-21): Fall back (2026-10-21).
+  `vault-core::format_new_link` probes each candidate text with the real resolver and uses the first that
+  resolves to the target. A wikilink has no way to name the vault root, so when a root file shares its name with
+  a nearer file the link is written as `[name](/path.md)`. A link written is therefore always a link that
+  resolves `[A]` (REQ-LNK-4).
+- PNG compression in `media` (D53, owner, 2026-10-21): Fixed Huffman with LZ77 and adaptive row filters
+  (2026-10-21). Lossless, valid, typically a fraction of the stored size on flat and synthetic images;
+  photographs compress little. Dynamic Huffman is a later size optimization `[A]`. JPEG, WebP and lossy encoding
+  are still not written.
+- The window build and the toolkit pins (D55, owner, 2026-10-22): Opt-in `window` feature (owner approved the
+  dependencies, 2026-10-22). `app-ui`, `editor-ui` and `app` get a `window` feature (default off); `cargo test
+  --workspace` stays headless (INV-ARCH-1) and the window is `cargo run -p regolith-markdown-app --features
+  window`.
+- Diagram and PDF backends, and what the window can draw with them (D56, owner, 2026-10-22): Adapters written,
+  window wiring deferred (2026-10-22). `render-diagrams` has `MermaidBackend` (feature `mermaid`,
+  mermaid-rs-renderer 0.3, MIT, no default features) and `pdf-core` has `HayroBackend` (feature `hayro`, hayro
+  0.6, Apache-2.0 OR MIT; 0.8 exists, 0.6 is the API that was read); the window feature turns both on.
+- Decoded pictures in the window (clarifies D31) (D57, owner, 2026-10-25): A bitmap held in memory while the
+  picture is on screen is allowed (owner, 2026-10-25). Nothing is written to disk and the bitmap is dropped when
+  the picture leaves the view; D31(a) already lets the toolkit rasterize at the final stage. Diagrams, math and
+  images in the window follow from this.
+- Languages of version 1 (D58, owner, 2026-10-25): English only: US, UK and Canadian (owner, 2026-10-25). Locale
+  data is hand-made in `app-model` (`locale.rs`): dates, times, numbers, month and weekday names, first weekday,
+  plurals. Right-to-left layout, CLDR data and ICU4X wait for a second language; REQ-SET-3 and REQ-SET-4 lose
+  their right-to-left screenshot acceptance until then.
+- The editor engine (closes D17) (D59, owner, 2026-10-25): zorite-editor is the editor engine (owner,
+  2026-10-25). D1 and D2 are confirmed and D17 is closed. The checks still to be done are the byte-exact test of
+  the edge files after a real save, typing with an input method, and the known `$$` rewrite (ZG1), each
+  reopening this if it fails.
+- Autosave (D60, owner, 2026-10-25): Autosave, on by default (owner, 2026-10-25, recommendation accepted): two
+  seconds after the last keystroke. A note that was only opened is never written. A setting comes with the
+  settings screen.
+- Rust version (D61, owner, 2026-10-25): 1.92 (owner, 2026-10-25, recommendation accepted). The window build
+  already needs it, and newer releases of dependencies that fix advisories need 1.87 or 1.88.
+- Test corpora (D62, owner, 2026-10-25): Public corpora with licences recorded (owner, 2026-10-25).
+  `fixtures/ocr-corpus` (Tesseract test images with known text, Apache-2.0), `fixtures/pdf-corpus` (PDFium test
+  PDFs, BSD-3-Clause, plus one scanned page made here), `fixtures/mermaid-official` (official Mermaid examples
+  only, MIT). Each folder has `SOURCES.md` with the commit.
+- Rich blocks, scripting in notes and the print pipeline (D63, owner, 2026-10-29): Closed (owner, 2026-10-29):
+  levels 1 and 2 in (D64 to D71), level 3 out of scope, printing by D69. The earlier recommendation of an HTML
+  file in a browser is withdrawn (D50).
+- Syntax of blocks (D64, owner, 2026-10-29): Fenced code with the info string `mermaid` or `rg-<kind>` (owner,
+  2026-10-29). The prefix cannot collide with a real language, so real `html` and `svg` fences stay code;
+  non-Regolith viewers show a labelled code block. Kinds: `rg-svg`, `rg-html`, `rg-chart`, `rg-query`. The
+  registry is closed.
+- Scope of blocks (D65, owner, 2026-10-29): Levels 1 and 2 are in, level 3 (scripts, macros, user-defined kinds,
+  plugins) is out of scope (owner, 2026-10-29). This amends P4 (declarative blocks are allowed, executable
+  content is not) and D20 (still no extensibility), and supersedes D27 for query blocks. Level 3 needs a new
+  decision and a sandbox design first.
+- The query language (D66, owner, 2026-10-29): A declarative YAML language with no expressions, variables or
+  functions (owner chose levels 1 and 2; design `[A]`). Closed grammar of 6.18.7, evaluated over the index only,
+  bounded, deterministic. Not Dataview-compatible; Dataview fences stay code. Growth needs an owner decision
+  (R-risk on scope).
+- The safe HTML subset and its layout (D67, agent, 2026-10-29): Sanitize with an allowlist (candidate: `ammonia`
+  on html5ever, plus our own CSS and URL filters), then lay out through the `HtmlRenderer` trait. The backend is
+  chosen by bake-off E-HTML (Blitz, beta, MIT or Apache-2.0, against a minimal own layout of the subset); the
+  sanitizer is ours and independent of it `[A]`. No web view (P6).
+- Drawing a block inside the editor (D68, owner, 2026-10-29): Add a fenced-block provider hook to zorite-editor
+  as a small patch against the pinned release, vendored under `third_party/` and offered upstream (D17(a) path)
+  `[A]`. The hook returns a view and a height, so query results can be native widgets.
+- The print pipeline (closes D63's print part) (D69, agent, 2026-10-29): Note to pages (the existing pagination
+  model) to PDF to the system print dialog; the PDF writer is chosen by bake-off E-PRINT (`typst` against
+  `krilla`); the Linux dialog is the XDG print portal through `ashpd` `[A]`. HTML to a browser is withdrawn
+  (D50).
+- What a query may read (D70, owner, 2026-10-29): The index only: note metadata, tags, links, headings, tasks,
+  properties; never note bodies, files or the network (REQ-QRY-12). Full-text search stays the search panel's
+  job.
+- YAML for blocks (D71, owner, 2026-10-29): Our own strict subset in `md-syntax`, with line and column errors
+  (REQ-BLK-11) `[A]`. No anchors, aliases, tags, merge keys, multiple documents; small enough to fuzz and to
+  reason about. No new dependency.
+
+Decision D76 (owner, 2026-11-02): One thread per drawing, a timeout checked by `poll`, a cancel flag the work
+reads, and panics turned into an error for that block (`blocks::service`, 6.18.12 WP 8, REQ-BLK-3). The default
+timeout is 2 s and the setting is `blocks.timeout_ms` (100 to 60,000 ms). No new dependency. A slow drawing is
+stopped by the flag and shows an error; the thread is not killed, because Rust cannot kill a thread safely
+(agent, 2026-11-02, awaiting the owner).
+- The zorite-editor hook (realises D68) (D77, owner, 2026-11-02): A minimal patch vendored under
+  `third_party/zorite-editor-0.11.2-regolith`, with the patch file (`third_party/patches/`), pinned to 0.11.2
+  and offered upstream. It adds `set_block_provider` and follows the embed-overlay pattern (agent, 2026-11-02).
+  Written against the source, not compiled; the owner builds it (D54).
+- The HTML layout backend (realises the layout part of D67) (D78, owner, 2026-11-02): Own layout,
+  `render-diagrams::html::OwnLayout`, behind `HtmlRenderer` with no new dependency (agent, 2026-11-02). Blitz is
+  not added: its API could not be confirmed without its source and a build. The bake-off E-HTML is a
+  post-compile task (HANDOFF.md). Text is measured with a fixed estimate, so the layout is deterministic and
+  golden-testable.
+- The PDF writer (realises the writer part of D69) (D79, owner, 2026-11-02): An own minimal writer behind
+  `PdfWriter` in `pdf-core`, with no dependency: standard fonts, WinAnsi text, paths, uncompressed (agent,
+  2026-11-02). Printing is vector for charts, SVG and `rg-html`, which is more than REQ-BLK-14 requires. The
+  bake-off E-PRINT (typst against krilla) is a post-compile task; the trait lets either replace this writer.
+- Where a PDF goes (D80, owner, 2026-11-02): A `PrintSink` trait: `FileSink` writes the PDF where the user
+  picks, and `PortalSink` says the system dialog is not wired in this build (`app-ui::printing`). Superseded by
+  D86: the portal is wired behind the `print-portal` feature.
+- What a block card shows in the window (D81, owner, 2026-11-02): The text alternative, the removal badge and a
+  "Refreshing…" mark in a card of a fixed height per kind (`app-ui::blockviews`, `window.rs`). Charts are not
+  yet drawn as pictures (that needs a rasterizer; D57). Query results need the vault index, which the window
+  does not yet pass in, so they report that no index is open. The card height does not follow the output yet.
+- Fuzz targets (D82, owner, 2026-11-02): cargo-fuzz targets in `fuzz/`, outside the workspace, using
+  `libfuzzer-sys` (new dependency). Its licence must be checked against `deny.toml` by the owner before the
+  first run; if it is not permitted, the seeded mutation tests in `md-syntax` remain the only fuzzing (agent,
+  2026-11-02).
+- A task checkbox in a query card (D83, owner, 2026-11-02): The window toggles a task only through
+  `blockviews::toggle_task_bytes` and `Vault::save` with the note's fingerprint (REQ-TASK-6, REQ-VLT-5). The
+  verified edit checks that the line still hashes as drawn (`line_hash` of the indexed text). A note with
+  unsaved edits is not written: the toggle is refused with a message, and the user saves first (agent,
+  2026-11-02, DEFAULTED, ACCEPTED by the owner 2026-11-16).
+- Charts and formatted text as pictures (D84, owner, 2026-11-02): An SVG picture: a chart or an `rg-svg` block
+  is drawn by gpui from its sanitized SVG (`Image::from_bytes(ImageFormat::Svg)`, gpui's own `resvg` backend,
+  checked in the gpui-pre 0.3.9 source); an `rg-html` block is drawn from its layout as SVG. No new dependency.
+  Text inside a picture follows gpui's font handling (not yet seen on a screen) (agent, 2026-11-02, DEFAULTED,
+  ACCEPTED by the owner 2026-11-16).
+- The `[TOC]` widget through the hook (D85, owner, 2026-11-02): A standalone `[TOC]` line is a one-line block of
+  kind `toc` in the vendored patch (`view_fences`). The card is the outline of the open note as rows; a click
+  jumps to the heading. It is ready at once: no drawing is needed (agent, 2026-11-02, DEFAULTED, ACCEPTED by the
+  owner 2026-11-16).
+
+Decision D86 (owner, 2026-11-02): `ashpd` 0.11 (MIT) with its `async-std` feature, driven by `futures-lite` (MIT
+OR Apache-2.0), behind the optional feature `print-portal` of `app-ui`.

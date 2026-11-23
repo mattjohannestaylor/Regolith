@@ -10,8 +10,8 @@ check itself, and fixes what the output shows. This includes `scripts/check_arch
 - Run the checks in Commands below after every change that can affect them. Keep logs through `cargo xtask logged`.
 - Report only what a command actually printed. Never claim a build, test, clippy or licence result without the output.
 - Do not weaken a test, an acceptance stub or a check to make a run green. Fix the code instead.
-- Historical "written, not compiled (D54)" notes in `CHANGELOG.md`, `HANDOFF.md` and `DECISIONS.md` describe the old
-  sandbox rule; they are records, not instructions.
+- Historical "written, not compiled (D54)" notes in `CHANGELOG.md` and `HANDOFF.md` describe the old
+  sandbox rule; they are records, not instructions. The decision itself is in the 0.4.0 changelog entry.
 
 # Project context
 
@@ -24,7 +24,7 @@ Read ARCHITECTURE_AND_DESIGN.md first. It is the specification.
 4. Never add a path that parses a note and serializes it back (P2).
 5. Never write to a note the user did not edit (INV-NOWRITE).
 6. Use the headless harness to look at rendering. Attach evidence to any claim that UI works.
-7. A new dependency needs a license check and a reason recorded in DECISIONS.md.
+7. A new dependency needs a license check and a reason recorded in CHANGELOG.md.
 8. If reality contradicts the spec, stop and record a decision before continuing.
 9. Stop-the-line conditions are in section 8.3.
 10. Run the Rust commands and checks locally and report their real output (D54 revoked 2026-11-22).

@@ -2,7 +2,7 @@
 
 This describes the crate as it was written on 2026-11-02 (version 0.2.0). Written, not compiled: names may
 change when the owner's first build reports errors. Where this file and the specification differ, the
-specification wins; the differences are decisions D72 to D75 in `DECISIONS.md`.
+specification wins; the differences are decisions D72 to D75 in `CHANGELOG.md`.
 
 The crate depends on `md-syntax`, `index`, `tasks` and `render-diagrams`. It runs no code of the note, opens no
 network connection, reads no file and writes none (P12, INV-BLK-1); a test scans its sources for the std modules

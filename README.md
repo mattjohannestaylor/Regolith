@@ -9,7 +9,7 @@ its surfaces include a live-preview note editor, the graph, PDF and attachment t
 settings, trash, backlinks/tags/tasks, templates, properties and query cards. The window and its
 toolbar/menus are checked with an XTEST harness that drives the real app and keeps screenshots and
 app logs under `Logs/`. Work is still in progress: the remaining items of the fix ticket
-(`/workspace/fuckedupregolith.md`) and six deliberately failing acceptance stubs are tracked in
+(`/workspace/UNFINISHED_WORK.md`) and six deliberately failing acceptance stubs are tracked in
 `progress.md`. **Do not treat the GUI as accepted until the owner has reviewed the evidence and
 signed off.** Historical "there is no application yet" wording in older documents is stale.
 
@@ -21,7 +21,7 @@ macOS user can build from source at their own risk (D107, D48, D46).
 
 ## Read this first
 1. `ARCHITECTURE_AND_DESIGN.md`: the specification.
-2. `DECISIONS.md`: every open, defaulted and decided question.
+2. `CHANGELOG.md`: what changed and why, with every decision attached to the change it produced (search for `Decision D`).
 3. `progress.md`: the live work log and status board for the fix ticket.
 4. `docs/contributor/gate0-checklist.md`: what remains at Gate 0.
 5. `docs/user/`: user-facing documentation.
@@ -29,7 +29,7 @@ macOS user can build from source at their own risk (D107, D48, D46).
 ## Layout
 ```
 ARCHITECTURE_AND_DESIGN.md   the specification
-DECISIONS.md                 decision log (mirrors section 10)
+CHANGELOG.md                 release notes with decisions attached to each change
 progress.md                  live work log for the 31-item fix ticket
 AGENTS.md                    context file for people and coding tools
 crates/                      21 crates (short directory names; packages are regolith-markdown-<name>)

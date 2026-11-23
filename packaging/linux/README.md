@@ -147,6 +147,6 @@ loader names are present. It does not run cargo or any package builder.
 
 **Not verified here:** no cargo build was run for this deliverable; `dpkg-deb`, `appimagetool` and Nix are not
 installed in this sandbox, so no `.deb`, rpm or AppImage was built and no package was installed or uninstalled on a
-real system (DOD-9 and UNFINISHED_WORK.md 12.7 remain open). The Nix expression was reviewed but not evaluated, and the
+real system (DOD-9 and /workspace/UNFINISHED_WORK.md 12.7 remain open). The Nix expression was reviewed but not evaluated, and the
 GPUI system-library set in the flake and the Debian `Depends` line need checking with `ldd` on the target distribution.
 The rpm spec was parsed with `rpmspec -P` but not built.

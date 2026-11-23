@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Assemble a Regolith AppImage from an already built binary directory (UNFINISHED_WORK.md 3.7, DOD-9).
+# Assemble a Regolith AppImage from an already built binary directory (/workspace/UNFINISHED_WORK.md 3.7, DOD-9).
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Blended Sigmoid

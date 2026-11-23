@@ -722,7 +722,7 @@ enum MenuId {
 }
 
 /// What a tab shows. A view (graph, PDF, and later settings/history/trash) is a first-class tab, not a mode
-/// that replaces the note (owner order 2026-11-23; `/workspace/fuckedupregolith.md` A1).
+/// that replaces the note (owner order 2026-11-23; `/workspace/UNFINISHED_WORK.md` A1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 enum TabView {
     #[default]
@@ -10237,7 +10237,7 @@ impl Render for RootView {
             }))
             .child(self.msg("action.graph"));
         // Every view is a tab: the tab strip stays visible and the centre shows the active tab's content
-        // (owner order 2026-11-23, /workspace/fuckedupregolith.md A1).
+        // (owner order 2026-11-23, /workspace/UNFINISHED_WORK.md A1).
         let page: AnyElement = match view {
             TabView::Pdf => self.pdf_pane(window, cx),
             TabView::Graph => self.graph_pane(cx),

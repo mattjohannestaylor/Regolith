@@ -100,7 +100,7 @@ high contrast, reduced motion), REQ-ED-11 (undo coalescing), REQ-ED-14 (large fi
 - **REQ-ED-1 (editing modes): partly built.** Live preview is the default (the editor starts with its styling on).
   Source mode is built: ctrl-alt-m cycles the modes, and source turns the inline styling off through
   `clear_markdown_style`. Reading mode is not built: the editor has no read-only editing. The decision and the route
-  for it are D91 in `DECISIONS.md`. Not checked: that caret, selection, scroll and undo survive a mode switch in the
+  for it are D91 in `CHANGELOG.md`. Not checked: that caret, selection, scroll and undo survive a mode switch in the
   running app; the editor-core tests cover the model, not the window.
 
 ## REQ-ED-13 update (0.2.43)

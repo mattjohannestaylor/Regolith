@@ -11,4 +11,4 @@ Source: `ARCHITECTURE_AND_DESIGN.md` section 8.5. Sizes are relative effort for 
 - [ ] **G0-7** (S) Confirm or change the `[A]` budgets in section 7.5 and the `[A]` assumptions across the document.
 - [ ] **G0-8** (S, owner) Give D17 a default; skim the defaulted decisions.
 - [ ] **G0-9** (M, owner's files) Corpus checks for D7 (PDF renderer) and D8 (OCR) on real sample files.
-- [ ] **G0-10** (S) Gate 0 exit review and owner sign-off, recorded in `DECISIONS.md`.
+- [ ] **G0-10** (S) Gate 0 exit review and owner sign-off, recorded in `CHANGELOG.md`.

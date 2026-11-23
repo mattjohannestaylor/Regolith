@@ -8,13 +8,14 @@ The owner rejected my earlier "review-ready" conclusion and ordered:
 > check again and see what we missed. keep working notes as you go in progress.md so you don't get lost. keep the
 > ticket to compare against as you go. you're running unattended overnight."
 
-**The ticket is `/workspace/fuckedupregolith.md` (31 items). It is the source of truth for this run.** Work from it,
-check items off against it, and do not call anything finished that the ticket lists as open. This is an **unattended
-run**: no questions — take the best-supported default, record the decision here and in `DECISIONS.md`, keep going.
+**The ticket is Part 1 of `/workspace/UNFINISHED_WORK.md` (31 items). It is the source of truth for this run.** Work
+from it, check items off against it, and do not call anything finished that the ticket lists as open. This is an
+**unattended run**: no questions — take the best-supported default, record the decision here and in the relevant
+`CHANGELOG.md` version entry, keep going.
 
 Scope decisions made now (so work does not stall):
 - All 31 items are IN SCOPE unless the owner says otherwise. The "left out of the first release" note in
-  `UNFINISHED_WORK.md` 2.1 is overridden by this order; record as D142.
+  `/workspace/UNFINISHED_WORK.md` Part 2, item 2.1 is overridden by this order; record as D142.
 - Implement in ticket plan order: A (foundation) → B → C → D → E → F → G → H. A1 (first-class tabs) is a
   prerequisite for most views; A2 (menus) for discoverability.
 - Acceptance tests first, never weaken a stub; replace each of the 16 stubs with a real test as its contract lands.
@@ -179,7 +180,7 @@ Scope decisions made now (so work does not stall):
   the capture were fixed: the active tab's title needed `self.history`, and this GPUI version needs an `.id()` before
   `overflow_y_scroll`. Evidence: `Logs/history2-025843/x11-screenshots/` — `history-page.png` (two real versions),
   `previewed.png`, `restored.png` (status "Restored the version…", note tab dirty). App log confirms all three
-  actions. `cargo check --all-features` clean (`Logs/20261123-025706/`). D142 recorded in `DECISIONS.md`.
+  actions. `cargo check --all-features` clean (`Logs/20261123-025706/`). D142 recorded in `CHANGELOG.md`.
 - 2026-11-23 02:43 UTC — **B1 landed (item 2):** the formatting bar is now always visible on a note (it used to
   appear only when text was selected, which is why the owner never saw it) and has 15 working functions: bold,
   italic, strike, code, link, H1/H2/H3, bullet, numbered, task, quote, callout, code fence and divider. All are also
@@ -220,7 +221,7 @@ earlier `seed-20261122-211503` set shows the pre-fix defects).
   ImageMagick when text is small or a region is dense.
 - Every claim of "works" needs evidence (a PNG or a log path). Anything not inspected says **NOT INSPECTED**.
 - Do not weaken a test or a stub to make a run green. Fix the code or report the defect.
-- A confirmed finding goes to `CHANGELOG.md`/`UNFINISHED_WORK.md`.
+- A confirmed finding goes to `CHANGELOG.md` and to `/workspace/UNFINISHED_WORK.md`.
 
 ## A. Harness and test integrity
 
@@ -358,7 +359,7 @@ plain text. **NOT INSPECTED** until marked:
 All B items are PASS or FIXED with evidence. A2–A5, B7–B9, D139 and D141 were real defects, found by looking at the
 window or by the full test run, and are fixed. D1–D7 pass. The remaining C items are explicitly `NOT INSPECTED`
 (input methods, IME, rename under Xwayland, a PDF link/password prompt, and Windows/macOS); they are recorded in
-`UNFINISHED_WORK.md`. Pointer input, PDFium rendering, editing, row
+`/workspace/UNFINISHED_WORK.md` Part 2. Pointer input, PDFium rendering, editing, row
 selection and Print no longer need the owner's machine — the container harnesses cover them.
 
 So the state is: **the GUI is ready for the owner's human review**, with a curated set in `Logs/review/` and an honest

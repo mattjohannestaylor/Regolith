@@ -1,6 +1,6 @@
 # Feature inventory against the fix ticket (item 11)
 
-Source of truth: `/workspace/fuckedupregolith.md` (31 items). Live work log: `progress.md`.
+Source of truth: `/workspace/UNFINISHED_WORK.md` (31 items). Live work log: `progress.md`.
 This inventory is honest about what is implemented, what is a stub, and what needs the owner's
 machine. Evidence paths are capture directories or command logs under `Logs/`. A permanent XTEST
 is a test in `crates/app-ui/tests/x11_capture.rs` that drives the real window.

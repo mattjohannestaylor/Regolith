@@ -87,7 +87,7 @@ statements are out of date, checked against the source on this date.
   `lossless`, `quality` (libjxl distance, not a 0-100 scale), and `encode::<u8, u8>` returning `data`. The feature test
   checks the output starts with a JPEG XL codestream or container signature.
 - **Window ↔ session, splits, extra windows (D99, D101): written, not compiled, not run.** Decision D101 (corrected
-  option (b)) is recorded in DECISIONS.md. This section replaces the older "not started" and "open design question"
+  option (b)) is recorded in CHANGELOG.md. This section replaces the older "not started" and "open design question"
   text, which was stale.
 
   **What is built**
@@ -184,7 +184,7 @@ Repository version **0.2.5**. `scripts/logged.sh` and `scripts/rlog.sh` are remo
 `cargo xtask logged COMMAND`, a standard-library Rust task in `crates/xtask`. The run logs keep the same parts: a header
 with the command, the environment and the git state, then the output, then the exit code. Two differences: the header
 gives the `Cargo.lock` fingerprint as FNV-1a 64-bit (SHA-256 needs a crate, and a crate needs a licence check and a
-decision in `DECISIONS.md`), and times are UTC.
+decision in `CHANGELOG.md`), and times are UTC.
 
 **Run these from the repository root (the folder with `Cargo.toml`).** Each command writes one log to `Logs/`:
 
@@ -283,7 +283,7 @@ unit and acceptance test ran. 12 targets failed:
   for `http:`, `//` and `file:` sources. The test's fourth input, `ééé.png`, is a legal vault-relative path that
   `img[src]` allows, so it must be kept. The test now expects `<img/>` with `report.urls == 1` for `éééé`, `dataé:x`
   and `データ:x`, and `<img src="ééé.png"/>` with `report.urls == 0`; the verifier must accept all four. **No production
-  code changed.** Recorded under "Corrections to tests" in `DECISIONS.md`. **Owner: please confirm this reading
+  code changed.** Recorded under "Corrections to tests" in `CHANGELOG.md`. **Owner: please confirm this reading
   (AGENTS rule 11); the alternative is to drop the empty `<img/>` in the sanitizer, which would also change
   `req_blk_7_*` and the unit test in `sanitize/html.rs`.**
 
@@ -312,7 +312,7 @@ is written is listed per work package in `ARCHITECTURE_AND_DESIGN.md` 6.18.13. W
 end of this section. Everything is `[U]` (written, not compiled, not run). The owner runs the checklist below and sends
 the logs; a failing test may be a wrong expectation rather than wrong code (say which, fix the cheaper one).
 
-### New decisions to review: D76 to D82 (`DECISIONS.md`)
+### New decisions to review: D76 to D82 (`CHANGELOG.md`)
 
 D76 the render service; D77 the zorite-editor hook (vendored, with its patch in `third_party/patches/`); D78 own HTML
 layout; D79 own PDF writer; D80 `FileSink` and an unwired portal; D81 what a card shows; D82 cargo-fuzz and the
@@ -404,8 +404,8 @@ tests (in `acceptance.rs`, `performance.rs` and `app-ui/tests/acceptance.rs`). T
 The session of 2026-11-02 did work packages 0 to 7 of 6.18.12 and the logic of 9, 11 and 13, **without running cargo**
 (D54). The specification is `../ARCHITECTURE_AND_DESIGN.md`, one level above this folder in the archive; the three
 scripts find it there or in the repository root. Section 6.18.13 of the specification says what is done and what is
-not; the interface is in `docs/contributor/interfaces/blocks.md`; D72 to D75 in `DECISIONS.md` are the choices this
-session made and the owner should review them (D64 to D71 were missing from `DECISIONS.md` and are now copied from
+not; the interface is in `docs/contributor/interfaces/blocks.md`; D72 to D75 in `CHANGELOG.md` are the choices this
+session made and the owner should review them (D64 to D71 were missing from `CHANGELOG.md` and are now copied from
 section 10).
 
 ### What to run, in this order
@@ -604,7 +604,7 @@ likeliest. The window is a separate build: `cargo run -p regolith-markdown-app -
 - Never weaken, ignore or delete a failing test to make a check pass. If a test looks wrong, ask the owner
   (or, if it is your own recent test and plainly wrong, fix it and say so).
 - If reality contradicts the specification, stop and record a decision in section 10 of
-  `ARCHITECTURE_AND_DESIGN.md` **and** `DECISIONS.md` before continuing. Keep section numbers and IDs
+  `ARCHITECTURE_AND_DESIGN.md` **and** `CHANGELOG.md` before continuing. Keep section numbers and IDs
   stable; grep before adding an ID (the last decision is **D55**; D46 and D48 are the owner's).
 - Edit the specification with a script: backup first, match on the **start of a line** or a unique string,
   assert each match is unique, diff against the backup. Keep the copy in the repository identical to the
@@ -656,7 +656,7 @@ Verified in the sandbox on Linux with rustc 1.85.1: `cargo check --workspace --a
    layer is read even when OCR is off).
 4. Remaining Gate 0 tasks are in `docs/contributor/gate0-checklist.md` and spec 8.5; after those, Gate 1.
 5. After any change: `python3 scripts/gen_pending_stubs.py`, `python3 scripts/check_traceability.py --write`,
-   update the spec rows, `DECISIONS.md`, `gate0-checklist.md`, `interfaces/README.md`.
+   update the spec rows, `CHANGELOG.md`, `gate0-checklist.md`, `interfaces/README.md`.
 
 ## 5. Lessons (so you do not repeat them)
 

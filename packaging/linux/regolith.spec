@@ -1,4 +1,4 @@
-# RPM spec for Regolith (UNFINISHED_WORK.md 3.7, DOD-9).
+# RPM spec for Regolith (/workspace/UNFINISHED_WORK.md 3.7, DOD-9).
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Blended Sigmoid
