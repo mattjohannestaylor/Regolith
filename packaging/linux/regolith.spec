@@ -1,0 +1,103 @@
+# RPM spec for Regolith (UNFINISHED_WORK.md 3.7, DOD-9).
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Blended Sigmoid
+#
+# Source preparation, done by the packager (this spec downloads nothing):
+#   1. Make a source tarball regolith-<version>.tar.gz from the repository root. It must contain
+#      THIRD_PARTY_NOTICES.md, generated with `python3 scripts/gen_notices.py`.
+#   2. Put libpdfium.so next to this spec; it is Source1. Get it from the PDFium binaries release
+#      (https://github.com/bblanchon/pdfium-binaries/releases), e.g. pdfium-linux-x64.tgz, and take
+#      lib/libpdfium.so. Its licence is already in the tarball at
+#      fixtures/pdf-corpus/PDFIUM-LICENSE.txt (BSD-3-Clause and Apache-2.0).
+#   3. rpmbuild -ba packaging/linux/regolith.spec
+#
+# The binary is built here from source with the `window` feature of crates/app/Cargo.toml. Icons are
+# generated in %build, so librsvg2-tools (rsvg-convert) is a build requirement.
+
+%global appcrate regolith-markdown-app
+%global pdfiumdir /usr/lib/regolith
+
+Name:           regolith
+Version:        0.4.0
+Release:        1%{?dist}
+Summary:        A local-first Markdown notebook with live blocks
+
+License:        GPL-3.0-or-later AND OFL-1.1 AND BSD-3-Clause AND Apache-2.0
+Source0:        regolith-%{version}.tar.gz
+Source1:        libpdfium.so
+ExclusiveArch:  x86_64 aarch64
+
+BuildRequires:  cargo
+BuildRequires:  rust >= 1.94
+BuildRequires:  python3
+BuildRequires:  librsvg2-tools
+BuildRequires:  pkgconf-pkg-config
+Requires:       libxkbcommon
+Requires:       fontconfig
+Requires:       freetype
+
+%description
+Regolith keeps plain Markdown files in a folder and adds live-preview editing,
+links, tasks, search, git-backed history, PDFs and images. The interface is
+terminal-inspired and vector-only. The PDF engine is PDFium when its library
+is present and the bundled hayro renderer otherwise.
+
+%prep
+%autosetup -n regolith-%{version}
+
+%build
+# `window` is the feature that pulls in GPUI's X11/Wayland/font-kit backends and
+# the PDF backends (crates/app/Cargo.toml); without it the binary is headless.
+cargo build --release -p %{appcrate} --features window
+python3 scripts/gen_icons.py
+test -f THIRD_PARTY_NOTICES.md || {
+    echo "THIRD_PARTY_NOTICES.md is missing: run scripts/gen_notices.py before making the tarball" >&2
+    exit 1
+}
+
+%install
+install -Dpm 0755 target/release/regolith %{buildroot}%{_bindir}/regolith
+# pdfium_backend.rs looks next to the executable first; this symlink lets the binary stay in %{_bindir}.
+ln -s %{pdfiumdir}/libpdfium.so %{buildroot}%{_bindir}/libpdfium.so
+install -Dpm 0755 %{SOURCE1} %{buildroot}%{pdfiumdir}/libpdfium.so
+install -Dpm 0644 fixtures/pdf-corpus/PDFIUM-LICENSE.txt %{buildroot}%{pdfiumdir}/PDFIUM-LICENSE.txt
+
+install -Dpm 0644 packaging/linux/regolith.desktop %{buildroot}%{_datadir}/applications/regolith.desktop
+# Must match SIZES in scripts/gen_icons.py (also checked by packaging/linux/check_packages.py).
+for size in 16 24 32 48 64 128 256 512; do
+    install -Dpm 0644 \
+        packaging/linux/icons/hicolor/${size}x${size}/apps/regolith.png \
+        %{buildroot}%{_datadir}/icons/hicolor/${size}x${size}/apps/regolith.png
+done
+install -Dpm 0644 packaging/linux/icons/hicolor/scalable/apps/regolith.svg \
+    %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/regolith.svg
+
+install -Dpm 0644 LICENSE-GPL-3.0-or-later %{buildroot}%{_datadir}/doc/regolith/LICENSE-GPL-3.0-or-later
+install -Dpm 0644 crates/app-ui/assets/fonts/LICENSE-Inter.txt %{buildroot}%{_datadir}/doc/regolith/LICENSE-Inter.txt
+install -Dpm 0644 THIRD_PARTY_NOTICES.md %{buildroot}%{_datadir}/doc/regolith/THIRD_PARTY_NOTICES.md
+
+%post
+update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
+gtk-update-icon-cache -q -t -f %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
+
+%postun
+update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
+gtk-update-icon-cache -q -t -f %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
+
+%files
+%license %{_datadir}/doc/regolith/LICENSE-GPL-3.0-or-later
+%license %{_datadir}/doc/regolith/LICENSE-Inter.txt
+%license %{_datadir}/doc/regolith/THIRD_PARTY_NOTICES.md
+%license %{pdfiumdir}/PDFIUM-LICENSE.txt
+%{_bindir}/regolith
+%{_bindir}/libpdfium.so
+%{_datadir}/applications/regolith.desktop
+%{_datadir}/icons/hicolor/*/apps/regolith.png
+%{_datadir}/icons/hicolor/scalable/apps/regolith.svg
+%dir %{pdfiumdir}
+%{pdfiumdir}/libpdfium.so
+
+%changelog
+* Sun Nov 22 2026 Blended Sigmoid - 0.4.0-1
+- Linux package: built binary, desktop entry, icons, licences and PDFium library.

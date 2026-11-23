@@ -88,13 +88,9 @@ impl Graph for GraphImpl {
             {
                 return false;
             }
-            if !filter.tags.is_empty()
+            !(!filter.tags.is_empty()
                 && n.kind == NodeKind::Note
-                && !n.tags.iter().any(|t| filter.tags.contains(t))
-            {
-                return false;
-            }
-            true
+                && !n.tags.iter().any(|t| filter.tags.contains(t)))
         };
         let mut nodes: Vec<Node> = self.nodes.iter().filter(|n| keep(n)).cloned().collect();
         let kept: std::collections::HashSet<&str> = nodes.iter().map(|n| n.id.as_str()).collect();

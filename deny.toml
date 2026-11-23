@@ -1,5 +1,5 @@
 # License and advisory policy for the whole workspace (ARCHITECTURE_AND_DESIGN.md 11.1).
-# UNTESTED: written without running cargo-deny. Run `cargo deny check` and fix on first use.
+# Run with `scripts/check-licenses.sh` (or `cargo deny --config deny.toml check`); first run 2026-11-22.
 [graph]
 all-features = true
 

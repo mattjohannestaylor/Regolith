@@ -3,11 +3,13 @@
 //! link questions. Nothing here names a renderer, so the backend can change without touching the viewer (D7, D56).
 //! The window draws what [`PdfView`] says: which pages are visible, at what zoom, and what the failure was.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use regolith_markdown_pdf_core::{
-    FitMode, PageCache, PageImage, PageKey, PdfBackend, PdfDocument, PdfError, fit_zoom,
-    new_page_cache, visible_pages,
+    FitMode, PageCache, PageImage, PageKey, PageLink, PdfBackend, PdfDocument, PdfError, RectF,
+    TextRun, caret_at_point, find_in_text_layer, fit_zoom, link_at_point, new_page_cache,
+    selected_text as text_of_range, selection_rects, visible_pages,
 };
 
 /// The vertical gap between pages, in zoomed layout units `[A]`.
@@ -49,8 +51,34 @@ impl PdfFailure {
 }
 
 /// The state of one open PDF: the document, its layout, and its pages in the cache.
+/// One place a search found its text (REQ-PDF-2): the page (from 0), the characters of that page's text, and the
+/// rectangles to colour, in points from the top left of the page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PdfHit {
+    pub page: usize,
+    pub range: Range<usize>,
+    pub rects: Vec<RectF>,
+}
+
+/// A selection on one page, as the caret positions where it was started and where it is now (REQ-PDF-2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PdfSelection {
+    page: usize,
+    anchor: usize,
+    caret: usize,
+}
+
 pub struct PdfView {
     doc: Option<Box<dyn PdfDocument>>,
+    /// The text of each page that has been asked for, kept so a drag does not read the page again (REQ-PDF-2).
+    texts: HashMap<usize, Vec<TextRun>>,
+    /// The links of each page that has been asked for.
+    links: HashMap<usize, Vec<PageLink>>,
+    /// The last search: its text, what it found in page order, and which find is the current one.
+    query: String,
+    hits: Vec<PdfHit>,
+    current: usize,
+    selection: Option<PdfSelection>,
     /// Page sizes in points, at 100 %.
     sizes: Vec<(f32, f32)>,
     zoom: f32,
@@ -68,6 +96,12 @@ impl PdfView {
     pub fn open(backend: &dyn PdfBackend, bytes: &[u8], password: Option<&str>) -> PdfView {
         let mut view = PdfView {
             doc: None,
+            texts: HashMap::new(),
+            links: HashMap::new(),
+            query: String::new(),
+            hits: Vec::new(),
+            current: 0,
+            selection: None,
             sizes: Vec::new(),
             zoom: 1.0,
             scroll_top: 0.0,
@@ -102,6 +136,37 @@ impl PdfView {
     /// The scale factor the pages are rasterised at (REQ-WIN-11).
     pub fn device_scale(&self) -> f32 {
         self.device_scale
+    }
+
+    /// The page whose top is nearest the viewport: the page a page-edit action acts on (item 17).
+    pub fn editing_page(&self) -> usize {
+        self.visible().start.min(self.sizes.len().saturating_sub(1))
+    }
+
+    /// Rotate the page a page-edit action acts on, then drop every cached bitmap and text run for the document so
+    /// the next frame renders the new orientation (item 17).
+    pub fn rotate_page(&mut self, page: usize, degrees: i32) -> Result<(), PdfError> {
+        let Some(doc) = self.doc.as_mut() else {
+            return Err(PdfError::Damaged("no PDF is open".to_string()));
+        };
+        doc.rotate_page(page as u32, degrees)?;
+        if let Some(size) = self.sizes.get_mut(page)
+            && degrees.rem_euclid(180) == 90
+        {
+            *size = (size.1, size.0);
+        }
+        self.texts.clear();
+        self.links.clear();
+        self.cache = new_page_cache(crate::pdfview::CACHE_BYTES);
+        Ok(())
+    }
+
+    /// The edited document as bytes, to save as a new file in the vault (item 17).
+    pub fn save_bytes(&self) -> Result<Vec<u8>, PdfError> {
+        self.doc
+            .as_ref()
+            .ok_or_else(|| PdfError::Damaged("no PDF is open".to_string()))?
+            .save_bytes()
     }
 
     /// The number of pages.
@@ -216,6 +281,181 @@ impl PdfView {
         }
     }
 
+    /// The distance from the top of the document to the top of page `page`, in layout units at the current zoom.
+    pub fn page_top(&self, page: usize) -> f32 {
+        self.sizes
+            .iter()
+            .take(page)
+            .map(|&(_, height)| height * self.zoom + PAGE_GAP)
+            .sum()
+    }
+
+    /// The text runs of page `page` (from 0), read once and kept. A page with no text, and a backend with no text
+    /// layer, give none (REQ-PDF-2).
+    pub fn text_runs(&mut self, page: usize) -> &[TextRun] {
+        let doc = self.doc.as_ref();
+        self.texts.entry(page).or_insert_with(|| {
+            doc.and_then(|d| d.text_layer(page as u32).ok())
+                .unwrap_or_default()
+        })
+    }
+
+    /// Looks for `query` on every page, ignoring case, and keeps what it finds in page order. The first find becomes
+    /// the current one. Returns how many there are. An empty query clears the search (REQ-PDF-2).
+    pub fn search(&mut self, query: &str) -> usize {
+        self.query = query.to_string();
+        self.hits.clear();
+        self.current = 0;
+        if query.trim().is_empty() {
+            return 0;
+        }
+        for page in 0..self.sizes.len() {
+            let found: Vec<PdfHit> = {
+                let runs = self.text_runs(page);
+                find_in_text_layer(runs, query)
+                    .into_iter()
+                    .map(|range| PdfHit {
+                        page,
+                        rects: selection_rects(runs, range.clone()),
+                        range,
+                    })
+                    .collect()
+            };
+            self.hits.extend(found);
+        }
+        self.hits.len()
+    }
+
+    /// The text of the last search.
+    pub fn search_query(&self) -> &str {
+        &self.query
+    }
+
+    /// Everything the last search found, in page order.
+    pub fn hits(&self) -> &[PdfHit] {
+        &self.hits
+    }
+
+    /// The current find, when there is one.
+    pub fn current_hit(&self) -> Option<&PdfHit> {
+        self.hits.get(self.current)
+    }
+
+    /// The position of the current find among all of them, from 0.
+    pub fn current_hit_index(&self) -> usize {
+        self.current
+    }
+
+    /// Moves to the next find (or the previous one), going round from the last to the first, and returns it.
+    pub fn step_hit(&mut self, forward: bool) -> Option<&PdfHit> {
+        let count = self.hits.len();
+        if count == 0 {
+            return None;
+        }
+        self.current = if forward {
+            (self.current + 1) % count
+        } else {
+            (self.current + count - 1) % count
+        };
+        self.hits.get(self.current)
+    }
+
+    /// Scrolls so the current find is a little below the top of the view.
+    pub fn scroll_to_current_hit(&mut self) {
+        let Some(hit) = self.hits.get(self.current) else {
+            return;
+        };
+        let inside = hit.rects.first().map_or(0.0, |rect| rect.y) * self.zoom;
+        let target = self.page_top(hit.page) + inside - self.viewport.1 * 0.3;
+        self.scroll_by(target - self.scroll_top);
+    }
+
+    /// Forgets the search.
+    pub fn clear_search(&mut self) {
+        self.query.clear();
+        self.hits.clear();
+        self.current = 0;
+    }
+
+    /// Starts a selection at a point of page `page`, in points from the top left of the page (REQ-PDF-2). A page with
+    /// no text has no selection.
+    pub fn begin_selection(&mut self, page: usize, x: f32, y: f32) {
+        let caret = caret_at_point(self.text_runs(page), x, y);
+        self.selection = caret.map(|caret| PdfSelection {
+            page,
+            anchor: caret,
+            caret,
+        });
+    }
+
+    /// Drags the selection to a point of the same page. A point on another page is ignored.
+    pub fn extend_selection(&mut self, page: usize, x: f32, y: f32) {
+        let Some(selection) = self.selection else {
+            return;
+        };
+        if page != selection.page {
+            return;
+        }
+        if let Some(caret) = caret_at_point(self.text_runs(page), x, y) {
+            self.selection = Some(PdfSelection { caret, ..selection });
+        }
+    }
+
+    /// Whether some text is selected.
+    pub fn has_selection(&self) -> bool {
+        self.selection.is_some_and(|s| s.anchor != s.caret)
+    }
+
+    /// Drops the selection.
+    pub fn clear_selection(&mut self) {
+        self.selection = None;
+    }
+
+    fn selected_range(&self) -> Option<(usize, Range<usize>)> {
+        let selection = self.selection?;
+        Some((
+            selection.page,
+            selection.anchor.min(selection.caret)..selection.anchor.max(selection.caret),
+        ))
+    }
+
+    /// The rectangles of the selection on page `page`, in points from the top left of the page.
+    pub fn selection_rects_on(&mut self, page: usize) -> Vec<RectF> {
+        match self.selected_range() {
+            Some((selected_page, range)) if selected_page == page => {
+                selection_rects(self.text_runs(page), range)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The selected text, as it is copied. `None` when nothing is selected.
+    pub fn selected_text(&mut self) -> Option<String> {
+        let (page, range) = self.selected_range()?;
+        let text = text_of_range(self.text_runs(page), range);
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// The current selection as an annotation's raw parts: the 1-based page, the rectangles in points
+    /// and the text. `None` when nothing (or nothing readable) is selected. Used for highlights (REQ-PDF-2).
+    pub fn selected_for_annotation(&mut self) -> Option<(u32, Vec<RectF>, String)> {
+        let (page, range) = self.selected_range()?;
+        let runs = self.text_runs(page);
+        let rects = selection_rects(runs, range.clone());
+        let text = text_of_range(runs, range);
+        (!rects.is_empty() && !text.is_empty()).then_some((page as u32 + 1, rects, text))
+    }
+
+    /// The link under a point of page `page`, in points from the top left of the page (REQ-PDF-2).
+    pub fn link_at(&mut self, page: usize, x: f32, y: f32) -> Option<PageLink> {
+        let doc = self.doc.as_ref()?;
+        let links = self
+            .links
+            .entry(page)
+            .or_insert_with(|| doc.links(page as u32));
+        link_at_point(links, x, y).cloned()
+    }
+
     fn clamp_scroll(&mut self) {
         let max = (self.total_height() - self.viewport.1).max(0.0);
         self.scroll_top = self.scroll_top.clamp(0.0, max);
@@ -226,7 +466,7 @@ impl PdfView {
 /// reads light on dark without its transparency changing. A trailing partial pixel is dropped.
 pub fn dark_invert(rgba: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(rgba.len() - rgba.len() % 4);
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         out.extend_from_slice(&[255 - px[0], 255 - px[1], 255 - px[2], px[3]]);
     }
     out

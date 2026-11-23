@@ -578,6 +578,15 @@ pub trait Session {
         direction: DayDirection,
     ) -> Result<Option<OpenedNote>, WorkspaceError>;
 
+    /// Open the weekly note for the ISO week containing `date`, or for today when `None` (item 15). If it does not
+    /// exist yet, the document is an unsaved new note pre-filled from the daily template, and nothing is written
+    /// until the first edit or an explicit save. Calling it again gives the same document.
+    fn open_weekly_note(
+        &mut self,
+        window: WindowId,
+        date: Option<CivilDate>,
+    ) -> Result<OpenedNote, WorkspaceError>;
+
     /// The notes in the template folder, sorted by path (REQ-TPL-1). A missing folder is an empty list.
     fn templates(&self) -> Result<Vec<VaultPath>, WorkspaceError>;
 

@@ -1,0 +1,76 @@
+"""Tests of the pure parts of the XTEST capture harness (no compositor needed).
+
+    python3 -m unittest scripts.test_x11_capture
+"""
+
+import pathlib
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import x11_capture as x  # noqa: E402
+
+
+class Result:
+    def __init__(self, stdout="", returncode=0):
+        self.stdout = stdout
+        self.returncode = returncode
+
+
+class X11CaptureTests(unittest.TestCase):
+    def test_xwayland_is_enabled_because_xtest_is_an_x11_extension(self):
+        config = x.sway_config()
+        self.assertIn("xwayland enable", config)
+        self.assertIn("HEADLESS-1", config)
+        self.assertNotIn("xwayland disable", config)
+
+    def test_actions_are_parsed_with_optional_capture_names(self):
+        self.assertEqual(x.parse_action("click:1070,44"), ("click", "click-1070-44", 1070, 44))
+        self.assertEqual(x.parse_action("click:218,89=dark"), ("click", "dark", 218, 89))
+        self.assertEqual(x.parse_action("drag:1,2,3,4=pan"), ("drag", "pan", 1, 2, 3, 4))
+        self.assertEqual(x.parse_action("type:Rich=filtered"), ("type", "filtered", "Rich"))
+        with self.assertRaises(ValueError):
+            x.parse_action("bogus:1")
+
+    def test_the_display_is_the_candidate_with_the_headless_geometry(self):
+        seen = []
+
+        def run(args, env=None):
+            seen.append(env["DISPLAY"])
+            return Result("1280 720" if env["DISPLAY"] == ":2" else "1920 1080")
+
+        self.assertEqual(x.xwayland_display(run, "xdotool"), ":2")
+        self.assertEqual(seen, [":0", ":1", ":2"])
+
+    def test_the_display_reports_failure_when_no_candidate_matches(self):
+        self.assertIsNone(x.xwayland_display(lambda args, env=None: Result("1 1"), "xdotool"))
+
+    def test_the_app_uses_the_x11_backend_in_a_private_state_dir(self):
+        with tempfile.TemporaryDirectory(dir=x.TMP_ROOT) as tmp:
+            env = x.app_environment({"WAYLAND_DISPLAY": "wayland-1", "XAUTHORITY": "/host/auth"},
+                                    ":2", pathlib.Path(tmp), "/path/to/libpdfium.so")
+            self.assertNotIn("WAYLAND_DISPLAY", env)
+            self.assertNotIn("WAYLAND_SOCKET", env)
+            self.assertEqual(env["DISPLAY"], ":2")
+            self.assertEqual(env["XDG_STATE_HOME"], tmp)
+            self.assertEqual(env["REGOLITH_PDFIUM"], "/path/to/libpdfium.so")
+
+    def test_every_scenario_action_parses(self):
+        for name, actions in x.SCENARIOS.items():
+            for action in actions:
+                with self.subTest(scenario=name, action=action):
+                    verb = x.parse_action(action)[0]
+                    self.assertIn(verb, {"click", "clickright", "drag", "key", "type", "wait"})
+
+    def test_scenario_actions_substitute_the_print_destination(self):
+        dest = pathlib.Path("/workspace/tmp/print-dest")
+        actions = x.scenario_actions("print", dest)
+        typed = [action for action in actions if action[0] == "type"]
+        self.assertEqual(typed, [("type", "destination-typed", f"{dest}/")])
+        self.assertTrue(any(action[0] == "key" and action[2] == "Return" for action in actions))
+        self.assertTrue(any(action[1] == "select-folder" for action in actions))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -20,7 +20,7 @@ use regolith_markdown_pdf_core::{
     PathSeg, PdfFont, PdfOp, PdfPage, PdfRgb, PdfWriteError, PdfWriter,
 };
 use regolith_markdown_render_diagrams::html::{Color, parse_color};
-use regolith_markdown_render_diagrams::{DrawOp, Face, HtmlLayout, Theme};
+use regolith_markdown_render_diagrams::{DrawOp, Face, HtmlLayout, Theme, glyph_em};
 
 use crate::print::{PrintBlock, PrintKind, PrintSetup, paginate};
 
@@ -28,8 +28,6 @@ use crate::print::{PrintBlock, PrintKind, PrintSetup, paginate};
 const LINE_GAP: f32 = 1.35;
 /// Average glyph width of the proportional face, as a multiple of the size (the layout's estimate).
 const GLYPH: f32 = 0.52;
-/// Width of the space, as a multiple of the size.
-const SPACE: f32 = 0.28;
 /// Default size of body text in points.
 pub const BODY_SIZE: f32 = 11.0;
 
@@ -561,7 +559,7 @@ impl Walk {
                 let v = attr(e, "points").map(numbers).unwrap_or_default();
                 if v.len() >= 4 {
                     let mut segs = Vec::new();
-                    for (k, p) in v.chunks_exact(2).enumerate() {
+                    for (k, p) in v.as_chunks::<2>().0.iter().enumerate() {
                         let (x, y) = self.map(p[0], p[1]);
                         segs.push(if k == 0 {
                             PathSeg::Move(x, y)
@@ -667,20 +665,22 @@ pub fn svg_drawing(svg: &str, theme: &Theme) -> Result<SvgDrawing, String> {
     })
 }
 
-/// Wrap text into lines that fit `max_w`, using the layout's glyph estimate.
+/// Wrap text into lines that fit `max_w`, measured with Inter's own glyph widths, the font the print writer draws with
+/// (D125, D126).
 pub fn wrap(text: &str, size: f32, max_w: f32) -> Vec<String> {
+    let space = glyph_em(' ', false) * size;
     let mut lines = Vec::new();
     let mut cur = String::new();
     let mut cur_w = 0.0f32;
     for word in text.split_whitespace() {
-        let ww = word.chars().count() as f32 * size * GLYPH;
-        if !cur.is_empty() && cur_w + size * SPACE + ww > max_w {
+        let ww = word.chars().map(|c| glyph_em(c, false)).sum::<f32>() * size;
+        if !cur.is_empty() && cur_w + space + ww > max_w {
             lines.push(std::mem::take(&mut cur));
             cur_w = 0.0;
         }
         if !cur.is_empty() {
             cur.push(' ');
-            cur_w += size * SPACE;
+            cur_w += space;
         }
         cur.push_str(word);
         cur_w += ww;

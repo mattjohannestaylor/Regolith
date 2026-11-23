@@ -26,7 +26,7 @@ use regolith_markdown_app_ui::{
     graph_scene, missing_palette_tokens, node_radius, slash_items, toolbar_items,
 };
 use regolith_markdown_app_ui::{
-    save_theme_choice_at, saved_theme_at, settings_with_theme, starts_dark, theme_setting,
+    one_line, save_theme_choice_at, saved_theme_at, settings_with_theme, starts_dark, theme_setting,
 };
 use regolith_markdown_editor_core::EditorMode;
 use regolith_markdown_graph::{Edge, EdgeKind, GraphData, Node, NodeKind, Point, Positions};
@@ -1567,13 +1567,10 @@ fn req_cmd_6_c_a_file_sink_writes_a_named_pdf() {
 fn req_blk_17_a_only_the_drawn_kinds_get_views_and_a_view_appears_when_its_drawing_is_done() {
     use regolith_markdown_app_ui::blockviews::{BlockViews, is_drawn_kind};
     use std::time::{Duration, Instant};
-    assert!(is_drawn_kind("rg-query") && !is_drawn_kind("mermaid") && !is_drawn_kind("python"));
+    // Mermaid is now a drawn kind (item 20): its fence is rendered by the diagram service to a sanitized SVG
+    // card, covered by `req_dgm_1_a_mermaid_fence_is_drawn_as_a_vector_card`. Only `python` stays as source text.
+    assert!(is_drawn_kind("rg-query") && is_drawn_kind("mermaid") && !is_drawn_kind("python"));
     let mut views = BlockViews::new("light", Duration::from_secs(30), 16);
-    assert_eq!(
-        views.request("mermaid", "graph TD", 600),
-        None,
-        "mermaid is drawn by the diagram service"
-    );
     let id = views
         .request("rg-html", "<p>hi</p><script>x()</script>", 480)
         .expect("drawn kind");
@@ -2032,7 +2029,7 @@ fn req_grph_7_a_large_graph_turns_off_the_optional_kinds_and_says_so() {
 
 use regolith_markdown_app_ui::pdfview::{PdfFailure, PdfView, dark_invert};
 use regolith_markdown_pdf_core::{
-    OutlineItem, PageImage, PageLink, PdfBackend, PdfDocument, PdfError, TextRun,
+    OutlineItem, PageImage, PageLink, PdfBackend, PdfDocument, PdfError, RectF, TextRun,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -2722,4 +2719,556 @@ fn req_set_2_e_a_saved_dark_starts_dark_and_the_command_line_wins() {
     assert!(!starts_dark(false, Some("auto")));
     assert!(starts_dark(false, Some("dark")));
     assert!(starts_dark(true, Some("light")));
+}
+
+// ---- REQ-PDF-2: text, search, selection and links in the viewer ---------------------------------------
+
+/// A stand-in backend with real text: page 0 has "hello world" and "foo bar", page 1 has "Hello again". Page 0 has one
+/// link to page 1.
+struct TextBackend;
+
+struct TextDoc;
+
+fn text_run(text: &str, x: f32, y: f32, width: f32) -> TextRun {
+    TextRun {
+        text: text.to_string(),
+        rect: RectF {
+            x,
+            y,
+            width,
+            height: 12.0,
+        },
+    }
+}
+
+impl PdfBackend for TextBackend {
+    fn name(&self) -> String {
+        "text".to_string()
+    }
+    fn open(
+        &self,
+        _bytes: &[u8],
+        _password: Option<&str>,
+    ) -> Result<Box<dyn PdfDocument>, PdfError> {
+        Ok(Box::new(TextDoc))
+    }
+}
+
+impl PdfDocument for TextDoc {
+    fn page_count(&self) -> usize {
+        2
+    }
+    fn page_size(&self, _page: u32) -> Option<(f32, f32)> {
+        Some((600.0, 800.0))
+    }
+    fn render(&self, _page: u32, _zoom: f32) -> Result<PageImage, PdfError> {
+        Err(PdfError::Unsupported("drawing".to_string()))
+    }
+    fn text_layer(&self, page: u32) -> Result<Vec<TextRun>, PdfError> {
+        Ok(match page {
+            0 => vec![
+                text_run("hello world", 10.0, 0.0, 110.0),
+                text_run("foo bar", 10.0, 20.0, 70.0),
+            ],
+            _ => vec![text_run("Hello again", 10.0, 0.0, 110.0)],
+        })
+    }
+    fn outline(&self) -> Vec<OutlineItem> {
+        Vec::new()
+    }
+    fn links(&self, page: u32) -> Vec<PageLink> {
+        if page == 0 {
+            vec![PageLink::Internal {
+                rect: RectF {
+                    x: 10.0,
+                    y: 40.0,
+                    width: 50.0,
+                    height: 12.0,
+                },
+                page: 1,
+            }]
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+#[test]
+fn req_pdf_2_e_a_search_finds_every_occurrence_on_every_page_and_stepping_goes_round() {
+    let mut view = PdfView::open(&TextBackend, b"%PDF", None);
+    assert_eq!(view.search("hello"), 2, "one on each page, ignoring case");
+    let pages: Vec<usize> = view.hits().iter().map(|h| h.page).collect();
+    assert_eq!(pages, vec![0, 1]);
+    assert_eq!(
+        view.current_hit().map(|h| h.page),
+        Some(0),
+        "the first find is current"
+    );
+    assert_eq!(view.hits()[0].rects.len(), 1, "a rectangle to colour");
+    assert_eq!(view.step_hit(true).map(|h| h.page), Some(1));
+    assert_eq!(
+        view.step_hit(true).map(|h| h.page),
+        Some(0),
+        "after the last, the first"
+    );
+    assert_eq!(
+        view.step_hit(false).map(|h| h.page),
+        Some(1),
+        "before the first, the last"
+    );
+    assert_eq!(view.search("zzz"), 0);
+    assert!(view.step_hit(true).is_none(), "nothing to step to");
+    assert_eq!(view.search("  "), 0, "a blank search finds nothing");
+    view.search("foo");
+    view.clear_search();
+    assert!(view.hits().is_empty() && view.search_query().is_empty());
+}
+
+#[test]
+fn req_pdf_2_f_a_drag_selects_text_and_the_selection_has_rectangles_and_copies_as_text() {
+    let mut view = PdfView::open(&TextBackend, b"%PDF", None);
+    assert!(!view.has_selection());
+    view.begin_selection(0, 70.0, 5.0); // "hello world", 6 characters in: the start of "world"
+    assert!(!view.has_selection(), "a click alone selects nothing");
+    view.extend_selection(0, 500.0, 5.0); // to the end of the line
+    assert!(view.has_selection());
+    assert_eq!(view.selected_text().as_deref(), Some("world"));
+    assert_eq!(view.selection_rects_on(0).len(), 1);
+    assert!(
+        view.selection_rects_on(1).is_empty(),
+        "no rectangles on another page"
+    );
+    view.extend_selection(0, 40.0, 25.0); // down onto "foo bar", 3 characters in
+    assert_eq!(view.selected_text().as_deref(), Some("world\nfoo"));
+    assert_eq!(
+        view.selection_rects_on(0).len(),
+        2,
+        "a rectangle on each line"
+    );
+    view.extend_selection(1, 20.0, 5.0);
+    assert_eq!(
+        view.selected_text().as_deref(),
+        Some("world\nfoo"),
+        "a point on another page is ignored"
+    );
+    view.clear_selection();
+    assert!(!view.has_selection() && view.selected_text().is_none());
+}
+
+#[test]
+fn req_pdf_2_g_a_click_finds_the_link_under_it_and_a_page_top_is_where_the_pages_before_it_end() {
+    let mut view = PdfView::open(&TextBackend, b"%PDF", None);
+    assert!(matches!(
+        view.link_at(0, 20.0, 45.0),
+        Some(PageLink::Internal { page: 1, .. })
+    ));
+    assert!(view.link_at(0, 500.0, 500.0).is_none());
+    assert!(view.link_at(1, 20.0, 45.0).is_none(), "page 1 has no links");
+    assert_eq!(view.page_top(0), 0.0);
+    assert_eq!(
+        view.page_top(1),
+        800.0 + regolith_markdown_app_ui::pdfview::PAGE_GAP
+    );
+    view.set_zoom(2.0);
+    assert_eq!(
+        view.page_top(1),
+        1600.0 + regolith_markdown_app_ui::pdfview::PAGE_GAP
+    );
+}
+
+#[test]
+fn req_cmd_2_a_a_one_line_text_box_turns_line_breaks_into_spaces_and_changes_nothing_else() {
+    assert_eq!(one_line("a\nb\r\nc"), "a b  c", "a line break is a space");
+    assert_eq!(
+        one_line("  keep  spaces "),
+        "  keep  spaces ",
+        "typed spaces stay"
+    );
+    assert_eq!(one_line(""), "");
+    assert_eq!(
+        one_line("日本語\nテスト"),
+        "日本語 テスト",
+        "not only ASCII"
+    );
+}
+
+#[test]
+fn req_pdf_2_b_a_highlight_is_kept_in_a_sidecar_and_never_written_into_the_pdf() {
+    use regolith_markdown_app_ui::{
+        add_pdf_highlight, annotation_rects, load_pdf_annotations, save_pdf_annotations, sidecar_in,
+    };
+    use regolith_markdown_pdf_core::RectF;
+    use regolith_markdown_vault_core::VaultPath;
+
+    let dir = TempDir::new("pdf-annotations").expect("temp dir");
+    let pdf = VaultPath::new("docs/guide.pdf").expect("path");
+    let sidecar = sidecar_in(dir.path(), &pdf);
+    assert!(!sidecar.exists(), "opening does not write a sidecar");
+
+    let mut annotations = load_pdf_annotations(dir.path(), &pdf).expect("load");
+    assert!(annotations.is_empty());
+    let first = add_pdf_highlight(
+        &mut annotations,
+        3,
+        vec![RectF {
+            x: 10.0,
+            y: 20.0,
+            width: 100.0,
+            height: 12.0,
+        }],
+        "selected words".to_string(),
+    );
+    assert_eq!(first.id, "a1");
+    assert_eq!(first.page, 3);
+    assert_eq!(first.quote.as_deref(), Some("selected words"));
+    assert_eq!(annotation_rects(&first).len(), 1);
+    save_pdf_annotations(dir.path(), &pdf, &annotations).expect("save");
+
+    let again = load_pdf_annotations(dir.path(), &pdf).expect("reload");
+    assert_eq!(again, annotations, "the highlight survives a reload");
+    let second = add_pdf_highlight(&mut annotations, 3, vec![], "more".to_string());
+    assert_eq!(second.id, "a2", "ids are not reused");
+    assert_eq!(
+        load_pdf_annotations(dir.path(), &pdf).unwrap().len(),
+        1,
+        "nothing is written before save"
+    );
+    save_pdf_annotations(dir.path(), &pdf, &annotations).expect("save again");
+    assert_eq!(load_pdf_annotations(dir.path(), &pdf).unwrap().len(), 2);
+    assert_eq!(sidecar.extension().and_then(|e| e.to_str()), Some("json"));
+}
+
+#[test]
+fn req_set_2_auto_follows_the_system_and_a_saved_light_or_dark_wins() {
+    use regolith_markdown_app_model::{ThemeKind, ThemeMode, builtin_themes, select_theme};
+    use regolith_markdown_app_ui::{
+        dark_for, mode_text, saved_theme_mode_at, settings_with_theme_mode, theme_mode,
+    };
+
+    let themes = builtin_themes();
+    let auto = theme_mode(None);
+    assert_eq!(auto, ThemeMode::Auto);
+    assert!(dark_for(auto, true));
+    assert!(!dark_for(auto, false));
+    assert_eq!(
+        select_theme(auto, true, false, &themes).map(|t| t.kind),
+        Some(ThemeKind::Dark)
+    );
+    assert_eq!(
+        select_theme(auto, false, false, &themes).map(|t| t.kind),
+        Some(ThemeKind::Light)
+    );
+    assert_eq!(
+        select_theme(ThemeMode::Dark, false, false, &themes).map(|t| t.kind),
+        Some(ThemeKind::Dark)
+    );
+    assert_eq!(
+        select_theme(ThemeMode::Light, true, false, &themes).map(|t| t.kind),
+        Some(ThemeKind::Light)
+    );
+
+    let settings = settings_with_theme_mode("[appearance]\ntheme = \"light\"\n", auto).unwrap();
+    assert_eq!(theme_mode_from_settings(&settings), ThemeMode::Auto);
+    assert_eq!(mode_text(ThemeMode::Auto), "auto");
+    assert_eq!(mode_text(ThemeMode::Light), "light");
+    assert_eq!(mode_text(ThemeMode::Dark), "dark");
+    assert_eq!(
+        saved_theme_mode_at(Path::new("/no/such/settings.toml")),
+        ThemeMode::Auto
+    );
+}
+
+fn theme_mode_from_settings(text: &str) -> regolith_markdown_app_model::ThemeMode {
+    regolith_markdown_app_ui::theme_mode(regolith_markdown_app_ui::theme_setting(text).as_deref())
+}
+
+#[test]
+fn req_set_2_a_the_colour_selector_offers_the_built_in_themes_and_an_accent() {
+    use regolith_markdown_app_ui::{
+        accent_setting, hex_color, parse_hex_color, settings_with_accent,
+    };
+
+    let themes = regolith_markdown_app_model::builtin_themes();
+    let kinds: Vec<_> = themes.iter().map(|t| t.kind).collect();
+    assert!(kinds.contains(&regolith_markdown_app_model::ThemeKind::Light));
+    assert!(kinds.contains(&regolith_markdown_app_model::ThemeKind::Dark));
+    assert!(kinds.contains(&regolith_markdown_app_model::ThemeKind::HighContrast));
+    let accents: Vec<_> = themes
+        .iter()
+        .filter_map(|t| {
+            t.colors
+                .iter()
+                .find(|(n, _)| n == "accent")
+                .map(|(_, c)| *c)
+        })
+        .collect();
+    assert!(
+        !accents.is_empty(),
+        "the built-in themes supply the swatches"
+    );
+
+    let red = parse_hex_color("#ff0000").unwrap();
+    assert_eq!(hex_color(red), "#ff0000");
+    let text = settings_with_accent("appearance.theme = \"dark\"\n", Some(red)).unwrap();
+    assert_eq!(accent_setting(&text), Some(red));
+    assert_eq!(
+        accent_setting(&settings_with_accent(&text, None).unwrap()),
+        None
+    );
+}
+
+#[test]
+fn req_grph_1_a_the_text_and_tag_boxes_filter_the_graph_by_name_and_tag() {
+    use regolith_markdown_app_ui::graphfilter::{FilterState, shown_graph};
+
+    let notes = vec![
+        Node {
+            id: "alpha.md".to_string(),
+            kind: NodeKind::Note,
+            label: "Alpha plan".to_string(),
+            tags: vec!["work".to_string()],
+        },
+        Node {
+            id: "beta.md".to_string(),
+            kind: NodeKind::Note,
+            label: "Beta log".to_string(),
+            tags: vec!["home".to_string()],
+        },
+        Node {
+            id: "gamma.md".to_string(),
+            kind: NodeKind::Note,
+            label: "Gamma work".to_string(),
+            tags: vec!["work".to_string(), "home".to_string()],
+        },
+    ];
+    let data = GraphData {
+        nodes: notes,
+        edges: Vec::new(),
+    };
+    let by_name = FilterState {
+        text: "plan".to_string(),
+        ..FilterState::new()
+    };
+    let (shown, _) = shown_graph(&data, data.nodes.len(), &by_name, 10_000);
+    assert_eq!(
+        shown
+            .nodes
+            .iter()
+            .map(|n| n.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["alpha.md"]
+    );
+
+    // A comma-separated tag list keeps a note with any one of the tags.
+    let by_tag = FilterState {
+        tags: "home, work"
+            .split(',')
+            .map(str::trim)
+            .map(str::to_string)
+            .collect(),
+        ..FilterState::new()
+    };
+    let (shown, _) = shown_graph(&data, data.nodes.len(), &by_tag, 10_000);
+    let ids: Vec<&str> = shown.nodes.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(ids, vec!["alpha.md", "beta.md", "gamma.md"]);
+
+    let one_tag = FilterState {
+        tags: vec!["home".to_string()],
+        ..FilterState::new()
+    };
+    let (shown, _) = shown_graph(&data, data.nodes.len(), &one_tag, 10_000);
+    assert_eq!(
+        shown
+            .nodes
+            .iter()
+            .map(|n| n.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["beta.md", "gamma.md"]
+    );
+}
+
+#[test]
+fn req_cmd_2_a_the_overlay_rows_carry_what_a_choice_needs() {
+    use regolith_markdown_app_model::{new_keymap, new_registry};
+    use regolith_markdown_app_ui::overlays::{OverlayRow, command_rows, move_selection};
+    use regolith_markdown_app_ui::{block_insert_commands, slash_items};
+
+    let mut registry = new_registry();
+    for spec in block_insert_commands() {
+        registry.register(spec, Box::new(|_surface| {})).unwrap();
+    }
+    let specs = registry.commands();
+    let keymap = new_keymap(&specs.into_iter().cloned().collect::<Vec<_>>(), &[]);
+    let items = slash_items(
+        "chart",
+        registry.as_ref(),
+        keymap.as_ref(),
+        &regolith_markdown_app_model::Context::default(),
+    );
+    let rows = command_rows(&items);
+    assert!(!rows.is_empty());
+    assert!(
+        rows.iter()
+            .all(|r| matches!(r, OverlayRow::Command { id, .. } if id.starts_with("block.")))
+    );
+    assert_eq!(rows.len(), 1, "only the chart block matches 'chart'");
+    assert_eq!(move_selection(0, 1, rows.len()), 0, "one row cannot move");
+    assert_eq!(move_selection(0, 1, 3), 1);
+}
+
+// ---- REQ-DGM-1: a Mermaid fence is shown as a vector card in the window (item 20) -----------------------------
+
+/// The remaining clause of REQ-DGM-1: Mermaid renders to SVG and the *window draws it*, as a vector picture with a
+/// text alternative, not a rasterised cache. Gated on `window`, which compiles the real Mermaid backend in.
+#[cfg(feature = "window")]
+#[test]
+fn req_dgm_1_a_mermaid_fence_is_drawn_as_a_vector_card() {
+    use regolith_markdown_app_ui::blockviews::BlockViews;
+    use std::time::Instant;
+
+    let mut views = BlockViews::new("light", Duration::from_secs(10), 16);
+    let id = views
+        .request(
+            "mermaid",
+            "flowchart LR\n  A[Start] --> B{Choice}\n  B --> C[End]",
+            600,
+        )
+        .expect("a mermaid fence is a drawn kind");
+    views.take_new_requests();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while views.pump(Instant::now()).is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let card = views.card(&id).expect("the mermaid card exists");
+    assert!(card.ready, "the card finished drawing");
+    let svg = card
+        .picture
+        .as_deref()
+        .expect("a vector picture, not a bitmap cache");
+    assert!(svg.contains("<svg"), "the card holds an SVG document");
+    assert!(!svg.contains("data:image/png"), "no embedded bitmap");
+    assert!(
+        svg.contains("Start") && svg.contains("Choice"),
+        "the diagram's nodes are drawn"
+    );
+    assert!(
+        card.alt.contains("Mermaid diagram"),
+        "the card has a text alternative: {}",
+        card.alt
+    );
+}
+
+// ---- REQ-QRY-14: roles and announced counts for query cards in the window (item 27) ---------------------------
+
+/// The remaining clause of REQ-QRY-14: the window's block card maps a query's role word to the matching
+/// accessibility role, and carries the row/column counts in its label so a screen reader announces them. The typed
+/// rows and the count strings themselves are tested in `crates/blocks/tests/acceptance.rs`.
+#[cfg(feature = "window")]
+#[test]
+fn req_qry_14_query_cards_have_list_table_and_count_roles_with_labels() {
+    use gpui::Role;
+    use regolith_markdown_app_ui::window::accessible_role;
+
+    assert_eq!(accessible_role("list"), Role::List);
+    assert_eq!(accessible_role("table"), Role::Table);
+    assert_eq!(accessible_role("status"), Role::Status);
+    assert_eq!(accessible_role("alert"), Role::Alert);
+    assert_eq!(accessible_role("img"), Role::Image);
+}
+
+// ---- REQ-VLT-16: cross-vault links (item 16) ---------------------------------------------------------------
+
+/// A link addressed to a registered alias resolves inside that vault and reads the target without touching the
+/// current vault. Ambiguous names are not guessed, and an unregistered alias stays local.
+#[test]
+fn req_vlt_16_cross_vault_links_resolve_and_open_read_only() {
+    use regolith_markdown_app_ui::crossvault::{self, VaultRegistry};
+
+    let base = std::path::PathBuf::from("/workspace/tmp")
+        .join(format!("regolith-req-vlt-16-{}", std::process::id()));
+    let other = base.join("other");
+    let current = base.join("current");
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::create_dir_all(&current).unwrap();
+    std::fs::write(current.join("Note.md"), "[[other:Friend]]\n").unwrap();
+    std::fs::write(other.join("Friend.md"), "# Friend\n\nFrom another vault.\n").unwrap();
+
+    let vaults = VaultRegistry::from_specs(&[&format!("other={}", other.display())]);
+    assert_eq!(
+        crossvault::split_target("other:Friend", &vaults),
+        Some(("other", "Friend"))
+    );
+    assert_eq!(crossvault::split_target("local:Friend", &vaults), None);
+
+    let target =
+        crossvault::resolve_note(&other, "Friend").expect("resolve the other vault's note");
+    assert_eq!(target, other.join("Friend.md"));
+    let text = std::fs::read_to_string(&target).unwrap();
+    assert!(text.contains("From another vault."));
+    // The link resolved by reading only: the source note is unchanged.
+    assert_eq!(
+        std::fs::read_to_string(current.join("Note.md")).unwrap(),
+        "[[other:Friend]]\n"
+    );
+
+    std::fs::create_dir_all(other.join("dup")).unwrap();
+    std::fs::write(other.join("dup/Friend.md"), "duplicate\n").unwrap();
+    assert_eq!(
+        crossvault::resolve_note(&other, "dup/Friend.md"),
+        Some(other.join("dup/Friend.md")),
+        "an exact relative path still wins"
+    );
+    assert_eq!(
+        crossvault::resolve_note(&other, "Friend.md"),
+        Some(other.join("Friend.md"))
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// ---- REQ-ED-14: Vim modal editing (item 14) ---------------------------------------------------------------
+
+/// The mode table is a real state machine in `editor-engine`, not a set of key bindings that happen to look like
+/// Vim: insert mode passes typing through, Escape returns to normal, and normal-mode commands produce edits the
+/// host applies to the editor's own buffer (so undo and autosave still work).
+#[cfg(feature = "window")]
+#[test]
+fn req_ed_14_vim_modal_editing_state_machine() {
+    use regolith_markdown_editor_engine::vim::{VimAction, VimMode, VimState};
+
+    let mut vim = VimState::new();
+    assert_eq!(vim.mode, VimMode::Normal);
+    assert_eq!(
+        vim.handle("i", "hello", (0, 0)),
+        VimAction::ModeChanged(VimMode::Insert)
+    );
+    assert_eq!(vim.handle("h", "hello", (0, 0)), VimAction::PassThrough);
+    assert_eq!(
+        vim.handle("escape", "hello", (0, 0)),
+        VimAction::ModeChanged(VimMode::Normal)
+    );
+    assert_eq!(
+        vim.handle("x", "hello", (0, 0)),
+        VimAction::Replace {
+            range: 0..1,
+            text: String::new(),
+            yank: false,
+        }
+    );
+    assert_eq!(vim.register, "h");
+    assert_eq!(
+        vim.handle("p", "ello", (0, 0)),
+        VimAction::Replace {
+            range: 1..1,
+            text: "h".into(),
+            yank: false,
+        }
+    );
+    vim.handle("v", "hello", (0, 0));
+    assert_eq!(vim.mode, VimMode::Visual);
+    assert_eq!(
+        vim.handle("escape", "hello", (0, 1)),
+        VimAction::Move { anchor: 1, head: 1 }
+    );
+    assert_eq!(vim.mode, VimMode::Normal);
 }

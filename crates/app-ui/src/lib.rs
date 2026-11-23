@@ -14,6 +14,7 @@ pub mod blockviews;
 mod catalog;
 pub mod clock;
 pub mod contract;
+pub mod crossvault;
 mod filetree;
 pub mod foldstore;
 mod fonts;
@@ -23,6 +24,7 @@ mod icons;
 mod motion;
 mod outline;
 pub mod panes;
+mod pdfannotations;
 pub mod pdfview;
 mod print;
 pub mod printing;
@@ -30,14 +32,21 @@ mod rasterpolicy;
 mod shell;
 pub mod sync;
 pub mod tabs;
+pub mod trash;
 // Only the window build draws the graph; the headless build still compiles it and runs its unit tests.
 mod graphnav;
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
 mod graphview;
 mod templates;
 #[cfg(feature = "window")]
-mod window;
+pub mod window;
 
+#[cfg(feature = "window")]
+mod bundled;
+mod oneline;
+pub mod overlays;
+#[cfg(feature = "window")]
+mod textbox;
 mod themepref;
 
 pub use applog::{
@@ -52,13 +61,26 @@ pub use graphnav::*;
 pub use i18nscan::audit_hardcoded_ui_strings;
 pub use icons::*;
 pub use motion::*;
+pub use oneline::one_line;
 pub use outline::*;
+pub use pdfannotations::{
+    add_highlight as add_pdf_highlight, annotation_rects, load as load_pdf_annotations,
+    save as save_pdf_annotations, sidecar_in,
+};
 pub use print::*;
 pub use rasterpolicy::*;
 pub use templates::*;
+#[cfg(feature = "window")]
+pub use textbox::{TextBox, TextBoxEvent};
 pub use themepref::{
-    save_theme_choice, save_theme_choice_at, saved_theme, saved_theme_at, settings_with_theme,
-    starts_dark, theme_setting,
+    AUTOSAVE_KEY, DEFAULT_AUTOSAVE_MS, DEFAULT_TRASH_TTL_SECS, OCR_DETECTION_KEY, OCR_ENABLED_KEY,
+    OCR_RECOGNITION_KEY, OcrSettings, TRASH_TTL_KEY, VIM_KEY, accent_setting, autosave_ms,
+    dark_for, hex_color, high_contrast_setting, mode_text, ocr_settings, parse_hex_color,
+    save_accent, save_high_contrast, save_theme_choice, save_theme_choice_at, save_theme_mode,
+    save_theme_mode_at, saved_accent, saved_high_contrast, saved_theme, saved_theme_at,
+    saved_theme_mode, saved_theme_mode_at, set_autosave_ms, set_ocr_settings, set_trash_ttl_secs,
+    set_vim_enabled, settings_with_accent, settings_with_theme, settings_with_theme_mode,
+    starts_dark, theme_mode, theme_setting, trash_ttl_secs, vim_enabled,
 };
 
 #[cfg(feature = "window")]

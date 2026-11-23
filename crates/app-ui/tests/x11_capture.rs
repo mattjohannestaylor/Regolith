@@ -1,0 +1,1521 @@
+//! Drive the real window's *mouse* controls in a Podman container (D137, D138; rule 6: look at the
+//! rendering, do not just assert it). Wayland has no way for one compositor to inject input into
+//! another compositor's seat and the container has no `/dev/uinput`, so the harness starts sway with
+//! Xwayland, runs GPUI on its X11 backend and uses xdotool's XTEST extension for clicks.
+//!
+//! Opt in with `--features x11-capture`; the normal workspace suite stays headless.
+//!
+//! ```text
+//! cargo build -p regolith-markdown-app --features window
+//! cargo test -p regolith-markdown-app-ui --features x11-capture --test x11_capture -- --nocapture
+//! ```
+//!
+//! Set XDOTOOL_BIN if xdotool is not on PATH. The pictures, manifest and app/sway logs go to
+//! `Logs/<run>/x11-screenshots/`; open them to check what the click actually did.
+#![cfg(feature = "x11-capture")]
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn out_dir() -> PathBuf {
+    let logs = std::env::var_os("REGOLITH_LOG_DIR")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root().join("Logs"));
+    let run = std::env::var("REGOLITH_RUN")
+        .ok()
+        .filter(|r| !r.is_empty())
+        .unwrap_or_else(|| "unlogged".to_string());
+    logs.join(run).join("x11-screenshots")
+}
+
+#[test]
+fn xtest_clicks_open_the_appearance_bar_and_the_graph() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first: cargo build -p regolith-markdown-app --features window \
+         (or set REGOLITH_APP_BIN); looked at {}",
+        app.display()
+    );
+    let out = out_dir();
+    let mut command = Command::new("python3");
+    command
+        .args([
+            root.join("scripts/x11_capture.py").as_os_str(),
+            "--out".as_ref(),
+            out.as_os_str(),
+            "--vault".as_ref(),
+            root.join("test-vault").as_os_str(),
+            "--app".as_ref(),
+            app.as_os_str(),
+            "--scenario".as_ref(),
+            "smoke".as_ref(),
+        ])
+        .current_dir(&root);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command.output().expect("run the XTEST capture harness");
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    println!("{stdout}{stderr}");
+    assert!(
+        run.status.success(),
+        "the XTEST capture failed. Install sway with scripts/install_headless_sway.sh and \
+         grim and xdotool from the distribution."
+    );
+
+    let read = |name: &str| {
+        let path = out.join(format!("{name}.png"));
+        assert!(path.is_file(), "{} was not captured", path.display());
+        let bytes = std::fs::read(&path).expect("read the PNG");
+        assert!(bytes.len() > 2000, "{} is nearly blank", path.display());
+        bytes
+    };
+    for name in [
+        "00-before",
+        "appearance-open",
+        "dark",
+        "light",
+        "graph-open",
+        "graph-filters",
+    ] {
+        read(name);
+    }
+    // A click really reached the window: the theme changed and the graph button was logged.
+    assert_ne!(
+        read("00-before"),
+        read("appearance-open"),
+        "clicking Appearance did not change the screen"
+    );
+    assert_ne!(
+        read("dark"),
+        read("light"),
+        "clicking the theme buttons did not change the screen"
+    );
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    assert!(
+        logs.iter().any(|log| log.contains("theme    dark")),
+        "the app log has no dark theme; the Appearance click did not reach the window"
+    );
+    assert!(
+        logs.iter().any(|log| log.contains("click    graph button")),
+        "the app log has no graph click; the pointer did not reach the header"
+    );
+    assert!(out.join("sway.log").is_file(), "sway's log was not kept");
+    assert!(out.join("manifest.json").is_file(), "no capture manifest");
+}
+
+#[test]
+fn a_notes_ctrl_c_copies_from_the_editor_not_from_the_pdf_view() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-editing");
+    let run = Command::new("python3")
+        .args([
+            root.join("scripts/x11_capture.py").as_os_str(),
+            "--out".as_ref(),
+            out.as_os_str(),
+            "--vault".as_ref(),
+            root.join("test-vault").as_os_str(),
+            "--app".as_ref(),
+            app.as_os_str(),
+            "--scenario".as_ref(),
+            "editing".as_ref(),
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST capture harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the editing capture failed");
+
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    for marker in [
+        "zorite_editor::Undo",
+        "zorite_editor::Redo",
+        "zorite_editor::Copy",
+        "zorite_editor::Paste",
+    ] {
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "the app never resolved {marker}; editor keys were shadowed. Log: {logs:?}"
+        );
+    }
+    assert!(
+        !logs
+            .iter()
+            .any(|log| log.contains("resolved ctrl-c -> regolith::CopyPdfSelection")),
+        "ctrl-c in a note still stole the PDF binding"
+    );
+    let manifest = std::fs::read_to_string(out.join("manifest.json")).expect("read the manifest");
+    assert!(
+        manifest.contains("\"clipboard\":") && !manifest.contains("\"clipboard\": \"\""),
+        "no text reached the clipboard: {manifest}"
+    );
+    let read = |name: &str| std::fs::read(out.join(format!("{name}.png"))).expect("read the PNG");
+    assert_ne!(
+        read("replaced"),
+        read("paste"),
+        "pasting the copied note back did not change the screen"
+    );
+}
+
+/// Split page is reachable from the View menu, switches panes and closes again (item 10). The capture also guards
+/// the dropdown painting above the panes: every menu row must be clickable.
+#[test]
+fn view_menu_splits_switches_and_closes_a_pane() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-split");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "split".as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the split capture failed");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    for marker in [
+        "click    menu item Split right",
+        "pane     split",
+        "click    menu item Close split",
+        "pane     split closed",
+    ] {
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
+    assert!(out.join("two-panes.png").is_file());
+    assert!(out.join("one-pane.png").is_file());
+}
+
+/// The Properties panel lists frontmatter and applies a targeted edit (item 23). The capture selects the `title`
+/// property, replaces its value and submits with Enter; the app log shows exactly that property was edited.
+#[test]
+fn properties_panel_edits_one_frontmatter_value() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-properties");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "properties".as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the properties capture failed");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    for marker in [
+        "properties opened the properties panel",
+        "properties edited title",
+    ] {
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
+    assert!(out.join("applied.png").is_file());
+}
+
+/// The template picker is reachable and inserts a real template (item 24). The orphaned `templates.rs` module now
+/// has an action, a menu item and a visible picker tab.
+#[test]
+fn template_picker_lists_and_inserts_a_template() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-templates");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "templates".as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the templates capture failed");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    for marker in [
+        "templates opened the template picker",
+        "templates selected template 0",
+        "templates inserted",
+    ] {
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
+    assert!(out.join("inserted.png").is_file());
+}
+
+/// The navigation panels list real vault data (items 21/22/25): backlinks, tags and tasks open as their own tabs.
+#[test]
+fn navigation_panels_show_real_vault_data() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-panels");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "panels".as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the panels capture failed");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    for marker in [
+        "opened a Backlinks tab",
+        "opened a Tags tab",
+        "opened a Tasks tab",
+    ] {
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
+    assert!(out.join("tasks-settled.png").is_file());
+}
+
+/// An attachment opens in its own tab instead of being treated as a note (item 4).
+#[test]
+fn an_attachment_opens_in_its_own_tab() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-attachment");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "attachment".as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the attachment capture failed");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    assert!(
+        logs.iter()
+            .any(|log| log.contains("attachment opened attachments/diagram.svg")),
+        "the attachment did not open in its own tab: {logs:?}"
+    );
+    assert!(out.join("attachment-tab.png").is_file());
+}
+
+/// A real page edit: the visible PDF tab rotates page 1, saves a copy, and the harness checks the bytes it wrote
+/// (item 17). Set REGOLITH_PDFIUM to run it.
+#[test]
+fn pdf_editing_rotates_a_page_and_saves_a_real_copy() {
+    let root = root();
+    let pdfium = std::env::var("REGOLITH_PDFIUM").expect("set REGOLITH_PDFIUM to libpdfium.so");
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-pdf-edit");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "pdf-edit".as_ref(),
+        "--pdfium".as_ref(),
+        Path::new(&pdfium).as_os_str(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the pdf-edit capture failed");
+    let edited = std::fs::read(out.join("pages-edited.pdf")).expect("the saved PDF copy");
+    assert!(edited.starts_with(b"%PDF-"), "the copy is a real PDF");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    for marker in [
+        "pdf      rotated page 1 by 90°",
+        "pdf      saved edited copy pages-edited.pdf",
+    ] {
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
+    assert!(out.join("pdf-rotated.png").is_file());
+}
+
+/// Vim modal editing really changes the note: `i` inserts, Escape returns to normal mode, `x` deletes (item 14).
+#[test]
+fn vim_mode_edits_a_note_with_real_keys() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-vim");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "vim".as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the vim capture failed");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    for marker in [
+        "vim      enabled=true",
+        "vim      i -> ModeChanged(Insert)",
+        "vim      escape -> ModeChanged(Normal)",
+        "vim      x -> Replace",
+    ] {
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
+    assert!(out.join("vim-deleted.png").is_file());
+}
+
+/// Cross-vault links open a note from a registered second vault in a visible, read-only tab (item 16).
+#[test]
+fn cross_vault_links_open_a_note_from_another_vault() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-crossvault");
+    let other = root.join("test-vault-other");
+    assert!(
+        other.join("Friend.md").is_file(),
+        "the other-vault fixture is missing"
+    );
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "crossvault".as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    command.env("REGOLITH_VAULTS", format!("other={}", other.display()));
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the cross-vault capture failed");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    assert!(
+        logs.iter()
+            .any(|log| log.contains("cross-vault opened other:Friend.md")),
+        "missing cross-vault navigation: {logs:?}"
+    );
+    assert!(out.join("cv-note-open.png").is_file());
+}
+
+/// OCR reads a known text fixture with the real `ocrs` engine and shows the result in a tab (item 19). The harness
+/// passes the model paths through `REGOLITH_OCR_DET` / `REGOLITH_OCR_REC`; set both to run this test.
+#[test]
+fn ocr_reads_a_text_fixture_into_a_visible_tab() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    for name in ["REGOLITH_OCR_DET", "REGOLITH_OCR_REC"] {
+        assert!(
+            std::env::var_os(name).is_some(),
+            "set {name} to the ocrs .rten model paths"
+        );
+    }
+    let out = out_dir().with_file_name("x11-screenshots-ocr");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "ocr".as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the ocr capture failed");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    assert!(
+        logs.iter()
+            .any(|log| log.contains("ocr      read 17 characters from attachments/hello.png")),
+        "missing OCR result: {logs:?}"
+    );
+    assert!(out.join("ocr-result.png").is_file());
+}
+
+/// The image editor applies the real `media` pixel operations from a visible tab (item 18): rotate, flip, resize,
+/// a drawn annotation, and undo. The `line-drawn.png` capture shows the green line on the rotated swatch.
+#[test]
+fn image_editor_applies_real_pixel_operations() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-image-editor");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "image-editor".as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the image-editor capture failed");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    for marker in [
+        "image    editor opened attachments/swatch.png",
+        "image    applied rotate+15",
+        "image    applied flip-h",
+        "image    applied double",
+        "image    tool Line",
+        "image    drew Line",
+        "image    applied undo",
+    ] {
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
+    assert!(out.join("line-drawn.png").is_file());
+}
+
+/// A canvas whiteboard with free-positioned cards, dragging and arrows (item 12).
+#[test]
+fn canvas_cards_move_and_link_with_arrows() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-canvas");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "canvas".as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the canvas capture failed");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    for marker in [
+        "canvas   opened the canvas",
+        "canvas   added card 1",
+        "canvas   card moved",
+        "canvas   link started",
+        "canvas   arrow added",
+    ] {
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
+    assert!(out.join("arrow-added.png").is_file());
+}
+
+/// A Bases-style table lists every note with its frontmatter properties (item 13).
+#[test]
+fn bases_view_lists_notes_and_their_properties() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-bases");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "bases".as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the bases capture failed");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    assert!(
+        logs.iter()
+            .any(|log| log.contains("panel    opened a Bases tab")),
+        "missing Bases log: {logs:?}"
+    );
+    assert!(out.join("bases-open.png").is_file());
+}
+
+/// Daily and weekly notes open real, dated documents from the Note menu and keys (item 15).
+#[test]
+fn daily_and_weekly_notes_open_dated_documents() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    for (scenario, marker) in [
+        ("daily", "daily    opened 2026-11-23.md"),
+        ("weekly", "weekly   opened Weekly/2026-W48.md"),
+    ] {
+        let out = out_dir().with_file_name(format!("x11-screenshots-{scenario}"));
+        let mut command = Command::new("python3");
+        command.args([
+            root.join("scripts/x11_capture.py").as_os_str(),
+            "--out".as_ref(),
+            out.as_os_str(),
+            "--vault".as_ref(),
+            root.join("test-vault").as_os_str(),
+            "--app".as_ref(),
+            app.as_os_str(),
+            "--scenario".as_ref(),
+            scenario.as_ref(),
+        ]);
+        if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+            command.env("XDOTOOL_BIN", xdotool);
+        }
+        let run = command
+            .current_dir(&root)
+            .output()
+            .expect("run the XTEST harness");
+        println!(
+            "{}{}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert!(run.status.success(), "the {scenario} capture failed");
+        let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+            .expect("read the app log directory")
+            .flatten()
+            .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+            .collect();
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
+}
+
+/// A Mermaid fence is drawn as a vector diagram card in the editor, not as source text (item 20).
+#[test]
+fn mermaid_fences_are_drawn_as_vector_cards() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-diagram");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "diagram".as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the diagram capture failed");
+    assert!(out.join("diagram-card.png").is_file());
+}
+
+/// The PDF view has a complete, logged toolset: page navigation, zoom, find, highlight and outline (item 5).
+/// The captured `find-results.png` shows the search count and the highlighted match.
+#[test]
+fn pdf_view_has_navigation_zoom_find_outline_and_highlight() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let pdfium = std::env::var("REGOLITH_PDFIUM").expect("set REGOLITH_PDFIUM to libpdfium.so");
+    let out = out_dir().with_file_name("x11-screenshots-pdf-tools");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "pdf-tools".as_ref(),
+        "--pdfium".as_ref(),
+        pdfium.as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the pdf-tools capture failed");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    for marker in [
+        "pdf      zoom out to",
+        "pdf      zoom in to",
+        "pdf      fit width to",
+        "pdf      next page 2",
+        "pdf      find toggled",
+        "pdf      outline toggled",
+        "pdf      highlight a1 on page 1",
+    ] {
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
+    assert!(out.join("find-results.png").is_file());
+}
+
+/// Query card rows are clickable: a table row opens its note at the right place, and a task row's checkbox runs
+/// the verified toggle edit on the source note (item 26, REQ-QRY-10). This guards the two real defects found by
+/// the capture: the click landed on the editor and was swallowed, and a queued action did not wake the window.
+#[test]
+fn query_rows_open_notes_and_toggle_tasks() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    for (scenario, marker) in [
+        ("query-open", "open     ok Welcome.md"),
+        (
+            "query-toggle",
+            "toggled line 9 of projects/Alpha/Alpha plan.md",
+        ),
+    ] {
+        let out = out_dir().with_file_name(format!("x11-screenshots-{scenario}"));
+        let mut command = Command::new("python3");
+        command.args([
+            root.join("scripts/x11_capture.py").as_os_str(),
+            "--out".as_ref(),
+            out.as_os_str(),
+            "--vault".as_ref(),
+            root.join("test-vault").as_os_str(),
+            "--app".as_ref(),
+            app.as_os_str(),
+            "--scenario".as_ref(),
+            scenario.as_ref(),
+        ]);
+        if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+            command.env("XDOTOOL_BIN", xdotool);
+        }
+        let run = command
+            .current_dir(&root)
+            .output()
+            .expect("run the XTEST harness");
+        println!(
+            "{}{}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert!(run.status.success(), "the {scenario} capture failed");
+        let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+            .expect("read the app log directory")
+            .flatten()
+            .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+            .collect();
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
+}
+
+/// Closing a vault releases the session and shows an empty state (item 9). Opening and creating use the same
+/// portal folder picker as Print (D140); `create_vault_files` is covered by a unit test in `window.rs`.
+#[test]
+fn closing_a_vault_shows_the_empty_state() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-vault");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "vault".as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the vault capture failed");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    assert!(
+        logs.iter()
+            .any(|log| log.contains("vault    closed: Ok(Closed { session_released: true })")),
+        "the session was not released: {logs:?}"
+    );
+    assert!(out.join("empty-state.png").is_file());
+}
+
+/// The recycle bin trashes a note, lists it and restores it (item 8). The harness seeds an open note, trashes it,
+/// opens the Trash tab, selects the entry and restores it.
+#[test]
+fn trash_moves_lists_and_restores_a_note() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-trash");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "trash".as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the trash capture failed");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    for marker in [
+        "trashed Welcome.md",
+        "opened the recycle bin",
+        "restored Welcome.md",
+    ] {
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
+    assert!(out.join("trash-page.png").is_file());
+    assert!(out.join("restored.png").is_file());
+}
+
+/// The per-note version history lists real versions, previews one and restores it (item 1). The harness seeds a
+/// git repo with two versions, opens the history tab, selects a version and restores it.
+#[test]
+fn note_history_lists_previews_and_restores_versions() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-history");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "history".as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the history capture failed");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    for marker in [
+        "history  opened the version history",
+        "history  previewed version 0",
+        "history  restored a version in one undoable step",
+    ] {
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
+    assert!(out.join("history-page.png").is_file());
+    assert!(out.join("previewed.png").is_file());
+    assert!(out.join("restored.png").is_file());
+}
+
+/// The dedicated Settings page opens as its own tab (item 6). The harness presses `ctrl-alt-s` and checks the
+/// page logged the open and drew its sections.
+#[test]
+fn settings_opens_as_its_own_tab() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-settings");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "settings".as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the settings capture failed");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    assert!(
+        logs.iter()
+            .any(|log| log.contains("settings opened the settings page")),
+        "{logs:?}"
+    );
+    assert!(
+        out.join("settings-page.png").is_file(),
+        "the settings page was not captured"
+    );
+}
+
+/// The Outline right-click menu has twelve working actions (owner item 7, A3). The harness right-clicks a
+/// heading and then chooses "Copy note path"; the app must log both the menu opening and the action.
+#[test]
+fn outline_right_click_opens_a_menu_of_real_actions() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-context-menu");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "context-menu".as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the context-menu capture failed");
+
+    let manifest = std::fs::read_to_string(out.join("manifest.json")).expect("read the manifest");
+    let colours = |name: &str| -> usize {
+        let entry = manifest
+            .split("\n  {\n")
+            .find(|e| e.contains(&format!("\"name\": \"{name}\"")))
+            .unwrap_or("");
+        entry
+            .split("\"colours\":")
+            .nth(1)
+            .and_then(|v| {
+                v.trim_start()
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect::<String>()
+                    .parse()
+                    .ok()
+            })
+            .unwrap_or(0)
+    };
+    let (before, menu, after) = (
+        colours("00-before"),
+        colours("outline-context-menu"),
+        colours("after-action"),
+    );
+    assert!(
+        menu > before + 100,
+        "the right-click menu did not draw: {before} -> {menu}"
+    );
+    assert_ne!(menu, after, "choosing an item did not change the window");
+
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    for marker in [
+        "outline right-click",
+        "context Copy note path",
+        "outline action performed",
+    ] {
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
+}
+
+/// The two callout fold keys write the `+`/`-` marker into the note at the caret (D92). The harness
+/// seeds a note whose first line is a collapsed callout, then presses Open, refocuses and presses
+/// Collapsed; the app log must name both actions and the two renders must differ.
+#[test]
+fn callout_fold_keys_write_the_marker_into_the_note() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-callouts");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "callouts".as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the callout capture failed");
+
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    for marker in [
+        "resolved ctrl-alt-o -> regolith::CalloutOpen",
+        "resolved ctrl-alt-c -> regolith::CalloutCollapsed",
+        "callout  default open",
+        "callout  default collapsed",
+    ] {
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
+    let opened = std::fs::read(out.join("opened.png")).expect("read the opened render");
+    let collapsed = std::fs::read(out.join("collapsed.png")).expect("read the collapsed render");
+    assert_ne!(
+        opened, collapsed,
+        "the fold keys did not change the callout render"
+    );
+}
+
+/// REQ-PDF-*: Print really writes a PDF through the desktop's FileChooser portal. A private D-Bus
+/// session plus the system `xdg-desktop-portal(-gtk)` shows the folder dialog in the headless sway
+/// session; the harness then types the destination and clicks Select with XTEST. Without a portal
+/// there is no dialog to drive, so this scenario opts in to one (D140).
+#[test]
+fn a_print_dialog_writes_a_pdf_through_the_xdg_portal() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-print");
+    let dest = out.join("print-dest");
+    // Start clean: a PDF left by an earlier run must not satisfy the assertion.
+    let _ = std::fs::remove_dir_all(&dest);
+    std::fs::create_dir_all(&dest).expect("create the print destination");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "print".as_ref(),
+        "--dest".as_ref(),
+        dest.as_os_str(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the print capture failed");
+
+    for name in ["portal-dialog", "select-folder", "printed"] {
+        let path = out.join(format!("{name}.png"));
+        assert!(
+            path.is_file(),
+            "the portal dialog was not captured: {}",
+            path.display()
+        );
+    }
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    assert!(
+        logs.iter().any(|log| log.contains("print    wrote ")),
+        "the app did not log that it wrote a PDF. Log: {logs:?}"
+    );
+    let pdfs: Vec<_> = std::fs::read_dir(&dest)
+        .expect("read the print destination")
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "pdf"))
+        .collect();
+    assert!(
+        !pdfs.is_empty(),
+        "no PDF was written into {}",
+        dest.display()
+    );
+    let bytes = std::fs::read(&pdfs[0]).expect("read the written PDF");
+    assert!(bytes.starts_with(b"%PDF-"), "the written file is not a PDF");
+    assert!(bytes.len() > 2000, "the written PDF is suspiciously small");
+}

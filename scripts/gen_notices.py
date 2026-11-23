@@ -15,15 +15,24 @@ For every crate that is not part of this workspace the script finds the license 
    copyright line is not available.
 
 It exits non-zero, and writes nothing, when a crate has no text from any of the three, or when a server cannot be
-reached, so the notices can never silently lack a license. Written, not run by the authoring session (D54).
+reached, so the notices can never silently lack a license.
+
+It prints a line for every crate it has to look up, as it finishes. Everything fetched is kept in `target/notices-cache/`
+(a file that is not there is kept too), so Ctrl-C and a second run carry on from where the first stopped, and crates from
+the same repository share their lookups. If GitHub answers "too many requests", set `GITHUB_TOKEN` to a personal access
+token (no scopes needed) before running. Written, not run by the authoring session (D54), except the lookup logic, which
+was run on the 82 crates that stopped 0.3.39.
 """
 
 import concurrent.futures
+import hashlib
 import json
+import os
 import pathlib
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -32,22 +41,49 @@ import urllib.request
 NEEDS_TEXT = ("MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "MPL-2.0", "GPL", "LGPL", "Unicode")
 # Files that carry license or attribution text inside a crate's package directory.
 LICENSE_NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT")
-# Names tried in a repository, after the ones built from the declared licenses.
-BASE_NAMES = ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING", "COPYING.md", "NOTICE", "UNLICENSE", "LICENCE")
+# Names tried in a repository, after the ones built from the declared licenses. Chosen from the names that matched on the
+# 72 crates the first version of this script fetched (LICENSE-MIT, LICENSE-APACHE, their .txt forms, LICENSE with and
+# without an extension, COPYING). NOTICE stays because Apache-2.0 asks for it to be carried along.
+BASE_NAMES = ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING", "NOTICE")
 RAW = "https://raw.githubusercontent.com"
 SPDX_TEXT = RAW + "/spdx/license-list-data/main/text/{}.txt"
+# Things that ship with the app and are not crates: (name, license, where it comes from, license file in the repository).
+BUNDLED = (
+    (
+        "Inter 4.1 (the fonts in crates/app-ui/assets/fonts)",
+        "SIL Open Font License 1.1",
+        "https://github.com/rsms/inter",
+        "crates/app-ui/assets/fonts/LICENSE-Inter.txt",
+    ),
+)
 EXPRESSION_WORDS = {"OR", "AND", "WITH"}
+WORKERS = 12  # crates looked up at the same time
 RETRY_CODES = {429, 500, 502, 503, 504}
+MAX_WAIT = 30  # the longest pause between two tries of one file, in seconds
 
 
 class FetchError(Exception):
     """A server could not be reached or answered with something other than a file or a 404."""
 
 
-def fetch_url(url: str, timeout: int = 30, attempts: int = 3):
+def wait_seconds(retry_after, attempt: int) -> int:
+    """How long to pause before trying a file again: the server's `Retry-After` when it gave one, else 2, 4, 6 seconds."""
+    try:
+        wanted = int(retry_after)
+    except (TypeError, ValueError):
+        wanted = 2 * attempt
+    return max(1, min(wanted, MAX_WAIT))
+
+
+def fetch_url(url: str, timeout: int = 20, attempts: int = 3):
     """The bytes at `url`, or None when the server says the file is not there. A busy or failing server is tried again
-    after a short wait; anything that still fails raises FetchError."""
-    request = urllib.request.Request(url, headers={"User-Agent": "regolith-gen-notices"})
+    after a pause; anything that still fails raises FetchError. `GITHUB_TOKEN`, when set, is sent to GitHub's file host,
+    which raises the number of requests it allows."""
+    headers = {"User-Agent": "regolith-gen-notices"}
+    token = os.environ.get("GITHUB_TOKEN")
+    if token and url.startswith(RAW + "/"):
+        headers["Authorization"] = f"token {token}"
+    request = urllib.request.Request(url, headers=headers)
     for attempt in range(1, attempts + 1):
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -56,14 +92,73 @@ def fetch_url(url: str, timeout: int = 30, attempts: int = 3):
             if e.code == 404:
                 return None
             if e.code in RETRY_CODES and attempt < attempts:
-                time.sleep(2 * attempt)
+                time.sleep(wait_seconds(e.headers.get("Retry-After"), attempt))
                 continue
-            raise FetchError(f"{url}: HTTP {e.code}") from e
+            hint = " (too many requests: set GITHUB_TOKEN and run again; what was fetched is kept)" if e.code == 429 else ""
+            raise FetchError(f"{url}: HTTP {e.code}{hint}") from e
         except OSError as e:  # URLError, timeouts and resets
             if attempt < attempts:
-                time.sleep(2 * attempt)
+                time.sleep(wait_seconds(None, attempt))
                 continue
             raise FetchError(f"{url}: {e}") from e
+
+
+class Fetcher:
+    """A fetch function that remembers what it has been asked, in memory and in a folder.
+
+    The answer to a URL is the bytes, or None for a file that is not there; both are kept. An error is never kept, so a
+    second run tries again. Crates from the same repository ask for the same files, so they share the answers.
+    """
+
+    def __init__(self, cache_dir=None, network=fetch_url):
+        self.cache_dir = pathlib.Path(cache_dir) if cache_dir else None
+        self.network = network
+        self.memory: dict = {}
+        self.lock = threading.Lock()
+        self.requests = 0
+        self.hits = 0
+        if self.cache_dir:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+
+    def _path(self, url: str) -> pathlib.Path:
+        return self.cache_dir / hashlib.sha256(url.encode("utf-8")).hexdigest()
+
+    def _remember(self, url: str, data) -> None:
+        with self.lock:
+            self.memory[url] = data
+        if not self.cache_dir:
+            return
+        path = self._path(url)
+        if data is None:
+            path.with_suffix(".404").write_bytes(b"")
+            return
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+
+    def __call__(self, url: str):
+        with self.lock:
+            if url in self.memory:
+                self.hits += 1
+                return self.memory[url]
+        if self.cache_dir:
+            path = self._path(url)
+            if path.with_suffix(".404").exists():
+                with self.lock:
+                    self.memory[url] = None
+                    self.hits += 1
+                return None
+            if path.exists():
+                data = path.read_bytes()
+                with self.lock:
+                    self.memory[url] = data
+                    self.hits += 1
+                return data
+        with self.lock:
+            self.requests += 1
+        data = self.network(url)
+        self._remember(url, data)
+        return data
 
 
 def is_license_file(name: str) -> bool:
@@ -133,8 +228,10 @@ def candidate_names(ids: list[str]) -> list[str]:
     names: list[str] = []
     for lid in ids:
         stem = lid.split("-")[0].upper()
-        names += [f"LICENSE-{stem}", f"LICENSE-{stem}.md", f"LICENSE-{stem}.txt", f"LICENSE_{stem}"]
+        names += [f"LICENSE-{stem}", f"LICENSE-{stem}.txt"]
     names += BASE_NAMES
+    if any(lid.lower().startswith("unlicense") for lid in ids):
+        names.append("UNLICENSE")
     return list(dict.fromkeys(names))
 
 
@@ -163,6 +260,21 @@ def from_repository(pkg: dict, package_dir: pathlib.Path, fetch):
             if found:
                 return found, None
     return [], "its repository has no license file"
+
+
+def needs_lookup(pkg: dict) -> bool:
+    """True for a crate that ships no license file and declares a license that needs its text, so it has to be looked up."""
+    package_dir = pathlib.Path(pkg["manifest_path"]).parent
+    return needs_text(pkg.get("license")) and not license_files(package_dir)
+
+
+def describe(entry: dict) -> str:
+    """One short phrase for the progress line of a crate that was looked up."""
+    if entry["problem"]:
+        return "PROBLEM: " + entry["problem"]
+    if entry["note"]:
+        return "standard text (" + str(len(entry["files"])) + " license" + ("s" if len(entry["files"]) != 1 else "") + ")"
+    return "fetched from the repository (" + str(len(entry["files"])) + " file" + ("s" if len(entry["files"]) != 1 else "") + ")"
 
 
 def resolve(pkg: dict, fetch) -> dict:
@@ -199,8 +311,9 @@ def resolve(pkg: dict, fetch) -> dict:
         return {"files": [], "note": None, "problem": f"could not be looked up: {e}"}
 
 
-def render(packages: list[dict], resolved: dict) -> str:
-    """The notices document. Each crate gets its name, version, license expression, source link and license text."""
+def render(packages: list[dict], resolved: dict, bundled=()) -> str:
+    """The notices document. Each crate gets its name, version, license expression, source link and license text. `bundled`
+    is a list of (name, license, source, text) for what ships with the app and is not a crate."""
     lines = [
         "# Third-party notices",
         "",
@@ -223,7 +336,16 @@ def render(packages: list[dict], resolved: dict) -> str:
             lines += [entry["note"], ""]
         for name, source, text in entry["files"]:
             lines += [f"### {name}", "", f"Taken from: {source}", "", "```text", text, "```", ""]
+    if bundled:
+        lines += ["# Bundled with the app", ""]
+        for name, license_name, source, text in bundled:
+            lines += [f"## {name}", "", f"License: {license_name}", f"Source: {source}", "", "```text", text.rstrip(), "```", ""]
     return "\n".join(lines).rstrip() + "\n"
+
+
+def bundled_texts(root: pathlib.Path) -> list[tuple[str, str, str, str]]:
+    """The bundled components with their license text read from the repository."""
+    return [(name, lic, source, (root / path).read_text(encoding="utf-8")) for name, lic, source, path in BUNDLED]
 
 
 def cargo_metadata(root: pathlib.Path) -> dict:
@@ -254,18 +376,38 @@ def summary(packages: list[dict], resolved: dict) -> str:
 
 
 def main() -> int:
+    started = time.monotonic()
     root = pathlib.Path(__file__).resolve().parent.parent
     packages = third_party(cargo_metadata(root))
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-        results = list(pool.map(lambda p: resolve(p, fetch_url), packages))
-    resolved = {f"{p['name']} {p['version']}": r for p, r in zip(packages, results)}
+    fetcher = Fetcher(root / "target" / "notices-cache")
+    lookups = [p for p in packages if needs_lookup(p)]
+    print(f"{len(packages)} third-party crates; {len(lookups)} ship no license file and are looked up ({WORKERS} at a time).", flush=True)
+    print(f"What is fetched is kept in {fetcher.cache_dir}, so Ctrl-C and running again carries on.", flush=True)
+    resolved: dict = {}
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS)
+    try:
+        futures = {pool.submit(resolve, p, fetcher): p for p in packages}
+        done = 0
+        for future in concurrent.futures.as_completed(futures):
+            p = futures[future]
+            entry = future.result()
+            resolved[f"{p['name']} {p['version']}"] = entry
+            if needs_lookup(p):
+                done += 1
+                print(f"[{done}/{len(lookups)}] {p['name']} {p['version']}: {describe(entry)}", flush=True)
+    except KeyboardInterrupt:
+        pool.shutdown(wait=False, cancel_futures=True)
+        print("\nInterrupted. Nothing was written. What was fetched is kept: run the script again to carry on.", flush=True)
+        return 130
+    pool.shutdown()
+    print(f"{fetcher.requests} requests to the web, {fetcher.hits} answered from the cache, {time.monotonic() - started:.0f} s.", flush=True)
     problems = [f"  {key}: {r['problem']}" for key, r in resolved.items() if r["problem"]]
     if problems:
         print("NOTICES NOT WRITTEN: these crates have no license text from any source:")
         print("\n".join(problems))
         return 1
     out = root / "THIRD_PARTY_NOTICES.md"
-    out.write_text(render(packages, resolved), encoding="utf-8")
+    out.write_text(render(packages, resolved, bundled_texts(root)), encoding="utf-8")
     print(f"wrote {out.name}: {summary(packages, resolved)}")
     return 0
 

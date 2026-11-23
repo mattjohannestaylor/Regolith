@@ -258,3 +258,42 @@ fn req_ed_4_code_is_monospace_and_prose_is_proportional() {
         "emphasis does not change the family"
     );
 }
+
+// ---- D123: what the editor hands to the screen reader --------------------------------------------------
+
+#[cfg(feature = "window")]
+#[test]
+fn req_ed_8_the_engine_is_handed_the_shown_lines_and_the_selection_as_plain_positions() {
+    use regolith_markdown_editor_ui::access_text;
+    let mut editor = new_editor(DOC);
+    editor.set_mode(EditorMode::LivePreview);
+    editor.set_selections(vec![Selection::caret(8)]);
+    let text = access_text(&*editor);
+    assert_eq!(
+        text.lines,
+        vec![
+            "Title".to_string(),
+            String::new(),
+            "Plain em text".to_string()
+        ]
+    );
+    assert_eq!(
+        (text.anchor, text.focus),
+        (Some((1, 0)), Some((1, 0))),
+        "a caret is both ends"
+    );
+    assert!(!text.read_only);
+    editor.set_mode(EditorMode::Source);
+    editor.set_selections(vec![Selection { anchor: 2, head: 5 }]);
+    let text = access_text(&*editor);
+    assert_eq!(
+        (text.anchor, text.focus),
+        (Some((0, 2)), Some((0, 5))),
+        "a selection runs from its start to its end"
+    );
+    editor.set_mode(EditorMode::Reading);
+    assert!(
+        access_text(&*editor).read_only,
+        "Reading mode says the note cannot be changed"
+    );
+}

@@ -3050,7 +3050,7 @@ fn shape_document(
             _ => std::collections::HashMap::new(),
         };
     // Regolith patch (D68, REQ-BLK-17): the host's fenced blocks, decided once per layout.
-    let width_px = wrap_width.map_or(gpui::px(600.), |w| w);
+    let width_px = wrap_width.unwrap_or(gpui::px(600.));
     caches.block_width.set(f32::from(width_px));
     let view_blocks: Vec<(std::ops::Range<usize>, gpui::AnyView, Pixels)> =
         match block_view.filter(|_| md.is_some()) {

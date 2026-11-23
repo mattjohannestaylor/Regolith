@@ -290,7 +290,14 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Raster, MediaError> {
                     body[12],
                 ));
             }
-            b"PLTE" => palette = body.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(),
+            b"PLTE" => {
+                palette = body
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|c| [c[0], c[1], c[2]])
+                    .collect()
+            }
             b"tRNS" => trns = body.to_vec(),
             b"IDAT" => idat.extend_from_slice(body),
             b"IEND" => break,
@@ -643,11 +650,13 @@ fn deflate(data: &[u8]) -> Vec<u8> {
 
 /// Encode a raster as a PNG: grey if every pixel is grey and opaque, RGB if opaque, else RGBA.
 pub(crate) fn encode(raster: &Raster) -> Vec<u8> {
-    let opaque = raster.rgba.chunks_exact(4).all(|p| p[3] == 255);
+    let opaque = raster.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
     let grey = opaque
         && raster
             .rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .all(|p| p[0] == p[1] && p[1] == p[2]);
     let (color, channels): (u8, usize) = if grey {
         (0, 1)

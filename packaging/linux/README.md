@@ -1,16 +1,152 @@
 # Linux packages
 
 `regolith.desktop` is the desktop entry every Linux package installs. Its `Icon=regolith` matches the icons that
-`scripts/gen_icons.py` makes from the logo, `assets/icon/regolith.svg` (REQ-VIS-7c):
+`scripts/gen_icons.py` makes from the logo, `assets/icon/regolith.svg` (REQ-VIS-7c). The generator writes these PNG
+sizes into `hicolor/<size>x<size>/apps/regolith.png` — **16, 24, 32, 48, 64, 128, 256, 512** — plus
+`hicolor/scalable/apps/regolith.svg`. The generated files are not committed.
 
-    python3 scripts/gen_icons.py            # writes packaging/linux/icons/hicolor/<size>x<size>/apps/regolith.png
-                                            # and packaging/linux/icons/hicolor/scalable/apps/regolith.svg
+This directory holds:
 
-The generated icons are not committed. A package installs the `icons/hicolor` tree under `/usr/share/icons`.
+| File | Purpose |
+| --- | --- |
+| `regolith.desktop` | the desktop entry shipped by all four formats |
+| `build_deb.sh` | builds a Debian/Ubuntu `.deb` from an already built binary directory |
+| `regolith.spec` | rpm spec: builds the binary from source and installs the same layout |
+| `appimage.sh` | assembles an AppDir and calls `appimagetool` when it is available |
+| `flake.nix` | `nix develop` shell and a `nix build .#regolith` package |
+| `check_packages.py` | stdlib-only self-check of these files (no Rust or package tools needed) |
 
-Not done yet, and why:
+Flatpak is optional (spec 11.2) and is not started.
 
-- **AppImage, deb, rpm and the Nix flake.** Each needs a built binary, the icons above, and a clean install and
-  uninstall on that system (DOD-9). They are not written here, because none of them can be built or tested in the
-  authoring sandbox. The PDF engine decision (D120) adds one more file to ship.
-- **Flatpak** is optional (section 11.2) and is not started.
+## Prerequisites
+
+Common (run all commands from the repository root):
+
+- Rust 1.94 or newer (`rust-version` in `Cargo.toml`) and cargo.
+- `python3`, plus one SVG renderer for `gen_icons.py`: `rsvg-convert` (librsvg), Inkscape, `cairosvg`, or ImageMagick.
+- Network access for `gen_notices.py`, which generates `THIRD_PARTY_NOTICES.md` (a `GITHUB_TOKEN` helps if GitHub
+  rate-limits it). Neither the icons nor the notices are committed.
+- A PDFium shared library. **Nothing here downloads it.** Get a release from
+  <https://github.com/bblanchon/pdfium-binaries/releases>, for example
+  `pdfium-linux-x64.tgz`; unpack it and take `lib/libpdfium.so`. Its licence file is already in this repository at
+  `fixtures/pdf-corpus/PDFIUM-LICENSE.txt` (BSD-3-Clause and Apache-2.0); if your PDFium build ships its own LICENSE,
+  point `REGOLITH_PDFIUM_LICENSE` at it.
+
+Per format: `dpkg`/`dpkg-deb` for deb; `rpm-build`, `librsvg2-tools` and `pkgconf-pkg-config` for rpm; `appimagetool`
+on `PATH` for AppImage; Nix with flakes enabled for the flake.
+
+The window binary needs the `window` feature (it is empty by default; see `crates/app/Cargo.toml`). Prepare it once:
+
+```
+cargo build --release -p regolith-markdown-app --features window
+python3 scripts/gen_icons.py
+python3 scripts/gen_notices.py
+```
+
+## deb
+
+```
+bash packaging/linux/build_deb.sh target/release 0.4.0 /tmp/regolith_0.4.0_amd64.deb
+sudo dpkg -i /tmp/regolith_0.4.0_amd64.deb
+sudo dpkg -r regolith
+```
+
+The first argument is the directory holding `regolith`; the second is the version; the third (optional) is the output
+file, which defaults to `./regolith_VERSION_ARCH.deb`. Architecture comes from `dpkg --print-architecture`. The script
+uses a private `mktemp` staging directory removed by an `EXIT` trap, so it is safe to rerun. It fails early with a
+useful message when the binary, icons, notices or PDFium library are missing.
+
+Installed layout: `/usr/bin/regolith`, `/usr/bin/libpdfium.so` (a symlink), all eight PNG sizes and the scalable SVG
+under `/usr/share/icons/hicolor`, the desktop entry in `/usr/share/applications`, the GPL text as
+`/usr/share/doc/regolith/copyright`, `LICENSE-Inter.txt` and `THIRD_PARTY_NOTICES.md` beside it, and
+`/usr/lib/regolith/libpdfium.so` plus `PDFIUM-LICENSE.txt`. The symlink exists because the loader
+(`crates/pdf-core/src/pdfium_backend.rs`) checks the executable's own directory for `libpdfium.so`; this keeps the real
+binary at `/usr/bin/regolith` without a wrapper. Maintainer fields can be overridden with `DEBFULLNAME` and
+`DEBEMAIL`.
+
+## rpm
+
+```
+mkdir -p "$HOME/rpmbuild/SOURCES"
+tar -czf "$HOME/rpmbuild/SOURCES/regolith-0.4.0.tar.gz" \
+    --exclude=.git --exclude=target --exclude=Logs \
+    --transform='s,^,regolith-0.4.0/,' .
+cp /path/to/libpdfium.so "$HOME/rpmbuild/SOURCES/libpdfium.so"
+rpmbuild -ba packaging/linux/regolith.spec
+sudo rpm -i "$HOME/rpmbuild/RPMS/$(uname -m)/regolith-0.4.0-1."*.rpm
+sudo rpm -e regolith
+```
+
+The spec builds with `cargo build --release -p regolith-markdown-app --features window`, runs `gen_icons.py` during
+`%build`, and installs the same layout as the deb (using `%{_libdir}`-independent literal `/usr/lib/regolith` so the
+loader symlink path matches). `THIRD_PARTY_NOTICES.md` must be in the source tarball; the spec fails in `%build` if it
+is not. `ExclusiveArch` is `x86_64` and `aarch64`: supply a PDFium library for the matching architecture. `%post` and
+`%postun` refresh the desktop and icon caches.
+
+## AppImage
+
+```
+REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
+    bash packaging/linux/appimage.sh target/release 0.4.0
+```
+
+The script builds `AppDir/usr/bin`, `AppDir/usr/share/applications`, `AppDir/usr/share/icons/hicolor`,
+`AppDir/usr/lib/regolith`, the licences under `AppDir/usr/share/doc/regolith`, and an `AppRun` that exports
+`REGOLITH_PDFIUM=$APPDIR/usr/lib/regolith/libpdfium.so` before execing the binary. `.DirIcon` points at the 256-pixel
+PNG. It then calls `appimagetool "$APPDIR" "$OUT"` when that tool is on `PATH`; otherwise it prints how to obtain it
+and exits 1 without writing an AppImage. Set `APPIMAGE_KEEP=1` to keep the staging AppDir for inspection; otherwise it
+is removed on exit. Output defaults to `./Regolith-0.4.0-<arch>.AppImage`. AppImage files install by running them, so
+there is no system uninstall step; delete the file (and any desktop integration made by your AppImage launcher).
+
+## Nix
+
+```
+nix develop
+nix build .#regolith
+REGOLITH_PDFIUM=/path/to/libpdfium.so ./result/bin/regolith
+```
+
+The package builds with `rustPlatform.buildRustPackage` and the `window` feature, generates the icons in `preBuild`,
+and installs the desktop entry, all icon sizes and the licences. `doCheck` is off because the Gate 0 acceptance stubs
+fail on purpose. The devShell carries cargo, rustfmt, clippy, the icon and package tools and the window's system
+libraries.
+
+**PDFium is not fetched or bundled by the flake.** Set `REGOLITH_PDFIUM` at run time, as above; without it the viewer
+uses the hayro backend and logs the reason. A private derivative can pass `pdfiumLib = /path/to/store-dir;` to
+`mkRegolith` to wrap the binary with that variable (the wrapper assumes `lib/libpdfium.so` inside that path). The
+exact set of GPUI linkage libraries in `buildInputs` is a best effort and has not been verified by a Nix build here.
+
+## Licences and PDFium in each format
+
+- **GPL-3.0-or-later** (`LICENSE-GPL-3.0-or-later`): deb/AppImage install it as `copyright`; rpm/Nix keep the original
+  name in the doc directory.
+- **Inter, OFL-1.1** (`crates/app-ui/assets/fonts/LICENSE-Inter.txt`): installed as `LICENSE-Inter.txt` in
+  `/usr/share/doc/regolith` by deb, rpm and AppImage, and in `$out/share/doc/regolith` by Nix.
+- **PDFium, BSD-3-Clause and Apache-2.0**: the library is installed into `/usr/lib/regolith/libpdfium.so` (deb, rpm,
+  AppImage) together with `PDFIUM-LICENSE.txt` from `fixtures/pdf-corpus`. Nix does not bundle either file.
+- **Third-party notices** (`THIRD_PARTY_NOTICES.md`, generated by `scripts/gen_notices.py`): installed into the doc
+  directory by deb, rpm and AppImage; Nix copies it only when it is present in the source.
+
+The loader's search order is `REGOLITH_PDFIUM`, the directory of the executable, the current directory, then the
+system's libraries. deb and rpm use a symlink next to `/usr/bin/regolith`, the AppImage uses `AppRun`, and Nix uses the
+environment variable, so each reaches the bundled or user-supplied library without changing system library paths.
+
+## What is verified, and what is not
+
+Verified in the authoring sandbox (static checks only):
+
+```
+python3 packaging/linux/check_packages.py     # 57 checks passed, 0 failed
+bash -n packaging/linux/build_deb.sh packaging/linux/appimage.sh
+rpmspec -P packaging/linux/regolith.spec      # exit 0
+```
+
+`check_packages.py` imports `scripts/gen_icons.py` to read its real `SIZES`, checks that each script and the spec list
+exactly those sizes, checks the desktop icon name against the generator, and checks that every licence name and the
+loader names are present. It does not run cargo or any package builder.
+
+**Not verified here:** no cargo build was run for this deliverable; `dpkg-deb`, `appimagetool` and Nix are not
+installed in this sandbox, so no `.deb`, rpm or AppImage was built and no package was installed or uninstalled on a
+real system (DOD-9 and UNFINISHED_WORK.md 12.7 remain open). The Nix expression was reviewed but not evaluated, and the
+GPUI system-library set in the flake and the Debian `Depends` line need checking with `ldd` on the target distribution.
+The rpm spec was parsed with `rpmspec -P` but not built.

@@ -1,0 +1,792 @@
+#!/usr/bin/env python3
+"""Drive the real Regolith window with a mouse in a Podman container (D137, D138).
+
+A container gets no host pointer: Podman has to be given `/dev/input/*` or `/dev/uinput`
+explicitly, and no Wayland protocol lets one compositor inject input into another
+compositor's seat. The portable route inside a nested session is X11's XTEST extension:
+sway's Xwayland maps XTEST events onto its seat, and GPUI's X11 backend listens for XI2
+events on all device groups, so `xdotool` clicks and keys reach the actual window.
+
+Run sway with Xwayland **enabled** (unlike `wayland_capture.py`, which disables it), launch
+the app with `DISPLAY` set and `WAYLAND_DISPLAY` removed so GPUI picks its X11 backend, and
+capture the sway output with grim. Scratch files live in `/workspace/tmp`, never `/tmp`
+(AGENTS.md rule 12). Nothing is installed system-wide and the repository's vault is copied.
+
+Prerequisites: the locally unpacked sway (`scripts/install_headless_sway.sh`), grim,
+xdotool, and ImageMagick's `identify` (optional). Override the tools with SWAY_BIN,
+GRIM_BIN, XDOTOOL_BIN and IDENTIFY_BIN.
+
+Usage:
+    python3 scripts/x11_capture.py --out Logs/<run>/x11-screenshots [--scenario NAME]
+    XDOTOOL_BIN=/path/to/xdotool python3 scripts/x11_capture.py --out DIR --scenario appearance
+"""
+
+import argparse
+import fcntl
+import json
+import os
+import select
+import signal
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import wayland_capture as wayland
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+TMP_ROOT = pathlib.Path(os.environ.get("REGOLITH_TMP", "/workspace/tmp"))
+OUTPUT = "HEADLESS-1"
+SIZE = "1280 720"
+
+
+def sway_config() -> str:
+    """Xwayland must stay on: XTEST is an X11 extension. The virtual output is black until the
+    window maps, so a solid-colour capture means nothing drew."""
+    return "xwayland enable\noutput HEADLESS-1 mode 1280x720\n"
+
+
+def parse_action(action: str) -> tuple:
+    """Parse `click:X,Y`, `drag:X1,Y1,X2,Y2`, `key:CHORD`, `type:TEXT`, `wait:SECONDS`.
+
+    The part after the first colon is the name of the capture, so a scenario can give a
+    screenshot a readable name: `click:1070,44=appearance-open`.
+    """
+    verb, _, rest = action.partition(":")
+    payload, sep, name = rest.partition("=")
+    if not sep:
+        name = action.replace(":", "-").replace(",", "-")
+    if verb in ("click", "clickright"):
+        x, y = (int(v) for v in payload.split(","))
+        return (verb, name, x, y)
+    if verb == "drag":
+        x1, y1, x2, y2 = (int(v) for v in payload.split(","))
+        return (verb, name, x1, y1, x2, y2)
+    if verb in ("key", "type", "wait"):
+        return (verb, name, payload)
+    raise ValueError(f"unknown action {action!r}")
+
+
+def stop_processes(processes: list[subprocess.Popen]) -> None:
+    """Stop a forked session and its portals. They ignore plain SIGTERM sometimes, and each was
+    started in its own session, so signal the whole process group and escalate to SIGKILL."""
+    for process in processes:
+        if process.poll() is not None:
+            continue
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                pass
+
+
+def scenario_actions(scenario: str, dest: pathlib.Path) -> list[tuple]:
+    """Build a scenario's actions, substituting the print destination into `type:{dest}/`."""
+    return [parse_action(action.replace("{dest}", str(dest))) for action in SCENARIOS[scenario]]
+
+
+def xwayland_display(run, xdotool: str) -> str | None:
+    """sway's Xwayland asks the kernel for a free display. Probe the candidates with xdotool
+    and take the one with the headless output's geometry; :0 and :1 may already be taken by
+    the host's KDE session and visible through the shared network namespace."""
+    for number in range(10):
+        display = f":{number}"
+        result = run([xdotool, "getdisplaygeometry"], env={"DISPLAY": display})
+        if result.returncode == 0 and result.stdout.strip() == SIZE:
+            return display
+    return None
+
+
+def app_environment(sway_env: dict, display: str, state_dir: pathlib.Path, pdfium: str | None) -> dict:
+    """GPUI chooses Wayland when WAYLAND_DISPLAY is set, X11 when only DISPLAY is set (verified
+    in gpui-pre 0.3.9, `GraphicalEnvironment::guess_compositor`). Remove the Wayland variable."""
+    env = dict(sway_env)
+    env.update(DISPLAY=display, LIBGL_ALWAYS_SOFTWARE="1", XDG_STATE_HOME=str(state_dir))
+    env.pop("WAYLAND_DISPLAY", None)
+    env.pop("WAYLAND_SOCKET", None)
+    if pdfium:
+        env["REGOLITH_PDFIUM"] = pdfium
+    # Item 16: the harness may register other vaults for a cross-vault link scenario.
+    if "REGOLITH_VAULTS" in os.environ:
+        env["REGOLITH_VAULTS"] = os.environ["REGOLITH_VAULTS"]
+    return env
+
+
+SCENARIOS: dict[str, list[str]] = {
+    "coords": [
+        "click:1070,84=appearance-open",
+        "wait:1=appearance-options",
+        "click:1162,84=graph-open",
+        "wait:1=graph-opened",
+    ],
+    # The same geometry as the reviewed 1280x720 window: title band at y<30, header buttons at
+    # y=44, Appearance bar at y=89. Coordinates were taken from zoomed captures of the window.
+    "smoke": [
+        "click:1070,84=appearance-open",
+        "click:218,129=dark",
+        "click:149,129=light",
+        "click:1162,84=graph-open",
+        "click:909,169=graph-filters",
+        "wait:1=settle",
+    ],
+    "appearance": [
+        "click:1070,84=appearance-open",
+        "click:218,129=dark",
+        "click:283,129=auto",
+        "click:462,129=yellow-accent",
+        "click:541,129=high-contrast",
+        "click:345,129=default-accent",
+    ],
+    "tree": [
+        "click:14,166=expand-attachments",
+        "click:70,398=open-note",
+        "click:1162,44=graph-open",
+        "click:869,89=graph-filters",
+        "click:350,168=focus-name-filter",
+        "type:Rich=filter-typed",
+        "wait:1=filtered",
+    ],
+    "graph": [
+        "click:1162,84=graph-open",
+        "drag:500,400,800,300=pan",
+        "click:650,350=zoom-in",
+        "click:1039,169=list-view",
+        "click:1103,169=local-scope",
+    ],
+    # The PDF opens from the seeded saved tab when --pdfium is given; the page text sits at y=167
+    # in the 1280x720 window, so a short drag selects "Regolith test PDF".
+    "pdf": [
+        "drag:568,167,715,167=select-text",
+        "key:ctrl+c=copy-selection",
+        "click:740,100=find",
+        "type:sample=find-typed",
+        "click:910,100=outline",
+    ],
+    # Item 5: every PDF-view tool logged. The toolbar is in the PDF tab, not an overlay.
+    "pdf-tools": [
+        # Highlight needs a text selection on the page first.
+        "drag:650,286,775,286=select-text",
+        "click:1027,170=highlight",
+        "wait:1=highlight-added",
+        "click:494,170=zoom-out",
+        "click:580,170=zoom-in",
+        "click:662,170=fit-width",
+        "click:767,170=prev-page",
+        "click:880,170=next-page",
+        "click:953,170=find-open",
+        "wait:1=find-bar",
+        "click:400,213=find-box",
+        "type:world=find-typed",
+        "wait:1=find-results",
+        "click:1079,213=find-previous",
+        "click:1160,213=find-next",
+        "click:953,170=find-close",
+        "click:1098,170=outline-open",
+        "wait:1=outline-panel",
+    ],
+    # Requires --portal: a private D-Bus session and the system's xdg-desktop-portal(-gtk).
+    # Ctrl+L in the GTK folder dialog accepts an absolute destination; Return navigates into it
+    # and the bottom-right Select button confirms the folder (the coordinates are from a 1280x720
+    # capture of the real dialog). The PDF lands in {dest}/<note title>.pdf.
+    "print": [
+        "key:ctrl+alt+p=portal-dialog",
+        "wait:2=settle",
+        "click:100,58=home",
+        "key:ctrl+l=location",
+        "type:{dest}/=destination-typed",
+        "key:Return=navigate",
+        "click:1143,694=select-folder",
+        "wait:3=printed",
+    ],
+    # D139: a note's ctrl-c must reach the editor, not the PDF action. xdotool's key syntax uses
+    # `+` between modifiers; `ctrl-shift+z` is the redo binding in editor-engine.
+    # The dedicated settings page, reached with ctrl-alt-s (item 6).
+    "settings": [
+        "key:ctrl+alt+s=settings-page",
+        "wait:1=settle",
+    ],
+    # The per-note version history, reached with ctrl-alt-h (item 1). The setup seeds a git repo with two
+    # versions of Welcome.md so the list has real entries to preview and restore.
+    "history": [
+        "key:ctrl+alt+h=history-page",
+        "wait:1=settle",
+        # Select the most recent entry and preview it (the first row is at y 170..210, x 265..620).
+        "click:400,180=history-version",
+        "wait:1=previewed",
+        # Restore the selected version into the note (the button is at x 646..787, y 214..280).
+        "click:700,240=history-restore",
+        "wait:1=restored",
+    ],
+    # PDF editing (item 17): rotate the visible page and save an edited copy to the vault.
+    "pdf-edit": [
+        "wait:3=pdf-open",
+        "click:490,170=rotate-page",
+        "wait:2=pdf-rotated",
+        "click:580,170=save-copy",
+        "wait:2=pdf-saved",
+    ],
+    # Vim modal editing (item 14): switch it on in Settings, type in insert mode, leave it, delete a character.
+    "vim": [
+        "wait:2=vim-before",
+        "key:ctrl+alt+shift+v=vim-on",
+        "wait:1=vim-enabled",
+        "key:i=vim-insert",
+        "type:VIM=vim-typed",
+        "key:Escape=vim-normal",
+        "wait:1=vim-inserted",
+        "key:x=vim-delete",
+        "wait:1=vim-deleted",
+    ],
+    # Cross-vault links (item 16): open the browser, then a note from the registered other vault.
+    "crossvault": [
+        "wait:2=cv-before",
+        "key:ctrl+alt+v=cv-open",
+        "wait:2=cv-browser",
+        "click:330,237=cv-note-click",
+        "wait:2=cv-note-open",
+    ],
+    # OCR (item 19): read a text fixture with the real ocrs engine; the harness sets REGOLITH_OCR_DET/REC.
+    "ocr": [
+        "wait:2=ocr-attachment",
+        "click:736,572=extract-text",
+        "wait:12=ocr-result",
+    ],
+    # Image editor (item 18): open a PNG attachment in the editor and apply real pixel operations.
+    "image-editor": [
+        "wait:2=image-attachment",
+        "click:648,344=edit-button",
+        "wait:2=image-editor-open",
+        "click:430,170=rotate-right",
+        "wait:1=rotated",
+        "click:521,170=flip-h",
+        "wait:1=flipped",
+        "click:715,170=double",
+        "wait:1=doubled",
+        "click:780,170=line-tool",
+        "drag:640,460,670,490=draw-line",
+        "wait:1=line-drawn",
+        "click:623,208=undo",
+        "wait:1=undone",
+    ],
+    # Canvas whiteboard (item 12): add cards, drag one, link two and delete one.
+    "canvas": [
+        "key:ctrl+alt+shift+c=canvas-open",
+        "wait:1=canvas-empty",
+        "click:322,172=add-card",
+        "click:322,172=add-card-2",
+        "click:322,172=add-card-3",
+        "wait:1=cards-added",
+        "drag:396,293,600,400=move-card",
+        "wait:1=card-moved",
+        "click:396,293=select-first",
+        "click:399,172=link-start",
+        "click:605,291=select-second",
+        "click:399,172=link-finish",
+        "wait:1=arrow-added",
+    ],
+    # Bases view (item 13): a table of every note with its frontmatter properties.
+    "bases": [
+        "key:ctrl+alt+shift+b=bases-view",
+        "wait:2=bases-open",
+    ],
+    # Daily and weekly notes (item 15): both open a real, dated note.
+    "weekly": [
+        "key:ctrl+alt+shift+d=weekly-note",
+        "wait:2=weekly-open",
+    ],
+    "daily": [
+        "key:ctrl+alt+d=daily-note",
+        "wait:2=daily-open",
+    ],
+    # Mermaid fence drawn as a vector card in the editor (item 20).
+    "diagram": [
+        "wait:2=diagram-card",
+    ],
+    # Query rows and task checkboxes (item 26): open a note with rg-query blocks, capture the rows, then click.
+    "query": [
+        "wait:1=rows-rendered",
+    ],
+    "query-open": [
+        "wait:1=rows-rendered",
+        "click:320,571=open-note-row",
+        "wait:1=note-opened",
+    ],
+    "query-toggle": [
+        "wait:1=rows-rendered",
+        "click:310,352=toggle-task",
+        "wait:1=task-toggled",
+    ],
+    # Split page (item 10): the View menu exposes split right/down, switch and close as discoverable controls.
+    "split": [
+        "click:154,41=view-menu",
+        "wait:1=menu-open",
+        # "Split right" is the second item in the View dropdown (y 106).
+        "click:214,106=split-right",
+        "wait:1=two-panes",
+        # Switch to the other pane, then use the same menu to close the split again.
+        "key:ctrl+alt+backslash=switch-pane",
+        "wait:1=switched",
+        "click:154,41=view-menu-again",
+        "wait:1=menu2-open",
+        "click:222,180=close-split",
+        "wait:1=one-pane",
+    ],
+    # The Properties panel (item 23): list frontmatter, edit one value with a targeted byte-range replacement.
+    "properties": [
+        "key:ctrl+alt+y=properties",
+        "wait:1=settle",
+        "click:400,180=select-property",
+        "wait:1=selected",
+        "key:ctrl+a=select-value",
+        "type:Renamed=typed-value",
+        "key:Return=apply-property",
+        "wait:1=applied",
+    ],
+    # The template picker (item 24): the orphaned templates module is now reachable and lists real templates.
+    "templates": [
+        "key:ctrl+alt+e=templates",
+        "wait:1=settle",
+        "click:400,180=select-template",
+        "wait:1=selected",
+        # Insert the selected template at the caret of the note behind the picker.
+        "click:815,230=insert-template",
+        "wait:1=inserted",
+    ],
+    # Navigation panels (items 21/22/25): backlinks, tags and tasks each open in their own tab.
+    "panels": [
+        "key:ctrl+alt+k=backlinks",
+        "wait:1=backlinks-settled",
+        "key:ctrl+alt+l=tags",
+        "wait:1=tags-settled",
+        "key:ctrl+alt+j=tasks",
+        "wait:1=tasks-settled",
+    ],
+    # Attachments open in their own tab, not as notes (item 4). Expand the attachments folder and click the SVG.
+    "attachment": [
+        "click:14,204=expand-attachments",
+        "wait:1=expanded",
+        "click:80,230=open-attachment",
+        "wait:1=attachment-tab",
+    ],
+    # Vault management (item 9): close the current vault, showing the empty state. Opening uses the same
+    # portal folder picker as Print (D140); create initialises a chosen folder.
+    "vault": [
+        "key:ctrl+alt+q=closed-vault",
+        "wait:1=empty-state",
+    ],
+    # The recycle bin (item 8): trash the open note, list it, restore it.
+    "trash": [
+        "key:ctrl+alt+Delete=trashed",
+        "wait:1=after-trash",
+        "key:ctrl+alt+r=trash-page",
+        "wait:1=settle",
+        "click:300,180=select-trashed",
+        "wait:1=selected",
+        # Restore is the first button in the detail pane.
+        "click:730,240=restore-trashed",
+        "wait:1=restored",
+    ],
+    # Right-click an Outline row (the heading of the seeded note) to open the context menu (item 7).
+    "context-menu": [
+        "clickright:1100,213=outline-context-menu",
+        "wait:1=settle",
+        # "Copy note path" in the menu that opened to the left of the pointer (x 860..1117).
+        "click:930,395=copy-path",
+        "wait:1=after-action",
+    ],
+    # The callout note is seeded below with the callout header on line 1, so the caret starts there
+    # (selections = "0:0") and the fold keys act on it without a click.
+    "callouts": [
+        "key:ctrl+alt+o=opened",
+        "wait:1=settle-opened",
+        # Autosave after the first edit can leave the focus elsewhere; click back on the header.
+        "click:400,133=refocus",
+        "key:ctrl+alt+c=collapsed",
+        "wait:1=settle-collapsed",
+    ],
+    "editing": [
+        "click:600,300=focus-editor",
+        "type:XYZ=typed",
+        "wait:1=settle-typed",
+        "key:ctrl+z=undo",
+        "wait:1=settle-undo",
+        "key:ctrl+shift+z=redo",
+        "wait:1=settle-redo",
+        "key:ctrl+a=select-all",
+        "key:ctrl+c=copy",
+        # Replace the whole note with one letter, then paste the copy back: the screenshot must
+        # change twice and the app must resolve ctrl-v to the editor's Paste action.
+        "type:Q=replaced",
+        "wait:1=settle-replaced",
+        "key:ctrl+v=paste",
+        "wait:1=settle-paste",
+    ],
+}
+
+
+def run_capture(args) -> dict:
+    """Only one Xwayland session at a time: cargo runs the two opt-in tests in parallel and two
+    sway processes both ask for the first free display, so they would share one X server and click
+    each other's windows. A lock file in the shared scratch folder serialises them."""
+    TMP_ROOT.mkdir(parents=True, exist_ok=True)
+    with (TMP_ROOT / "x11_capture.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return run_capture_locked(args)
+
+
+def run_capture_locked(args) -> dict:
+    sway_bin = wayland.find_tool("SWAY_BIN", "sway", wayland.LOCAL_SWAY)
+    wayland.SWAYMSG = wayland.find_tool("SWAYMSG_BIN", "swaymsg", wayland.LOCAL_SWAY.with_name("swaymsg"))
+    wayland.GRIM = wayland.find_tool("GRIM_BIN", "grim")
+    xdotool = wayland.find_tool("XDOTOOL_BIN", "xdotool")
+    identify = wayland.find_tool("IDENTIFY_BIN", "identify")
+    xclip = wayland.find_tool("XCLIP_BIN", "xclip")
+    missing = [n for n, p in [("sway", sway_bin), ("swaymsg", wayland.SWAYMSG),
+                              ("grim", wayland.GRIM), ("xdotool", xdotool)] if not p]
+    if missing:
+        raise RuntimeError(f"missing {', '.join(missing)}; install sway with "
+                           "scripts/install_headless_sway.sh and grim and xdotool from the distribution")
+
+    app = pathlib.Path(args.app).resolve()
+    vault = pathlib.Path(args.vault).resolve()
+    if not app.is_file() or not vault.is_dir():
+        raise RuntimeError(f"app binary or vault missing: {app} / {vault}")
+    out = pathlib.Path(args.out).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    TMP_ROOT.mkdir(parents=True, exist_ok=True)
+    dest = pathlib.Path(args.dest).resolve() if args.dest else TMP_ROOT / "print-dest"
+    if args.scenario == "print":
+        # Printing opens a folder chooser; only the D-Bus portals can show it headlessly.
+        args.portal = True
+        dest.mkdir(parents=True, exist_ok=True)
+    actions = scenario_actions(args.scenario, dest)
+    manifest: list[dict] = []
+
+    original_config = wayland.sway_config
+    wayland.sway_config = sway_config
+    try:
+        with tempfile.TemporaryDirectory(prefix="regolith-x11-", dir=TMP_ROOT) as scratch:
+            scratch_dir = pathlib.Path(scratch)
+            work_vault = scratch_dir / "vault"
+            shutil.copytree(vault, work_vault)
+            state_dir = scratch_dir / "state"
+            settings = state_dir / "regolith" / "settings.toml"
+            settings.parent.mkdir(parents=True)
+            settings.write_text('[appearance]\ntheme = "light"\n', encoding="utf-8")
+            if args.scenario == "context-menu":
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[tab]]\npath = "Welcome.md"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
+            if args.scenario == "diagram":
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[tab]]\npath = "blocks/Diagrams.md"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
+            if args.scenario in ("query", "query-open", "query-toggle"):
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[tab]]\npath = "blocks/Queries.md"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
+            if args.scenario == "properties":
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[tab]]\npath = "Welcome.md"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
+            if args.scenario == "templates":
+                folder = work_vault / ".regolith" / "templates"
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / "Daily.md").write_text(
+                    "---\ntype: daily\n---\n# {{date}}\n\nA day note from a template.\n",
+                    encoding="utf-8",
+                )
+                (folder / "Meeting.md").write_text(
+                    "# Meeting {{date}}\n\nAttendees:\n",
+                    encoding="utf-8",
+                )
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[tab]]\npath = "Welcome.md"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
+            if args.scenario == "trash":
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[tab]]\npath = "Welcome.md"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
+            if args.scenario == "history":
+                # A real git repo with two versions of the note, so the history list, preview and restore act on
+                # actual VCS data rather than an empty state (item 1).
+                def git(*git_args: str) -> None:
+                    subprocess.run(
+                        ["git", "-c", "user.email=agent@example.com", "-c", "user.name=Agent", *git_args],
+                        cwd=work_vault, check=True,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    )
+
+                git("init", "-q")
+                (work_vault / "Welcome.md").write_text("# Welcome\n\nFirst version.\n", encoding="utf-8")
+                git("add", "Welcome.md")
+                git("commit", "-q", "-m", "first version")
+                (work_vault / "Welcome.md").write_text("# Welcome\n\nSecond version.\n", encoding="utf-8")
+                git("add", "Welcome.md")
+                git("commit", "-q", "-m", "second version")
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[tab]]\npath = "Welcome.md"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
+            if args.scenario == "callouts":
+                # A note whose first line is a callout header. `set_caret_callout_default` writes the fold
+                # character into that header, so the two keys change the note and the rendered callout.
+                (work_vault / "callout-demo.md").write_text(
+                    "> [!NOTE]- A callout\n> The body stays visible while the callout is open.\n\n"
+                    "# Callout demo\n",
+                    encoding="utf-8",
+                )
+            if args.scenario in ("pdf", "pdf-tools", "pdf-edit", "callouts", "image-editor", "ocr"):
+                # Seed a saved tab so the PDF/note opens without a pointer; selections = "0:0" puts the
+                # caret on the first line. Only the PDF scenarios open a PDF: REGOLITH_PDFIUM may be set for
+                # the whole test process, and every other scenario must still start on a note.
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                if args.scenario in ("pdf-tools", "pdf-edit"):
+                    path = "attachments/pages.pdf"
+                elif args.scenario == "pdf":
+                    path = "attachments/sample.pdf"
+                elif args.scenario == "image-editor":
+                    path = "attachments/swatch.png"
+                elif args.scenario == "ocr":
+                    path = "attachments/hello.png"
+                else:
+                    path = "callout-demo.md"
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    f'[[tab]]\npath = "{path}"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
+            app_log = out / "app-log"
+            app_log.mkdir(exist_ok=True)
+            with wayland.HeadlessSway(sway_bin, scratch_dir / "runtime", out) as sway:
+                display = xwayland_display(sway.run, xdotool)
+                if display is None:
+                    raise RuntimeError("sway started Xwayland but no display answered with the headless geometry")
+                print("Xwayland display:", display, flush=True)
+                env = app_environment(sway.env, display, state_dir, args.pdfium)
+                portal_processes: list[subprocess.Popen] = []
+                gtk_portal_pid = None
+                try:
+                    if args.portal:
+                        # GPUI's prompt_for_paths uses org.freedesktop.portal.FileChooser through ashpd. A private
+                        # D-Bus session plus the distribution's portals is enough headlessly; GTK needs DISPLAY, so
+                        # they are started only after sway's Xwayland exists.
+                        # A socket unique to this run keeps parallel or earlier sessions apart. Run the
+                        # bus in the foreground so it is a tracked child (no --fork orphans) and read its
+                        # printed address with a timeout.
+                        socket = scratch_dir / "print-dbus.sock"
+                        bus = subprocess.Popen(
+                            ["dbus-daemon", "--session", f"--address=unix:path={socket}",
+                             "--nofork", "--print-address=1"],
+                            stdout=subprocess.PIPE,
+                            stderr=(out / "dbus.log").open("w", encoding="utf-8"),
+                            text=True, bufsize=1, start_new_session=True,
+                        )
+                        portal_processes.append(bus)
+                        ready, _, _ = select.select([bus.stdout], [], [], 10)
+                        if not ready:
+                            raise RuntimeError("dbus-daemon did not print its session address")
+                        address = bus.stdout.readline().strip()
+                        env.update(DBUS_SESSION_BUS_ADDRESS=address, XDG_CURRENT_DESKTOP="GNOME",
+                                   XDG_SESSION_DESKTOP="GNOME", XDG_DATA_DIRS="/usr/share:/usr/local/share")
+                        gtk_portal_pid = None
+                        for executable in ("/usr/libexec/xdg-desktop-portal",
+                                           "/usr/libexec/xdg-desktop-portal-gtk"):
+                            if pathlib.Path(executable).is_file():
+                                log_name = pathlib.Path(executable).name + ".log"
+                                portal = subprocess.Popen(
+                                    [executable], env=dict(env, DISPLAY=display),
+                                    stdout=(out / log_name).open("w", encoding="utf-8"),
+                                    stderr=subprocess.STDOUT, start_new_session=True,
+                                )
+                                portal_processes.append(portal)
+                                if executable.endswith("-gtk"):
+                                    gtk_portal_pid = portal.pid
+                        time.sleep(2)
+                        print("XDG portal started on", address, flush=True)
+
+                    def run(args_, extra_env=None):
+                        return sway.run(args_, env=dict(env, **(extra_env or {})))
+
+                    def move(x, y):
+                        run([xdotool, "mousemove", str(x), str(y)])
+                        time.sleep(0.4)
+                        location = run([xdotool, "getmouselocation"]).stdout.strip()
+                        print("pointer:", location, flush=True)
+
+                    clipboard: list[str] = []
+
+                    def shot(name):
+                        path = out / f"{name}.png"
+                        time.sleep(args.settle)
+                        sway.capture(path)
+                        entry = {"name": name, "path": str(path),
+                                 "colours": wayland.colour_count(path, identify),
+                                 "bytes": path.stat().st_size}
+                        if clipboard:
+                            entry["clipboard"] = clipboard[-1]
+                        manifest.append(entry)
+                        print(f"captured {name} ({entry['colours']} colours)", flush=True)
+
+                    process = subprocess.Popen(
+                        [str(app), str(work_vault), "--log-dir", str(app_log)],
+                        stdin=subprocess.DEVNULL,
+                        stdout=(out / "app.log").open("w", encoding="utf-8"),
+                        stderr=subprocess.STDOUT,
+                        env=env,
+                        start_new_session=True,
+                    )
+                    try:
+                        def has_window():
+                            result = run([xdotool, "search", "--pid", str(process.pid)])
+                            return bool(result.stdout.strip())
+                        if not wayland.wait_for(has_window, 30, "the app window"):
+                            raise RuntimeError(f"the app did not map an X11 window; see {out / 'app.log'}")
+                        time.sleep(2)
+                        # The first XTEST motion is swallowed while Xwayland sets up the seat; a warm-up
+                        # pair makes every later click land where it was aimed.
+                        move(640, 360)
+                        move(1000, 300)
+                        shot("00-before")
+                        for action in actions:
+                            verb = action[0]
+                            if verb in ("click", "clickright"):
+                                _, name, x, y = action
+                                move(x, y)
+                                run([xdotool, "click", "3" if verb == "clickright" else "1"])
+                                time.sleep(1.0)
+                            elif verb == "drag":
+                                _, name, x1, y1, x2, y2 = action
+                                move(x1, y1)
+                                run([xdotool, "mousedown", "1"])
+                                time.sleep(0.3)
+                                move((x1 + x2) // 2, (y1 + y2) // 2)
+                                move(x2, y2)
+                                time.sleep(0.3)
+                                run([xdotool, "mouseup", "1"])
+                                time.sleep(0.8)
+                            elif verb == "key":
+                                _, name, chord = action
+                                run([xdotool, "key", chord])
+                                time.sleep(1.0)
+                                if chord == "ctrl+alt+p" and gtk_portal_pid:
+                                    # The GTK portal can miss the first FileChooser request right after it
+                                    # registers. Check that it actually mapped a window before typing a path
+                                    # into the note by mistake; retry once if it did not.
+                                    def dialog_up():
+                                        found = run([xdotool, "search", "--pid", str(gtk_portal_pid)])
+                                        return bool(found.stdout.strip())
+                                    if not wayland.wait_for(dialog_up, 10, "the portal dialog"):
+                                        print("portal dialog did not map; pressing Print again", flush=True)
+                                        run([xdotool, "key", chord])
+                                        wayland.wait_for(dialog_up, 10, "the portal dialog after retry")
+                                if chord == "ctrl+c" and xclip:
+                                    contents = run([xclip, "-o", "-selection", "clipboard"]).stdout
+                                    clipboard.append(contents)
+                                    print("clipboard:", repr(contents), flush=True)
+                            elif verb == "type":
+                                _, name, text = action
+                                run([xdotool, "type", "--delay", "60", text])
+                                time.sleep(1.0)
+                            elif verb == "wait":
+                                _, name, seconds = action
+                                time.sleep(float(seconds))
+                            shot(name)
+                        if args.scenario == "pdf-edit":
+                            # Item 17: keep the file the app actually wrote, not just a screenshot of the rotation.
+                            edited = work_vault / "pages-edited.pdf"
+                            if not edited.is_file():
+                                raise RuntimeError("the app did not write the edited PDF copy")
+                            data = edited.read_bytes()
+                            if not data.startswith(b"%PDF-"):
+                                raise RuntimeError("the edited copy is not a PDF")
+                            (out / "pages-edited.pdf").write_bytes(data)
+                            print(f"edited PDF: {len(data)} bytes, header {data[:8]!r}", flush=True)
+                    finally:
+                        if process.poll() is None:
+                            process.terminate()
+                            try:
+                                process.wait(timeout=5)
+                            except subprocess.TimeoutExpired:
+                                process.kill()
+                finally:
+                    stop_processes(portal_processes)
+    finally:
+        wayland.sway_config = original_config
+
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return {"manifest": manifest, "display": display, "out": str(out), "dest": str(dest)}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", required=True, help="directory for PNGs, logs and manifest.json")
+    parser.add_argument("--vault", default=str(ROOT / "test-vault"))
+    parser.add_argument("--app", default=str(ROOT / "target/debug/regolith"))
+    parser.add_argument("--scenario", default="smoke", choices=sorted(SCENARIOS))
+    parser.add_argument("--settle", type=float, default=1.0)
+    parser.add_argument("--pdfium", default=os.environ.get("REGOLITH_PDFIUM"),
+                        help="path to libpdfium.so; also seeds the saved PDF tab")
+    parser.add_argument("--portal", action="store_true",
+                        help="start a private D-Bus session and the XDG portals (needed for print)")
+    parser.add_argument("--dest", default=None,
+                        help=f"folder for the print scenario's PDF (default: {TMP_ROOT}/print-dest)")
+    args = parser.parse_args()
+    try:
+        run_capture(args)
+    except (RuntimeError, ValueError) as error:
+        print(f"x11_capture: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

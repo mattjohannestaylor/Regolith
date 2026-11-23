@@ -136,9 +136,11 @@ fn encode_jpegxl(raster: &Raster, quality: u8) -> Result<Vec<u8>, MediaError> {
         .quality(distance)
         .build()
         .map_err(|e| MediaError::Encode(format!("JPEG XL encoder: {e}")))?;
-    // `encode` takes the pixel type as its one generic argument and returns the encoded bytes.
+    // `encode` assumes three RGB channels, but a Raster is always RGBA. Give the frame four channels
+    // explicitly, or libjxl rejects the buffer ("the encoder API is used in an incorrect way").
+    let frame = jpegxl_rs::encode::EncoderFrame::new(&raster.rgba).num_channels(4);
     let encoded = encoder
-        .encode::<u8>(&raster.rgba, raster.width, raster.height)
+        .encode_frame::<u8>(&frame, raster.width, raster.height)
         .map_err(|e| MediaError::Encode(format!("JPEG XL encoding: {e}")))?;
     Ok(encoded)
 }

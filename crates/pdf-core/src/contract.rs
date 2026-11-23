@@ -128,6 +128,21 @@ pub trait PdfDocument: Send {
 
     /// The links of a page.
     fn links(&self, page: u32) -> Vec<PageLink>;
+
+    /// Rotate a page by `degrees` (a multiple of 90) and keep the change in the open document. The default is
+    /// `Unsupported`: editing needs a backend that can change a page and write the file back (item 17).
+    fn rotate_page(&mut self, _page: u32, _degrees: i32) -> Result<(), PdfError> {
+        Err(PdfError::Unsupported(
+            "this backend cannot edit pages".to_string(),
+        ))
+    }
+
+    /// The edited document as PDF bytes, for writing a copy to the vault. The default is `Unsupported`.
+    fn save_bytes(&self) -> Result<Vec<u8>, PdfError> {
+        Err(PdfError::Unsupported(
+            "this backend cannot save an edited PDF".to_string(),
+        ))
+    }
 }
 
 /// A rendering backend behind a trait (REQ-PDF-2, D7): hayro first, PDFium as the alternative.
@@ -234,6 +249,23 @@ pub fn selection_rects(runs: &[TextRun], range: Range<usize>) -> Vec<RectF> {
 /// ignored. A match does not span runs `[A]`. Pure.
 pub fn find_in_text_layer(runs: &[TextRun], query: &str) -> Vec<Range<usize>> {
     crate::logic::find(runs, query)
+}
+
+/// The caret position nearest to a point of a page (REQ-PDF-2): a character offset into the concatenated texts of the
+/// runs, for a point in points from the top left. `None` when the page has no text.
+pub fn caret_at_point(runs: &[TextRun], x: f32, y: f32) -> Option<usize> {
+    crate::logic::caret_at(runs, x, y)
+}
+
+/// The text of a character range of the runs, as it is copied (REQ-PDF-2): line breaks between lines, spaces between
+/// runs on one line.
+pub fn selected_text(runs: &[TextRun], range: Range<usize>) -> String {
+    crate::logic::selected_text(runs, range)
+}
+
+/// The link whose rectangle holds a point of a page, in points from the top left (REQ-PDF-2).
+pub fn link_at_point(links: &[PageLink], x: f32, y: f32) -> Option<&PageLink> {
+    crate::logic::link_at(links, x, y)
 }
 
 // ---- links (REQ-PDF-3, REQ-PDF-7) -------------------------------------------------------------------

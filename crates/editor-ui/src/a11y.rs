@@ -59,6 +59,24 @@ fn shown_chars_before(text: &str, segments: &[Segment], at: usize) -> usize {
     n
 }
 
+/// The tree as the text the editor hands to a screen reader (D123): the shown text of each line, and the selection as
+/// where it started and where it ends, or the caret twice. `None` positions when the caret is inside a block widget.
+#[cfg(feature = "window")]
+pub(crate) fn engine_text(tree: &AccessTree) -> regolith_markdown_editor_engine::A11yText {
+    let at = |p: AccessPosition| (p.line, p.character);
+    let (anchor, focus) = match (tree.selection, tree.caret) {
+        (Some((start, end)), _) => (Some(at(start)), Some(at(end))),
+        (None, Some(caret)) => (Some(at(caret)), Some(at(caret))),
+        (None, None) => (None, None),
+    };
+    regolith_markdown_editor_engine::A11yText {
+        lines: tree.lines.iter().map(|line| line.text.clone()).collect(),
+        anchor,
+        focus,
+        read_only: tree.read_only,
+    }
+}
+
 pub(crate) fn tree(editor: &dyn Editor) -> AccessTree {
     let text = editor.text();
     let map = editor.display_map();

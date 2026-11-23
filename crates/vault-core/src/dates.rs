@@ -333,6 +333,60 @@ pub(crate) fn daily_path(
     VaultPath::new(&full)
 }
 
+/// The Gregorian date `days` after 1970-01-01 (the inverse of [`days_from_civil`]).
+fn civil_from_days(days: i64) -> CivilDate {
+    let z = days + 719_468;
+    let era = (if z >= 0 { z } else { z - 146_096 }) / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    year += i64::from(month <= 2);
+    CivilDate {
+        year: year as i32,
+        month: month as u8,
+        day: day as u8,
+    }
+}
+
+/// The ISO week year and week number (1–53) containing `date`. ISO weeks start on Monday and week 1 is the one
+/// containing 4 January, so the days at the turn of the year can belong to the neighbouring ISO year.
+pub(crate) fn iso_week(date: CivilDate) -> (i32, u32) {
+    if !is_valid(date) {
+        return (date.year, 0);
+    }
+    let iso_dow = |d| {
+        let w = weekday(d);
+        if w == 0 { 7 } else { w as i64 } // Monday 1 … Sunday 7
+    };
+    let days = days_from_civil(date);
+    // The ISO year is the year of the Thursday in this week.
+    let iso_year = civil_from_days(days + 4 - iso_dow(date)).year;
+    let jan4 = CivilDate {
+        year: iso_year,
+        month: 1,
+        day: 4,
+    };
+    let week1_monday = days_from_civil(jan4) - iso_dow(jan4) + 1;
+    let monday = days - iso_dow(date) + 1;
+    (iso_year, ((monday - week1_monday) / 7 + 1) as u32)
+}
+
+/// Path of the weekly note for the ISO week containing `date` (item 15). Pure.
+pub(crate) fn weekly_path(date: CivilDate) -> Result<VaultPath, VaultError> {
+    if !is_valid(date) {
+        return Err(VaultError::InvalidPath(format!(
+            "{}-{:02}-{:02}",
+            date.year, date.month, date.day
+        )));
+    }
+    let (year, week) = iso_week(date);
+    VaultPath::new(&format!("Weekly/{year}-W{week:02}.md"))
+}
+
 /// The date a path means, or `None` (REQ-DAILY-4).
 pub(crate) fn parse_daily(settings: &DailySettings, path: &VaultPath) -> Option<CivilDate> {
     let folder = settings.folder.trim_matches('/');
@@ -541,5 +595,31 @@ mod tests {
             format_moment("[Today is] dddd", d(2026, 10, 12), None),
             "Today is Monday"
         );
+    }
+
+    #[test]
+    fn weekly_notes_use_iso_week_numbers_at_the_year_boundary() {
+        // 2026-01-01 is a Thursday, so it is in ISO week 1 of 2026.
+        assert_eq!(iso_week(d(2026, 1, 1)), (2026, 1));
+        assert_eq!(
+            weekly_path(d(2026, 1, 1)).unwrap().as_str(),
+            "Weekly/2026-W01.md"
+        );
+        // Monday and Sunday of the same ISO week share a note.
+        assert_eq!(
+            weekly_path(d(2026, 11, 23)).unwrap(),
+            weekly_path(d(2026, 11, 29)).unwrap()
+        );
+        assert_eq!(
+            weekly_path(d(2026, 11, 23)).unwrap().as_str(),
+            "Weekly/2026-W48.md"
+        );
+        // 2027-01-01 is a Friday but belongs to ISO week 53 of 2026.
+        assert_eq!(iso_week(d(2027, 1, 1)), (2026, 53));
+        assert_eq!(
+            weekly_path(d(2027, 1, 1)).unwrap().as_str(),
+            "Weekly/2026-W53.md"
+        );
+        assert!(weekly_path(d(2026, 2, 30)).is_err());
     }
 }

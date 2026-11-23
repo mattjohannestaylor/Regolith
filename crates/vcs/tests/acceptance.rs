@@ -466,6 +466,45 @@ fn req_git_2_the_chain_is_linear_records_triggers_and_skips_unchanged_content() 
 }
 
 #[test]
+fn req_git_2_a_full_snapshot_hashes_the_working_text_when_the_stat_cache_is_stale() {
+    let dir = repo_with(&[("n.md", "v1\n")]);
+    let path = dir.path().join("n.md");
+    // Whole seconds so the index's stat cache and the rewritten file match exactly on every
+    // filesystem, whatever its timestamp precision.
+    let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let set_stamp = |when: std::time::SystemTime| {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("open")
+            .set_times(std::fs::FileTimes::new().set_modified(when))
+            .expect("set mtime");
+    };
+    set_stamp(stamp);
+    git(dir.path(), &["add", "n.md"]); // record that mtime in the real index
+    let mut v = open(dir.path());
+
+    // Same length and the exact mtime that git recorded in the real index. A full snapshot that
+    // copies that index into its temporary one lets `git add -A` trust the stale stat cache and
+    // stage the OLD blob, so it silently records "v1" instead of the working "v2".
+    dir.write("n.md", b"v2\n").expect("write");
+    set_stamp(stamp);
+
+    let result = snap(v.as_mut(), SnapshotTrigger::FocusLost);
+    assert!(result.created, "the working text really changed");
+    assert_eq!(
+        git(dir.path(), &["show", &format!("{HIDDEN_REF}:n.md")]),
+        "v2",
+        "the snapshot recorded the working text, not the cached blob"
+    );
+    assert_eq!(
+        git(dir.path(), &["show", ":n.md"]),
+        "v1",
+        "the user's index is untouched"
+    );
+}
+
+#[test]
 fn req_git_2_a_repository_with_no_commit_can_be_snapshotted() {
     let dir = TempDir::new("unborn").expect("temp dir");
     git(dir.path(), &["init", "-q"]);

@@ -18,18 +18,20 @@ use gpui::RenderImage;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, IntoElement,
     KeyBinding, KeyDownEvent, MouseMoveEvent, ParentElement, PathBuilder, PathPromptOptions,
-    Render, Role, ScrollHandle, SharedString, Styled, Window, WindowBounds, WindowOptions, actions,
-    canvas, div, point, prelude::*, px, rgb, size,
+    Render, Role, ScrollHandle, SharedString, Styled, WeakEntity, Window, WindowAppearance,
+    WindowBounds, WindowOptions, actions, canvas, div, point, prelude::*, px, rgb, rgba, size,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use regolith_markdown_app_model::{
-    Catalog, Registry, Surface, Theme, ThemeKind, builtin_themes, format_message, lookup,
-    new_registry,
+    Catalog, CommandSpec, Context as AppContext, Registry, Rgba, Surface, Theme, ThemeKind,
+    ThemeMode, builtin_themes, format_message, lookup, new_keymap, new_registry, select_theme,
 };
 use regolith_markdown_blocks::DEFAULT_BLOCK_TIMEOUT;
+use regolith_markdown_editor_engine::vim::{VimAction, VimMode, VimState};
 use regolith_markdown_editor_engine::{EditorEvent, EditorState};
 use regolith_markdown_editor_ui::{EditorPalette, syntax_style};
+use regolith_markdown_index::{SearchOptions, parse_query};
 use regolith_markdown_syntax::scan;
 use regolith_markdown_vault_core::{FileKind, RenamePlan, Resolution, VaultPath};
 
@@ -42,6 +44,7 @@ use crate::blockviews::{
 };
 use crate::catalog::english_catalog;
 use crate::clock::SystemClock;
+use crate::crossvault::{self, VaultRegistry};
 use crate::filetree::{FileTreeState, RowKind, TreeAction};
 use crate::foldstore;
 use crate::graphfilter;
@@ -49,11 +52,15 @@ use crate::graphnav::{self, ClickAction, Viewport};
 use crate::graphview::{self, LinkTo, NoteEntry};
 use crate::icons::icon;
 use crate::outline::{build_outline, outline_rows, toggle_collapsed};
+use crate::overlays::{OverlayRow, command_rows, move_selection, search_rows, switch_rows};
 use crate::panes::{self, Panes};
+use crate::pdfannotations;
 use crate::pdfview::{PAGE_GAP, PdfFailure, PdfView, dark_invert};
+use crate::printing::{BODY_SIZE, FileSink, PrintInput, PrintOptions, PrintSink, print_document};
 use crate::shell::{list_view, radius};
 use crate::sync::{self, CrMap};
 use crate::tabs::{TabId, TabList};
+use crate::textbox::{TextBox, TextBoxEvent};
 use gpui::{
     Image, ImageFormat, MouseButton, MouseDownEvent, MouseUpEvent, ObjectFit, ScrollWheelEvent, img,
 };
@@ -64,7 +71,15 @@ use regolith_markdown_graph::{
     CancelToken, Direction, GraphData, LARGE_GRAPH_NODES, LargeGraphNotice, LayoutOptions,
     NodeKind, Point, Positions, new_layout, positions_from_text, positions_to_text,
 };
-use regolith_markdown_pdf_core::{FitMode, HayroBackend, PageImage};
+// Item 18: the pixel operations and undo/redo history live in `media`; the window only drives them.
+use regolith_markdown_media::{
+    Annotation as ImageAnnotation, Axis, EditSession, Pixel as ImagePixel, Rect as ImageRect,
+    decode_png, encode_png,
+};
+use regolith_markdown_pdf_core::{
+    Annotation, FitMode, HayroBackend, OutlineItem, PageImage, PageLink, PdfBackend, PdfiumBackend,
+    RectF,
+};
 use regolith_markdown_tasks::{IndexedTask, Weekday};
 use regolith_markdown_workspace::CalloutFold;
 use regolith_markdown_workspace::{
@@ -81,6 +96,8 @@ actions!(
         ShowLocalGraph,
         CycleEditorMode,
         ToggleTheme,
+        FindInPdf,
+        CopyPdfSelection,
         CalloutCollapsed,
         CalloutOpen,
         NewTab,
@@ -95,9 +112,39 @@ actions!(
         MoveTabToNextWindow,
         RenameNote,
         OpenVaultHere,
-        OpenVaultNewWindow
+        OpenVaultNewWindow,
+        NewVault,
+        CloseVault,
+        PrintNote,
+        OpenSearch,
+        QuickSwitch,
+        CommandPalette,
+        ToggleFormatting,
+        OpenSlashMenu,
+        OpenSettings,
+        OpenHistory,
+        TrashNote,
+        OpenTrash,
+        OpenBacklinks,
+        OpenTags,
+        OpenTasks,
+        OpenBases,
+        OpenCanvas,
+        OpenCrossVault,
+        ToggleVim,
+        VimEscape,
+        VimRedo,
+        OpenTemplates,
+        OpenProperties,
+        OpenDailyNote,
+        OpenWeeklyNote
     ]
 );
+
+/// A top-level menu action. Non-capturing functions so the menu table can be shared by the bar and its dropdown.
+type MenuAction = fn(&mut RootView, &mut Window, &mut Context<RootView>);
+/// One top-level menu: an id, a label from the catalog, and its rows.
+type MenuDef = (MenuId, &'static str, &'static [(&'static str, MenuAction)]);
 
 /// The width of the file tree and the outline together, and the height of the bars above a split: what the centre
 /// column gives up, used to turn a divider drag in pixels into a share of the column (REQ-WIN-5). Approximate: the
@@ -109,10 +156,6 @@ const TAB_BAR_PX: f32 = 36.0;
 const TEAR_OFF_PX: f32 = 100.0;
 const SPLIT_CHROME_PX: f32 = 120.0;
 
-/// How long the keyboard must rest before an edited note is written (D60). Autosave is on by default; a
-/// setting for it comes with the settings screen.
-const AUTOSAVE_MS: u64 = 2000;
-
 /// What the window needs to start.
 #[derive(Clone)]
 pub struct LaunchOptions {
@@ -120,8 +163,13 @@ pub struct LaunchOptions {
     pub log_dir: Option<PathBuf>,
     /// The folder that is the vault.
     pub vault_root: PathBuf,
-    /// Use the dark theme.
+    /// Use the dark theme for this run: the effective choice after the saved mode and the system have been read.
     pub dark: bool,
+    /// `--dark` was given on the command line: force dark for this run without changing the saved mode (REQ-SET-2).
+    pub force_dark: bool,
+    /// A fixed appearance for a capture: ignore the user's saved theme, accent and high-contrast request so a
+    /// screenshot is the same on every machine. `None` for the real window.
+    pub theme_override: Option<ThemeMode>,
 }
 
 #[derive(Clone, Copy)]
@@ -158,6 +206,16 @@ fn palette_of(theme: &Theme) -> Palette {
     }
 }
 
+/// Applies a user's accent colour to a built-in theme, leaving every other token alone (D136).
+fn theme_with_accent(mut theme: Theme, accent: Option<Rgba>) -> Theme {
+    if let Some(color) = accent
+        && let Some((_, value)) = theme.colors.iter_mut().find(|(name, _)| name == "accent")
+    {
+        *value = color;
+    }
+    theme
+}
+
 /// A block's card in the note (6.18.12 WP 8, REQ-BLK-13, REQ-BLK-8): its text alternative, its
 /// removal badge and a refreshing mark while a newer drawing is on its way.
 struct BlockCard {
@@ -170,12 +228,16 @@ struct BlockCard {
     actions: Rc<RefCell<Vec<CardAction>>>,
     /// The window's text color, `0xRRGGBB`: a card's text is drawn in it whatever the text style around it says.
     ink: u32,
+    /// Logs each queued row click, so a capture can show that a query row or task checkbox was reached (item 26).
+    log: std::sync::Arc<crate::applog::AppLog>,
+    /// Wakes the window when a row is clicked, so the queued action is performed on the very next frame (item 26).
+    root: WeakEntity<RootView>,
 }
 
 /// The accessibility role of a card (REQ-BLK-13, REQ-QRY-14), from the role word `BlockOutput::role`
 /// gives: a query list is a list, a query table is a table, a count is a status, a failed block is an
 /// alert, and a picture is an image with its text alternative as its label.
-fn accessible_role(role: &str) -> Role {
+pub fn accessible_role(role: &str) -> Role {
     match role {
         "list" => Role::List,
         "table" => Role::Table,
@@ -281,14 +343,19 @@ impl Render for BlockCard {
             if let Some(action) = &row.toggle {
                 let queue = Rc::clone(&self.actions);
                 let action = action.clone();
+                let log = self.log.clone();
+                let root = self.root.clone();
                 let mark = if row.done { "☑" } else { "☐" };
-                line = line.child(
-                    div()
-                        .child(mark)
-                        .on_mouse_down(MouseButton::Left, move |_, _, _| {
-                            queue.borrow_mut().push(action.clone())
-                        }),
-                );
+                line = line.child(div().child(mark).on_mouse_down(
+                    MouseButton::Left,
+                    move |_, _, cx| {
+                        log.event("block", "task checkbox clicked");
+                        queue.borrow_mut().push(action.clone());
+                        if let Some(root) = root.upgrade() {
+                            root.update(cx, |_, cx| cx.notify());
+                        }
+                    },
+                ));
             }
             let mut text = if is_table && row.cells.len() > 1 {
                 // A table row: one cell per column, each a cell of the row for assistive technology.
@@ -313,8 +380,14 @@ impl Render for BlockCard {
             if let Some(action) = &row.open {
                 let queue = Rc::clone(&self.actions);
                 let action = action.clone();
-                text = text.on_mouse_down(MouseButton::Left, move |_, _, _| {
-                    queue.borrow_mut().push(action.clone())
+                let log = self.log.clone();
+                let root = self.root.clone();
+                text = text.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    log.event("block", "query row clicked");
+                    queue.borrow_mut().push(action.clone());
+                    if let Some(root) = root.upgrade() {
+                        root.update(cx, |_, cx| cx.notify());
+                    }
                 });
             }
             card = card.child(line.child(text));
@@ -331,6 +404,9 @@ pub type SharedWorkspace = Rc<RefCell<Box<dyn Workspace>>>;
 /// REQ-WIN-5).
 type WindowRegistry =
     Rc<RefCell<std::collections::HashMap<WindowId, gpui::WindowHandle<RootView>>>>;
+
+/// The roots of the open windows, so a keystroke interceptor can reach the Vim state machine (item 14).
+static VIM_ROOTS: std::sync::Mutex<Vec<WeakEntity<RootView>>> = std::sync::Mutex::new(Vec::new());
 
 /// The current layout of every window of the process, with the session each belongs to, so a vault's layout file
 /// holds only its own windows (REQ-WIN-6, REQ-WIN-7).
@@ -386,6 +462,36 @@ struct RenameState {
     error: Option<String>,
 }
 
+/// Which text-box overlay is open (D121).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OverlayKind {
+    Search,
+    Switch,
+    Palette,
+    Slash,
+}
+
+/// A text box and the list under it. The box is an [`Entity<TextBox>`] so typing and input methods
+/// behave exactly as in a note (D121); the rows are plain data from `overlays.rs`.
+struct OverlayState {
+    kind: OverlayKind,
+    input: Entity<TextBox>,
+    rows: Vec<OverlayRow>,
+    selected: usize,
+}
+
+/// An action from a text box that needs a `Window` to finish (D121).
+enum Deferred {
+    OpenNote(VaultPath, Option<usize>),
+    /// A cross-vault link followed from the editor, which has no `Window` in its event callback (item 16).
+    OpenForeignNote {
+        alias: String,
+        relative: PathBuf,
+        absolute: PathBuf,
+    },
+    Command(String),
+}
+
 struct OtherPane {
     tabs: TabList<NoteTab>,
     direction: SplitDirection,
@@ -407,6 +513,238 @@ struct OpenNote {
     version: Version,
 }
 
+/// What a right-click menu acts on (A3, owner item 7).
+#[derive(Clone, Debug)]
+struct ContextTarget {
+    path: String,
+    heading: String,
+    offset: usize,
+    row: Vec<usize>,
+}
+
+/// An open right-click menu (A3).
+#[derive(Clone, Debug)]
+struct ContextMenuState {
+    x: f32,
+    y: f32,
+    target: ContextTarget,
+}
+
+/// The actions on an Outline context menu (item 7). Each performs a real operation; none is a placeholder.
+#[derive(Clone, Copy, Debug)]
+enum ContextAction {
+    Jump,
+    OpenNoteTab,
+    OpenSplitRight,
+    OpenSplitDown,
+    CopyLink,
+    CopyPath,
+    RevealInTree,
+    InsertLink,
+    ToggleFold,
+    Rename,
+    Print,
+    CopyHeading,
+    /// Open the note's version history (item 1).
+    History,
+    /// Move the note to the recycle bin (item 8).
+    TrashNote,
+}
+
+/// One frontmatter property shown in the Properties panel (item 23). `lines` is the exact byte range a targeted
+/// edit replaces, from the syntax scanner, so changing one value never rewrites the rest of the note (P2, INV-NOWRITE).
+struct PropertyRow {
+    key: String,
+    kind: String,
+    value: String,
+    lines: std::ops::Range<usize>,
+}
+
+/// The state of the Properties panel, including the single-line editor for the selected value.
+struct PropertyState {
+    rows: Vec<PropertyRow>,
+    selected: Option<usize>,
+    input: Option<Entity<crate::textbox::TextBox>>,
+}
+
+/// One row of a navigation panel (backlinks, tags, tasks). Clicking it opens `path` at `line` (items 21/22/25).
+#[derive(Clone, Debug)]
+struct PanelRow {
+    label: String,
+    detail: String,
+    path: String,
+    line: usize,
+}
+
+/// The active annotation tool of the image editor (item 18). Each variant maps to a `media::Annotation`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ImageTool {
+    None,
+    Line,
+    Rectangle,
+    Ellipse,
+    Pen,
+    Highlighter,
+    Soften,
+    Pixelate,
+    Marker,
+}
+
+/// The state of the OCR tab (item 19). `ocrs` loads its two models from files the user supplies; the engine is
+/// kept after the first run so a second extraction does not reload them.
+struct OcrState {
+    /// The text read from the last image, empty before the first run.
+    text: String,
+    /// What happened, shown even when no model is configured.
+    status: String,
+    /// The image the text came from.
+    path: Option<VaultPath>,
+}
+
+/// A note read from another vault (item 16). It is shown read-only: the window keeps the session of its own
+/// vault, and editing a foreign file would need a second session with its own watcher and index.
+struct ForeignNoteState {
+    /// The alias the link used.
+    alias: String,
+    /// The relative path inside the target vault.
+    relative: PathBuf,
+    /// The absolute path, for the log and the title.
+    absolute: PathBuf,
+    /// The file's text at open time.
+    text: String,
+}
+
+/// What a toolbar button does (item 18).
+#[derive(Clone, Copy)]
+enum ImageAction {
+    Transform(&'static str),
+    Tool(ImageTool),
+}
+
+/// The state of the image editor tab (item 18). The pixel operations come from `media::edit`; this keeps the
+/// in-memory session and draws its current raster. Nothing is written to the vault: use **Save a copy** to
+/// export the result to a new file.
+struct ImageEditorState {
+    path: VaultPath,
+    session: regolith_markdown_media::EditSession,
+    tool: ImageTool,
+    /// The first corner/point of a pending drag, in raster pixels.
+    drag_from: Option<(f32, f32)>,
+    /// Points collected by a freehand stroke.
+    points: Vec<(f32, f32)>,
+    /// Where the drawn image starts in window coordinates and how much it is scaled, captured each frame by a
+    /// canvas so a click can be mapped back to a raster pixel.
+    origin: std::rc::Rc<std::cell::RefCell<(f32, f32)>>,
+    scale: f32,
+}
+
+/// One card on the canvas: a free-positioned note with stable links (item 12).
+#[derive(Clone, Debug)]
+struct CanvasCard {
+    id: u64,
+    x: f32,
+    y: f32,
+    text: String,
+}
+
+/// An arrow between two canvas cards (item 12).
+#[derive(Clone, Copy, Debug)]
+struct CanvasArrow {
+    from: u64,
+    to: u64,
+}
+
+/// The state of the canvas tab (item 12). Cards and arrows are kept in memory; no note is written.
+#[derive(Default)]
+struct CanvasState {
+    cards: Vec<CanvasCard>,
+    arrows: Vec<CanvasArrow>,
+    next_id: u64,
+    selected: Option<u64>,
+    /// The first card of a pending link, set by the Link button.
+    link_from: Option<u64>,
+    /// The card being dragged, the pointer's start position and the card's start position (all window pixels).
+    drag: Option<(u64, f32, f32, f32, f32)>,
+}
+
+/// A frontmatter value as a single line for the Bases table (item 13).
+fn property_text(value: &regolith_markdown_syntax::PropertyValue) -> String {
+    use regolith_markdown_syntax::PropertyValue as V;
+    match value {
+        V::Text(s) | V::Date(s) | V::DateTime(s) | V::Other(s) => s.clone(),
+        V::List(items) => items.join(", "),
+        V::Number(n) => n.to_string(),
+        V::Checkbox(b) => b.to_string(),
+    }
+}
+
+/// Shared state for the navigation-panel tabs.
+#[derive(Default)]
+struct PanelState {
+    rows: Vec<PanelRow>,
+    selected: Option<usize>,
+}
+
+/// The state of an attachment tab (item 4): a non-note file from the vault, shown on its own rather than buried
+/// in the file tree or rendered as a note.
+struct AttachmentState {
+    path: VaultPath,
+    bytes: Vec<u8>,
+    error: Option<String>,
+}
+
+/// The state of the Trash tab (item 8).
+#[derive(Default)]
+struct TrashState {
+    entries: Vec<crate::trash::TrashEntry>,
+    selected: Option<usize>,
+}
+
+/// The state of an open version-history tab (item 1): the note being inspected, the view whose buffer a
+/// restore replaces, the entries and the selected version's read-only preview.
+struct HistoryState {
+    path: VaultPath,
+    source_view: ViewId,
+    entries: Vec<regolith_markdown_vcs::HistoryEntry>,
+    selected: Option<usize>,
+    preview: Option<String>,
+}
+
+/// A top-level menu (A2). Menus are visible so the app's commands are discoverable, not only bound to keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MenuId {
+    File,
+    Edit,
+    View,
+    Note,
+    Vault,
+    Settings,
+}
+
+/// What a tab shows. A view (graph, PDF, and later settings/history/trash) is a first-class tab, not a mode
+/// that replaces the note (owner order 2026-11-23; `/workspace/fuckedupregolith.md` A1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum TabView {
+    #[default]
+    Note,
+    Graph,
+    Pdf,
+    Settings,
+    History,
+    Trash,
+    Attachment,
+    Backlinks,
+    Tags,
+    Tasks,
+    Templates,
+    Properties,
+    Bases,
+    Canvas,
+    ImageEditor,
+    Ocr,
+    CrossVault,
+}
+
 /// One tab: its note, its editor (with its own undo history and caret), whether its text has unsaved changes, and
 /// its scroll position (REQ-WIN-2, BV-2).
 struct NoteTab {
@@ -415,6 +753,16 @@ struct NoteTab {
     scroll: ScrollHandle,
     /// The PDF in this tab's pane, while another tab is active (REQ-WIN-5; the active tab's is `RootView::pdf`).
     pdf: Option<PdfPane>,
+    /// The graph in this tab's pane, while another tab is active (A1). The active tab's is `RootView::graph`.
+    graph: Option<GraphView>,
+    /// This tab's version-history state, while another tab is active (item 1).
+    history: Option<HistoryState>,
+    /// This tab's Trash state, while another tab is active (item 8).
+    trash: Option<TrashState>,
+    /// This tab's attachment state, while another tab is active (item 4).
+    attachment: Option<AttachmentState>,
+    /// What this tab shows (A1).
+    view: TabView,
     /// This tab's folded outline entries, while another tab is active (the active tab's is `RootView::collapsed`).
     collapsed: BTreeSet<Vec<usize>>,
 }
@@ -427,6 +775,19 @@ const GRAPH_CHECK_EVERY: Duration = Duration::from_secs(5);
 const MAP_WIDTH: f32 = 960.0;
 const MAP_HEIGHT: f32 = 640.0;
 const MAP_MARGIN: f32 = 40.0;
+
+/// A command listed in the palette and the toolbar (REQ-CMD-1, REQ-CMD-2).
+fn command(id: &str, label: &str, binding: Option<&str>) -> CommandSpec {
+    CommandSpec {
+        id: id.to_string(),
+        label: label.to_string(),
+        default_binding: binding.map(str::to_string),
+        enabled_when: regolith_markdown_app_model::EnabledWhen {
+            requires: vec!["note.open".to_string()],
+            excludes: Vec::new(),
+        },
+    }
+}
 
 /// The window's command registry with the local-graph command registered (REQ-GRPH-2, REQ-CMD-1). The handler
 /// counts dispatches; the window reads the count right after dispatching, so the work stays on the UI thread.
@@ -441,6 +802,41 @@ fn graph_registry() -> (Box<dyn Registry>, Arc<AtomicUsize>) {
             counter.fetch_add(1, Ordering::SeqCst);
         }),
     );
+    let mut specs = vec![
+        command("view.search", "Search in this vault", Some("Mod+Shift+F")),
+        command("view.quick_switch", "Go to note", Some("Mod+P")),
+        command(
+            "view.command_palette",
+            "Command palette",
+            Some("Mod+Shift+P"),
+        ),
+        command("view.formatting", "Formatting toolbar", Some("Mod+Alt+B")),
+        command("view.slash_menu", "Insert block", Some("Mod+Alt+I")),
+        crate::print::print_command_spec(),
+    ];
+    specs.extend(crate::contract::block_insert_commands());
+    for id in [
+        "format.bold",
+        "format.italic",
+        "format.strike",
+        "format.code",
+        "format.link",
+        "format.h1",
+        "format.h2",
+        "format.h3",
+        "format.bullet",
+        "format.numbered",
+        "format.task",
+        "format.quote",
+        "format.callout",
+        "format.fence",
+        "format.divider",
+    ] {
+        specs.push(command(id, id.trim_start_matches("format."), None));
+    }
+    for spec in specs {
+        let _ = registry.register(spec, Box::new(|_surface| {}));
+    }
     (registry, requests)
 }
 
@@ -492,6 +888,11 @@ struct GraphView {
     notice: Option<LargeGraphNotice>,
     /// The note under the pointer and its first lines, for the hover preview (REQ-GRPH-6).
     preview: Option<(String, String)>,
+    /// The text and tag filter boxes, made the first time the filter row opens (D95).
+    text_box: Option<Entity<TextBox>>,
+    tag_box: Option<Entity<TextBox>>,
+    /// Whether the filter row is showing.
+    filters_open: bool,
 }
 
 /// Lays a graph out from the previous positions, so nodes that stay keep their place (REQ-GRPH-3, REQ-GRPH-4).
@@ -504,7 +905,11 @@ fn layout_positions(data: &GraphData, previous: &Positions, cancel: &CancelToken
     };
     let mut layout = new_layout(data, previous, &LayoutOptions::default());
     layout.run(cancel, GRAPH_STEPS);
-    layout.positions()
+    let mut positions = layout.positions();
+    // The force layout can leave a dense hub collapsed into a blob (owner item 3). Give every node room for its
+    // circle before the view scales the layout up; the separation is deterministic and bounded.
+    graphview::separate_positions(&mut positions, 34.0, 8);
+    positions
 }
 
 /// The cached layout of a graph (REQ-GRPH-7), or `None` when there is none or it is damaged. It is derived data
@@ -632,20 +1037,65 @@ impl RootView {
     /// chrome, the editor styling of every open tab, the colors blocks are drawn in and the inversion of PDF pages
     /// change together. The note's text is not touched.
     fn toggle_theme(&mut self, cx: &mut Context<Self>) {
-        self.apply_theme(!self.dark, cx);
+        // The key switches light and dark; `auto` is chosen in the colour selector (REQ-SET-2).
+        let next = if self.dark {
+            ThemeMode::Light
+        } else {
+            ThemeMode::Dark
+        };
+        self.set_theme_mode(next, cx);
     }
 
-    fn apply_theme(&mut self, dark: bool, cx: &mut Context<Self>) {
+    /// Chooses the appearance mode and redraws everything that takes its colours from the theme.
+    fn set_theme_mode(&mut self, mode: ThemeMode, cx: &mut Context<Self>) {
+        self.theme_mode = mode;
+        self.apply_current_theme(cx);
+        // A `--dark` run or a fixed-appearance capture does not change the saved choice (D112).
+        if !self.launch.force_dark
+            && self.launch.theme_override.is_none()
+            && let Err(reason) = crate::themepref::save_theme_mode(mode)
+        {
+            self.log
+                .event("settings", &format!("the theme was not saved: {reason}"));
+        }
+    }
+
+    /// Asks for the high-contrast theme (or turns the request off) and redraws (REQ-VIS-5, D136).
+    fn set_high_contrast(&mut self, high: bool, cx: &mut Context<Self>) {
+        self.high_contrast = high;
+        self.apply_current_theme(cx);
+        if let Err(reason) = crate::themepref::save_high_contrast(high) {
+            self.log.event(
+                "settings",
+                &format!("high contrast was not saved: {reason}"),
+            );
+        }
+    }
+
+    /// Chooses an accent colour, or clears it when `None`, and redraws with the new theme (D136).
+    fn set_accent(&mut self, color: Option<Rgba>, cx: &mut Context<Self>) {
+        self.accent = color;
+        self.apply_current_theme(cx);
+        if let Err(reason) = crate::themepref::save_accent(color) {
+            self.log
+                .event("settings", &format!("the accent was not saved: {reason}"));
+        }
+    }
+
+    fn apply_current_theme(&mut self, cx: &mut Context<Self>) {
         use regolith_markdown_editor_core::EditorMode;
-        let wanted = if dark {
-            ThemeKind::Dark
-        } else {
-            ThemeKind::Light
-        };
         let themes = builtin_themes();
-        let Some(theme) = themes.iter().find(|t| t.kind == wanted).cloned() else {
+        let Some(theme) = select_theme(
+            self.theme_mode,
+            self.system_dark,
+            self.high_contrast,
+            &themes,
+        )
+        .cloned()
+        .map(|theme| theme_with_accent(theme, self.accent)) else {
             return;
         };
+        let dark = matches!(theme.kind, ThemeKind::Dark);
         let palette = palette_of(&theme);
         let style = syntax_style(
             &EditorPalette {
@@ -660,14 +1110,14 @@ impl RootView {
             },
             "monospace",
         );
-        let theme_id = if dark { "dark" } else { "light" };
+        let theme_id = theme.id.clone();
         self.dark = dark;
         self.palette = palette;
         self.markdown_style = style.clone();
         self.blocks.borrow_mut().set_theme(
-            theme_id,
+            &theme_id,
             BlockColors::from_rgb(
-                theme_id,
+                &theme_id,
                 palette.background,
                 palette.text,
                 palette.muted,
@@ -687,12 +1137,13 @@ impl RootView {
                 }
             });
         }
-        self.log.event("theme", theme_id);
-        // The choice is kept for the next start (D112). A failure is logged and does not stop the switch.
-        if let Err(reason) = crate::themepref::save_theme_choice(dark) {
-            self.log
-                .event("settings", &format!("the theme was not saved: {reason}"));
-        }
+        self.log.event(
+            "theme",
+            &format!(
+                "{theme_id} (mode {})",
+                crate::themepref::mode_text(self.theme_mode)
+            ),
+        );
         cx.notify();
     }
 
@@ -783,6 +1234,18 @@ impl RootView {
     }
 }
 
+/// Initialises a new vault in `root`: the app state folder and a starter note. Existing notes and state are
+/// never overwritten, so pointing "New vault" at a folder that already holds a vault is harmless (item 9).
+pub fn create_vault_files(root: &std::path::Path) -> Result<(), String> {
+    std::fs::create_dir_all(root.join(".regolith")).map_err(|e| e.to_string())?;
+    let welcome = root.join("Welcome.md");
+    if !welcome.exists() {
+        std::fs::write(&welcome, "# Welcome\n\nA fresh Regolith vault.\n")
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// Adds `.regolith/state.toml` to the vault's git exclude list when the vault is a repository (decision 2). Folds and
 /// the window layout are per machine, so they should not show as changes to commit. The exclude list only stops new
 /// changes: a file git already tracks stays tracked. The device name passed here is not used by this call, so a
@@ -821,6 +1284,74 @@ struct PdfPane {
     images: std::collections::HashMap<usize, PageDrawn>,
     /// What the user has typed into the password field (REQ-PDF-1). Never logged, and cleared after each attempt.
     password: String,
+    /// The Find bar's text box, made the first time the bar is opened, and whether the bar is showing (REQ-PDF-2).
+    find: Option<Entity<TextBox>>,
+    find_open: bool,
+    /// Why this file cannot be searched or selected, when the engine has no text layer for it (read once, on open).
+    no_text: Option<String>,
+    /// Where each drawn page is on the screen, written while the page is painted, so a mouse position can be turned
+    /// into a point of the page.
+    page_bounds: Rc<RefCell<std::collections::HashMap<usize, Bounds<gpui::Pixels>>>>,
+    /// Whether the left button went down on a page and has not come up (a selection is being dragged).
+    dragging: bool,
+    /// Highlights from the sidecar next to the PDF (REQ-PDF-2, D14). They are drawn on the pages; the
+    /// PDF itself is never changed.
+    annotations: Vec<Annotation>,
+    /// Why the sidecar could not be read, if it could not.
+    annotation_error: Option<String>,
+    /// Whether the outline panel is showing (REQ-PDF-2).
+    outline_open: bool,
+}
+
+impl PdfPane {
+    fn new(path: VaultPath, view: PdfView) -> PdfPane {
+        let no_text = view.text_unavailable();
+        PdfPane {
+            path,
+            view,
+            images: std::collections::HashMap::new(),
+            password: String::new(),
+            find: None,
+            find_open: false,
+            no_text,
+            page_bounds: Rc::new(RefCell::new(std::collections::HashMap::new())),
+            dragging: false,
+            annotations: Vec::new(),
+            annotation_error: None,
+            outline_open: false,
+        }
+    }
+}
+
+/// The PDF engine (D120): PDFium when its library can be loaded, hayro when it cannot, and the reason kept for the log.
+struct PdfEngine {
+    backend: Box<dyn PdfBackend>,
+    fallback: Option<String>,
+}
+
+fn pdf_engine() -> &'static PdfEngine {
+    static ENGINE: std::sync::OnceLock<PdfEngine> = std::sync::OnceLock::new();
+    ENGINE.get_or_init(|| match PdfiumBackend::new() {
+        Ok(backend) => PdfEngine {
+            backend: Box::new(backend),
+            fallback: None,
+        },
+        Err(reason) => PdfEngine {
+            backend: Box::new(HayroBackend),
+            fallback: Some(reason),
+        },
+    })
+}
+
+/// A coloured rectangle laid over a page. `rect` is in points from the top left of the page and is drawn at `zoom`.
+fn page_overlay(rect: &RectF, zoom: f32, colour: u32) -> Div {
+    div()
+        .absolute()
+        .left(px(rect.x * zoom))
+        .top(px(rect.y * zoom))
+        .w(px(rect.width * zoom))
+        .h(px(rect.height * zoom))
+        .bg(rgba(colour))
 }
 
 /// Turns a page bitmap into the picture the window draws. The bitmap is RGBA and gpui draws BGRA, so red and blue
@@ -831,7 +1362,7 @@ fn page_picture(page: &PageImage, dark: bool) -> Option<Arc<RenderImage>> {
     } else {
         page.rgba.clone()
     };
-    for px in pixels.chunks_exact_mut(4) {
+    for px in pixels.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
     let buffer = image::RgbaImage::from_raw(page.width, page.height, pixels)?;
@@ -870,6 +1401,59 @@ struct RootView {
     pdf: Option<PdfPane>,
     /// The window is dark: PDF pages are inverted (REQ-PDF-1).
     dark: bool,
+    /// The saved appearance choice: light, dark or follow the system (REQ-SET-2).
+    theme_mode: ThemeMode,
+    /// The system's current light or dark setting, observed while the window is open.
+    system_dark: bool,
+    /// The system asks for high contrast, which wins over the mode (REQ-VIS-5).
+    high_contrast: bool,
+    /// The accent colour chosen in the appearance bar, if any (D136).
+    accent: Option<Rgba>,
+    /// Whether the appearance bar is showing.
+    appearance_open: bool,
+    /// The open text-box overlay: search panel, quick switcher, command palette or slash menu.
+    overlay: Option<OverlayState>,
+    /// Whether the formatting toolbar is showing (REQ-CMD-2).
+    formatting_open: bool,
+    /// The top-level menu whose dropdown is open, if any (A2).
+    open_menu: Option<MenuId>,
+    /// The right-click menu on an Outline row, if any (A3).
+    context_menu: Option<ContextMenuState>,
+    /// How long the keyboard must rest before autosave; configurable in Settings (item 6/28).
+    autosave_ms: u64,
+    /// Vim modal editing state and switch (item 14). Off unless the user enables it in Settings.
+    vim: VimState,
+    vim_enabled: bool,
+    /// The open version-history tab, while it is active (item 1).
+    history: Option<HistoryState>,
+    /// The open Trash tab, while it is active (item 8).
+    trash_state: Option<TrashState>,
+    /// The open attachment tab, while it is active (item 4).
+    attachment: Option<AttachmentState>,
+    /// Navigation-panel state: backlinks (21), tags (22), tasks (25). Panels are transient views; their state
+    /// lives here rather than in the tab payload and is kept while switching tabs.
+    backlinks: Option<PanelState>,
+    tags: Option<PanelState>,
+    tasks: Option<PanelState>,
+    bases: Option<PanelState>,
+    canvas: CanvasState,
+    image_editor: Option<ImageEditorState>,
+    ocr: OcrState,
+    /// The read-only note opened from another vault (item 16). The session of the current vault is never
+    /// switched: the text is read straight from the other vault's file.
+    foreign_note: Option<ForeignNoteState>,
+    /// The aliases and roots of the other vaults that links may address (item 16).
+    vaults: VaultRegistry,
+    templates_panel: Option<PanelState>,
+    /// The view to insert a chosen template into; captured when the picker opens (item 24).
+    template_target_view: Option<ViewId>,
+    /// The Properties panel state (item 23).
+    properties: Option<PropertyState>,
+    /// The note whose frontmatter the Properties panel edits (item 23).
+    property_target_view: Option<ViewId>,
+    /// Work chosen in a text box that needs the window (opening a note, focusing a new box) is done on
+    /// the next frame, where `render` has it.
+    deferred: Vec<Deferred>,
     /// When the session was last asked to bring its index up to date for an open graph (REQ-GRPH-4).
     index_checked: Instant,
     files: Vec<VaultPath>,
@@ -1000,16 +1584,35 @@ impl RootView {
     /// Load the document's text into the tab's editor again, with its selection (D101). Used when a delta cannot be
     /// shown (a line break would be cut), when the document changed from outside (reload, merge) and when a closed
     /// tab is reopened.
+    /// The function a screen reader reads a note's text from (D123, REQ-ED-8): the session's editor for `doc`, turned
+    /// into the shown lines and the selection. The editor calls it only when an assistive technology is connected, and
+    /// it gives nothing when the session is busy at that moment.
+    fn a11y_provider(
+        &self,
+        doc: DocumentId,
+    ) -> Option<regolith_markdown_editor_engine::A11yProvider> {
+        let session = self.session_id?;
+        let ws = self.ws.clone();
+        Some(Rc::new(move || {
+            let Ok(mut ws) = ws.try_borrow_mut() else {
+                return regolith_markdown_editor_engine::A11yText::default();
+            };
+            ws.session_mut(session)
+                .and_then(|s| s.editor(doc).map(regolith_markdown_editor_ui::access_text))
+                .unwrap_or_default()
+        }))
+    }
+
     fn reload_view(&mut self, view: ViewId, cx: &mut Context<Self>) {
         let loaded = self
             .with_session(|s| {
                 let doc = s.document_of(view)?;
                 let text = s.editor(doc)?.text();
                 let version = s.document(doc)?.version;
-                Some((text, version, s.view_selections(view)))
+                Some((doc, text, version, s.view_selections(view)))
             })
             .flatten();
-        let Some((text, version, selections)) = loaded else {
+        let Some((doc, text, version, selections)) = loaded else {
             return;
         };
         let map = CrMap::from_session_text(&text);
@@ -1023,7 +1626,11 @@ impl RootView {
             open.version = version;
         }
         let editor = tab.editor.clone();
+        let provider = self.a11y_provider(doc);
         editor.update(cx, |ed, cx| {
+            if let Some(provider) = provider {
+                ed.set_a11y_provider(provider);
+            }
             ed.set_text(editor_text, cx);
             if let Some((anchor, head)) = selection {
                 ed.set_selection(anchor, head, cx);
@@ -1344,8 +1951,10 @@ impl RootView {
                         let url: &str = url.as_ref();
                         if url.starts_with("http://") || url.starts_with("https://") {
                             cx.open_url(url);
-                        } else if url.ends_with(".md") {
-                            this.click_file(url, cx);
+                        } else if url.ends_with(".md")
+                            && let Ok(vp) = VaultPath::new(url)
+                        {
+                            this.open_note(&vp, cx);
                         }
                     }
                     _ => {}
@@ -1364,6 +1973,11 @@ impl RootView {
             editor,
             scroll: ScrollHandle::new(),
             pdf: None,
+            graph: None,
+            history: None,
+            trash: None,
+            attachment: None,
+            view: TabView::Note,
             collapsed: BTreeSet::new(),
         });
         self.after_tab_change(window, cx);
@@ -1389,28 +2003,57 @@ impl RootView {
         true
     }
 
-    /// What changes with the active tab: the PDF pane closes, the outline and folds follow the note, and the editor
-    /// takes the keyboard.
+    /// What changes with the active tab: its own view (note, graph or PDF) comes back, with its outline and folds,
+    /// and the editor takes the keyboard when the tab is a note (REQ-WIN-5, A1).
     fn after_tab_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The pane and the folded outline belong to the tab: the tab being shown brings its own back (REQ-WIN-5).
+        let view = self.tab().view;
         let tab = self.tab_mut();
-        let (pdf, collapsed) = (tab.pdf.take(), std::mem::take(&mut tab.collapsed));
+        let (pdf, graph, history, trash, attachment, collapsed) = (
+            tab.pdf.take(),
+            tab.graph.take(),
+            tab.history.take(),
+            tab.trash.take(),
+            tab.attachment.take(),
+            std::mem::take(&mut tab.collapsed),
+        );
         self.pdf = pdf;
+        self.graph = graph;
+        self.history = history;
+        self.trash_state = trash;
+        self.attachment = attachment;
         self.collapsed = collapsed;
         self.refresh_outline(cx);
         self.follow_active_note(cx);
-        self.editor().update(cx, |ed, cx| ed.focus(window, cx));
+        if view == TabView::Note {
+            self.editor().update(cx, |ed, cx| ed.focus(window, cx));
+        } else {
+            // A non-note tab has no editor to focus. Focus the root, or global keys (menus, panel shortcuts)
+            // stop resolving because no focused element is in the Root key context (found by XTEST).
+            self.focus.focus(window, cx);
+        }
         if !self.restoring {
             self.save_layout(false);
         }
         cx.notify();
     }
 
-    /// Put the active tab's PDF pane and folded outline back on the tab, before another tab is shown.
+    /// Put the active tab's panes and folded outline back on the tab, before another tab is shown.
     fn stash_active_tab(&mut self) {
-        let (pdf, collapsed) = (self.pdf.take(), std::mem::take(&mut self.collapsed));
+        let (pdf, graph, history, trash, attachment, collapsed) = (
+            self.pdf.take(),
+            self.graph.take(),
+            self.history.take(),
+            self.trash_state.take(),
+            self.attachment.take(),
+            std::mem::take(&mut self.collapsed),
+        );
         let tab = self.tab_mut();
         tab.pdf = pdf;
+        tab.graph = graph;
+        tab.history = history;
+        tab.trash = trash;
+        tab.attachment = attachment;
         tab.collapsed = collapsed;
     }
 
@@ -1554,6 +2197,340 @@ impl RootView {
 
     /// The tab bar above the note: one button per tab, with its unsaved mark and a close button, and a button for a new
     /// tab (REQ-WIN-5, BV-2).
+    /// The right-click menu itself (A3, item 7): twelve real actions, positioned where the pointer clicked.
+    fn context_menu_overlay(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let menu = self.context_menu.as_ref()?;
+        let p = self.palette;
+        let size = window.viewport_size();
+        let (width, height) = (f32::from(size.width), f32::from(size.height));
+        // Keep the whole menu on screen: flip it to the left or above the click near an edge.
+        let x = if menu.x + 240.0 > width {
+            (menu.x - 240.0).max(0.0)
+        } else {
+            menu.x
+        };
+        let y = if menu.y + 380.0 > height {
+            (menu.y - 380.0).max(0.0)
+        } else {
+            menu.y
+        };
+        let items: [(&str, ContextAction); 14] = [
+            ("context.jump", ContextAction::Jump),
+            ("context.open_note_tab", ContextAction::OpenNoteTab),
+            ("context.open_split_right", ContextAction::OpenSplitRight),
+            ("context.open_split_down", ContextAction::OpenSplitDown),
+            ("context.copy_link", ContextAction::CopyLink),
+            ("context.copy_path", ContextAction::CopyPath),
+            ("context.reveal_tree", ContextAction::RevealInTree),
+            ("context.insert_link", ContextAction::InsertLink),
+            ("context.toggle_fold", ContextAction::ToggleFold),
+            ("context.rename", ContextAction::Rename),
+            ("context.print", ContextAction::Print),
+            ("context.copy_heading", ContextAction::CopyHeading),
+            ("context.history", ContextAction::History),
+            ("context.trash_note", ContextAction::TrashNote),
+        ];
+        let mut column = div()
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .min_w(px(230.))
+            .flex()
+            .flex_col()
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(p.surface))
+            .shadow_lg();
+        for (i, (label, action)) in items.iter().enumerate() {
+            let text = self.msg(label);
+            let log_text = text.clone();
+            let a = *action;
+            column = column.child(
+                div()
+                    .id(format!("context-item-{i}"))
+                    .px(px(10.))
+                    .py(px(4.))
+                    .cursor_pointer()
+                    .hover(|h| h.bg(rgb(p.border)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.log.event("click", &format!("context {log_text}"));
+                        this.run_context_action(a, window, cx);
+                    }))
+                    .child(text),
+            );
+        }
+        Some(column.into_any_element())
+    }
+
+    /// Performs one Outline right-click action (item 7). Every branch changes the window, the vault or the
+    /// clipboard; the menu never offers a dead item.
+    fn run_context_action(
+        &mut self,
+        action: ContextAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(menu) = self.context_menu.take() else {
+            return;
+        };
+        let target = menu.target;
+        let path = match VaultPath::new(&target.path) {
+            Ok(path) => path,
+            Err(_) => return,
+        };
+        match action {
+            ContextAction::Jump => self.jump_to(target.offset, window, cx),
+            ContextAction::OpenNoteTab => {
+                self.new_tab(window, cx);
+                self.open_note(&path, cx);
+            }
+            ContextAction::OpenSplitRight => {
+                self.split_active(SplitDirection::Horizontal, Some(path), window, cx)
+            }
+            ContextAction::OpenSplitDown => {
+                self.split_active(SplitDirection::Vertical, Some(path), window, cx)
+            }
+            ContextAction::CopyLink => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(format!(
+                    "[[{}#{}+]]",
+                    target.path, target.heading
+                )));
+                self.status = "Copied a link to this heading".to_string();
+            }
+            ContextAction::CopyPath => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(target.path.clone()));
+                self.status = "Copied the note path".to_string();
+            }
+            ContextAction::RevealInTree => {
+                let parts: Vec<&str> = target.path.split('/').collect();
+                for i in 1..parts.len() {
+                    let folder = parts[..i].join("/");
+                    self.tree.expanded.insert(folder);
+                }
+                self.status = format!("Revealed {} in the file tree", target.path);
+            }
+            ContextAction::InsertLink => {
+                self.insert_editor_text(&format!("[[{}#{}+]]", target.path, target.heading), cx)
+            }
+            ContextAction::ToggleFold => toggle_collapsed(&mut self.collapsed, &target.row),
+            ContextAction::Rename => self.begin_rename(cx),
+            ContextAction::Print => self.print_note(window, cx),
+            ContextAction::CopyHeading => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(target.heading.clone()));
+                self.status = "Copied the heading text".to_string();
+            }
+            ContextAction::History => self.open_history_tab(window, cx),
+            ContextAction::TrashNote => self.trash_active_note(cx),
+        }
+        self.log.event("menu", "outline action performed");
+        cx.notify();
+    }
+
+    /// The single definition of every top-level menu. Both the bar and its dropdown use this, so they cannot
+    /// drift apart (A2). Every entry calls the same window method as the key binding and palette command.
+    fn menu_definitions() -> [MenuDef; 6] {
+        [
+            (
+                MenuId::File,
+                "menu.file",
+                &[
+                    ("menu.new_tab", |t, w, c| t.new_tab(w, c)),
+                    ("menu.save", |t, _, c| t.save(c)),
+                    ("menu.print", |t, w, c| t.print_note(w, c)),
+                    ("menu.close_tab", |t, w, c| {
+                        if let Some(id) = t.tabs.active().map(|tab| tab.id) {
+                            t.close_tab(id, w, c)
+                        }
+                    }),
+                ],
+            ),
+            (
+                MenuId::Edit,
+                "menu.edit",
+                &[
+                    ("menu.rename", |t, _, c| t.begin_rename(c)),
+                    ("menu.search", |t, w, c| {
+                        t.open_overlay(OverlayKind::Search, w, c)
+                    }),
+                    ("menu.find_pdf", |t, w, c| t.pdf_toggle_find(w, c)),
+                    ("menu.formatting", |t, _, c| {
+                        t.formatting_open = !t.formatting_open;
+                        c.notify();
+                    }),
+                    ("menu.insert_block", |t, w, c| {
+                        t.open_overlay(OverlayKind::Slash, w, c)
+                    }),
+                ],
+            ),
+            (
+                MenuId::View,
+                "menu.view",
+                &[
+                    ("menu.graph", |t, w, c| {
+                        if t.tab().view == TabView::Graph {
+                            t.close_graph_tab(w, c)
+                        } else {
+                            t.open_graph(w, c)
+                        }
+                    }),
+                    ("menu.split_right", |t, w, c| {
+                        t.split_active(SplitDirection::Horizontal, None, w, c)
+                    }),
+                    ("menu.split_down", |t, w, c| {
+                        t.split_active(SplitDirection::Vertical, None, w, c)
+                    }),
+                    ("menu.close_split", |t, w, c| t.close_split(w, c)),
+                    ("menu.theme", |t, _, c| t.toggle_theme(c)),
+                    ("menu.backlinks", |t, w, c| {
+                        t.open_panel_tab(TabView::Backlinks, w, c)
+                    }),
+                    ("menu.tags", |t, w, c| t.open_panel_tab(TabView::Tags, w, c)),
+                    ("menu.tasks", |t, w, c| {
+                        t.open_panel_tab(TabView::Tasks, w, c)
+                    }),
+                    ("menu.bases", |t, w, c| {
+                        t.open_panel_tab(TabView::Bases, w, c)
+                    }),
+                    ("menu.canvas", |t, w, c| t.open_canvas_tab(w, c)),
+                    ("menu.cross_vault", |t, w, c| t.open_cross_vault_tab(w, c)),
+                ],
+            ),
+            (
+                MenuId::Note,
+                "menu.note",
+                &[
+                    ("menu.history", |t, w, c| t.open_history_tab(w, c)),
+                    ("menu.trash", |t, w, c| t.open_trash_tab(w, c)),
+                    ("menu.move_to_trash", |t, _, c| t.trash_active_note(c)),
+                    ("menu.templates", |t, w, c| t.open_templates_tab(w, c)),
+                    ("menu.properties", |t, w, c| t.open_properties_tab(w, c)),
+                    ("menu.daily_note", |t, w, c| t.open_dated_note(w, c, false)),
+                    ("menu.weekly_note", |t, w, c| t.open_dated_note(w, c, true)),
+                ],
+            ),
+            (
+                MenuId::Vault,
+                "menu.vault",
+                &[
+                    ("menu.open_vault", |t, w, c| t.choose_vault(true, w, c)),
+                    ("menu.new_vault", |t, w, c| t.create_vault(w, c)),
+                    ("menu.close_vault", |t, w, c| t.close_vault(w, c)),
+                ],
+            ),
+            (
+                MenuId::Settings,
+                "menu.settings",
+                &[
+                    ("menu.settings_page", |t, w, c| t.open_settings_tab(w, c)),
+                    ("menu.vim", |t, _w, c| {
+                        let next = !t.vim_enabled;
+                        match crate::themepref::set_vim_enabled(next) {
+                            Ok(()) => {
+                                t.vim_enabled = next;
+                                t.vim = VimState::new();
+                                t.status = if next {
+                                    t.msg("vim.on")
+                                } else {
+                                    t.msg("vim.off")
+                                };
+                            }
+                            Err(reason) => {
+                                t.status = format!("Could not save the setting: {reason}")
+                            }
+                        }
+                        t.log.event("vim", &format!("enabled={next}"));
+                        c.notify();
+                    }),
+                ],
+            ),
+        ]
+    }
+
+    /// The visible menu bar (A2). Only the top-level buttons live here; the dropdown is rendered last by
+    /// `menu_dropdown` so the editor and formatting bar cannot paint over it (found by an XTEST capture).
+    fn menu_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let mut bar = div()
+            .id("menu-bar")
+            .px(px(12.))
+            .py(px(4.))
+            .border_b_1()
+            .border_color(rgb(p.border))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_3();
+        for (i, (id, label_id, _)) in Self::menu_definitions().iter().enumerate() {
+            let open = self.open_menu == Some(*id);
+            let label = self.msg(label_id);
+            let menu_id = *id;
+            bar = bar.child(
+                div()
+                    .id(("menu", i))
+                    .px(px(8.))
+                    .py(px(2.))
+                    .cursor_pointer()
+                    .border_1()
+                    .border_color(rgb(if open { p.accent } else { p.border }))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.log.event("click", &format!("menu {menu_id:?}"));
+                        this.open_menu = if this.open_menu == Some(menu_id) {
+                            None
+                        } else {
+                            Some(menu_id)
+                        };
+                        cx.notify();
+                    }))
+                    .child(label),
+            );
+        }
+        bar.into_any_element()
+    }
+
+    /// The open menu's dropdown, painted last so it is always on top of the panes (A2). Each row is a real action
+    /// shared with the palette and key bindings through `menu_definitions`.
+    fn menu_dropdown(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = self.palette;
+        let open = self.open_menu?;
+        let menus = Self::menu_definitions();
+        let (index, (_, _, items)) = menus
+            .iter()
+            .enumerate()
+            .find(|(_, (id, _, _))| *id == open)?;
+        let mut column = div()
+            .id("menu-dropdown")
+            .absolute()
+            .left(px(12. + index as f32 * 74.0))
+            .top(px(32.))
+            .min_w(px(210.))
+            .flex()
+            .flex_col()
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(p.surface))
+            .shadow_lg();
+        for (key, (label_id, action)) in items.iter().enumerate() {
+            let text = self.msg(label_id);
+            let log_text = text.clone();
+            let a = *action;
+            column = column.child(
+                div()
+                    .id(format!("menu-item-{index}-{key}"))
+                    .px(px(10.))
+                    .py(px(5.))
+                    .cursor_pointer()
+                    .hover(|h| h.bg(rgb(p.border)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.log.event("click", &format!("menu item {log_text}"));
+                        this.open_menu = None;
+                        a(this, window, cx);
+                    }))
+                    .child(text),
+            );
+        }
+        Some(column.into_any_element())
+    }
+
     fn tab_bar(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let p = self.palette;
         let active_id = self.tabs.active().map(|t| t.id);
@@ -1563,6 +2540,7 @@ impl RootView {
         let close_label = self.msg("tab.close");
         let new_mark = self.msg("tab.new_mark");
         let new_label = self.msg("tab.new");
+        let graph_title = self.msg("graph.title");
         let tab_items: Vec<AnyElement> = self
             .tabs
             .tabs()
@@ -1571,12 +2549,60 @@ impl RootView {
             .map(|(i, tab)| {
                 let id = tab.id;
                 let is_active = active_id == Some(id);
-                let name = tab
-                    .payload
-                    .open
-                    .as_ref()
-                    .map(|o| o.path.file_name().to_string())
-                    .unwrap_or_else(|| untitled.clone());
+                let name = match tab.payload.view {
+                    TabView::Graph => graph_title.clone(),
+                    TabView::Settings => self.msg("menu.settings_page"),
+                    TabView::History => {
+                        let state = if is_active {
+                            self.history.as_ref()
+                        } else {
+                            tab.payload.history.as_ref()
+                        };
+                        format!(
+                            "{}: {}",
+                            self.msg("menu.history"),
+                            state
+                                .map(|h| h.path.file_name().to_string())
+                                .unwrap_or_default()
+                        )
+                    }
+                    TabView::Trash => self.msg("menu.trash"),
+                    TabView::Backlinks => self.msg("menu.backlinks"),
+                    TabView::Tags => self.msg("menu.tags"),
+                    TabView::Tasks => self.msg("menu.tasks"),
+                    TabView::Bases => self.msg("menu.bases"),
+                    TabView::Canvas => self.msg("menu.canvas"),
+                    TabView::ImageEditor => self.msg("image.editor"),
+                    TabView::Ocr => self.msg("ocr.title"),
+                    TabView::CrossVault => self.msg("crossvault.title"),
+                    TabView::Templates => self.msg("menu.templates"),
+                    TabView::Properties => self.msg("menu.properties"),
+                    TabView::Attachment => {
+                        let state = if is_active {
+                            self.attachment.as_ref()
+                        } else {
+                            tab.payload.attachment.as_ref()
+                        };
+                        state
+                            .map(|a| a.path.file_name().to_string())
+                            .unwrap_or_else(|| self.msg("tab.untitled"))
+                    }
+                    TabView::Pdf => {
+                        let pane = if is_active {
+                            self.pdf.as_ref()
+                        } else {
+                            tab.payload.pdf.as_ref()
+                        };
+                        pane.map(|p| p.path.file_name().to_string())
+                            .unwrap_or_else(|| untitled.clone())
+                    }
+                    TabView::Note => tab
+                        .payload
+                        .open
+                        .as_ref()
+                        .map(|o| o.path.file_name().to_string())
+                        .unwrap_or_else(|| untitled.clone()),
+                };
                 let label = if self.tab_dirty(&tab.payload) {
                     format!("{name}{unsaved_mark}")
                 } else {
@@ -1665,17 +2691,28 @@ impl RootView {
     ) -> Self {
         let catalog = english_catalog();
         let themes = builtin_themes();
-        let wanted = if options.dark {
-            ThemeKind::Dark
+        let appearance = window.appearance();
+        let system_dark = matches!(
+            appearance,
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        );
+        // A capture fixes its appearance so the picture does not depend on the developer's settings.
+        // The real window reads the saved mode; `--dark` forces dark for one run (D112, REQ-SET-2).
+        let fixed = options.theme_override;
+        let high_contrast = fixed.map_or_else(crate::themepref::saved_high_contrast, |_| false);
+        let theme_mode = if let Some(mode) = fixed {
+            mode
+        } else if options.force_dark {
+            ThemeMode::Dark
         } else {
-            ThemeKind::Light
+            crate::themepref::theme_mode(crate::themepref::saved_theme().as_deref())
         };
-        let theme = themes
-            .iter()
-            .find(|t| t.kind == wanted)
+        let theme = select_theme(theme_mode, system_dark, high_contrast, &themes)
             .or_else(|| themes.first())
             .cloned()
             .expect("at least one theme ships");
+        let accent = fixed.map_or_else(crate::themepref::saved_accent, |_| None);
+        let theme = theme_with_accent(theme, accent);
         let palette = palette_of(&theme);
         let placeholder = lookup(&catalog, "editor.placeholder")
             .unwrap_or("")
@@ -1704,10 +2741,10 @@ impl RootView {
         ])
         .map_or(DEFAULT_BLOCK_TIMEOUT, Duration::from_millis);
         // Blocks are drawn in the window's own colors, light or dark (D111).
-        let theme_id = if options.dark { "dark" } else { "light" };
-        let blocks = Rc::new(RefCell::new(BlockViews::new(theme_id, timeout, 64)));
+        let theme_id = theme.id.clone();
+        let blocks = Rc::new(RefCell::new(BlockViews::new(&theme_id, timeout, 64)));
         blocks.borrow_mut().set_colors(BlockColors::from_rgb(
-            theme_id,
+            &theme_id,
             palette.background,
             palette.text,
             palette.muted,
@@ -1720,7 +2757,40 @@ impl RootView {
         let mut view = RootView {
             vault_root: options.vault_root.clone(),
             pdf: None,
-            dark: options.dark,
+            dark: matches!(theme.kind, ThemeKind::Dark),
+            theme_mode,
+            system_dark,
+            high_contrast,
+            accent,
+            appearance_open: false,
+            overlay: None,
+            formatting_open: false,
+            open_menu: None,
+            context_menu: None,
+            autosave_ms: crate::themepref::autosave_ms(),
+            vim: VimState::new(),
+            vim_enabled: crate::themepref::vim_enabled(),
+            history: None,
+            trash_state: None,
+            attachment: None,
+            backlinks: None,
+            tags: None,
+            tasks: None,
+            bases: None,
+            canvas: CanvasState::default(),
+            image_editor: None,
+            foreign_note: None,
+            vaults: VaultRegistry::load(),
+            ocr: OcrState {
+                text: String::new(),
+                status: String::new(),
+                path: None,
+            },
+            templates_panel: None,
+            template_target_view: None,
+            properties: None,
+            property_target_view: None,
+            deferred: Vec::new(),
             editor_mode: regolith_markdown_editor_core::EditorMode::LivePreview,
             markdown_style,
             ws: shared.ws.clone(),
@@ -1814,6 +2884,18 @@ impl RootView {
             let (active, id) = (window.is_window_active(), this.window_id);
             if let Some(id) = id {
                 this.with_session(|s| s.window_focus_changed(id, active, now_ms()));
+            }
+        })
+        .detach();
+        // `auto` follows the system's light or dark setting while the window is open (REQ-SET-2).
+        cx.observe_window_appearance(window, |this, window, cx| {
+            let appearance = window.appearance();
+            this.system_dark = matches!(
+                appearance,
+                WindowAppearance::Dark | WindowAppearance::VibrantDark
+            );
+            if this.theme_mode == ThemeMode::Auto {
+                this.apply_current_theme(cx);
             }
         })
         .detach();
@@ -1918,8 +3000,2602 @@ impl RootView {
         .unwrap_or_default()
     }
 
-    /// Opens the graph on the whole vault (REQ-GRPH-1).
-    fn open_graph(&mut self, cx: &mut Context<Self>) {
+    /// Opens the dedicated Settings tab (item 6), replacing the top-of-window appearance strip as the home for
+    /// configuration. The strip stays as a shortcut, but the page is the real settings surface.
+    fn open_settings_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab().view == TabView::Settings {
+            return;
+        }
+        self.stash_active_tab();
+        let editor = self.new_tab_editor(window, cx);
+        self.tabs.open(NoteTab {
+            open: None,
+            editor,
+            scroll: ScrollHandle::new(),
+            pdf: None,
+            graph: None,
+            history: None,
+            trash: None,
+            attachment: None,
+            view: TabView::Settings,
+            collapsed: BTreeSet::new(),
+        });
+        self.log.event("settings", "opened the settings page");
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// The settings page: appearance, editor and vault sections with controls that write through to settings.toml.
+    /// The modal editing mode shown in the status bar while Vim mode is on (item 14).
+    fn vim_status(&self) -> String {
+        if !self.vim_enabled {
+            return String::new();
+        }
+        let mode = match self.vim.mode {
+            VimMode::Normal => "normal",
+            VimMode::Insert => "insert",
+            VimMode::Visual => "visual",
+        };
+        format!("Vim {mode}")
+    }
+
+    /// Apply one action from the pure Vim state machine to the real editor (item 14). No separate text copy is
+    /// kept: every edit goes through `EditorState`, so undo/redo, autosave and dirty tracking all still work.
+    fn apply_vim(&mut self, action: VimAction, cx: &mut Context<Self>) {
+        match action {
+            VimAction::PassThrough | VimAction::ModeChanged(_) => {}
+            VimAction::Move { anchor, head } => {
+                self.editor()
+                    .update(cx, |ed, cx| ed.set_selection(anchor, head, cx));
+            }
+            VimAction::Replace { range, text, .. } => {
+                let at = if text.is_empty() {
+                    range.start
+                } else {
+                    range.start + text.len()
+                };
+                self.editor().update(cx, |ed, cx| {
+                    ed.replace_range(range, &text, cx);
+                    ed.set_cursor(at, cx);
+                });
+            }
+            VimAction::Undo => cx.dispatch_action(&regolith_markdown_editor_engine::Undo),
+            VimAction::Redo => cx.dispatch_action(&regolith_markdown_editor_engine::Redo),
+            VimAction::Save => {
+                if self.is_dirty() {
+                    self.save(cx);
+                }
+            }
+        }
+    }
+
+    fn settings_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let mut page = div()
+            .id("settings-page")
+            .flex_1()
+            .h_full()
+            .overflow_y_scroll()
+            .p_6()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
+                    .text_size(px(22.))
+                    .child(self.msg("menu.settings_page")),
+            );
+
+        let mut appearance = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_size(px(16.)).child(self.msg("appearance.title")));
+        for (i, (mode, label)) in [
+            (ThemeMode::Light, "appearance.light"),
+            (ThemeMode::Dark, "appearance.dark"),
+            (ThemeMode::Auto, "appearance.auto"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let text = self.msg(label);
+            let chosen = self.theme_mode == mode;
+            appearance = appearance.child(
+                div()
+                    .id(("settings-theme", i))
+                    .px(px(10.))
+                    .py(px(4.))
+                    .w(px(120.))
+                    .border_1()
+                    .border_color(rgb(if chosen { p.accent } else { p.border }))
+                    .cursor_pointer()
+                    .on_click(
+                        cx.listener(move |this, _, _window, cx| this.set_theme_mode(mode, cx)),
+                    )
+                    .child(text),
+            );
+        }
+        let high = self.high_contrast;
+        appearance = appearance.child(
+            div()
+                .id("settings-high-contrast")
+                .px(px(10.))
+                .py(px(4.))
+                .w(px(190.))
+                .border_1()
+                .border_color(rgb(if high { p.accent } else { p.border }))
+                .cursor_pointer()
+                .on_click(
+                    cx.listener(move |this, _, _window, cx| this.set_high_contrast(!high, cx)),
+                )
+                .child(self.msg("appearance.high_contrast")),
+        );
+        page = page.child(appearance);
+
+        let mut editor_section = div().flex().flex_col().gap_2().child(
+            div()
+                .text_size(px(16.))
+                .child(self.msg("settings.editor_section")),
+        );
+        for (i, ms) in [500u64, 2000, 5000, 15_000].into_iter().enumerate() {
+            let chosen = self.autosave_ms == ms;
+            let label = format!("Autosave after {ms} ms");
+            editor_section = editor_section.child(
+                div()
+                    .id(("settings-autosave", i))
+                    .px(px(10.))
+                    .py(px(4.))
+                    .w(px(190.))
+                    .border_1()
+                    .border_color(rgb(if chosen { p.accent } else { p.border }))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _window, cx| {
+                        match crate::themepref::set_autosave_ms(ms) {
+                            Ok(()) => {
+                                this.autosave_ms = ms;
+                                this.status = format!("Autosave set to {ms} ms");
+                            }
+                            Err(reason) => {
+                                this.status = format!("Could not save the setting: {reason}")
+                            }
+                        }
+                        this.log.event("settings", &format!("autosave {ms} ms"));
+                        cx.notify();
+                    }))
+                    .child(label),
+            );
+        }
+        let vim_label = if self.vim_enabled {
+            self.msg("vim.on")
+        } else {
+            self.msg("vim.off")
+        };
+        editor_section = editor_section.child(
+            div()
+                .id("settings-vim")
+                .px(px(10.))
+                .py(px(4.))
+                .w(px(190.))
+                .border_1()
+                .border_color(rgb(if self.vim_enabled { p.accent } else { p.border }))
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _window, cx| {
+                    let next = !this.vim_enabled;
+                    match crate::themepref::set_vim_enabled(next) {
+                        Ok(()) => {
+                            this.vim_enabled = next;
+                            this.vim = VimState::new();
+                            this.status = if next {
+                                this.msg("vim.on")
+                            } else {
+                                this.msg("vim.off")
+                            };
+                        }
+                        Err(reason) => {
+                            this.status = format!("Could not save the setting: {reason}")
+                        }
+                    }
+                    this.log.event("vim", &format!("enabled={next}"));
+                    cx.notify();
+                }))
+                .child(vim_label),
+        );
+        page = page.child(editor_section);
+
+        let vault = self.vault_root.display().to_string();
+        let log = self
+            .launch
+            .log_dir
+            .as_ref()
+            .map(|d| d.display().to_string())
+            .unwrap_or_default();
+        let mut vault_section = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .text_size(px(16.))
+                    .child(self.msg("settings.vault_section")),
+            )
+            .child(format!("Vault: {vault}"))
+            .child(format!("Log: {log}"))
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .child(self.msg("settings.trash_retention")),
+            );
+        for (i, (secs, label)) in [
+            (3600i64, "1 hour"),
+            (24 * 3600, "1 day"),
+            (7 * 24 * 3600, "7 days"),
+            (30 * 24 * 3600, "30 days"),
+            (365 * 24 * 3600, "1 year"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let chosen = crate::themepref::trash_ttl_secs() == secs;
+            let text = format!("{label} ({secs} s)");
+            vault_section = vault_section.child(
+                div()
+                    .id(("settings-trash-ttl", i))
+                    .px(px(10.))
+                    .py(px(4.))
+                    .w(px(220.))
+                    .border_1()
+                    .border_color(rgb(if chosen { p.accent } else { p.border }))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _window, cx| {
+                        match crate::themepref::set_trash_ttl_secs(secs) {
+                            Ok(()) => {
+                                this.status = format!("Deleted notes now kept for {label}");
+                                // Purge anything that is now past the new retention period.
+                                let now = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_secs() as i64)
+                                    .unwrap_or(0);
+                                match crate::trash::purge_expired(&this.vault_root, now, secs) {
+                                    Ok(removed) if !removed.is_empty() => {
+                                        this.log.event(
+                                            "trash",
+                                            &format!("timer purged {} notes", removed.len()),
+                                        );
+                                    }
+                                    Ok(_) => {}
+                                    Err(e) => {
+                                        this.log.event("error", &format!("trash purge failed: {e}"))
+                                    }
+                                }
+                            }
+                            Err(reason) => {
+                                this.status = format!("Could not save the setting: {reason}")
+                            }
+                        }
+                        cx.notify();
+                    }))
+                    .child(text),
+            );
+        }
+        page = page.child(vault_section);
+        page.into_any_element()
+    }
+
+    /// Opens the version history of the active note in its own tab (item 1). Reachable from the Note menu and
+    /// the Outline context menu. The backend is the VCS layer (`note_history`/`file_at`/`restore`), which already
+    /// has acceptance tests; this adds the missing visible UI.
+    fn open_history_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((path, source_view)) = self.open_ref().map(|o| (o.path.clone(), o.view)) else {
+            self.status = "Open a note to see its history".to_string();
+            cx.notify();
+            return;
+        };
+        if self.tab().view == TabView::History
+            && self.history.as_ref().is_some_and(|h| h.path == path)
+        {
+            return;
+        }
+        let entries = self
+            .with_session(|s| s.vcs().and_then(|v| v.note_history(&path).ok()))
+            .flatten()
+            .unwrap_or_default();
+        self.stash_active_tab();
+        let editor = self.new_tab_editor(window, cx);
+        self.tabs.open(NoteTab {
+            open: None,
+            editor,
+            scroll: ScrollHandle::new(),
+            pdf: None,
+            graph: None,
+            history: None,
+            trash: None,
+            attachment: None,
+            view: TabView::History,
+            collapsed: BTreeSet::new(),
+        });
+        self.history = Some(HistoryState {
+            path,
+            source_view,
+            entries,
+            selected: None,
+            preview: None,
+        });
+        self.log.event("history", "opened the version history");
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Selects one version: read the file as it was at that commit and show it as a preview (item 1).
+    fn select_history_entry(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(history) = self.history.as_mut() else {
+            return;
+        };
+        if index >= history.entries.len() {
+            return;
+        }
+        let commit = history.entries[index].commit.clone();
+        let path = history.path.clone();
+        let preview = self
+            .with_session(|s| {
+                s.vcs()
+                    .and_then(|v| v.file_at(&commit, &path).ok())
+                    .flatten()
+                    .and_then(|bytes| String::from_utf8(bytes).ok())
+            })
+            .flatten();
+        if let Some(history) = self.history.as_mut() {
+            history.selected = Some(index);
+            history.preview =
+                Some(preview.unwrap_or_else(|| "(this version has no text)".to_string()));
+        }
+        self.log
+            .event("history", &format!("previewed version {index}"));
+        cx.notify();
+    }
+
+    /// Restores the selected version into the source note as one undoable edit (item 1; REQ-GIT-6).
+    fn restore_history(&mut self, cx: &mut Context<Self>) {
+        let Some(history) = self.history.as_ref() else {
+            return;
+        };
+        let Some(index) = history.selected else {
+            self.status = "Select a version before restoring".to_string();
+            cx.notify();
+            return;
+        };
+        let Some(entry) = history.entries.get(index) else {
+            return;
+        };
+        let commit = entry.commit.clone();
+        let view = history.source_view;
+        let result = self.with_session(|s| s.restore(view, &commit));
+        match result {
+            Some(Ok(_)) => {
+                self.status = format!("Restored the version from {}", entry.time);
+                self.log
+                    .event("history", "restored a version in one undoable step");
+            }
+            Some(Err(e)) => {
+                self.status = format!("Could not restore: {e:?}");
+                self.log.event("error", &format!("restore failed: {e:?}"));
+            }
+            None => {
+                self.status = "The note is no longer open; restore is unavailable".to_string();
+            }
+        }
+        cx.notify();
+    }
+
+    /// The history tab: a list of dated versions on the left and a read-only preview with Restore on the right
+    /// (item 1). Every entry is real data from the VCS, sorted newest first.
+    fn history_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let Some(history) = self.history.as_ref() else {
+            return div()
+                .flex_1()
+                .p_6()
+                .child(self.msg("history.none_open"))
+                .into_any_element();
+        };
+        let title = format!("Version history — {}", history.path.file_name());
+        let mut list = div()
+            .id("history-list")
+            .w(px(360.))
+            .h_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .border_r_1()
+            .border_color(rgb(p.border));
+        if history.entries.is_empty() {
+            list = list.child(
+                div()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .text_color(rgb(p.muted))
+                    .child(self.msg("history.empty")),
+            );
+        }
+        for (i, entry) in history.entries.iter().enumerate() {
+            let chosen = history.selected == Some(i);
+            let when = entry.time;
+            let summary = entry.summary.clone();
+            let kind = match entry.kind {
+                regolith_markdown_vcs::HistoryKind::Checkpoint => "checkpoint",
+                regolith_markdown_vcs::HistoryKind::Snapshot => "snapshot",
+            };
+            list = list.child(
+                div()
+                    .id(format!("history-entry-{i}"))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .border_1()
+                    .border_color(rgb(if chosen { p.accent } else { p.border }))
+                    .cursor_pointer()
+                    .on_click(
+                        cx.listener(move |this, _, _window, cx| this.select_history_entry(i, cx)),
+                    )
+                    .child(format!("{kind} · {when}"))
+                    .child(div().text_color(rgb(p.muted)).child(summary)),
+            );
+        }
+        let preview = history.preview.clone().unwrap_or_else(|| {
+            "Select a version to see what the note said at that point.".to_string()
+        });
+        let selected = history.selected.is_some();
+        let detail = div()
+            .id("history-detail")
+            .flex_1()
+            .h_full()
+            .overflow_y_scroll()
+            .p_6()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().text_size(px(18.)).child(title))
+            .child(
+                div()
+                    .id("history-restore")
+                    .px(px(12.))
+                    .py(px(6.))
+                    .w(px(140.))
+                    .border_1()
+                    .border_color(rgb(if selected { p.accent } else { p.border }))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _window, cx| this.restore_history(cx)))
+                    .child(self.msg("history.restore")),
+            )
+            .child(
+                div()
+                    .p_3()
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .child(preview),
+            );
+        div()
+            .id("history-pane")
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_row()
+            .child(list)
+            .child(detail)
+            .into_any_element()
+    }
+
+    /// Moves the active note to the recycle bin instead of deleting it (item 8). The bytes are preserved under
+    /// `.regolith/trash/` with the original path and the deletion time; the note file is only removed after the
+    /// copy is safe.
+    fn trash_active_note(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.open_ref().map(|o| o.path.clone()) else {
+            self.status = "Open a note to move it to the trash".to_string();
+            cx.notify();
+            return;
+        };
+        let disk = self.vault_root.join(path.as_str());
+        let Ok(bytes) = std::fs::read(&disk) else {
+            self.status = format!("Could not read {}: it may already be gone", path.as_str());
+            cx.notify();
+            return;
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        match crate::trash::trash_file(&self.vault_root, path.as_str(), &bytes, now) {
+            Ok(entry) => {
+                if let Err(e) = std::fs::remove_file(&disk) {
+                    // The copy is in the trash; report the failed unlink rather than losing the note.
+                    self.status = format!("Copied to trash; could not remove the original: {e}");
+                } else {
+                    self.status = format!("Moved {} to the trash", path.as_str());
+                }
+                self.log.event(
+                    "trash",
+                    &format!("trashed {} as {}", path.as_str(), entry.id),
+                );
+                // Show the freshest state whenever the page opens next.
+                self.trash_state = None;
+            }
+            Err(e) => {
+                self.status = format!("Could not move the note to the trash: {e}");
+                self.log.event("error", &format!("trash failed: {e:?}"));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Opens the recycle-bin tab (item 8), listing every trashed note with its age.
+    fn open_trash_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab().view == TabView::Trash {
+            return;
+        }
+        self.stash_active_tab();
+        let editor = self.new_tab_editor(window, cx);
+        self.tabs.open(NoteTab {
+            open: None,
+            editor,
+            scroll: ScrollHandle::new(),
+            pdf: None,
+            graph: None,
+            history: None,
+            trash: None,
+            attachment: None,
+            view: TabView::Trash,
+            collapsed: BTreeSet::new(),
+        });
+        let entries = crate::trash::list(&self.vault_root).unwrap_or_default();
+        self.trash_state = Some(TrashState {
+            entries,
+            selected: None,
+        });
+        self.log.event("trash", "opened the recycle bin");
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn select_trashed_note(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(state) = self.trash_state.as_mut() {
+            state.selected = Some(index);
+        }
+        cx.notify();
+    }
+
+    /// Restores a trashed note to its original path (item 8).
+    fn restore_trashed_note(&mut self, cx: &mut Context<Self>) {
+        let id = self.trash_state.as_ref().and_then(|s| {
+            s.selected
+                .and_then(|i| s.entries.get(i))
+                .map(|e| e.id.clone())
+        });
+        let Some(id) = id else {
+            self.status = "Select a trashed note first".to_string();
+            cx.notify();
+            return;
+        };
+        match crate::trash::restore(&self.vault_root, &id) {
+            Ok(original) => {
+                self.status = format!("Restored {original} from the trash");
+                self.log.event("trash", &format!("restored {original}"));
+                self.trash_state = Some(TrashState {
+                    entries: crate::trash::list(&self.vault_root).unwrap_or_default(),
+                    selected: None,
+                });
+            }
+            Err(e) => self.status = format!("Could not restore from the trash: {e}"),
+        }
+        cx.notify();
+    }
+
+    /// Deletes a trashed note permanently (item 8).
+    fn purge_trashed_note(&mut self, cx: &mut Context<Self>) {
+        let id = self.trash_state.as_ref().and_then(|s| {
+            s.selected
+                .and_then(|i| s.entries.get(i))
+                .map(|e| e.id.clone())
+        });
+        let Some(id) = id else {
+            self.status = "Select a trashed note first".to_string();
+            cx.notify();
+            return;
+        };
+        match crate::trash::purge(&self.vault_root, &id) {
+            Ok(()) => {
+                self.status = "Deleted the note permanently".to_string();
+                self.log.event("trash", "permanently deleted a note");
+                self.trash_state = Some(TrashState {
+                    entries: crate::trash::list(&self.vault_root).unwrap_or_default(),
+                    selected: None,
+                });
+            }
+            Err(e) => self.status = format!("Could not delete permanently: {e}"),
+        }
+        cx.notify();
+    }
+
+    /// The Trash tab: a list of trashed notes with their deletion time and Restore / Delete forever actions.
+    fn trash_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let Some(state) = self.trash_state.as_ref() else {
+            return div()
+                .flex_1()
+                .p_6()
+                .child(self.msg("trash.none_open"))
+                .into_any_element();
+        };
+        let mut list = div()
+            .id("trash-list")
+            .w(px(420.))
+            .h_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .border_r_1()
+            .border_color(rgb(p.border));
+        if state.entries.is_empty() {
+            list = list.child(
+                div()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .text_color(rgb(p.muted))
+                    .child(self.msg("trash.empty")),
+            );
+        }
+        for (i, entry) in state.entries.iter().enumerate() {
+            let chosen = state.selected == Some(i);
+            let original = entry.original.clone();
+            let when = entry.deleted_at;
+            list = list.child(
+                div()
+                    .id(format!("trash-entry-{i}"))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .border_1()
+                    .border_color(rgb(if chosen { p.accent } else { p.border }))
+                    .cursor_pointer()
+                    .on_click(
+                        cx.listener(move |this, _, _window, cx| this.select_trashed_note(i, cx)),
+                    )
+                    .child(original)
+                    .child(
+                        div()
+                            .text_color(rgb(p.muted))
+                            .child(format!("deleted at {when}")),
+                    ),
+            );
+        }
+        let has_selection = state.selected.is_some();
+        let detail = div()
+            .id("trash-detail")
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_6()
+            .child(div().text_size(px(18.)).child(self.msg("menu.trash")))
+            .child(
+                div()
+                    .id("trash-restore")
+                    .px(px(12.))
+                    .py(px(6.))
+                    .w(px(180.))
+                    .border_1()
+                    .border_color(rgb(if has_selection { p.accent } else { p.border }))
+                    .cursor_pointer()
+                    .on_click(
+                        cx.listener(move |this, _, _window, cx| this.restore_trashed_note(cx)),
+                    )
+                    .child(self.msg("trash.restore")),
+            )
+            .child(
+                div()
+                    .id("trash-purge")
+                    .px(px(12.))
+                    .py(px(6.))
+                    .w(px(180.))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _window, cx| this.purge_trashed_note(cx)))
+                    .child(self.msg("trash.delete_forever")),
+            );
+        div()
+            .id("trash-pane")
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_row()
+            .child(list)
+            .child(detail)
+            .into_any_element()
+    }
+
+    /// Opens a non-note file in its own attachment tab (item 4). PDFs have their own viewer; the remaining files
+    /// are shown here. Images are decoded and drawn; other types offer an open-in-external-app affordance.
+    fn open_attachment(&mut self, path: &VaultPath, window: &mut Window, cx: &mut Context<Self>) {
+        if path.as_str().to_ascii_lowercase().ends_with(".pdf") {
+            self.open_pdf(path, cx);
+            return;
+        }
+        if self.tab().view == TabView::Attachment
+            && self.attachment.as_ref().is_some_and(|a| a.path == *path)
+        {
+            return;
+        }
+        let read = self.with_session(|s| s.read_file(path));
+        let (bytes, error) = match read {
+            Some(Ok(file)) => (file.bytes, None),
+            Some(Err(e)) => (
+                Vec::new(),
+                Some(format!("Could not read the attachment: {e:?}")),
+            ),
+            None => (Vec::new(), Some("No vault is open".to_string())),
+        };
+        self.stash_active_tab();
+        let editor = self.new_tab_editor(window, cx);
+        self.tabs.open(NoteTab {
+            open: None,
+            editor,
+            scroll: ScrollHandle::new(),
+            pdf: None,
+            graph: None,
+            history: None,
+            trash: None,
+            attachment: None,
+            view: TabView::Attachment,
+            collapsed: BTreeSet::new(),
+        });
+        self.attachment = Some(AttachmentState {
+            path: path.clone(),
+            bytes,
+            error,
+        });
+        self.log
+            .event("attachment", &format!("opened {}", path.as_str()));
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// The attachment tab: images drawn at a contained size, other types described with their kind and size.
+    fn attachment_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let Some(att) = self.attachment.as_ref() else {
+            return div()
+                .flex_1()
+                .p_6()
+                .child(self.msg("attachment.none_open"))
+                .into_any_element();
+        };
+        let name = att.path.file_name().to_string();
+        let lower = name.to_ascii_lowercase();
+        let format = if lower.ends_with(".png") {
+            Some(ImageFormat::Png)
+        } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+            Some(ImageFormat::Jpeg)
+        } else if lower.ends_with(".webp") {
+            Some(ImageFormat::Webp)
+        } else if lower.ends_with(".svg") {
+            Some(ImageFormat::Svg)
+        } else {
+            None
+        };
+        let bytes = att.bytes.clone();
+        let error = att.error.clone();
+        let mut view = div()
+            .id("attachment-pane")
+            .flex_1()
+            .h_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_4()
+            .p_6()
+            .child(div().text_size(px(18.)).child(name.clone()))
+            .child(div().text_color(rgb(p.muted)).child(format!(
+                "{} bytes · attachment (not a note)",
+                att.bytes.len()
+            )));
+        if let Some(error) = error {
+            view = view.child(div().text_color(rgb(p.error)).child(error));
+        } else if let Some(format) = format {
+            view = view.child(
+                img(Arc::new(Image::from_bytes(format, bytes)))
+                    .max_w(px(900.))
+                    .max_h(px(600.))
+                    .object_fit(ObjectFit::Contain),
+            );
+            // Item 18: an image attachment can be opened in the editor. Only PNG is editable for now: the
+            // decoder in `media` handles it losslessly; other formats stay viewable in the attachment tab.
+            if lower.ends_with(".png") {
+                let path = att.path.clone();
+                view = view.child(
+                    div()
+                        .id("attachment-edit-image")
+                        .px(px(10.))
+                        .py(px(4.))
+                        .border_1()
+                        .border_color(rgb(p.border))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_image_editor(&path, window, cx);
+                        }))
+                        .child(self.msg("image.edit")),
+                );
+                // Item 19: OCR the attachment with the real engine when models are configured.
+                let ocr_path = att.path.clone();
+                view = view.child(
+                    div()
+                        .id("attachment-extract-text")
+                        .px(px(10.))
+                        .py(px(4.))
+                        .border_1()
+                        .border_color(rgb(p.border))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.run_ocr(&ocr_path, window, cx);
+                        }))
+                        .child(self.msg("ocr.extract")),
+                );
+            }
+        } else {
+            view = view.child(
+                div().p_4().border_1().border_color(rgb(p.border)).child(
+                    "This file type has no in-app viewer. Use the system's open-with action to edit it.",
+                ),
+            );
+        }
+        view.into_any_element()
+    }
+
+    /// Opens one of the navigation-panel tabs (backlinks, tags, tasks), building its rows from the index.
+    fn open_panel_tab(&mut self, view: TabView, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab().view == view {
+            return;
+        }
+        let rows = match view {
+            TabView::Backlinks => self.backlinks_rows(),
+            TabView::Tags => self.tag_rows(),
+            TabView::Tasks => self.task_rows(),
+            TabView::Bases => self.bases_rows(),
+            _ => Vec::new(),
+        };
+        self.stash_active_tab();
+        let editor = self.new_tab_editor(window, cx);
+        self.tabs.open(NoteTab {
+            open: None,
+            editor,
+            scroll: ScrollHandle::new(),
+            pdf: None,
+            graph: None,
+            history: None,
+            trash: None,
+            attachment: None,
+            view,
+            collapsed: BTreeSet::new(),
+        });
+        let state = PanelState {
+            rows,
+            selected: None,
+        };
+        match view {
+            TabView::Backlinks => self.backlinks = Some(state),
+            TabView::Tags => self.tags = Some(state),
+            TabView::Tasks => self.tasks = Some(state),
+            TabView::Bases => self.bases = Some(state),
+            _ => {}
+        }
+        self.log.event("panel", &format!("opened a {view:?} tab"));
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Notes that link to the open note, with the link line as context (item 21).
+    fn backlinks_rows(&self) -> Vec<PanelRow> {
+        let Some(path) = self.open_ref().map(|o| o.path.as_str().to_string()) else {
+            return Vec::new();
+        };
+        self.with_session(|s| {
+            s.index()
+                .backlinks(&path)
+                .into_iter()
+                .map(|b| PanelRow {
+                    label: b.source.clone(),
+                    detail: b.snippet,
+                    path: b.source,
+                    line: 0,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
+    /// Every tag with its note count, pointing at the first tagged note (item 22).
+    fn tag_rows(&self) -> Vec<PanelRow> {
+        self.with_session(|s| {
+            let index = s.index();
+            index
+                .tags()
+                .into_iter()
+                .map(|tag| {
+                    let first = index
+                        .notes()
+                        .into_iter()
+                        .find(|n| n.tags.iter().any(|t| t == &tag.name))
+                        .map(|n| n.path.as_str().to_string())
+                        .unwrap_or_default();
+                    PanelRow {
+                        label: format!("#{}", tag.name),
+                        detail: format!("{} notes", tag.notes),
+                        path: first,
+                        line: 0,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
+    /// A Bases-style table over the vault: every note with its typed frontmatter properties (item 13). Reading the
+    /// index copies is enough; no note is parsed here and nothing is written.
+    fn bases_rows(&self) -> Vec<PanelRow> {
+        self.with_session(|s| {
+            let index = s.index();
+            index
+                .notes()
+                .into_iter()
+                .map(|note| {
+                    let props = index.properties(&note.path);
+                    let detail = if props.is_empty() {
+                        "no frontmatter".to_string()
+                    } else {
+                        props
+                            .iter()
+                            .take(6)
+                            .map(|p| format!("{}: {}", p.key, property_text(&p.value)))
+                            .collect::<Vec<_>>()
+                            .join("   ")
+                    };
+                    PanelRow {
+                        label: note.title,
+                        detail,
+                        path: note.path,
+                        line: 0,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
+    /// All tasks in the vault, from the index's task rows through the tasks engine (item 25).
+    fn task_rows(&self) -> Vec<PanelRow> {
+        self.with_session(|s| {
+            regolith_markdown_tasks::tasks_from_rows(&s.index().tasks())
+                .into_iter()
+                .map(|t| PanelRow {
+                    label: format!(
+                        "{} {}",
+                        if t.task.is_done() { "[x]" } else { "[ ]" },
+                        t.task.description
+                    ),
+                    detail: format!("{}:{}", t.path, t.line + 1),
+                    path: t.path,
+                    line: t.line,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
+    fn select_panel_row(&mut self, view: TabView, index: usize, cx: &mut Context<Self>) {
+        let changed = match view {
+            TabView::Backlinks => self.backlinks.as_mut(),
+            TabView::Tags => self.tags.as_mut(),
+            TabView::Tasks => self.tasks.as_mut(),
+            _ => None,
+        };
+        if let Some(state) = changed {
+            state.selected = Some(index);
+        }
+        cx.notify();
+    }
+
+    /// Opening a row jumps to its note at the recorded line (items 21/22/25).
+    fn open_panel_row(&mut self, view: TabView, window: &mut Window, cx: &mut Context<Self>) {
+        let row = match view {
+            TabView::Backlinks => self.backlinks.as_ref(),
+            TabView::Tags => self.tags.as_ref(),
+            TabView::Tasks => self.tasks.as_ref(),
+            _ => None,
+        }
+        .and_then(|s| s.selected.and_then(|i| s.rows.get(i)).cloned());
+        let Some(row) = row else {
+            self.status = "Select a row first".to_string();
+            cx.notify();
+            return;
+        };
+        if let Ok(path) = VaultPath::new(&row.path) {
+            self.open_note(&path, cx);
+            if row.line > 0 {
+                let text = self.editor().read(cx).text().to_string();
+                let offset = text.lines().take(row.line).map(|l| l.len() + 1).sum();
+                self.jump_to(offset, window, cx);
+            }
+        }
+    }
+
+    /// Toggles the selected task with the engine's verified edit (item 25, REQ-QRY-10).
+    fn toggle_panel_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let row = self
+            .tasks
+            .as_ref()
+            .and_then(|s| s.selected.and_then(|i| s.rows.get(i)).cloned());
+        let Some(row) = row else {
+            self.status = "Select a task first".to_string();
+            cx.notify();
+            return;
+        };
+        if let Ok(path) = VaultPath::new(&row.path) {
+            self.open_note(&path, cx);
+            let text = self.editor().read(cx).text().to_string();
+            let offset = text
+                .lines()
+                .take(row.line)
+                .map(|l| l.len() + 1)
+                .sum::<usize>();
+            let end = text[offset.min(text.len())..]
+                .find('\n')
+                .map_or(text.len(), |i| offset + i);
+            let line = &text[offset.min(text.len())..end];
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let today = Clock::from_unix(now, 0, Weekday::Monday).today;
+            if let Ok(toggled) = regolith_markdown_tasks::toggle(line, today, &Default::default()) {
+                let mut content = text.clone();
+                content.replace_range(offset..end, &toggled.lines.join("\n"));
+                self.editor().update(cx, |ed, cx| ed.set_text(content, cx));
+                self.log
+                    .event("tasks", &format!("toggled a task in {}", row.path));
+                cx.notify();
+            }
+        }
+        let _ = window;
+    }
+
+    /// Shared renderer for the navigation-panel tabs.
+    fn panel_pane(&mut self, view: TabView, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let (title, state) = match view {
+            TabView::Backlinks => (self.msg("menu.backlinks"), self.backlinks.as_ref()),
+            TabView::Tags => (self.msg("menu.tags"), self.tags.as_ref()),
+            TabView::Tasks => (self.msg("menu.tasks"), self.tasks.as_ref()),
+            TabView::Bases => (self.msg("menu.bases"), self.bases.as_ref()),
+            _ => (String::new(), None),
+        };
+        let Some(state) = state else {
+            return div()
+                .flex_1()
+                .p_6()
+                .child(self.msg("panel.none_open"))
+                .into_any_element();
+        };
+        let mut list = div()
+            .id(("panel-list", view as u32))
+            .w(px(420.))
+            .h_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .border_r_1()
+            .border_color(rgb(p.border));
+        if state.rows.is_empty() {
+            list = list.child(
+                div()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .text_color(rgb(p.muted))
+                    .child(self.msg("panel.empty")),
+            );
+        }
+        for (i, row) in state.rows.iter().enumerate() {
+            let chosen = state.selected == Some(i);
+            let label = row.label.clone();
+            let detail = row.detail.clone();
+            list = list.child(
+                div()
+                    .id(format!("panel-row-{i}"))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .border_1()
+                    .border_color(rgb(if chosen { p.accent } else { p.border }))
+                    .cursor_pointer()
+                    .on_click(
+                        cx.listener(move |this, _, _window, cx| this.select_panel_row(view, i, cx)),
+                    )
+                    .child(label)
+                    .child(div().text_color(rgb(p.muted)).child(detail)),
+            );
+        }
+        let has_selection = state.selected.is_some();
+        let mut detail =
+            div()
+                .id(("panel-detail", view as u32))
+                .flex_1()
+                .h_full()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .p_6()
+                .child(div().text_size(px(18.)).child(title))
+                .child(
+                    div()
+                        .id(("panel-open", view as u32))
+                        .px(px(12.))
+                        .py(px(6.))
+                        .w(px(180.))
+                        .border_1()
+                        .border_color(rgb(if has_selection { p.accent } else { p.border }))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_panel_row(view, window, cx)
+                        }))
+                        .child(self.msg("panel.open_note")),
+                );
+        if view == TabView::Tasks {
+            detail = detail.child(
+                div()
+                    .id("panel-task-toggle")
+                    .px(px(12.))
+                    .py(px(6.))
+                    .w(px(180.))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .cursor_pointer()
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.toggle_panel_task(window, cx)),
+                    )
+                    .child(self.msg("panel.toggle_task")),
+            );
+        }
+        div()
+            .id(("panel-pane", view as u32))
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_row()
+            .child(list)
+            .child(detail)
+            .into_any_element()
+    }
+
+    /// Open the canvas as a first-class tab (item 12).
+    fn open_canvas_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab().view == TabView::Canvas {
+            return;
+        }
+        self.stash_active_tab();
+        let editor = self.new_tab_editor(window, cx);
+        self.tabs.open(NoteTab {
+            open: None,
+            editor,
+            scroll: ScrollHandle::new(),
+            pdf: None,
+            graph: None,
+            history: None,
+            trash: None,
+            attachment: None,
+            view: TabView::Canvas,
+            collapsed: BTreeSet::new(),
+        });
+        self.log.event("canvas", "opened the canvas");
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Add a free-positioned card at the next grid slot (item 12).
+    fn canvas_add_card(&mut self, cx: &mut Context<Self>) {
+        let n = self.canvas.next_id;
+        let (col, row) = ((n % 4) as f32, (n / 4) as f32);
+        self.canvas.cards.push(CanvasCard {
+            id: n,
+            x: 60.0 + col * 210.0,
+            y: 60.0 + row * 130.0,
+            text: format!("Card {}", n + 1),
+        });
+        self.canvas.next_id += 1;
+        self.canvas.selected = Some(n);
+        self.log.event("canvas", &format!("added card {}", n + 1));
+        cx.notify();
+    }
+
+    /// Delete the selected card and every arrow that touches it (item 12).
+    fn canvas_delete_card(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.canvas.selected else {
+            return;
+        };
+        self.canvas.cards.retain(|c| c.id != id);
+        self.canvas.arrows.retain(|a| a.from != id && a.to != id);
+        self.canvas.selected = None;
+        if self.canvas.link_from == Some(id) {
+            self.canvas.link_from = None;
+        }
+        self.log
+            .event("canvas", &format!("deleted card {}", id + 1));
+        cx.notify();
+    }
+
+    /// Link the first selected card to the next one selected (item 12).
+    fn canvas_link(&mut self, cx: &mut Context<Self>) {
+        match self.canvas.link_from {
+            None => {
+                self.canvas.link_from = self.canvas.selected;
+                if self.canvas.link_from.is_some() {
+                    self.log.event("canvas", "link started");
+                }
+            }
+            Some(from) => {
+                if let Some(to) = self.canvas.selected
+                    && from != to
+                    && !self
+                        .canvas
+                        .arrows
+                        .iter()
+                        .any(|a| a.from == from && a.to == to)
+                {
+                    self.canvas.arrows.push(CanvasArrow { from, to });
+                    self.log.event("canvas", "arrow added");
+                }
+                self.canvas.link_from = None;
+            }
+        }
+        cx.notify();
+    }
+
+    /// The canvas view: draggable cards and the arrows between them (item 12).
+    fn canvas_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let cards: Vec<CanvasCard> = self.canvas.cards.clone();
+        let arrows = self.canvas.arrows.clone();
+        let selected = self.canvas.selected;
+        let linking = self.canvas.link_from.is_some();
+        let mut board = div()
+            .id("canvas-board")
+            .relative()
+            .flex_1()
+            .h_full()
+            .overflow_hidden()
+            .bg(rgb(p.background))
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _window, cx| {
+                if let Some((id, sx, sy, cx0, cy0)) = this.canvas.drag {
+                    let (x, y) = window_point(ev.position);
+                    if let Some(card) = this.canvas.cards.iter_mut().find(|c| c.id == id) {
+                        card.x = cx0 + x - sx;
+                        card.y = cy0 + y - sy;
+                        cx.notify();
+                    }
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                    if this.canvas.drag.take().is_some() {
+                        this.log.event("canvas", "card moved");
+                        cx.notify();
+                    }
+                }),
+            );
+        // Arrows first, so cards paint above their ends.
+        let lines: Vec<(f32, f32, f32, f32)> = arrows
+            .iter()
+            .filter_map(|a| {
+                let from = cards.iter().find(|c| c.id == a.from)?;
+                let to = cards.iter().find(|c| c.id == a.to)?;
+                Some((from.x + 75.0, from.y + 35.0, to.x + 75.0, to.y + 35.0))
+            })
+            .collect();
+        if !lines.is_empty() {
+            board = board.child(
+                canvas(
+                    |_bounds, _window, _cx| (),
+                    move |bounds, _state, window, _cx| {
+                        for (x1, y1, x2, y2) in lines.clone() {
+                            let mut path = PathBuilder::stroke(px(2.));
+                            path.move_to(point(bounds.origin.x + px(x1), bounds.origin.y + px(y1)));
+                            path.line_to(point(bounds.origin.x + px(x2), bounds.origin.y + px(y2)));
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, rgb(p.accent));
+                            }
+                        }
+                    },
+                )
+                .absolute()
+                .size_full(),
+            );
+        }
+        for card in &cards {
+            let chosen = selected == Some(card.id);
+            let linking_source = self.canvas.link_from == Some(card.id);
+            let (x, y, id) = (card.x, card.y, card.id);
+            let text = card.text.clone();
+            board = board.child(
+                div()
+                    .id(("canvas-card", id))
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(150.))
+                    .h(px(70.))
+                    .p_2()
+                    .border_2()
+                    .border_color(rgb(if linking_source {
+                        0x00aa00
+                    } else if chosen {
+                        p.accent
+                    } else {
+                        p.border
+                    }))
+                    .bg(rgb(p.surface))
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                            let (px_, py) = window_point(ev.position);
+                            this.canvas.selected = Some(id);
+                            this.canvas.drag = Some((id, px_, py, x, y));
+                            cx.notify();
+                        }),
+                    )
+                    .child(text),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .px(px(12.))
+                    .py(px(6.))
+                    .border_b_1()
+                    .border_color(rgb(p.border))
+                    .child(
+                        div()
+                            .id("canvas-add")
+                            .px(px(10.))
+                            .py(px(4.))
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _window, cx| this.canvas_add_card(cx)))
+                            .child(self.msg("canvas.add_card")),
+                    )
+                    .child(
+                        div()
+                            .id("canvas-link")
+                            .px(px(10.))
+                            .py(px(4.))
+                            .border_1()
+                            .border_color(rgb(if linking { 0x00aa00 } else { p.border }))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _window, cx| this.canvas_link(cx)))
+                            .child(if linking {
+                                self.msg("canvas.link_pick_target")
+                            } else {
+                                self.msg("canvas.link")
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id("canvas-delete")
+                            .px(px(10.))
+                            .py(px(4.))
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .cursor_pointer()
+                            .on_click(
+                                cx.listener(|this, _, _window, cx| this.canvas_delete_card(cx)),
+                            )
+                            .child(self.msg("canvas.delete_card")),
+                    ),
+            )
+            .child(board)
+            .into_any_element()
+    }
+
+    /// Open the cross-vault browser (item 16). It lists the other vaults and the notes in them, and opens a note
+    /// read-only when one is chosen. A wikilink such as `[[work:Ideas]]` opens the same tab directly.
+    fn open_cross_vault_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab().view == TabView::CrossVault {
+            return;
+        }
+        self.stash_active_tab();
+        let editor = self.new_tab_editor(window, cx);
+        self.tabs.open(NoteTab {
+            open: None,
+            editor,
+            scroll: ScrollHandle::new(),
+            pdf: None,
+            graph: None,
+            history: None,
+            trash: None,
+            attachment: None,
+            view: TabView::CrossVault,
+            collapsed: BTreeSet::new(),
+        });
+        self.log.event("cross-vault", "browser opened");
+        cx.notify();
+    }
+
+    /// Read a note from a registered vault and show it in the cross-vault tab (item 16). Nothing is written and
+    /// the current session is not changed; the file is read straight from the target vault's root.
+    fn open_foreign_note(
+        &mut self,
+        alias: &str,
+        relative: &std::path::Path,
+        absolute: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_cross_vault_tab(window, cx);
+        let (text, error) = match std::fs::read_to_string(absolute) {
+            Ok(text) => (text, None),
+            Err(e) => (
+                self.msgf("crossvault.read_error", &[("error", &format!("{e}"))]),
+                Some(e.to_string()),
+            ),
+        };
+        self.log.event(
+            "cross-vault",
+            &format!("opened {alias}:{}", relative.display()),
+        );
+        self.foreign_note = Some(ForeignNoteState {
+            alias: alias.to_string(),
+            relative: relative.to_path_buf(),
+            absolute: absolute.to_path_buf(),
+            text,
+        });
+        if let Some(error) = error {
+            self.status = error;
+        }
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// The cross-vault browser: registered vaults on the left, notes in the selected vault, and the text of a
+    /// chosen foreign note on the right (item 16).
+    fn crossvault_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let aliases: Vec<String> = self.vaults.names().map(str::to_string).collect();
+        let selected = self
+            .foreign_note
+            .as_ref()
+            .map(|f| f.alias.clone())
+            .or_else(|| aliases.first().cloned());
+        let notes: Vec<(PathBuf, PathBuf)> = selected
+            .as_ref()
+            .map(|alias| self.vaults.notes(alias))
+            .unwrap_or_default();
+        let mut list = div()
+            .id("crossvault-list")
+            .w(px(280.))
+            .h_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_3()
+            .border_r_1()
+            .border_color(rgb(p.border));
+        for alias in &aliases {
+            let active = selected.as_deref() == Some(alias.as_str());
+            let click_alias = alias.clone();
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("crossvault-alias-{alias}")))
+                    .px(px(8.))
+                    .py(px(4.))
+                    .cursor_pointer()
+                    .bg(if active {
+                        rgb(p.surface)
+                    } else {
+                        rgb(p.background)
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let first = this.vaults.notes(&click_alias).into_iter().next();
+                        if let Some((rel, abs)) = first {
+                            this.open_foreign_note(&click_alias, &rel, &abs, window, cx);
+                        } else {
+                            this.log
+                                .event("cross-vault", &format!("{click_alias}: no notes"));
+                            cx.notify();
+                        }
+                    }))
+                    .child(format!(
+                        "{}  {}",
+                        alias,
+                        self.vaults
+                            .get(alias)
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_default()
+                    )),
+            );
+            if active {
+                for (rel, abs) in &notes {
+                    let (rel_c, abs_c) = (rel.clone(), abs.clone());
+                    let alias_c = alias.clone();
+                    list = list.child(
+                        div()
+                            .id(SharedString::from(format!(
+                                "crossvault-note-{}",
+                                rel.display()
+                            )))
+                            .pl(px(20.))
+                            .py(px(3.))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_foreign_note(&alias_c, &rel_c, &abs_c, window, cx);
+                            }))
+                            .child(rel.display().to_string()),
+                    );
+                }
+            }
+        }
+        if aliases.is_empty() {
+            list = list.child(
+                div()
+                    .text_color(rgb(p.muted))
+                    .child(self.msg("crossvault.howto")),
+            );
+        }
+        let right = if let Some(f) = self.foreign_note.as_ref() {
+            div()
+                .h_full()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_6()
+                .child(div().text_size(px(18.)).child(format!(
+                    "{}:{}",
+                    f.alias,
+                    f.relative.display()
+                )))
+                .child(
+                    div()
+                        .text_color(rgb(p.muted))
+                        .child(f.absolute.display().to_string()),
+                )
+                .child(div().whitespace_normal().child(f.text.clone()))
+        } else {
+            div()
+                .flex_1()
+                .p_6()
+                .text_color(rgb(p.muted))
+                .child(self.msg("crossvault.select"))
+        };
+        div()
+            .flex()
+            .flex_1()
+            .size_full()
+            .child(list)
+            .child(right)
+            .into_any_element()
+    }
+
+    /// Run OCR on a vault image with the real `ocrs` engine (item 19). The two model files are supplied by the
+    /// user (settings or `REGOLITH_OCR_DET`/`REGOLITH_OCR_REC`); without them the tab says where to put them.
+    /// The queue in `extract` handles batch jobs; this is the single opened file, run in place so the result can
+    /// be shown immediately.
+    fn run_ocr(&mut self, path: &VaultPath, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab().view != TabView::Ocr {
+            self.stash_active_tab();
+            let editor = self.new_tab_editor(window, cx);
+            self.tabs.open(NoteTab {
+                open: None,
+                editor,
+                scroll: ScrollHandle::new(),
+                pdf: None,
+                graph: None,
+                history: None,
+                trash: None,
+                attachment: None,
+                view: TabView::Ocr,
+                collapsed: BTreeSet::new(),
+            });
+        }
+        let settings = crate::themepref::ocr_settings();
+        let (Some(det), Some(rec)) = (settings.detection.clone(), settings.recognition.clone())
+        else {
+            self.ocr.status = self.msg("ocr.no_models");
+            self.log.event("ocr", "no models configured");
+            cx.notify();
+            return;
+        };
+        let engine = match regolith_markdown_extract::OcrsEngine::load(&det, &rec) {
+            Ok(e) => e,
+            Err(e) => {
+                self.ocr.status = format!("{e:?}");
+                self.log.event("ocr", &format!("load failed: {e:?}"));
+                cx.notify();
+                return;
+            }
+        };
+        let bytes = std::fs::read(self.vault_root.join(path.as_str()));
+        let gray = bytes.ok().and_then(|b| decode_png(&b).ok()).map(|r| {
+            let mut values = Vec::with_capacity(r.width as usize * r.height as usize);
+            for chunk in r.rgba.as_chunks::<4>().0 {
+                // Rec. 601 luma, the same weights the PNG decoder uses for grayscale conversion.
+                values.push(
+                    ((chunk[0] as u32 * 77 + chunk[1] as u32 * 150 + chunk[2] as u32 * 29) / 256)
+                        as u8,
+                );
+            }
+            regolith_markdown_extract::OcrImage {
+                width: r.width,
+                height: r.height,
+                gray: values,
+            }
+        });
+        let Some(image) = gray else {
+            self.ocr.status = self.msg("ocr.decode_failed");
+            self.log
+                .event("ocr", &format!("cannot decode {}", path.as_str()));
+            cx.notify();
+            return;
+        };
+        use regolith_markdown_extract::OcrEngine;
+        match engine.recognize(&image, &["en".to_string()]) {
+            Ok(text) => {
+                self.log.event(
+                    "ocr",
+                    &format!("read {} characters from {}", text.len(), path.as_str()),
+                );
+                self.ocr.text = text.clone();
+                self.ocr.status = self.msg("ocr.done");
+                self.ocr.path = Some(path.clone());
+            }
+            Err(e) => {
+                self.log.event("ocr", &format!("recognize failed: {e:?}"));
+                self.ocr.status = format!("{e:?}");
+            }
+        }
+        cx.notify();
+    }
+
+    /// The OCR tab: the text of the last image and the model status (item 19).
+    fn ocr_pane(&mut self, _cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let mut view = div()
+            .id("ocr-pane")
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_6()
+            .child(div().text_size(px(18.)).child(self.msg("ocr.title")))
+            .child(
+                div()
+                    .text_color(rgb(p.muted))
+                    .child(self.ocr.status.clone()),
+            );
+        if let Some(path) = &self.ocr.path {
+            view = view.child(
+                div()
+                    .text_color(rgb(p.muted))
+                    .child(path.as_str().to_string()),
+            );
+        }
+        if !self.ocr.text.is_empty() {
+            view = view.child(
+                div()
+                    .id("ocr-result")
+                    .p_4()
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .whitespace_normal()
+                    .child(self.ocr.text.clone()),
+            );
+        }
+        view.into_any_element()
+    }
+
+    /// Open a raster attachment in the image editor (item 18). `media` has the whole pixel pipeline; the window
+    /// only supplies the bytes and the controls. Edits stay in memory until **Save a copy** is pressed.
+    fn open_image_editor(&mut self, path: &VaultPath, window: &mut Window, cx: &mut Context<Self>) {
+        let disk = self.vault_root.join(path.as_str());
+        let bytes = match std::fs::read(&disk) {
+            Ok(b) => b,
+            Err(e) => {
+                self.log
+                    .event("image", &format!("cannot read {}: {e}", path.as_str()));
+                return;
+            }
+        };
+        let raster = match decode_png(&bytes) {
+            Ok(r) => r,
+            Err(e) => {
+                self.log
+                    .event("image", &format!("cannot decode {}: {e:?}", path.as_str()));
+                return;
+            }
+        };
+        if self.tab().view == TabView::ImageEditor {
+            return;
+        }
+        self.stash_active_tab();
+        let editor = self.new_tab_editor(window, cx);
+        self.tabs.open(NoteTab {
+            open: None,
+            editor,
+            scroll: ScrollHandle::new(),
+            pdf: None,
+            graph: None,
+            history: None,
+            trash: None,
+            attachment: None,
+            view: TabView::ImageEditor,
+            collapsed: BTreeSet::new(),
+        });
+        self.image_editor = Some(ImageEditorState {
+            path: path.clone(),
+            session: EditSession::new(raster),
+            tool: ImageTool::None,
+            drag_from: None,
+            points: Vec::new(),
+            origin: std::rc::Rc::new(std::cell::RefCell::new((0.0, 0.0))),
+            scale: 1.0,
+        });
+        self.log
+            .event("image", &format!("editor opened {}", path.as_str()));
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Apply a transform to the current image as one undoable step (item 18).
+    fn image_editor_transform(&mut self, kind: &str, cx: &mut Context<Self>) {
+        let Some(ed) = self.image_editor.as_mut() else {
+            return;
+        };
+        let (w, h) = (ed.session.current().width, ed.session.current().height);
+        match kind {
+            "rotate+15" => ed.session.rotate_free(15.0, [0, 0, 0, 0]),
+            "rotate-15" => ed.session.rotate_free(-15.0, [0, 0, 0, 0]),
+            "flip-h" => ed.session.flip(Axis::Horizontal),
+            "flip-v" => ed.session.flip(Axis::Vertical),
+            "half" => ed.session.resize((w / 2).max(1), (h / 2).max(1)),
+            "double" => ed.session.resize(w.saturating_mul(2), h.saturating_mul(2)),
+            "undo" => {
+                ed.session.undo();
+            }
+            "redo" => {
+                ed.session.redo();
+            }
+            "save" => {
+                let out = ed.path.stem().to_string() + "-edited.png";
+                let target = self.vault_root.join(&out);
+                let bytes = encode_png(ed.session.current());
+                match std::fs::write(&target, bytes) {
+                    Ok(()) => self.log.event("image", &format!("saved a copy {out}")),
+                    Err(e) => self.log.event("image", &format!("save failed: {e}")),
+                }
+                cx.notify();
+                return;
+            }
+            _ => return,
+        }
+        self.log.event("image", &format!("applied {kind}"));
+        cx.notify();
+    }
+
+    /// Choose the active drawing tool (item 18).
+    fn image_editor_tool(&mut self, tool: ImageTool, cx: &mut Context<Self>) {
+        if let Some(ed) = self.image_editor.as_mut() {
+            ed.tool = tool;
+            ed.drag_from = None;
+            ed.points.clear();
+            self.log.event("image", &format!("tool {:?}", tool));
+        }
+        cx.notify();
+    }
+
+    /// Turn a window point into a raster pixel using the origin and scale captured by the canvas each frame.
+    fn image_point(&self, at: (f32, f32)) -> (f32, f32) {
+        let Some(ed) = self.image_editor.as_ref() else {
+            return (0.0, 0.0);
+        };
+        let (ox, oy) = *ed.origin.borrow();
+        let s = ed.scale.max(0.001);
+        ((at.0 - ox) / s, (at.1 - oy) / s)
+    }
+
+    /// A press on the image starts a stroke or a shape (item 18).
+    fn image_editor_down(&mut self, at: (f32, f32), cx: &mut Context<Self>) {
+        let p = self.image_point(at);
+        let Some(ed) = self.image_editor.as_mut() else {
+            return;
+        };
+        if ed.tool == ImageTool::None {
+            return;
+        }
+        let (w, h) = (
+            ed.session.current().width as f32,
+            ed.session.current().height as f32,
+        );
+        let p = (p.0.clamp(0.0, w), p.1.clamp(0.0, h));
+        if matches!(ed.tool, ImageTool::Pen | ImageTool::Highlighter) {
+            ed.points.push(p);
+        } else {
+            ed.drag_from = Some(p);
+        }
+        cx.notify();
+    }
+
+    /// Finish a stroke or shape as one undoable annotation (item 18).
+    fn image_editor_up(&mut self, at: (f32, f32), cx: &mut Context<Self>) {
+        let p = self.image_point(at);
+        let Some(ed) = self.image_editor.as_mut() else {
+            return;
+        };
+        let (w, h) = (
+            ed.session.current().width as f32,
+            ed.session.current().height as f32,
+        );
+        let end = (p.0.clamp(0.0, w), p.1.clamp(0.0, h));
+        let color: ImagePixel = [0, 220, 80, 255]; // green: visible on the red/blue test swatch
+        let annotation = match ed.tool {
+            ImageTool::Line => ed.drag_from.map(|from| ImageAnnotation::Line {
+                from,
+                to: end,
+                width: 2.0,
+                color,
+            }),
+            ImageTool::Rectangle => ed.drag_from.map(|from| ImageAnnotation::Rectangle {
+                rect: ImageRect {
+                    x: from.0.min(end.0).max(0.0) as u32,
+                    y: from.1.min(end.1).max(0.0) as u32,
+                    width: (end.0 - from.0).abs().max(1.0) as u32,
+                    height: (end.1 - from.1).abs().max(1.0) as u32,
+                },
+                width: 2.0,
+                color,
+            }),
+            ImageTool::Ellipse => ed.drag_from.map(|from| ImageAnnotation::Ellipse {
+                rect: ImageRect {
+                    x: from.0.min(end.0).max(0.0) as u32,
+                    y: from.1.min(end.1).max(0.0) as u32,
+                    width: (end.0 - from.0).abs().max(1.0) as u32,
+                    height: (end.1 - from.1).abs().max(1.0) as u32,
+                },
+                width: 2.0,
+                color,
+            }),
+            ImageTool::Soften => ed.drag_from.map(|from| {
+                regolith_markdown_media::soften_region(
+                    ImageRect {
+                        x: from.0.min(end.0).max(0.0) as u32,
+                        y: from.1.min(end.1).max(0.0) as u32,
+                        width: (end.0 - from.0).abs().max(1.0) as u32,
+                        height: (end.1 - from.1).abs().max(1.0) as u32,
+                    },
+                    3,
+                )
+            }),
+            ImageTool::Pixelate => ed.drag_from.map(|from| ImageAnnotation::Pixelate {
+                rect: ImageRect {
+                    x: from.0.min(end.0).max(0.0) as u32,
+                    y: from.1.min(end.1).max(0.0) as u32,
+                    width: (end.0 - from.0).abs().max(1.0) as u32,
+                    height: (end.1 - from.1).abs().max(1.0) as u32,
+                },
+                block: 4,
+            }),
+            ImageTool::Marker => Some(ImageAnnotation::Marker {
+                center: end,
+                number: 1,
+                radius: 8.0,
+                color,
+            }),
+            ImageTool::Pen => {
+                if ed.points.len() >= 2 {
+                    Some(ImageAnnotation::Pen {
+                        points: std::mem::take(&mut ed.points),
+                        width: 2.0,
+                        color,
+                    })
+                } else {
+                    ed.points.clear();
+                    None
+                }
+            }
+            ImageTool::Highlighter => {
+                if ed.points.len() >= 2 {
+                    Some(ImageAnnotation::Highlighter {
+                        points: std::mem::take(&mut ed.points),
+                        width: 8.0,
+                        color: [255, 220, 0, 100],
+                    })
+                } else {
+                    ed.points.clear();
+                    None
+                }
+            }
+            ImageTool::None => None,
+        };
+        ed.drag_from = None;
+        if let Some(annotation) = annotation {
+            ed.session.annotate(&[annotation]);
+            self.log.event("image", &format!("drew {:?}", ed.tool));
+        }
+        cx.notify();
+    }
+
+    /// The image editor tab: a toolbar of real operations and the current raster drawn as a PNG (item 18).
+    fn image_editor_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let Some(ed) = self.image_editor.as_ref() else {
+            return div()
+                .flex_1()
+                .p_6()
+                .child(self.msg("image.none_open"))
+                .into_any_element();
+        };
+        let raster = ed.session.current();
+        let (rw, rh) = (raster.width, raster.height);
+        let display_w = rw.clamp(1, 900) as f32;
+        let display_h = (rh as f32 * display_w / rw as f32).max(1.0);
+        let scale = rw as f32 / display_w;
+        let origin = ed.origin.clone();
+        let bytes = std::sync::Arc::new(Image::from_bytes(ImageFormat::Png, encode_png(raster)));
+        let tool = ed.tool;
+        let name = ed.path.file_name().to_string();
+        let mut bar = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap_1()
+            .px(px(12.))
+            .py(px(6.))
+            .border_b_1()
+            .border_color(rgb(p.border));
+        let button = |id: &'static str, label: String, action: ImageAction| {
+            div()
+                .id(id)
+                .px(px(8.))
+                .py(px(3.))
+                .border_1()
+                .border_color(rgb(p.border))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _window, cx| match action {
+                    ImageAction::Transform(k) => this.image_editor_transform(k, cx),
+                    ImageAction::Tool(t) => this.image_editor_tool(t, cx),
+                }))
+                .child(label)
+        };
+        bar = bar
+            .child(button(
+                "img-rot-l",
+                self.msg("image.rotate_left"),
+                ImageAction::Transform("rotate-15"),
+            ))
+            .child(button(
+                "img-rot-r",
+                self.msg("image.rotate_right"),
+                ImageAction::Transform("rotate+15"),
+            ))
+            .child(button(
+                "img-flip-h",
+                self.msg("image.flip_h"),
+                ImageAction::Transform("flip-h"),
+            ))
+            .child(button(
+                "img-flip-v",
+                self.msg("image.flip_v"),
+                ImageAction::Transform("flip-v"),
+            ))
+            .child(button(
+                "img-half",
+                self.msg("image.half"),
+                ImageAction::Transform("half"),
+            ))
+            .child(button(
+                "img-double",
+                self.msg("image.double"),
+                ImageAction::Transform("double"),
+            ))
+            .child(button(
+                "img-line",
+                self.msg("image.line"),
+                ImageAction::Tool(ImageTool::Line),
+            ))
+            .child(button(
+                "img-rect",
+                self.msg("image.rectangle"),
+                ImageAction::Tool(ImageTool::Rectangle),
+            ))
+            .child(button(
+                "img-ellipse",
+                self.msg("image.ellipse"),
+                ImageAction::Tool(ImageTool::Ellipse),
+            ))
+            .child(button(
+                "img-pen",
+                self.msg("image.pen"),
+                ImageAction::Tool(ImageTool::Pen),
+            ))
+            .child(button(
+                "img-highlight",
+                self.msg("image.highlighter"),
+                ImageAction::Tool(ImageTool::Highlighter),
+            ))
+            .child(button(
+                "img-soften",
+                self.msg("image.soften"),
+                ImageAction::Tool(ImageTool::Soften),
+            ))
+            .child(button(
+                "img-pixelate",
+                self.msg("image.pixelate"),
+                ImageAction::Tool(ImageTool::Pixelate),
+            ))
+            .child(button(
+                "img-marker",
+                self.msg("image.marker"),
+                ImageAction::Tool(ImageTool::Marker),
+            ))
+            .child(button(
+                "img-undo",
+                self.msg("image.undo"),
+                ImageAction::Transform("undo"),
+            ))
+            .child(button(
+                "img-redo",
+                self.msg("image.redo"),
+                ImageAction::Transform("redo"),
+            ))
+            .child(button(
+                "img-save",
+                self.msg("image.save_copy"),
+                ImageAction::Transform("save"),
+            ));
+        // `scale` is captured by value: the canvas records where the image starts so clicks map to pixels.
+        let canvas = canvas(
+            move |bounds, _window, _cx| {
+                *origin.borrow_mut() = (bounds.origin.x.as_f32(), bounds.origin.y.as_f32());
+                scale
+            },
+            move |_bounds, scale, _window, _cx| {
+                let _ = scale;
+            },
+        )
+        .absolute()
+        .size_full();
+        let board = div()
+            .id("image-board")
+            .relative()
+            .flex_1()
+            .h_full()
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _window, cx| {
+                let p = this.image_point(window_point(ev.position));
+                if let Some(ed) = this.image_editor.as_mut()
+                    && matches!(ed.tool, ImageTool::Pen | ImageTool::Highlighter)
+                    && !ed.points.is_empty()
+                {
+                    ed.points.push(p);
+                    cx.notify();
+                }
+            }))
+            .child(
+                div()
+                    .relative()
+                    .w(px(display_w))
+                    .h(px(display_h))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, ev: &MouseDownEvent, _window, cx| {
+                            this.image_editor_down(window_point(ev.position), cx);
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, ev: &MouseUpEvent, _window, cx| {
+                            this.image_editor_up(window_point(ev.position), cx);
+                        }),
+                    )
+                    .child(canvas)
+                    .child(img(bytes).size_full().object_fit(ObjectFit::Fill)),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(bar)
+            .child(
+                div()
+                    .px(px(12.))
+                    .py(px(4.))
+                    .child(format!("{name}  {rw}x{rh}  {:?}", tool)),
+            )
+            .child(board)
+            .into_any_element()
+    }
+
+    /// Opens the template picker (item 24). The backend already implements expansion and insertion; the module
+    /// `templates.rs` was orphaned with no action, menu or catalog entry. This wires it into a visible tab.
+    fn open_templates_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab().view == TabView::Templates {
+            return;
+        }
+        self.template_target_view = self.open_ref().map(|o| o.view);
+        let paths: Vec<String> = self
+            .with_session(|s| {
+                s.templates()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|p| p.as_str().to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let rows = crate::templates::template_choices(&paths, "")
+            .into_iter()
+            .map(|c| PanelRow {
+                label: c.name,
+                detail: c.path.clone(),
+                path: c.path,
+                line: 0,
+            })
+            .collect();
+        self.stash_active_tab();
+        let editor = self.new_tab_editor(window, cx);
+        self.tabs.open(NoteTab {
+            open: None,
+            editor,
+            scroll: ScrollHandle::new(),
+            pdf: None,
+            graph: None,
+            history: None,
+            trash: None,
+            attachment: None,
+            view: TabView::Templates,
+            collapsed: BTreeSet::new(),
+        });
+        self.templates_panel = Some(PanelState {
+            rows,
+            selected: None,
+        });
+        self.log.event("templates", "opened the template picker");
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn select_template(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.log
+            .event("templates", &format!("selected template {index}"));
+        if let Some(state) = self.templates_panel.as_mut() {
+            state.selected = Some(index);
+        }
+        cx.notify();
+    }
+
+    /// Inserts the selected template at the caret of the note that was active before the picker opened.
+    fn insert_selected_template(&mut self, cx: &mut Context<Self>) {
+        let (path, view) = self
+            .templates_panel
+            .as_ref()
+            .and_then(|s| s.selected.and_then(|i| s.rows.get(i)).cloned())
+            .map(|r| (r.path, self.template_target_view))
+            .unwrap_or_default();
+        let (Some(path), Some(view)) = (VaultPath::new(&path).ok(), view) else {
+            self.status = "Select a template with a note open first".to_string();
+            cx.notify();
+            return;
+        };
+        let result = self.with_session(|s| s.insert_template(view, &path));
+        match result {
+            Some(Ok(_)) => {
+                self.status = format!("Inserted the template {}", path.as_str());
+                self.log
+                    .event("templates", &format!("inserted {}", path.as_str()));
+            }
+            Some(Err(e)) => self.status = format!("Could not insert the template: {e:?}"),
+            None => self.status = "No vault is open".to_string(),
+        }
+        cx.notify();
+    }
+
+    /// Creates a new note from the selected template and opens it.
+    fn new_note_from_selected_template(&mut self, cx: &mut Context<Self>) {
+        let path = self.templates_panel.as_ref().and_then(|s| {
+            s.selected
+                .and_then(|i| s.rows.get(i))
+                .map(|r| r.path.clone())
+        });
+        let (Some(template), Some(window_id)) = (path, self.window_id) else {
+            self.status = "Select a template first".to_string();
+            cx.notify();
+            return;
+        };
+        let Ok(template) = VaultPath::new(&template) else {
+            return;
+        };
+        let n = self
+            .with_session(|s| s.list_files().map(|fs| fs.len()).unwrap_or(0))
+            .unwrap_or(0);
+        let target = match VaultPath::new(&format!("New note {n}.md")) {
+            Ok(p) => p,
+            Err(_) => return,
+        };
+        let result = self.with_session(|s| s.new_note_from_template(window_id, &target, &template));
+        match result {
+            Some(Ok(_)) => {
+                self.status = format!("Created {} from the template", target.as_str());
+                self.log.event(
+                    "templates",
+                    &format!("created a note from {}", template.as_str()),
+                );
+            }
+            Some(Err(e)) => self.status = format!("Could not create the note: {e:?}"),
+            None => self.status = "No vault is open".to_string(),
+        }
+        cx.notify();
+    }
+
+    /// The template picker: a searchable list (the quick-switcher matcher) with insert and new-note actions.
+    fn templates_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let Some(state) = self.templates_panel.as_ref() else {
+            return div()
+                .flex_1()
+                .p_6()
+                .child(self.msg("templates.none_open"))
+                .into_any_element();
+        };
+        let mut list = div()
+            .id("template-list")
+            .w(px(420.))
+            .h_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .border_r_1()
+            .border_color(rgb(p.border));
+        if state.rows.is_empty() {
+            list = list.child(
+                div()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .text_color(rgb(p.muted))
+                    .child(self.msg("templates.empty")),
+            );
+        }
+        for (i, row) in state.rows.iter().enumerate() {
+            let chosen = state.selected == Some(i);
+            let label = row.label.clone();
+            let detail = row.detail.clone();
+            list = list.child(
+                div()
+                    .id(format!("template-row-{i}"))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .border_1()
+                    .border_color(rgb(if chosen { p.accent } else { p.border }))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _window, cx| this.select_template(i, cx)))
+                    .child(label)
+                    .child(div().text_color(rgb(p.muted)).child(detail)),
+            );
+        }
+        let has_selection = state.selected.is_some();
+        let detail = div()
+            .id("template-detail")
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_6()
+            .child(div().text_size(px(18.)).child(self.msg("menu.templates")))
+            .child(
+                div()
+                    .id("template-insert")
+                    .px(px(12.))
+                    .py(px(6.))
+                    .w(px(220.))
+                    .border_1()
+                    .border_color(rgb(if has_selection { p.accent } else { p.border }))
+                    .cursor_pointer()
+                    .on_click(
+                        cx.listener(move |this, _, _window, cx| this.insert_selected_template(cx)),
+                    )
+                    .child(self.msg("templates.insert")),
+            )
+            .child(
+                div()
+                    .id("template-new-note")
+                    .px(px(12.))
+                    .py(px(6.))
+                    .w(px(220.))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _window, cx| {
+                        this.new_note_from_selected_template(cx)
+                    }))
+                    .child(self.msg("templates.new_note")),
+            );
+        div()
+            .id("template-pane")
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_row()
+            .child(list)
+            .child(detail)
+            .into_any_element()
+    }
+
+    /// Opens the Properties panel for the active note (item 23), reading frontmatter with the same syntax scanner
+    /// the index uses. Nothing is written until the person edits a value.
+    fn open_properties_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab().view == TabView::Properties {
+            return;
+        }
+        self.property_target_view = self.open_ref().map(|o| o.view);
+        let text = self.editor().read(cx).text().to_string();
+        let rows: Vec<PropertyRow> = scan(&text)
+            .frontmatter
+            .map(|fm| {
+                fm.properties
+                    .into_iter()
+                    .map(|p| {
+                        let kind = match &p.value {
+                            regolith_markdown_syntax::PropertyValue::Text(_) => "text",
+                            regolith_markdown_syntax::PropertyValue::List(_) => "list",
+                            regolith_markdown_syntax::PropertyValue::Number(_) => "number",
+                            regolith_markdown_syntax::PropertyValue::Checkbox(_) => "checkbox",
+                            regolith_markdown_syntax::PropertyValue::Date(_) => "date",
+                            regolith_markdown_syntax::PropertyValue::DateTime(_) => "date-time",
+                            regolith_markdown_syntax::PropertyValue::Other(_) => "raw",
+                        }
+                        .to_string();
+                        let value = text[p.lines.clone()].to_string();
+                        PropertyRow {
+                            key: p.key,
+                            kind,
+                            value,
+                            lines: p.lines,
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.stash_active_tab();
+        let editor = self.new_tab_editor(window, cx);
+        self.tabs.open(NoteTab {
+            open: None,
+            editor,
+            scroll: ScrollHandle::new(),
+            pdf: None,
+            graph: None,
+            history: None,
+            trash: None,
+            attachment: None,
+            view: TabView::Properties,
+            collapsed: BTreeSet::new(),
+        });
+        self.properties = Some(PropertyState {
+            rows,
+            selected: None,
+            input: None,
+        });
+        self.log.event("properties", "opened the properties panel");
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Selects a property and fills the value editor with its exact text.
+    fn select_property(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let value = self
+            .properties
+            .as_ref()
+            .and_then(|s| s.rows.get(index))
+            .map(|r| r.value.clone());
+        let Some(value) = value else { return };
+        let input = cx.new(|cx| crate::textbox::TextBox::new("Property value", window, cx));
+        input.update(cx, |box_, cx| box_.set_text(&value, cx));
+        cx.subscribe(
+            &input,
+            move |this: &mut RootView, source, event: &crate::textbox::TextBoxEvent, cx| {
+                if matches!(event, crate::textbox::TextBoxEvent::Submit) {
+                    this.apply_property_edit(source.read(cx).text(cx), cx);
+                }
+            },
+        )
+        .detach();
+        if let Some(state) = self.properties.as_mut() {
+            state.selected = Some(index);
+            state.input = Some(input.clone());
+        }
+        input.update(cx, |box_, cx| box_.focus(window, cx));
+        cx.notify();
+    }
+
+    /// Applies the edited value as a targeted byte-range replacement (P2: never reparse and reserialize the note).
+    fn apply_property_edit(&mut self, value: String, cx: &mut Context<Self>) {
+        // Take everything needed out of the panel state first, so the mutable borrow of the source tab below
+        // does not overlap the immutable borrow of `self.properties`.
+        let (start, end, key) = {
+            let Some(state) = self.properties.as_ref() else {
+                return;
+            };
+            let Some(index) = state.selected else { return };
+            let Some(row) = state.rows.get(index) else {
+                return;
+            };
+            (
+                row.lines.start.min(row.lines.end),
+                row.lines.end.max(row.lines.start),
+                row.key.clone(),
+            )
+        };
+        let target = self.property_target_view;
+        let editor = match target {
+            Some(view) => self.slot_mut(view).map(|tab| tab.editor.clone()),
+            None => None,
+        };
+        let Some(editor) = editor else {
+            self.status = "The note was closed; reopen the Properties panel".to_string();
+            cx.notify();
+            return;
+        };
+        let mut text = editor.read(cx).text().to_string();
+        if end > text.len() || start > end {
+            self.status = "The note changed; reopen the Properties panel".to_string();
+            cx.notify();
+            return;
+        }
+        text.replace_range(start..end, &value);
+        editor.update(cx, |ed, cx| ed.set_text(text, cx));
+        self.status = format!("Updated the property {key}");
+        self.log.event("properties", &format!("edited {key}"));
+        cx.notify();
+    }
+
+    /// The Properties panel: a list of typed frontmatter keys and a single-line editor for the chosen value.
+    fn properties_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let Some(state) = self.properties.as_ref() else {
+            return div()
+                .flex_1()
+                .p_6()
+                .child(self.msg("properties.none_open"))
+                .into_any_element();
+        };
+        let mut list = div()
+            .id("properties-list")
+            .w(px(420.))
+            .h_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .border_r_1()
+            .border_color(rgb(p.border));
+        if state.rows.is_empty() {
+            list = list.child(
+                div()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .text_color(rgb(p.muted))
+                    .child(self.msg("properties.empty")),
+            );
+        }
+        for (i, row) in state.rows.iter().enumerate() {
+            let chosen = state.selected == Some(i);
+            let key = row.key.clone();
+            let kind = row.kind.clone();
+            let value = row.value.clone();
+            list = list.child(
+                div()
+                    .id(format!("property-row-{i}"))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .border_1()
+                    .border_color(rgb(if chosen { p.accent } else { p.border }))
+                    .cursor_pointer()
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.select_property(i, window, cx)),
+                    )
+                    .child(format!("{key} · {kind}"))
+                    .child(div().text_color(rgb(p.muted)).child(value)),
+            );
+        }
+        let mut detail = div()
+            .id("properties-detail")
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_6()
+            .child(div().text_size(px(18.)).child(self.msg("menu.properties")));
+        if let Some(input) = state.input.as_ref() {
+            detail = detail.child(
+                div()
+                    .id("property-input")
+                    .w(px(420.))
+                    .h(px(32.))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .child(input.clone()),
+            );
+            let key = state
+                .selected
+                .and_then(|i| state.rows.get(i))
+                .map(|r| r.key.clone())
+                .unwrap_or_default();
+            detail = detail.child(
+                div()
+                    .text_color(rgb(p.muted))
+                    .child(format!("Editing {key} — press Enter to apply")),
+            );
+        } else {
+            detail = detail.child(
+                div()
+                    .text_color(rgb(p.muted))
+                    .child(self.msg("properties.select_hint")),
+            );
+        }
+        div()
+            .id("properties-pane")
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_row()
+            .child(list)
+            .child(detail)
+            .into_any_element()
+    }
+
+    /// Opens the graph on the whole vault in its own tab (REQ-GRPH-1, A1). The tab keeps its own map state, so a
+    /// note, a graph and a PDF can be open at the same time (owner order 2026-11-23).
+    fn open_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A text-box screen must not stay floating over the map when the graph opens (D137).
+        self.close_overlay(cx);
+        if self.tab().view == TabView::Graph {
+            cx.notify();
+            return;
+        }
+        self.stash_active_tab();
+        let editor = self.new_tab_editor(window, cx);
+        self.tabs.open(NoteTab {
+            open: None,
+            editor,
+            scroll: ScrollHandle::new(),
+            pdf: None,
+            graph: None,
+            history: None,
+            trash: None,
+            attachment: None,
+            view: TabView::Graph,
+            collapsed: BTreeSet::new(),
+        });
         self.graph = Some(GraphView {
             data: GraphData::default(),
             positions: Vec::new(),
@@ -1938,8 +5614,12 @@ impl RootView {
             filter: graphfilter::FilterState::new(),
             notice: None,
             preview: None,
+            text_box: None,
+            tag_box: None,
+            filters_open: false,
         });
         self.refresh_graph(cx);
+        self.focus.focus(window, cx);
     }
 
     /// Changes the graph's filter and brings the graph up to date (REQ-GRPH-1). `change` receives the open note's
@@ -1956,6 +5636,85 @@ impl RootView {
             change(&mut g.filter, folder);
         }
         self.refresh_graph(cx);
+    }
+
+    /// Opens or closes the graph's text and tag filter row (D95). The boxes are made once and kept, so the
+    /// graph and the caret survive the row being hidden.
+    fn toggle_graph_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.graph.as_ref().is_some_and(|g| !g.filters_open);
+        if open && self.graph.as_ref().is_some_and(|g| g.text_box.is_none()) {
+            let text_placeholder = self.msg("graph.filter_text_placeholder");
+            let tag_placeholder = self.msg("graph.filter_tags_placeholder");
+            let text = cx.new(|cx| TextBox::new(text_placeholder, window, cx));
+            cx.subscribe(
+                &text,
+                |this: &mut RootView, source, event: &TextBoxEvent, cx| {
+                    this.on_graph_filter_event(&source, *event, false, cx);
+                },
+            )
+            .detach();
+            let tags = cx.new(|cx| TextBox::new(tag_placeholder, window, cx));
+            cx.subscribe(
+                &tags,
+                |this: &mut RootView, source, event: &TextBoxEvent, cx| {
+                    this.on_graph_filter_event(&source, *event, true, cx);
+                },
+            )
+            .detach();
+            if let Some(g) = self.graph.as_mut() {
+                g.text_box = Some(text);
+                g.tag_box = Some(tags);
+            }
+        }
+        let boxes = self
+            .graph
+            .as_ref()
+            .map(|g| (g.text_box.clone(), g.tag_box.clone()));
+        if let Some(g) = self.graph.as_mut() {
+            g.filters_open = open;
+        }
+        if open && let Some((Some(text), _)) = boxes {
+            text.update(cx, |text, cx| text.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    /// What a filter box did: typing changes the graph, Enter and the arrows are ignored, and Escape closes
+    /// the row (D95, REQ-GRPH-1).
+    fn on_graph_filter_event(
+        &mut self,
+        source: &Entity<TextBox>,
+        event: TextBoxEvent,
+        is_tags: bool,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            TextBoxEvent::Changed => {
+                let text = source.read(cx).text(cx);
+                if is_tags {
+                    self.edit_graph_filter(
+                        |f, _| {
+                            f.tags = text
+                                .split(',')
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string)
+                                .collect();
+                        },
+                        cx,
+                    );
+                } else {
+                    self.edit_graph_filter(|f, _| f.text = text, cx);
+                }
+            }
+            TextBoxEvent::Cancel => {
+                if let Some(g) = self.graph.as_mut() {
+                    g.filters_open = false;
+                }
+            }
+            TextBoxEvent::Submit | TextBoxEvent::Previous | TextBoxEvent::Next => {}
+        }
+        cx.notify();
     }
 
     /// Makes `id` the node under the pointer and reads its preview (REQ-GRPH-6). Only note nodes have one. The read
@@ -2137,6 +5896,18 @@ impl RootView {
         }
     }
 
+    /// Closes the active graph tab, stopping its layout (A1). The tab bar and the note behind it stay visible.
+    fn close_graph_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab().view != TabView::Graph {
+            return;
+        }
+        self.close_graph();
+        if let Some(id) = self.tabs.active() {
+            let id = id.id;
+            self.close_tab(id, window, cx);
+        }
+    }
+
     /// Changes the local graph's depth, direction or pin, then lays it out again (REQ-GRPH-2).
     fn change_local(&mut self, cx: &mut Context<Self>, change: fn(&mut graphview::Scope)) {
         if let Some(g) = self.graph.as_mut() {
@@ -2146,7 +5917,7 @@ impl RootView {
     }
 
     /// Runs the local-graph command through the registry (REQ-CMD-1). It is enabled while a note is open.
-    fn run_graph_command(&mut self, cx: &mut Context<Self>) {
+    fn run_graph_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let flags: &[&str] = if self.open_ref().is_some() {
             &["note.open"]
         } else {
@@ -2164,14 +5935,14 @@ impl RootView {
             return;
         }
         if self.graph_requests.load(Ordering::SeqCst) != before {
-            self.show_local_graph(cx);
+            self.show_local_graph(window, cx);
         }
     }
 
-    /// Shows the local graph of the open note, opening the graph first if it is closed (REQ-GRPH-2).
-    fn show_local_graph(&mut self, cx: &mut Context<Self>) {
-        if self.graph.is_none() {
-            self.open_graph(cx);
+    /// Shows the local graph of the open note, opening a graph tab first if one is not active (REQ-GRPH-2).
+    fn show_local_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab().view != TabView::Graph || self.graph.is_none() {
+            self.open_graph(window, cx);
         }
         let whole_vault = matches!(
             self.graph.as_ref().map(|g| &g.scope),
@@ -2282,12 +6053,14 @@ impl RootView {
 
     /// The graph in place of the note (REQ-GRPH-3 to 8): a header with the map and list switch and close,
     /// then the view.
-    fn graph_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn graph_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let Some(view) = self.graph.as_ref() else {
             return div().into_any_element();
         };
         let list = view.list;
+        let filters_open = view.filters_open;
+        let filter_boxes = (view.text_box.clone(), view.tag_box.clone());
         let map_button = div()
             .id("graph-map")
             .px(px(10.))
@@ -2351,6 +6124,19 @@ impl RootView {
             String::new()
         };
         let controls = self.local_controls(view, cx);
+        let filters_button = div()
+            .id("graph-filters")
+            .px(px(10.))
+            .py(px(2.))
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(if filters_open { p.border } else { p.surface }))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.toggle_graph_filters(window, cx);
+            }))
+            .aria_label(self.msg("graph.filters"))
+            .child(self.msg("graph.filters"));
         let orphans_on = view.filter.orphans;
         let attachments_on = view.filter.attachments;
         let unresolved_on = view.filter.unresolved;
@@ -2413,6 +6199,7 @@ impl RootView {
         let header = div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .px(px(12.))
@@ -2426,10 +6213,47 @@ impl RootView {
             .child(attachments_button)
             .child(unresolved_button)
             .child(folder_button)
+            .child(filters_button)
             .child(map_button)
             .child(list_button)
             .child(local_button)
             .child(close_button);
+        let filter_row: Option<Div> = if filters_open {
+            let mut row = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px(px(12.))
+                .py(px(4.))
+                .border_b_1()
+                .border_color(rgb(p.border));
+            if let Some(text) = &filter_boxes.0 {
+                row = row.child(
+                    div()
+                        .w(px(200.))
+                        .h(px(26.))
+                        .px(px(6.))
+                        .border_1()
+                        .border_color(rgb(p.border))
+                        .child(text.clone()),
+                );
+            }
+            if let Some(tags) = &filter_boxes.1 {
+                row = row.child(
+                    div()
+                        .w(px(200.))
+                        .h(px(26.))
+                        .px(px(6.))
+                        .border_1()
+                        .border_color(rgb(p.border))
+                        .child(tags.clone()),
+                );
+            }
+            Some(row)
+        } else {
+            None
+        };
         let body = if list {
             self.graph_list(cx)
         } else {
@@ -2449,6 +6273,7 @@ impl RootView {
             .overflow_hidden()
             .text_color(rgb(p.text))
             .child(header)
+            .children(filter_row)
             .child(preview_row)
             .child(body)
             .into_any_element()
@@ -2470,7 +6295,7 @@ impl RootView {
         let fit = graphview::fit(positions, MAP_WIDTH, MAP_HEIGHT, MAP_MARGIN);
         let vp = view.viewport;
         // Where every node is on the map, after the pan and zoom (REQ-GRPH-6). None for a node with no position.
-        let screen: Vec<Option<(f32, f32)>> = data
+        let mut screen: Vec<Option<(f32, f32)>> = data
             .nodes
             .iter()
             .map(|n| {
@@ -2496,6 +6321,22 @@ impl RootView {
             .iter()
             .map(|n| radius(degree.get(n.id.as_str()).copied().unwrap_or(0)))
             .collect();
+        // Even after the layout's own separation, a dense hub can project onto a handful of pixels. Separate in
+        // screen space too, so circles and their labels never merge into a blob (owner item 3). Edges below use the
+        // same adjusted positions, so every line stays attached to its node.
+        let mut drawn_pts: Vec<(f32, f32)> = screen.iter().flatten().copied().collect();
+        let drawn_radii: Vec<f32> = (0..screen.len())
+            .filter(|&i| screen[i].is_some())
+            .map(|i| radii[i])
+            .collect();
+        graphview::separate_screen_positions(&mut drawn_pts, &drawn_radii, 60);
+        let mut next = 0;
+        for slot in screen.iter_mut() {
+            if slot.is_some() {
+                *slot = Some(drawn_pts[next]);
+                next += 1;
+            }
+        }
         // Only the nodes on screen are drawn (REQ-GRPH-5). A node is kept when its circle can reach the view.
         let placed: Vec<usize> = (0..data.nodes.len())
             .filter(|&i| screen[i].is_some())
@@ -2507,6 +6348,20 @@ impl RootView {
                 .into_iter()
                 .map(|k| placed[k])
                 .collect();
+        // Labels are placed greedily so a dense cluster does not turn into an unreadable pile of text (item 3).
+        // Widths are estimated from the text; at this font size 7.2 px per character is close enough for overlap
+        // avoidance, and the labels themselves are measured by the renderer once placed.
+        let label_widths: Vec<f32> = data
+            .nodes
+            .iter()
+            .map(|n| n.label.chars().count() as f32 * 7.2)
+            .collect();
+        let label_nodes: Vec<(f32, f32, f32)> = screen
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.map_or(0.0, |q| q.0), p.map_or(0.0, |q| q.1), radii[i]))
+            .collect();
+        let label_boxes = graphview::place_labels(&label_nodes, &label_widths, 16.0);
         let hovered = view.hovered.as_deref();
         let near: std::collections::HashSet<&str> = match hovered {
             Some(h) => std::iter::once(h)
@@ -2540,11 +6395,15 @@ impl RootView {
         }
         let links = canvas(
             |_bounds, _window, _cx| (),
-            move |_bounds, _state, window, _cx| {
+            move |bounds, _state, window, _cx| {
+                // The links live in the fixed-size map surface; scale to its actual bounds so the
+                // line ends stay on their nodes if the surface is ever resized.
+                let scale_x = bounds.size.width.as_f32() / MAP_WIDTH;
+                let scale_y = bounds.size.height.as_f32() / MAP_HEIGHT;
                 for (x1, y1, x2, y2, colour) in lines {
                     let mut path = PathBuilder::stroke(px(1.));
-                    path.move_to(point(px(x1), px(y1)));
-                    path.line_to(point(px(x2), px(y2)));
+                    path.move_to(point(px(x1 * scale_x), px(y1 * scale_y)));
+                    path.line_to(point(px(x2 * scale_x), px(y2 * scale_y)));
                     if let Ok(path) = path.build() {
                         window.paint_path(path, rgb(colour));
                     }
@@ -2654,12 +6513,14 @@ impl RootView {
                     }))
                     .into_any_element(),
             );
-            if label_opacity > 0.0 {
+            if label_opacity > 0.0
+                && let Some(box_) = label_boxes[i]
+            {
                 layer.push(
                     div()
                         .absolute()
-                        .left(px(sx + r + 4.0))
-                        .top(px(sy - 8.0))
+                        .left(px(box_.x))
+                        .top(px(box_.y))
                         .text_color(rgb(label_colour))
                         .whitespace_nowrap()
                         .opacity(label_opacity)
@@ -2671,6 +6532,12 @@ impl RootView {
         div()
             .flex_1()
             .overflow_hidden()
+            // The map is MAP_WIDTH x MAP_HEIGHT whatever the panel's size. Centre it so the middle of
+            // the layout is the middle of what the user can see; otherwise a one-note graph draws its
+            // single node at (480, 320), below a short panel, and the canvas looks empty.
+            .flex()
+            .items_center()
+            .justify_center()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, _window, _cx| {
@@ -2747,9 +6614,9 @@ impl RootView {
 
     fn open_target(&mut self, target: &RowTarget, window: &mut Window, cx: &mut Context<Self>) {
         match target {
-            RowTarget::Note { path } => self.click_file(path, cx),
+            RowTarget::Note { path } => self.click_file(path, window, cx),
             RowTarget::Line { path, heading } => {
-                self.click_file(path, cx);
+                self.click_file(path, window, cx);
                 let text = self.editor().read(cx).text().to_string();
                 if let Some(h) = scan(&text).headings.iter().find(|h| &h.text == heading) {
                     let offset = h.range.start;
@@ -2757,7 +6624,7 @@ impl RootView {
                 }
             }
             RowTarget::Task(task) => {
-                self.click_file(&task.path, cx);
+                self.click_file(&task.path, window, cx);
                 self.jump_to(task.line_start, window, cx);
             }
             _ => self.log.event("block", "this row has nothing to open"),
@@ -2949,12 +6816,15 @@ impl RootView {
             let actions = Rc::clone(&self.block_actions);
             let card_id = SharedString::from(req.id.clone());
             let ink = self.palette.text;
+            let root = cx.weak_entity();
             let entity = cx.new(|_| BlockCard {
                 id: card_id,
                 state,
                 actions,
                 refreshing_label: refreshing_label.clone(),
                 ink,
+                log: self.log.clone(),
+                root,
             });
             let height = req.height;
             self.block_views
@@ -2997,9 +6867,10 @@ impl RootView {
     fn schedule_autosave(&mut self, cx: &mut Context<Self>) {
         self.edit_seq += 1;
         let seq = self.edit_seq;
+        let delay = self.autosave_ms;
         cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(Duration::from_millis(AUTOSAVE_MS))
+                .timer(Duration::from_millis(delay))
                 .await;
             this.update(cx, |this, cx| {
                 if this.edit_seq == seq && this.is_dirty() {
@@ -3080,22 +6951,52 @@ impl RootView {
     /// which then gives the reason.
     fn open_pdf(&mut self, path: &VaultPath, cx: &mut Context<Self>) {
         let name = path.file_name().to_string();
+        if self.tab().view == TabView::Pdf
+            && self.pdf.as_ref().is_some_and(|pane| pane.path == *path)
+        {
+            return;
+        }
+        // A PDF is a tab of its own, not a mode that replaces the note (A1). The editor handle is shared with
+        // the tab we came from: a PDF tab never renders an editor.
+        self.stash_active_tab();
+        let editor = self.editor();
+        self.tabs.open(NoteTab {
+            open: None,
+            editor,
+            scroll: ScrollHandle::new(),
+            pdf: None,
+            graph: None,
+            history: None,
+            trash: None,
+            attachment: None,
+            view: TabView::Pdf,
+            collapsed: BTreeSet::new(),
+        });
         let read = self.with_session(|s| s.read_file(path));
         match read.unwrap_or_else(|| Err(WorkspaceError::Unknown("no vault is open".to_string()))) {
             Ok(file) => {
-                let view = PdfView::open(&HayroBackend, &file.bytes, None);
+                let engine = pdf_engine();
+                if let Some(reason) = &engine.fallback {
+                    self.log
+                        .event("pdf", &format!("PDFium is not used: {reason}"));
+                }
+                let view = PdfView::open(engine.backend.as_ref(), &file.bytes, None);
                 let state = if view.failure().is_some() {
                     "not open"
                 } else {
                     "open"
                 };
                 self.log.event("open", &format!("pdf {name}: {state}"));
-                self.pdf = Some(PdfPane {
-                    path: path.clone(),
-                    view,
-                    images: std::collections::HashMap::new(),
-                    password: String::new(),
-                });
+                let mut pane = PdfPane::new(path.clone(), view);
+                match pdfannotations::load(&self.vault_root, path) {
+                    Ok(annotations) => pane.annotations = annotations,
+                    Err(reason) => {
+                        pane.annotation_error = Some(reason.clone());
+                        self.log
+                            .event("pdf", &format!("annotations of {name}: {reason}"));
+                    }
+                }
+                self.pdf = Some(pane);
                 self.status = self.msgf("status.opened", &[("name", &name)]);
             }
             Err(e) => {
@@ -3105,6 +7006,267 @@ impl RootView {
                     &[("name", &name), ("reason", &format!("{e:?}"))],
                 );
             }
+        }
+        cx.notify();
+    }
+
+    /// Opens the Find bar of the open PDF, or closes it (REQ-PDF-2, `ctrl-f`). The text box is made the first time.
+    fn pdf_toggle_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = self.pdf.as_ref().map(|pane| pane.find_open) else {
+            return;
+        };
+        if open {
+            if let Some(pane) = self.pdf.as_mut() {
+                pane.find_open = false;
+                pane.view.clear_search();
+            }
+            cx.notify();
+            return;
+        }
+        if self.pdf.as_ref().is_some_and(|pane| pane.find.is_none()) {
+            let placeholder = self.msg("pdf.find_placeholder");
+            let find = cx.new(|cx| TextBox::new(placeholder, window, cx));
+            cx.subscribe(
+                &find,
+                |this: &mut RootView, source, event: &TextBoxEvent, cx| {
+                    this.on_find_event(&source, *event, cx);
+                },
+            )
+            .detach();
+            if let Some(pane) = self.pdf.as_mut() {
+                pane.find = Some(find);
+            }
+        }
+        let find = self.pdf.as_ref().and_then(|pane| pane.find.clone());
+        if let Some(pane) = self.pdf.as_mut() {
+            pane.find_open = true;
+        }
+        if let Some(find) = find {
+            find.update(cx, |find, cx| find.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    /// What the Find bar's text box did: a new search as the text changes, a step on Enter, Up and Down, and the bar
+    /// closes on Escape (REQ-PDF-2).
+    fn on_find_event(
+        &mut self,
+        source: &Entity<TextBox>,
+        event: TextBoxEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            TextBoxEvent::Changed => {
+                let text = source.read(cx).text(cx);
+                if let Some(pane) = self.pdf.as_mut() {
+                    pane.view.search(text.trim());
+                    pane.view.scroll_to_current_hit();
+                }
+            }
+            TextBoxEvent::Submit | TextBoxEvent::Next => self.pdf_step_hit(true),
+            TextBoxEvent::Previous => self.pdf_step_hit(false),
+            TextBoxEvent::Cancel => {
+                if let Some(pane) = self.pdf.as_mut() {
+                    pane.find_open = false;
+                    pane.view.clear_search();
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Moves to the next find, or the previous one, and scrolls to it.
+    fn pdf_step_hit(&mut self, forward: bool) {
+        if let Some(pane) = self.pdf.as_mut() {
+            pane.view.step_hit(forward);
+            pane.view.scroll_to_current_hit();
+        }
+    }
+
+    /// A mouse position in the window as a point of page `page`, in points from the top left of the page. `None` when
+    /// the page has not been drawn yet.
+    fn pdf_point(&self, page: usize, position: gpui::Point<gpui::Pixels>) -> Option<(f32, f32)> {
+        let pane = self.pdf.as_ref()?;
+        let bounds = *pane.page_bounds.borrow().get(&page)?;
+        let zoom = pane.view.zoom();
+        if zoom <= 0.0 {
+            return None;
+        }
+        Some((
+            f32::from(position.x - bounds.origin.x) / zoom,
+            f32::from(position.y - bounds.origin.y) / zoom,
+        ))
+    }
+
+    /// The left button went down on a page: a selection starts there (REQ-PDF-2).
+    fn pdf_mouse_down(
+        &mut self,
+        page: usize,
+        position: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((x, y)) = self.pdf_point(page, position) else {
+            return;
+        };
+        if let Some(pane) = self.pdf.as_mut() {
+            pane.view.begin_selection(page, x, y);
+            pane.dragging = true;
+        }
+        cx.notify();
+    }
+
+    /// The mouse moved over a page with the left button down: the selection grows to the pointer.
+    fn pdf_mouse_move(
+        &mut self,
+        page: usize,
+        position: gpui::Point<gpui::Pixels>,
+        pressed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !pressed {
+            return;
+        }
+        let Some((x, y)) = self.pdf_point(page, position) else {
+            return;
+        };
+        if let Some(pane) = self.pdf.as_mut()
+            && pane.dragging
+        {
+            pane.view.extend_selection(page, x, y);
+            cx.notify();
+        }
+    }
+
+    /// The left button came up on a page. A click that selected nothing follows the link under it, if there is one:
+    /// a link inside the file scrolls to its page, and a web or mail address opens in the system's program.
+    fn pdf_mouse_up(
+        &mut self,
+        page: usize,
+        position: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((x, y)) = self.pdf_point(page, position) else {
+            return;
+        };
+        let mut follow = None;
+        if let Some(pane) = self.pdf.as_mut() {
+            pane.dragging = false;
+            if !pane.view.has_selection() {
+                follow = pane.view.link_at(page, x, y);
+                pane.view.clear_selection();
+            }
+        }
+        match follow {
+            Some(PageLink::Internal { page: target, .. }) => {
+                if let Some(pane) = self.pdf.as_mut() {
+                    let delta = pane.view.page_top(target as usize) - pane.view.scroll_top();
+                    pane.view.scroll_by(delta);
+                }
+            }
+            Some(PageLink::External { url, .. }) => {
+                // Only addresses a person expects a link to open. A file may carry any scheme (`file:`, `javascript:`).
+                let lower = url.to_ascii_lowercase();
+                if lower.starts_with("https://")
+                    || lower.starts_with("http://")
+                    || lower.starts_with("mailto:")
+                {
+                    cx.open_url(&url);
+                }
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
+    /// Copies the selected text of the open PDF (REQ-PDF-2, `ctrl-c`).
+    fn copy_pdf_selection(&mut self, cx: &mut Context<Self>) {
+        let Some(pane) = self.pdf.as_mut() else {
+            return;
+        };
+        if let Some(text) = pane.view.selected_text() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+    }
+
+    /// Highlights the current selection and writes it to the sidecar next to the PDF (REQ-PDF-2, D14).
+    /// The PDF itself is never changed. A selection that cannot be read is a message, not a panic.
+    fn add_pdf_highlight(&mut self, cx: &mut Context<Self>) {
+        let none_message = self.msg("pdf.highlight_none");
+        let selection = self
+            .pdf
+            .as_mut()
+            .and_then(|pane| pane.view.selected_for_annotation());
+        let Some((page, rects, quote)) = selection else {
+            self.status = none_message;
+            cx.notify();
+            return;
+        };
+        let pane = self.pdf.as_mut().expect("the PDF was open above");
+        let lines = rects.len();
+        let annotation = pdfannotations::add_highlight(&mut pane.annotations, page, rects, quote);
+        let id = annotation.id.clone();
+        let path = pane.path.clone();
+        let saved = pdfannotations::save(&self.vault_root, &path, &pane.annotations);
+        if saved.is_ok() {
+            pane.view.clear_selection();
+        } else if let Err(reason) = &saved {
+            pane.annotation_error = Some(reason.clone());
+        }
+        match saved {
+            Ok(()) => {
+                self.log.event(
+                    "pdf",
+                    &format!("highlight {id} on page {page} of {}", path.file_name()),
+                );
+                self.status = self.msgf(
+                    "pdf.highlight_added",
+                    &[("page", &page.to_string()), ("n", &lines.to_string())],
+                );
+            }
+            Err(reason) => {
+                self.status = self.msgf("pdf.highlight_failed", &[("reason", &reason)]);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Removes a highlight and writes the remaining ones back to the sidecar (REQ-PDF-2).
+    fn delete_pdf_annotation(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(pane) = self.pdf.as_mut() else {
+            return;
+        };
+        pane.annotations.retain(|a| a.id != id);
+        let path = pane.path.clone();
+        let annotations = pane.annotations.clone();
+        let saved = pdfannotations::save(&self.vault_root, &path, &annotations);
+        if let Err(reason) = &saved {
+            pane.annotation_error = Some(reason.clone());
+        }
+        match saved {
+            Ok(()) => self.log.event(
+                "pdf",
+                &format!("removed highlight {id} from {}", path.file_name()),
+            ),
+            Err(reason) => {
+                self.status = self.msgf("pdf.highlight_failed", &[("reason", &reason)]);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Shows or hides the outline panel of the open PDF (REQ-PDF-2).
+    fn toggle_pdf_outline(&mut self, cx: &mut Context<Self>) {
+        if let Some(pane) = self.pdf.as_mut() {
+            pane.outline_open = !pane.outline_open;
+        }
+        cx.notify();
+    }
+
+    /// Scrolls to a page named by an outline entry.
+    fn pdf_goto_page(&mut self, page: u32, cx: &mut Context<Self>) {
+        if let Some(pane) = self.pdf.as_mut() {
+            let delta = pane.view.page_top(page as usize) - pane.view.scroll_top();
+            pane.view.scroll_by(delta);
         }
         cx.notify();
     }
@@ -3141,7 +7303,11 @@ impl RootView {
                 return;
             }
         };
-        let view = PdfView::open(&HayroBackend, &bytes, Some(password.as_str()));
+        let view = PdfView::open(
+            pdf_engine().backend.as_ref(),
+            &bytes,
+            Some(password.as_str()),
+        );
         let state = match view.failure() {
             None => "open",
             Some(PdfFailure::WrongPassword) => "wrong password",
@@ -3150,6 +7316,7 @@ impl RootView {
         self.log
             .event("open", &format!("pdf {name} with a password: {state}"));
         if let Some(pane) = self.pdf.as_mut() {
+            pane.no_text = view.text_unavailable();
             pane.view = view;
             pane.images.clear();
         }
@@ -3158,6 +7325,41 @@ impl RootView {
 
     /// The PDF viewer pane (REQ-PDF-1): a header with zoom, fit and close, then the pages in view, or the reason the
     /// file is not open. Page pictures come from the backend's bitmaps, made once per zoom (REQ-PDF-2).
+    /// Rotate the PDF page currently in view by a quarter turn and keep the edit in the open document (item 17).
+    fn rotate_pdf_page(&mut self, cx: &mut Context<Self>) {
+        let Some(pane) = self.pdf.as_mut() else {
+            return;
+        };
+        let page = pane.view.editing_page();
+        match pane.view.rotate_page(page, 90) {
+            Ok(()) => {
+                pane.images.clear();
+                self.log
+                    .event("pdf", &format!("rotated page {} by 90°", page + 1));
+            }
+            Err(e) => self.log.event("pdf", &format!("rotation failed: {e:?}")),
+        }
+        cx.notify();
+    }
+
+    /// Write the edited PDF to a new file in the vault; the original is never overwritten (item 17).
+    fn save_pdf_copy(&mut self, cx: &mut Context<Self>) {
+        let Some(pane) = self.pdf.as_ref() else {
+            return;
+        };
+        let name = format!("{}-edited.pdf", pane.path.stem());
+        match pane.view.save_bytes() {
+            Ok(bytes) => match std::fs::write(self.vault_root.join(&name), bytes) {
+                Ok(()) => self.log.event("pdf", &format!("saved edited copy {name}")),
+                Err(e) => self.log.event("pdf", &format!("save failed: {e}")),
+            },
+            Err(e) => self
+                .log
+                .event("pdf", &format!("cannot save edited PDF: {e:?}")),
+        }
+        cx.notify();
+    }
+
     fn pdf_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let dark = self.dark;
@@ -3165,12 +7367,27 @@ impl RootView {
         let zoom_out_label = self.msg("pdf.zoom_out");
         let zoom_in_label = self.msg("pdf.zoom_in");
         let fit_label = self.msg("pdf.fit_width");
+        let prev_page_label = self.msg("pdf.page_previous");
+        let next_page_label = self.msg("pdf.page_next");
+        let page_count_label = self.msg("pdf.page_count");
         let close_label = self.msg("pdf.close");
+        let rotate_label = self.msg("pdf.rotate_page");
+        let save_copy_label = self.msg("pdf.save_copy");
         let password_label = self.msg("pdf.password_required");
         let wrong_label = self.msg("pdf.wrong_password");
         let failed_label = self.msg("pdf.failed");
         let field_label = self.msg("pdf.password_field");
         let hint_label = self.msg("pdf.password_hint");
+        let find_label = self.msg("pdf.find");
+        let find_none = self.msg("pdf.find_none");
+        let find_next_label = self.msg("pdf.find_next");
+        let find_previous_label = self.msg("pdf.find_previous");
+        let find_count = self.msg("pdf.find_count");
+        let find_needs_text = self.msg("pdf.find_needs_text");
+        let highlight_label = self.msg("pdf.highlight");
+        let outline_label = self.msg("pdf.outline");
+        let outline_empty = self.msg("pdf.outline_empty");
+        let remove_label = self.msg("pdf.annotation_delete");
         let Some(pane) = self.pdf.as_mut() else {
             return div().into_any_element();
         };
@@ -3179,20 +7396,55 @@ impl RootView {
         // REQ-WIN-11: this window's scale factor, so a page on a HiDPI monitor is drawn sharp.
         pane.view.set_device_scale(window.scale_factor());
         let name = pane.path.file_name().to_string();
+        let page_summary = format_message(
+            &page_count_label,
+            &[
+                ("page", &(pane.view.visible().start + 1).to_string()),
+                ("total", &pane.view.page_count().to_string()),
+            ],
+        );
         let header = div()
             .flex()
             .flex_row()
             .items_center()
-            .gap_2()
+            .gap_1()
             .px(px(12.))
             .py(px(6.))
             .border_b_1()
             .border_color(rgb(p.border))
-            .child(div().flex_1().child(name))
+            .child(div().flex_1().child(format!("{name}  {page_summary}")))
+            .child(
+                div()
+                    .id("pdf-rotate-page")
+                    .px(px(6.))
+                    .py(px(2.))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.rotate_pdf_page(cx);
+                    }))
+                    .aria_label(rotate_label.clone())
+                    .child(rotate_label),
+            )
+            .child(
+                div()
+                    .id("pdf-save-copy")
+                    .px(px(6.))
+                    .py(px(2.))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.save_pdf_copy(cx);
+                    }))
+                    .aria_label(save_copy_label.clone())
+                    .child(save_copy_label),
+            )
             .child(
                 div()
                     .id("pdf-zoom-out")
-                    .px(px(10.))
+                    .px(px(6.))
                     .py(px(2.))
                     .border_1()
                     .border_color(rgb(p.border))
@@ -3200,6 +7452,10 @@ impl RootView {
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         if let Some(pane) = this.pdf.as_mut() {
                             pane.view.zoom_out();
+                            this.log.event(
+                                "pdf",
+                                &format!("zoom out to {:.0}%", pane.view.zoom() * 100.0),
+                            );
                         }
                         cx.notify();
                     }))
@@ -3209,7 +7465,7 @@ impl RootView {
             .child(
                 div()
                     .id("pdf-zoom-in")
-                    .px(px(10.))
+                    .px(px(6.))
                     .py(px(2.))
                     .border_1()
                     .border_color(rgb(p.border))
@@ -3217,6 +7473,10 @@ impl RootView {
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         if let Some(pane) = this.pdf.as_mut() {
                             pane.view.zoom_in();
+                            this.log.event(
+                                "pdf",
+                                &format!("zoom in to {:.0}%", pane.view.zoom() * 100.0),
+                            );
                         }
                         cx.notify();
                     }))
@@ -3226,7 +7486,7 @@ impl RootView {
             .child(
                 div()
                     .id("pdf-fit-width")
-                    .px(px(10.))
+                    .px(px(6.))
                     .py(px(2.))
                     .border_1()
                     .border_color(rgb(p.border))
@@ -3235,16 +7495,108 @@ impl RootView {
                         if let Some(pane) = this.pdf.as_mut() {
                             let page = pane.view.visible().start;
                             pane.view.fit(page, FitMode::Width);
+                            this.log.event(
+                                "pdf",
+                                &format!("fit width to {:.0}%", pane.view.zoom() * 100.0),
+                            );
                         }
                         cx.notify();
                     }))
                     .aria_label(fit_label.clone())
                     .child(fit_label),
             )
+            // Page navigation (item 5): a dedicated PDF view needs to move through pages, not just scroll.
+            .child(
+                div()
+                    .id("pdf-page-previous")
+                    .px(px(6.))
+                    .py(px(2.))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        let page = this
+                            .pdf
+                            .as_ref()
+                            .map(|p| p.view.visible().start)
+                            .unwrap_or(0);
+                        if page > 0 {
+                            this.pdf_goto_page((page - 1) as u32, cx);
+                            this.log.event("pdf", &format!("previous page {}", page));
+                        }
+                    }))
+                    .aria_label(prev_page_label.clone())
+                    .child(prev_page_label),
+            )
+            .child(
+                div()
+                    .id("pdf-page-next")
+                    .px(px(6.))
+                    .py(px(2.))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        let Some(pane) = this.pdf.as_ref() else {
+                            return;
+                        };
+                        let page = pane.view.visible().start;
+                        if page + 1 < pane.view.page_count() {
+                            this.pdf_goto_page((page + 1) as u32, cx);
+                            this.log.event("pdf", &format!("next page {}", page + 2));
+                        }
+                    }))
+                    .aria_label(next_page_label.clone())
+                    .child(next_page_label),
+            )
+            .child(
+                div()
+                    .id("pdf-find")
+                    .px(px(6.))
+                    .py(px(2.))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.log.event("pdf", "find toggled");
+                        this.pdf_toggle_find(window, cx);
+                    }))
+                    .aria_label(find_label.clone())
+                    .child(find_label),
+            )
+            .child(
+                div()
+                    .id("pdf-highlight")
+                    .px(px(6.))
+                    .py(px(2.))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.add_pdf_highlight(cx);
+                    }))
+                    .aria_label(highlight_label.clone())
+                    .child(highlight_label),
+            )
+            .child(
+                div()
+                    .id("pdf-outline")
+                    .px(px(6.))
+                    .py(px(2.))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.log.event("pdf", "outline toggled");
+                        this.toggle_pdf_outline(cx);
+                    }))
+                    .aria_label(outline_label.clone())
+                    .child(outline_label.clone()),
+            )
             .child(
                 div()
                     .id("pdf-close")
-                    .px(px(10.))
+                    .px(px(6.))
                     .py(px(2.))
                     .border_1()
                     .border_color(rgb(p.border))
@@ -3256,6 +7608,80 @@ impl RootView {
                     .aria_label(close_label.clone())
                     .child(close_label),
             );
+        // The Find bar (REQ-PDF-2): the text box, how many finds there are, and the two buttons that step through them.
+        let find_bar: Option<Div> = if pane.find_open {
+            pane.find.clone().map(|find| {
+                let total = pane.view.hits().len();
+                let current = (pane.view.current_hit_index() + 1).to_string();
+                let total_text = total.to_string();
+                let summary = if let Some(reason) = &pane.no_text {
+                    format_message(&find_needs_text, &[("reason", reason.as_str())])
+                } else if pane.view.search_query().trim().is_empty() {
+                    String::new()
+                } else if total == 0 {
+                    find_none.clone()
+                } else {
+                    format_message(
+                        &find_count,
+                        &[
+                            ("current", current.as_str()),
+                            ("total", total_text.as_str()),
+                        ],
+                    )
+                };
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px(px(12.))
+                    .py(px(4.))
+                    .border_b_1()
+                    .border_color(rgb(p.border))
+                    .child(
+                        div()
+                            .w(px(260.))
+                            .h(px(26.))
+                            .px(px(6.))
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .child(find),
+                    )
+                    .child(div().flex_1().child(summary))
+                    .child(
+                        div()
+                            .id("pdf-find-previous")
+                            .px(px(10.))
+                            .py(px(2.))
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.pdf_step_hit(false);
+                                cx.notify();
+                            }))
+                            .aria_label(find_previous_label.clone())
+                            .child(find_previous_label.clone()),
+                    )
+                    .child(
+                        div()
+                            .id("pdf-find-next")
+                            .px(px(10.))
+                            .py(px(2.))
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.pdf_step_hit(true);
+                                cx.notify();
+                            }))
+                            .aria_label(find_next_label.clone())
+                            .child(find_next_label.clone()),
+                    )
+            })
+        } else {
+            None
+        };
         let masked = "\u{2022}".repeat(pane.password.chars().count());
         let body: AnyElement = match pane.view.failure().cloned() {
             Some(PdfFailure::PasswordRequired | PdfFailure::WrongPassword) => {
@@ -3329,16 +7755,161 @@ impl RootView {
                             },
                         );
                     }
+                    // What is laid over this page: the finds of the search (the current one stronger) and the selection.
+                    let zoom = pane.view.zoom();
+                    let current_hit = pane.view.current_hit_index();
+                    let hit_rects: Vec<(RectF, bool)> = pane
+                        .view
+                        .hits()
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, hit)| hit.page == index)
+                        .flat_map(|(i, hit)| {
+                            hit.rects.iter().map(move |rect| (*rect, i == current_hit))
+                        })
+                        .collect();
+                    let selection_rects = pane.view.selection_rects_on(index);
+                    // Highlights kept in the sidecar, drawn under the live selection (REQ-PDF-2, D14).
+                    let saved_rects: Vec<RectF> = pane
+                        .annotations
+                        .iter()
+                        .filter(|a| a.page as usize == index + 1)
+                        .flat_map(pdfannotations::annotation_rects)
+                        .collect();
                     if let Some(drawn) = pane.images.get(&index) {
                         // The picture has `scale` pixels per logical unit, so it is drawn at its logical size.
+                        let page_width = drawn.width as f32 / scale;
+                        let page_height = drawn.height as f32 / scale;
+                        let bounds_store = pane.page_bounds.clone();
+                        let mut page_box = div()
+                            .relative()
+                            .w(px(page_width))
+                            .h(px(page_height))
+                            .child(
+                                img(drawn.image.clone())
+                                    .w(px(page_width))
+                                    .h(px(page_height)),
+                            )
+                            .child(
+                                // Records where the page is on the screen, for the mouse (the canvas is as big as the page).
+                                canvas(
+                                    move |bounds, _window, _cx| {
+                                        bounds_store.borrow_mut().insert(index, bounds);
+                                    },
+                                    |_bounds, _state, _window, _cx| {},
+                                )
+                                .absolute()
+                                .size_full(),
+                            );
+                        for rect in &saved_rects {
+                            page_box = page_box.child(page_overlay(rect, zoom, 0x66FF_D54A));
+                        }
+                        for (rect, is_current) in &hit_rects {
+                            let colour = if *is_current {
+                                0xFF98_00AA
+                            } else {
+                                0xFFD5_4F66
+                            };
+                            page_box = page_box.child(page_overlay(rect, zoom, colour));
+                        }
+                        for rect in &selection_rects {
+                            page_box =
+                                page_box.child(page_overlay(rect, zoom, (p.accent << 8) | 0x66));
+                        }
                         column = column.child(
-                            img(drawn.image.clone())
-                                .w(px(drawn.width as f32 / scale))
-                                .h(px(drawn.height as f32 / scale)),
+                            page_box
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                                        this.pdf_mouse_down(index, ev.position, cx);
+                                    }),
+                                )
+                                .on_mouse_move(cx.listener(
+                                    move |this, ev: &MouseMoveEvent, _window, cx| {
+                                        this.pdf_mouse_move(
+                                            index,
+                                            ev.position,
+                                            ev.pressed_button == Some(MouseButton::Left),
+                                            cx,
+                                        );
+                                    },
+                                ))
+                                .on_mouse_up(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, ev: &MouseUpEvent, _window, cx| {
+                                        this.pdf_mouse_up(index, ev.position, cx);
+                                    }),
+                                ),
                         );
                     }
                 }
-                column.into_any_element()
+                let side = if pane.outline_open {
+                    let items: Vec<OutlineItem> = pane.view.outline_items();
+                    let mut panel = div()
+                        .w(px(220.))
+                        .flex_shrink_0()
+                        .p(px(8.))
+                        .border_l_1()
+                        .border_color(rgb(p.border))
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .child(outline_label.clone()),
+                        );
+                    if items.is_empty() {
+                        panel = panel.child(div().py(px(3.)).child(outline_empty));
+                    }
+                    for (i, item) in items.into_iter().enumerate() {
+                        let page = item.page;
+                        panel = panel.child(
+                            div()
+                                .id(("pdf-outline-item", i))
+                                .pl(px(f32::from(item.depth) * 12.0))
+                                .py(px(2.))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    this.pdf_goto_page(page, cx);
+                                }))
+                                .child(format!("{}  p.{}", item.title, page)),
+                        );
+                    }
+                    for (i, annotation) in pane.annotations.iter().enumerate() {
+                        let id = annotation.id.clone();
+                        let page = annotation.page;
+                        let quote = annotation.quote.clone().unwrap_or_default();
+                        panel = panel.child(
+                            div()
+                                .mt(px(8.))
+                                .border_t_1()
+                                .border_color(rgb(p.border))
+                                .pt(px(6.))
+                                .child(format!("{} (p.{page})", annotation.id))
+                                .child(div().text_color(rgb(p.muted)).child(quote))
+                                .child(
+                                    div()
+                                        .id(("pdf-annotation-remove", i))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(
+                                            move |this, _: &ClickEvent, _window, cx| {
+                                                this.delete_pdf_annotation(id.clone(), cx);
+                                            },
+                                        ))
+                                        .child(remove_label.clone()),
+                                ),
+                        );
+                    }
+                    Some(panel)
+                } else {
+                    None
+                };
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .child(column.flex_1())
+                    .children(side)
+                    .into_any_element()
             }
         };
         div()
@@ -3349,6 +7920,7 @@ impl RootView {
             .overflow_hidden()
             .text_color(rgb(p.text))
             .child(header)
+            .children(find_bar)
             .child(body)
             .into_any_element()
     }
@@ -3428,8 +8000,142 @@ impl RootView {
         cx.notify();
     }
 
+    /// Open the daily or weekly note for today (items 15). The session creates an unsaved new note with the
+    /// configured template when the file does not exist, so nothing is written until the first edit.
+    fn open_dated_note(&mut self, window: &mut Window, cx: &mut Context<Self>, weekly: bool) {
+        if !self.leave_active_tab(cx) {
+            return;
+        }
+        let Some(window_id) = self.window_id else {
+            return;
+        };
+        let opened = self.with_session(|s| {
+            if weekly {
+                s.open_weekly_note(window_id, None)
+            } else {
+                s.open_daily_note(window_id, None)
+            }
+        });
+        let Some(opened) = opened else {
+            self.log.event("error", "dated note: no vault is open");
+            return;
+        };
+        let opened = match opened {
+            Ok(o) => o,
+            Err(reason) => {
+                self.log.event("error", &format!("dated note: {reason:?}"));
+                self.status = format!("Could not open the dated note: {reason:?}");
+                cx.notify();
+                return;
+            }
+        };
+        self.pdf = None;
+        self.remember_folds(cx);
+        if let Some(old) = self.tab_mut().open.take() {
+            self.release_view(old.view);
+        }
+        let version = self
+            .with_session(|s| s.document(opened.doc).map(|d| d.version))
+            .flatten()
+            .unwrap_or_default();
+        self.tab_mut().open = Some(OpenNote {
+            path: opened.path.clone(),
+            doc: opened.doc,
+            view: opened.view,
+            map: CrMap::default(),
+            version,
+        });
+        self.reload_view(opened.view, cx);
+        let state = self.load_note_folds(&opened.path);
+        self.editor().update(cx, |ed, cx| {
+            ed.set_folded_headings(state.headings, cx);
+            ed.set_callout_folds(state.callouts.into_iter().map(|c| (c.key, c.collapsed)), cx);
+        });
+        self.refresh_outline(cx);
+        self.collapsed.clear();
+        self.follow_active_note(cx);
+        self.status = self.msgf("status.opened", &[("name", opened.path.file_name())]);
+        self.log.event(
+            if weekly { "weekly" } else { "daily" },
+            &format!("opened {}", opened.path.as_str()),
+        );
+        self.focus.focus(window, cx);
+        if !self.restoring {
+            self.save_layout(false);
+        }
+        cx.notify();
+    }
+
     /// Save the active tab's document through the session: the vault's fingerprint check, the merge of a change made on
     /// disk meanwhile, and the conflict state all live there (REQ-VLT-5, REQ-WIN-1).
+    /// Prints the open note: build the pages, write the PDF and put it in the folder the person chose
+    /// (REQ-CMD-6, D126). The krilla writer is chosen by `bundled::print_writer` with the minimal writer
+    /// as fallback. Nothing is written until the folder is chosen.
+    fn print_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab().view != TabView::Note {
+            return;
+        }
+        let text = self.editor().read(cx).text().to_string();
+        let title = self
+            .open_ref()
+            .map(|o| o.path.stem().to_string())
+            .unwrap_or_else(|| self.msg("tab.untitled"));
+        let items: Vec<PrintInput> = text
+            .lines()
+            .map(|line| {
+                let trimmed = line.trim_start();
+                let kind = if trimmed.starts_with("# ") {
+                    crate::print::PrintKind::Heading
+                } else if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
+                    crate::print::PrintKind::ListItem
+                } else {
+                    crate::print::PrintKind::Paragraph
+                };
+                PrintInput::Paragraph {
+                    kind,
+                    text: trimmed.to_string(),
+                    size: BODY_SIZE,
+                }
+            })
+            .collect();
+        let options = PrintOptions::a4(&title);
+        let prompt = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(self.msg("print.prompt").into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = prompt.await else {
+                return;
+            };
+            let Some(dir) = paths.into_iter().next() else {
+                return;
+            };
+            this.update_in(cx, move |this, _window, cx| {
+                let writer = crate::bundled::print_writer();
+                let outcome = print_document(&items, &options, writer.as_ref())
+                    .map_err(|e| format!("{e:?}"))
+                    .and_then(|result| FileSink { dir }.deliver(&result.bytes, &title));
+                match outcome {
+                    Ok(path) => {
+                        this.log
+                            .event("print", &format!("wrote {}", path.display()));
+                        this.status =
+                            this.msgf("print.saved", &[("path", &path.display().to_string())]);
+                    }
+                    Err(reason) => {
+                        this.log.event("print", &format!("failed: {reason}"));
+                        this.status = this.msgf("print.failed", &[("reason", &reason)]);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn save(&mut self, cx: &mut Context<Self>) {
         self.remember_folds(cx);
         let source = self.editor();
@@ -3659,6 +8365,458 @@ impl RootView {
         )
     }
 
+    /// The appearance bar: the three theme modes and a few accent colours (REQ-SET-2, D136).
+    /// The colours are the accents of the built-in themes, so every choice is a theme the app already
+    /// knows; "Default" uses the theme's own accent again.
+    fn appearance_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if !self.appearance_open {
+            return None;
+        }
+        let p = self.palette;
+        let mut bar = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .px(px(12.))
+            .py(px(5.))
+            .border_b_1()
+            .border_color(rgb(p.border))
+            .child(self.msg("appearance.title"));
+        for (i, (mode, label)) in [
+            (ThemeMode::Light, "appearance.light"),
+            (ThemeMode::Dark, "appearance.dark"),
+            (ThemeMode::Auto, "appearance.auto"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let text = self.msg(label);
+            bar = bar.child(
+                div()
+                    .id(("appearance-mode", i))
+                    .px(px(8.))
+                    .py(px(2.))
+                    .border_1()
+                    .border_color(rgb(if mode == self.theme_mode {
+                        p.accent
+                    } else {
+                        p.border
+                    }))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.set_theme_mode(mode, cx);
+                    }))
+                    .child(text),
+            );
+        }
+        let mut accents: Vec<Rgba> = Vec::new();
+        for theme in builtin_themes() {
+            if let Some((_, color)) = theme.colors.iter().find(|(name, _)| name == "accent")
+                && !accents.contains(color)
+            {
+                accents.push(*color);
+            }
+        }
+        bar = bar.child(
+            div()
+                .id("appearance-accent-default")
+                .cursor_pointer()
+                .on_click(
+                    cx.listener(|this, _: &ClickEvent, _window, cx| this.set_accent(None, cx)),
+                )
+                .child(self.msg("appearance.default_accent")),
+        );
+        for (i, color) in accents.into_iter().enumerate() {
+            let hex = crate::themepref::hex_color(color);
+            bar = bar.child(
+                div()
+                    .id(("appearance-accent", i))
+                    .w(px(20.))
+                    .h(px(20.))
+                    .border_1()
+                    .border_color(rgb(if self.accent == Some(color) {
+                        p.text
+                    } else {
+                        p.border
+                    }))
+                    .cursor_pointer()
+                    .bg(rgb((u32::from(color.r) << 16)
+                        | (u32::from(color.g) << 8)
+                        | u32::from(color.b)))
+                    .aria_label(hex)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.set_accent(Some(color), cx);
+                    })),
+            );
+        }
+        // The system does not report high contrast on Linux, so offer it as an explicit request (REQ-VIS-5).
+        let high = self.high_contrast;
+        bar = bar.child(
+            div()
+                .id("appearance-high-contrast")
+                .px(px(8.))
+                .py(px(2.))
+                .border_1()
+                .border_color(rgb(if high { p.accent } else { p.border }))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.set_high_contrast(!high, cx);
+                }))
+                .child(self.msg("appearance.high_contrast")),
+        );
+        Some(bar)
+    }
+
+    // ---- text-box overlays: search, quick switcher, palette, slash menu (D121, REQ-SRCH, REQ-CMD) ----
+
+    fn overlay_placeholder(&self, kind: OverlayKind) -> String {
+        self.msg(match kind {
+            OverlayKind::Search => "overlay.search_placeholder",
+            OverlayKind::Switch => "overlay.switch_placeholder",
+            OverlayKind::Palette => "overlay.palette_placeholder",
+            OverlayKind::Slash => "overlay.slash_placeholder",
+        })
+    }
+
+    /// Opens (or reopens) an overlay with a fresh box and an empty list (D121).
+    fn open_overlay(&mut self, kind: OverlayKind, window: &mut Window, cx: &mut Context<Self>) {
+        let placeholder = self.overlay_placeholder(kind);
+        let input = cx.new(|cx| TextBox::new(placeholder, window, cx));
+        cx.subscribe(
+            &input,
+            move |this: &mut RootView, source, event: &TextBoxEvent, cx| {
+                this.on_overlay_event(kind, &source, *event, cx);
+            },
+        )
+        .detach();
+        self.overlay = Some(OverlayState {
+            kind,
+            input,
+            rows: Vec::new(),
+            selected: 0,
+        });
+        self.refresh_overlay(cx);
+        let input = self.overlay.as_ref().expect("opened").input.clone();
+        input.update(cx, |input, cx| input.focus(window, cx));
+        cx.notify();
+    }
+
+    fn close_overlay(&mut self, cx: &mut Context<Self>) {
+        self.overlay = None;
+        cx.notify();
+    }
+
+    /// Recomputes the rows from what is typed. Each source is the one that already owns the model:
+    /// the index for search and the switcher, the command registry for the palette and slash menu.
+    fn refresh_overlay(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.overlay.as_ref() else {
+            return;
+        };
+        let (kind, query) = (state.kind, state.input.read(cx).text(cx));
+        let rows = match kind {
+            OverlayKind::Search => self
+                .with_session(|s| {
+                    s.index()
+                        .search(&parse_query(&query), &SearchOptions::default())
+                })
+                .and_then(Result::ok)
+                .map(|hits| search_rows(&hits))
+                .unwrap_or_default(),
+            OverlayKind::Switch => self
+                .with_session(|s| s.index().quick_switch(&query, 30))
+                .map(|hits| switch_rows(&hits))
+                .unwrap_or_default(),
+            OverlayKind::Palette | OverlayKind::Slash => {
+                let specs: Vec<CommandSpec> =
+                    self.registry.commands().into_iter().cloned().collect();
+                let keymap = new_keymap(&specs, &[]);
+                let ctx = AppContext::with(&["note.open"]);
+                if kind == OverlayKind::Slash {
+                    command_rows(&crate::contract::slash_items(
+                        &query,
+                        self.registry.as_ref(),
+                        keymap.as_ref(),
+                        &ctx,
+                    ))
+                } else {
+                    command_rows(&self.registry.palette(&query, &ctx, keymap.as_ref()))
+                }
+            }
+        };
+        if let Some(state) = self.overlay.as_mut() {
+            state.rows = rows;
+            state.selected = 0;
+        }
+    }
+
+    /// A text box event: typing refreshes, Up and Down walk the rows, Escape closes and Enter chooses.
+    fn on_overlay_event(
+        &mut self,
+        kind: OverlayKind,
+        _source: &Entity<TextBox>,
+        event: TextBoxEvent,
+        cx: &mut Context<Self>,
+    ) {
+        if self.overlay.as_ref().is_none_or(|o| o.kind != kind) {
+            return;
+        }
+        match event {
+            TextBoxEvent::Changed => self.refresh_overlay(cx),
+            TextBoxEvent::Previous | TextBoxEvent::Next => {
+                let delta = if event == TextBoxEvent::Next { 1 } else { -1 };
+                if let Some(state) = self.overlay.as_mut() {
+                    let selected = move_selection(state.selected, delta, state.rows.len());
+                    state.selected = selected;
+                }
+            }
+            TextBoxEvent::Cancel => self.close_overlay(cx),
+            TextBoxEvent::Submit => {
+                let row = self
+                    .overlay
+                    .as_ref()
+                    .and_then(|o| o.rows.get(o.selected).cloned());
+                if let Some(row) = row {
+                    self.activate_overlay_row(row);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// What choosing a row does: open a note (and jump to the match), run a command, or insert text.
+    fn activate_overlay_row(&mut self, row: OverlayRow) {
+        match row {
+            OverlayRow::Search { path, range, .. } => {
+                if let Ok(path) = VaultPath::new(&path) {
+                    self.deferred.push(Deferred::OpenNote(
+                        path,
+                        (!range.is_empty()).then_some(range.start),
+                    ));
+                }
+            }
+            OverlayRow::Switch { path, .. } => {
+                if let Ok(path) = VaultPath::new(&path) {
+                    self.deferred.push(Deferred::OpenNote(path, None));
+                }
+            }
+            OverlayRow::Command { id, .. } => self.deferred.push(Deferred::Command(id)),
+        }
+        self.overlay = None;
+    }
+
+    /// Runs a command chosen in the palette or the slash menu. The registry lists and filters the
+    /// commands; this is the one place where an id becomes window work.
+    fn run_palette_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match id {
+            "view.search" => self.open_overlay(OverlayKind::Search, window, cx),
+            "view.quick_switch" => self.open_overlay(OverlayKind::Switch, window, cx),
+            "view.command_palette" => self.open_overlay(OverlayKind::Palette, window, cx),
+            "view.slash_menu" => self.open_overlay(OverlayKind::Slash, window, cx),
+            "view.formatting" => {
+                self.formatting_open = !self.formatting_open;
+                cx.notify();
+            }
+            "file.print" => self.print_note(window, cx),
+            "graph.local" => self.run_graph_command(window, cx),
+            "format.bold" => self.format_selection("**", cx),
+            "format.italic" => self.format_selection("*", cx),
+            "format.strike" => self.format_selection("~~", cx),
+            "format.code" => self.format_selection("`", cx),
+            "format.link" => self.format_selection_pair("[", "](url)", cx),
+            "format.h1" => self.prefix_line("# ", cx),
+            "format.h2" => self.prefix_line("## ", cx),
+            "format.h3" => self.prefix_line("### ", cx),
+            "format.bullet" => self.prefix_line("- ", cx),
+            "format.numbered" => self.prefix_line("1. ", cx),
+            "format.task" => self.prefix_line("- [ ] ", cx),
+            "format.quote" => self.prefix_line("> ", cx),
+            "format.callout" => self.prefix_line("> [!NOTE]+ ", cx),
+            "format.fence" => self.format_selection_pair("```\n", "\n```", cx),
+            "format.divider" => self.insert_editor_text("\n---\n", cx),
+            other => {
+                if let Some(text) = crate::contract::block_insert_text(other) {
+                    self.insert_editor_text(&text, cx);
+                }
+            }
+        }
+    }
+
+    /// Replaces the current selection with `text` and puts the caret after it. This is the same
+    /// editor the window uses for notes, so the session sees one ordinary edit (REQ-WIN-1).
+    fn insert_editor_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        let editor = self.editor();
+        editor.update(cx, |editor, cx| {
+            let (a, b) = editor.selection();
+            let len = editor.text().len();
+            let start = a.min(b).min(len);
+            let end = a.max(b).min(len);
+            let mut content = editor.text().to_string();
+            content.replace_range(start..end, text);
+            editor.set_text(content, cx);
+            let caret = start + text.len();
+            editor.set_selection(caret, caret, cx);
+        });
+    }
+
+    /// Wraps the selected text in a marker, or inserts an empty pair with the caret inside it.
+    fn format_selection(&mut self, marker: &str, cx: &mut Context<Self>) {
+        let editor = self.editor();
+        editor.update(cx, |editor, cx| {
+            let (a, b) = editor.selection();
+            let len = editor.text().len();
+            let start = a.min(b).min(len);
+            let end = a.max(b).min(len);
+            let selected = editor.text()[start..end].to_string();
+            let mut content = editor.text().to_string();
+            content.replace_range(start..end, &format!("{marker}{selected}{marker}"));
+            editor.set_text(content, cx);
+            let caret = start + marker.len() + selected.len();
+            editor.set_selection(caret, caret, cx);
+        });
+    }
+
+    /// Wraps the selection with different opening and closing text (links, code fences, item 2).
+    fn format_selection_pair(&mut self, before: &str, after: &str, cx: &mut Context<Self>) {
+        let editor = self.editor();
+        editor.update(cx, |editor, cx| {
+            let (a, b) = editor.selection();
+            let len = editor.text().len();
+            let start = a.min(b).min(len);
+            let end = a.max(b).min(len);
+            let selected = editor.text()[start..end].to_string();
+            let mut content = editor.text().to_string();
+            content.replace_range(start..end, &format!("{before}{selected}{after}"));
+            editor.set_text(content, cx);
+            let caret = start + before.len() + selected.len();
+            editor.set_selection(caret, caret, cx);
+        });
+    }
+
+    /// Prefixes the caret's line with a Markdown marker (heading, list, quote, task, item 2).
+    fn prefix_line(&mut self, prefix: &str, cx: &mut Context<Self>) {
+        let editor = self.editor();
+        editor.update(cx, |editor, cx| {
+            let (a, _) = editor.selection();
+            let text = editor.text().to_string();
+            let at = a.min(text.len());
+            let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+            let mut content = text;
+            content.insert_str(start, prefix);
+            editor.set_text(content, cx);
+            let caret = at + prefix.len();
+            editor.set_selection(caret, caret, cx);
+        });
+    }
+
+    /// The list under a text box: one row per hit or command, with the chosen row marked.
+    fn overlay_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let state = self.overlay.as_ref()?;
+        let p = self.palette;
+        let mut list = div().flex().flex_col();
+        if state.rows.is_empty() {
+            list = list.child(div().px(px(8.)).py(px(2.)).child(self.msg("overlay.empty")));
+        }
+        for (i, row) in state.rows.iter().enumerate() {
+            let label = row.label().to_string();
+            let detail = row.detail().unwrap_or("").to_string();
+            list = list.child(
+                div()
+                    .id(("overlay-row", i))
+                    .px(px(8.))
+                    .py(px(2.))
+                    .bg(rgb(if i == state.selected {
+                        p.surface
+                    } else {
+                        p.background
+                    }))
+                    .child(label)
+                    .child(div().text_color(rgb(p.muted)).child(detail)),
+            );
+        }
+        let mut bar = div()
+            .flex()
+            .flex_col()
+            .px(px(12.))
+            .py(px(6.))
+            .border_b_1()
+            .border_color(rgb(p.border))
+            .child(
+                div()
+                    .w(px(500.))
+                    .h(px(28.))
+                    .px(px(6.))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .child(state.input.clone()),
+            );
+        bar = bar.child(
+            div()
+                .max_h(px(220.))
+                .w(px(500.))
+                .overflow_hidden()
+                .child(list),
+        );
+        let _ = cx;
+        Some(bar)
+    }
+
+    /// The formatting toolbar and the selection bubble share the same buttons (REQ-CMD-2, REQ-CMD-3).
+    /// The bubble shows while text is selected; the toolbar stays when it is switched on.
+    fn formatting_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
+        // Always visible on a note (item 2). It used to appear only with a selection, so the owner never saw it.
+        if self.tab().view != TabView::Note {
+            return None;
+        }
+        let p = self.palette;
+        let mut bar = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap_1()
+            .px(px(12.))
+            .py(px(4.))
+            .border_b_1()
+            .border_color(rgb(p.border));
+        for (i, id) in [
+            "format.bold",
+            "format.italic",
+            "format.strike",
+            "format.code",
+            "format.link",
+            "format.h1",
+            "format.h2",
+            "format.h3",
+            "format.bullet",
+            "format.numbered",
+            "format.task",
+            "format.quote",
+            "format.callout",
+            "format.fence",
+            "format.divider",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let command = id.to_string();
+            bar = bar.child(
+                div()
+                    .id(("format-button", i))
+                    .px(px(6.))
+                    .py(px(2.))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.log.event("click", &format!("formatting {command}"));
+                        this.run_palette_command(&command, window, cx);
+                    }))
+                    .child(self.msg(id)),
+            );
+        }
+        Some(bar)
+    }
+
     // ---- opening a vault (REQ-WIN-5) ----
 
     /// Ask for a folder, then open it as a vault in this window or in a new one.
@@ -3729,6 +8887,64 @@ impl RootView {
                 cx.notify();
             }
         }
+    }
+
+    /// Ask for a folder and initialise it as a new vault, then open it here (item 9).
+    fn create_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose a folder for the new vault".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let Some(root) = paths.into_iter().next() else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| match create_vault_files(&root) {
+                Ok(()) => this.open_vault_at(root, true, window, cx),
+                Err(e) => {
+                    this.log
+                        .event("error", &format!("the vault could not be created: {e}"));
+                    this.status = format!("Could not create the vault: {e}");
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Flush saves, release this window's session and show an empty state (item 9). The vault's files stay on
+    /// disk; choosing Open vault reopens it.
+    fn close_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.window_id else {
+            self.status = "No vault is open".to_string();
+            cx.notify();
+            return;
+        };
+        if !self.leave_active_tab(cx) {
+            return;
+        }
+        let closed = self
+            .ws
+            .borrow_mut()
+            .close_window(id, Some(UnsavedChoice::Save));
+        self.log.event("vault", &format!("closed: {closed:?}"));
+        self.windows.borrow_mut().remove(&id);
+        self.layouts.borrow_mut().remove(&id);
+        self.window_id = None;
+        self.session_id = None;
+        self.vault_root = PathBuf::new();
+        self.files.clear();
+        self.tree = FileTreeState::default();
+        self.tabs = TabList::new();
+        self.add_tab(window, cx);
+        self.status = "No vault is open — choose Open vault to begin".to_string();
+        cx.notify();
     }
 
     /// This window now shows another vault's session: every tab, pane and per-vault state starts again, and the
@@ -4351,20 +9567,63 @@ impl RootView {
         let mut out = Vec::new();
         let mut active = 0usize;
         for tab in tabs.tabs() {
-            let Some(open) = tab.payload.open.as_ref() else {
-                continue;
+            let (path, selections, scroll) = match tab.payload.view {
+                TabView::Note => {
+                    let Some(open) = tab.payload.open.as_ref() else {
+                        continue;
+                    };
+                    let selections = self
+                        .with_session(|s| s.view_selections(open.view))
+                        .unwrap_or_default();
+                    (
+                        open.path.clone(),
+                        selections,
+                        f32::from(-tab.payload.scroll.offset().y).max(0.0),
+                    )
+                }
+                TabView::Pdf => {
+                    let pane = if Some(tab.id) == active_id {
+                        self.pdf.as_ref()
+                    } else {
+                        tab.payload.pdf.as_ref()
+                    };
+                    let Some(pane) = pane else { continue };
+                    (pane.path.clone(), Vec::new(), 0.0)
+                }
+                TabView::Attachment => {
+                    let att = if Some(tab.id) == active_id {
+                        self.attachment.as_ref()
+                    } else {
+                        tab.payload.attachment.as_ref()
+                    };
+                    let Some(att) = att else { continue };
+                    (att.path.clone(), Vec::new(), 0.0)
+                }
+                // Graph, Settings, History and Trash are transient views; they are not restored as tabs after a
+                // restart (A1).
+                TabView::Graph
+                | TabView::Settings
+                | TabView::History
+                | TabView::Trash
+                | TabView::Backlinks
+                | TabView::Tags
+                | TabView::Tasks
+                | TabView::Templates
+                | TabView::Properties
+                | TabView::Bases
+                | TabView::Canvas
+                | TabView::ImageEditor
+                | TabView::Ocr
+                | TabView::CrossVault => continue,
             };
             if Some(tab.id) == active_id {
                 active = out.len();
             }
-            let selections = self
-                .with_session(|s| s.view_selections(open.view))
-                .unwrap_or_default();
             out.push(TabLayout {
-                path: open.path.clone(),
+                path,
                 mode: self.editor_mode,
                 selections,
-                scroll: f32::from(-tab.payload.scroll.offset().y).max(0.0),
+                scroll,
                 folds: Vec::new(),
             });
         }
@@ -4440,6 +9699,18 @@ impl RootView {
     ) -> Option<crate::tabs::TabId> {
         self.stash_active_tab();
         let id = self.add_tab(window, cx);
+        if saved.path.as_str().to_ascii_lowercase().ends_with(".pdf") {
+            // A saved PDF tab is restored as a PDF tab, and the temporary empty tab is dropped (A1).
+            self.open_pdf(&saved.path, cx);
+            self.tabs.take(id);
+            return self.tabs.active().map(|t| t.id).or(Some(id));
+        }
+        if !saved.path.as_str().to_ascii_lowercase().ends_with(".md") {
+            // Other non-note files are attachments and get their own tab (item 4).
+            self.open_attachment(&saved.path, window, cx);
+            self.tabs.take(id);
+            return self.tabs.active().map(|t| t.id).or(Some(id));
+        }
         self.open_note(&saved.path, cx);
         let opened = self.open_ref().map(|o| (o.view, o.map.clone()));
         let Some((view, map)) = opened else {
@@ -4629,6 +9900,24 @@ impl RootView {
     }
 
     fn follow_wiki_link(&mut self, target: &str, cx: &mut Context<Self>) {
+        // Item 16: `[[alias:Note]]` addresses another registered vault. Its notes are read-only and never
+        // change this window's session. Unregistered aliases stay local so an ordinary `File: name.md`
+        // wikilink is unaffected.
+        if let Some((alias, note)) = crossvault::split_target(target, &self.vaults)
+            && let Some(root) = self.vaults.get(alias).map(PathBuf::from)
+            && let Some(abs) = crossvault::resolve_note(&root, note)
+        {
+            let rel = abs
+                .strip_prefix(&root)
+                .map(|p| p.to_path_buf())
+                .unwrap_or_else(|_| abs.clone());
+            self.deferred.push(Deferred::OpenForeignNote {
+                alias: alias.to_string(),
+                relative: rel,
+                absolute: abs,
+            });
+            return;
+        }
         let from = self
             .open_ref()
             .map(|o| o.path.clone())
@@ -4646,19 +9935,22 @@ impl RootView {
         }
     }
 
-    fn click_file(&mut self, path: &str, cx: &mut Context<Self>) {
-        if !path.ends_with(".md") {
+    fn click_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(vp) = VaultPath::new(path) else {
             return;
-        }
-        if let Ok(vp) = VaultPath::new(path) {
+        };
+        if path.to_ascii_lowercase().ends_with(".md") {
             self.open_note(&vp, cx);
+        } else {
+            // Attachments are not notes: they open in their own tab (item 4).
+            self.open_attachment(&vp, window, cx);
         }
     }
 
-    fn click_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
+    fn click_folder(&mut self, folder: &str, window: &mut Window, cx: &mut Context<Self>) {
         let action = self.tree.click_folder(folder, &self.files);
         if let TreeAction::OpenFolderPage(page) = action {
-            self.click_file(&page, cx);
+            self.click_file(&page, window, cx);
         }
         cx.notify();
     }
@@ -4683,6 +9975,23 @@ impl Render for RootView {
         // A new frame: the blocks the editor asks for in it are the ones on the page now.
         self.blocks.borrow_mut().next_frame();
         self.perform_block_actions(window, cx);
+        // Choices made in a text box or a link click are finished here, where the window is available.
+        for deferred in std::mem::take(&mut self.deferred) {
+            match deferred {
+                Deferred::OpenNote(path, offset) => {
+                    self.open_note(&path, cx);
+                    if let Some(offset) = offset {
+                        self.jump_to(offset, window, cx);
+                    }
+                }
+                Deferred::OpenForeignNote {
+                    alias,
+                    relative,
+                    absolute,
+                } => self.open_foreign_note(&alias, &relative, &absolute, window, cx),
+                Deferred::Command(id) => self.run_palette_command(&id, window, cx),
+            }
+        }
         let p = self.palette;
         let (text, caret) = {
             let ed = self.editor().read(cx);
@@ -4756,9 +10065,9 @@ impl Render for RootView {
                             div()
                                 .id(("tree-folder", i))
                                 .cursor_pointer()
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                     this.log.event("click", &format!("folder {name_path}"));
-                                    this.click_folder(&name_path, cx);
+                                    this.click_folder(&name_path, window, cx);
                                 }))
                                 .child(row.name),
                         )
@@ -4772,9 +10081,9 @@ impl Render for RootView {
                             } else {
                                 p.muted
                             }))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 this.log.event("click", &format!("file {path}"));
-                                this.click_file(&path, cx);
+                                this.click_file(&path, window, cx);
                             }))
                             .child(row.name),
                     ),
@@ -4832,7 +10141,13 @@ impl Render for RootView {
                     .enumerate()
                     .map(|(i, row)| {
                         let path = row.path.clone();
+                        let fold_path = path.clone();
                         let offset = row.jump_to;
+                        let heading = row.text.clone();
+                        let note_path = self
+                            .open_ref()
+                            .map(|o| o.path.as_str().to_string())
+                            .unwrap_or_default();
                         let marker = if !row.has_children {
                             ""
                         } else if row.collapsed {
@@ -4847,6 +10162,24 @@ impl Render for RootView {
                             .pl(px(8. + 12. * row.depth as f32))
                             .py(px(2.))
                             .bg(rgb(if row.current { p.border } else { p.surface }))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                                    this.log.event("menu", "outline right-click");
+                                    this.open_menu = None;
+                                    this.context_menu = Some(ContextMenuState {
+                                        x: ev.position.x.into(),
+                                        y: ev.position.y.into(),
+                                        target: ContextTarget {
+                                            path: note_path.clone(),
+                                            heading: heading.clone(),
+                                            offset,
+                                            row: fold_path.clone(),
+                                        },
+                                    });
+                                    cx.notify();
+                                }),
+                            )
                             .child(
                                 div()
                                     .id(("outline-chevron", i))
@@ -4883,7 +10216,8 @@ impl Render for RootView {
                     .collect()
             });
 
-        let graph_open = self.graph.is_some();
+        let view = self.tab().view;
+        let graph_open = view == TabView::Graph;
         let graph_button = div()
             .id("graph-button")
             .px(px(10.))
@@ -4893,33 +10227,46 @@ impl Render for RootView {
             .border_color(rgb(p.border))
             .bg(rgb(if graph_open { p.border } else { p.surface }))
             .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.log.event("click", "graph button");
-                if this.graph.is_some() {
-                    this.close_graph();
-                    cx.notify();
+                if this.tab().view == TabView::Graph {
+                    this.close_graph_tab(window, cx);
                 } else {
-                    this.open_graph(cx);
+                    this.open_graph(window, cx);
                 }
             }))
             .child(self.msg("action.graph"));
-        let middle = if self.pdf.is_some() {
-            self.pdf_pane(window, cx)
-        } else if self.graph.is_some() {
-            self.graph_pane(cx)
-        } else {
-            let focused = div()
-                .flex_1()
-                .h_full()
-                .flex()
-                .flex_col()
-                .child(tab_bar)
-                .children(self.conflict_bar(cx))
-                .children(self.rename_bar())
-                .child(center)
-                .into_any_element();
-            self.note_columns(window, focused, cx)
+        // Every view is a tab: the tab strip stays visible and the centre shows the active tab's content
+        // (owner order 2026-11-23, /workspace/fuckedupregolith.md A1).
+        let page: AnyElement = match view {
+            TabView::Pdf => self.pdf_pane(window, cx),
+            TabView::Graph => self.graph_pane(cx),
+            TabView::Settings => self.settings_pane(cx),
+            TabView::History => self.history_pane(cx),
+            TabView::Trash => self.trash_pane(cx),
+            TabView::Attachment => self.attachment_pane(cx),
+            TabView::Backlinks | TabView::Tags | TabView::Tasks | TabView::Bases => {
+                self.panel_pane(view, cx)
+            }
+            TabView::Templates => self.templates_pane(cx),
+            TabView::Properties => self.properties_pane(cx),
+            TabView::Canvas => self.canvas_pane(cx),
+            TabView::ImageEditor => self.image_editor_pane(cx),
+            TabView::Ocr => self.ocr_pane(cx),
+            TabView::CrossVault => self.crossvault_pane(cx),
+            TabView::Note => center.into_any_element(),
         };
+        let focused = div()
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(tab_bar)
+            .children(self.conflict_bar(cx))
+            .children(self.rename_bar())
+            .child(page)
+            .into_any_element();
+        let middle = self.note_columns(window, focused, cx);
         div()
             .key_context("Root")
             .track_focus(&self.focus)
@@ -4935,6 +10282,9 @@ impl Render for RootView {
                     this.finish_tab_drag(ev, window, cx)
                 }),
             )
+            // Vim mode adds a key context so Escape and ctrl-r, which GPUI resolves to actions before an
+            // ancestor's `capture_key_down` sees them, can still reach the modal state machine (item 14).
+            .key_context(if self.vim_enabled { "Vim" } else { "" })
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let k = &ev.keystroke;
                 let m = &k.modifiers;
@@ -4948,6 +10298,14 @@ impl Render for RootView {
                 );
                 this.log
                     .event("key", &format!("{shown} held {}", ev.is_held));
+                if k.key.as_str() == "escape"
+                    && (this.context_menu.is_some() || this.open_menu.is_some())
+                {
+                    this.context_menu = None;
+                    this.open_menu = None;
+                    cx.notify();
+                    return;
+                }
                 // The rename bar takes the keys while it is open.
                 if this.rename.is_some() && !(m.control || m.platform || m.alt) {
                     match k.key.as_str() {
@@ -5015,6 +10373,34 @@ impl Render for RootView {
                         _ => {}
                     }
                 }
+                // Item 14: Vim modal editing. The state machine decides which keys it owns; those never reach
+                // the editor's own bindings. Everything else (global shortcuts, IME, typing in insert mode) is
+                // left alone.
+                if this.vim_enabled
+                    && this.tab().view == TabView::Note
+                    && this.overlay.is_none()
+                    && !ev.is_held
+                {
+                    let plain = !m.control && !m.alt && !m.platform && !m.function;
+                    let key = if m.control && !m.alt && !m.platform && k.key.as_str() == "r" {
+                        "ctrl-r".to_string()
+                    } else if plain {
+                        k.key.as_str().to_string()
+                    } else {
+                        String::new()
+                    };
+                    if !key.is_empty() {
+                        let (anchor, head) = this.editor().read(cx).selection();
+                        let text = this.editor().read(cx).text().to_string();
+                        let action = this.vim.handle(&key, &text, (anchor, head));
+                        if action != VimAction::PassThrough {
+                            this.log.event("vim", &format!("{key} -> {action:?}"));
+                            cx.stop_propagation();
+                            this.apply_vim(action, cx);
+                            cx.notify();
+                        }
+                    }
+                }
             }))
             .on_action(cx.listener(|this, _: &SaveNote, _window, cx| {
                 this.log.event("action", "SaveNote");
@@ -5045,6 +10431,8 @@ impl Render for RootView {
             .on_action(cx.listener(|this, _: &OpenVaultNewWindow, window, cx| {
                 this.choose_vault(false, window, cx)
             }))
+            .on_action(cx.listener(|this, _: &NewVault, window, cx| this.create_vault(window, cx)))
+            .on_action(cx.listener(|this, _: &CloseVault, window, cx| this.close_vault(window, cx)))
             .on_action(cx.listener(|this, _: &MoveTabToNewWindow, window, cx| {
                 this.move_active_tab_to_new_window(window, cx)
             }))
@@ -5065,21 +10453,131 @@ impl Render for RootView {
             .on_action(cx.listener(|this, _: &ToggleTheme, _window, cx| {
                 this.toggle_theme(cx);
             }))
+            .on_action(cx.listener(|this, _: &FindInPdf, window, cx| {
+                this.pdf_toggle_find(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CopyPdfSelection, _window, cx| {
+                this.copy_pdf_selection(cx);
+            }))
+            .on_action(cx.listener(|this, _: &PrintNote, window, cx| {
+                this.print_note(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenSearch, window, cx| {
+                this.open_overlay(OverlayKind::Search, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &QuickSwitch, window, cx| {
+                this.open_overlay(OverlayKind::Switch, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
+                this.open_overlay(OverlayKind::Palette, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleFormatting, _window, cx| {
+                this.formatting_open = !this.formatting_open;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &OpenSlashMenu, window, cx| {
+                this.open_overlay(OverlayKind::Slash, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
+                this.open_settings_tab(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenHistory, window, cx| {
+                this.open_history_tab(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &TrashNote, _, cx| {
+                this.trash_active_note(cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenTrash, window, cx| {
+                this.open_trash_tab(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenBacklinks, window, cx| {
+                this.open_panel_tab(TabView::Backlinks, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenTags, window, cx| {
+                this.open_panel_tab(TabView::Tags, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenCanvas, window, cx| {
+                this.open_canvas_tab(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenCrossVault, window, cx| {
+                this.open_cross_vault_tab(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleVim, _window, cx| {
+                let next = !this.vim_enabled;
+                match crate::themepref::set_vim_enabled(next) {
+                    Ok(()) => {
+                        this.vim_enabled = next;
+                        this.vim = VimState::new();
+                        this.status = if next {
+                            "Vim mode on".into()
+                        } else {
+                            "Vim mode off".into()
+                        };
+                    }
+                    Err(reason) => this.status = format!("Could not save the setting: {reason}"),
+                }
+                this.log.event("vim", &format!("enabled={next}"));
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &VimEscape, _window, cx| {
+                if this.vim_enabled {
+                    let (anchor, head) = this.editor().read(cx).selection();
+                    let text = this.editor().read(cx).text().to_string();
+                    let action = this.vim.handle("escape", &text, (anchor, head));
+                    if action != VimAction::PassThrough {
+                        this.log.event("vim", &format!("escape -> {action:?}"));
+                        this.apply_vim(action, cx);
+                        cx.notify();
+                    }
+                }
+            }))
+            .on_action(cx.listener(|this, _: &VimRedo, _window, cx| {
+                if this.vim_enabled {
+                    let (anchor, head) = this.editor().read(cx).selection();
+                    let text = this.editor().read(cx).text().to_string();
+                    let action = this.vim.handle("ctrl-r", &text, (anchor, head));
+                    if action != VimAction::PassThrough {
+                        this.log.event("vim", &format!("ctrl-r -> {action:?}"));
+                        this.apply_vim(action, cx);
+                        cx.notify();
+                    }
+                }
+            }))
+            .on_action(cx.listener(|this, _: &OpenBases, window, cx| {
+                this.open_panel_tab(TabView::Bases, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenTasks, window, cx| {
+                this.open_panel_tab(TabView::Tasks, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenTemplates, window, cx| {
+                this.open_templates_tab(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenDailyNote, window, cx| {
+                this.open_dated_note(window, cx, false);
+            }))
+            .on_action(cx.listener(|this, _: &OpenWeeklyNote, window, cx| {
+                this.open_dated_note(window, cx, true);
+            }))
+            .on_action(cx.listener(|this, _: &OpenProperties, window, cx| {
+                this.open_properties_tab(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &CalloutCollapsed, _window, cx| {
                 this.set_callout_default(true, cx);
             }))
             .on_action(cx.listener(|this, _: &CalloutOpen, _window, cx| {
                 this.set_callout_default(false, cx);
             }))
-            .on_action(cx.listener(|this, _: &ShowLocalGraph, _window, cx| {
+            .on_action(cx.listener(|this, _: &ShowLocalGraph, window, cx| {
                 this.log.event("action", "ShowLocalGraph");
-                this.run_graph_command(cx);
+                this.run_graph_command(window, cx);
             }))
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .bg(rgb(p.background))
             .text_color(rgb(p.text))
+            .child(self.menu_bar(cx))
             .child(
                 div()
                     .px(px(12.))
@@ -5090,6 +10588,20 @@ impl Render for RootView {
                     .flex_row()
                     .items_center()
                     .child(div().flex_1().child(title))
+                    .child(
+                        div()
+                            .id("appearance-button")
+                            .px(px(10.))
+                            .py(px(2.))
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.appearance_open = !this.appearance_open;
+                                cx.notify();
+                            }))
+                            .child(self.msg("action.appearance")),
+                    )
                     .child(graph_button)
                     .child(
                         div()
@@ -5106,6 +10618,9 @@ impl Render for RootView {
                             .child(self.msg("action.save")),
                     ),
             )
+            .children(self.appearance_bar(cx))
+            .children(self.overlay_bar(cx))
+            .children(self.formatting_bar(cx))
             .child(
                 div()
                     .flex_1()
@@ -5123,8 +10638,11 @@ impl Render for RootView {
                     .border_t_1()
                     .border_color(rgb(p.border))
                     .text_color(rgb(p.muted))
-                    .child(self.status.clone()),
+                    .child(format!("{}  {}", self.status, self.vim_status())),
             )
+            // Last, so they paint above the panes (A2 menus, A3 context menu).
+            .children(self.menu_dropdown(cx))
+            .children(self.context_menu_overlay(window, cx))
     }
 }
 
@@ -5156,7 +10674,14 @@ fn open_root_window(
             window_bounds: Some(window_bounds),
             ..Default::default()
         },
-        move |window, cx| cx.new(|cx| RootView::new(options, shared, log, window, cx)),
+        move |window, cx| {
+            let root = cx.new(|cx| RootView::new(options, shared, log, window, cx));
+            VIM_ROOTS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(root.downgrade());
+            root
+        },
     );
     match opened {
         Ok(handle) => {
@@ -5223,152 +10748,249 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
     };
     eprintln!("regolith: log {}", log.path().display());
     install_panic_hook(log.clone());
-    gpui_platform::application().run(move |cx: &mut App| {
-        regolith_markdown_editor_engine::bind_keys(cx);
-        let key_log = log.clone();
-        // Every keystroke that reaches the app, with the action it resolved to, or none.
-        cx.observe_keystrokes(move |ev, _window, _cx| {
-            let k = &ev.keystroke;
-            let m = &k.modifiers;
-            let shown = describe_key(
-                &k.key,
-                m.control,
-                m.alt,
-                m.platform,
-                m.function,
-                &k.unparse(),
-            );
-            let action = ev.action.as_ref().map_or("no action", |a| a.name());
-            key_log.event("resolved", &format!("{shown} -> {action}"));
-        })
-        .detach();
-        cx.bind_keys([KeyBinding::new("ctrl-alt-m", CycleEditorMode, None)]);
-        cx.bind_keys([KeyBinding::new("ctrl-alt-t", ToggleTheme, None)]);
-        cx.bind_keys([
-            KeyBinding::new("ctrl-t", NewTab, None),
-            KeyBinding::new("cmd-t", NewTab, None),
-            KeyBinding::new("ctrl-w", CloseTab, None),
-            KeyBinding::new("cmd-w", CloseTab, None),
-            KeyBinding::new("ctrl-shift-t", ReopenClosedTab, None),
-            KeyBinding::new("ctrl-\\", SplitRight, None),
-            KeyBinding::new("cmd-\\", SplitRight, None),
-            KeyBinding::new("ctrl-shift-\\", SplitDown, None),
-            KeyBinding::new("cmd-shift-\\", SplitDown, None),
-            KeyBinding::new("ctrl-alt-\\", SwitchPane, None),
-            KeyBinding::new("f2", RenameNote, None),
-            KeyBinding::new("ctrl-o", OpenVaultHere, None),
-            KeyBinding::new("cmd-o", OpenVaultHere, None),
-            KeyBinding::new("ctrl-shift-o", OpenVaultNewWindow, None),
-            KeyBinding::new("cmd-shift-o", OpenVaultNewWindow, None),
-            KeyBinding::new("ctrl-shift-n", NewWindow, None),
-            KeyBinding::new("cmd-shift-n", NewWindow, None),
-            KeyBinding::new("ctrl-alt-n", MoveTabToNewWindow, None),
-            KeyBinding::new("ctrl-alt-w", MoveTabToNextWindow, None),
-            KeyBinding::new("cmd-shift-t", ReopenClosedTab, None),
-        ]);
-        cx.bind_keys([
-            KeyBinding::new("ctrl-alt-c", CalloutCollapsed, None),
-            KeyBinding::new("ctrl-alt-o", CalloutOpen, None),
-        ]);
-        cx.bind_keys([
-            KeyBinding::new("ctrl-s", SaveNote, None),
-            KeyBinding::new("cmd-s", SaveNote, None),
-            KeyBinding::new("ctrl-alt-g", ShowLocalGraph, None),
-            KeyBinding::new("cmd-alt-g", ShowLocalGraph, None),
-        ]);
-        // One workspace for the process; every window is a view onto a vault session in it (REQ-WIN-1, D99).
-        let state_dir = crate::applog::user_settings_path()
-            .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
-            .unwrap_or_else(|| options.vault_root.join(".regolith"));
-        let workspace = new_workspace(WorkspaceOptions {
-            state_dir,
-            clock: Arc::new(SystemClock),
-            device: crate::applog::device_name(),
-        });
-        let ws: SharedWorkspace = match workspace {
-            Ok(w) => Rc::new(RefCell::new(w)),
-            Err(e) => {
-                eprintln!("regolith: the workspace did not start: {e:?}");
-                return;
+    gpui_platform::application()
+        .with_assets(crate::bundled::BundledAssets)
+        .run(move |cx: &mut App| {
+            // The font that ships with the app, in the window's text system (D125).
+            if let Err(error) = crate::bundled::register_fonts(cx) {
+                log.event("fonts", &format!("Inter was not added: {error}"));
             }
-        };
-        let windows: WindowRegistry = Rc::new(RefCell::new(std::collections::HashMap::new()));
-        let layouts: LayoutMap = Rc::new(RefCell::new(std::collections::BTreeMap::new()));
-        let opened = ws
-            .borrow_mut()
-            .open_vault(&options.vault_root, &SessionOptions::default());
-        // The windows the vault had when it was last closed (REQ-WIN-6, AC-WIN-5): the first is this window.
-        let saved: Vec<WindowLayout> = match &opened {
-            Ok(o) => ws
-                .borrow()
-                .session(o.session)
-                .and_then(|s| s.load_layout().ok().flatten())
-                .map(|l| l.windows)
-                .unwrap_or_default(),
-            Err(_) => Vec::new(),
-        };
-        let session = opened.as_ref().ok().map(|o| o.session);
-        let mut saved = saved.into_iter();
-        let first = Shared {
-            ws: ws.clone(),
-            opened,
-            restore: saved.next(),
-            layouts: layouts.clone(),
-            windows: windows.clone(),
-        };
-        open_root_window(cx, options.clone(), first, log.clone(), &windows);
-        if let Some(session) = session {
-            for layout in saved {
-                let Ok(window) = ws.borrow_mut().new_window(session) else {
-                    continue;
-                };
-                let shared = Shared {
-                    ws: ws.clone(),
-                    opened: Ok(OpenedWindow {
-                        session,
-                        window,
-                        created_session: false,
-                    }),
-                    restore: Some(layout),
-                    layouts: layouts.clone(),
-                    windows: windows.clone(),
-                };
-                open_root_window(cx, options.clone(), shared, log.clone(), &windows);
-            }
-        }
-        // A second launch hands its request to this process (REQ-WIN-4): a new window, or the window that already
-        // shows the vault is brought forward.
-        if let Some(mut instance) = instance {
-            let (ws, windows, layouts, options, log) = (
-                ws.clone(),
-                windows.clone(),
-                layouts.clone(),
-                options.clone(),
-                log.clone(),
-            );
-            cx.spawn(async move |cx| {
-                loop {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(250))
-                        .await;
-                    let requests = instance.poll_requests();
-                    let any_window = cx.update(|app| {
-                        for request in &requests {
-                            handle_launch_request(
-                                app, request, &ws, &windows, &layouts, &options, &log,
-                            );
-                        }
-                        !app.windows().is_empty()
-                    });
-                    if !any_window {
-                        break;
-                    }
-                }
+            let key_log = log.clone();
+            // Every keystroke that reaches the app, with the action it resolved to, or none.
+            cx.observe_keystrokes(move |ev, _window, _cx| {
+                let k = &ev.keystroke;
+                let m = &k.modifiers;
+                let shown = describe_key(
+                    &k.key,
+                    m.control,
+                    m.alt,
+                    m.platform,
+                    m.function,
+                    &k.unparse(),
+                );
+                let action = ev.action.as_ref().map_or("no action", |a| a.name());
+                key_log.event("resolved", &format!("{shown} -> {action}"));
             })
             .detach();
-        }
-        cx.activate(true);
-    });
+            // Item 14: GPUI dispatches Escape and ctrl-r to editor actions before any ancestor's capture
+            // handler sees them. An interceptor runs before action dispatch, so the opt-in modal layer can own
+            // those two keys only while Vim mode is on.
+            cx.intercept_keystrokes(move |ev, _window, cx| {
+                let k = &ev.keystroke;
+                let key = if k.modifiers.control && !k.modifiers.alt && k.key.as_str() == "r" {
+                    "ctrl-r"
+                } else if !k.modifiers.control && !k.modifiers.alt && !k.modifiers.platform {
+                    k.key.as_str()
+                } else {
+                    return;
+                };
+                if key != "escape" && key != "ctrl-r" {
+                    return;
+                }
+                let roots: Vec<_> = VIM_ROOTS
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .iter()
+                    .filter_map(WeakEntity::upgrade)
+                    .collect();
+                for root in roots {
+                    root.update(cx, |this, cx| {
+                        if !this.vim_enabled {
+                            return;
+                        }
+                        let (anchor, head) = this.editor().read(cx).selection();
+                        let text = this.editor().read(cx).text().to_string();
+                        let action = this.vim.handle(key, &text, (anchor, head));
+                        if action != VimAction::PassThrough {
+                            this.log.event("vim", &format!("{key} -> {action:?}"));
+                            this.apply_vim(action, cx);
+                            cx.notify();
+                        }
+                    });
+                }
+                cx.stop_propagation();
+            })
+            .detach();
+            cx.bind_keys([KeyBinding::new("ctrl-alt-m", CycleEditorMode, None)]);
+            cx.bind_keys([KeyBinding::new("ctrl-alt-t", ToggleTheme, None)]);
+            // REQ-CMD-6: printing, with a binding that does not clash with the palette (print.rs).
+            cx.bind_keys([
+                KeyBinding::new("ctrl-alt-p", PrintNote, None),
+                KeyBinding::new("cmd-alt-p", PrintNote, None),
+            ]);
+            // The Find bar and copy of an open PDF (D120). These bindings have no context predicate, so GPUI gives
+            // them the same depth as a binding scoped to the editor's context and settles ties by registration
+            // order: the editor's keys are registered *after* these below (D139).
+            cx.bind_keys([
+                KeyBinding::new("ctrl-f", FindInPdf, None),
+                KeyBinding::new("ctrl-c", CopyPdfSelection, None),
+            ]);
+            // The screens that share the one-line text box (D121): search, quick switcher, palette,
+            // formatting toolbar and slash menu.
+            cx.bind_keys([
+                KeyBinding::new("ctrl-shift-f", OpenSearch, None),
+                KeyBinding::new("cmd-shift-f", OpenSearch, None),
+                KeyBinding::new("ctrl-p", QuickSwitch, None),
+                KeyBinding::new("cmd-p", QuickSwitch, None),
+                KeyBinding::new("ctrl-shift-p", CommandPalette, None),
+                KeyBinding::new("cmd-shift-p", CommandPalette, None),
+                KeyBinding::new("ctrl-alt-b", ToggleFormatting, None),
+                KeyBinding::new("cmd-alt-b", ToggleFormatting, None),
+                KeyBinding::new("ctrl-alt-i", OpenSlashMenu, None),
+                KeyBinding::new("ctrl-alt-s", OpenSettings, None),
+                KeyBinding::new("ctrl-alt-h", OpenHistory, None),
+                KeyBinding::new("ctrl-alt-delete", TrashNote, None),
+                KeyBinding::new("ctrl-alt-r", OpenTrash, None),
+                KeyBinding::new("cmd-alt-i", OpenSlashMenu, None),
+            ]);
+            cx.bind_keys([
+                KeyBinding::new("ctrl-t", NewTab, None),
+                KeyBinding::new("cmd-t", NewTab, None),
+                KeyBinding::new("ctrl-w", CloseTab, None),
+                KeyBinding::new("cmd-w", CloseTab, None),
+                KeyBinding::new("ctrl-shift-t", ReopenClosedTab, None),
+                KeyBinding::new("ctrl-\\", SplitRight, None),
+                KeyBinding::new("cmd-\\", SplitRight, None),
+                KeyBinding::new("ctrl-shift-\\", SplitDown, None),
+                KeyBinding::new("cmd-shift-\\", SplitDown, None),
+                KeyBinding::new("ctrl-alt-\\", SwitchPane, None),
+                KeyBinding::new("f2", RenameNote, None),
+                KeyBinding::new("ctrl-o", OpenVaultHere, None),
+                KeyBinding::new("cmd-o", OpenVaultHere, None),
+                KeyBinding::new("ctrl-shift-o", OpenVaultNewWindow, None),
+                KeyBinding::new("ctrl-shift-n", NewVault, None),
+                KeyBinding::new("ctrl-alt-q", CloseVault, None),
+                KeyBinding::new("ctrl-alt-k", OpenBacklinks, None),
+                KeyBinding::new("ctrl-alt-l", OpenTags, None),
+                KeyBinding::new("ctrl-alt-j", OpenTasks, None),
+                KeyBinding::new("ctrl-alt-shift-b", OpenBases, None),
+                KeyBinding::new("ctrl-alt-shift-c", OpenCanvas, None),
+                KeyBinding::new("ctrl-alt-v", OpenCrossVault, None),
+                KeyBinding::new("ctrl-alt-shift-v", ToggleVim, None),
+                KeyBinding::new("ctrl-alt-e", OpenTemplates, None),
+                KeyBinding::new("ctrl-alt-y", OpenProperties, None),
+                KeyBinding::new("ctrl-alt-d", OpenDailyNote, None),
+                KeyBinding::new("ctrl-alt-shift-d", OpenWeeklyNote, None),
+                KeyBinding::new("cmd-shift-o", OpenVaultNewWindow, None),
+                KeyBinding::new("ctrl-shift-n", NewWindow, None),
+                KeyBinding::new("cmd-shift-n", NewWindow, None),
+                KeyBinding::new("ctrl-alt-n", MoveTabToNewWindow, None),
+                KeyBinding::new("ctrl-alt-w", MoveTabToNextWindow, None),
+                KeyBinding::new("cmd-shift-t", ReopenClosedTab, None),
+            ]);
+            cx.bind_keys([
+                KeyBinding::new("ctrl-alt-c", CalloutCollapsed, None),
+                KeyBinding::new("ctrl-alt-o", CalloutOpen, None),
+            ]);
+            cx.bind_keys([
+                KeyBinding::new("ctrl-s", SaveNote, None),
+                KeyBinding::new("cmd-s", SaveNote, None),
+                KeyBinding::new("ctrl-alt-g", ShowLocalGraph, None),
+                KeyBinding::new("cmd-alt-g", ShowLocalGraph, None),
+            ]);
+            // Register the editor's keys last (D139): GPUI gives contextless bindings the depth of the whole context
+            // stack, so a later global `ctrl-c` would otherwise beat the editor's context-scoped Copy in a note.
+            // The PDF binding still wins when the editor is not focused.
+            regolith_markdown_editor_engine::bind_keys(cx);
+            // Item 14: Escape and ctrl-r are actions in the editor's context too. Register the Vim bindings after
+            // it so the opt-in modal layer wins only when its key context is active (D139 registration rule).
+            cx.bind_keys([
+                KeyBinding::new("escape", VimEscape, Some("Vim")),
+                KeyBinding::new("ctrl-r", VimRedo, Some("Vim")),
+            ]);
+            // One workspace for the process; every window is a view onto a vault session in it (REQ-WIN-1, D99).
+            let state_dir = crate::applog::user_settings_path()
+                .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+                .unwrap_or_else(|| options.vault_root.join(".regolith"));
+            let workspace = new_workspace(WorkspaceOptions {
+                state_dir,
+                clock: Arc::new(SystemClock),
+                device: crate::applog::device_name(),
+            });
+            let ws: SharedWorkspace = match workspace {
+                Ok(w) => Rc::new(RefCell::new(w)),
+                Err(e) => {
+                    eprintln!("regolith: the workspace did not start: {e:?}");
+                    return;
+                }
+            };
+            let windows: WindowRegistry = Rc::new(RefCell::new(std::collections::HashMap::new()));
+            let layouts: LayoutMap = Rc::new(RefCell::new(std::collections::BTreeMap::new()));
+            let opened = ws
+                .borrow_mut()
+                .open_vault(&options.vault_root, &SessionOptions::default());
+            // The windows the vault had when it was last closed (REQ-WIN-6, AC-WIN-5): the first is this window.
+            let saved: Vec<WindowLayout> = match &opened {
+                Ok(o) => ws
+                    .borrow()
+                    .session(o.session)
+                    .and_then(|s| s.load_layout().ok().flatten())
+                    .map(|l| l.windows)
+                    .unwrap_or_default(),
+                Err(_) => Vec::new(),
+            };
+            let session = opened.as_ref().ok().map(|o| o.session);
+            let mut saved = saved.into_iter();
+            let first = Shared {
+                ws: ws.clone(),
+                opened,
+                restore: saved.next(),
+                layouts: layouts.clone(),
+                windows: windows.clone(),
+            };
+            open_root_window(cx, options.clone(), first, log.clone(), &windows);
+            if let Some(session) = session {
+                for layout in saved {
+                    let Ok(window) = ws.borrow_mut().new_window(session) else {
+                        continue;
+                    };
+                    let shared = Shared {
+                        ws: ws.clone(),
+                        opened: Ok(OpenedWindow {
+                            session,
+                            window,
+                            created_session: false,
+                        }),
+                        restore: Some(layout),
+                        layouts: layouts.clone(),
+                        windows: windows.clone(),
+                    };
+                    open_root_window(cx, options.clone(), shared, log.clone(), &windows);
+                }
+            }
+            // A second launch hands its request to this process (REQ-WIN-4): a new window, or the window that already
+            // shows the vault is brought forward.
+            if let Some(mut instance) = instance {
+                let (ws, windows, layouts, options, log) = (
+                    ws.clone(),
+                    windows.clone(),
+                    layouts.clone(),
+                    options.clone(),
+                    log.clone(),
+                );
+                cx.spawn(async move |cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(250))
+                            .await;
+                        let requests = instance.poll_requests();
+                        let any_window = cx.update(|app| {
+                            for request in &requests {
+                                handle_launch_request(
+                                    app, request, &ws, &windows, &layouts, &options, &log,
+                                );
+                            }
+                            !app.windows().is_empty()
+                        });
+                        if !any_window {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
+            cx.activate(true);
+        });
 }
 
 /// One page of the vault as the window drew it: the PNG written, and how many different colours the frame held. A frame
@@ -5464,6 +11086,13 @@ pub fn capture_vault_pages_with(
         log_dir: Some(scratch.clone()),
         vault_root: vault_root.to_path_buf(),
         dark,
+        force_dark: dark,
+        // The developer's saved theme must not decide whether a "light" frame is light (D137).
+        theme_override: Some(if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        }),
     };
     let workspace = new_workspace(WorkspaceOptions {
         state_dir: scratch.join("state"),
@@ -5586,15 +11215,18 @@ pub fn capture_vault_pages_with(
         }
         let colours = raster
             .rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .collect::<std::collections::HashSet<_>>()
             .len();
         let suffix = if dark { ".dark" } else { "" };
         let path = out_dir.join(format!("{}{suffix}.png", note.replace('/', "__")));
         let average_luma = {
-            let pixels = raster.rgba.chunks_exact(4);
+            let pixels = raster.rgba.as_chunks::<4>().0;
             let count = pixels.len().max(1) as u64;
             let sum: u64 = pixels
+                .iter()
                 .map(|p| (u64::from(p[0]) + u64::from(p[1]) + u64::from(p[2])) / 3)
                 .sum();
             (sum / count) as u8
@@ -5611,6 +11243,43 @@ pub fn capture_vault_pages_with(
         });
     }
     Ok(shots)
+}
+
+#[cfg(test)]
+mod vault_management_tests {
+    use super::*;
+
+    #[test]
+    fn req_win_23_new_vault_creates_state_and_a_starter_note_without_overwriting() {
+        let dir = std::env::temp_dir().join(format!(
+            "regolith-new-vault-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        create_vault_files(&dir).expect("create the vault");
+        assert!(dir.join(".regolith").is_dir());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("Welcome.md")).unwrap(),
+            "# Welcome\n\nA fresh Regolith vault.\n"
+        );
+        // A second run and a user note must survive unchanged.
+        std::fs::write(dir.join("Welcome.md"), "# Mine\n").unwrap();
+        std::fs::write(dir.join("note.md"), "keep me").unwrap();
+        create_vault_files(&dir).expect("a repeat must be harmless");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("Welcome.md")).unwrap(),
+            "# Mine\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("note.md")).unwrap(),
+            "keep me"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]

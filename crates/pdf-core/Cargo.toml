@@ -13,9 +13,17 @@ publish = false
 # release whose API this adapter was written against (0.8 exists).
 default = []
 hayro = ["dep:hayro"]
+# The PDFium backend (D120, owner decision 2026-11-16): text, search, links, the outline and passwords. It loads the
+# PDFium library when it starts (see `src/pdfium_backend.rs`) and the program falls back to hayro when it is missing.
+pdfium = ["dep:pdfium-render"]
+# The print PDF writer on krilla (D126, owner decision 2026-11-16): real embedded fonts, so text in any script prints.
+krilla = ["dep:krilla", "dep:ttf-parser"]
 
 [dependencies]
 hayro = { version = "0.6", optional = true }
+pdfium-render = { version = "0.9", optional = true, default-features = false, features = ["pdfium_latest", "thread_safe"] }
+krilla = { version = "0.8", optional = true, default-features = false, features = ["simple-text"] }
+ttf-parser = { version = "0.25", optional = true }
 
 [dev-dependencies]
 regolith-markdown-testkit = { path = "../testkit" }

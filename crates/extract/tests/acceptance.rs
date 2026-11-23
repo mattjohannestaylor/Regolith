@@ -509,19 +509,27 @@ fn req_ocr_2_harness_reads_fixture_text_when_models_are_given() {
         std::path::Path::new(&rec),
     )
     .expect("the models load");
-    // A white image with no text reads as nothing; the recall check on real fixtures is the owner's run.
-    let blank = regolith_markdown_extract::OcrImage {
-        width: 64,
-        height: 32,
-        gray: vec![255; 64 * 32],
+    // A high-contrast fixture with known text: check word recall, not an exact string (the recognizer's
+    // punctuation and casing are not specified). The blank-image expectation was wrong for a neural engine:
+    // it can produce a stray character on an empty page, which says nothing about recognition quality.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let gray = std::fs::read(root.join("fixtures/ocr/hello.gray")).expect("read the OCR fixture");
+    assert_eq!(
+        gray.len(),
+        900 * 220,
+        "the fixture is a 900x220 grayscale image"
+    );
+    let image = regolith_markdown_extract::OcrImage {
+        width: 900,
+        height: 220,
+        gray,
     };
     let text =
-        regolith_markdown_extract::OcrEngine::recognize(&engine, &blank, &["en".to_string()])
-            .expect("a blank image is recognized");
-    assert!(
-        text.trim().is_empty(),
-        "a blank image has no text, got {text:?}"
-    );
+        regolith_markdown_extract::OcrEngine::recognize(&engine, &image, &["en".to_string()])
+            .expect("the fixture is recognized");
+    println!("OCR fixture read: {text:?}");
+    let recall = regolith_markdown_extract::word_recall("REGOLITH OCR TEST", &text);
+    assert!(recall >= 0.66, "word recall {recall:.2} on {text:?}");
 }
 
 // ---- REQ-OCR-3: configurable concurrency (0.2.26) ---------------------------------------------------

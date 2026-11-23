@@ -5,12 +5,7 @@
 //! it can be written from the specification without searching. When the interface for a requirement
 //! exists, move its test to `acceptance.rs`, write it against the contract, and delete the stub here.
 
-use regolith_markdown_testkit::acceptance::pending;
-
-#[test]
-fn req_dgm_1_pending() {
-    pending(
-        "REQ-DGM-1",
-        r##"PARTLY DONE: `MermaidBackend` renders to SVG (run `cargo test -p regolith-markdown-render-diagrams --features mermaid`); showing it in the editor needs the bitmap ruling of D56. Mermaid fences render natively to SVG and are displayed as vector content (HC-9, D31: the toolkit may rasterize at the final GPU stage). Pre-rendered bitmap caches of diagrams are not allowed. `[V]` Several pure-Rust renderers now exist: mermaid-rs-renderer (claims 23 diagram types), ariel-rs (28), rusty-mermaid (25), mmdflux. writ uses mermaid-rs-renderer. Fidelity is unmeasured (D11)."##,
-    );
-}
+// REQ-DGM-1's remaining clause — Mermaid fences shown as vector cards in the window — is now covered by
+// `req_dgm_1_a_mermaid_fence_is_drawn_as_a_vector_card` in `crates/app-ui/tests/acceptance.rs` (gated on the
+// `window` feature, which compiles the real backend). The renderer's SVG output and error handling are covered by
+// `mermaid_backend.rs`.

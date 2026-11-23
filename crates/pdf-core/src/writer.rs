@@ -131,6 +131,8 @@ pub enum PdfWriteError {
     NoPages,
     /// A page has a size that is not a positive, finite number.
     BadPageSize,
+    /// The writer's engine failed, for a reason it gives (a font that cannot be read, an error while writing).
+    Backend(String),
 }
 
 /// Turns pages into PDF bytes (D69). Implementations must be pure and deterministic.

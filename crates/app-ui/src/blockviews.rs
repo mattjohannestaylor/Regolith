@@ -31,18 +31,69 @@ use regolith_markdown_blocks::chart::ChartTheme;
 use regolith_markdown_blocks::query::{
     Budget, Cell, Clock, MemoryData, QueryData, ResultRow, RowTarget, ViewKind,
 };
+#[cfg(feature = "window")]
+use regolith_markdown_blocks::sanitize::sanitize_svg;
 use regolith_markdown_blocks::{
-    BlockKey, BlockOutput, BlockRenderer, Display, RefreshPlan, RenderContext, TocEntry,
-    content_hash, layout_html, render_block, toc_depth, toc_key, width_bucket,
+    BlockError, BlockFailure, BlockKey, BlockOutput, BlockRenderer, Display, RefreshPlan,
+    RenderContext, TocEntry, content_hash, layout_html, render_block, toc_depth, toc_key,
+    width_bucket,
 };
 use regolith_markdown_render_diagrams::Theme;
+#[cfg(feature = "window")]
+use regolith_markdown_render_diagrams::{MermaidBackend, Renderer};
 use regolith_markdown_tasks::{
     Date, IndexedTask, ToggleOptions, View, Weekday, line_hash, verified_toggle, view_from_toml,
 };
 use regolith_markdown_workspace::SavedViewFile;
 
-/// The kinds the editor draws in place (D64). `mermaid` is drawn by the diagram service.
-pub const DRAWN_KINDS: [&str; 4] = ["rg-chart", "rg-svg", "rg-html", "rg-query"];
+/// The kinds the editor draws in place (D64). `mermaid` is rendered to SVG by the diagram service and drawn as a
+/// vector picture; no bitmap cache (HC-9, item 20). Without the `window` feature there is no backend, so the fence
+/// stays as source text.
+pub const DRAWN_KINDS: [&str; 5] = ["rg-chart", "rg-svg", "rg-html", "rg-query", "mermaid"];
+
+/// Render a `mermaid` fence as a sanitized SVG card (item 20). The backend is pure Rust and returns a vector
+/// document; it is sanitized like any other SVG block before the window draws it, so scripts and external links
+/// cannot reach the view. The text alternative names the diagram so a screen reader has something to announce.
+fn mermaid_output(source: &str, theme: &Theme) -> BlockOutput {
+    #[cfg(feature = "window")]
+    {
+        match MermaidBackend.render_mermaid(source, theme) {
+            Ok(rendered) => match sanitize_svg(&rendered.svg) {
+                Ok(clean) => {
+                    let headline = source.lines().next().unwrap_or("diagram").trim();
+                    BlockOutput::Svg {
+                        svg: clean.svg,
+                        report: clean.report,
+                        alt: format!("Mermaid diagram: {headline}"),
+                    }
+                }
+                Err(error) => BlockOutput::Error(BlockFailure {
+                    kind: "mermaid".to_string(),
+                    error,
+                    source: source.to_string(),
+                }),
+            },
+            Err(error) => BlockOutput::Error(BlockFailure {
+                kind: "mermaid".to_string(),
+                error: BlockError::new(
+                    error.line.unwrap_or(0),
+                    error.column.unwrap_or(0),
+                    error.message,
+                ),
+                source: source.to_string(),
+            }),
+        }
+    }
+    #[cfg(not(feature = "window"))]
+    {
+        let _ = (source, theme);
+        BlockOutput::Error(BlockFailure {
+            kind: "mermaid".to_string(),
+            error: BlockError::new(0, 0, "Mermaid rendering needs the window feature"),
+            source: source.to_string(),
+        })
+    }
+}
 
 /// The kind of the `[TOC]` widget. It is not a fence; the editor asks for it with this kind.
 pub const TOC_KIND: &str = "toc";
@@ -785,9 +836,14 @@ impl BlockViews {
         let query_limit = self.query_limit;
         let data = self.data.clone();
         let chart = self.colors.chart_theme();
+        let diagram = self.colors.page_theme();
         let (kind_owned, source_owned) = (kind.to_string(), source.to_string());
         self.renderer
             .want(key, kind, source, move |cancel: &AtomicBool| {
+                if kind_owned == "mermaid" {
+                    let _ = cancel; // the diagram backend is bounded by its own service timeout
+                    return mermaid_output(&source_owned, &diagram);
+                }
                 let ctx = RenderContext {
                     query_limit_default: query_limit,
                     theme: &chart,
@@ -1115,19 +1171,20 @@ mod tests {
     #[test]
     fn only_the_drawn_kinds_get_cards_and_each_block_is_asked_for_once() {
         let mut v = BlockViews::new("light", Duration::from_secs(30), 16);
-        assert_eq!(v.request("mermaid", "graph TD", 600), None);
+        assert!(v.request("mermaid", "graph TD", 600).is_some());
         assert_eq!(v.request("python", "x = 1", 600), None);
         let a = v.request("rg-chart", "type: bar", 600).expect("drawn kind");
         let b = v
             .request("rg-chart", "type: bar", 601)
             .expect("same width bucket");
         assert_eq!(a, b);
-        assert_eq!(v.pending(), 1);
+        let pending = 2; // the mermaid fence above is also queued
+        assert_eq!(v.pending(), pending);
         let c = v
             .request("rg-chart", "type: bar", 1200)
             .expect("another width");
         assert_ne!(a, c);
-        assert_eq!(v.take_new_requests().len(), 2);
+        assert_eq!(v.take_new_requests().len(), pending + 1);
     }
 
     #[test]

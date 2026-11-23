@@ -5,10 +5,12 @@
 //! here, [`OwnLayout`], is a minimal block-and-inline flow with no new dependency: paragraphs,
 //! headings, lists, tables with grid lines, quotes, rules, and the text styles of the subset.
 //!
-//! Text is measured with a fixed estimate of glyph widths (about 0.52 em per character in the
-//! proportional face and 0.6 em in the monospace face). That makes the layout deterministic across
-//! machines, so it can be golden-tested, and it means the drawn text may differ slightly in width
-//! from the window's font. The window and the PDF writer draw the operations as they are given.
+//! Text is measured with the advance widths of Inter, the font the app ships (D125, `inter_widths.rs`, made from the
+//! font files by `scripts/gen_inter_widths.py`): each character has its own width, bold has its own, a wide character
+//! (Chinese, Japanese, Korean, emoji) is one em and a character the table does not know is 0.6 em. The monospace face
+//! is 0.6 em a character. That makes the layout deterministic across machines, so it can be golden-tested, and it
+//! matches the drawn text when the window draws with Inter, which it does (the SVG names `Inter` first). The window and
+//! the PDF writer draw the operations as they are given.
 //!
 //! The input types here are plain data, so this crate keeps no dependency on `blocks`
 //! (`docs/contributor/crate-graph.toml`). The conversion from the sanitizer's tree is in `blocks`.
@@ -19,6 +21,25 @@
 //! Written, not compiled (D54).
 
 use crate::contract::Theme;
+use crate::inter_widths::{BOLD, REGULAR};
+
+/// Whether a character takes a full em: Hangul, CJK, full-width forms and the emoji blocks.
+fn is_wide(c: char) -> bool {
+    matches!(c as u32,
+        0x1100..=0x115F | 0x2E80..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0xFE30..=0xFE6F
+        | 0xFF00..=0xFF60 | 0xFFE0..=0xFFE6 | 0x1F300..=0x1F64F | 0x1F900..=0x1F9FF | 0x20000..=0x3FFFD)
+}
+
+/// The width of one character in em, in the proportional face: Inter's own advance when the table has the character,
+/// one em for a wide character and 0.6 em for any other (D125).
+pub fn glyph_em(c: char, bold: bool) -> f32 {
+    let table = if bold { BOLD } else { REGULAR };
+    match table.binary_search_by_key(&(c as u32), |&(code, _)| code) {
+        Ok(i) => f32::from(table[i].1) / 1000.0,
+        Err(_) if is_wide(c) => 1.0,
+        Err(_) => 0.6,
+    }
+}
 
 /// Font size of text with no size of its own, in layout units (1 unit is 1 px at 100 %).
 pub const BASE_SIZE: f32 = 14.0;
@@ -244,10 +265,10 @@ impl HtmlLayout {
                 )),
                 DrawOp::Text { x, y, size, face, color, text, underline, strike } => {
                     let (family, weight, style) = match face {
-                        Face::Regular => ("sans-serif", "normal", "normal"),
-                        Face::Bold => ("sans-serif", "bold", "normal"),
-                        Face::Italic => ("sans-serif", "normal", "italic"),
-                        Face::BoldItalic => ("sans-serif", "bold", "italic"),
+                        Face::Regular => ("Inter, sans-serif", "normal", "normal"),
+                        Face::Bold => ("Inter, sans-serif", "bold", "normal"),
+                        Face::Italic => ("Inter, sans-serif", "normal", "italic"),
+                        Face::BoldItalic => ("Inter, sans-serif", "bold", "italic"),
                         Face::Mono => ("monospace", "normal", "normal"),
                     };
                     let deco = match (underline, strike) {
@@ -378,20 +399,21 @@ impl Style {
         }
     }
 
-    fn char_w(&self) -> f32 {
-        let base = if self.mono { 0.6 } else { 0.52 };
-        base * self.size * if self.bold { 1.06 } else { 1.0 }
-    }
-
+    /// The width of `text` at this style's size: Inter's advances in the proportional face, 0.6 em a character in the
+    /// monospace face.
     fn text_w(&self, text: &str) -> f32 {
-        text.chars().count() as f32 * self.char_w()
+        if self.mono {
+            return text.chars().count() as f32 * 0.6 * self.size;
+        }
+        text.chars().map(|c| glyph_em(c, self.bold)).sum::<f32>() * self.size
     }
 
+    /// The width of the space between two words.
     fn space_w(&self) -> f32 {
         if self.mono {
             0.6 * self.size
         } else {
-            0.28 * self.size
+            glyph_em(' ', self.bold) * self.size
         }
     }
 }
@@ -1140,6 +1162,44 @@ fn layout_table(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_width_tables_are_sorted_so_they_can_be_searched() {
+        assert!(REGULAR.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        assert!(BOLD.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        assert_eq!(
+            REGULAR.len(),
+            BOLD.len(),
+            "both faces have the same characters"
+        );
+    }
+
+    #[test]
+    fn a_glyph_is_as_wide_as_inter_makes_it_and_bold_is_wider() {
+        assert!(glyph_em('i', false) < 0.3, "a narrow letter");
+        assert!(glyph_em('W', false) > 0.9, "a wide letter");
+        assert!(glyph_em('i', false) < glyph_em('W', false));
+        assert!(
+            glyph_em('a', true) > glyph_em('a', false),
+            "bold is wider than regular"
+        );
+        assert!(
+            (glyph_em(' ', false) - 0.281).abs() < 0.001,
+            "the space of Inter Regular"
+        );
+    }
+
+    #[test]
+    fn a_wide_character_is_one_em_and_an_unknown_one_is_six_tenths() {
+        assert_eq!(glyph_em('日', false), 1.0, "Chinese");
+        assert_eq!(glyph_em('한', true), 1.0, "Korean");
+        assert_eq!(glyph_em('\u{1F600}', false), 1.0, "an emoji");
+        assert_eq!(
+            glyph_em('\u{0301}', false),
+            0.6,
+            "a combining mark is not in the table"
+        );
+    }
 
     fn theme() -> Theme {
         Theme {

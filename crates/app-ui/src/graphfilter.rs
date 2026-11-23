@@ -10,12 +10,13 @@ use regolith_markdown_graph::{
 /// [`Filter::default`]: notes and the links between them, with orphans kept.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FilterState {
-    /// Keep nodes whose label contains this text, ignoring case. Empty keeps all. The window has no text input
-    /// yet, so this stays empty from the window; the model and its mapping are complete.
+    /// Keep nodes whose label contains this text, ignoring case. Empty keeps all. The window's graph filter row
+    /// has a [`crate::TextBox`] for this (D95).
     pub text: String,
     /// Keep notes in this folder prefix (for example `notes/`). `None` keeps the whole vault.
     pub folder: Option<String>,
-    /// Keep notes with at least one of these tags. Empty keeps all. No tag input yet, as for `text`.
+    /// Keep notes with at least one of these tags. Empty keeps all. The window's graph filter row has a
+    /// [`crate::TextBox`] for the comma-separated names (D95).
     pub tags: Vec<String>,
     /// Show attachment nodes.
     pub attachments: bool,

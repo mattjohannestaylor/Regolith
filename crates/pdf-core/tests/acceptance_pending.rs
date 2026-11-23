@@ -19,7 +19,7 @@ fn req_pdf_1_render_matches_the_reference_renderer_over_the_corpus() {
 fn req_pdf_2_pending() {
     pending(
         "REQ-PDF-2",
-        r##"PARTLY DONE: `HayroBackend` opens and renders pages behind the trait (run `cargo test -p regolith-markdown-pdf-core --features hayro`); the corpus comparison, text layer, search and annotations are not done (D56). Rendering backend behind a trait (D7). `[V]` Zorite's gpui-pdf uses the pure-Rust hayro renderer. `[U]` PDFium bindings are the high-fidelity alternative; MuPDF is AGPL.  ACCEPTANCE: Render comparison against a reference renderer over a corpus (scanned, math-heavy, CJK, large) with a pixel-difference threshold; selection and search map to correct rectangles; annotation round-trip; link format golden tests."##,
+        r##"PARTLY DONE: `HayroBackend` opens and renders pages behind the trait; PDFium supplies the text layer, search, links, the outline, passwords and (item 17) page rotation plus save-to-bytes. The page-edit contract is covered by `req_pdf_2_page_editing_sits_behind_the_backend_trait` and by a real PDF capture. STILL PENDING: the render comparison against a reference renderer over a corpus (scanned, math-heavy, CJK, large) with a pixel-difference threshold; form-field and free text edits, which the available PDFium high-level API cannot write back. `[V]` Zorite's gpui-pdf uses the pure-Rust hayro renderer. `[U]` PDFium bindings are the high-fidelity alternative; MuPDF is AGPL."##,
     );
 }
 

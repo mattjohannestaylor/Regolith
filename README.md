@@ -1,61 +1,83 @@
 # Regolith
 
-A native, local-first markdown vault in Rust, inspired by Obsidian. Plain `.md` files in a folder, live-preview editing, links, tasks, search, git-backed history, PDFs and images. No web view. Terminal-inspired look, vector-only interface.
+A native, local-first markdown vault in Rust, inspired by Obsidian. Plain `.md` files in a folder,
+live-preview editing, links, tasks, search, git-backed history, PDFs and images. No web view.
+Terminal-inspired look, vector-only interface.
 
-**Status: Gate 0 (foundations). There is no application yet.** Rich blocks and query blocks (section 6.18) are written as a library (`crates/blocks`) and are not wired into the window yet; see `HANDOFF.md`. This repository holds the specification, the decision log, the crate skeleton and the checks that keep the design honest.
+**Status: 0.4.0 — the GUI runs and is under active review.** A native GPUI window is built and drivable;
+its surfaces include a live-preview note editor, the graph, PDF and attachment tabs, version history,
+settings, trash, backlinks/tags/tasks, templates, properties and query cards. The window and its
+toolbar/menus are checked with an XTEST harness that drives the real app and keeps screenshots and
+app logs under `Logs/`. Work is still in progress: the remaining items of the fix ticket
+(`/workspace/fuckedupregolith.md`) and six deliberately failing acceptance stubs are tracked in
+`progress.md`. **Do not treat the GUI as accepted until the owner has reviewed the evidence and
+signed off.** Historical "there is no application yet" wording in older documents is stale.
 
 ## Platforms
-Linux is the first target (Wayland and X11), developed and tested on Fedora 44 KDE. Windows 11 is the second
-target and is not promised for the first release. **macOS is not supported at all**: it is not built, tested or
-packaged, and no issue about it is a commitment. The code stays portable, so a macOS user can build from source
-at their own risk (D107, D48, D46).
+Linux is the first target (Wayland and X11), developed and tested on Fedora 44 KDE. Windows 11 is the
+second target and is not promised for the first release. **macOS is not supported at all**: it is not
+built, tested or packaged, and no issue about it is a commitment. The code stays portable, so a
+macOS user can build from source at their own risk (D107, D48, D46).
 
 ## Read this first
-1. `ARCHITECTURE_AND_DESIGN.md`: the specification. Section 8.5 is the roadmap and the next steps.
+1. `ARCHITECTURE_AND_DESIGN.md`: the specification.
 2. `DECISIONS.md`: every open, defaulted and decided question.
-3. `docs/contributor/gate0-checklist.md`: what remains before building starts.
+3. `progress.md`: the live work log and status board for the fix ticket.
+4. `docs/contributor/gate0-checklist.md`: what remains at Gate 0.
+5. `docs/user/`: user-facing documentation.
 
 ## Layout
 ```
 ARCHITECTURE_AND_DESIGN.md   the specification
 DECISIONS.md                 decision log (mirrors section 10)
+progress.md                  live work log for the 31-item fix ticket
 AGENTS.md                    context file for people and coding tools
-crates/                      21 crates (directory names are short; packages are regolith-markdown-<name>)
-fixtures/                    test inputs; f6-roundtrip/ is the committed corpus, the rest is generated (see fixtures/README.md)
+crates/                      21 crates (short directory names; packages are regolith-markdown-<name>)
+fixtures/                    test inputs; f6-roundtrip/ is the committed corpus
 docs/                        bakeoff/ evidence/ user/ contributor/
-scripts/                     check_arch.py, check-licenses.sh, gen_notices.py, gen_icons.py (with their tests)
+scripts/                     check_arch.py, check-licenses.sh, x11_capture.py, gen_icons.py, gen_notices.py
 assets/icon/                 regolith.svg, the logo: a boot print in lunar soil
-packaging/linux/             the desktop entry; the packages are not written yet
-deny.toml  license and advisory policy (untested)
-.github/workflows/ci.yml     CI (untested until first push)
+packaging/linux/             desktop entry, deb/rpm/AppImage/Nix recipes and their checker
+.github/workflows/ci.yml     CI: formatting, clippy, tests, arch/licence and packaging checks
 ```
 
 ## Build
 Needs Rust 1.85 or newer (`rust-version` in `Cargo.toml`; developed with 1.91).
 ```
-cargo check --workspace
-cargo test --workspace --lib          # unit tests: should pass
+cargo build --release -p regolith-markdown-app --features window
+cargo check --workspace --all-features
+cargo test --workspace --lib
 python3 scripts/check_arch.py
+scripts/check-licenses.sh
+python3 packaging/linux/check_packages.py
 ```
-The acceptance tests (`cargo test --workspace --tests --no-fail-fast`) **fail on purpose** at Gate 0: each names a requirement and fails until the code for it exists.
-Version 0.1.2 compiled and its tests ran on rustc 1.92 (checked once on Linux). Version 0.1.5 has had two cargo runs (manifest error fixed in 0.1.4; the first compile errors in `media` and `editor-core` fixed in 0.1.5); nothing else in it has been through `cargo check`, `cargo test` or `cargo fmt`:  Clippy and CI have not been run yet, so expect a first round of lint findings. The acceptance tests fail on purpose until the Gate 1 implementations exist.
 
-## Licensing
-- Copyright (C) 2026 Blended Sigmoid (D122).
-- Every crate in this workspace is GPL-3.0-or-later (`LICENSE-GPL-3.0-or-later`), per D102.
-- Code forked from zorite-editor, zorite-markdown and gpui-bidi (MIT, Will Lehnertz) keeps its MIT notices in
-  `crates/editor-engine/licenses/`.
-## Status (0.3.41)
+The full logged check block (keeps its output in `Logs/`) is in `AGENTS.md`. `cargo xtask logged`
+records each command with the toolchain, tree and exit code. `scripts/test_summary.py` separates
+the deliberately failing acceptance stubs from real failures and build errors.
 
-Repository tasks are a Rust crate: `cargo xtask logged COMMAND` keeps a log of any command in `Logs/` (see
-`crates/xtask`). The authoring sessions do not run cargo (D54); the owner's logs are the only check.
+## Running the window
+The window needs a vault directory and PDFium for PDF pages:
+```
+export REGOLITH_PDFIUM=/path/to/libpdfium.so
+target/release/regolith /path/to/your/vault
+```
+See `docs/user/` for the editor, blocks, panels and keyboard shortcuts.
 
-The owner's last logged runs are on 0.3.40 (2026-11-16): clippy with `-D warnings` and `cargo check` (default and all
-features), `cargo test` (1285 passed, with only the 16 requirement stubs failing, on purpose), the architecture check, the
-licence check, the screenshot tests and the notices unit tests all pass. The Queries screenshot shows task rows with no gap
-between separators. Not yet seen on screen: the theme switch (`ctrl-alt-t`), saved task views and the dropping of a closed
-note's cards (0.3.38). 0.3.41 has not been run: it remembers the theme, adds the logo and `scripts/gen_icons.py`, rewrites
-`scripts/gen_notices.py` to find every license, and drops an empty column from a one-line query header.
+## Seeing the real window in CI/headless environments
+`docs/contributor/` describes both harnesses. In short: the Wayland harness (`wayland_capture`)
+draws in a headless sway session; the XTEST harness (`x11_capture.py`, D138) adds pointer input via
+Xwayland and is the one that produces the clickable-evidence PNGs under `Logs/`. Neither weakens a
+test; both are opt-in features so the normal workspace suite stays headless.
 
-The editor hook is a vendored, patched `crates/editor-engine`: zorite-editor 0.11.2 with the Regolith patches, hard-forked
-into the workspace (D102); see its README.md.
+## Acceptance tests
+Acceptance tests are named `req_<area>_<n>_<what>` in `crates/<crate>/tests/`. A small set of
+`acceptance_pending.rs` stubs still fail on purpose because their interface (a real OCR engine,
+cross-platform path tests, measured performance budgets) is not yet present; `progress.md` tracks
+them. They are never weakened or ignored to make a run green. When a contract lands, the real test
+is written in `acceptance.rs` and the stub is deleted.
+
+## Licences
+Every crate is GPL-3.0-or-later. Forked MIT code keeps its notices in
+`crates/editor-engine/licenses/`. PDFium is BSD-3-Clause/Apache-2.0; its licence text is in
+`fixtures/pdf-corpus/PDFIUM-LICENSE.txt` and is shipped with the Linux packages.

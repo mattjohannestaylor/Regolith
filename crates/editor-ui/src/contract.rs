@@ -70,6 +70,19 @@ pub fn access_tree(editor: &dyn Editor) -> AccessTree {
     crate::a11y::tree(editor)
 }
 
+/// What the editor hands to a screen reader (D123, REQ-ED-8): the access tree as plain lines and positions, which is
+/// what the engine's connection point takes. Built from the editor's display map when asked, never kept.
+#[cfg(feature = "window")]
+pub fn access_text(editor: &dyn Editor) -> regolith_markdown_editor_engine::A11yText {
+    crate::a11y::engine_text(&crate::a11y::tree(editor))
+}
+
+/// The same from a tree that is already built.
+#[cfg(feature = "window")]
+pub fn access_text_of(tree: &AccessTree) -> regolith_markdown_editor_engine::A11yText {
+    crate::a11y::engine_text(tree)
+}
+
 // ---- IME (REQ-ED-7) ------------------------------------------------------------------------------------
 
 /// One IME composition session for an editor. The text being composed (the preedit) is kept here

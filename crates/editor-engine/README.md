@@ -5,8 +5,9 @@ The editor engine for Regolith (D1, D2, D68, D77, D101). This is a hard fork, no
 ## Provenance
 
 - `src/` (except `bidi/` and `syntax.rs`): zorite-editor 0.11.2 (MIT, Will Lehnertz, https://crates.io/crates/zorite-editor),
-  with the nine patches in `patches/` applied in order (block provider, fold state, read-only, callout state,
-  word undo, exact load, edit queue, external edit, host history). `API.md` is the upstream API note as patched.
+  with the ten patches in `patches/` applied in order (block provider, fold state, read-only, callout state,
+  word undo, exact load, edit queue, external edit, host history, a11y: the connection point a screen reader reads
+  the text through, D123). `API.md` is the upstream API note as patched.
 - `src/syntax.rs`: the gpui-free syntax module of zorite-markdown 0.10.1 (MIT). The reader view and its `markdown`
   dependency are not included, because Regolith does not use them.
 - `src/bidi/`: gpui-bidi 0.1.1 (MIT), as the module `crate::bidi`.

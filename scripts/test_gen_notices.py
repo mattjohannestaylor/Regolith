@@ -75,6 +75,10 @@ class GenNoticesTests(unittest.TestCase):
         names = g.candidate_names(["MIT", "Apache-2.0"])
         self.assertLess(names.index("LICENSE-MIT"), names.index("LICENSE"))
         self.assertIn("LICENSE-APACHE", names)
+        self.assertIn("NOTICE", names, "Apache-2.0 asks for its NOTICE file to be carried along")
+        self.assertNotIn("LICENSE_MIT", names)
+        self.assertNotIn("UNLICENSE", names)
+        self.assertIn("UNLICENSE", g.candidate_names(["Unlicense", "MIT"]))
         self.assertEqual(len(names), len(set(names)), "no name is tried twice")
 
     def test_a_license_the_crate_ships_is_used_and_nothing_is_fetched(self):
@@ -155,6 +159,87 @@ class GenNoticesTests(unittest.TestCase):
         for expected in ("## alpha 2.0.0", "License: MIT", "Source: https://example.org/a", "Permission is hereby granted",
                          "Taken from: shipped with the crate", "No file.", "### MIT (standard text)"):
             self.assertIn(expected, text)
+
+
+class BundledTests(unittest.TestCase):
+    def test_what_ships_with_the_app_is_in_the_notices_with_its_license_text(self):
+        text = g.render([], {}, [("Inter 4.1", "SIL Open Font License 1.1", "https://example.org/inter", "OFL text")])
+        for expected in ("# Bundled with the app", "## Inter 4.1", "License: SIL Open Font License 1.1", "OFL text"):
+            self.assertIn(expected, text)
+        self.assertNotIn("# Bundled with the app", g.render([], {}), "nothing bundled, no section")
+
+    def test_the_license_file_of_every_bundled_component_is_in_the_repository(self):
+        root = pathlib.Path(__file__).resolve().parent.parent
+        for name, license_name, source, path in g.BUNDLED:
+            self.assertTrue((root / path).is_file(), f"{name}: {path} is missing")
+            self.assertIn("SIL OPEN FONT LICENSE", (root / path).read_text(encoding="utf-8").upper())
+
+
+class FetcherTests(unittest.TestCase):
+    def test_an_answer_is_asked_for_once_and_then_remembered_in_memory(self):
+        fake = Fake({"https://x/a": "text"})
+        f = g.Fetcher(None, network=fake)
+        self.assertEqual(f("https://x/a"), b"text")
+        self.assertEqual(f("https://x/a"), b"text")
+        self.assertIsNone(f("https://x/missing"))
+        self.assertIsNone(f("https://x/missing"))
+        self.assertEqual((f.requests, f.hits), (2, 2))
+        self.assertEqual(len(fake.calls), 2)
+
+    def test_answers_and_missing_files_are_kept_in_a_folder_so_a_second_run_asks_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            first = g.Fetcher(pathlib.Path(d) / "cache", network=Fake({"https://x/a": "text"}))
+            self.assertEqual(first("https://x/a"), b"text")
+            self.assertIsNone(first("https://x/missing"))
+            second = g.Fetcher(pathlib.Path(d) / "cache", network=never)
+            self.assertEqual(second("https://x/a"), b"text")
+            self.assertIsNone(second("https://x/missing"))
+            self.assertEqual((second.requests, second.hits), (0, 2))
+
+    def test_an_error_is_not_kept_so_the_next_run_tries_again(self):
+        calls = []
+
+        def flaky(url):
+            calls.append(url)
+            if len(calls) == 1:
+                raise g.FetchError("busy")
+            return b"ok"
+
+        with tempfile.TemporaryDirectory() as d:
+            f = g.Fetcher(pathlib.Path(d), network=flaky)
+            with self.assertRaises(g.FetchError):
+                f("https://x/a")
+            self.assertEqual(f("https://x/a"), b"ok")
+            self.assertEqual(len(calls), 2)
+
+    def test_a_busy_server_is_waited_for_as_long_as_it_asks_but_never_too_long(self):
+        self.assertEqual(g.wait_seconds("7", 1), 7)
+        self.assertEqual(g.wait_seconds("9999", 1), g.MAX_WAIT)
+        self.assertEqual(g.wait_seconds(None, 2), 4)
+        self.assertEqual(g.wait_seconds("soon", 3), 6)
+        self.assertEqual(g.wait_seconds("0", 1), 1, "never a busy loop")
+
+    def test_only_a_crate_without_a_license_file_whose_license_needs_text_is_looked_up(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            (root / "shipped").mkdir()
+            (root / "bare").mkdir()
+            (root / "tiny").mkdir()
+            shipped = make_crate(root / "shipped", {"LICENSE": "text"})
+            bare = make_crate(root / "bare", {})
+            tiny = make_crate(root / "tiny", {})
+            shipped["license"], bare["license"], tiny["license"] = "MIT", "MIT", "CC0-1.0"
+            self.assertFalse(g.needs_lookup(shipped))
+            self.assertTrue(g.needs_lookup(bare))
+            self.assertFalse(g.needs_lookup(tiny))
+
+    def test_the_progress_line_says_where_the_text_came_from(self):
+        fetched = {"files": [("LICENSE", "u", "t")], "note": None, "problem": None}
+        standard = {"files": [("MIT (standard text)", "s", "t"), ("Apache-2.0 (standard text)", "s", "t")], "note": "n", "problem": None}
+        problem = {"files": [], "note": None, "problem": "could not be looked up"}
+        self.assertEqual(g.describe(fetched), "fetched from the repository (1 file)")
+        self.assertEqual(g.describe(standard), "standard text (2 licenses)")
+        self.assertTrue(g.describe(problem).startswith("PROBLEM: "))
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ use regolith_markdown_vault_core::{
     CivilDate, DayDirection, FileEntry, Fingerprint, NoteFile, RecoveryEntry, RenamePlan,
     RenameReport, Resolution, SaveOutcome, TemplateContext, Vault, VaultError, VaultEvent,
     VaultPath, daily_note_path, expand_template, merge_template_frontmatter, neighbour_daily_note,
-    open_vault, path_is_ignored,
+    open_vault, path_is_ignored, weekly_note_path,
 };
 use regolith_markdown_vcs::{CommitId, SnapshotRequest, SnapshotTrigger, Vcs, detect};
 
@@ -1325,6 +1325,52 @@ impl Session for SessionImpl {
         };
         let id = self.load_doc(&path)?;
         Ok(Some(self.open_view_of(window, id, path)?))
+    }
+
+    fn open_weekly_note(
+        &mut self,
+        window: WindowId,
+        date: Option<CivilDate>,
+    ) -> Result<OpenedNote, WorkspaceError> {
+        let now = self.clock.now();
+        let date = date.unwrap_or(now.date);
+        let path = weekly_note_path(date).map_err(WorkspaceError::Vault)?;
+        if let Some((id, _)) = self.docs.iter().find(|(_, d)| d.path == path) {
+            let id = *id;
+            return self.open_view_of(window, id, path);
+        }
+        if self.vault.read(&path).is_ok() {
+            let id = self.load_doc(&path)?;
+            return self.open_view_of(window, id, path);
+        }
+        // A new note exists first as an unsaved buffer; the first edit creates the file.
+        let text = match &self.options.daily_template {
+            Some(t) => {
+                let raw = self.template_text(t)?;
+                expand_template(
+                    &raw,
+                    &TemplateContext {
+                        title: stem(&path),
+                        now,
+                    },
+                )
+            }
+            None => String::new(),
+        };
+        let editor = new_editor(&text);
+        let id = DocumentId(next_id());
+        self.docs.insert(
+            id,
+            DocEntry {
+                path: path.clone(),
+                editor,
+                fingerprint: None,
+                base_text: text,
+                unsaved_new: true,
+                conflict: None,
+            },
+        );
+        self.open_view_of(window, id, path)
     }
 
     fn templates(&self) -> Result<Vec<VaultPath>, WorkspaceError> {

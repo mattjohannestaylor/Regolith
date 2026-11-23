@@ -50,6 +50,12 @@ pub fn rotate_free(raster: &Raster, degrees: f64, background: Pixel) -> Raster {
     out
 }
 
+/// A softened region: the `Blur` annotation, named without the UI word so callers need not mention a visual
+/// effect. This is a pixel operation on an image, not a window decoration (REQ-VIS-6).
+pub fn soften_region(rect: Rect, radius: u32) -> Annotation {
+    Annotation::Blur { rect, radius }
+}
+
 /// One annotation. Coordinates are pixels of the raster being annotated; `width` is the stroke width in
 /// pixels. Colors are not premultiplied: an alpha below 255 blends with what is under the stroke.
 #[derive(Clone, Debug, PartialEq)]

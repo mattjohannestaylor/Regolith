@@ -1,0 +1,151 @@
+//! The pure rows and navigation of the window's text-box overlays (D121, REQ-SRCH-6, REQ-SRCH-10,
+//! REQ-CMD-2, REQ-CMD-3). The window owns the GPUI entities and calls these functions to turn index
+//! and registry results into a list, and to walk that list with Up and Down. Nothing here draws.
+
+use std::ops::Range;
+
+use regolith_markdown_app_model::PaletteItem;
+use regolith_markdown_index::{SearchHit, SwitchHit};
+
+/// One row of any overlay. Everything the window needs to act on a choice is kept with the text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OverlayRow {
+    /// A full-text search hit: the note and the exact place to jump to (REQ-SRCH-6).
+    Search {
+        path: String,
+        snippet: String,
+        range: Range<usize>,
+    },
+    /// A quick-switcher hit (REQ-SRCH-10).
+    Switch { path: String },
+    /// A command in the palette (REQ-CMD-2).
+    Command {
+        id: String,
+        label: String,
+        shortcut: Option<String>,
+    },
+}
+
+impl OverlayRow {
+    /// The text shown in the row.
+    pub fn label(&self) -> &str {
+        match self {
+            OverlayRow::Search { snippet, .. } => snippet,
+            OverlayRow::Switch { path } => path,
+            OverlayRow::Command { label, .. } => label,
+        }
+    }
+
+    /// A second line, for a search hit's note.
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            OverlayRow::Search { path, .. } => Some(path),
+            _ => None,
+        }
+    }
+}
+
+/// The first snippet of each hit, in result order (REQ-SRCH-6). Hits with no snippet still get a row,
+/// so a match in a title or a tag can be opened.
+pub fn search_rows(hits: &[SearchHit]) -> Vec<OverlayRow> {
+    hits.iter()
+        .map(|hit| {
+            let (snippet, range) = hit
+                .snippets
+                .first()
+                .map(|s| (s.text.clone(), s.range.clone()))
+                .unwrap_or_else(|| (hit.path.clone(), 0..0));
+            OverlayRow::Search {
+                path: hit.path.clone(),
+                snippet,
+                range,
+            }
+        })
+        .collect()
+}
+
+/// The quick-switcher's hits, in its own order (REQ-SRCH-10).
+pub fn switch_rows(hits: &[SwitchHit]) -> Vec<OverlayRow> {
+    hits.iter()
+        .map(|hit| OverlayRow::Switch {
+            path: hit.path.clone(),
+        })
+        .collect()
+}
+
+/// The palette, in registry order (REQ-CMD-2).
+pub fn command_rows(items: &[PaletteItem]) -> Vec<OverlayRow> {
+    items
+        .iter()
+        .map(|item| OverlayRow::Command {
+            id: item.id.clone(),
+            label: item.label.clone(),
+            shortcut: item.shortcut.clone(),
+        })
+        .collect()
+}
+
+/// Move a selected row by `delta`, stopping at the ends (Up and Down in a text box, D121). An empty
+/// list stays at 0.
+pub fn move_selection(selected: usize, delta: isize, len: usize) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    let max = len - 1;
+    let next = selected as isize + delta;
+    next.clamp(0, max as isize) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_search_row_keeps_where_the_jump_lands() {
+        let highlight = 2..10;
+        let hits = vec![SearchHit {
+            path: "notes/a.md".to_string(),
+            score: 1.0,
+            snippets: vec![regolith_markdown_index::Snippet {
+                text: "a matching line".to_string(),
+                highlights: vec![highlight],
+                line: 4,
+                range: 120..128,
+            }],
+            fields: Vec::new(),
+            fuzzy: false,
+        }];
+        let rows = search_rows(&hits);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].label(), "a matching line");
+        assert_eq!(rows[0].detail(), Some("notes/a.md"));
+        assert_eq!(
+            rows[0],
+            OverlayRow::Search {
+                path: "notes/a.md".to_string(),
+                snippet: "a matching line".to_string(),
+                range: 120..128,
+            }
+        );
+    }
+
+    #[test]
+    fn a_hit_without_a_snippet_still_has_a_row() {
+        let hits = vec![SearchHit {
+            path: "notes/only-title.md".to_string(),
+            score: 1.0,
+            snippets: Vec::new(),
+            fields: Vec::new(),
+            fuzzy: false,
+        }];
+        assert_eq!(search_rows(&hits)[0].label(), "notes/only-title.md");
+    }
+
+    #[test]
+    fn up_and_down_stop_at_the_ends() {
+        assert_eq!(move_selection(0, -1, 3), 0);
+        assert_eq!(move_selection(0, 1, 3), 1);
+        assert_eq!(move_selection(2, 1, 3), 2);
+        assert_eq!(move_selection(5, 1, 0), 0);
+    }
+}

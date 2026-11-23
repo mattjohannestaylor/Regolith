@@ -149,7 +149,7 @@ pub(crate) fn target(width: u32, height: u32, max_long_edge: u32) -> (u32, u32) 
 
 pub(crate) fn classify(raster: &Raster) -> ImageClass {
     let mut colors: HashSet<[u8; 4]> = HashSet::new();
-    for p in raster.rgba.chunks_exact(4) {
+    for p in raster.rgba.as_chunks::<4>().0 {
         colors.insert([p[0], p[1], p[2], p[3]]);
         if colors.len() > 256 {
             return ImageClass::Photo;

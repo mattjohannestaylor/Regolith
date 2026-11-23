@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Check the Linux packaging files against the icon generator and the licence files (3.7, DOD-9).
+
+    python3 packaging/linux/check_packages.py
+
+Standard library only. This checks the deliverables, not a built package: no cargo, dpkg-deb,
+rpmbuild, appimagetool or nix is required. Generated inputs (icons, notices) only have to be named,
+because they are not committed; the exact icon sizes are read from scripts/gen_icons.py itself.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
+LINUX = ROOT / "packaging" / "linux"
+
+SCRIPTS = ("build_deb.sh", "appimage.sh", "flake.nix", "regolith.spec")
+ALL_FILES = SCRIPTS + ("check_packages.py", "regolith.desktop", "README.md")
+
+# SIZES=(...), sizes = [ ... ], `for size in ...` and iconSizes = [ ... ] in the deliverables.
+SIZE_DECL = re.compile(
+    r"(?:SIZES|sizes|iconSizes|for size in)\s*=?\s*\(?\[?\s*([0-9]+(?:[\s,]+[0-9]+)*)"
+)
+
+# File names the packages must mention. The first three also have to exist in the repository;
+# THIRD_PARTY_NOTICES.md and libpdfium.so are generated or supplied by the packager.
+LICENSE_NAMES = (
+    "LICENSE-GPL-3.0-or-later",
+    "LICENSE-Inter.txt",
+    "PDFIUM-LICENSE.txt",
+    "THIRD_PARTY_NOTICES.md",
+    "libpdfium.so",
+)
+LICENSE_SOURCES = {
+    "LICENSE-GPL-3.0-or-later": ROOT / "LICENSE-GPL-3.0-or-later",
+    "LICENSE-Inter.txt": ROOT / "crates" / "app-ui" / "assets" / "fonts" / "LICENSE-Inter.txt",
+    "PDFIUM-LICENSE.txt": ROOT / "fixtures" / "pdf-corpus" / "PDFIUM-LICENSE.txt",
+}
+
+results: list[tuple[bool, str]] = []
+
+
+def check(ok: bool, message: str) -> None:
+    results.append((ok, message))
+    print(("PASS" if ok else "FAIL") + ": " + message)
+
+
+def read(path: pathlib.Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def load_generator():
+    """Import scripts/gen_icons.py so the sizes and names come from the generator, not a guess."""
+    path = ROOT / "scripts" / "gen_icons.py"
+    spec = importlib.util.spec_from_file_location("regolith_gen_icons", path)
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def declared_sizes(text: str) -> set[int]:
+    found: set[int] = set()
+    for match in SIZE_DECL.finditer(text):
+        found.update(int(number) for number in re.findall(r"\d+", match.group(1)))
+    return found
+
+
+def desktop_field(text: str, key: str) -> str | None:
+    for line in text.splitlines():
+        if line.startswith(key + "="):
+            return line.split("=", 1)[1].strip()
+    return None
+
+
+def main() -> int:
+    for name in ALL_FILES:
+        check((LINUX / name).is_file(), f"packaging/linux/{name} exists")
+
+    generator = load_generator()
+    if generator is None:
+        check(False, "scripts/gen_icons.py can be imported")
+        return finish()
+
+    # Where the generator writes; also the layout the packages must install.
+    expected = generator.outputs(LINUX / "icons")
+    scalable = generator.scalable_path(LINUX / "icons")
+    sizes = set(generator.SIZES)
+    check(bool(sizes) and len(sizes) == len(generator.SIZES), "the generator declares unique PNG sizes")
+    check(sizes == {size for size, _ in expected}, "gen_icons.outputs() covers its SIZES")
+    check(
+        all(
+            path.name == generator.NAME + ".png"
+            and path.parent.name == "apps"
+            and path.parent.parent.name == f"{size}x{size}"
+            and path.parent.parent.parent.name == "hicolor"
+            for size, path in expected
+        ),
+        "the generated PNG paths are hicolor/<size>x<size>/apps/regolith.png",
+    )
+    check(
+        scalable.name == generator.NAME + ".svg"
+        and scalable.parent.name == "apps"
+        and scalable.parent.parent.name == "scalable"
+        and scalable.parent.parent.parent.name == "hicolor",
+        "the generated scalable icon is hicolor/scalable/apps/regolith.svg",
+    )
+    check((ROOT / generator.SOURCE).is_file(), f"icon source {generator.SOURCE} exists")
+
+    desktop = read(LINUX / "regolith.desktop")
+    check(desktop_field(desktop, "Type") == "Application", "desktop entry is an Application")
+    check(desktop_field(desktop, "Icon") == generator.NAME, "desktop entry Icon matches gen_icons.NAME")
+    check(desktop_field(desktop, "Exec") == "regolith %F", "desktop entry launches regolith with files")
+
+    # Every packaging file that lists sizes must list exactly the generator's sizes, no more and no fewer.
+    for name in SCRIPTS:
+        text = read(LINUX / name)
+        found = declared_sizes(text)
+        check(found == sizes, f"{name} icon sizes match gen_icons.SIZES {sorted(sizes)} (found {sorted(found)})")
+        check("hicolor" in text and "regolith.desktop" in text, f"{name} installs the icons and desktop entry")
+
+    for name, needles in {
+        "build_deb.sh": ("set -euo pipefail", "DEBIAN/control", "Architecture:", "dpkg-deb", "/usr/bin/regolith"),
+        "regolith.spec": ("%build", "%install", "%files", "License:", "libpdfium.so"),
+        "appimage.sh": ("set -euo pipefail", "AppRun", "appimagetool", "usr/share/icons/hicolor"),
+        "flake.nix": ("devShells", "packages", "buildRustPackage", "cargoLock", "--features", "window"),
+    }.items():
+        text = read(LINUX / name)
+        for needle in needles:
+            check(needle in text, f"{name} contains {needle!r}")
+
+    check(os.access(LINUX / "build_deb.sh", os.X_OK), "build_deb.sh is executable")
+    check(os.access(LINUX / "appimage.sh", os.X_OK), "appimage.sh is executable")
+
+    # Licences and the PDFium library have to be named by the packaging files, not assumed.
+    all_text = "\n".join(read(LINUX / name) for name in ALL_FILES)
+    for name in LICENSE_NAMES:
+        check(name in all_text, f"packaging files name {name}")
+    for name, path in LICENSE_SOURCES.items():
+        check(path.is_file(), f"licence source {path.relative_to(ROOT)} exists")
+    notices_script = read(ROOT / "scripts" / "gen_notices.py")
+    check("THIRD_PARTY_NOTICES.md" in notices_script, "scripts/gen_notices.py writes THIRD_PARTY_NOTICES.md")
+    pdfium_backend = read(ROOT / "crates" / "pdf-core" / "src" / "pdfium_backend.rs")
+    check("REGOLITH_PDFIUM" in pdfium_backend and "libpdfium.so" in pdfium_backend,
+          "the loader uses REGOLITH_PDFIUM and libpdfium.so as documented")
+    check("REGOLITH_PDFIUM" in read(LINUX / "appimage.sh"), "AppRun exports REGOLITH_PDFIUM")
+    check("REGOLITH_PDFIUM" in read(LINUX / "flake.nix"), "the flake documents REGOLITH_PDFIUM")
+
+    return finish()
+
+
+def finish() -> int:
+    passed = sum(ok for ok, _ in results)
+    failed = len(results) - passed
+    print(f"\n{passed} checks passed, {failed} failed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

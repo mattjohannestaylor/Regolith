@@ -11,4 +11,5 @@ Each target asserts an invariant: no panic; the sanitizers' output passes their 
 query errors carry a position. A crash becomes a regression test in `crates/*/tests/` named after its
 requirement, and the input goes into the hostile corpus (AC-BLK-2).
 
-Status: written, not run (D54). The owner runs them on the owner's machine.
+Status: fuzzing needs `cargo-fuzz` and a long run; the agent's local runs use the built-in fuzz/soak tests in the
+workspace. D54 was revoked on 2026-11-22.

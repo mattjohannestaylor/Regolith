@@ -31,6 +31,151 @@ pub fn local_graph_command_spec() -> CommandSpec {
 /// The largest scale a view zooms to, so a small graph does not fill the view with one circle.
 const MAX_SCALE: f32 = 4.0;
 
+/// A rectangle in map pixels, used to keep graph labels from overlapping (owner item 3).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LabelRect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl LabelRect {
+    /// Whether two label boxes overlap. A one-pixel gap keeps neighbouring labels from touching.
+    pub fn intersects(self, other: Self) -> bool {
+        self.x < other.x + other.w + 1.0
+            && other.x < self.x + self.w + 1.0
+            && self.y < other.y + other.h + 1.0
+            && other.y < self.y + self.h + 1.0
+    }
+}
+
+/// Places as many labels as possible without overlap. Each node is `(screen_x, screen_y, radius)` and each width
+/// is the measured (or estimated) text width. For every label four positions are tried — right, left, above and
+/// below the node — and the first that fits is used. A label that cannot fit is omitted: a clean dot is better
+/// than an unreadable pile of text (owner item 3). Deterministic: nodes are visited in order.
+pub fn place_labels(
+    nodes: &[(f32, f32, f32)],
+    widths: &[f32],
+    height: f32,
+) -> Vec<Option<LabelRect>> {
+    let mut placed: Vec<LabelRect> = Vec::new();
+    let mut out = Vec::with_capacity(nodes.len());
+    for (i, &(x, y, r)) in nodes.iter().enumerate() {
+        let w = widths.get(i).copied().unwrap_or(60.0).max(1.0);
+        let gap = r + 5.0;
+        let candidates = [
+            LabelRect {
+                x: x + gap,
+                y: y - height / 2.0,
+                w,
+                h: height,
+            },
+            LabelRect {
+                x: x - gap - w,
+                y: y - height / 2.0,
+                w,
+                h: height,
+            },
+            LabelRect {
+                x: x - w / 2.0,
+                y: y - gap - height,
+                w,
+                h: height,
+            },
+            LabelRect {
+                x: x - w / 2.0,
+                y: y + gap,
+                w,
+                h: height,
+            },
+        ];
+        let choice = candidates
+            .into_iter()
+            .find(|rect| !placed.iter().any(|other| rect.intersects(*other)));
+        if let Some(rect) = choice {
+            placed.push(rect);
+        }
+        out.push(choice);
+    }
+    out
+}
+
+/// Pushes nodes that the force layout left too close apart, so circles in a dense cluster never merge into a blob
+/// (owner item 3). A few bounded relaxation passes are enough; the operation is deterministic and never moves a
+/// node more than the overlap it is resolving.
+pub fn separate_positions(positions: &mut Positions, min_distance: f32, passes: usize) {
+    for _ in 0..passes {
+        let mut moved = false;
+        for i in 0..positions.len() {
+            for j in i + 1..positions.len() {
+                let (a, b) = (positions[i].1, positions[j].1);
+                let mut dx = a.x - b.x;
+                let mut dy = a.y - b.y;
+                let mut d = dx.hypot(dy);
+                if d >= min_distance {
+                    continue;
+                }
+                if d < 1e-3 {
+                    // Coincident nodes: separate them along a deterministic axis derived from their indices.
+                    dx = (i % 3) as f32 - 1.0 + 0.1;
+                    dy = (j % 3) as f32 - 1.0 + 0.2;
+                    d = dx.hypot(dy);
+                }
+                let push = (min_distance - d) / 2.0;
+                let (ux, uy) = (dx / d, dy / d);
+                positions[i].1.x += ux * push;
+                positions[i].1.y += uy * push;
+                positions[j].1.x -= ux * push;
+                positions[j].1.y -= uy * push;
+                moved = true;
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+}
+
+/// Keeps node circles from merging in screen pixels, whatever the layout scale. `points` and `radii` are parallel;
+/// each point is moved only far enough to leave a four-pixel gap from its neighbour. Deterministic and bounded, so
+/// a dense hub stays readable without jitter (owner item 3).
+pub fn separate_screen_positions(points: &mut [(f32, f32)], radii: &[f32], passes: usize) {
+    for _ in 0..passes {
+        let mut moved = false;
+        for i in 0..points.len() {
+            for j in i + 1..points.len() {
+                let (ri, rj) = (
+                    radii.get(i).copied().unwrap_or(5.0),
+                    radii.get(j).copied().unwrap_or(5.0),
+                );
+                let need = ri + rj + 12.0;
+                let mut dx = points[i].0 - points[j].0;
+                let mut dy = points[i].1 - points[j].1;
+                let mut d = dx.hypot(dy);
+                if d >= need {
+                    continue;
+                }
+                if d < 1e-3 {
+                    dx = (i % 3) as f32 - 1.0 + 0.1;
+                    dy = (j % 3) as f32 - 1.0 + 0.2;
+                    d = dx.hypot(dy);
+                }
+                let push = (need - d) / 2.0;
+                let (ux, uy) = (dx / d, dy / d);
+                points[i].0 += ux * push;
+                points[i].1 += uy * push;
+                points[j].0 -= ux * push;
+                points[j].1 -= uy * push;
+                moved = true;
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+}
+
 /// One note as the graph needs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoteEntry {
@@ -278,6 +423,62 @@ impl Fit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlapping_labels_are_skipped_and_the_rest_are_placed() {
+        // Two nodes almost on top of each other: only one of their labels can be drawn.
+        let nodes = [
+            (100.0, 100.0, 6.0),
+            (104.0, 100.0, 6.0),
+            (400.0, 200.0, 6.0),
+        ];
+        let widths = [80.0, 80.0, 80.0];
+        let placed = place_labels(&nodes, &widths, 16.0);
+        assert!(
+            placed[2].is_some(),
+            "the isolated node's label must always be drawn"
+        );
+        let boxes: Vec<LabelRect> = placed.into_iter().flatten().collect();
+        for (i, a) in boxes.iter().enumerate() {
+            for b in boxes.iter().skip(i + 1) {
+                assert!(!a.intersects(*b), "{a:?} overlaps {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn separate_screen_positions_gives_every_circle_its_own_space() {
+        let mut points = [(500.0_f32, 300.0_f32); 8];
+        let radii = [8.0_f32; 8];
+        separate_screen_positions(&mut points, &radii, 60);
+        for i in 0..points.len() {
+            for j in i + 1..points.len() {
+                let d = (points[i].0 - points[j].0).hypot(points[i].1 - points[j].1);
+                assert!(d >= 19.9, "circles {i} and {j} are still {d:.1} px apart");
+            }
+        }
+    }
+
+    #[test]
+    fn separate_positions_pushes_a_collapsed_cluster_apart() {
+        let mut positions: Positions = ["a", "b", "c"]
+            .into_iter()
+            .map(|id| (id.to_string(), Point { x: 0.0, y: 0.0 }))
+            .collect();
+        separate_positions(&mut positions, 24.0, 12);
+        for i in 0..positions.len() {
+            for j in i + 1..positions.len() {
+                let a = positions[i].1;
+                let b = positions[j].1;
+                assert!(
+                    (a.x - b.x).hypot(a.y - b.y) >= 23.9,
+                    "{} and {} are still on top of each other",
+                    positions[i].0,
+                    positions[j].0
+                );
+            }
+        }
+    }
 
     fn link(target: Option<&str>, text: &str, kind: LinkKind) -> LinkTo {
         LinkTo {

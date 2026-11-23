@@ -13,7 +13,11 @@ pub mod contract;
 #[cfg(feature = "hayro")]
 mod hayro_backend;
 mod json;
+#[cfg(feature = "krilla")]
+mod krilla_writer;
 mod logic;
+#[cfg(feature = "pdfium")]
+mod pdfium_backend;
 pub mod writer;
 
 pub use contract::*;
@@ -24,3 +28,7 @@ pub use writer::{
 
 #[cfg(feature = "hayro")]
 pub use hayro_backend::HayroBackend;
+#[cfg(feature = "krilla")]
+pub use krilla_writer::{FontFile, KrillaFonts, KrillaWriter};
+#[cfg(feature = "pdfium")]
+pub use pdfium_backend::PdfiumBackend;

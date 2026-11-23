@@ -559,6 +559,12 @@ pub fn neighbour_daily_note(
     crate::dates::neighbour(settings, existing, from, direction)
 }
 
+/// Path of the weekly note for the ISO week containing `date`, named `YYYY-Www.md` under `Weekly/`
+/// (item 15). Pure: it never touches the disk. Implemented in `src/dates.rs`.
+pub fn weekly_note_path(date: CivilDate) -> Result<VaultPath, VaultError> {
+    crate::dates::weekly_path(date)
+}
+
 /// Values for template variables (REQ-TPL-2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TemplateContext {

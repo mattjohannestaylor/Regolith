@@ -5,6 +5,213 @@ per-version record is `HANDOFF.md` and `DECISIONS.md`; this file starts there an
 
 ## Unreleased
 
+## 0.4.0 - 2026-11-22
+
+D54 is revoked: cargo, the tests, formatting, clippy, the licence and architecture checks and the screenshot tests run
+in this environment, and the results are in `Logs/`. This release completes the code work that was still possible
+without a person at a window. It starts from the 0.3.43 zip and fixes what the first full run showed.
+
+A headless sway (Wayland) harness (D137) now lets this environment *see and drive* the real window: the app runs in a
+private headless compositor, keys are sent with `wtype` and PNGs are captured with `grim` into
+`Logs/<run>/wayland-screenshots/`. It is opt-in (`--features wayland-capture`) because it needs sway, grim, wtype and a
+window-enabled app binary; the normal suite stays headless. `scripts/install_headless_sway.sh` installs sway without
+root, `scripts/wayland_capture.py` drives a custom session and the integrated test asserts the window drew and a key
+changed it. Visual inspection of the notes, dark/light theme, formatting toolbar, search, palette, slash menu and graph
+was done on 2026-11-22; that is developer inspection, not a substitute for the person-at-window checks in
+`UNFINISHED_WORK.md`.
+
+### Fixed
+
+- The first all-features build: `crates/app-ui/src/textbox.rs` now imports `AppContext`, so `cx.new` resolves.
+- JPEG XL output (`crates/media/src/batch.rs`): libjxl's `encode` assumes three channels, but a `Raster` is RGBA, so
+  encoding failed with "the encoder API is used in an incorrect way". The frame now declares four channels and uses
+  `encode_frame`; the all-features unit test passes.
+- The Appearance and PDF bars, graph filters and overlays compile and draw; see below.
+- The screenshot harness is deterministic again: `capture_vault_pages_with` now passes a fixed light/dark theme
+  (`LaunchOptions::theme_override`) instead of reading the developer's saved theme, accent and high-contrast setting.
+  A saved dark preference had made the "light frame" assertion fail (mean brightness 34). The headless sway harness
+  also gives the app its own `XDG_STATE_HOME` and seeds a light theme, so exercising it no longer writes a dark
+  preference into the real state folder (D137).
+- Clippy with `-D warnings` is clean with and without `--all-features`. Fixed the tools' new lints in the graph filter,
+  the media, PDF and app-ui chunk loops, the print and PDF bars, the bundled font search and the editor's `map_or`.
+- `crates/render-diagrams/src/inter_widths.rs` regenerated: the generator writes six advances per line but the committed
+  file still had one, so `test_the_committed_table_is_what_the_fonts_give` failed. Regenerating alone was not enough —
+  `cargo fmt --all` put the entries back one per line — so the generator now emits `#[rustfmt::skip]` on both tables.
+  The 784 advances (and the two fonts) are unchanged; `gen_inter_widths.py --check` passes after formatting.
+- `crates/editor-engine/src/a11y.rs`: a unit test expected three 100-character runs for a 200-character line; the
+  implementation and `run_position` in the same file give two. The arithmetic in that assertion was corrected (see
+  DECISIONS.md); the bounds and word-start assertions are unchanged.
+- `cargo-deny` installed and `check-licenses.sh` actually run. It found RUSTSEC-2026-0592 in `url` 2.5.8 (stack
+  overflow in `Url::origin()` on nested `blob:` URLs); `cargo update -p url --precise 2.5.9` fixed it instead of
+  ignoring the advisory. The result is "advisories ok, bans ok, licenses ok, sources ok".
+
+### Added
+
+- **GUI defects found by looking at the window (D137).** A zoomed review of the headless-sway captures found four
+  faults, all fixed: (1) the graph's fixed 960x640 map surface was pinned to the top-left of a short panel, so a
+  one-node local graph drew below the visible area and the canvas looked blank — the surface is now centred;
+  (2) the graph header overflowed on a 1280px window, hiding Close and Filters — it now wraps;
+  (3) a text-box overlay stayed open on top of the graph — `open_graph` closes it;
+  (4) the capture harness lost key chords and left overlays open, producing misleading pictures — keys are now
+  log-verified with retries, and the harness no longer depends on the unreliable virtual Escape.
+  The PDF viewer was also inspected with a downloaded `libpdfium.so`: `sample.pdf` renders its page and toolbar;
+  see `Logs/review/22-pdf-page.png`. A custom `zwlr_virtual_pointer_v1` client and `wlrctl` created pointer events
+  that never reached GPUI, so D138 adds a second opt-in harness that enables Xwayland, runs GPUI on its X11 backend
+  and drives the window with `xdotool` XTEST (`scripts/x11_capture.py`, feature `x11-capture`, integrated test
+  `crates/app-ui/tests/x11_capture.rs`). It exercises the Appearance bar, file-tree clicks, graph filters/pan/zoom
+  and PDF text selection; evidence is `Logs/review/24-appearance-bar.png` to `32-pdf-text-selection.png`. Function keys
+  arrive as `alt-fN` under Xwayland, so rename is still not automated; see `progress.md` for the full list.
+
+### Fixed after the first GUI review
+
+- `ctrl-c` in a note was shadowed by the app's global PDF-copy binding (D139): GPUI gives contextless bindings the
+  depth of the whole context stack and prefers the later registration, so the editor's context-scoped Copy lost.
+  Editor keys are now registered last; Undo, Redo and Copy resolve to zorite actions and the clipboard receives the
+  selected text. The PDF binding still works when no editor is focused. The new opt-in XTEST test failed before the
+  fix and passes after (`Logs/x11fix-230730/`). Editing, undo, redo, autosave, clipboard copy and paste are now
+  inspected (`ctrl-v` resolves to `zorite_editor::Paste`); see `progress.md` C6 and `Logs/review/33-editing-typed.png`
+  to `38-pdf-copy-after-fix.png` and `45-editor-replaced.png`–`46-editor-paste.png`.
+
+- **A full VCS snapshot could record the wrong text (D141).** The temporary index was seeded from a copy of the
+  real `.git/index`; because snapshots never write that index, a note rewritten with the same length inside the
+  index's mtime second made `git add -A` trust the stale stat cache and stage the old blob. Full scans now start
+  from an empty temporary index, so git hashes the working files; the user's index is still untouched. The new
+  deterministic test `req_git_2_a_full_snapshot_hashes_the_working_text_when_the_stat_cache_is_stale` failed with
+  the old code and passes now, and the previously flaky chain test is stable (8 VCS reruns, 2 full workspace runs).
+
+- **Print verified end-to-end in the container (D140).** The opt-in harness now starts a private D-Bus session and
+  the system's `xdg-desktop-portal(-gtk)` after sway's Xwayland is up, drives the real GTK folder chooser with XTEST
+  and confirms the written PDF. `Ctrl+L` takes the absolute destination, Return navigates and a click on Select
+  confirms; the app logs `print wrote .../Rich_blocks.pdf` and `pdfinfo` reports A4 / 1 page / title "Rich blocks".
+  No host bus or desktop is used. `--scenario print` implies `--portal`; the test
+  `a_print_dialog_writes_a_pdf_through_the_xdg_portal` asserts the dialog screenshots, the log and a real `%PDF-`
+  file. Held-Return XTEST also makes quick-switcher Enter and slash-menu block insertion repeatable, and an Outline
+  click in Welcome.md scrolls to the chosen heading. The two callout fold keys were also exercised on a seeded
+  callout note: `ctrl-alt-o`/`ctrl-alt-c` write `+`/`-` into the header and change the render. Evidence:
+  `Logs/review/39-print-folder-dialog.png` to `49-callout-collapsed.png` and `Rich_blocks.print.pdf`.
+
+- **PDF highlights and outline (REQ-PDF-2, REQ-PDF-4, D14).** `crates/app-ui/src/pdfannotations.rs` loads and atomically
+  writes `file.pdf.annotations.json` next to the PDF; the PDF itself is never changed. The PDF header has Highlight and
+  Outline buttons, saved rectangles are drawn on their pages, an outline entry jumps to its page, and a highlight can be
+  removed. Acceptance: `req_pdf_2_b_a_highlight_is_kept_in_a_sidecar_and_never_written_into_the_pdf`.
+- **Appearance: `auto` and an accent colour (REQ-SET-2, D136).** `themepref.rs` reads and writes `light`, `dark` or
+  `auto`; the window observes `Window::appearance` and follows the system while the mode is `auto`. `--dark` forces
+  dark for one run without saving. The Appearance bar offers the three modes, the built-in themes' accent colours,
+  "Default" and a high-contrast switch (REQ-VIS-5). Tests: `req_set_2_auto_follows_the_system_and_a_saved_light_or_dark_wins`,
+  `req_set_2_a_the_colour_selector_offers_the_built_in_themes_and_an_accent`.
+- **Print command (REQ-CMD-6, D126).** `ctrl-alt-p` builds the pages from the open note, uses the bundled krilla writer
+  (with the minimal writer as fallback), asks for a folder and writes the PDF there. The print writer is no longer dead code.
+- **Graph text and tag filters (D95).** The graph header has a Filters button showing two `TextBox`es; a name filter and
+  a comma-separated tag filter change the graph as you type, and Escape closes the row. Acceptance:
+  `req_grph_1_a_the_text_and_tag_boxes_filter_the_graph_by_name_and_tag`.
+- **The text-box screens (D121, REQ-SRCH-6, REQ-SRCH-10, REQ-CMD-2, REQ-CMD-3).** Search (`ctrl-shift-f`), quick switcher
+  (`ctrl-p`), command palette (`ctrl-shift-p`), slash menu (`ctrl-alt-i`) and a formatting toolbar/bubble (`ctrl-alt-b`)
+  now draw. `crates/app-ui/src/overlays.rs` holds the pure rows and Up/Down navigation; search results jump to the
+  exact byte in the note. The registry lists all of these commands.
+- **Linux packages (DOD-9).** `packaging/linux/` has a deb script, an rpm spec, an AppImage script and a Nix flake, each
+  installing the desktop entry, generated icons and licences, with PDFium supplied separately. `check_packages.py`
+  verifies the scripts against the icon generator and licence sources.
+- **D54 removed** from `AGENTS.md`, `README.md`, `DECISIONS.md`, `HANDOFF.md`, `fuzz/README.md` and the "Commands" block.
+  Historical "written, not compiled" lines in older changelog entries are records, not instructions.
+
+### Not verified here
+
+The 16 requirement stubs still fail on purpose (goldens, benchmarks, corpora and a person at a window), and the
+acceptance criteria that need a running window, a screen reader, a real vault or a separate CI host are still open;
+`UNFINISHED_WORK.md` lists them. The all-features test run's portal test needs a session bus, so the workspace test
+suite is run with default features as `AGENTS.md` specifies. PDFium's library is not in the repository, so its pages
+were not exercised here.
+
+## 0.3.43 - 2026-11-17
+
+The five builds the owner ordered on 2026-11-17: the text box, PDFium, the screen-reader connection point, the Inter font and
+the krilla print writer (D120 to D126; D131 to D135 record how). Written from the published source of each dependency
+and from code in this repository that already compiles against the same GPUI, and **not compiled and not run** (D54):
+the owner's run is the first check of all of it. The new dependencies (`pdfium-render` 0.9, `krilla` 0.8, `ttf-parser`)
+are not in `Cargo.lock` yet; cargo adds them on the first run, and `check-licenses.sh` will say whether their licenses pass.
+
+### Added
+
+- **A text box (D121, D132).** `crates/app-ui/src/textbox.rs`: the window's own editor with its line breaks taken away, so
+  typing, selection, copy, paste, undo and input methods are the same code as in a note. Enter, Escape, Up and Down are taken
+  before the editor sees them and sent to the view that holds the box (`TextBoxEvent`). Test: `req_cmd_2_a` (`one_line`).
+- **PDF text, search, selection, links and passwords with PDFium (D120, D131).** `crates/pdf-core/src/pdfium_backend.rs`
+  implements the backend contract on `pdfium-render`: pages drawn at any zoom, the text layer (one run per line segment,
+  rectangles from the top left), the outline, links and password errors. The library is looked for in `REGOLITH_PDFIUM`, next
+  to the program, in the current folder and in the system's folders; when it is not found the reason is logged and the hayro
+  backend is used, as before. In the viewer: `ctrl-f` opens a Find bar with the text box (typing searches, Enter and Up or Down
+  step, Escape closes), every find is coloured and the current one is stronger, dragging selects text, `ctrl-c` copies it, and a
+  click on a link follows it (a link inside the file scrolls to its page; web and mail addresses open in the system's program;
+  any other scheme is ignored). The pure parts are in `pdf-core` (`caret_at_point`, `selected_text`, `link_at_point`) and
+  `PdfView` (`search`, `step_hit`, `begin_selection`, `extend_selection`, `selected_text`, `link_at`, `page_top`).
+  Tests: `req_pdf_2_a` to `req_pdf_2_c` (pdf-core), `req_pdf_2_e` to `req_pdf_2_g` (app-ui), and one inside the backend
+  (built with `--features pdfium`).
+- **A screen reader can read the editor (D123, D135, patch `regolith-a11y`).** `crates/editor-engine/src/a11y.rs` and a new
+  patch file: the editor's root is now a multi-line text input node with one text run per at most 100 characters of a line,
+  the selection on the node, and the read-only flag. The window hands it a function (`RootView::a11y_provider`) that asks the
+  session for the shown lines and the selection (`editor-ui`: `access_text`); the text box reads its own text. The function is
+  called only when an assistive technology is connected. The runs have no bounds yet. Tests: six inside the engine module,
+  `req_ed_8` (editor-ui, `--features window`).
+- **The Inter font ships with the app (D125, D133).** Inter 4.1 (Regular, Bold, Italic, Bold Italic; SIL OFL 1.1) in
+  `crates/app-ui/assets/fonts/`, added to the window's text system, and served to GPUI's SVG renderer through the
+  application's asset source (at the two paths it loads fonts from). The HTML layout measures text with Inter's advance
+  widths (`crates/render-diagrams/src/inter_widths.rs`, made by `scripts/gen_inter_widths.py`, which `--check` verifies)
+  instead of 0.52 em for every character, which is what made a bold run overlap the word after it, and its SVG names
+  `Inter` first. The print pipeline wraps with the same widths. The notices list Inter. Tests: three in `html.rs`,
+  `scripts/test_gen_inter_widths.py`, two in `scripts/test_gen_notices.py`.
+- **The print writer on krilla (D126, D134).** `crates/pdf-core/src/krilla_writer.rs`: `KrillaWriter`, the print pipeline's
+  writer with real embedded fonts. Text is split where the face changes and each part is drawn with the first face that has
+  its characters (Inter, then fallback faces). `bundled.rs::print_writer` builds it from Inter and the system's fonts and
+  falls back to Inter alone and then to the minimal writer. **No print command calls it yet** (REQ-CMD-6 is not wired).
+  Tests: five inside the module (built with `--features krilla`).
+
+### Changed
+
+- `PdfWriteError` has a new variant, `Backend(String)`.
+- The print pipeline's `wrap` measures with Inter's widths and the unused space constant is gone.
+- `scripts/gen_notices.py` adds a "Bundled with the app" section.
+
+### Not done
+
+- Highlighting a selection as an annotation, and an outline panel, for PDFs.
+- The graph's text and tag filters (the text box now exists), the search panel, the quick switcher, the command palette, a print
+  command, and the user colour selector.
+- PDFium's library file has to be obtained and placed by the owner (see HANDOFF.md); it is not in the repository.
+
+## 0.3.42 - 2026-11-17
+
+A patch release for the owner's 0.3.41 run. Written, not compiled, not run by the authoring session (D54), except the
+notices lookup, which was run against the real 82 crates.
+
+### Run of 0.3.41 (the owner's logs, git `d2da0272`, 0 changed paths)
+
+- `check_arch.py`: exit 0, 23 crates. `check-licenses.sh`: exit 0; its only warnings are the duplicate-version notices that
+  the 0.3.39 log already had.
+- `cargo test -p regolith-markdown-app-ui --features screenshots --test screenshots`: 2 passed in 107.5 s. The app-ui library
+  compiled with no warnings, so the window code of 0.3.41 (theme memory, the header change) compiles; the app crate and the
+  test targets were not part of that build.
+- The Queries screenshot reads "text · due · name": the header names only the columns the rows show (D127).
+- `test_gen_notices.py` (12 tests) and `test_gen_icons.py` (3 tests): pass.
+- The tree that was tested is 0.3.41 plus `rustfmt` in four files (line wrapping only); 0.3.42 is built on it.
+- `gen_notices.py`: no exit code in its log. The owner pressed Ctrl-C after about seven minutes of no output.
+- **Not known:** whether clippy (either feature set), `cargo test`, `cargo check` and `gen_icons.py` pass on 0.3.41. Their logs
+  are not in the archive: the command block did not set `REGOLITH_RUN`, so each command was a run of its own, and the logger
+  keeps only the newest five run folders. `gen_icons.py` was never reached.
+
+### Changed
+
+- **`gen_notices.py` shows progress and keeps what it fetched (D124).** It prints a line for each crate it looks up, as it
+  finishes, and a count of web requests at the end. Everything fetched, including "not there", is kept in
+  `target/notices-cache/`, so Ctrl-C (which now exits with 130 and writes nothing) and running again carries on, and crates
+  from the same repository share their lookups. A busy server is waited for as long as it asks (`Retry-After`, at most 30 s);
+  `GITHUB_TOKEN`, when set, is sent to GitHub's file host to raise its limit. Twelve crates are looked up at a time.
+- **It asks for fewer files.** Eight of the sixteen file names it guessed per license never matched on the 72 crates fetched,
+  so they are gone (`NOTICE` stays, because Apache-2.0 asks for it; `UNLICENSE` is tried only for crates that declare it).
+  On the 82 crates that stopped 0.3.39 the result is unchanged (72 fetched, 10 standard text, none unresolved), with 1152 web
+  requests instead of 2824, 45 s from the authoring sandbox on a cold cache, and 0 requests and 0 s on a second run.
+  Eighteen unit tests (six new: the cache, errors not being kept, the pause, which crates are looked up, the progress line).
+- **`AGENTS.md` carries the command block written out**, with the `REGOLITH_RUN` line, so it is copied and not remembered.
+
 ## 0.3.41 - 2026-11-17
 
 The owner's decisions of 2026-11-16 (D117 to D129), and the part of them that could be written and checked without the

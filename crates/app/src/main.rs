@@ -103,18 +103,15 @@ fn main() {
         }
     };
 
-    // A theme saved by switching in the window (`ctrl-alt-t`) is the start theme; `--dark` still wins (D112).
-    #[cfg(feature = "window")]
-    let dark = regolith_markdown_app_ui::starts_dark(
-        dark,
-        regolith_markdown_app_ui::saved_theme().as_deref(),
-    );
-
+    // The saved mode (light, dark or auto) and the system appearance decide the start theme in the
+    // window; `--dark` forces dark for this run without changing the saved choice (D112, REQ-SET-2).
     #[cfg(feature = "window")]
     regolith_markdown_app_ui::run_window(
         regolith_markdown_app_ui::LaunchOptions {
             vault_root: root,
             dark,
+            force_dark: dark,
+            theme_override: None,
             log_dir,
         },
         instance,

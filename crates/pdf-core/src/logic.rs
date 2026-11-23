@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use crate::contract::{
-    Annotation, AnnotationKind, FitMode, PageCache, PageImage, PageKey, PdfError, PdfLink, RectF,
-    TextRun,
+    Annotation, AnnotationKind, FitMode, PageCache, PageImage, PageKey, PageLink, PdfError,
+    PdfLink, RectF, TextRun,
 };
 use crate::json::{self, Json, quote};
 
@@ -123,6 +123,94 @@ pub(crate) fn selection(runs: &[TextRun], range: Range<usize>) -> Vec<RectF> {
         }
     }
     out
+}
+
+/// The caret position nearest to a point of the page: a character offset into the concatenated texts of the runs,
+/// for a point in points from the top left (REQ-PDF-2). The run the point is level with is used; when none is, the
+/// nearest line, and on a line the nearest edge of a character. `None` when the page has no text.
+pub(crate) fn caret_at(runs: &[TextRun], x: f32, y: f32) -> Option<usize> {
+    // (vertical distance, horizontal distance, offset of the run's first character, the run, its length)
+    let mut best: Option<(f32, f32, usize, &TextRun, usize)> = None;
+    let mut offset = 0usize;
+    for run in runs {
+        let len = run.text.chars().count();
+        if len > 0 {
+            let top = run.rect.y;
+            let bottom = run.rect.y + run.rect.height;
+            let dy = if y < top {
+                top - y
+            } else if y > bottom {
+                y - bottom
+            } else {
+                0.0
+            };
+            let left = run.rect.x;
+            let right = run.rect.x + run.rect.width;
+            let dx = if x < left {
+                left - x
+            } else if x > right {
+                x - right
+            } else {
+                0.0
+            };
+            let better = match &best {
+                None => true,
+                Some((best_dy, best_dx, ..)) => dy < *best_dy || (dy == *best_dy && dx < *best_dx),
+            };
+            if better {
+                best = Some((dy, dx, offset, run, len));
+            }
+        }
+        offset += len;
+    }
+    let (_, _, start, run, len) = best?;
+    let per = run.rect.width / len as f32;
+    let index = if per > 0.0 {
+        ((x - run.rect.x) / per).round().clamp(0.0, len as f32) as usize
+    } else {
+        0
+    };
+    Some(start + index)
+}
+
+/// The text of a character range of the runs, as it is copied (REQ-PDF-2): a line break where the next run starts
+/// below the middle of the one before it, a space where it is on the same line.
+pub(crate) fn selected_text(runs: &[TextRun], range: Range<usize>) -> String {
+    if range.start >= range.end {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut offset = 0usize;
+    let mut previous: Option<&TextRun> = None;
+    for run in runs {
+        let len = run.text.chars().count();
+        let (s, e) = (offset, offset + len);
+        offset = e;
+        let (a, b) = (range.start.max(s), range.end.min(e));
+        if a >= b || len == 0 {
+            continue;
+        }
+        if let Some(prev) = previous {
+            if run.rect.y > prev.rect.y + prev.rect.height * 0.5 {
+                out.push('\n');
+            } else {
+                out.push(' ');
+            }
+        }
+        out.extend(run.text.chars().skip(a - s).take(b - a));
+        previous = Some(run);
+    }
+    out
+}
+
+/// The link whose rectangle holds a point of the page, in points from the top left (REQ-PDF-2).
+pub(crate) fn link_at(links: &[PageLink], x: f32, y: f32) -> Option<&PageLink> {
+    links.iter().find(|link| {
+        let rect = match link {
+            PageLink::Internal { rect, .. } | PageLink::External { rect, .. } => rect,
+        };
+        x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height
+    })
 }
 
 fn lower(c: char) -> char {

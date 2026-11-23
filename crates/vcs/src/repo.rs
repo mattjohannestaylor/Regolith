@@ -322,12 +322,13 @@ impl Repo {
             }
             paths.len()
         } else {
-            // Start from a copy of the real index so that git's stat cache saves rehashing, then let
-            // `add -A` bring it in line with the working tree. Only the copy is written.
-            let real = self.git_dir.join("index");
-            if let Ok(bytes) = std::fs::read(&real) {
-                std::fs::write(tmp, bytes).map_err(|e| VcsError::Io(e.to_string()))?;
-            }
+            // Use an empty index, not a copy of the real one. The real index belongs to the user and is
+            // never written by a snapshot (commits use a temporary index), so its stat cache can be stale:
+            // if a note is rewritten with the same size within the index's mtime second, `git add -A`
+            // trusts that cache and stages the OLD blob, and a snapshot silently records the wrong text.
+            // Seeding from an empty index makes git hash every file; only the temporary index is written,
+            // so the user's staged version and the real index are still left alone (REQ-GIT-2).
+            let _ = std::fs::remove_file(tmp);
             let out = self.git().env("GIT_INDEX_FILE", tmp.as_os_str()).run(&[
                 "add",
                 "-A",

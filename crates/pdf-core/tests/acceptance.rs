@@ -10,10 +10,11 @@
 //! `docs/contributor/interfaces/pdf-core.md`.
 
 use regolith_markdown_pdf_core::{
-    Annotation, AnnotationKind, FitMode, PageImage, PageKey, PdfError, PdfLink, RectF, TextRun,
-    annotations_from_json, annotations_to_json, find_in_text_layer, fit_zoom, format_pdf_link,
-    group_references_by_page, new_page_cache, next_annotation_id, parse_pdf_link,
-    quote_with_backlink, selection_rects, sidecar_path, visible_pages,
+    Annotation, AnnotationKind, FitMode, PageImage, PageKey, PageLink, PdfError, PdfLink, RectF,
+    TextRun, annotations_from_json, annotations_to_json, caret_at_point, find_in_text_layer,
+    fit_zoom, format_pdf_link, group_references_by_page, link_at_point, new_page_cache,
+    next_annotation_id, parse_pdf_link, quote_with_backlink, selected_text, selection_rects,
+    sidecar_path, visible_pages,
 };
 
 // ---- REQ-PDF-1: virtualization, fit, text-layer geometry ---------------------------------------------
@@ -597,4 +598,191 @@ fn req_pdf_2_a_backend_is_chosen_behind_the_trait() {
         backend.open(b"LOCKED", Some("pw")).is_ok(),
         "the password opens it"
     );
+}
+
+// ---- REQ-PDF-2: a point, a selection and a link on a page ---------------------------------------------
+
+#[test]
+fn req_pdf_2_a_a_point_maps_to_the_nearest_caret_position_in_the_text_layer() {
+    let layer = layer(); // 10 points a character: "hello world" 10..120 at y 0, "foo bar" 10..80 at y 20, "Hello" at y 40
+    assert_eq!(caret_at_point(&layer, 10.0, 5.0), Some(0));
+    assert_eq!(
+        caret_at_point(&layer, 52.0, 5.0),
+        Some(4),
+        "4.2 characters in rounds down"
+    );
+    assert_eq!(
+        caret_at_point(&layer, 58.0, 5.0),
+        Some(5),
+        "4.8 characters in rounds up"
+    );
+    assert_eq!(
+        caret_at_point(&layer, 500.0, 5.0),
+        Some(11),
+        "past the end of the line"
+    );
+    assert_eq!(
+        caret_at_point(&layer, -50.0, 5.0),
+        Some(0),
+        "before the start of the line"
+    );
+    assert_eq!(
+        caret_at_point(&layer, 30.0, 25.0),
+        Some(11 + 2),
+        "the second run starts at offset 11"
+    );
+    assert_eq!(
+        caret_at_point(&layer, 30.0, 14.0),
+        Some(2),
+        "between lines: the nearer one, here the first"
+    );
+    assert_eq!(
+        caret_at_point(&layer, 30.0, 17.0),
+        Some(11 + 2),
+        "and here the second"
+    );
+    assert_eq!(
+        caret_at_point(&[], 10.0, 10.0),
+        None,
+        "a page with no text has no caret"
+    );
+}
+
+#[test]
+fn req_pdf_2_b_selected_text_has_line_breaks_between_lines_and_spaces_within_one() {
+    let layer = layer();
+    assert_eq!(selected_text(&layer, 6..11), "world");
+    assert_eq!(
+        selected_text(&layer, 6..14),
+        "world\nfoo",
+        "across two lines"
+    );
+    assert_eq!(selected_text(&layer, 3..3), "", "an empty range");
+    let one_line = vec![run("ab", 0.0, 0.0, 20.0), run("cd", 30.0, 0.0, 20.0)];
+    assert_eq!(
+        selected_text(&one_line, 0..4),
+        "ab cd",
+        "two runs on one line"
+    );
+}
+
+#[test]
+fn req_pdf_2_c_a_click_finds_the_link_whose_rectangle_it_is_in() {
+    let links = vec![
+        PageLink::Internal {
+            rect: RectF {
+                x: 10.0,
+                y: 10.0,
+                width: 50.0,
+                height: 20.0,
+            },
+            page: 3,
+        },
+        PageLink::External {
+            rect: RectF {
+                x: 100.0,
+                y: 10.0,
+                width: 40.0,
+                height: 10.0,
+            },
+            url: "https://example.org".to_string(),
+        },
+    ];
+    assert!(matches!(
+        link_at_point(&links, 20.0, 15.0),
+        Some(PageLink::Internal { page: 3, .. })
+    ));
+    assert!(matches!(
+        link_at_point(&links, 110.0, 12.0),
+        Some(PageLink::External { .. })
+    ));
+    assert!(link_at_point(&links, 0.0, 0.0).is_none());
+    assert!(link_at_point(&[], 20.0, 15.0).is_none());
+}
+
+// ---- REQ-PDF-2: page editing over the backend trait (item 17) -----------------------------------------------
+
+/// Editing is a contract method, not a PDFium call in the window: a backend that cannot edit says `Unsupported`,
+/// and one that can rotate and save round-trips the bytes without the UI knowing which backend it has.
+#[test]
+fn req_pdf_2_page_editing_sits_behind_the_backend_trait() {
+    use regolith_markdown_pdf_core::{PdfBackend, PdfDocument, PdfError};
+
+    struct ReadOnly;
+    impl PdfBackend for ReadOnly {
+        fn name(&self) -> String {
+            "read-only".into()
+        }
+        fn open(&self, _: &[u8], _: Option<&str>) -> Result<Box<dyn PdfDocument>, PdfError> {
+            Ok(Box::new(ReadOnlyDoc))
+        }
+    }
+    struct ReadOnlyDoc;
+    impl PdfDocument for ReadOnlyDoc {
+        fn page_count(&self) -> usize {
+            1
+        }
+        fn page_size(&self, _: u32) -> Option<(f32, f32)> {
+            Some((200.0, 200.0))
+        }
+        fn render(
+            &self,
+            _: u32,
+            _: f32,
+        ) -> Result<regolith_markdown_pdf_core::PageImage, PdfError> {
+            Err(PdfError::Unsupported("no renderer".into()))
+        }
+        fn text_layer(&self, _: u32) -> Result<Vec<regolith_markdown_pdf_core::TextRun>, PdfError> {
+            Ok(Vec::new())
+        }
+        fn outline(&self) -> Vec<regolith_markdown_pdf_core::OutlineItem> {
+            Vec::new()
+        }
+        fn links(&self, _: u32) -> Vec<regolith_markdown_pdf_core::PageLink> {
+            Vec::new()
+        }
+    }
+    let read_only: Box<dyn PdfBackend> = Box::new(ReadOnly);
+    let mut doc = read_only.open(b"%PDF-1.7", None).expect("opens");
+    assert!(matches!(
+        doc.rotate_page(0, 90),
+        Err(PdfError::Unsupported(_))
+    ));
+    assert!(matches!(doc.save_bytes(), Err(PdfError::Unsupported(_))));
+
+    struct Editable;
+    impl PdfDocument for Editable {
+        fn page_count(&self) -> usize {
+            1
+        }
+        fn page_size(&self, _: u32) -> Option<(f32, f32)> {
+            Some((200.0, 200.0))
+        }
+        fn render(
+            &self,
+            _: u32,
+            _: f32,
+        ) -> Result<regolith_markdown_pdf_core::PageImage, PdfError> {
+            Err(PdfError::Unsupported("no renderer".into()))
+        }
+        fn text_layer(&self, _: u32) -> Result<Vec<regolith_markdown_pdf_core::TextRun>, PdfError> {
+            Ok(Vec::new())
+        }
+        fn outline(&self) -> Vec<regolith_markdown_pdf_core::OutlineItem> {
+            Vec::new()
+        }
+        fn links(&self, _: u32) -> Vec<regolith_markdown_pdf_core::PageLink> {
+            Vec::new()
+        }
+        fn rotate_page(&mut self, page: u32, degrees: i32) -> Result<(), PdfError> {
+            assert_eq!((page, degrees), (0, 90));
+            Ok(())
+        }
+        fn save_bytes(&self) -> Result<Vec<u8>, PdfError> {
+            Ok(b"%PDF-1.7 edited".to_vec())
+        }
+    }
+    let mut editable: Box<dyn PdfDocument> = Box::new(Editable);
+    editable.rotate_page(0, 90).expect("rotates");
+    assert_eq!(editable.save_bytes().unwrap(), b"%PDF-1.7 edited");
 }

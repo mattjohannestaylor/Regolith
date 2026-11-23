@@ -12,6 +12,7 @@
 pub mod contract;
 mod display;
 pub mod html;
+mod inter_widths;
 #[cfg(feature = "mermaid")]
 mod mermaid_backend;
 mod service;
@@ -20,6 +21,7 @@ pub use contract::*;
 pub use display::{display_size, rasterize_for_display};
 pub use html::{
     DrawOp, Face, HtmlDocument, HtmlElement, HtmlLayout, HtmlNode, HtmlRenderer, OwnLayout,
+    glyph_em,
 };
 
 #[cfg(feature = "mermaid")]

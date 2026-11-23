@@ -1,5 +1,13 @@
 # Blocks: charts, drawings, formatted text and queries
 
+## Blocks in the window
+
+The cards described here are drawn live in the editor. A **query** card's rows are clickable: a
+row opens its note at the right heading or line, and a task row's checkbox toggles the task with a
+verified edit that is saved to the source note. Results are exposed to screen readers as a list or
+a table with their row and column counts announced. A block that cannot be drawn shows an alert
+card with the reason; it never takes over the note. The status line reports what a click did.
+
 A block is a fenced code block whose first word is one of these. In the editor it is drawn in place of its text
 while the cursor is elsewhere; put the cursor inside it to edit the text. Nothing is ever written into your note
 except what you type: the drawing is made from the text each time. Other editors show the text as code.

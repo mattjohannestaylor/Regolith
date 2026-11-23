@@ -34,6 +34,7 @@
 
 pub mod bidi;
 pub mod syntax;
+pub mod vim;
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -50,7 +51,9 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
+mod a11y;
 mod markdown_syntax;
+pub use a11y::{A11yProvider, A11yText, RUN_CHARS, position_in};
 pub use markdown_syntax::{AlertIcons, MathAlign, PropertyIconFn, SyntaxStyle};
 
 mod tables;
@@ -783,6 +786,8 @@ pub struct EditorState {
     /// without its fold character, see [`callout_key`]. A callout with no entry uses its marker in the note.
     callout_folds: std::collections::HashMap<String, bool>,
     focus_handle: FocusHandle,
+    /// Where a screen reader gets the text it reads (Regolith patch `regolith-a11y`, D123).
+    a11y: a11y::A11ySource,
     /// The whole document, newline-separated. Byte offsets index into this.
     content: String,
     placeholder: SharedString,
@@ -1090,6 +1095,7 @@ impl EditorState {
     pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             focus_handle: cx.focus_handle(),
+            a11y: a11y::A11ySource::None,
             content: String::new(),
             placeholder: SharedString::default(),
             selected_range: 0..0,
@@ -1265,6 +1271,31 @@ impl EditorState {
     /// Whether the host owns undo and redo.
     pub fn host_history(&self) -> bool {
         self.host_history
+    }
+
+    /// Hands the editor the function a screen reader gets its text from (Regolith patch `regolith-a11y`, D123,
+    /// REQ-ED-8). The host knows what is shown on each line, with hidden markup left out. The function is called only
+    /// when an assistive technology is connected.
+    pub fn set_a11y_provider(&mut self, provider: A11yProvider) {
+        self.a11y = a11y::A11ySource::Provider(provider);
+    }
+
+    /// Tells the editor to give a screen reader its own text as it is stored, for a plain text field with nothing
+    /// hidden. Without either this or a provider the editor's node has a role and no text.
+    pub fn set_a11y_plain(&mut self) {
+        self.a11y = a11y::A11ySource::Plain;
+    }
+
+    /// What the render hands the screen-reader hook: the host's function, or a copy of the plain text.
+    fn a11y_source(&self) -> Option<A11yProvider> {
+        match &self.a11y {
+            a11y::A11ySource::None => None,
+            a11y::A11ySource::Provider(provider) => Some(provider.clone()),
+            a11y::A11ySource::Plain => {
+                let snapshot = a11y::plain_text(&self.content, self.selection());
+                Some(std::rc::Rc::new(move || snapshot.clone()))
+            }
+        }
     }
 
     /// The selection as `(anchor, head)` byte offsets; `head` is the caret (the moving end).
@@ -5641,8 +5672,18 @@ impl EventEmitter<EditorEvent> for EditorState {}
 
 impl Render for EditorState {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let a11y_source = self.a11y_source();
         div()
             .relative()
+            // The node a screen reader finds: a multi-line text input with the text runs below it (Regolith patch
+            // `regolith-a11y`). The id is per editor, so several editors in one window do not share a node.
+            .id(("regolith-editor", cx.entity_id()))
+            .role(gpui::Role::MultilineTextInput)
+            .a11y_synthetic_children(move |builder| {
+                if let Some(provider) = a11y_source {
+                    a11y::push_text(builder, &provider());
+                }
+            })
             // While a `$$` block OR an inline `$…$` formula is being edited, the hosted math
             // editor is focused but lives *inside* this element — so the editor's own
             // keybindings (arrows, typing, …) would capture keys before they reach it. Drop the

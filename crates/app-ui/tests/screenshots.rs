@@ -90,6 +90,10 @@ fn every_test_vault_page_is_drawn_and_saved() {
         "the Rich blocks page holds a chart, an html block and an svg block"
     );
     assert!(
+        cards_of("blocks__Diagrams.md.png") >= Some(1),
+        "the Diagrams page holds a Mermaid fence drawn as a vector card"
+    );
+    assert!(
         cards_of("Welcome.md.png") >= Some(1),
         "the Welcome page holds a [TOC]"
     );
@@ -108,6 +112,8 @@ fn every_test_vault_page_is_drawn_and_saved() {
         let has_blocks = [
             "blocks__Queries.md.png",
             "blocks__Rich blocks.md.png",
+            "blocks__Diagrams.md.png",
+            "notes__Code and math.md.png",
             "Welcome.md.png",
         ]
         .contains(&name);
