@@ -53,7 +53,7 @@ These are not in the original 31-item ticket. They are tracked in `progress.md` 
 | D151 | Canvas and Bases in scope | DONE (items 12 and 13). |
 | D151/D163 | draw.io and Excalidraw in notes and as tabs | DONE. `diagram-view` converts both formats in pure Rust (8 acceptance tests); standalone `Excalidraw` / `draw.io` tabs render and export (XTESTs `native_excalidraw_view_opens_and_exports` / `native_drawio_view_opens_and_exports`). Fences of kind `excalidraw` and `drawio` are drawn as native SVG cards inside notes (`req_dgm_7_c`, XTEST `excalidraw_and_drawio_fences_are_drawn_as_cards`). D165 replaced the `excalidraw-image` dependency because it embeds a JavaScript engine. |
 | D159 | No silent PDF backend fallback | DONE: PDFium required, clear broken-app error when missing. |
-| D160 | Full PDFium editing | DONE, with GUI evidence: the 14-button edit bar and a real saved copy are exercised by `pdf_editing_rotates_a_page_and_saves_a_real_copy` and `pdf_view_has_navigation_zoom_find_outline_and_highlight`. |
+| D160 | Full PDFium editing | DONE, with exhaustive GUI evidence: all 14 edit buttons are visible in two rows after a clipping fix and clicked by `every_pdf_edit_button_is_reachable_by_mouse`; `pdf_editing_rotates_a_page_and_saves_a_real_copy` writes a real PDF copy. The two file-picker buttons need a desktop for a full path-selection check. |
 | D164 | Full native visual Mermaid editor | Model DONE in `mermaid-editor` (22 tests) and the GPUI view is live: hit-testable nodes/edges, Add node, Add edge, Delete node, direction, source and property boxes with two-way sync, SVG/PNG export. XTEST `native_mermaid_editor_opens_and_edits_a_diagram` passes with screenshots and app logs. Flowchart has visual node/edge edits; the other 22 kinds parse/hit-test/export but need per-kind editors (open decision 6). |
 | D152 | No fixed speed/memory budgets | Budget clauses withdrawn; the measurement stubs remain until the owner decides how to close them. |
 
@@ -69,4 +69,6 @@ These are not in the original 31-item ticket. They are tracked in `progress.md` 
 
 The GUI is **not** review-ready (D155): the owner has not done the whole-app visual pass, the partial items
 need a real desktop or reference corpus, and nine owner decisions in `progress.md` are still open. All locally
-possible code and GUI evidence is in place; `Logs/20261124-024640/` holds the final passing verification block.
+possible code and GUI evidence is in place: `Logs/20261124-040224/` holds the final passing main verification
+block and the whole 32-test XTEST suite passes serially (the OCR test prints `NOT RUN` because the opt-in
+`ocrs` models are not installed).

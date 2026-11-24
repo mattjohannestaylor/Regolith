@@ -595,6 +595,19 @@ The model crates are finished and committed; this is the remaining visible work 
 
 ## Work log (unattended run)
 
+- **2026-11-24, exhaustive toolbar GUI pass and XTEST repair (items 13, 26; D160):** committed as `61222f3` and
+  `fad4d76`. Three real defects found by screenshots, all fixed: (1) the 14-button PDF edit bar had no
+  `flex_wrap()` and silently clipped Flatten and Attach file; it is now two explicit rows of seven and all 14 are
+  visible and clickable (new XTEST `every_pdf_edit_button_is_reachable_by_mouse` checks 12 log markers and the two
+  file-picker frames). (2) The PDF header had no `flex_wrap()` either, clipping Find/Highlight/Outline; it now wraps
+  to two rows. (3) The image-editor XTEST only drove 6 of 17 controls; it now clicks every transform and tool with a
+  drag on the (enlarged) image and checks 20 log markers and 11 screenshots. The XTEST harness itself was repaired:
+  all 32 tests now share a `Mutex` because one sway/X seat cannot serve parallel captures; the daily/weekly test
+  validates the generated date shape instead of hard-coding a day; the missing `test-vault-other/Friend.md` fixture
+  is committed; the OCR test reports `NOT RUN` when the opt-in `.rten` models are absent instead of failing; and all
+  stale PDF click coordinates were re-derived from fresh captures. Final state: the full main verification block
+  passes (`Logs/20261124-040224/`, 1399 passed, 12 pending, 0 real failures) **and the whole serialized XTEST suite
+  passes: 32 passed, 0 failed** (OCR prints NOT RUN, never a false pass). Evidence in `Logs/review/pdf-edit/`.
 - **2026-11-24, final full verification block after the embedded-diagram work:** on the committed tree `27cbf26`,
   with `/workspace/tmp/jxl-ld/with-ld.sh` sourced and `REGOLITH_PDFIUM=/workspace/tmp/lib/libpdfium.so`:
   `cargo fmt --all`, both clippy runs with `-D warnings`, both workspace checks, `cargo test --workspace
