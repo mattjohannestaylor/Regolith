@@ -595,6 +595,20 @@ The model crates are finished and committed; this is the remaining visible work 
 
 ## Work log (unattended run)
 
+- **2026-11-24, embedded Excalidraw/draw.io fences in notes (items 6, 8a; D151, D163, D165):** committed as
+  `889c510`. Root cause of the earlier "fence still shows as source text" symptom: the XTEST ran a stale binary
+  (built before the `blockviews.rs` edit). After rebuilding, two real visual defects were found and fixed with
+  tests first: (1) `diagram_fence_output` emitted `style="fill:…;stroke:…"`, which the note-card sanitizer strips
+  because its CSS grammar has no paint properties — shapes rendered solid black; the conversion now uses
+  presentation attributes (`req_dgm_6_excalidraw_colours_survive_note_sanitizing`, run through the real
+  sanitizer). (2) Both converters used a fixed 640×360 canvas behind a 140×60 shape, making each card ~360px tall
+  and pushing the next fence out of view; the canvas now fits the shapes with a 12px margin and a translation that
+  preserves negative coordinates (`req_dgm_6_diagrams_only_reserve_the_canvas_their_shapes_need`). The absolute-
+  position assertion in `req_dgm_6_raw_drawio_files_are_detected_and_drawn_as_svg` was updated to compare relative
+  separation because the contract intentionally changed. New permanent XTEST
+  `excalidraw_and_drawio_fences_are_drawn_as_cards` uses a compact `test-vault/blocks/Embedded.md` fixture (key and
+  wheel scrolling are not delivered to GPUI under this Xwayland harness) and passes with a screenshot showing both
+  cards. `req_dgm_7_c` covers kind registration. Evidence in `Logs/review/diagrams/`.
 - **2026-11-24, full verification block on the final tree:** `cargo fmt --all -- --check`, both clippy runs with
   `-D warnings`, both workspace checks, the workspace tests, `check_arch.py`, `check-licenses.sh`, the screenshot
   test and both Python suites all pass. `test_summary.py` on the workspace log: `passed: 1395 pending stubs: 12
