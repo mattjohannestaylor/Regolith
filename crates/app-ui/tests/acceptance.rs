@@ -3643,3 +3643,20 @@ fn req_img_6_the_image_editor_can_write_a_jpeg_xl_copy() {
             .expect("catalog source");
     assert!(catalog.contains("image.save_jxl"));
 }
+
+#[test]
+fn req_dgm_7_c_excalidraw_and_drawio_fences_are_drawn_in_notes() {
+    use regolith_markdown_app_ui::blockviews::{DRAWN_KINDS, drawn_blocks_in, is_drawn_kind};
+
+    assert!(DRAWN_KINDS.contains(&"excalidraw"));
+    assert!(DRAWN_KINDS.contains(&"drawio"));
+    assert!(is_drawn_kind("excalidraw"));
+    assert!(is_drawn_kind("drawio"));
+    assert!(!is_drawn_kind("python"), "ordinary code stays as code");
+    let note = "```excalidraw\n{\"type\":\"excalidraw\",\"elements\":[]}\n```\n\n\
+                ```drawio\n<mxfile><mxGraphModel/></mxfile>\n```\n";
+    let blocks = drawn_blocks_in(note);
+    assert_eq!(blocks.len(), 2, "both fences are recognised: {blocks:?}");
+    assert!(blocks.iter().any(|(kind, _)| kind == "excalidraw"));
+    assert!(blocks.iter().any(|(kind, _)| kind == "drawio"));
+}

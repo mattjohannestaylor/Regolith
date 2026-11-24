@@ -49,7 +49,47 @@ use regolith_markdown_workspace::SavedViewFile;
 /// The kinds the editor draws in place (D64). `mermaid` is rendered to SVG by the diagram service and drawn as a
 /// vector picture; no bitmap cache (HC-9, item 20). Without the `window` feature there is no backend, so the fence
 /// stays as source text.
-pub const DRAWN_KINDS: [&str; 5] = ["rg-chart", "rg-svg", "rg-html", "rg-query", "mermaid"];
+pub const DRAWN_KINDS: [&str; 7] = [
+    "rg-chart",
+    "rg-svg",
+    "rg-html",
+    "rg-query",
+    "mermaid",
+    "excalidraw",
+    "drawio",
+];
+
+/// Render an `excalidraw` or `drawio` fence as a sanitized SVG card, embedded in a note (D151, D163, D165).
+/// The conversion is pure Rust through `diagram-view`; no webview or JavaScript engine is involved.
+#[cfg(feature = "window")]
+fn diagram_fence_output(kind: &str, source: &str) -> BlockOutput {
+    use regolith_markdown_diagram_view::{detect, to_svg};
+
+    let name = if kind == "excalidraw" {
+        "embedded.excalidraw"
+    } else {
+        "embedded.drawio"
+    };
+    match detect(name, source.as_bytes()).and_then(|diagram| to_svg(&diagram)) {
+        Ok(svg) => match sanitize_svg(&svg) {
+            Ok(clean) => BlockOutput::Svg {
+                svg: clean.svg,
+                report: clean.report,
+                alt: format!("{kind} diagram embedded in the note"),
+            },
+            Err(error) => BlockOutput::Error(BlockFailure {
+                kind: kind.to_string(),
+                error,
+                source: source.to_string(),
+            }),
+        },
+        Err(error) => BlockOutput::Error(BlockFailure {
+            kind: kind.to_string(),
+            error: BlockError::new(0, 0, error.to_string()),
+            source: source.to_string(),
+        }),
+    }
+}
 
 /// Render a `mermaid` fence as a sanitized SVG card (item 20). The backend is pure Rust and returns a vector
 /// document; it is sanitized like any other SVG block before the window draws it, so scripts and external links
@@ -843,6 +883,11 @@ impl BlockViews {
                 if kind_owned == "mermaid" {
                     let _ = cancel; // the diagram backend is bounded by its own service timeout
                     return mermaid_output(&source_owned, &diagram);
+                }
+                #[cfg(feature = "window")]
+                if kind_owned == "excalidraw" || kind_owned == "drawio" {
+                    let _ = cancel;
+                    return diagram_fence_output(&kind_owned, &source_owned);
                 }
                 let ctx = RenderContext {
                     query_limit_default: query_limit,

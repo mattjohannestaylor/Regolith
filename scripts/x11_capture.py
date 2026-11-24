@@ -329,6 +329,11 @@ SCENARIOS: dict[str, list[str]] = {
     "diagram": [
         "wait:2=diagram-card",
     ],
+    # D163/D165: a compact note with the Excalidraw and draw.io fences, so both cards fit in one
+    # screenshot without relying on scroll (neither keys nor the wheel reach GPUI under Xwayland here).
+    "diagram-lower": [
+        "wait:2=diagram-lower",
+    ],
     # D164: the native Mermaid editor tab, its visual edits and its source sync. Coordinates were
     # taken from a 1280x720 capture: the tab bar is at y=128 and the diagram toolbar at y=168.
     "mermaid-editor": [
@@ -535,12 +540,13 @@ def run_capture_locked(args) -> dict:
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
                 )
-            if args.scenario == "diagram":
+            if args.scenario in ("diagram", "diagram-lower"):
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
+                note = "blocks/Embedded.md" if args.scenario == "diagram-lower" else "blocks/Diagrams.md"
                 layout.write_text(
                     '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
-                    '[[tab]]\npath = "blocks/Diagrams.md"\nmode = "live"\nselections = "0:0"\n'
+                    f'[[tab]]\npath = "{note}"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
                 )

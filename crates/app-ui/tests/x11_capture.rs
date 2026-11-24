@@ -899,6 +899,45 @@ fn mermaid_fences_are_drawn_as_vector_cards() {
     assert!(out.join("diagram-card.png").is_file());
 }
 
+/// D151/D163/D165: the Excalidraw and draw.io fences further down a note are drawn as native SVG
+/// cards, not left as source text. The saved layout opens the note below the Mermaid card so the
+/// screenshot shows both; scrolling is not delivered to GPUI under this Xwayland harness.
+#[test]
+fn excalidraw_and_drawio_fences_are_drawn_as_cards() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(app.is_file(), "build the window binary first");
+    let out = out_dir().with_file_name("x11-screenshots-diagram-lower");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "diagram-lower".as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the diagram-lower capture failed");
+    assert!(out.join("diagram-lower.png").is_file());
+}
+
 /// The PDF view has a complete, logged toolset: page navigation, zoom, find, highlight and outline (item 5).
 /// The captured `find-results.png` shows the search count and the highlighted match.
 #[test]

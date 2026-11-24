@@ -109,20 +109,60 @@ fn excalidraw_svg(scene: &str) -> Result<String, DiagramError> {
         .get("elements")
         .and_then(Value::as_array)
         .ok_or_else(|| DiagramError::Damaged("no elements array".to_string()))?;
-    let mut body = String::new();
-    let mut max_x = 640.0_f64;
-    let mut max_y = 360.0_f64;
-    for element in elements {
-        let kind = string(element.get("type"), "");
-        if string(element.get("isDeleted"), "") == "true" {
-            continue;
-        }
+    let live: Vec<&Value> = elements
+        .iter()
+        .filter(|e| string(e.get("isDeleted"), "") != "true")
+        .collect();
+    // Fit the canvas to the shapes. A fixed 640x360 canvas behind a small box made every embedded
+    // card hundreds of pixels tall and pushed the next fence off screen. The origin is translated
+    // too, so scenes with negative coordinates are not clipped.
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for element in &live {
         let x = num(element.get("x"), 0.0);
         let y = num(element.get("y"), 0.0);
+        let size = num(element.get("fontSize"), 20.0);
+        let w = {
+            let declared = num(element.get("width"), 0.0);
+            if declared != 0.0 {
+                declared.abs()
+            } else {
+                string(element.get("text"), "").len() as f64 * size * 0.6
+            }
+        };
+        let h = {
+            let declared = num(element.get("height"), 0.0);
+            if declared != 0.0 {
+                declared.abs()
+            } else {
+                size
+            }
+        };
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x + w);
+        max_y = max_y.max(y + h);
+    }
+    let margin = 12.0_f64;
+    let (ox, oy, width, height) = if min_x.is_finite() && min_y.is_finite() {
+        (
+            min_x - margin,
+            min_y - margin,
+            max_x - min_x + 2.0 * margin,
+            max_y - min_y + 2.0 * margin,
+        )
+    } else {
+        (0.0, 0.0, 320.0, 180.0)
+    };
+    let mut body = String::new();
+    for element in live {
+        let kind = string(element.get("type"), "");
+        let x = num(element.get("x"), 0.0) - ox;
+        let y = num(element.get("y"), 0.0) - oy;
         let w = num(element.get("width"), 0.0);
         let h = num(element.get("height"), 0.0);
-        max_x = max_x.max(x + w.abs());
-        max_y = max_y.max(y + h.abs());
         let stroke = escape(string(element.get("strokeColor"), "#1e1e1e"));
         let fill = escape(string(element.get("backgroundColor"), "transparent"));
         let fill = if fill == "transparent" {
@@ -131,22 +171,25 @@ fn excalidraw_svg(scene: &str) -> Result<String, DiagramError> {
             fill
         };
         let width = num(element.get("strokeWidth"), 2.0).max(1.0);
-        let style = format!("fill:{fill};stroke:{stroke};stroke-width:{width}");
+        // Presentation attributes, not `style=`: the note-card sanitizer's CSS grammar has no
+        // SVG paint properties, so a `style` attribute would be stripped and the shape would
+        // fall back to solid black (req_dgm_6_excalidraw_colours_survive_note_sanitizing).
+        let paint = format!("fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"{width}\"");
         match kind {
             "rectangle" => body.push_str(&format!(
-                "<rect x=\"{x}\" y=\"{y}\" width=\"{}\" height=\"{}\" style=\"{style}\"/>",
+                "<rect x=\"{x}\" y=\"{y}\" width=\"{}\" height=\"{}\" {paint}/>",
                 w.abs(),
                 h.abs()
             )),
             "ellipse" => body.push_str(&format!(
-                "<ellipse cx=\"{}\" cy=\"{}\" rx=\"{}\" ry=\"{}\" style=\"{style}\"/>",
+                "<ellipse cx=\"{}\" cy=\"{}\" rx=\"{}\" ry=\"{}\" {paint}/>",
                 x + w / 2.0,
                 y + h / 2.0,
                 (w / 2.0).abs(),
                 (h / 2.0).abs()
             )),
             "diamond" => body.push_str(&format!(
-                "<polygon points=\"{},{},{},{},{},{},{} ,{}\" style=\"{style}\"/>",
+                "<polygon points=\"{},{},{},{},{},{},{} ,{}\" {paint}/>",
                 x + w / 2.0,
                 y,
                 x + w,
@@ -187,10 +230,10 @@ fn excalidraw_svg(scene: &str) -> Result<String, DiagramError> {
     }
     Ok(format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {} {}\" width=\"{}\" height=\"{}\"><defs><marker id=\"arrow\" markerWidth=\"8\" markerHeight=\"8\" refX=\"7\" refY=\"3\" orient=\"auto\"><path d=\"M0,0 L7,3 L0,6\" fill=\"none\" stroke=\"#1e1e1e\"/></marker></defs>{body}</svg>",
-        max_x.ceil(),
-        max_y.ceil(),
-        max_x.ceil(),
-        max_y.ceil()
+        width.ceil(),
+        height.ceil(),
+        width.ceil(),
+        height.ceil()
     ))
 }
 
@@ -276,32 +319,53 @@ fn drawio_svg(xml: &str) -> Result<String, DiagramError> {
     if let Some(cell) = current {
         cells.push(cell);
     }
-    let mut body = String::new();
-    let mut max_x = 640.0_f64;
-    let mut max_y = 360.0_f64;
-    for cell in cells
+    let vertices: Vec<&Cell> = cells
         .iter()
         .filter(|c| c.vertex && c.id != "0" && c.id != "1")
-    {
-        max_x = max_x.max(cell.x + cell.width);
-        max_y = max_y.max(cell.y + cell.height);
+        .collect();
+    // Fit the canvas to the vertices, with a margin and a translation so negative coordinates are
+    // not clipped (req_dgm_6_diagrams_only_reserve_the_canvas_their_shapes_need).
+    let margin = 12.0_f64;
+    let (ox, oy, width, height) = if vertices.is_empty() {
+        (0.0, 0.0, 320.0, 180.0)
+    } else {
+        let min_x = vertices.iter().map(|c| c.x).fold(f64::INFINITY, f64::min);
+        let min_y = vertices.iter().map(|c| c.y).fold(f64::INFINITY, f64::min);
+        let max_x = vertices
+            .iter()
+            .map(|c| c.x + c.width)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let max_y = vertices
+            .iter()
+            .map(|c| c.y + c.height)
+            .fold(f64::NEG_INFINITY, f64::max);
+        (
+            min_x - margin,
+            min_y - margin,
+            max_x - min_x + 2.0 * margin,
+            max_y - min_y + 2.0 * margin,
+        )
+    };
+    let mut body = String::new();
+    for cell in vertices {
+        let (x, y) = (cell.x - ox, cell.y - oy);
         body.push_str(&format!(
             "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"#f8f8f8\" stroke=\"#1e1e1e\"/>",
-            cell.x, cell.y, cell.width, cell.height
+            x, y, cell.width, cell.height
         ));
         body.push_str(&format!(
             "<text x=\"{}\" y=\"{}\" font-size=\"14\" font-family=\"sans-serif\" fill=\"#1e1e1e\">{}</text>",
-            cell.x + 6.0,
-            cell.y + 18.0,
+            x + 6.0,
+            y + 18.0,
             escape(&cell.value)
         ));
     }
     Ok(format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {} {}\" width=\"{}\" height=\"{}\">{body}</svg>",
-        max_x.ceil(),
-        max_y.ceil(),
-        max_x.ceil(),
-        max_y.ceil()
+        width.ceil(),
+        height.ceil(),
+        width.ceil(),
+        height.ceil()
     ))
 }
 

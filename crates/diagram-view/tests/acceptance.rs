@@ -51,6 +51,74 @@ fn req_dgm_6_excalidraw_scenes_are_detected_and_drawn_as_svg() {
 }
 
 #[test]
+fn req_dgm_6_excalidraw_colours_survive_note_sanitizing() {
+    // Fences in notes run the generated SVG through the same sanitizer as any other SVG block.
+    // The sanitizer deliberately drops `style` attributes (its CSS grammar has no SVG paint
+    // properties), so shapes must use presentation attributes or they render solid black.
+    use regolith_markdown_blocks::sanitize::sanitize_svg;
+
+    let svg = to_svg(&detect("scene.excalidraw", EXCALIDRAW.as_bytes()).unwrap()).unwrap();
+    let clean = sanitize_svg(&svg).expect("the generated SVG is safe").svg;
+    assert!(
+        clean.contains("fill=\"none\""),
+        "the transparent rectangle keeps its empty fill: {clean}"
+    );
+    assert!(
+        clean.contains("stroke=\"#111111\""),
+        "the stroke colour survives: {clean}"
+    );
+    assert!(
+        clean.contains("stroke-width=\"2\""),
+        "the stroke width survives: {clean}"
+    );
+    assert!(
+        clean.contains("fill=\"#ffcccc\""),
+        "the ellipse fill survives: {clean}"
+    );
+
+    let drawio = to_svg(&detect("embedded.drawio", DRAWIO.as_bytes()).unwrap()).unwrap();
+    let clean = sanitize_svg(&drawio)
+        .expect("the generated draw.io SVG is safe")
+        .svg;
+    assert!(
+        clean.contains("<rect"),
+        "the draw.io vertex survives sanitizing: {clean}"
+    );
+    assert!(
+        clean.contains("Embedded") || clean.contains("Start"),
+        "the vertex label survives: {clean}"
+    );
+}
+
+#[test]
+fn req_dgm_6_diagrams_only_reserve_the_canvas_their_shapes_need() {
+    // A fixed 640x360 canvas behind a 140x60 box made every embedded card hundreds of pixels tall
+    // and pushed the next fence below the fold. The canvas must fit the shapes with a small margin.
+    fn size(svg: &str) -> (f64, f64) {
+        let tag = &svg[..svg.find('>').unwrap()];
+        let get = |name: &str| -> f64 {
+            let needle = format!("{name}=\"");
+            let at = tag.find(&needle).unwrap() + needle.len();
+            tag[at..].split('"').next().unwrap().parse().unwrap()
+        };
+        (get("width"), get("height"))
+    }
+
+    let ex = to_svg(&detect("scene.excalidraw", EXCALIDRAW.as_bytes()).unwrap()).unwrap();
+    let (w, h) = size(&ex);
+    // The rightmost shape ends at x=280, the lowest at y=80.
+    assert!(
+        w <= 310.0 && h <= 115.0,
+        "Excalidraw canvas: {w}x{h} in {ex}"
+    );
+
+    let dr = to_svg(&detect("flow.drawio", DRAWIO.as_bytes()).unwrap()).unwrap();
+    let (w, h) = size(&dr);
+    // The rightmost vertex ends at x=420, the lowest at y=120.
+    assert!(w <= 450.0 && h <= 155.0, "draw.io canvas: {w}x{h} in {dr}");
+}
+
+#[test]
 fn req_dgm_6_raw_drawio_files_are_detected_and_drawn_as_svg() {
     let diagram = detect("flow.drawio", DRAWIO.as_bytes()).expect("detects the diagram");
     assert!(matches!(diagram, Diagram::DrawioRaw { .. }));
@@ -58,15 +126,21 @@ fn req_dgm_6_raw_drawio_files_are_detected_and_drawn_as_svg() {
     assert!(svg.contains("Start"), "the first cell's label is drawn");
     assert!(svg.contains("Finish"), "the second cell's label is drawn");
     assert!(svg.matches("<rect").count() == 2, "two vertices are drawn");
-    // The geometry is written as self-closing <mxGeometry/>: both vertices must keep their own
-    // position, not collapse to (0, 0) with their labels on top of each other.
+    // The geometry is written as self-closing <mxGeometry/>: both vertices must keep distinct
+    // positions, not collapse to one point with their labels on top of each other. The canvas is
+    // translated to fit its shapes (req_dgm_6_diagrams_only_reserve_the_canvas_their_shapes_need),
+    // so compare relative positions: the source geometry puts the second box 260 units to the right.
+    let xs: Vec<f64> = svg
+        .match_indices("<rect x=\"")
+        .map(|(i, _)| {
+            let at = i + "<rect x=\"".len();
+            svg[at..].split('"').next().unwrap().parse().unwrap()
+        })
+        .collect();
+    assert_eq!(xs.len(), 2, "two positioned vertices: {svg}");
     assert!(
-        svg.contains("<rect x=\"40\" y=\"60\""),
-        "first vertex position: {svg}"
-    );
-    assert!(
-        svg.contains("<rect x=\"300\" y=\"60\""),
-        "second vertex position: {svg}"
+        (xs[1] - xs[0] - 260.0).abs() < 0.01,
+        "the vertices keep their separation: {svg}"
     );
 }
 
