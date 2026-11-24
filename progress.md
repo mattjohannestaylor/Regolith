@@ -595,6 +595,15 @@ The model crates are finished and committed; this is the remaining visible work 
 
 ## Work log (unattended run)
 
+- **2026-11-24, final full verification block after the embedded-diagram work:** on the committed tree `27cbf26`,
+  with `/workspace/tmp/jxl-ld/with-ld.sh` sourced and `REGOLITH_PDFIUM=/workspace/tmp/lib/libpdfium.so`:
+  `cargo fmt --all`, both clippy runs with `-D warnings`, both workspace checks, `cargo test --workspace
+  --no-fail-fast`, `check_arch.py` (25 crates), `check-licenses.sh` (`advisories ok, bans ok, licenses ok, sources
+  ok`), the screenshot sweep (2 passed) and both Python suites all pass. `test_summary.py` reports
+  `passed: 1399 pending stubs: 12 REAL failures: 0 build errors: 0` (`Logs/20261124-024640/`). The screenshot sweep
+  first failed because the new `Embedded.md` fixture was not in its allowlist of pages with blocks; the test was
+  strengthened (not weakened) to expect `2 of 2` cards on that page and now passes. Working tree clean apart from
+  the pre-existing tracked `.pyc` artifacts (open decision 9).
 - **2026-11-24, embedded Excalidraw/draw.io fences in notes (items 6, 8a; D151, D163, D165):** committed as
   `889c510`. Root cause of the earlier "fence still shows as source text" symptom: the XTEST ran a stale binary
   (built before the `blockviews.rs` edit). After rebuilding, two real visual defects were found and fixed with
