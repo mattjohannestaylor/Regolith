@@ -48,7 +48,15 @@ retention period in Settings purges expired items automatically (default 30 days
 ## Image editor
 Open a PNG attachment and press **Edit image**. The editor applies real pixel operations: free rotation by ±15°,
 horizontal/vertical flip, resize, a line/rectangle/ellipse/pen/highlighter/soften/pixelate/marker annotation drawn
-with the mouse, and undo/redo. **Save a copy** writes a new `-edited.png` file; your original is never changed.
+with the mouse, and undo/redo. **Save a copy** writes a new `-edited.png` file; **Save as JPEG XL** writes a
+`-edited.jxl` photograph with the edits applied. Your original is never changed.
+
+## Photographs and JPEG XL
+JPEG XL is the only format Regolith writes for photographs, in both lossy and lossless quality. JPEG files still
+open and are never changed on disk; exporting a photograph as ordinary JPEG is deliberately not offered. Flat
+images such as diagrams stay lossless WebP or PNG so they do not gain lossy artefacts. When you save a photograph
+from the image editor, choose **Save as JPEG XL** to get a `.jxl` file; **Save a copy** of a PNG keeps that PNG's
+lossless pixels.
 
 ## Extracted text (OCR)
 On a PNG attachment choose **Extract text (OCR)**. Regolith reads the image with the `ocrs` engine and shows the

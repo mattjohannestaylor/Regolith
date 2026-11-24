@@ -80,7 +80,7 @@ use regolith_markdown_graph::{
 // Item 18: the pixel operations and undo/redo history live in `media`; the window only drives them.
 use regolith_markdown_media::{
     Annotation as ImageAnnotation, Axis, EditSession, Pixel as ImagePixel, Rect as ImageRect,
-    decode_png, encode_png,
+    decode_png, encode_jpegxl, encode_png,
 };
 use regolith_markdown_pdf_core::{
     Annotation, FitMode, NewPdfAnnotation, OutlineItem, PageImage, PageLink, PdfAnnotationKind,
@@ -5704,6 +5704,27 @@ impl RootView {
                 cx.notify();
                 return;
             }
+            "save-jxl" => {
+                // D148: photographs are written as JPEG XL, never as ordinary JPEG. Quality 90 is
+                // libjxl's visually-lossless setting; a lossless copy is available in `media`.
+                let out = ed.path.stem().to_string() + "-edited.jxl";
+                let target = self.vault_root.join(&out);
+                match encode_jpegxl(ed.session.current(), 90) {
+                    Ok(bytes) => match std::fs::write(&target, bytes) {
+                        Ok(()) => self
+                            .log
+                            .event("image", &format!("saved a JPEG XL copy {out}")),
+                        Err(e) => self
+                            .log
+                            .event("image", &format!("JPEG XL save failed: {e}")),
+                    },
+                    Err(e) => self
+                        .log
+                        .event("image", &format!("JPEG XL encode failed: {e:?}")),
+                }
+                cx.notify();
+                return;
+            }
             _ => return,
         }
         self.log.event("image", &format!("applied {kind}"));
@@ -5979,6 +6000,11 @@ impl RootView {
                 "img-save",
                 self.msg("image.save_copy"),
                 ImageAction::Transform("save"),
+            ))
+            .child(button(
+                "img-save-jxl",
+                self.msg("image.save_jxl"),
+                ImageAction::Transform("save-jxl"),
             ));
         // `scale` is captured by value: the canvas records where the image starts so clicks map to pixels.
         let canvas = canvas(

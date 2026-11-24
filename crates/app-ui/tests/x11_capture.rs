@@ -684,6 +684,7 @@ fn image_editor_applies_real_pixel_operations() {
         "image    tool Line",
         "image    drew Line",
         "image    applied undo",
+        "image    saved a JPEG XL copy",
     ] {
         assert!(
             logs.iter().any(|log| log.contains(marker)),
@@ -691,6 +692,11 @@ fn image_editor_applies_real_pixel_operations() {
         );
     }
     assert!(out.join("line-drawn.png").is_file());
+    let jxl = std::fs::read(out.join("swatch-edited.jxl")).expect("the JPEG XL file the app wrote");
+    assert!(
+        jxl.starts_with(b"\xff\x0a") || jxl.get(4..8) == Some(b"JXL "),
+        "the saved copy is real JPEG XL, not a renamed PNG or JPEG: {jxl:?}"
+    );
 }
 
 /// A canvas whiteboard with free-positioned cards, dragging and arrows (item 12).

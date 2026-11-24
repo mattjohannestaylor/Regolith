@@ -3621,3 +3621,25 @@ fn req_dgm_7_b_the_window_wires_three_native_diagram_tabs() {
             .expect("catalog source");
     assert!(catalog.contains("diagram.export_svg"));
 }
+
+#[test]
+fn req_img_6_the_image_editor_can_write_a_jpeg_xl_copy() {
+    let source = window_source();
+    assert!(
+        source.contains("image.save_jxl"),
+        "the image editor has a JPEG XL save control"
+    );
+    let handler = fn_body(&source, "image_editor_transform");
+    assert!(
+        handler.contains("encode_jpegxl") && handler.contains("-edited.jxl"),
+        "the control really encodes JPEG XL and never writes a .jpg: {handler}"
+    );
+    assert!(
+        !handler.contains("-edited.jpg"),
+        "no ordinary JPEG output remains (D148)"
+    );
+    let catalog =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/catalog.rs"))
+            .expect("catalog source");
+    assert!(catalog.contains("image.save_jxl"));
+}

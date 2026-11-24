@@ -268,6 +268,9 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=line-drawn",
         "click:623,208=undo",
         "wait:1=undone",
+        # D148: the only photo output is JPEG XL, written as a real file beside the note.
+        "click:926,208=save-jxl",
+        "wait:2=save-jxl-done",
     ],
     # Canvas whiteboard (item 12): add cards, drag one, link two and delete one.
     "canvas": [
@@ -764,6 +767,16 @@ def run_capture_locked(args) -> dict:
                                 raise RuntimeError("the edited copy is not a PDF")
                             (out / "pages-edited.pdf").write_bytes(data)
                             print(f"edited PDF: {len(data)} bytes, header {data[:8]!r}", flush=True)
+                        if args.scenario == "image-editor":
+                            # D148: keep the actual JPEG XL file the app wrote, not just a screenshot.
+                            jxls = list(work_vault.glob("*-edited.jxl"))
+                            if not jxls:
+                                raise RuntimeError("the app did not write a JPEG XL copy")
+                            jxl_data = jxls[0].read_bytes()
+                            if not (jxl_data.startswith(b"\xff\x0a") or jxl_data[4:8] == b"JXL "):
+                                raise RuntimeError(f"the copy is not JPEG XL: {jxl_data[:8]!r}")
+                            (out / jxls[0].name).write_bytes(jxl_data)
+                            print(f"JPEG XL: {jxls[0].name}, {len(jxl_data)} bytes", flush=True)
                     finally:
                         if process.poll() is None:
                             process.terminate()

@@ -327,6 +327,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("image.rotate_left", "Rotate -15°"),
     ("image.rotate_right", "Rotate +15°"),
     ("image.save_copy", "Save a copy"),
+    ("image.save_jxl", "Save as JPEG XL"),
     ("image.undo", "Undo"),
     // OCR (item 19): the engine is in `extract`; these are the window's controls and status.
     (
