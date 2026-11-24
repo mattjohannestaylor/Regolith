@@ -66,8 +66,11 @@ webview, and no bundled draw.io icon, stencil or template assets. Open them with
   two-way source sync (a visual edit rewrites the source, and editing the source reparses the
   diagram). Mermaid auto-spaces the layout, so diagrams are never dragged by hand. **Export SVG**
   and **Export PNG** are available.
-- **Excalidraw** and **draw.io** files open as standalone tabs drawn from their own vector data,
-  with the same export controls.
+- **Excalidraw** opens the real `gpui-excalidraw` editor as a standalone tab (D161, D179): its own
+  tools, selection, undo history and hand-drawn canvas, plus **Save .excalidraw**, **Export SVG** and
+  **Export PNG**. A `.excalidraw` fence inside a note is still drawn as a native SVG card (D165).
+- **draw.io** files open as standalone tabs drawn from their own vector data, with the same export
+  controls; no draw.io icons, stencils or templates are bundled.
 
 Diagrams stay vector: SVG is never rasterized for a photograph output or silently converted.
 

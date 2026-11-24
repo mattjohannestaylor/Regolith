@@ -180,6 +180,17 @@ be checked against them.
   for large images — the window may draw a scaled-down version, but that is display-only. This changes the earlier
   resize step (REQ-IMG-1 step 3) and supersedes it for saved images. An explicit resize the user chooses in the
   image editor remains an explicit action. No SVG is ever rasterized for photo output (D173).
+- Decision D179 (owner, 2026-11-24 evening): **D161 is followed, not replaced.** The owner asked why the standalone
+  Excalidraw tab used the in-house SVG viewer and, on learning that no reason had been recorded and that the published
+  dependency versions are compatible, ordered "obviously follow the plan if there's no reason not to". The standalone
+  tab now uses the real `gpui-excalidraw` 0.1.9 editor: its own tools, scene model, undo history and SVG/PNG exporters.
+  `crates/diagram-view` stays for `.excalidraw` and `.drawio` fences embedded in notes and for draw.io tabs (D165 is
+  unchanged; `excalidraw-image` still embeds a JavaScript engine and was rejected). New dependencies:
+  `gpui-excalidraw` 0.1.9 (MIT), `gpui-kit` 0.7.3 (Apache-2.0) and their transitive `gpui-base`, `gpui-component`,
+  `gpui-kit-assets`, `perfect_freehand`, `tiny-skia` and `resvg 0.45`; `cargo deny` and `check_arch.py` pass with them.
+  The editor's icons are served from the app's single `BundledAssets` source, and its hand-drawn fonts are registered
+  before the first window opens. A new acceptance test (`req_dgm_7_d`) and two real-window XTESTs cover the editor's
+  tool, scene save and both exports. D161 is no longer an open confirmation.
 
 ## 0.4.0 - 2026-11-22
 

@@ -3611,6 +3611,66 @@ fn req_dgm_7_b_the_window_wires_three_native_diagram_tabs() {
 }
 
 #[test]
+fn req_dgm_7_d_standalone_tab_uses_the_real_excalidraw_editor() {
+    // D161: the standalone tab is the gpui-excalidraw editor, not an in-house SVG viewer.
+    // D165 is separate: embedded fences still use diagram-view and need no browser.
+    let manifest =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
+            .expect("app-ui manifest");
+    assert!(
+        manifest.contains("gpui-excalidraw") && manifest.contains("0.1.9"),
+        "D161 names gpui-excalidraw 0.1.9 for the standalone tab"
+    );
+    let source = window_source();
+    assert!(
+        source.contains("gpui_excalidraw"),
+        "the window uses the real editor crate"
+    );
+    let pane = fn_body(&source, "diagram_pane");
+    assert!(
+        pane.contains("excalidraw_editor"),
+        "the standalone tab renders the editor entity, not only an SVG preview"
+    );
+
+    // The crate itself reads and writes a real .excalidraw scene and exports both formats.
+    // It is only linked with the window feature (D55: other builds stay headless).
+    #[cfg(feature = "window")]
+    {
+        use gpui_excalidraw::core::{AppState, ElementOptions, Scene, new_rectangle};
+
+        let mut scene = Scene::new();
+        scene.add(new_rectangle(
+            0.0,
+            0.0,
+            40.0,
+            20.0,
+            &ElementOptions::default(),
+        ));
+        let fixture = gpui_excalidraw::export::scene_to_json(&scene, &AppState::default())
+            .expect("the crate writes a .excalidraw envelope");
+        let mut editor = gpui_excalidraw::Editor::new();
+        editor
+            .load_scene_json(&fixture)
+            .expect("the crate reads its own scene format");
+        let json = editor.scene_json().expect("the crate writes a scene");
+        assert!(
+            json.contains("rectangle"),
+            "the scene survives a JSON round trip: {json}"
+        );
+        let svg = editor.export_svg_string();
+        assert!(
+            svg.contains("<svg") && svg.contains("<path"),
+            "the editor exports the loaded shapes as SVG: {svg}"
+        );
+        let png = editor.export_png_bytes(1.0).expect("real PNG bytes");
+        assert!(
+            png.starts_with(b"\x89PNG\r\n\x1a\n"),
+            "PNG export is a real bitmap"
+        );
+    }
+}
+
+#[test]
 fn req_img_6_the_image_editor_can_write_a_jpeg_xl_copy() {
     let source = window_source();
     assert!(

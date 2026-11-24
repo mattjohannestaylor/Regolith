@@ -43,15 +43,19 @@ pub(crate) struct BundledAssets;
 
 impl AssetSource for BundledAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        Ok(match path {
-            SVG_SANS_PATH => Some(Cow::Borrowed(REGULAR)),
-            SVG_MONO_PATH => Some(Cow::Borrowed(BOLD)),
-            _ => None,
+        // D161: the Excalidraw editor draws its chrome from icons bundled with gpui-excalidraw.
+        // They are served here as well, so the window still has one asset source.
+        gpui_excalidraw::ui::icons::IconAssets.load_with(path, |p| {
+            Ok(match p {
+                SVG_SANS_PATH => Some(Cow::Borrowed(REGULAR)),
+                SVG_MONO_PATH => Some(Cow::Borrowed(BOLD)),
+                _ => None,
+            })
         })
     }
 
-    fn list(&self, _path: &str) -> Result<Vec<SharedString>> {
-        Ok(Vec::new())
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        gpui_excalidraw::ui::icons::IconAssets.list_with(path, |_| Ok(Vec::new()))
     }
 }
 

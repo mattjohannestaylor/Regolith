@@ -1,5 +1,39 @@
 # GUI review readiness — audit plan and findings (D137)
 
+## Owner orders 2026-11-24 evening (READ FIRST — newest instructions)
+
+The owner asked why the standalone Excalidraw tab used the in-house viewer instead of the crate chosen in D161.
+I reported that no reason was recorded and that the published dependency versions are compatible. The owner then ordered:
+
+> "obviously follow the plan if there's no reason not too???"
+>
+> "do that plus another VERY THOROUGH QC AND AUDIT PASS of both the functionality and the GUI.
+> write my instructions down in progress.md including your plan to fix everything."
+
+**Plan to fix everything (in this order; update this section as each step lands):**
+
+1. **D161**: add `gpui-excalidraw` 0.1.9, wire the **standalone Excalidraw tab** to its real editor, and keep
+   `diagram-view` only for embedded note fences and draw.io (D165 is unaffected). Acceptance tests first; licence and
+   architecture checks on every new dependency; record the change in `CHANGELOG.md`, `HANDOFF.md` and user docs.
+2. **Functionality QC**: audit the feature inventory and every requirement ID against the code and the acceptance
+   tests. Look for unimplemented branches, silent fallbacks, stale state, and anything the tests assert only at the
+   model layer. Write a real acceptance test for each gap and fix the code, never the test.
+3. **GUI audit**: enumerate every `.id`, click handler and key binding in `crates/app-ui/src/window.rs` against the
+   real-window XTEST evidence. Add XTESTs with screenshots and app logs for every uncovered control; inspect the
+   screenshots for visual defects; fix what the captures reveal.
+4. Keep working notes here as I go. Finish with the full verification block plus the complete serialized XTEST suite,
+   and report the real command output. Nothing is called done while a locally testable gap remains.
+
+**Progress:**
+- Step 1 DONE. `gpui-excalidraw` 0.1.9 + `gpui-kit` are behind the `window` feature; the standalone tab is the real
+  editor with its own tools, undo, scene save and exporters. Acceptance test `req_dgm_7_d` passes with all features;
+  XTESTs `native_excalidraw_view_opens_and_exports` and `excalidraw_editor_draws_saves_and_exports_a_scene` pass.
+  Both clippy runs pass. D179 records the order. A GUI capture found and fixed a real defect: the first hand-written
+  starter scene was rejected by the crate's strict reader, and once generated with the crate's own model its shapes
+  were clipped by the pane; the starter now sits inside the centre pane and is visibly drawn.
+- Step 2 IN PROGRESS.
+- Step 3 IN PROGRESS.
+
 ## OVERNIGHT WORK LOG — owner orders 2026-11-23 (READ FIRST)
 
 The owner rejected my earlier "review-ready" conclusion and ordered:

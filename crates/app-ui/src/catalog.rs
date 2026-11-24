@@ -83,6 +83,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("diagram.title", "{kind} editor"),
     ("diagram.export_svg", "Export SVG"),
     ("diagram.export_png", "Export PNG"),
+    ("diagram.save_scene", "Save .excalidraw"),
     ("diagram.add_node", "Add node"),
     ("diagram.add_edge", "Add edge"),
     ("diagram.delete_node", "Delete node"),

@@ -608,6 +608,18 @@ SCENARIOS: dict[str, list[str]] = {
         "click:430,168=excalidraw-export-svg",
         "wait:1=excalidraw-exported",
     ],
+    # D161: drive the real editor's rectangle tool, save its scene and export a PNG.
+    "excalidraw-draw": [
+        "key:ctrl+alt+shift+e=excalidraw-open",
+        "wait:2=excalidraw-canvas",
+        "click:530,225=rectangle-tool",
+        "drag:430,400,650,510=drew-rectangle",
+        "wait:1=shape-drawn",
+        "click:700,168=save-scene",
+        "wait:1=scene-saved",
+        "click:555,168=export-png",
+        "wait:1=exported",
+    ],
     # D163: the standalone draw.io view.
     "drawio": [
         "key:ctrl+alt+shift+x=drawio-open",

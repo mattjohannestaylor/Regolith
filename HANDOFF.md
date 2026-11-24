@@ -12,9 +12,9 @@ sections below are historical; they do not describe the current tree.
 Everything that can be done in this environment is done and verified. The sections below are a chronological record;
 their "What to do next" and "Open items" sections describe older states and are **superseded by this section**.
 
-- All owner decisions through **D178** are implemented, tested and recorded inline in `CHANGELOG.md` under
-  "Unreleased". Print, PDF editing, the three note modes, colour control, grouped PDF toolbar, Mermaid editor, both
-  diagram tabs, cross-vault links, and JPEG XL for raster photographs are all in the tree.
+- All owner decisions through **D179** are implemented, tested and recorded inline in `CHANGELOG.md` under
+  "Unreleased". Print, PDF editing, the three note modes, colour control, grouped PDF toolbar, Mermaid editor, the
+  real `gpui-excalidraw` standalone tab, cross-vault links, and JPEG XL for raster photographs are all in the tree.
 - Final verification is in `Logs/20261124-094518/`: 1407 tests passed, 6 pending stubs, 0 real failures, 0 build
   errors; both clippy runs, both checks, the architecture and licence checks, the headless screenshots and both Python
   suites pass. The complete real-window XTEST suite passes **52 passed, 0 failed**, with screenshots and app logs in
@@ -27,8 +27,7 @@ their "What to do next" and "Open items" sections describe older states and are 
 **What is left for the owner, in order:**
 
 1. D155 — the whole-app visual review. This is the only gate on review-readiness.
-2. D161 — confirm the in-house native Excalidraw tab against the originally written `gpui-excalidraw` route.
-3. External-only work: Windows 11, hosted CI, real-desktop IME/scale/mixed-DPI, reference corpora, the `ocrs` models,
+2. External-only work: Windows 11, hosted CI, real-desktop IME/scale/mixed-DPI, reference corpora, the `ocrs` models,
    golden images, package install/uninstall, and the 14-day daily-driver review. None of these can be done here.
 
 ## 000. The 0.3.1 session: fixes after the owner's runs of 2026-11-07

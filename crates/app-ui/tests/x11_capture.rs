@@ -1947,6 +1947,17 @@ fn native_excalidraw_view_opens_and_exports() {
 }
 
 #[test]
+fn excalidraw_editor_draws_saves_and_exports_a_scene() {
+    // D161: the real gpui-excalidraw canvas, driven by its own tool and our save/export controls.
+    let _turn = take_turn();
+    run_diagram_capture(
+        "excalidraw-draw",
+        &["opened the Excalidraw editor", "saved ", "exported "],
+        "exported.png",
+    );
+}
+
+#[test]
 fn native_drawio_view_opens_and_exports() {
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();

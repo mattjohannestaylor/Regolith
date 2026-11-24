@@ -38,6 +38,12 @@ regolith-markdown-editor-ui = { path = "../editor-ui" }
 # Owner approved the dependencies on 2026-10-22. gpui-pre-platform provides the platform backends.
 gpui = { version = "=0.3.9", package = "gpui-pre", optional = true }
 gpui_platform = { version = "=0.3.9", package = "gpui-pre-platform", optional = true, features = ["wayland", "x11", "font-kit", "runtime_shaders"] }
+# D161: the real Excalidraw editor for the standalone tab (MIT, checked against crates.io). It uses
+# gpui-kit ^0.7, whose 0.7.3 release pins gpui-pre =0.3.9 — the same GPUI snapshot as this crate.
+# Only needed by the window, so it stays behind that feature (D55).
+gpui-excalidraw = { version = "0.1.9", optional = true }
+# D161: gpui-kit is the layer gpui-excalidraw is built on; its init call is needed before a window opens.
+gpui-kit = { version = "0.7", default-features = false, features = ["component", "assets"], optional = true }
 # The editor engine (D68, D77, D101), hard-forked into this workspace (D102).
 regolith-markdown-editor-engine = { path = "../editor-engine", optional = true }
 
@@ -47,7 +53,7 @@ jiff = "0.2"
 [features]
 print-portal = ["dep:ashpd", "dep:futures-lite"]
 default = []
-window = ["dep:gpui", "dep:gpui_platform", "dep:regolith-markdown-editor-engine", "regolith-markdown-editor-ui/window", "regolith-markdown-render-diagrams/mermaid", "regolith-markdown-pdf-core/pdfium", "regolith-markdown-pdf-core/krilla"]
+window = ["dep:gpui", "dep:gpui_platform", "dep:gpui-excalidraw", "dep:gpui-kit", "dep:regolith-markdown-editor-engine", "regolith-markdown-editor-ui/window", "regolith-markdown-render-diagrams/mermaid", "regolith-markdown-pdf-core/pdfium", "regolith-markdown-pdf-core/krilla"]
 # Screenshots of the vault pages, drawn headless (the test is crates/app-ui/tests/screenshots.rs). Needs gpui's test support.
 screenshots = ["window", "gpui/test-support", "gpui_platform/test-support"]
 # Drive the real window in a headless sway compositor and capture it with grim (tests/wayland_capture.rs).

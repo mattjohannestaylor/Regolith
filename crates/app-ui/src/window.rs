@@ -148,7 +148,31 @@ actions!(
 );
 
 /// A starter scene so the Excalidraw tab has something to draw before the user opens a file (D161, D165).
-const EXAMPLE_EXCALIDRAW: &str = r##"{"type":"excalidraw","version":2,"elements":[{"type":"rectangle","id":"box","x":60,"y":60,"width":180,"height":90,"strokeColor":"#1e1e1e","backgroundColor":"transparent","strokeWidth":2},{"type":"text","id":"label","x":85,"y":95,"width":120,"height":20,"text":"Excalidraw","fontSize":20,"strokeColor":"#1e1e1e"}]}"##;
+/// A starter scene built with the real editor's own model and serializer (D161). A hand-written
+/// minimal JSON object is rejected by the crate's strict `.excalidraw` reader, so the example is
+/// produced from the same types the editor loads.
+fn example_excalidraw_scene() -> String {
+    use gpui_excalidraw::core::{AppState, ElementOptions, Scene, new_rectangle, new_text};
+
+    let options = ElementOptions {
+        stroke_color: "#1971c2".to_string(),
+        background_color: "#e7f5ff".to_string(),
+        stroke_width: 2.0,
+        ..ElementOptions::default()
+    };
+    let mut scene = Scene::new();
+    // The editor paints scene coordinates in window space; keep the starter inside the centre pane.
+    scene.add(new_rectangle(330.0, 270.0, 300.0, 170.0, &options));
+    scene.add(new_text(
+        380.0,
+        330.0,
+        "Excalidraw",
+        28.0,
+        &ElementOptions::default(),
+    ));
+    gpui_excalidraw::export::scene_to_json(&scene, &AppState::default())
+        .unwrap_or_else(|_| r##"{"type":"excalidraw","version":2,"elements":[]}"##.to_string())
+}
 /// A starter raw draw.io file for the same reason (D163).
 const EXAMPLE_DRAWIO: &str = r#"<?xml version="1.0" encoding="UTF-8"?><mxfile host="app.diagrams.net"><diagram name="Page-1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="Start" vertex="1" parent="1"><mxGeometry x="60" y="60" width="120" height="60" as="geometry"/></mxCell><mxCell id="3" value="Finish" vertex="1" parent="1"><mxGeometry x="280" y="60" width="120" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
 
@@ -1689,6 +1713,9 @@ struct RootView {
     foreign_note: Option<ForeignNoteState>,
     /// The open diagram document while its tab is active (D151, D163, D164).
     diagram: Option<crate::diagramtab::DiagramState>,
+    /// The real gpui-excalidraw editor for each Excalidraw tab (D161). Keyed by tab id so its scene,
+    /// selection and undo history survive a tab switch. Other diagram kinds use `diagram` only.
+    excalidraw_editors: HashMap<TabId, Entity<gpui_excalidraw::Editor>>,
     /// The Mermaid source text box (the source side of two-way sync).
     diagram_source_input: Option<Entity<TextBox>>,
     /// The property text box for the selected node's label.
@@ -2649,12 +2676,7 @@ impl RootView {
                         t.open_diagram_tab(DiagramDoc::Mermaid, String::new(), w, c)
                     }),
                     ("diagram.menu_excalidraw", |t, w, c| {
-                        t.open_diagram_tab(
-                            DiagramDoc::Excalidraw,
-                            EXAMPLE_EXCALIDRAW.to_string(),
-                            w,
-                            c,
-                        )
+                        t.open_diagram_tab(DiagramDoc::Excalidraw, example_excalidraw_scene(), w, c)
                     }),
                     ("diagram.menu_drawio", |t, w, c| {
                         t.open_diagram_tab(DiagramDoc::Drawio, EXAMPLE_DRAWIO.to_string(), w, c)
@@ -3148,6 +3170,7 @@ impl RootView {
             image_editor: None,
             foreign_note: None,
             diagram: None,
+            excalidraw_editors: HashMap::new(),
             diagram_source_input: None,
             diagram_property_input: None,
             ocr: OcrState {
@@ -4663,7 +4686,19 @@ impl RootView {
         }
         self.stash_active_tab();
         let editor = self.new_tab_editor(window, cx);
-        self.tabs.open(NoteTab {
+        // D161: the standalone Excalidraw tab is the real gpui-excalidraw editor. Other kinds keep
+        // using the pure-Rust model in diagram-view.
+        let excalidraw_editor = if doc == DiagramDoc::Excalidraw {
+            let mut scene = gpui_excalidraw::Editor::new();
+            if let Err(error) = scene.load_scene_json(&source) {
+                self.log
+                    .event("diagram", &format!("could not read the scene: {error}"));
+            }
+            Some(cx.new(|_| scene))
+        } else {
+            None
+        };
+        let id = self.tabs.open(NoteTab {
             open: None,
             editor,
             scroll: ScrollHandle::new(),
@@ -4676,10 +4711,16 @@ impl RootView {
             view,
             collapsed: BTreeSet::new(),
         });
+        if let Some(scene) = excalidraw_editor {
+            self.excalidraw_editors.insert(id, scene);
+        }
         let state = DiagramState::new(doc, source);
         self.diagram = Some(state);
         self.log
             .event("diagram", &format!("opened the {} editor", doc.label()));
+        if doc == DiagramDoc::Excalidraw {
+            self.log.event("diagram", "gpui-excalidraw editor is live");
+        }
         self.focus.focus(window, cx);
         cx.notify();
     }
@@ -4753,13 +4794,96 @@ impl RootView {
         );
     }
 
-    /// Export the visible diagram to a real file in the vault, so export is more than a caption (D164).
-    fn diagram_export(&mut self, png: bool, cx: &mut Context<Self>) {
-        let Some(state) = self.diagram.as_ref() else {
+    /// Keep the tab's scene text in step with the live editor, so an export or a tab switch never
+    /// uses a stale copy of what the person drew (D161).
+    fn sync_excalidraw_source(&mut self, cx: &mut Context<Self>) {
+        if !self
+            .diagram
+            .as_ref()
+            .is_some_and(|state| state.doc == DiagramDoc::Excalidraw)
+        {
+            return;
+        }
+        let Some(id) = self.tabs.active().map(|tab| tab.id) else {
             return;
         };
-        let (name, bytes): (String, Vec<u8>) = if png {
-            match state.png(1280, 720) {
+        let Some(editor) = self.excalidraw_editors.get(&id).cloned() else {
+            return;
+        };
+        if let Ok(json) = editor.read(cx).scene_json()
+            && let Some(state) = self.diagram.as_mut()
+        {
+            state.source = json;
+        }
+    }
+
+    /// Save the live gpui-excalidraw scene as a real `.excalidraw` file in the vault (D161).
+    fn diagram_save_scene(&mut self, cx: &mut Context<Self>) {
+        self.sync_excalidraw_source(cx);
+        let Some(id) = self.tabs.active().map(|tab| tab.id) else {
+            return;
+        };
+        let Some(editor) = self.excalidraw_editors.get(&id).cloned() else {
+            return;
+        };
+        let json = match editor.read(cx).scene_json() {
+            Ok(json) => json,
+            Err(error) => {
+                self.diagram_message(error, cx);
+                return;
+            }
+        };
+        let path = self.vault_root.join("scene.excalidraw");
+        match std::fs::write(&path, json.as_bytes()) {
+            Ok(()) => {
+                let message = format!("saved {}", path.display());
+                self.diagram_message(message.clone(), cx);
+                self.log.event("diagram", &message);
+            }
+            Err(error) => {
+                let message = format!("save failed: {error}");
+                self.diagram_message(message.clone(), cx);
+                self.log.event("diagram", &message);
+            }
+        }
+    }
+
+    /// Export the visible diagram to a real file in the vault, so export is more than a caption (D164).
+    /// For Excalidraw the bytes come from the real editor's own exporters (D161).
+    fn diagram_export(&mut self, png: bool, cx: &mut Context<Self>) {
+        self.sync_excalidraw_source(cx);
+        let Some(doc) = self.diagram.as_ref().map(|state| state.doc) else {
+            return;
+        };
+        let (name, bytes): (String, Vec<u8>) = if doc == DiagramDoc::Excalidraw {
+            let Some(id) = self.tabs.active().map(|tab| tab.id) else {
+                return;
+            };
+            let Some(editor) = self.excalidraw_editors.get(&id).cloned() else {
+                return;
+            };
+            let result = {
+                let editor = editor.read(cx);
+                if png {
+                    editor
+                        .export_png_bytes(2.0)
+                        .map(|bytes| ("diagram.png".to_string(), bytes))
+                } else {
+                    Ok((
+                        "diagram.svg".to_string(),
+                        editor.export_svg_string().into_bytes(),
+                    ))
+                }
+            };
+            match result {
+                Ok(exported) => exported,
+                Err(error) => {
+                    self.diagram_message(error, cx);
+                    return;
+                }
+            }
+        } else if png {
+            match self.diagram.as_ref().expect("checked").png(1280, 720) {
                 Ok(bytes) => ("diagram.png".to_string(), bytes),
                 Err(error) => {
                     self.diagram_message(error.to_string(), cx);
@@ -4767,7 +4891,7 @@ impl RootView {
                 }
             }
         } else {
-            match state.svg() {
+            match self.diagram.as_ref().expect("checked").svg() {
                 Ok(svg) => ("diagram.svg".to_string(), svg.into_bytes()),
                 Err(error) => {
                     self.diagram_message(error.to_string(), cx);
@@ -4860,6 +4984,101 @@ impl RootView {
         };
         let doc = state.doc;
         let status = state.message.clone();
+        if doc == DiagramDoc::Excalidraw {
+            // D161: the real gpui-excalidraw canvas, not an SVG picture. The Mermaid-only node
+            // canvas below is not used for this kind; the editor owns its own tools and undo.
+            let excalidraw_editor = self
+                .tabs
+                .active()
+                .and_then(|tab| self.excalidraw_editors.get(&tab.id))
+                .cloned();
+            let mut toolbar = div()
+                .id("diagram-toolbar")
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px(px(12.))
+                .py(px(3.))
+                .border_b_1()
+                .border_color(rgb(p.border))
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(self.msgf("diagram.title", &[("kind", doc.label())])),
+                );
+            toolbar = toolbar
+                .child(
+                    div()
+                        .id("diagram-export-svg")
+                        .px(px(8.))
+                        .py(px(3.))
+                        .border_1()
+                        .border_color(rgb(p.border))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.diagram_export(false, cx)
+                        }))
+                        .child(self.msg("diagram.export_svg")),
+                )
+                .child(
+                    div()
+                        .id("diagram-export-png")
+                        .px(px(8.))
+                        .py(px(3.))
+                        .border_1()
+                        .border_color(rgb(p.border))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.diagram_export(true, cx)
+                        }))
+                        .child(self.msg("diagram.export_png")),
+                )
+                .child(
+                    div()
+                        .id("diagram-save-scene")
+                        .px(px(8.))
+                        .py(px(3.))
+                        .border_1()
+                        .border_color(rgb(p.border))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.diagram_save_scene(cx)
+                        }))
+                        .child(self.msg("diagram.save_scene")),
+                );
+            let body = if let Some(editor) = excalidraw_editor {
+                div()
+                    .id("excalidraw-editor")
+                    .flex_1()
+                    .h_full()
+                    .overflow_hidden()
+                    .child(editor)
+            } else {
+                div()
+                    .id("excalidraw-editor")
+                    .flex_1()
+                    .p_6()
+                    .child(self.msg("panel.none_open"))
+            };
+            return div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .flex_col()
+                .child(toolbar)
+                .child(body)
+                .child(
+                    div()
+                        .px(px(12.))
+                        .py(px(3.))
+                        .border_t_1()
+                        .border_color(rgb(p.border))
+                        .child(status),
+                )
+                .into_any_element();
+        }
         let selected = state.selected.clone();
         // Take a snapshot of the geometry so the closure below has no borrow of `self`.
         let parsed = state.diagram().ok();
@@ -12015,7 +12234,7 @@ impl Render for RootView {
             .on_action(cx.listener(|this, _: &OpenExcalidraw, window, cx| {
                 this.open_diagram_tab(
                     DiagramDoc::Excalidraw,
-                    EXAMPLE_EXCALIDRAW.to_string(),
+                    example_excalidraw_scene(),
                     window,
                     cx,
                 );
@@ -12216,6 +12435,11 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
             if let Err(error) = crate::bundled::register_fonts(cx) {
                 log.event("fonts", &format!("Inter was not added: {error}"));
             }
+            // D161: gpui-excalidraw builds its editor on gpui-kit. Initialise those layers and add the
+            // two hand-drawn faces before any window opens, so the editor's canvas uses its own fonts.
+            gpui_kit::init(cx);
+            gpui_excalidraw::ui::fonts::register_hand_drawn_fonts(cx);
+            log.event("diagram", "gpui-excalidraw editor initialised");
             let key_log = log.clone();
             // Every keystroke that reaches the app, with the action it resolved to, or none.
             cx.observe_keystrokes(move |ev, _window, _cx| {
