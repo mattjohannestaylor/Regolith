@@ -238,18 +238,6 @@ SCENARIOS: dict[str, list[str]] = {
         "click:580,170=save-copy",
         "wait:2=pdf-saved",
     ],
-    # Vim modal editing (item 14): switch it on in Settings, type in insert mode, leave it, delete a character.
-    "vim": [
-        "wait:2=vim-before",
-        "key:ctrl+alt+shift+v=vim-on",
-        "wait:1=vim-enabled",
-        "key:i=vim-insert",
-        "type:VIM=vim-typed",
-        "key:Escape=vim-normal",
-        "wait:1=vim-inserted",
-        "key:x=vim-delete",
-        "wait:1=vim-deleted",
-    ],
     # Cross-vault links (item 16): open the browser, then a note from the registered other vault.
     "crossvault": [
         "wait:2=cv-before",

@@ -315,9 +315,6 @@ const MESSAGES: &[(&str, &str)] = &[
     ),
     ("crossvault.title", "Cross-vault links"),
     ("menu.cross_vault", "Cross-vault links"),
-    ("menu.vim", "Vim mode (on/off)"),
-    ("vim.off", "Vim mode: off"),
-    ("vim.on", "Vim mode: on"),
     ("pdf.rotate_page", "Rotate page"),
     ("pdf.save_copy", "Save edited copy"),
 ];

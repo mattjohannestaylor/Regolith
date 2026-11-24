@@ -31,7 +31,7 @@ Scope decisions made now (so work does not stall):
 | D missing features | 1 6 7 8 | DONE (history, settings, outline menu, trash) |
 | E panels | 21 22 23 24 25 26 | DONE (backlinks/tags/tasks, templates, properties, query row clicks) |
 | F engines/decisions | 12 13 15 20 | DONE (canvas, bases, daily/weekly notes, Mermaid SVG cards) |
-| F engines/decisions | 14 16 17 18 19 | NOT IMPLEMENTED (Vim, cross-vault links, PDF editing, image editor, OCR — see inventory) |
+| F engines/decisions | 16 17 18 19 | NOT IMPLEMENTED (cross-vault links, PDF editing, image editor, OCR — see inventory); item 14 Vim was rejected and removed by the owner on 2026-11-24 |
 | G a11y/multiwindow/settings/claims | 27 28 | DONE (query card roles; autosave/retention settings) |
 | G a11y/multiwindow/settings/claims | 29 31 | STUBS (platform/memory/perf budgets need external resources — see inventory) |
 | H release/closeout | 30 11 | DONE (truthful README, CI, Linux packaging checker, user docs, inventory) |

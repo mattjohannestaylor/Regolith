@@ -21,34 +21,6 @@ pub const HIGH_CONTRAST_KEY: &str = "appearance.high_contrast";
 pub const AUTOSAVE_KEY: &str = "editor.autosave_ms";
 /// The default autosave delay (D60).
 pub const DEFAULT_AUTOSAVE_MS: u64 = 2000;
-/// The settings key that switches Vim modal editing on (item 14). Off by default: normal editing keys must keep
-/// working for users who never opt in.
-pub const VIM_KEY: &str = "editor.vim";
-
-/// Whether Vim modal editing is enabled. A missing or invalid key means off.
-pub fn vim_enabled() -> bool {
-    let Some(path) = user_settings_path() else {
-        return false;
-    };
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return false;
-    };
-    let Ok(doc) = parse_settings(&text) else {
-        return false;
-    };
-    matches!(doc.get(VIM_KEY), Some(Value::Bool(true)))
-}
-
-/// Switch Vim mode on or off, preserving every other setting.
-pub fn set_vim_enabled(enabled: bool) -> Result<(), String> {
-    let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
-    let mut doc = parse_settings(&existing).map_err(|e| format!("{e:?}"))?;
-    doc.set(VIM_KEY, Value::Bool(enabled));
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, doc.to_toml()).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
-}
 /// The settings key that holds the recycle-bin retention period in seconds (item 8).
 pub const TRASH_TTL_KEY: &str = "vault.trash_retention_secs";
 /// Default retention: 30 days.

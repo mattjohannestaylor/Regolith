@@ -74,13 +74,13 @@ pub use templates::*;
 pub use textbox::{TextBox, TextBoxEvent};
 pub use themepref::{
     AUTOSAVE_KEY, DEFAULT_AUTOSAVE_MS, DEFAULT_TRASH_TTL_SECS, OCR_DETECTION_KEY, OCR_ENABLED_KEY,
-    OCR_RECOGNITION_KEY, OcrSettings, TRASH_TTL_KEY, VIM_KEY, accent_setting, autosave_ms,
-    dark_for, hex_color, high_contrast_setting, mode_text, ocr_settings, parse_hex_color,
-    save_accent, save_high_contrast, save_theme_choice, save_theme_choice_at, save_theme_mode,
+    OCR_RECOGNITION_KEY, OcrSettings, TRASH_TTL_KEY, accent_setting, autosave_ms, dark_for,
+    hex_color, high_contrast_setting, mode_text, ocr_settings, parse_hex_color, save_accent,
+    save_high_contrast, save_theme_choice, save_theme_choice_at, save_theme_mode,
     save_theme_mode_at, saved_accent, saved_high_contrast, saved_theme, saved_theme_at,
     saved_theme_mode, saved_theme_mode_at, set_autosave_ms, set_ocr_settings, set_trash_ttl_secs,
-    set_vim_enabled, settings_with_accent, settings_with_theme, settings_with_theme_mode,
-    starts_dark, theme_mode, theme_setting, trash_ttl_secs, vim_enabled,
+    settings_with_accent, settings_with_theme, settings_with_theme_mode, starts_dark, theme_mode,
+    theme_setting, trash_ttl_secs,
 };
 
 #[cfg(feature = "window")]

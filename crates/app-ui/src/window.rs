@@ -28,7 +28,6 @@ use regolith_markdown_app_model::{
     ThemeMode, builtin_themes, format_message, lookup, new_keymap, new_registry, select_theme,
 };
 use regolith_markdown_blocks::DEFAULT_BLOCK_TIMEOUT;
-use regolith_markdown_editor_engine::vim::{VimAction, VimMode, VimState};
 use regolith_markdown_editor_engine::{EditorEvent, EditorState};
 use regolith_markdown_editor_ui::{EditorPalette, syntax_style};
 use regolith_markdown_index::{SearchOptions, parse_query};
@@ -131,9 +130,6 @@ actions!(
         OpenBases,
         OpenCanvas,
         OpenCrossVault,
-        ToggleVim,
-        VimEscape,
-        VimRedo,
         OpenTemplates,
         OpenProperties,
         OpenDailyNote,
@@ -404,9 +400,6 @@ pub type SharedWorkspace = Rc<RefCell<Box<dyn Workspace>>>;
 /// REQ-WIN-5).
 type WindowRegistry =
     Rc<RefCell<std::collections::HashMap<WindowId, gpui::WindowHandle<RootView>>>>;
-
-/// The roots of the open windows, so a keystroke interceptor can reach the Vim state machine (item 14).
-static VIM_ROOTS: std::sync::Mutex<Vec<WeakEntity<RootView>>> = std::sync::Mutex::new(Vec::new());
 
 /// The current layout of every window of the process, with the session each belongs to, so a vault's layout file
 /// holds only its own windows (REQ-WIN-6, REQ-WIN-7).
@@ -1421,9 +1414,6 @@ struct RootView {
     context_menu: Option<ContextMenuState>,
     /// How long the keyboard must rest before autosave; configurable in Settings (item 6/28).
     autosave_ms: u64,
-    /// Vim modal editing state and switch (item 14). Off unless the user enables it in Settings.
-    vim: VimState,
-    vim_enabled: bool,
     /// The open version-history tab, while it is active (item 1).
     history: Option<HistoryState>,
     /// The open Trash tab, while it is active (item 8).
@@ -2420,28 +2410,7 @@ impl RootView {
             (
                 MenuId::Settings,
                 "menu.settings",
-                &[
-                    ("menu.settings_page", |t, w, c| t.open_settings_tab(w, c)),
-                    ("menu.vim", |t, _w, c| {
-                        let next = !t.vim_enabled;
-                        match crate::themepref::set_vim_enabled(next) {
-                            Ok(()) => {
-                                t.vim_enabled = next;
-                                t.vim = VimState::new();
-                                t.status = if next {
-                                    t.msg("vim.on")
-                                } else {
-                                    t.msg("vim.off")
-                                };
-                            }
-                            Err(reason) => {
-                                t.status = format!("Could not save the setting: {reason}")
-                            }
-                        }
-                        t.log.event("vim", &format!("enabled={next}"));
-                        c.notify();
-                    }),
-                ],
+                &[("menu.settings_page", |t, w, c| t.open_settings_tab(w, c))],
             ),
         ]
     }
@@ -2768,8 +2737,6 @@ impl RootView {
             open_menu: None,
             context_menu: None,
             autosave_ms: crate::themepref::autosave_ms(),
-            vim: VimState::new(),
-            vim_enabled: crate::themepref::vim_enabled(),
             history: None,
             trash_state: None,
             attachment: None,
@@ -3026,49 +2993,6 @@ impl RootView {
     }
 
     /// The settings page: appearance, editor and vault sections with controls that write through to settings.toml.
-    /// The modal editing mode shown in the status bar while Vim mode is on (item 14).
-    fn vim_status(&self) -> String {
-        if !self.vim_enabled {
-            return String::new();
-        }
-        let mode = match self.vim.mode {
-            VimMode::Normal => "normal",
-            VimMode::Insert => "insert",
-            VimMode::Visual => "visual",
-        };
-        format!("Vim {mode}")
-    }
-
-    /// Apply one action from the pure Vim state machine to the real editor (item 14). No separate text copy is
-    /// kept: every edit goes through `EditorState`, so undo/redo, autosave and dirty tracking all still work.
-    fn apply_vim(&mut self, action: VimAction, cx: &mut Context<Self>) {
-        match action {
-            VimAction::PassThrough | VimAction::ModeChanged(_) => {}
-            VimAction::Move { anchor, head } => {
-                self.editor()
-                    .update(cx, |ed, cx| ed.set_selection(anchor, head, cx));
-            }
-            VimAction::Replace { range, text, .. } => {
-                let at = if text.is_empty() {
-                    range.start
-                } else {
-                    range.start + text.len()
-                };
-                self.editor().update(cx, |ed, cx| {
-                    ed.replace_range(range, &text, cx);
-                    ed.set_cursor(at, cx);
-                });
-            }
-            VimAction::Undo => cx.dispatch_action(&regolith_markdown_editor_engine::Undo),
-            VimAction::Redo => cx.dispatch_action(&regolith_markdown_editor_engine::Redo),
-            VimAction::Save => {
-                if self.is_dirty() {
-                    self.save(cx);
-                }
-            }
-        }
-    }
-
     fn settings_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let mut page = div()
@@ -3166,41 +3090,6 @@ impl RootView {
                     .child(label),
             );
         }
-        let vim_label = if self.vim_enabled {
-            self.msg("vim.on")
-        } else {
-            self.msg("vim.off")
-        };
-        editor_section = editor_section.child(
-            div()
-                .id("settings-vim")
-                .px(px(10.))
-                .py(px(4.))
-                .w(px(190.))
-                .border_1()
-                .border_color(rgb(if self.vim_enabled { p.accent } else { p.border }))
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, _window, cx| {
-                    let next = !this.vim_enabled;
-                    match crate::themepref::set_vim_enabled(next) {
-                        Ok(()) => {
-                            this.vim_enabled = next;
-                            this.vim = VimState::new();
-                            this.status = if next {
-                                this.msg("vim.on")
-                            } else {
-                                this.msg("vim.off")
-                            };
-                        }
-                        Err(reason) => {
-                            this.status = format!("Could not save the setting: {reason}")
-                        }
-                    }
-                    this.log.event("vim", &format!("enabled={next}"));
-                    cx.notify();
-                }))
-                .child(vim_label),
-        );
         page = page.child(editor_section);
 
         let vault = self.vault_root.display().to_string();
@@ -10282,9 +10171,6 @@ impl Render for RootView {
                     this.finish_tab_drag(ev, window, cx)
                 }),
             )
-            // Vim mode adds a key context so Escape and ctrl-r, which GPUI resolves to actions before an
-            // ancestor's `capture_key_down` sees them, can still reach the modal state machine (item 14).
-            .key_context(if self.vim_enabled { "Vim" } else { "" })
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let k = &ev.keystroke;
                 let m = &k.modifiers;
@@ -10371,34 +10257,6 @@ impl Render for RootView {
                             }
                         }
                         _ => {}
-                    }
-                }
-                // Item 14: Vim modal editing. The state machine decides which keys it owns; those never reach
-                // the editor's own bindings. Everything else (global shortcuts, IME, typing in insert mode) is
-                // left alone.
-                if this.vim_enabled
-                    && this.tab().view == TabView::Note
-                    && this.overlay.is_none()
-                    && !ev.is_held
-                {
-                    let plain = !m.control && !m.alt && !m.platform && !m.function;
-                    let key = if m.control && !m.alt && !m.platform && k.key.as_str() == "r" {
-                        "ctrl-r".to_string()
-                    } else if plain {
-                        k.key.as_str().to_string()
-                    } else {
-                        String::new()
-                    };
-                    if !key.is_empty() {
-                        let (anchor, head) = this.editor().read(cx).selection();
-                        let text = this.editor().read(cx).text().to_string();
-                        let action = this.vim.handle(&key, &text, (anchor, head));
-                        if action != VimAction::PassThrough {
-                            this.log.event("vim", &format!("{key} -> {action:?}"));
-                            cx.stop_propagation();
-                            this.apply_vim(action, cx);
-                            cx.notify();
-                        }
                     }
                 }
             }))
@@ -10502,47 +10360,6 @@ impl Render for RootView {
             .on_action(cx.listener(|this, _: &OpenCrossVault, window, cx| {
                 this.open_cross_vault_tab(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &ToggleVim, _window, cx| {
-                let next = !this.vim_enabled;
-                match crate::themepref::set_vim_enabled(next) {
-                    Ok(()) => {
-                        this.vim_enabled = next;
-                        this.vim = VimState::new();
-                        this.status = if next {
-                            "Vim mode on".into()
-                        } else {
-                            "Vim mode off".into()
-                        };
-                    }
-                    Err(reason) => this.status = format!("Could not save the setting: {reason}"),
-                }
-                this.log.event("vim", &format!("enabled={next}"));
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &VimEscape, _window, cx| {
-                if this.vim_enabled {
-                    let (anchor, head) = this.editor().read(cx).selection();
-                    let text = this.editor().read(cx).text().to_string();
-                    let action = this.vim.handle("escape", &text, (anchor, head));
-                    if action != VimAction::PassThrough {
-                        this.log.event("vim", &format!("escape -> {action:?}"));
-                        this.apply_vim(action, cx);
-                        cx.notify();
-                    }
-                }
-            }))
-            .on_action(cx.listener(|this, _: &VimRedo, _window, cx| {
-                if this.vim_enabled {
-                    let (anchor, head) = this.editor().read(cx).selection();
-                    let text = this.editor().read(cx).text().to_string();
-                    let action = this.vim.handle("ctrl-r", &text, (anchor, head));
-                    if action != VimAction::PassThrough {
-                        this.log.event("vim", &format!("ctrl-r -> {action:?}"));
-                        this.apply_vim(action, cx);
-                        cx.notify();
-                    }
-                }
-            }))
             .on_action(cx.listener(|this, _: &OpenBases, window, cx| {
                 this.open_panel_tab(TabView::Bases, window, cx);
             }))
@@ -10638,7 +10455,7 @@ impl Render for RootView {
                     .border_t_1()
                     .border_color(rgb(p.border))
                     .text_color(rgb(p.muted))
-                    .child(format!("{}  {}", self.status, self.vim_status())),
+                    .child(self.status.clone()),
             )
             // Last, so they paint above the panes (A2 menus, A3 context menu).
             .children(self.menu_dropdown(cx))
@@ -10676,10 +10493,6 @@ fn open_root_window(
         },
         move |window, cx| {
             let root = cx.new(|cx| RootView::new(options, shared, log, window, cx));
-            VIM_ROOTS
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push(root.downgrade());
             root
         },
     );
@@ -10772,45 +10585,6 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
                 key_log.event("resolved", &format!("{shown} -> {action}"));
             })
             .detach();
-            // Item 14: GPUI dispatches Escape and ctrl-r to editor actions before any ancestor's capture
-            // handler sees them. An interceptor runs before action dispatch, so the opt-in modal layer can own
-            // those two keys only while Vim mode is on.
-            cx.intercept_keystrokes(move |ev, _window, cx| {
-                let k = &ev.keystroke;
-                let key = if k.modifiers.control && !k.modifiers.alt && k.key.as_str() == "r" {
-                    "ctrl-r"
-                } else if !k.modifiers.control && !k.modifiers.alt && !k.modifiers.platform {
-                    k.key.as_str()
-                } else {
-                    return;
-                };
-                if key != "escape" && key != "ctrl-r" {
-                    return;
-                }
-                let roots: Vec<_> = VIM_ROOTS
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .iter()
-                    .filter_map(WeakEntity::upgrade)
-                    .collect();
-                for root in roots {
-                    root.update(cx, |this, cx| {
-                        if !this.vim_enabled {
-                            return;
-                        }
-                        let (anchor, head) = this.editor().read(cx).selection();
-                        let text = this.editor().read(cx).text().to_string();
-                        let action = this.vim.handle(key, &text, (anchor, head));
-                        if action != VimAction::PassThrough {
-                            this.log.event("vim", &format!("{key} -> {action:?}"));
-                            this.apply_vim(action, cx);
-                            cx.notify();
-                        }
-                    });
-                }
-                cx.stop_propagation();
-            })
-            .detach();
             cx.bind_keys([KeyBinding::new("ctrl-alt-m", CycleEditorMode, None)]);
             cx.bind_keys([KeyBinding::new("ctrl-alt-t", ToggleTheme, None)]);
             // REQ-CMD-6: printing, with a binding that does not clash with the palette (print.rs).
@@ -10866,7 +10640,6 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
                 KeyBinding::new("ctrl-alt-shift-b", OpenBases, None),
                 KeyBinding::new("ctrl-alt-shift-c", OpenCanvas, None),
                 KeyBinding::new("ctrl-alt-v", OpenCrossVault, None),
-                KeyBinding::new("ctrl-alt-shift-v", ToggleVim, None),
                 KeyBinding::new("ctrl-alt-e", OpenTemplates, None),
                 KeyBinding::new("ctrl-alt-y", OpenProperties, None),
                 KeyBinding::new("ctrl-alt-d", OpenDailyNote, None),
@@ -10892,12 +10665,6 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
             // stack, so a later global `ctrl-c` would otherwise beat the editor's context-scoped Copy in a note.
             // The PDF binding still wins when the editor is not focused.
             regolith_markdown_editor_engine::bind_keys(cx);
-            // Item 14: Escape and ctrl-r are actions in the editor's context too. Register the Vim bindings after
-            // it so the opt-in modal layer wins only when its key context is active (D139 registration rule).
-            cx.bind_keys([
-                KeyBinding::new("escape", VimEscape, Some("Vim")),
-                KeyBinding::new("ctrl-r", VimRedo, Some("Vim")),
-            ]);
             // One workspace for the process; every window is a view onto a vault session in it (REQ-WIN-1, D99).
             let state_dir = crate::applog::user_settings_path()
                 .and_then(|p| p.parent().map(std::path::Path::to_path_buf))

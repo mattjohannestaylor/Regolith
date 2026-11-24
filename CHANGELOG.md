@@ -12,14 +12,19 @@ continue the log that used to live in `DECISIONS.md`.
 
 - Decision D145 (owner, 2026-11-24): Keep "The Regolith contributors" as the copyright name in the licence notices.
   (Question 1.)
-- Decision D146 (owner, 2026-11-24): Run the automatic checks on GitHub. These are the same checks that run locally,
-  not a separate suite: the local run proves this tree works now, while the server run happens automatically on every
-  change from anyone and leaves a lasting result other people can see. (Question 2.)
+- Decision D146 (owner, 2026-11-24): Deferred. Until the official release, checks run locally only, before a release;
+  no server-side checks are set up. The owner has never used GitHub Actions and wants to revisit it after release,
+  noting that it can run both Windows and Linux machines. Raised but not decisive: the server would check the working
+  repository rather than the separate repository the owner builds with `cargo build --release`, and GitHub's runners
+  are Ubuntu rather than the owner's Fedora desktop. (Question 2.)
 - Decision D147 (owner, 2026-11-24): Do not support Windows 10; it is no longer supported by its maker. Windows 11
   remains the second target after Linux. (Question 3.)
-- Decision D148 (owner, 2026-11-24): Keep saving WebP files without losing quality. Keep JPEG XL as a conversion
-  target, as chosen earlier; it is still off by default until its licence is checked. Use ordinary JPEG when a
-  photograph has to be made smaller, because every image viewer can open it. (Question 4.)
+- Decision D148 (owner, 2026-11-24): JPEG XL is the only format the app writes for photographs, in both its lossy
+  and lossless forms; ordinary JPEG output is removed. The owner's reason: JPEG XL already does lossless conversion,
+  which was the whole point of adding it. JPEG stays as a format the app can read — existing JPEG files must still
+  open. (Question 4.) Blocker noted on 2026-11-24: the JPEG XL encoder is behind a feature that cannot be built in
+  this container because the C toolchain has no `ld`, and its licence has not been checked. Both must be resolved
+  before JPEG output is removed, so the app still has a way to make a smaller photograph.
 - Decision D149 (owner, 2026-11-24): The editor must show a note in three ways — formatted as you type, read-only, and
   plain text. The formatted and plain-text views already exist; the read-only view still has to be built.
   (Question 5.)
@@ -42,6 +47,9 @@ continue the log that used to live in `DECISIONS.md`.
   online to exercise every part of the app. (Questions 12 and 13.)
 - Decision D157 (owner, 2026-11-24): The release happens whenever the owner says. (Question 14.) Question 15 was a
   duplicate of question 7 and needs no separate answer.
+- Decision D158 (owner, 2026-11-24): Vim key mode is rejected and removed. After I explained what it does, the owner
+  said it was disgusting and told me to remove it. The editor module, the setting, the menu item, the key bindings,
+  the status display and the tests were deleted on 2026-11-24. The rest of question 7 stands as recorded in D151.
 
 ## 0.4.0 - 2026-11-22
 

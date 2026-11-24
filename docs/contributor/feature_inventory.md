@@ -20,7 +20,7 @@ is a test in `crates/app-ui/tests/x11_capture.rs` that drives the real window.
 | 11 | Full inventory | DONE | this document |
 | 12 | Canvas whiteboard | DONE (basic) | `TabView::Canvas`, cards, drag, arrows, delete; XTEST `canvas_cards_move_and_link_with_arrows` |
 | 13 | Bases / database view | DONE (basic) | `TabView::Bases` table over index frontmatter; XTEST `bases_view_lists_notes_and_their_properties` |
-| 14 | Vim key mode | NOT IMPLEMENTED | No modal editing layer in `editor-engine`; needs a real design and a large change. Kept out rather than faked. |
+| 14 | Vim key mode | REMOVED 2026-11-24 | The owner rejected it after I explained it; the module, setting, menu item, key bindings and tests were deleted. |
 | 15 | Daily + weekly notes | DONE | ISO-week pure helper, `open_weekly_note`, Note menu and keys; XTEST `daily_and_weekly_notes_open_dated_documents` |
 | 16 | Cross-vault links | NOT IMPLEMENTED | Link resolution is single-vault; needs a multi-vault registry and resolution rules. |
 | 17 | PDF editing | NOT IMPLEMENTED | Viewer/find/outline/highlight/print work; no page/text editing engine. `req_pdf_2_pending` stub kept. |

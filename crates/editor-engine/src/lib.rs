@@ -34,7 +34,6 @@
 
 pub mod bidi;
 pub mod syntax;
-pub mod vim;
 
 use std::ops::Range;
 use std::sync::Arc;

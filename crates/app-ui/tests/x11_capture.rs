@@ -520,62 +520,6 @@ fn pdf_editing_rotates_a_page_and_saves_a_real_copy() {
     assert!(out.join("pdf-rotated.png").is_file());
 }
 
-/// Vim modal editing really changes the note: `i` inserts, Escape returns to normal mode, `x` deletes (item 14).
-#[test]
-fn vim_mode_edits_a_note_with_real_keys() {
-    let root = root();
-    let app = std::env::var_os("REGOLITH_APP_BIN")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/debug/regolith"));
-    assert!(
-        app.is_file(),
-        "build the window binary first (see the test above)"
-    );
-    let out = out_dir().with_file_name("x11-screenshots-vim");
-    let mut command = Command::new("python3");
-    command.args([
-        root.join("scripts/x11_capture.py").as_os_str(),
-        "--out".as_ref(),
-        out.as_os_str(),
-        "--vault".as_ref(),
-        root.join("test-vault").as_os_str(),
-        "--app".as_ref(),
-        app.as_os_str(),
-        "--scenario".as_ref(),
-        "vim".as_ref(),
-    ]);
-    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
-        command.env("XDOTOOL_BIN", xdotool);
-    }
-    let run = command
-        .current_dir(&root)
-        .output()
-        .expect("run the XTEST harness");
-    println!(
-        "{}{}",
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert!(run.status.success(), "the vim capture failed");
-    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
-        .expect("read the app log directory")
-        .flatten()
-        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
-        .collect();
-    for marker in [
-        "vim      enabled=true",
-        "vim      i -> ModeChanged(Insert)",
-        "vim      escape -> ModeChanged(Normal)",
-        "vim      x -> Replace",
-    ] {
-        assert!(
-            logs.iter().any(|log| log.contains(marker)),
-            "missing {marker}: {logs:?}"
-        );
-    }
-    assert!(out.join("vim-deleted.png").is_file());
-}
-
 /// Cross-vault links open a note from a registered second vault in a visible, read-only tab (item 16).
 #[test]
 fn cross_vault_links_open_a_note_from_another_vault() {
