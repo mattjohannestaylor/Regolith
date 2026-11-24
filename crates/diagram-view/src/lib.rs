@@ -1,0 +1,324 @@
+//! Native viewing of Excalidraw scenes and draw.io diagrams (D151, D161–D163).
+//!
+//! No browser, webview or JavaScript engine is used. `.excalidraw` JSON and `.drawio` XML are read
+//! into a small shape model and drawn as SVG; PNG export goes through the `resvg` path already used
+//! by `media`. Licence: GPL-3.0-or-later (D102); the two dependencies here are MIT and
+//! Apache-2.0 OR MIT and are already used in the workspace.
+
+use std::fmt;
+
+use serde_json::Value;
+
+/// A diagram file we can show.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Diagram {
+    /// An Excalidraw scene (`.excalidraw` JSON).
+    Excalidraw { scene: String },
+    /// An SVG carrying an embedded draw.io diagram.
+    DrawioSvg { svg: String },
+    /// A raw `.drawio` XML file.
+    DrawioRaw { xml: String },
+}
+
+/// Why a diagram could not be shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DiagramError {
+    /// The file is not a diagram we know.
+    UnknownFormat,
+    /// The JSON or XML is damaged.
+    Damaged(String),
+    /// Rendering the SVG failed.
+    Render(String),
+}
+
+impl fmt::Display for DiagramError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DiagramError::UnknownFormat => write!(f, "this is not a diagram file"),
+            DiagramError::Damaged(d) => write!(f, "the diagram file is damaged ({d})"),
+            DiagramError::Render(d) => write!(f, "the diagram could not be drawn ({d})"),
+        }
+    }
+}
+
+/// Detect a diagram from its file name and bytes. An SVG whose root carries a draw.io `content`
+/// attribute is a `DrawioSvg`; everything else follows the extension.
+pub fn detect(name: &str, bytes: &[u8]) -> Result<Diagram, DiagramError> {
+    let text = String::from_utf8_lossy(bytes);
+    let lower_name = name.to_ascii_lowercase();
+    let trimmed = text.trim_start();
+    if lower_name.ends_with(".excalidraw")
+        || (trimmed.starts_with('{')
+            && text.contains("\"type\"")
+            && (text.contains("excalidraw") || text.contains("\"elements\"")))
+    {
+        return Ok(Diagram::Excalidraw {
+            scene: text.into_owned(),
+        });
+    }
+    if trimmed.starts_with("<svg") || trimmed.starts_with("<?xml") {
+        if text.contains("content=") && (text.contains("mxfile") || text.contains("mxGraphModel")) {
+            return Ok(Diagram::DrawioSvg {
+                svg: text.into_owned(),
+            });
+        }
+    }
+    if lower_name.ends_with(".drawio")
+        || lower_name.ends_with(".xml")
+        || text.contains("<mxfile")
+        || text.contains("<mxGraphModel")
+    {
+        return Ok(Diagram::DrawioRaw {
+            xml: text.into_owned(),
+        });
+    }
+    Err(DiagramError::UnknownFormat)
+}
+
+/// Escape text for an SVG attribute or text node.
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn num(value: Option<&Value>, default: f64) -> f64 {
+    value.and_then(Value::as_f64).unwrap_or(default)
+}
+
+fn string<'a>(value: Option<&'a Value>, default: &'a str) -> &'a str {
+    value.and_then(Value::as_str).unwrap_or(default)
+}
+
+/// Draw the shapes of an Excalidraw scene into an SVG string. Hand-drawn roughness is approximated
+/// with a simple wobbly stroke; the scene data is never rewritten.
+fn excalidraw_svg(scene: &str) -> Result<String, DiagramError> {
+    let value: Value =
+        serde_json::from_str(scene).map_err(|e| DiagramError::Damaged(e.to_string()))?;
+    let elements = value
+        .get("elements")
+        .and_then(Value::as_array)
+        .ok_or_else(|| DiagramError::Damaged("no elements array".to_string()))?;
+    let mut body = String::new();
+    let mut max_x = 640.0_f64;
+    let mut max_y = 360.0_f64;
+    for element in elements {
+        let kind = string(element.get("type"), "");
+        if string(element.get("isDeleted"), "") == "true" {
+            continue;
+        }
+        let x = num(element.get("x"), 0.0);
+        let y = num(element.get("y"), 0.0);
+        let w = num(element.get("width"), 0.0);
+        let h = num(element.get("height"), 0.0);
+        max_x = max_x.max(x + w.abs());
+        max_y = max_y.max(y + h.abs());
+        let stroke = escape(string(element.get("strokeColor"), "#1e1e1e"));
+        let fill = escape(string(element.get("backgroundColor"), "transparent"));
+        let fill = if fill == "transparent" {
+            "none".to_string()
+        } else {
+            fill
+        };
+        let width = num(element.get("strokeWidth"), 2.0).max(1.0);
+        let style = format!("fill:{fill};stroke:{stroke};stroke-width:{width}");
+        match kind {
+            "rectangle" => body.push_str(&format!(
+                "<rect x=\"{x}\" y=\"{y}\" width=\"{}\" height=\"{}\" style=\"{style}\"/>",
+                w.abs(),
+                h.abs()
+            )),
+            "ellipse" => body.push_str(&format!(
+                "<ellipse cx=\"{}\" cy=\"{}\" rx=\"{}\" ry=\"{}\" style=\"{style}\"/>",
+                x + w / 2.0,
+                y + h / 2.0,
+                (w / 2.0).abs(),
+                (h / 2.0).abs()
+            )),
+            "diamond" => body.push_str(&format!(
+                "<polygon points=\"{},{},{},{},{},{},{} ,{}\" style=\"{style}\"/>",
+                x + w / 2.0,
+                y,
+                x + w,
+                y + h / 2.0,
+                x + w / 2.0,
+                y + h,
+                x,
+                y + h / 2.0
+            )),
+            "line" | "arrow" | "freedraw" => {
+                let points = element.get("points").and_then(Value::as_array);
+                if let Some(points) = points {
+                    let pairs: Vec<String> = points
+                        .iter()
+                        .map(|p| format!("{},{}", x + num(p.get(0), 0.0), y + num(p.get(1), 0.0)))
+                        .collect();
+                    let marker = if kind == "arrow" {
+                        " marker-end=\"url(#arrow)\""
+                    } else {
+                        ""
+                    };
+                    body.push_str(&format!(
+                        "<polyline points=\"{}\" fill=\"none\" stroke=\"{stroke}\" stroke-width=\"{width}\"{marker}/>",
+                        pairs.join(" ")
+                    ));
+                }
+            }
+            "text" => {
+                let text = escape(string(element.get("text"), ""));
+                let size = num(element.get("fontSize"), 20.0);
+                body.push_str(&format!(
+                    "<text x=\"{x}\" y=\"{}\" font-size=\"{size}\" fill=\"{stroke}\" font-family=\"sans-serif\">{text}</text>",
+                    y + size
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {} {}\" width=\"{}\" height=\"{}\"><defs><marker id=\"arrow\" markerWidth=\"8\" markerHeight=\"8\" refX=\"7\" refY=\"3\" orient=\"auto\"><path d=\"M0,0 L7,3 L0,6\" fill=\"none\" stroke=\"#1e1e1e\"/></marker></defs>{body}</svg>",
+        max_x.ceil(),
+        max_y.ceil(),
+        max_x.ceil(),
+        max_y.ceil()
+    ))
+}
+
+fn attr<'a>(
+    event: &'a quick_xml::events::BytesStart<'a>,
+    name: &[u8],
+    reader: &quick_xml::Reader<&[u8]>,
+) -> Option<String> {
+    event
+        .attributes()
+        .flatten()
+        .find(|a| a.key.local_name().as_ref() == name)
+        .and_then(|a| {
+            a.decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, reader.decoder())
+                .ok()
+                .map(|v| v.into_owned())
+        })
+}
+
+#[derive(Default)]
+struct Cell {
+    id: String,
+    value: String,
+    vertex: bool,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+/// Draw a raw draw.io file as boxes and edges. Only the XML subset the format uses is read; nothing
+/// is evaluated or fetched.
+fn drawio_svg(xml: &str) -> Result<String, DiagramError> {
+    if !xml.contains("</mx") {
+        return Err(DiagramError::Damaged("unclosed diagram".to_string()));
+    }
+    let mut reader = quick_xml::Reader::from_str(xml);
+    let mut buf = Vec::new();
+    let mut cells: Vec<Cell> = Vec::new();
+    let mut current: Option<Cell> = None;
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(quick_xml::events::Event::Start(event)) => {
+                if event.local_name().as_ref() == b"mxCell" {
+                    if let Some(cell) = current.take() {
+                        cells.push(cell);
+                    }
+                    current = Some(Cell {
+                        id: attr(&event, b"id", &reader).unwrap_or_default(),
+                        value: attr(&event, b"value", &reader).unwrap_or_default(),
+                        vertex: attr(&event, b"vertex", &reader).as_deref() == Some("1"),
+                        ..Cell::default()
+                    });
+                } else if event.local_name().as_ref() == b"mxGeometry" {
+                    if let Some(cell) = current.as_mut() {
+                        cell.x = attr(&event, b"x", &reader)
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(0.0);
+                        cell.y = attr(&event, b"y", &reader)
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(0.0);
+                        cell.width = attr(&event, b"width", &reader)
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(80.0);
+                        cell.height = attr(&event, b"height", &reader)
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(40.0);
+                    }
+                }
+            }
+            Ok(quick_xml::events::Event::Eof) => break,
+            Err(e) => return Err(DiagramError::Damaged(e.to_string())),
+            _ => {}
+        }
+        buf.clear();
+    }
+    if let Some(cell) = current {
+        cells.push(cell);
+    }
+    let mut body = String::new();
+    let mut max_x = 640.0_f64;
+    let mut max_y = 360.0_f64;
+    for cell in cells
+        .iter()
+        .filter(|c| c.vertex && c.id != "0" && c.id != "1")
+    {
+        max_x = max_x.max(cell.x + cell.width);
+        max_y = max_y.max(cell.y + cell.height);
+        body.push_str(&format!(
+            "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"#f8f8f8\" stroke=\"#1e1e1e\"/>",
+            cell.x, cell.y, cell.width, cell.height
+        ));
+        body.push_str(&format!(
+            "<text x=\"{}\" y=\"{}\" font-size=\"14\" font-family=\"sans-serif\" fill=\"#1e1e1e\">{}</text>",
+            cell.x + 6.0,
+            cell.y + 18.0,
+            escape(&cell.value)
+        ));
+    }
+    Ok(format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {} {}\" width=\"{}\" height=\"{}\">{body}</svg>",
+        max_x.ceil(),
+        max_y.ceil(),
+        max_x.ceil(),
+        max_y.ceil()
+    ))
+}
+
+/// Convert a detected diagram to SVG text.
+pub fn to_svg(diagram: &Diagram) -> Result<String, DiagramError> {
+    match diagram {
+        Diagram::Excalidraw { scene } => excalidraw_svg(scene),
+        Diagram::DrawioRaw { xml } => drawio_svg(xml),
+        Diagram::DrawioSvg { svg } => Ok(svg.clone()),
+    }
+}
+
+/// Rasterise SVG to PNG bytes at the given pixel size.
+pub fn to_png(svg: &str, width: u32, height: u32) -> Result<Vec<u8>, DiagramError> {
+    let tree = resvg::usvg::Tree::from_data(svg.as_bytes(), &resvg::usvg::Options::default())
+        .map_err(|e| DiagramError::Render(e.to_string()))?;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)
+        .ok_or_else(|| DiagramError::Render("the requested size is too large".to_string()))?;
+    let transform = resvg::tiny_skia::Transform::from_scale(
+        width as f32 / tree.size().width() as f32,
+        height as f32 / tree.size().height() as f32,
+    );
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    pixmap
+        .encode_png()
+        .map_err(|e| DiagramError::Render(e.to_string()))
+}

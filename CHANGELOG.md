@@ -95,6 +95,14 @@ continue the log that used to live in `DECISIONS.md`.
   implementation is native GPUI using `mermaid-rs-renderer`'s `parse_mermaid` and `compute_layout` for hit testing
   and source edits; no webview or browser engine. The owner expects about an hour of agent runtime and a few cargo
   builds. The agent's earlier duration guess was speculation and is withdrawn.
+- Decision D165 (agent, 2026-11-24): D162 named `excalidraw-image` 0.2.0 as the way to render scenes in notes. Reading
+  its published `Cargo.toml` showed it embeds `deno_core` 0.399 (a JavaScript engine) plus a build-time font and
+  asset pipeline, which contradicts the "self-contained, no JavaScript runtime" reason given for D162. The agent
+  therefore did not add that dependency. Instead, `crates/diagram-view` converts `.excalidraw` JSON and `.drawio`
+  XML to SVG in pure Rust, and uses the `resvg` path already in `media` for PNG. The owner should confirm this
+  replacement of D162; it is recorded as an agent decision because the owner has not reviewed it. New dependencies:
+  `serde_json` (MIT OR Apache-2.0), `quick-xml` 0.41 (MIT) and `resvg` 0.49 (Apache-2.0 OR MIT), all already in the
+  workspace, checked from the published manifests and the repository's licence configuration.
 
 ## 0.4.0 - 2026-11-22
 
