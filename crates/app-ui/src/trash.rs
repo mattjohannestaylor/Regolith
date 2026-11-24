@@ -188,6 +188,14 @@ fn forget(root: &Path, id: &str) -> Result<(), TrashError> {
     std::fs::remove_file(meta_path(root, id)).map_err(io)
 }
 
+/// How often the window checks the recycle bin for expired entries (item 8).
+pub const PURGE_INTERVAL_SECS: i64 = 3600;
+
+/// Whether a purge is due: at startup (`last == 0`) at once, otherwise after one full interval.
+pub fn purge_due(now: i64, last: i64, interval_secs: i64) -> bool {
+    last == 0 || now.saturating_sub(last) >= interval_secs
+}
+
 /// Purges entries older than `retention_secs`. Returns the paths that were removed for good.
 pub fn purge_expired(
     root: &Path,
@@ -242,6 +250,15 @@ mod tests {
             purge(&dir, &old.id).is_err(),
             "an already purged entry must not be found"
         );
+    }
+
+    #[test]
+    fn the_timer_runs_once_an_hour_not_on_every_tick() {
+        assert!(!purge_due(1000, 1000, 3600), "no time has passed");
+        assert!(!purge_due(4599, 1000, 3600), "ten seconds short");
+        assert!(purge_due(4600, 1000, 3600), "one hour has passed");
+        assert!(purge_due(10_000, 1000, 3600), "a long sleep still purges");
+        assert_eq!(PURGE_INTERVAL_SECS, 3600);
     }
 
     #[test]

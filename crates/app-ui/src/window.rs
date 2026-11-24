@@ -24,8 +24,9 @@ use gpui::{
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use regolith_markdown_app_model::{
-    Catalog, CommandSpec, Context as AppContext, Registry, Rgba, Surface, Theme, ThemeKind,
-    ThemeMode, builtin_themes, format_message, lookup, new_keymap, new_registry, select_theme,
+    Catalog, CommandSpec, Context as AppContext, REQUIRED_COLOR_TOKENS, Registry, Rgba, Surface,
+    Theme, ThemeKind, ThemeMode, builtin_themes, format_message, lookup, new_keymap, new_registry,
+    select_theme, theme_from_toml, theme_to_toml, theme_with_color, validate_theme,
 };
 use regolith_markdown_blocks::DEFAULT_BLOCK_TIMEOUT;
 use regolith_markdown_editor_engine::{EditorEvent, EditorState};
@@ -57,6 +58,9 @@ use crate::pdfannotations;
 use crate::pdfview::{PAGE_GAP, PdfFailure, PdfView, dark_invert};
 use crate::printing::{BODY_SIZE, FileSink, PrintInput, PrintOptions, PrintSink, print_document};
 use crate::shell::{list_view, radius};
+use crate::shortcuts::{
+    CLOSE_SPLIT_KEY, MONTHLY_NOTE_KEY, NEW_VAULT_KEY, NEW_WINDOW_KEY, formatting_bar_visible,
+};
 use crate::sync::{self, CrMap};
 use crate::tabs::{TabId, TabList};
 use crate::textbox::{TextBox, TextBoxEvent};
@@ -133,7 +137,8 @@ actions!(
         OpenTemplates,
         OpenProperties,
         OpenDailyNote,
-        OpenWeeklyNote
+        OpenWeeklyNote,
+        OpenMonthlyNote
     ]
 );
 
@@ -168,6 +173,14 @@ pub struct LaunchOptions {
     pub theme_override: Option<ThemeMode>,
 }
 
+/// Which dated note the Note menu or a key opens (D151, item 11).
+#[derive(Clone, Copy)]
+enum DatedNote {
+    Daily,
+    Weekly,
+    Monthly,
+}
+
 #[derive(Clone, Copy)]
 struct Palette {
     background: u32,
@@ -199,6 +212,23 @@ fn palette_of(theme: &Theme) -> Palette {
         border: token(theme, "border"),
         link: token(theme, "link"),
         error: token(theme, "error"),
+    }
+}
+
+/// The themes the window can pick from. A custom theme replaces the built-in of its own kind, so changing
+/// the mode still gives a valid light/dark/high-contrast theme (D150).
+fn available_themes(custom: Option<&Theme>) -> Vec<Theme> {
+    match custom {
+        Some(theme) => {
+            let mut themes = vec![theme.clone()];
+            themes.extend(
+                builtin_themes()
+                    .into_iter()
+                    .filter(|t| t.kind != theme.kind),
+            );
+            themes
+        }
+        None => builtin_themes(),
     }
 }
 
@@ -1094,17 +1124,173 @@ impl RootView {
         }
     }
 
-    fn apply_current_theme(&mut self, cx: &mut Context<Self>) {
-        use regolith_markdown_editor_core::EditorMode;
-        let themes = builtin_themes();
-        let Some(theme) = select_theme(
+    /// Save a custom theme as its private token file and remember where it came from (D150). A failure is
+    /// reported in the status bar; the appearance on screen still changes, so the person can retry.
+    fn store_custom_theme(&mut self, theme: &Theme) {
+        match crate::themepref::save_custom_theme(&theme_to_toml(theme)) {
+            Ok(_) => {
+                if let Err(reason) = crate::themepref::save_theme_file(
+                    crate::themepref::saved_theme_file().as_deref(),
+                ) {
+                    self.status = format!("Could not save the theme choice: {reason}");
+                }
+            }
+            Err(reason) => self.status = format!("Could not save the theme: {reason}"),
+        }
+    }
+
+    /// Change one colour token of the active theme. Individual colours are ordinary theme tokens: every
+    /// token can be edited, including the terminal palette (D150).
+    fn set_theme_color(&mut self, token: &str, hex: &str, cx: &mut Context<Self>) {
+        let Some(color) = crate::themepref::parse_hex_color(hex) else {
+            self.status = format!("{hex:?} is not a colour like #rrggbb");
+            cx.notify();
+            return;
+        };
+        let Some(theme) = self
+            .current_theme()
+            .and_then(|t| theme_with_color(&t, token, color).ok())
+        else {
+            self.status = format!("There is no colour token named {token}");
+            cx.notify();
+            return;
+        };
+        self.store_custom_theme(&theme);
+        self.custom_theme = Some(theme);
+        self.apply_current_theme(cx);
+        self.status = format!("Changed {token} to {hex}");
+        self.log.event("theme", &format!("colour {token} = {hex}"));
+    }
+
+    /// Apply the text in the colour field to the selected token.
+    fn apply_color_input(&mut self, cx: &mut Context<Self>) {
+        let Some(hex) = self
+            .color_input
+            .as_ref()
+            .map(|input| input.read(cx).text(cx))
+        else {
+            return;
+        };
+        let token = self.color_token.clone();
+        self.set_theme_color(&token, &hex, cx);
+    }
+
+    /// Choose which token the colour field edits, and show its current value.
+    fn select_color_token(&mut self, token: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.color_token = token.to_string();
+        self.ensure_color_input(window, cx);
+        let hex = self
+            .current_theme()
+            .and_then(|t| {
+                t.colors
+                    .iter()
+                    .find(|(name, _)| name == token)
+                    .map(|(_, c)| crate::themepref::hex_color(*c))
+            })
+            .unwrap_or_default();
+        if let Some(input) = self.color_input.as_ref() {
+            input.update(cx, |box_, cx| box_.set_text(&hex, cx));
+        }
+        cx.notify();
+    }
+
+    /// Create the shared colour field once, when the Settings page first needs it.
+    fn ensure_color_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.color_input.is_some() {
+            return;
+        }
+        let input = cx.new(|cx| TextBox::new("#rrggbb", window, cx));
+        cx.subscribe(&input, |this, _, event: &TextBoxEvent, cx| {
+            if matches!(event, TextBoxEvent::Submit) {
+                this.apply_color_input(cx);
+            }
+        })
+        .detach();
+        self.color_input = Some(input);
+    }
+
+    /// Load a theme token file from disk. The file is copied into the app's state folder, so moving or deleting
+    /// the original later does not blank the appearance. An invalid file is refused with the reason (D150).
+    fn load_theme_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let loaded = (|| -> Result<Theme, String> {
+                let text = std::fs::read_to_string(&path)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                let theme = theme_from_toml(&text).map_err(|e| format!("{e:?}"))?;
+                let problems = validate_theme(&theme);
+                if problems.is_empty() {
+                    Ok(theme)
+                } else {
+                    Err(format!("the file has problems: {problems:?}"))
+                }
+            })();
+            this.update_in(cx, move |this, _window, cx| match loaded {
+                Ok(theme) => {
+                    this.high_contrast = theme.kind == ThemeKind::HighContrast;
+                    this.theme_mode = match theme.kind {
+                        ThemeKind::Dark => ThemeMode::Dark,
+                        _ => ThemeMode::Light,
+                    };
+                    this.store_custom_theme(&theme);
+                    this.custom_theme = Some(theme);
+                    this.apply_current_theme(cx);
+                    this.status = format!("Loaded the theme from {}", path.display());
+                    this.log
+                        .event("theme", &format!("loaded {}", path.display()));
+                }
+                Err(reason) => {
+                    this.status = format!("Could not load the theme: {reason}");
+                    this.log.event("error", &format!("theme file: {reason}"));
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Go back to the built-in themes (D150).
+    fn reset_theme(&mut self, cx: &mut Context<Self>) {
+        match crate::themepref::clear_custom_theme() {
+            Ok(()) => {
+                self.custom_theme = None;
+                self.apply_current_theme(cx);
+                self.status = "Using the built-in theme".to_string();
+            }
+            Err(reason) => self.status = format!("Could not clear the theme: {reason}"),
+        }
+        cx.notify();
+    }
+
+    /// The theme the mode, system and custom token file currently select.
+    fn current_theme(&self) -> Option<Theme> {
+        let themes = available_themes(self.custom_theme.as_ref());
+        select_theme(
             self.theme_mode,
             self.system_dark,
             self.high_contrast,
             &themes,
         )
         .cloned()
-        .map(|theme| theme_with_accent(theme, self.accent)) else {
+    }
+
+    fn apply_current_theme(&mut self, cx: &mut Context<Self>) {
+        use regolith_markdown_editor_core::EditorMode;
+        let Some(theme) = self
+            .current_theme()
+            .map(|t| theme_with_accent(t, self.accent))
+        else {
             return;
         };
         let dark = matches!(theme.kind, ThemeKind::Dark);
@@ -1431,6 +1617,12 @@ struct RootView {
     high_contrast: bool,
     /// The accent colour chosen in the appearance bar, if any (D136).
     accent: Option<Rgba>,
+    /// A loaded or edited theme, used instead of the built-in of the same kind (D150).
+    custom_theme: Option<Theme>,
+    /// The token the Settings colour editor is changing.
+    color_token: String,
+    /// The one-line field holding the new colour for `color_token`.
+    color_input: Option<Entity<TextBox>>,
     /// Whether the appearance bar is showing.
     appearance_open: bool,
     /// The open text-box overlay: search panel, quick switcher, command palette or slash menu.
@@ -2423,8 +2615,15 @@ impl RootView {
                     ("menu.move_to_trash", |t, _, c| t.trash_active_note(c)),
                     ("menu.templates", |t, w, c| t.open_templates_tab(w, c)),
                     ("menu.properties", |t, w, c| t.open_properties_tab(w, c)),
-                    ("menu.daily_note", |t, w, c| t.open_dated_note(w, c, false)),
-                    ("menu.weekly_note", |t, w, c| t.open_dated_note(w, c, true)),
+                    ("menu.daily_note", |t, w, c| {
+                        t.open_dated_note(w, c, DatedNote::Daily)
+                    }),
+                    ("menu.weekly_note", |t, w, c| {
+                        t.open_dated_note(w, c, DatedNote::Weekly)
+                    }),
+                    ("menu.monthly_note", |t, w, c| {
+                        t.open_dated_note(w, c, DatedNote::Monthly)
+                    }),
                 ],
             ),
             (
@@ -2688,7 +2887,23 @@ impl RootView {
         cx: &mut Context<Self>,
     ) -> Self {
         let catalog = english_catalog();
-        let themes = builtin_themes();
+        // A saved custom theme is the light/dark/high-contrast theme of its kind until it is replaced.
+        // A fixed-appearance capture ignores it, like the saved mode and accent (D112, D150).
+        let custom_theme = if options.theme_override.is_none() {
+            match crate::themepref::load_custom_theme() {
+                Ok(theme) => theme,
+                Err(reason) => {
+                    log.event(
+                        "theme",
+                        &format!("the saved theme was not loaded: {reason}"),
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let themes = available_themes(custom_theme.as_ref());
         let appearance = window.appearance();
         let system_dark = matches!(
             appearance,
@@ -2760,9 +2975,12 @@ impl RootView {
             system_dark,
             high_contrast,
             accent,
+            custom_theme,
+            color_token: REQUIRED_COLOR_TOKENS[0].to_string(),
+            color_input: None,
             appearance_open: false,
             overlay: None,
-            formatting_open: false,
+            formatting_open: true,
             open_menu: None,
             context_menu: None,
             autosave_ms: crate::themepref::autosave_ms(),
@@ -2934,6 +3152,51 @@ impl RootView {
         view
     }
 
+    /// Purge expired trash on launch and then once an hour (item 8). Changing the retention period still purges
+    /// at once in the settings pane; this timer makes sure a note left past its time is removed without that.
+    fn start_trash_purge(&mut self, cx: &mut Context<Self>) {
+        let mut last = 0i64;
+        let interval = crate::trash::PURGE_INTERVAL_SECS;
+        cx.spawn(async move |this, cx| {
+            loop {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                if crate::trash::purge_due(now, last, interval) {
+                    let alive = this
+                        .update(cx, |this, cx| {
+                            let root = this.vault_root.clone();
+                            let secs = crate::themepref::trash_ttl_secs();
+                            match crate::trash::purge_expired(&root, now, secs) {
+                                Ok(removed) if !removed.is_empty() => {
+                                    this.log.event(
+                                        "trash",
+                                        &format!("timer purged {} notes", removed.len()),
+                                    );
+                                    this.status = format!("Purged {} expired notes", removed.len());
+                                    cx.notify();
+                                }
+                                Ok(_) => {}
+                                Err(e) => {
+                                    this.log.event("error", &format!("trash purge failed: {e}"))
+                                }
+                            }
+                        })
+                        .is_ok();
+                    if !alive {
+                        break;
+                    }
+                    last = now;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_secs(interval as u64))
+                    .await;
+            }
+        })
+        .detach();
+    }
+
     /// Write the note once the keyboard has rested for [`AUTOSAVE_MS`]. Each edit starts a new wait and makes
     /// the earlier one do nothing; a note that was only opened is never written (nothing changed it).
     /// Give the block views the open note's headings, for a `[TOC]` (REQ-TOC-1).
@@ -3022,7 +3285,7 @@ impl RootView {
     }
 
     /// The settings page: appearance, editor and vault sections with controls that write through to settings.toml.
-    fn settings_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn settings_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let mut page = div()
             .id("settings-page")
@@ -3085,6 +3348,98 @@ impl RootView {
                 .child(self.msg("appearance.high_contrast")),
         );
         page = page.child(appearance);
+
+        // D150: every colour token, not just a preset, can be edited; a token file can be loaded from disk.
+        let mut colors = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().text_size(px(16.)).child(self.msg("settings.colours")));
+        let tokens: Vec<String> = self
+            .current_theme()
+            .map(|t| {
+                t.colors
+                    .into_iter()
+                    .map(|(name, _)| name)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_else(|| {
+                REQUIRED_COLOR_TOKENS
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect()
+            });
+        let mut token_row = div().flex().flex_row().flex_wrap().gap_1();
+        for (i, token) in tokens.iter().enumerate() {
+            let name = token.clone();
+            let chosen = name == self.color_token;
+            token_row = token_row.child(
+                div()
+                    .id(("settings-colour-token", i))
+                    .px(px(6.))
+                    .py(px(2.))
+                    .border_1()
+                    .border_color(rgb(if chosen { p.accent } else { p.border }))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.select_color_token(&name, window, cx);
+                    }))
+                    .child(token.clone()),
+            );
+        }
+        colors = colors.child(token_row);
+        self.ensure_color_input(window, cx);
+        let input = self
+            .color_input
+            .clone()
+            .expect("the colour field was created");
+        colors = colors.child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap_1()
+                .items_center()
+                .child(div().w(px(150.)).h(px(26.)).child(input))
+                .child(
+                    div()
+                        .id("settings-apply-colour")
+                        .px(px(10.))
+                        .py(px(4.))
+                        .border_1()
+                        .border_color(rgb(p.border))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.apply_color_input(cx);
+                        }))
+                        .child(self.msg("settings.apply_colour")),
+                )
+                .child(
+                    div()
+                        .id("settings-load-theme")
+                        .px(px(10.))
+                        .py(px(4.))
+                        .border_1()
+                        .border_color(rgb(p.border))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.load_theme_file(window, cx);
+                        }))
+                        .child(self.msg("settings.load_theme")),
+                )
+                .child(
+                    div()
+                        .id("settings-reset-theme")
+                        .px(px(10.))
+                        .py(px(4.))
+                        .border_1()
+                        .border_color(rgb(p.border))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _window, cx| this.reset_theme(cx)))
+                        .child(self.msg("settings.reset_theme")),
+                ),
+        );
+        page = page.child(colors);
 
         let mut editor_section = div().flex().flex_col().gap_2().child(
             div()
@@ -3915,6 +4270,7 @@ impl RootView {
             TabView::Backlinks => self.backlinks.as_mut(),
             TabView::Tags => self.tags.as_mut(),
             TabView::Tasks => self.tasks.as_mut(),
+            TabView::Bases => self.bases.as_mut(),
             _ => None,
         };
         if let Some(state) = changed {
@@ -3929,6 +4285,7 @@ impl RootView {
             TabView::Backlinks => self.backlinks.as_ref(),
             TabView::Tags => self.tags.as_ref(),
             TabView::Tasks => self.tasks.as_ref(),
+            TabView::Bases => self.bases.as_ref(),
             _ => None,
         }
         .and_then(|s| s.selected.and_then(|i| s.rows.get(i)).cloned());
@@ -8199,21 +8556,19 @@ impl RootView {
         cx.notify();
     }
 
-    /// Open the daily or weekly note for today (items 15). The session creates an unsaved new note with the
-    /// configured template when the file does not exist, so nothing is written until the first edit.
-    fn open_dated_note(&mut self, window: &mut Window, cx: &mut Context<Self>, weekly: bool) {
+    /// Open the daily, weekly or monthly note for today (items 15, D151). The session creates an unsaved new note
+    /// with the configured template when the file does not exist, so nothing is written until the first edit.
+    fn open_dated_note(&mut self, window: &mut Window, cx: &mut Context<Self>, kind: DatedNote) {
         if !self.leave_active_tab(cx) {
             return;
         }
         let Some(window_id) = self.window_id else {
             return;
         };
-        let opened = self.with_session(|s| {
-            if weekly {
-                s.open_weekly_note(window_id, None)
-            } else {
-                s.open_daily_note(window_id, None)
-            }
+        let opened = self.with_session(|s| match kind {
+            DatedNote::Daily => s.open_daily_note(window_id, None),
+            DatedNote::Weekly => s.open_weekly_note(window_id, None),
+            DatedNote::Monthly => s.open_monthly_note(window_id, None),
         });
         let Some(opened) = opened else {
             self.log.event("error", "dated note: no vault is open");
@@ -8254,10 +8609,13 @@ impl RootView {
         self.collapsed.clear();
         self.follow_active_note(cx);
         self.status = self.msgf("status.opened", &[("name", opened.path.file_name())]);
-        self.log.event(
-            if weekly { "weekly" } else { "daily" },
-            &format!("opened {}", opened.path.as_str()),
-        );
+        let kind = match kind {
+            DatedNote::Daily => "daily",
+            DatedNote::Weekly => "weekly",
+            DatedNote::Monthly => "monthly",
+        };
+        self.log
+            .event(kind, &format!("opened {}", opened.path.as_str()));
         self.focus.focus(window, cx);
         if !self.restoring {
             self.save_layout(false);
@@ -8963,8 +9321,8 @@ impl RootView {
     /// The formatting toolbar and the selection bubble share the same buttons (REQ-CMD-2, REQ-CMD-3).
     /// The bubble shows while text is selected; the toolbar stays when it is switched on.
     fn formatting_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
-        // Always visible on a note (item 2). It used to appear only with a selection, so the owner never saw it.
-        if self.tab().view != TabView::Note {
+        // Visible on a note by default (item 2); `ctrl-alt-b`, the View menu and `view.formatting` toggle it.
+        if !formatting_bar_visible(self.formatting_open, self.tab().view == TabView::Note) {
             return None;
         }
         let p = self.palette;
@@ -10128,7 +10486,31 @@ impl RootView {
         match resolved {
             Some(Resolution::Resolved(path)) => self.open_note(&path, cx),
             _ => {
-                self.status = self.msgf("status.unresolved_link", &[("target", target)]);
+                // D151: a link to a note in another vault is an ordinary link to a Markdown file on disk.
+                // The registry above still handles `alias:Note` links; this handles plain relative and file: links.
+                let absolute_from = self.vault_root.join(from.as_str());
+                if let Some(absolute) = crossvault::resolve_file_link(&absolute_from, target) {
+                    let relative = absolute
+                        .strip_prefix(&self.vault_root)
+                        .map(|p| p.to_path_buf())
+                        .unwrap_or_else(|_| {
+                            absolute
+                                .file_name()
+                                .map(PathBuf::from)
+                                .unwrap_or_else(|| absolute.clone())
+                        });
+                    self.log.event(
+                        "cross-vault",
+                        &format!("file link opened {}", absolute.display()),
+                    );
+                    self.deferred.push(Deferred::OpenForeignNote {
+                        alias: "file".to_string(),
+                        relative,
+                        absolute,
+                    });
+                } else {
+                    self.status = self.msgf("status.unresolved_link", &[("target", target)]);
+                }
                 cx.notify();
             }
         }
@@ -10440,7 +10822,7 @@ impl Render for RootView {
         let page: AnyElement = match view {
             TabView::Pdf => self.pdf_pane(window, cx),
             TabView::Graph => self.graph_pane(cx),
-            TabView::Settings => self.settings_pane(cx),
+            TabView::Settings => self.settings_pane(window, cx),
             TabView::History => self.history_pane(cx),
             TabView::Trash => self.trash_pane(cx),
             TabView::Attachment => self.attachment_pane(cx),
@@ -10680,10 +11062,13 @@ impl Render for RootView {
                 this.open_templates_tab(window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenDailyNote, window, cx| {
-                this.open_dated_note(window, cx, false);
+                this.open_dated_note(window, cx, DatedNote::Daily);
             }))
             .on_action(cx.listener(|this, _: &OpenWeeklyNote, window, cx| {
-                this.open_dated_note(window, cx, true);
+                this.open_dated_note(window, cx, DatedNote::Weekly);
+            }))
+            .on_action(cx.listener(|this, _: &OpenMonthlyNote, window, cx| {
+                this.open_dated_note(window, cx, DatedNote::Monthly);
             }))
             .on_action(cx.listener(|this, _: &OpenProperties, window, cx| {
                 this.open_properties_tab(window, cx);
@@ -10803,6 +11188,7 @@ fn open_root_window(
         },
         move |window, cx| {
             let root = cx.new(|cx| RootView::new(options, shared, log, window, cx));
+            root.update(cx, |view, cx| view.start_trash_purge(cx));
             root
         },
     );
@@ -10938,11 +11324,12 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
                 KeyBinding::new("ctrl-shift-\\", SplitDown, None),
                 KeyBinding::new("cmd-shift-\\", SplitDown, None),
                 KeyBinding::new("ctrl-alt-\\", SwitchPane, None),
+                KeyBinding::new(CLOSE_SPLIT_KEY, CloseSplit, None),
                 KeyBinding::new("f2", RenameNote, None),
                 KeyBinding::new("ctrl-o", OpenVaultHere, None),
                 KeyBinding::new("cmd-o", OpenVaultHere, None),
                 KeyBinding::new("ctrl-shift-o", OpenVaultNewWindow, None),
-                KeyBinding::new("ctrl-shift-n", NewVault, None),
+                KeyBinding::new(NEW_VAULT_KEY, NewVault, None),
                 KeyBinding::new("ctrl-alt-q", CloseVault, None),
                 KeyBinding::new("ctrl-alt-k", OpenBacklinks, None),
                 KeyBinding::new("ctrl-alt-l", OpenTags, None),
@@ -10954,8 +11341,9 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
                 KeyBinding::new("ctrl-alt-y", OpenProperties, None),
                 KeyBinding::new("ctrl-alt-d", OpenDailyNote, None),
                 KeyBinding::new("ctrl-alt-shift-d", OpenWeeklyNote, None),
+                KeyBinding::new(MONTHLY_NOTE_KEY, OpenMonthlyNote, None),
                 KeyBinding::new("cmd-shift-o", OpenVaultNewWindow, None),
-                KeyBinding::new("ctrl-shift-n", NewWindow, None),
+                KeyBinding::new(NEW_WINDOW_KEY, NewWindow, None),
                 KeyBinding::new("cmd-shift-n", NewWindow, None),
                 KeyBinding::new("ctrl-alt-n", MoveTabToNewWindow, None),
                 KeyBinding::new("ctrl-alt-w", MoveTabToNextWindow, None),

@@ -30,6 +30,7 @@ mod print;
 pub mod printing;
 mod rasterpolicy;
 mod shell;
+pub mod shortcuts;
 pub mod sync;
 pub mod tabs;
 pub mod trash;
@@ -74,13 +75,16 @@ pub use templates::*;
 pub use textbox::{TextBox, TextBoxEvent};
 pub use themepref::{
     AUTOSAVE_KEY, DEFAULT_AUTOSAVE_MS, DEFAULT_TRASH_TTL_SECS, OCR_DETECTION_KEY, OCR_ENABLED_KEY,
-    OCR_RECOGNITION_KEY, OcrSettings, TRASH_TTL_KEY, accent_setting, autosave_ms, dark_for,
-    hex_color, high_contrast_setting, mode_text, ocr_settings, parse_hex_color, save_accent,
-    save_high_contrast, save_theme_choice, save_theme_choice_at, save_theme_mode,
+    OCR_RECOGNITION_KEY, OcrSettings, THEME_FILE_KEY, TRASH_TTL_KEY, accent_setting, autosave_ms,
+    clear_custom_theme, custom_theme_path, custom_theme_path_at, dark_for, hex_color,
+    high_contrast_setting, load_custom_theme, load_custom_theme_at, mode_text, ocr_settings,
+    parse_hex_color, save_accent, save_custom_theme, save_custom_theme_at, save_high_contrast,
+    save_theme_choice, save_theme_choice_at, save_theme_file, save_theme_file_at, save_theme_mode,
     save_theme_mode_at, saved_accent, saved_high_contrast, saved_theme, saved_theme_at,
-    saved_theme_mode, saved_theme_mode_at, set_autosave_ms, set_ocr_settings, set_trash_ttl_secs,
-    settings_with_accent, settings_with_theme, settings_with_theme_mode, starts_dark, theme_mode,
-    theme_setting, trash_ttl_secs,
+    saved_theme_file, saved_theme_mode, saved_theme_mode_at, set_autosave_ms, set_ocr_settings,
+    set_trash_ttl_secs, settings_with_accent, settings_with_theme, settings_with_theme_file,
+    settings_with_theme_mode, starts_dark, theme_file_setting, theme_mode, theme_setting,
+    trash_ttl_secs,
 };
 
 #[cfg(feature = "window")]

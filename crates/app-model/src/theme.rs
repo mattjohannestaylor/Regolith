@@ -249,6 +249,65 @@ pub(crate) fn from_toml(text: &str) -> Result<Theme, ThemeError> {
     Ok(t)
 }
 
+/// Change one colour token, leaving every other token and the scales as they were. An unknown token is a
+/// parse error, so a misspelled name cannot silently add a token the window never reads (D150).
+pub(crate) fn with_color(theme: &Theme, name: &str, color: Rgba) -> Result<Theme, ThemeError> {
+    let mut out = theme.clone();
+    let Some((_, slot)) = out.colors.iter_mut().find(|(n, _)| n == name) else {
+        return Err(ThemeError::Parse(format!("no colour token named {name:?}")));
+    };
+    *slot = color;
+    Ok(out)
+}
+
+/// Write a colour as the `#rrggbbaa` the theme reader understands (six digits when opaque).
+fn color_hex(c: Rgba) -> String {
+    if c.a == 255 {
+        format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
+    } else {
+        format!("#{:02x}{:02x}{:02x}{:02x}", c.r, c.g, c.b, c.a)
+    }
+}
+
+fn kind_text(kind: ThemeKind) -> &'static str {
+    match kind {
+        ThemeKind::Light => "light",
+        ThemeKind::Dark => "dark",
+        ThemeKind::HighContrast => "high-contrast",
+    }
+}
+
+/// Serialize a theme as the token file [`from_toml`] reads. The result round trips exactly, including
+/// translucent tokens such as `selection`, so a colour edit can be saved and reopened (D150).
+pub(crate) fn to_toml(theme: &Theme) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("id = {}\n", tomlite::quote(&theme.id)));
+    out.push_str(&format!(
+        "kind = {}\n",
+        tomlite::quote(kind_text(theme.kind))
+    ));
+    out.push_str(&format!(
+        "code_theme = {}\n",
+        tomlite::quote(&theme.code_theme)
+    ));
+    for (name, values) in [
+        ("type_scale", &theme.type_scale),
+        ("spacing_scale", &theme.spacing_scale),
+    ] {
+        let items: Vec<String> = values.iter().map(|v| v.to_string()).collect();
+        out.push_str(&format!("{name} = [{}]\n", items.join(", ")));
+    }
+    out.push_str("\n[colors]\n");
+    for (name, color) in &theme.colors {
+        out.push_str(&format!(
+            "{} = {}\n",
+            tomlite::quote(name),
+            tomlite::quote(&color_hex(*color))
+        ));
+    }
+    out
+}
+
 pub(crate) fn select(
     mode: ThemeMode,
     system_dark: bool,

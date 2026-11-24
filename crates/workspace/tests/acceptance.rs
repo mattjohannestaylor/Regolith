@@ -1491,6 +1491,48 @@ fn req_daily_1_opening_todays_note_writes_nothing_until_the_user_types() {
 }
 
 #[test]
+fn req_note_11_opening_a_monthly_note_writes_nothing_and_is_idempotent() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n")]);
+    let before = tree_digest(dir.path()).expect("digest");
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let note = s
+        .open_monthly_note(w.window, None)
+        .expect("open this month");
+    assert_eq!(
+        note.path,
+        vp("Monthly/2026-10.md"),
+        "the clock says 2026-10"
+    );
+    assert!(
+        s.document(note.doc).expect("doc").unsaved_new,
+        "a new monthly note is an unsaved buffer"
+    );
+    let again = sess(&mut *e.ws, w.session)
+        .open_monthly_note(w.window, None)
+        .expect("open again");
+    assert_eq!((note.doc, note.view), (again.doc, again.view));
+    assert_eq!(
+        tree_digest(dir.path()).expect("digest"),
+        before,
+        "INV-NOWRITE: opening a dated note writes nothing"
+    );
+    // Typing creates it; the next month gets a different document.
+    insert(sess(&mut *e.ws, w.session), again.view, 0, "- month\n");
+    assert_eq!(
+        dir.read("Monthly/2026-10.md").expect("the edit created it"),
+        b"- month\n"
+    );
+    *e.clock.0.lock().expect("lock") = dt(2026, 11, 1, 9, 30);
+    let next = sess(&mut *e.ws, w.session)
+        .open_monthly_note(w.window, None)
+        .expect("open next month");
+    assert_eq!(next.path, vp("Monthly/2026-11.md"));
+    assert_ne!(next.doc, note.doc);
+}
+
+#[test]
 fn req_daily_3_opening_a_vault_never_creates_a_daily_note() {
     let mut e = env();
     let dir = vault_with(&[("a.md", "alpha\n")]);

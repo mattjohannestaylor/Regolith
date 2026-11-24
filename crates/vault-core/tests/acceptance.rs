@@ -17,8 +17,8 @@ use regolith_markdown_vault_core::{
     CivilDate, CivilDateTime, DailySettings, DayDirection, FileKind, LinkCandidate, NameProblem,
     NewLinkFormat, NewLinkPath, NewLinkSyntax, RecoveryRelation, Resolution, SaveOutcome,
     TemplateContext, Vault, VaultError, VaultEvent, VaultOptions, VaultPath, daily_note_path,
-    expand_template, folder_page, format_new_link, merge_template_frontmatter, name_collisions,
-    neighbour_daily_note, open_vault, open_vault_with, parse_daily_note_path,
+    expand_template, folder_page, format_new_link, merge_template_frontmatter, monthly_note_path,
+    name_collisions, neighbour_daily_note, open_vault, open_vault_with, parse_daily_note_path,
     portable_name_problems, resolve_link_among,
 };
 
@@ -1540,4 +1540,32 @@ fn req_vlt_4_a_burst_of_ten_thousand_changes_ends_with_a_consistent_state() {
     paths.sort();
     paths.dedup();
     assert_eq!(paths.len(), before, "no path appears twice in the listing");
+}
+
+// ---- monthly notes (D151, item 11) -----------------------------------------------------------------------
+
+#[test]
+fn req_note_11_a_monthly_note_is_named_by_year_and_month() {
+    // There is one monthly note per calendar month, whatever the day. The helper is pure: it never
+    // touches the disk, just as the daily and weekly helpers do.
+    assert_eq!(
+        monthly_note_path(date(2026, 11, 24))
+            .expect("a valid date")
+            .as_str(),
+        "Monthly/2026-11.md"
+    );
+    assert_eq!(
+        monthly_note_path(date(2026, 11, 1)).expect("a valid date"),
+        monthly_note_path(date(2026, 11, 30)).expect("a valid date"),
+        "the whole month shares one note"
+    );
+    assert_ne!(
+        monthly_note_path(date(2026, 11, 24)).expect("a valid date"),
+        monthly_note_path(date(2026, 12, 24)).expect("a valid date"),
+        "the next month has its own note"
+    );
+    assert!(
+        monthly_note_path(date(2026, 2, 30)).is_err(),
+        "an impossible date has no note"
+    );
 }

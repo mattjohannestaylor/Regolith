@@ -565,6 +565,12 @@ pub fn weekly_note_path(date: CivilDate) -> Result<VaultPath, VaultError> {
     crate::dates::weekly_path(date)
 }
 
+/// Path of the monthly note for the calendar month containing `date`, named `YYYY-MM.md` under `Monthly/`
+/// (D151, item 11). Pure: it never touches the disk. Implemented in `src/dates.rs`.
+pub fn monthly_note_path(date: CivilDate) -> Result<VaultPath, VaultError> {
+    crate::dates::monthly_path(date)
+}
+
 /// Values for template variables (REQ-TPL-2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TemplateContext {

@@ -5,9 +5,11 @@
 //! kept as it was. A file that does not parse is never overwritten. `auto` follows the system's appearance, observed
 //! by the window (REQ-SET-2); `--dark` still forces dark for one run.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use regolith_markdown_app_model::{Rgba, ThemeMode, Value, parse_settings};
+use regolith_markdown_app_model::{
+    Rgba, Theme, ThemeMode, Value, parse_settings, theme_from_toml, validate_theme,
+};
 
 use crate::applog::user_settings_path;
 
@@ -314,29 +316,167 @@ pub fn save_high_contrast(high: bool) -> Result<(), String> {
     std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Reads `#rrggbb` or `#rgb` as an opaque colour. `None` for anything else.
+/// The settings key that records the file a theme was loaded from (D150). The saved copy of the theme itself
+/// lives beside `settings.toml`, so the app keeps working after the source file is moved.
+pub const THEME_FILE_KEY: &str = "appearance.theme_file";
+
+/// The value of `appearance.theme_file` in settings text.
+pub fn theme_file_setting(existing: &str) -> Option<String> {
+    let doc = parse_settings(existing).ok()?;
+    match doc.get(THEME_FILE_KEY) {
+        Some(Value::Str(s)) => Some(s),
+        _ => None,
+    }
+}
+
+/// Settings text with the loaded theme's path recorded, or with the key removed when there is no custom theme.
+pub fn settings_with_theme_file(existing: &str, path: Option<&str>) -> Result<String, String> {
+    let mut doc = parse_settings(existing).map_err(|e| format!("{e:?}"))?;
+    match path {
+        Some(p) => doc.set(THEME_FILE_KEY, Value::Str(p.to_string())),
+        None => {
+            doc.remove(THEME_FILE_KEY);
+        }
+    }
+    Ok(doc.to_toml())
+}
+
+/// Writes the chosen theme file into the settings file at `path`, atomically.
+pub fn save_theme_file_at(settings: &Path, file: Option<&Path>) -> Result<(), String> {
+    let existing = match std::fs::read_to_string(settings) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{}: {e}", settings.display())),
+    };
+    let text = settings_with_theme_file(&existing, file.and_then(|p| p.to_str()))
+        .map_err(|e| format!("{} does not parse: {e}", settings.display()))?;
+    if let Some(dir) = settings.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let tmp = settings.with_extension("toml.tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, settings).map_err(|e| format!("{}: {e}", settings.display()))
+}
+
+/// Records the loaded theme file in the user's settings.
+pub fn save_theme_file(file: Option<&Path>) -> Result<(), String> {
+    let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
+    save_theme_file_at(&path, file)
+}
+
+/// The file a theme was loaded from, as recorded in settings.
+pub fn saved_theme_file() -> Option<PathBuf> {
+    let path = user_settings_path()?;
+    theme_file_setting(&std::fs::read_to_string(path).ok()?).map(PathBuf::from)
+}
+
+/// The private copy of a loaded or edited theme, beside the settings file at `settings`.
+pub fn custom_theme_path_at(settings: &Path) -> PathBuf {
+    settings
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("custom-theme.toml")
+}
+
+/// The private copy of a loaded or edited theme, next to `settings.toml`.
+pub fn custom_theme_path() -> Option<PathBuf> {
+    Some(custom_theme_path_at(&user_settings_path()?))
+}
+
+/// Write a theme as its private copy beside `settings`, atomically. Returns the path written.
+pub fn save_custom_theme_at(settings: &Path, text: &str) -> Result<PathBuf, String> {
+    let path = custom_theme_path_at(settings);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path)
+}
+
+/// Write a theme as its private copy, atomically. Returns the path written.
+pub fn save_custom_theme(text: &str) -> Result<PathBuf, String> {
+    let settings = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
+    save_custom_theme_at(&settings, text)
+}
+
+/// Remove a saved custom theme and its settings entry, going back to the built-ins (D150).
+pub fn clear_custom_theme() -> Result<(), String> {
+    if let Some(path) = custom_theme_path()
+        && path.exists()
+    {
+        std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    save_theme_file(None)
+}
+
+/// Load the private custom theme beside `settings`. A missing file is no theme; a bad file is reported rather
+/// than silently replaced, so an invalid edit can never flip the appearance without the person seeing why.
+pub fn load_custom_theme_at(settings: &Path) -> Result<Option<Theme>, String> {
+    let path = custom_theme_path_at(settings);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let theme = theme_from_toml(&text).map_err(|e| format!("{}: {e:?}", path.display()))?;
+    let problems = validate_theme(&theme);
+    if !problems.is_empty() {
+        return Err(format!("{}: {problems:?}", path.display()));
+    }
+    Ok(Some(theme))
+}
+
+/// Load the private custom theme from the user's state folder.
+pub fn load_custom_theme() -> Result<Option<Theme>, String> {
+    let Some(settings) = user_settings_path() else {
+        return Ok(None);
+    };
+    load_custom_theme_at(&settings)
+}
+
+/// Reads `#rrggbb`, `#rgb`, or the same with an alpha channel (`#rrggbbaa`, `#rgba`). `None` for anything
+/// else. The alpha form is needed to edit the translucent `selection` token of a theme (D150).
 pub fn parse_hex_color(text: &str) -> Option<Rgba> {
     let hex = text.strip_prefix('#')?;
     let expand = |h: &str| -> Option<u8> { u8::from_str_radix(h, 16).ok() };
-    let (r, g, b) = match hex.len() {
-        3 => (
+    let (r, g, b, a) = match hex.len() {
+        3 | 4 => (
             expand(&hex[0..1])? * 17,
             expand(&hex[1..2])? * 17,
             expand(&hex[2..3])? * 17,
+            if hex.len() == 4 {
+                expand(&hex[3..4])? * 17
+            } else {
+                255
+            },
         ),
-        6 => (
+        6 | 8 => (
             expand(&hex[0..2])?,
             expand(&hex[2..4])?,
             expand(&hex[4..6])?,
+            if hex.len() == 8 {
+                expand(&hex[6..8])?
+            } else {
+                255
+            },
         ),
         _ => return None,
     };
-    Some(Rgba { r, g, b, a: 255 })
+    Some(Rgba { r, g, b, a })
 }
 
-/// Writes a colour as `#rrggbb`, as kept in the settings file.
+/// Writes a colour as `#rrggbb`, or `#rrggbbaa` when it is translucent, as the theme files expect.
 pub fn hex_color(color: Rgba) -> String {
-    format!("#{:02x}{:02x}{:02x}", color.r, color.g, color.b)
+    if color.a == 255 {
+        format!("#{:02x}{:02x}{:02x}", color.r, color.g, color.b)
+    } else {
+        format!(
+            "#{:02x}{:02x}{:02x}{:02x}",
+            color.r, color.g, color.b, color.a
+        )
+    }
 }
 
 /// The accent colour in the settings text, when it is a colour the window understands.
@@ -430,6 +570,26 @@ mod tests {
     }
 
     #[test]
+    fn a_translucent_token_can_be_edited_without_losing_its_alpha() {
+        let color = parse_hex_color("#b3d4ff80").expect("eight digits");
+        assert_eq!(
+            color,
+            Rgba {
+                a: 128,
+                ..parse_hex_color("#b3d4ff").unwrap()
+            }
+        );
+        assert_eq!(hex_color(color), "#b3d4ff80");
+        assert_eq!(
+            parse_hex_color("#abc8"),
+            Some(Rgba {
+                a: 136,
+                ..parse_hex_color("#aabbcc").unwrap()
+            })
+        );
+    }
+
+    #[test]
     fn high_contrast_is_a_saved_request_that_keeps_other_keys() {
         let text = settings_with_high_contrast("appearance.theme = \"auto\"\n", true).unwrap();
         assert!(high_contrast_setting(&text));
@@ -438,6 +598,21 @@ mod tests {
             &settings_with_high_contrast(&text, false).unwrap()
         ));
         assert!(!high_contrast_setting("appearance.high_contrast = \"yes\""));
+    }
+
+    #[test]
+    fn a_theme_file_choice_is_saved_and_can_be_cleared_without_touching_other_keys() {
+        let original = "appearance.theme = \"dark\"\n[editor]\nfont = \"Inter\"\n";
+        let text = settings_with_theme_file(original, Some("/home/me/paper.toml")).unwrap();
+        assert_eq!(
+            theme_file_setting(&text).as_deref(),
+            Some("/home/me/paper.toml")
+        );
+        assert_eq!(theme_setting(&text).as_deref(), Some("dark"));
+        assert!(text.contains("font = \"Inter\""));
+        let cleared = settings_with_theme_file(&text, None).unwrap();
+        assert_eq!(theme_file_setting(&cleared), None);
+        assert_eq!(theme_setting(&cleared).as_deref(), Some("dark"));
     }
 
     #[test]

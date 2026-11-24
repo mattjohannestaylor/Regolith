@@ -15,8 +15,8 @@ use regolith_markdown_media::{BatchItem, BatchOp, plan_batch, run_batch};
 use regolith_markdown_vault_core::{
     CivilDate, DayDirection, FileEntry, Fingerprint, NoteFile, RecoveryEntry, RenamePlan,
     RenameReport, Resolution, SaveOutcome, TemplateContext, Vault, VaultError, VaultEvent,
-    VaultPath, daily_note_path, expand_template, merge_template_frontmatter, neighbour_daily_note,
-    open_vault, path_is_ignored, weekly_note_path,
+    VaultPath, daily_note_path, expand_template, merge_template_frontmatter, monthly_note_path,
+    neighbour_daily_note, open_vault, path_is_ignored, weekly_note_path,
 };
 use regolith_markdown_vcs::{CommitId, SnapshotRequest, SnapshotTrigger, Vcs, detect};
 
@@ -638,6 +638,52 @@ impl SessionImpl {
     fn template_text(&self, template: &VaultPath) -> Result<String, WorkspaceError> {
         let note = self.vault.read(template).map_err(WorkspaceError::Vault)?;
         Ok(String::from_utf8_lossy(&note.bytes).into_owned())
+    }
+
+    /// Open a dated note at `path`. Daily, weekly and monthly notes differ only in how they choose the path:
+    /// an existing document or file is reused, and a new note is an unsaved buffer filled from the daily template
+    /// (REQ-DAILY-3, D35).
+    fn open_dated_note(
+        &mut self,
+        window: WindowId,
+        path: VaultPath,
+        now: regolith_markdown_vault_core::CivilDateTime,
+    ) -> Result<OpenedNote, WorkspaceError> {
+        if let Some((id, _)) = self.docs.iter().find(|(_, d)| d.path == path) {
+            let id = *id;
+            return self.open_view_of(window, id, path);
+        }
+        if self.vault.read(&path).is_ok() {
+            let id = self.load_doc(&path)?;
+            return self.open_view_of(window, id, path);
+        }
+        let text = match &self.options.daily_template {
+            Some(t) => {
+                let raw = self.template_text(t)?;
+                expand_template(
+                    &raw,
+                    &TemplateContext {
+                        title: stem(&path),
+                        now,
+                    },
+                )
+            }
+            None => String::new(),
+        };
+        let editor = new_editor(&text);
+        let id = DocumentId(next_id());
+        self.docs.insert(
+            id,
+            DocEntry {
+                path: path.clone(),
+                editor,
+                fingerprint: None,
+                base_text: text,
+                unsaved_new: true,
+                conflict: None,
+            },
+        );
+        self.open_view_of(window, id, path)
     }
 }
 
@@ -1268,42 +1314,7 @@ impl Session for SessionImpl {
         let now = self.clock.now();
         let date = date.unwrap_or(now.date);
         let path = daily_note_path(&self.options.daily, date).map_err(WorkspaceError::Vault)?;
-        if let Some((id, _)) = self.docs.iter().find(|(_, d)| d.path == path) {
-            let id = *id;
-            return self.open_view_of(window, id, path);
-        }
-        if self.vault.read(&path).is_ok() {
-            let id = self.load_doc(&path)?;
-            return self.open_view_of(window, id, path);
-        }
-        // A new note exists first as an unsaved buffer; the first edit creates the file.
-        let text = match &self.options.daily_template {
-            Some(t) => {
-                let raw = self.template_text(t)?;
-                expand_template(
-                    &raw,
-                    &TemplateContext {
-                        title: stem(&path),
-                        now,
-                    },
-                )
-            }
-            None => String::new(),
-        };
-        let editor = new_editor(&text);
-        let id = DocumentId(next_id());
-        self.docs.insert(
-            id,
-            DocEntry {
-                path: path.clone(),
-                editor,
-                fingerprint: None,
-                base_text: text,
-                unsaved_new: true,
-                conflict: None,
-            },
-        );
-        self.open_view_of(window, id, path)
+        self.open_dated_note(window, path, now)
     }
 
     fn open_neighbour_daily_note(
@@ -1335,42 +1346,18 @@ impl Session for SessionImpl {
         let now = self.clock.now();
         let date = date.unwrap_or(now.date);
         let path = weekly_note_path(date).map_err(WorkspaceError::Vault)?;
-        if let Some((id, _)) = self.docs.iter().find(|(_, d)| d.path == path) {
-            let id = *id;
-            return self.open_view_of(window, id, path);
-        }
-        if self.vault.read(&path).is_ok() {
-            let id = self.load_doc(&path)?;
-            return self.open_view_of(window, id, path);
-        }
-        // A new note exists first as an unsaved buffer; the first edit creates the file.
-        let text = match &self.options.daily_template {
-            Some(t) => {
-                let raw = self.template_text(t)?;
-                expand_template(
-                    &raw,
-                    &TemplateContext {
-                        title: stem(&path),
-                        now,
-                    },
-                )
-            }
-            None => String::new(),
-        };
-        let editor = new_editor(&text);
-        let id = DocumentId(next_id());
-        self.docs.insert(
-            id,
-            DocEntry {
-                path: path.clone(),
-                editor,
-                fingerprint: None,
-                base_text: text,
-                unsaved_new: true,
-                conflict: None,
-            },
-        );
-        self.open_view_of(window, id, path)
+        self.open_dated_note(window, path, now)
+    }
+
+    fn open_monthly_note(
+        &mut self,
+        window: WindowId,
+        date: Option<CivilDate>,
+    ) -> Result<OpenedNote, WorkspaceError> {
+        let now = self.clock.now();
+        let date = date.unwrap_or(now.date);
+        let path = monthly_note_path(date).map_err(WorkspaceError::Vault)?;
+        self.open_dated_note(window, path, now)
     }
 
     fn templates(&self) -> Result<Vec<VaultPath>, WorkspaceError> {

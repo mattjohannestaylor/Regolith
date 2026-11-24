@@ -446,6 +446,18 @@ pub fn theme_from_toml(text: &str) -> Result<Theme, ThemeError> {
     crate::theme::from_toml(text)
 }
 
+/// Change one colour token of `theme` to `color`, or return an error when the token is not in the theme
+/// (D150). Pure and line-preserving for every other token.
+pub fn theme_with_color(theme: &Theme, name: &str, color: Rgba) -> Result<Theme, ThemeError> {
+    crate::theme::with_color(theme, name, color)
+}
+
+/// Write `theme` as TOML that [`theme_from_toml`] reads back exactly (D150). This is how the window saves a
+/// custom theme; it never rewrites a note.
+pub fn theme_to_toml(theme: &Theme) -> String {
+    crate::theme::to_toml(theme)
+}
+
 /// The themes that ship: light, dark and high contrast, in that order (REQ-SET-2). Each is valid and
 /// also defines the terminal-style palette tokens `cursor` and `ansi-0` to `ansi-15` (REQ-VIS-5).
 pub fn builtin_themes() -> Vec<Theme> {

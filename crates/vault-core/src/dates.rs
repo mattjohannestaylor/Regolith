@@ -387,6 +387,18 @@ pub(crate) fn weekly_path(date: CivilDate) -> Result<VaultPath, VaultError> {
     VaultPath::new(&format!("Weekly/{year}-W{week:02}.md"))
 }
 
+/// Path of the monthly note for the calendar month containing `date`, named `YYYY-MM.md` under `Monthly/`
+/// (D151, item 11). Pure.
+pub(crate) fn monthly_path(date: CivilDate) -> Result<VaultPath, VaultError> {
+    if !is_valid(date) {
+        return Err(VaultError::InvalidPath(format!(
+            "{}-{:02}-{:02}",
+            date.year, date.month, date.day
+        )));
+    }
+    VaultPath::new(&format!("Monthly/{:04}-{:02}.md", date.year, date.month))
+}
+
 /// The date a path means, or `None` (REQ-DAILY-4).
 pub(crate) fn parse_daily(settings: &DailySettings, path: &VaultPath) -> Option<CivilDate> {
     let folder = settings.folder.trim_matches('/');

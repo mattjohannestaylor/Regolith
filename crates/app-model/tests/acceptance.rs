@@ -15,7 +15,8 @@ use regolith_markdown_app_model::{
     ThemeKind, ThemeMode, ThemeProblem, Value, builtin_themes, chord_text, contrast_ratio,
     default_settings, format_message, is_rtl, known_settings, lookup, missing_messages, new_keymap,
     new_registry, overrides_from_toml, overrides_to_toml, parse_chord, parse_settings,
-    pseudo_localize, resolve_setting, select_theme, theme_from_toml, validate_theme,
+    pseudo_localize, resolve_setting, select_theme, theme_from_toml, theme_to_toml,
+    theme_with_color, validate_theme,
 };
 
 // ---- helpers -------------------------------------------------------------------------------------------
@@ -944,5 +945,37 @@ fn req_qry_7_the_query_default_limit_is_read_through_the_settings_layers() {
         query_limit_default(&[&*bad]),
         None,
         "zero is not a usable limit"
+    );
+}
+
+// ---- individual colours and theme files (D150) ----------------------------------------------------------
+
+#[test]
+fn req_set_2_an_individual_token_can_be_changed_and_the_theme_survives_a_file_round_trip() {
+    let original = &builtin_themes()[0];
+    let changed =
+        theme_with_color(original, "accent", rgb(0x12, 0x34, 0x56)).expect("a token the theme has");
+    assert_eq!(color(&changed, "accent"), rgb(0x12, 0x34, 0x56));
+    assert_eq!(
+        color(&changed, "background"),
+        color(original, "background"),
+        "only the named token changes"
+    );
+    assert!(
+        theme_with_color(original, "not-a-token", rgb(0, 0, 0)).is_err(),
+        "an unknown token is an error, not a new token"
+    );
+    let text = theme_to_toml(&changed);
+    let reloaded = theme_from_toml(&text).expect("our own TOML parses");
+    assert_eq!(reloaded, changed, "a saved theme reopens unchanged");
+    assert!(
+        validate_theme(&reloaded).is_empty(),
+        "the edited theme still validates"
+    );
+    // The translucent selection token keeps its alpha through the round trip.
+    let with_alpha = theme_from_toml(PAPER).expect("parse the sample");
+    assert_eq!(
+        theme_from_toml(&theme_to_toml(&with_alpha)).expect("round trip"),
+        with_alpha
     );
 }

@@ -3249,3 +3249,249 @@ fn req_vlt_16_cross_vault_links_resolve_and_open_read_only() {
     );
     let _ = std::fs::remove_dir_all(&base);
 }
+
+// ---- individual colours and theme files (D150) -------------------------------------------------------------
+
+#[test]
+fn req_set_2_a_custom_theme_file_is_saved_beside_the_settings_and_reopens() {
+    use regolith_markdown_app_model::{builtin_themes, theme_to_toml, theme_with_color};
+    use regolith_markdown_app_ui::{
+        load_custom_theme_at, save_custom_theme_at, settings_with_theme_file, theme_file_setting,
+    };
+    let dir = TempDir::new("theme-file").expect("temp dir");
+    let settings = dir.path().join("settings.toml");
+    assert_eq!(
+        load_custom_theme_at(&settings).expect("a missing file is fine"),
+        None
+    );
+    let original = &builtin_themes()[0];
+    let edited = theme_with_color(
+        original,
+        "accent",
+        Rgba {
+            r: 1,
+            g: 2,
+            b: 3,
+            a: 255,
+        },
+    )
+    .expect("a known token");
+    let source = dir.path().join("paper.toml");
+    std::fs::write(&source, theme_to_toml(&edited)).expect("a theme file on disk");
+    assert_eq!(
+        load_custom_theme_at(&settings).expect("still no saved custom theme"),
+        None,
+        "loading a file is an explicit step, not a side effect of its existence"
+    );
+    let saved = save_custom_theme_at(&settings, &theme_to_toml(&edited)).expect("save the copy");
+    assert_eq!(saved, dir.path().join("custom-theme.toml"));
+    assert_eq!(
+        load_custom_theme_at(&settings).expect("reopen the copy"),
+        Some(edited.clone())
+    );
+    let with_file = settings_with_theme_file("", Some(source.to_str().unwrap())).unwrap();
+    assert_eq!(theme_file_setting(&with_file).as_deref(), source.to_str());
+}
+
+// ---- cross-vault links as ordinary Markdown file links (D151, item 12) ---------------------------------
+
+#[test]
+fn req_vlt_16_an_ordinary_file_link_opens_a_markdown_note_on_disk() {
+    use regolith_markdown_app_ui::crossvault::resolve_file_link;
+
+    let dir = TempDir::new("file-link").expect("temp dir");
+    dir.write("current/Note.md", b"see [Friend](../other/Friend.md)\n")
+        .expect("write the source");
+    dir.write("other/Friend.md", b"# Friend\n")
+        .expect("write the target");
+    let from = dir.path().join("current/Note.md");
+
+    assert_eq!(
+        resolve_file_link(&from, "../other/Friend.md"),
+        Some(dir.path().join("other/Friend.md")),
+        "a relative link is resolved against the note, not the registry"
+    );
+    assert_eq!(
+        resolve_file_link(&from, "../other/Friend"),
+        Some(dir.path().join("other/Friend.md")),
+        "a link without an extension means a Markdown file"
+    );
+    assert_eq!(
+        resolve_file_link(&from, "../other/Friend.md#Heading"),
+        Some(dir.path().join("other/Friend.md")),
+        "a heading fragment is not part of the path"
+    );
+    assert_eq!(
+        resolve_file_link(
+            &from,
+            &format!("file://{}", dir.path().join("other/Friend.md").display())
+        ),
+        Some(dir.path().join("other/Friend.md")),
+        "an explicit file: URL is an ordinary file link too"
+    );
+    assert_eq!(
+        resolve_file_link(&from, "missing.md"),
+        None,
+        "a link to nothing stays unresolved"
+    );
+    assert_eq!(
+        resolve_file_link(&from, "https://example.com/x.md"),
+        None,
+        "a web URL is not a file on disk"
+    );
+    assert_eq!(
+        resolve_file_link(&from, "../other/image.png"),
+        None,
+        "only Markdown notes open in the note viewer"
+    );
+    // Resolution reads only: neither note is changed.
+    assert_eq!(
+        std::fs::read(dir.path().join("current/Note.md")).unwrap(),
+        b"see [Friend](../other/Friend.md)\n"
+    );
+}
+
+// ---- key bindings and the formatting bar (items 2 and 4) -----------------------------------------------
+
+fn window_source() -> String {
+    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/window.rs"))
+        .expect("window source")
+}
+
+fn fn_body(source: &str, name: &str) -> String {
+    let at = source
+        .find(&format!("fn {name}("))
+        .unwrap_or_else(|| panic!("no function {name}"));
+    let open = source[at..].find('{').expect("an opening brace") + at;
+    let mut depth = 0usize;
+    for (i, c) in source[open..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 1 => return source[open..open + i + 1].to_string(),
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    panic!("unclosed function {name}");
+}
+
+#[test]
+fn req_win_5_every_key_has_one_action_and_the_split_has_a_shortcut() {
+    use regolith_markdown_app_ui::shortcuts::{
+        CLOSE_SPLIT_KEY, MONTHLY_NOTE_KEY, NEW_VAULT_KEY, NEW_WINDOW_KEY,
+    };
+    assert_ne!(
+        NEW_VAULT_KEY, NEW_WINDOW_KEY,
+        "NewVault and NewWindow cannot share a key"
+    );
+    let source = window_source();
+    let constants = [
+        ("NEW_VAULT_KEY", NEW_VAULT_KEY),
+        ("NEW_WINDOW_KEY", NEW_WINDOW_KEY),
+        ("CLOSE_SPLIT_KEY", CLOSE_SPLIT_KEY),
+        ("MONTHLY_NOTE_KEY", MONTHLY_NOTE_KEY),
+    ];
+    let mut seen: Vec<(String, String)> = Vec::new();
+    for line in source.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix("KeyBinding::new(") else {
+            continue;
+        };
+        let (key, after) = if let Some(quoted) = rest.strip_prefix('"') {
+            let key = &quoted[..quoted.find('"').expect("closing quote of the key")];
+            (key.to_string(), &quoted[key.len() + 1..])
+        } else {
+            let name = rest.split(',').next().expect("a key name").trim();
+            let key = constants
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, k)| *k)
+                .unwrap_or(name);
+            (key.to_string(), rest.trim_start_matches(name))
+        };
+        let action = after
+            .trim_start_matches(", ")
+            .split([',', '}'])
+            .next()
+            .expect("an action")
+            .trim();
+        seen.push((key.to_string(), action.to_string()));
+    }
+    assert!(
+        seen.len() >= 40,
+        "the scan finds the bindings: {}",
+        seen.len()
+    );
+    let mut keys: Vec<&str> = seen.iter().map(|(k, _)| k.as_str()).collect();
+    keys.sort_unstable();
+    let before = keys.len();
+    keys.dedup();
+    assert_eq!(keys.len(), before, "no key is bound twice: {seen:?}");
+    assert!(
+        seen.iter()
+            .any(|(k, a)| k == CLOSE_SPLIT_KEY && a == "CloseSplit"),
+        "CloseSplit has a keyboard binding"
+    );
+    assert!(
+        seen.iter()
+            .any(|(k, a)| k == MONTHLY_NOTE_KEY && a == "OpenMonthlyNote"),
+        "monthly notes have a keyboard binding"
+    );
+    assert!(
+        seen.iter()
+            .any(|(k, a)| k == NEW_VAULT_KEY && a == "NewVault")
+            && seen
+                .iter()
+                .any(|(k, a)| k == NEW_WINDOW_KEY && a == "NewWindow"),
+        "the two new commands keep distinct keys"
+    );
+}
+
+#[test]
+fn req_cmd_2_the_formatting_key_toggles_a_bar_the_window_actually_draws() {
+    use regolith_markdown_app_ui::shortcuts::formatting_bar_visible;
+    assert!(formatting_bar_visible(true, true));
+    assert!(!formatting_bar_visible(false, true), "off hides the bar");
+    assert!(!formatting_bar_visible(true, false), "no note, no bar");
+    let source = window_source();
+    let render = fn_body(&source, "formatting_bar");
+    assert!(
+        render.contains("formatting_bar_visible(self.formatting_open"),
+        "render reads the flag the key writes"
+    );
+    assert!(
+        source.contains("&ToggleFormatting, _window, cx|"),
+        "the ToggleFormatting action is handled"
+    );
+}
+
+#[test]
+fn req_win_5_a_bases_row_receives_selection_and_open_clicks() {
+    let source = window_source();
+    for name in ["select_panel_row", "open_panel_row"] {
+        let body = fn_body(&source, name);
+        assert!(
+            body.contains("TabView::Bases"),
+            "{name} handles the Bases panel"
+        );
+    }
+}
+
+#[test]
+fn req_set_1_the_trash_purge_is_started_on_launch_and_repeats() {
+    use regolith_markdown_app_ui::trash::purge_due;
+    // The pure scheduling rule: the first tick is immediate, later ticks wait one interval.
+    assert!(purge_due(1_000_000, 0, 3600), "startup purges at once");
+    assert!(!purge_due(1_000_000, 1_000_000, 3600));
+    assert!(purge_due(1_003_600, 1_000_000, 3600));
+    let source = window_source();
+    assert!(
+        fn_body(&source, "open_root_window").contains("start_trash_purge(cx)"),
+        "the window starts the timer when it opens"
+    );
+    let timer = fn_body(&source, "start_trash_purge");
+    assert!(
+        timer.contains("purge_expired") && timer.contains("timer("),
+        "the timer purges repeatedly, not just when the TTL changes"
+    );
+}
