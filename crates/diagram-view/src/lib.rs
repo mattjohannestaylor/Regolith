@@ -56,12 +56,13 @@ pub fn detect(name: &str, bytes: &[u8]) -> Result<Diagram, DiagramError> {
             scene: text.into_owned(),
         });
     }
-    if trimmed.starts_with("<svg") || trimmed.starts_with("<?xml") {
-        if text.contains("content=") && (text.contains("mxfile") || text.contains("mxGraphModel")) {
-            return Ok(Diagram::DrawioSvg {
-                svg: text.into_owned(),
-            });
-        }
+    if (trimmed.starts_with("<svg") || trimmed.starts_with("<?xml"))
+        && text.contains("content=")
+        && (text.contains("mxfile") || text.contains("mxGraphModel"))
+    {
+        return Ok(Diagram::DrawioSvg {
+            svg: text.into_owned(),
+        });
     }
     if lower_name.ends_with(".drawio")
         || lower_name.ends_with(".xml")
@@ -243,21 +244,21 @@ fn drawio_svg(xml: &str) -> Result<String, DiagramError> {
                         vertex: attr(&event, b"vertex", &reader).as_deref() == Some("1"),
                         ..Cell::default()
                     });
-                } else if event.local_name().as_ref() == b"mxGeometry" {
-                    if let Some(cell) = current.as_mut() {
-                        cell.x = attr(&event, b"x", &reader)
-                            .and_then(|v| v.parse().ok())
-                            .unwrap_or(0.0);
-                        cell.y = attr(&event, b"y", &reader)
-                            .and_then(|v| v.parse().ok())
-                            .unwrap_or(0.0);
-                        cell.width = attr(&event, b"width", &reader)
-                            .and_then(|v| v.parse().ok())
-                            .unwrap_or(80.0);
-                        cell.height = attr(&event, b"height", &reader)
-                            .and_then(|v| v.parse().ok())
-                            .unwrap_or(40.0);
-                    }
+                } else if event.local_name().as_ref() == b"mxGeometry"
+                    && let Some(cell) = current.as_mut()
+                {
+                    cell.x = attr(&event, b"x", &reader)
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0.0);
+                    cell.y = attr(&event, b"y", &reader)
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0.0);
+                    cell.width = attr(&event, b"width", &reader)
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(80.0);
+                    cell.height = attr(&event, b"height", &reader)
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(40.0);
                 }
             }
             Ok(quick_xml::events::Event::Eof) => break,
@@ -314,8 +315,8 @@ pub fn to_png(svg: &str, width: u32, height: u32) -> Result<Vec<u8>, DiagramErro
     let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)
         .ok_or_else(|| DiagramError::Render("the requested size is too large".to_string()))?;
     let transform = resvg::tiny_skia::Transform::from_scale(
-        width as f32 / tree.size().width() as f32,
-        height as f32 / tree.size().height() as f32,
+        width as f32 / tree.size().width(),
+        height as f32 / tree.size().height(),
     );
     resvg::render(&tree, transform, &mut pixmap.as_mut());
     pixmap
