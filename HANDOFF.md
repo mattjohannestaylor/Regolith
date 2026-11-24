@@ -17,13 +17,14 @@ their "What to do next" and "Open items" sections describe older states and are 
   Mermaid editor, the real `gpui-excalidraw` standalone tab, cross-vault links, and JPEG XL for raster photographs
   are all in the tree. D180 is the owner's second QC/GUI audit order; `progress.md` holds the plan, findings and fix
   list, and no test was weakened to make a run green.
-- Final verification is in `Logs/20261124-230821/`: 1410 tests passed, 6 pending stubs, 0 real failures, 0 build
+- Final verification is in `Logs/20261124-235101/`: 1410 tests passed, 6 pending stubs, 0 real failures, 0 build
   errors; both clippy runs, both checks, the architecture and licence checks, the headless screenshots and both Python
   suites pass. The real-PDFium edit tests pass separately (3 passed) with `REGOLITH_PDFIUM` set. The complete
-  67-test real-window XTEST suite is being rerun after the D180 fixes; earlier targeted batches passed all affected
-  tests after fixing the defects they found. Screenshots and app logs are in `Logs/unlogged/x11-screenshots-*/`.
-  OCR prints `NOT RUN` without the opt-in `ocrs` models — a skip, not a pass.
-- The working tree holds the D180 fixes on top of commit `fa5c4f3`; nothing is pushed.
+  67-test real-window XTEST suite passes **67 passed, 0 failed**; every affected test was rerun with a freshly
+  compiled binary after its fix, and the settings test confirms all four autosave/retention markers in the app log.
+  Screenshots and app logs are in `Logs/unlogged/x11-screenshots-*/`. OCR prints `NOT RUN` without the opt-in
+  `ocrs` models — a skip, not a pass.
+- The working tree is clean; all D180 code and evidence is committed. Nothing is pushed.
 - The six pending stubs need resources this container cannot supply: `req_ocr_2` (ocrs models), `req_draw_1` and
   `req_img_4` (golden images), `req_pdf_1` (reference PDF renderer corpus), `req_vlt_8` (a sanitized real vault),
   `req_win_11` (Windows 11). They are documented in `docs/contributor/feature_inventory.md`.

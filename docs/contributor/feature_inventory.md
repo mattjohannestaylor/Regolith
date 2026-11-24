@@ -68,9 +68,10 @@ These are not in the original 31-item ticket. They are tracked in `progress.md` 
 
 The GUI is **not** review-ready (D155): the owner has not done the whole-app visual pass, the partial items
 need a real desktop or reference corpus. All nine queued owner decisions are closed and implemented. All locally
-possible code and GUI evidence is in place: `Logs/20261124-230821/` holds the passing main verification
-block (1410 passed, 6 pending stubs, 0 real failures, 0 build errors) and the whole 67-test XTEST suite is run
-serially (the OCR test prints `NOT RUN` because the opt-in `ocrs` models are not installed). The D180 audit added
+possible code and GUI evidence is in place: `Logs/20261124-235101/` holds the passing main verification
+block (1410 passed, 6 pending stubs, 0 real failures, 0 build errors) and the whole 67-test XTEST suite passes
+serially (67 passed, 0 failed; the OCR test prints `NOT RUN` because the opt-in `ocrs` models are not installed).
+The D180 audit added
 tests for previously unclicked controls and found and fixed real defects: 1-based PDF edit pages, a PDF XTEST that
 read failures as successes, an inert graph Local button, inert overlay rows, duplicate/stale tabs, fixed-path
 diagram saves, and a tab-title click that tore the tab into a new window.

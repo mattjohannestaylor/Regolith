@@ -209,7 +209,11 @@ be checked against them.
   tab reopens from the vault as an editable scene; saving writes back to its own path and exports use its stem, with
   collision-free names for new documents (INV-NOWRITE). The GUI pass also found that a plain click on a tab title
   tore the tab into a new window because the strip sits below the old release-only threshold; `should_tear_off` now
-  requires real pointer movement and is unit-tested. Audit notes and the full test plan are in `progress.md`.
+  requires real pointer movement and is unit-tested. Final evidence on the committed tree: `Logs/20261124-235101/`
+  (1410 passed, 6 pending stubs, 0 real failures, 0 build errors; both clippy runs, both checks, arch, licences,
+  headless screenshots and both Python suites pass) and the complete 67-test serialized real-window XTEST suite
+  (67 passed, 0 failed; the OCR test prints `NOT RUN` without the opt-in models). Audit notes and the full test plan
+  are in `progress.md`.
 
 ## 0.4.0 - 2026-11-22
 

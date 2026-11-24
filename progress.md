@@ -41,11 +41,12 @@ I reported that no reason was recorded and that the published dependency version
   duplicate tabs, Trash/panel state went stale on tab switch, and diagram save/export overwrote fixed paths.
   GUI audit: graph Local logged without acting, overlay rows were inert, many controls had no click evidence, and
   several handlers acted without a log. All fixed under D180; the real-PDFium test and XTESTs were strengthened.
-- Step 3 IN PROGRESS. The previous full serialized XTEST suite finished **53 passed, 0 failed** with the binary at
-  `fa5c4f3`. The **new** main verification block `Logs/20261124-230821/` is green: 1410 passed, 6 pending stubs,
-  0 real failures, 0 build errors; both clippy runs, both checks, arch, licences, headless screenshots and both
-  Python suites pass. The 3 real-PDFium edit tests also pass (`Logs/20261124-224007/`: 3 passed). All targeted
-  XTESTs affected by D180 now pass after the fixes below; the full 67-test serialized XTEST suite is running.
+- Step 3 DONE. The full serialized XTEST suite finished **67 passed, 0 failed** on the D180 code; every affected
+  test was rerun with a freshly compiled binary after its fix. The final main verification block on the committed
+  tree is `Logs/20261124-235101/`: 1410 passed, 6 pending stubs, 0 real failures, 0 build errors; both clippy runs,
+  both checks, arch, licences, headless screenshots and both Python suites pass. The 3 real-PDFium edit tests also
+  pass (`Logs/20261124-224007/`: 3 passed). The settings test confirms all four autosave/retention markers in the
+  app log (`Logs/unlogged/x11-screenshots-settings-controls/app-log/regolith-2026-11-24_235001.log`).
 
 **D180 fix list and evidence (in the order the owner asked to plan):**
 1. PDF 1-based edits: `crates/pdf-core/src/pdfium_backend.rs::locate_edit`; window `page_size` stays 0-based;
@@ -54,8 +55,8 @@ I reported that no reason was recorded and that the published dependency version
    failure allowed, any other failure now fails `every_pdf_edit_button_is_reachable_by_mouse`.
 3. PDF cache/last annotation: `pane.images.clear()` after edits, `PdfView::add_annotation`/`delete_annotation`
    invalidate the view cache, delete checks count zero rather than index zero.
-4. Graph Local: `toggle_local` centres on the note tab replaced by the graph, logs the real outcome; new XTESTs
-   for `graph-less`, `graph-more`, `graph-direction`, `graph-pin` coordinates are being added after capture.
+4. Graph Local: `toggle_local` centres on the note tab replaced by the graph, logs the real outcome; the
+   `graph-less`, `graph-more`, `graph-direction` and `graph-pin` controls are driven by a passing XTEST.
 5. Overlay rows: mouse handlers + scrollable list, `overlay-click` XTEST covers Search/Palette/Switch/Slash rows.
 6. Stale/duplicate state: `focus_existing_tab` for single-surface tabs, per-tab panel state, refreshed Trash state
    everywhere; XTESTs added for tabs, panels, keys and menus.
@@ -134,6 +135,13 @@ Scope decisions made now (so work does not stall):
 
 **Work log** (append newest first with timestamp, command output path and what changed):
 
+- 2026-11-24 23:50 UTC — **D180 closeout:** every targeted XTEST passes with a freshly compiled binary. The settings
+  scenario now clicks autosave 5000/15000 ms and retention 1 hour/30 days; the app log
+  (`Logs/unlogged/x11-screenshots-settings-controls/app-log/regolith-2026-11-24_235001.log`) contains all four lines.
+  The full serialized 67-test XTEST suite passes **67 passed, 0 failed** (~2122 s); OCR prints `NOT RUN` without the
+  opt-in models. All 15 D180 paths were committed (`b335761`), then the full verification block reran on the clean
+  tree (`Logs/20261124-235101/`: 1410 passed, 6 pending stubs, 0 real failures, 0 build errors, clippy/check/arch/
+  licences/screenshots/Python all green; logs record `dirty: 0`). No test was weakened.
 - 2026-11-23 06:52 UTC — **REQ-OCR-2 accented corpus measured, not met:** Generated high-contrast French and
   German `.gray` fixtures and ran them through the real models. French read back as `ETE ALAGARE CR?ME BR?L?E`,
   word recall 0.00 (`Logs/20261123-065122/`): the published English recognition model has no accented glyphs.
