@@ -613,7 +613,9 @@ The model crates are finished and committed; this is the remaining visible work 
   showed "No trash is open" — `open_trash_tab` now refreshes the list. Both fixes are covered by the new XTESTs
   `graph_controls_are_clickable_and_logged` and `trash_purge_is_clickable`. A second pass added app-log events for
   the tab-strip buttons, the unfocused pane, Close split, Appearance, graph wheel zoom and the PDF Find step buttons,
-  with new XTESTs for the remaining menu rows, Mermaid editor controls and tab/pane controls.
+  with new XTESTs for the remaining menu rows, Mermaid editor controls and tab/pane controls. A third pass added
+  app-log events and XTESTs for the four one-line overlays (Search, palette, Quick Switcher, slash menu), the graph
+  filter text boxes and the draggable split divider. The harness now drives 52 real-window tests.
 - **2026-11-24, user docs corrected against the code:** `docs/user/window.md` described `Ctrl+P` as the command
   palette (it is Quick Switcher; the palette is `Ctrl+Shift+P`), gave `Ctrl+Shift+N` as new vault (it is new window;
   new vault is `Ctrl+Alt+Shift+N`) and omitted most bindings. The table now lists the real chords from

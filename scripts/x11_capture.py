@@ -644,6 +644,42 @@ SCENARIOS: dict[str, list[str]] = {
         "click:222,180=close-split",
         "wait:1=one-pane",
     ],
+    # GUI audit: the four one-line overlays, opened by their real keys and dismissed with Escape.
+    "overlays": [
+        "key:ctrl+shift+f=search-open",
+        "wait:1=search-shown",
+        "key:Escape=search-closed",
+        "click:400,300=refocus-1",
+        "key:ctrl+shift+p=palette-open",
+        "wait:1=palette-shown",
+        "key:Escape=palette-closed",
+        "click:400,300=refocus-2",
+        "key:ctrl+p=switch-open",
+        "wait:1=switch-shown",
+        "key:Escape=switch-closed",
+        "click:400,300=refocus-3",
+        "key:ctrl+alt+i=slash-open",
+        "wait:1=slash-shown",
+        "key:Escape=slash-closed",
+    ],
+    # GUI audit: the graph filter text boxes (the name box is at 275..475 x 197..223 when Filters is open).
+    "graph-filter-typing": [
+        "click:1162,84=graph-open",
+        "wait:2=graph-canvas",
+        "click:912,170=filters",
+        "wait:1=filter-row",
+        "click:375,210=name-box",
+        "type:Rich=filter-typed",
+        "wait:1=filtered",
+    ],
+    # GUI audit: the draggable split divider.
+    "divider-drag": [
+        "click:154,41=view-menu",
+        "click:214,106=split-right",
+        "wait:2=two-panes",
+        "drag:650,400,750,400=divider-moved",
+        "wait:1=moved",
+    ],
     # GUI audit: the tab-strip buttons, the unfocused pane and the Close split button (all now logged).
     "tabs-panes": [
         "click:154,41=view-menu",

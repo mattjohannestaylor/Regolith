@@ -6639,6 +6639,15 @@ impl RootView {
     ) {
         match event {
             TextBoxEvent::Changed => {
+                // Log the control, never the typed text (the app log does not record typing).
+                self.log.event(
+                    "graph",
+                    if is_tags {
+                        "tag filter changed"
+                    } else {
+                        "name filter changed"
+                    },
+                );
                 let text = source.read(cx).text(cx);
                 if is_tags {
                     self.edit_graph_filter(
@@ -9973,6 +9982,7 @@ impl RootView {
 
     /// Opens (or reopens) an overlay with a fresh box and an empty list (D121).
     fn open_overlay(&mut self, kind: OverlayKind, window: &mut Window, cx: &mut Context<Self>) {
+        self.log.event("overlay", &format!("opened {kind:?}"));
         let placeholder = self.overlay_placeholder(kind);
         let input = cx.new(|cx| TextBox::new(placeholder, window, cx));
         cx.subscribe(
@@ -9995,6 +10005,9 @@ impl RootView {
     }
 
     fn close_overlay(&mut self, cx: &mut Context<Self>) {
+        if self.overlay.is_some() {
+            self.log.event("overlay", "closed");
+        }
         self.overlay = None;
         cx.notify();
     }
@@ -10939,6 +10952,7 @@ impl RootView {
                     } else {
                         f32::from(ev.position.x)
                     };
+                    this.log.event("pane", "started a divider drag");
                     this.divider_drag = Some(DividerDrag {
                         start_ratio: ratio,
                         start_pos: pos,

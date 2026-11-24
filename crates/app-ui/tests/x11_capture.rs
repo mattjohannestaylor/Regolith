@@ -2108,6 +2108,44 @@ fn menus_drive_file_edit_note_and_settings_rows() {
     );
 }
 
+/// Search, palette, quick switcher and slash menu are real overlays (GUI audit).
+#[test]
+fn overlay_screens_open_and_close_by_key() {
+    let _turn = take_turn();
+    run_scenario(
+        "overlays",
+        &[
+            "opened Search",
+            "closed",
+            "opened Palette",
+            "opened Switch",
+            "opened Slash",
+        ],
+        &["search-shown.png", "palette-shown.png", "slash-shown.png"],
+    );
+}
+
+#[test]
+fn graph_filter_boxes_and_split_divider_are_driven() {
+    let _turn = take_turn();
+    run_scenario(
+        "graph-filter-typing",
+        &["name filter changed"],
+        &["filter-row.png", "filtered.png"],
+    );
+    // One sway seat per capture process; the divider therefore has its own test below.
+}
+
+#[test]
+fn split_divider_is_dragged() {
+    let _turn = take_turn();
+    run_scenario(
+        "divider-drag",
+        &["started a divider drag"],
+        &["two-panes.png", "divider-moved.png"],
+    );
+}
+
 /// Tab buttons, the unfocused pane and Close split are reachable by mouse (GUI audit).
 #[test]
 fn tab_and_pane_controls_are_clickable() {
