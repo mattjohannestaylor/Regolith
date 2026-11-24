@@ -51,10 +51,10 @@ These are not in the original 31-item ticket. They are tracked in `progress.md` 
 | D150 | Individual colours and theme files | IN PROGRESS with the GUI work; presets and accents already exist. |
 | D151 | Monthly notes | IN PROGRESS with the GUI work; daily and weekly exist. |
 | D151 | Canvas and Bases in scope | DONE (items 12 and 13). |
-| D151/D163 | draw.io and Excalidraw in notes and as tabs | Core viewer DONE in `diagram-view` (6 acceptance tests); GUI tab integration pending. D165 replaced the `excalidraw-image` dependency because it embeds a JavaScript engine. |
+| D151/D163 | draw.io and Excalidraw in notes and as tabs | Core viewer DONE in `diagram-view` (6 acceptance tests) and standalone tabs DONE: `Excalidraw` / `draw.io` views with SVG rendering and export, XTEST `native_excalidraw_view_opens_and_exports` / `native_drawio_view_opens_and_exports`. Embedding inside note bodies is still pending. D165 replaced the `excalidraw-image` dependency because it embeds a JavaScript engine. |
 | D159 | No silent PDF backend fallback | DONE: PDFium required, clear broken-app error when missing. |
 | D160 | Full PDFium editing | DONE in core/viewer, GUI evidence pending. |
-| D164 | Full native visual Mermaid editor | Model DONE in `mermaid-editor` (22 tests: parse, hit test, edits, all 23 kinds, SVG export); GPUI view, property editors, two-way sync and PNG export pending. Flowchart has visual node/edge edits; the other 22 kinds need per-kind editors (open decision 6). |
+| D164 | Full native visual Mermaid editor | Model DONE in `mermaid-editor` (22 tests) and the GPUI view is live: hit-testable nodes/edges, Add node, Add edge, Delete node, direction, source and property boxes with two-way sync, SVG/PNG export. XTEST `native_mermaid_editor_opens_and_edits_a_diagram` passes with screenshots and app logs. Flowchart has visual node/edge edits; the other 22 kinds parse/hit-test/export but need per-kind editors (open decision 6). |
 | D152 | No fixed speed/memory budgets | Budget clauses withdrawn; the measurement stubs remain until the owner decides how to close them. |
 
 ## Summary

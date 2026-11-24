@@ -595,6 +595,15 @@ The model crates are finished and committed; this is the remaining visible work 
 
 ## Work log (unattended run)
 
+- **2026-11-24, native diagram GUI (items 6, 8a; D151, D163, D164):** added three first-class tabs
+  (`Mermaid editor`, `Excalidraw`, `draw.io`) with View-menu rows and keys `ctrl-alt-shift-v/e/x`, a native canvas
+  with hit-testable nodes and routed edges, source/property boxes, SVG/PNG export and per-tab state. Four new
+  acceptance tests (`req_dgm_6_a/b`, `req_dgm_7_a/b`) and three permanent XTESTs pass. The captures caught two real
+  defects, both fixed: the Excalidraw/draw.io tabs drew no picture (now the SVG is rendered as an in-tab image),
+  and draw.io vertices collapsed to (0,0) because self-closing `<mxGeometry/>` events were ignored in `diagram-view`
+  (now handled, with an assertion on the vertex positions). Screenshots and app logs curated in `Logs/review/diagrams/`;
+  XTEST evidence `Logs/20261124-015652/`. Honest scope: flowchart has visual node/edge edits, the other 22 kinds
+  parse/hit-test/export (open decision 6).
 - **2026-11-24, GUI gaps closed (items 1–4, 8, 10, 12, 18; D150, D151):** committed as `8e38a07`. Monthly notes
   (`Monthly/YYYY-MM.md`, `ctrl-alt-shift-m`), per-colour editing and theme files in Settings, an hourly trash purge
   timer, distinct window keys (`shortcuts.rs`), Bases panel row clicks, and ordinary file links alongside the
