@@ -1554,3 +1554,64 @@ fn native_drawio_view_opens_and_exports() {
         "drawio-exported.png",
     );
 }
+
+/// Drive one of the newer GUI features with real keys/clicks and check both the screenshot and the
+/// app log. Used for the monthly note, the read-only editor mode and the colour editor.
+fn run_feature_capture(scenario: &str, marker: &str, png: &str) {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(app.is_file(), "build the window binary first");
+    let out = out_dir().with_file_name(format!("x11-screenshots-{scenario}"));
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        scenario.as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the {scenario} capture failed");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    assert!(
+        logs.iter().any(|log| log.contains(marker)),
+        "the app did not log {marker:?}: {logs:?}"
+    );
+    assert!(out.join(png).is_file(), "missing screenshot {png}");
+}
+
+#[test]
+fn monthly_note_opens_a_dated_document() {
+    run_feature_capture("monthly", "opened Monthly/", "monthly-open.png");
+}
+
+#[test]
+fn the_editor_reaches_the_read_only_mode_by_key() {
+    run_feature_capture("reading-mode", "Reading", "reading-shown.png");
+}
+
+#[test]
+fn settings_edits_an_individual_colour() {
+    run_feature_capture("colours", "colour accent = #ff5500", "colour-applied.png");
+}

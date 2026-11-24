@@ -302,6 +302,29 @@ SCENARIOS: dict[str, list[str]] = {
         "key:ctrl+alt+d=daily-note",
         "wait:2=daily-open",
     ],
+    # D151: monthly notes, the third dated-note kind.
+    "monthly": [
+        "key:ctrl+alt+shift+m=monthly-note",
+        "wait:2=monthly-open",
+    ],
+    # D149: cycle live preview -> plain source -> read-only.
+    "reading-mode": [
+        "key:ctrl+alt+m=source-mode",
+        "wait:1=source-shown",
+        "key:ctrl+alt+m=reading-mode",
+        "wait:1=reading-shown",
+    ],
+    # D150: individual colour editing and theme files, reached from the Settings page.
+    "colours": [
+        "key:ctrl+alt+s=settings-page",
+        "wait:1=settle",
+        "click:659,488=accent-token",
+        "click:337,598=colour-field",
+        "key:ctrl+a=select-hex",
+        "type:#ff5500=colour-typed",
+        "click:500,598=apply-colour",
+        "wait:1=colour-applied",
+    ],
     # Mermaid fence drawn as a vector card in the editor (item 20).
     "diagram": [
         "wait:2=diagram-card",
