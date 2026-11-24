@@ -595,10 +595,10 @@ The model crates are finished and committed; this is the remaining visible work 
 
 ## Work log (unattended run)
 
-- **2026-11-24, final verification of the audit work:** main block `Logs/20261124-091146/` — 1407 passed,
+- **2026-11-24, final verification of the audit work:** main block `Logs/20261124-094518/` — 1407 passed,
   6 pending stubs, 0 real failures, 0 build errors; both clippy runs, both checks, arch, licences, headless
-  screenshots and both Python suites pass. The complete serialized XTEST suite passes **49 passed, 0 failed**
-  (`Logs/20261124-091146/`, 49 tests driven through the real window with screenshots and app logs). OCR still prints
+  screenshots and both Python suites pass. The complete serialized XTEST suite passes **52 passed, 0 failed**
+  (`Logs/20261124-094518/`, 52 tests driven through the real window with screenshots and app logs). OCR still prints
   `NOT RUN` without the opt-in `ocrs` models; that is a skip, not a pass of real OCR.
 - **2026-11-24, GUI coverage expanded (owner items 7, 10, 17; REQ-GRPH-2/8):** a read-only audit of every
   `.id`/click handler against the 34 XTESTs

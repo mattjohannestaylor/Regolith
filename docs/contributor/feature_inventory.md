@@ -68,8 +68,8 @@ These are not in the original 31-item ticket. They are tracked in `progress.md` 
 
 The GUI is **not** review-ready (D155): the owner has not done the whole-app visual pass, the partial items
 need a real desktop or reference corpus. All nine queued owner decisions are closed and implemented. All locally
-possible code and GUI evidence is in place: `Logs/20261124-091146/` holds the final passing main verification
-block (1407 passed, 6 pending stubs, 0 real failures) and the whole 49-test XTEST suite passes serially (the OCR
+possible code and GUI evidence is in place: `Logs/20261124-094518/` holds the final passing main verification
+block (1407 passed, 6 pending stubs, 0 real failures) and the whole 52-test XTEST suite passes serially (the OCR
 test prints `NOT RUN` because the opt-in `ocrs` models are not installed). The GUI audit added tests for menu
 rows, Outline context actions, graph controls, tab/pane buttons and the remaining Mermaid controls, and found and
 fixed two real defects (graph hover shifted the canvas; reopening Trash showed stale state).
