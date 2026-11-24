@@ -198,6 +198,13 @@ impl PdfiumDocument {
         Some((index, width, height))
     }
 
+    /// The PDFium index of a **1-based edit page**. The `PdfDocument` contract makes every edit method
+    /// (rotate, delete, crop, annotate, flatten) 1-based, while rendering, text and links stay 0-based.
+    /// Page 0 is not a valid edit page.
+    fn locate_edit(&self, page: u32) -> Option<(i32, f32, f32)> {
+        self.locate(page.checked_sub(1)?)
+    }
+
     /// Read the page sizes again after an edit that changes the page count or a page's rotation.
     fn refresh_sizes(&mut self) -> Result<(), PdfError> {
         let count = self.document.pages().len();
@@ -292,7 +299,7 @@ impl PdfDocument for PdfiumDocument {
     /// again so later renders use the new orientation. Call `save_bytes` to write the edited file.
     fn rotate_page(&mut self, page: u32, degrees: i32) -> Result<(), PdfError> {
         let (index, _, _) = self
-            .locate(page)
+            .locate_edit(page)
             .ok_or_else(|| PdfError::Damaged(format!("page {page} does not exist")))?;
         let turns = ((degrees / 90).rem_euclid(4)) as u8;
         let rotation = match turns {
@@ -305,7 +312,7 @@ impl PdfDocument for PdfiumDocument {
         pdf_page.set_rotation(rotation);
         drop(pdf_page);
         let rect = self.document.pages().page_size(index).map_err(damaged)?;
-        self.sizes[usize::try_from(page).unwrap_or(0)] = (rect.width().value, rect.height().value);
+        self.sizes[usize::try_from(index).unwrap_or(0)] = (rect.width().value, rect.height().value);
         Ok(())
     }
 
@@ -315,7 +322,7 @@ impl PdfDocument for PdfiumDocument {
 
     fn delete_page(&mut self, page: u32) -> Result<(), PdfError> {
         let (index, _, _) = self
-            .locate(page)
+            .locate_edit(page)
             .ok_or_else(|| PdfError::Damaged(format!("page {page} does not exist")))?;
         let pdf_page = self.document.pages_mut().get(index).map_err(damaged)?;
         pdf_page.delete().map_err(damaged)?;
@@ -324,7 +331,7 @@ impl PdfDocument for PdfiumDocument {
 
     fn set_crop_box(&mut self, page: u32, rect: RectF) -> Result<(), PdfError> {
         let (index, _, height) = self
-            .locate(page)
+            .locate_edit(page)
             .ok_or_else(|| PdfError::Damaged(format!("page {page} does not exist")))?;
         let pdf_rect = to_pdf_rect(rect, height);
         let mut pdf_page = self.document.pages_mut().get(index).map_err(damaged)?;
@@ -336,7 +343,7 @@ impl PdfDocument for PdfiumDocument {
 
     fn add_annotation(&mut self, spec: &NewPdfAnnotation) -> Result<u32, PdfError> {
         let (index, _, height) = self
-            .locate(spec.page)
+            .locate_edit(spec.page)
             .ok_or_else(|| PdfError::Damaged(format!("page {} does not exist", spec.page)))?;
         let bounds = to_pdf_rect(spec.rect, height);
         let text = spec.text.as_deref().unwrap_or("");
@@ -403,7 +410,7 @@ impl PdfDocument for PdfiumDocument {
     }
 
     fn annotation_count(&self, page: u32) -> usize {
-        let Some((index, _, _)) = self.locate(page) else {
+        let Some((index, _, _)) = self.locate_edit(page) else {
             return 0;
         };
         self.document
@@ -415,7 +422,7 @@ impl PdfDocument for PdfiumDocument {
 
     fn delete_annotation(&mut self, page: u32, index: u32) -> Result<(), PdfError> {
         let (page_index, _, _) = self
-            .locate(page)
+            .locate_edit(page)
             .ok_or_else(|| PdfError::Damaged(format!("page {page} does not exist")))?;
         let annotation_index = usize::try_from(index)
             .map_err(|_| PdfError::Damaged("annotation index is too large".to_string()))?;
@@ -427,7 +434,7 @@ impl PdfDocument for PdfiumDocument {
 
     fn flatten_annotations(&mut self, page: u32) -> Result<(), PdfError> {
         let (index, _, _) = self
-            .locate(page)
+            .locate_edit(page)
             .ok_or_else(|| PdfError::Damaged(format!("page {page} does not exist")))?;
         let mut pdf_page = self.document.pages_mut().get(index).map_err(damaged)?;
         pdf_page.flatten().map_err(damaged)

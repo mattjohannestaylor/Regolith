@@ -68,7 +68,9 @@ webview, and no bundled draw.io icon, stencil or template assets. Open them with
   and **Export PNG** are available.
 - **Excalidraw** opens the real `gpui-excalidraw` editor as a standalone tab (D161, D179): its own
   tools, selection, undo history and hand-drawn canvas, plus **Save .excalidraw**, **Export SVG** and
-  **Export PNG**. A `.excalidraw` fence inside a note is still drawn as a native SVG card (D165).
+  **Export PNG**. A saved `.excalidraw` file reopens from the vault as the same editable tab; saving writes
+  back to that file and exports use its stem, while a new scene gets a fresh, collision-free name. A
+  `.excalidraw` fence inside a note is still drawn as a native SVG card (D165).
 - **draw.io** files open as standalone tabs drawn from their own vector data, with the same export
   controls; no draw.io icons, stencils or templates are bundled.
 

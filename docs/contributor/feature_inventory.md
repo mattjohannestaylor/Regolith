@@ -23,9 +23,9 @@ is a test in `crates/app-ui/tests/x11_capture.rs` that drives the real window.
 | 14 | Vim key mode | REMOVED 2026-11-24 | The owner rejected it after I explained it; the module, setting, menu item, key bindings and tests were deleted. |
 | 15 | Daily + weekly notes | DONE | ISO-week pure helper, `open_weekly_note`, Note menu and keys; XTEST `daily_and_weekly_notes_open_dated_documents` |
 | 16 | Cross-vault links | DONE (D172) | The `alias:Note` registry and browser are removed. An ordinary Markdown link to a file on disk opens a read-only linked-note tab; XTEST `cross_vault_links_open_a_note_from_another_vault` clicks a real link. `scripts/migrate_cross_vault_links.py` converts old alias links on request, with a dry run and backups. |
-| 17 | PDF editing | DONE | Full edit contract in `pdf-core`; a grouped toolbar (direct buttons, sub-buttons and small dropdowns, D171) reaches all 14 commands; a form-field panel writes real values (D170). XTESTs `every_pdf_edit_button_is_reachable_by_mouse` and `pdf_form_fields_are_edited_and_saved` pass with screenshots and logs. |
+| 17 | PDF editing | DONE | Full edit contract in `pdf-core`, with **1-based edit pages** throughout (D180); a grouped toolbar (direct buttons, sub-buttons and small dropdowns, D171) reaches all 14 commands; a form-field panel writes real values (D170). Edits invalidate every cached bitmap. XTESTs `every_pdf_edit_button_is_reachable_by_mouse` and `pdf_form_fields_are_edited_and_saved` pass with screenshots and logs; the XTEST now fails on any unexpected edit failure and the real-PDFium tests check the page convention and the single-annotation case. |
 | 18 | Image editor tools | DONE (basic) | `TabView::ImageEditor` drives the real `media::EditSession` (rotate free ±15°, flip, resize, line/rect/ellipse/pen/highlighter/blur/pixelate/marker, undo/redo, save a copy) from a visible tab reached by **Edit image** on a PNG attachment. XTEST `image_editor_applies_real_pixel_operations`; `line-drawn.png` shows a green annotation on the rotated swatch. The golden-image clause (`req_img_4`) still needs the owner's reference images. |
-| 19 | OCR of images/PDFs | DONE (basic) | The real `ocrs` engine (with `.rten` models supplied by the user via Settings or `REGOLITH_OCR_DET`/`REC`) is wired into an **Extract text (OCR)** button and a result tab. Verified: a known fixture reads back as `REGOLITH OCR TEST` (`Logs/ocrcap2-061551/x11-screenshots/ocr-result.png`); XTEST `ocr_reads_a_text_fixture_into_a_visible_tab`. The `req_ocr_2` recall corpus (accented French/German) still needs multilingual models; `req_ocr_3` is now a real queue-throughput measurement with no budget (D176). |
+| 19 | OCR of images/PDFs | DONE (basic) | The real `ocrs` engine (with `.rten` model paths in `settings.toml`, with `REGOLITH_OCR_DET`/`REC` as fallbacks — there is no file picker on the Settings page) is wired into an **Extract text (OCR)** button and a result tab. Verified: a known fixture reads back as `REGOLITH OCR TEST` (`Logs/ocrcap2-061551/x11-screenshots/ocr-result.png`); XTEST `ocr_reads_a_text_fixture_into_a_visible_tab`. The `req_ocr_2` recall corpus (accented French/German) still needs multilingual models; `req_ocr_3` is now a real queue-throughput measurement with no budget (D176). |
 | 20 | Mermaid/SVG display | DONE | Mermaid fences rendered to sanitized SVG cards; XTEST `mermaid_fences_are_drawn_as_vector_cards`, acceptance `req_dgm_1_a_mermaid_fence_is_drawn_as_a_vector_card` |
 | 21 | Backlinks panel | DONE | `ctrl-alt-k`; XTEST `navigation_panels_show_real_vault_data` |
 | 22 | Tags pane | DONE | `ctrl-alt-l`; same XTEST |
@@ -68,8 +68,9 @@ These are not in the original 31-item ticket. They are tracked in `progress.md` 
 
 The GUI is **not** review-ready (D155): the owner has not done the whole-app visual pass, the partial items
 need a real desktop or reference corpus. All nine queued owner decisions are closed and implemented. All locally
-possible code and GUI evidence is in place: `Logs/20261124-094518/` holds the final passing main verification
-block (1407 passed, 6 pending stubs, 0 real failures) and the whole 52-test XTEST suite passes serially (the OCR
-test prints `NOT RUN` because the opt-in `ocrs` models are not installed). The GUI audit added tests for menu
-rows, Outline context actions, graph controls, tab/pane buttons and the remaining Mermaid controls, and found and
-fixed two real defects (graph hover shifted the canvas; reopening Trash showed stale state).
+possible code and GUI evidence is in place: `Logs/20261124-230821/` holds the passing main verification
+block (1410 passed, 6 pending stubs, 0 real failures, 0 build errors) and the whole 67-test XTEST suite is run
+serially (the OCR test prints `NOT RUN` because the opt-in `ocrs` models are not installed). The D180 audit added
+tests for previously unclicked controls and found and fixed real defects: 1-based PDF edit pages, a PDF XTEST that
+read failures as successes, an inert graph Local button, inert overlay rows, duplicate/stale tabs, fixed-path
+diagram saves, and a tab-title click that tore the tab into a new window.

@@ -3671,6 +3671,22 @@ fn req_dgm_7_d_standalone_tab_uses_the_real_excalidraw_editor() {
 }
 
 #[test]
+fn req_dgm_7_e_saved_excalidraw_files_open_as_editable_tabs() {
+    // D161/D179: a scene saved through the tab must open from the vault as the same editor, not as a
+    // generic attachment. The file tree routes non-notes through `open_attachment`.
+    let source = window_source();
+    let handler = fn_body(&source, "open_attachment");
+    assert!(
+        handler.contains(".excalidraw") && handler.contains("DiagramDoc::Excalidraw"),
+        "a saved scene is routed into the Excalidraw tab: {handler}"
+    );
+    assert!(
+        handler.contains("read_file"),
+        "the scene text is read from the vault, not invented"
+    );
+}
+
+#[test]
 fn req_img_6_the_image_editor_can_write_a_jpeg_xl_copy() {
     let source = window_source();
     assert!(

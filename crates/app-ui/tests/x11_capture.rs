@@ -1203,13 +1203,25 @@ fn every_pdf_edit_button_is_reachable_by_mouse() {
         "pdf-edit add popup",
         "pdf-edit delete annotation",
         "pdf-edit flatten annotations",
-        "pdf-edit delete attachment",
+        // The scenario deliberately detaches before attaching, so this one failure is expected and
+        // must be logged as a failure, not mistaken for a successful edit (D160).
+        "pdf edit delete attachment failed: Damaged(\"no attachment to delete\")",
         "pdf-edit form fields:",
     ] {
         assert!(
             logs.iter().any(|log| log.contains(marker)),
             "missing {marker}: {logs:?}"
         );
+    }
+    // D160: every other edit must succeed. The old success markers were substrings of the failure
+    // message, so a page-index error passed this test while all ten edits failed.
+    for log in &logs {
+        for line in log.lines() {
+            assert!(
+                !line.contains("failed:") || line.contains("no attachment to delete"),
+                "an unexpected PDF edit failure: {line}"
+            );
+        }
     }
     for png in [
         "page-deleted.png",
@@ -1952,7 +1964,12 @@ fn excalidraw_editor_draws_saves_and_exports_a_scene() {
     let _turn = take_turn();
     run_diagram_capture(
         "excalidraw-draw",
-        &["opened the Excalidraw editor", "saved ", "exported "],
+        &[
+            "opened the Excalidraw editor",
+            "saved ",
+            "opened a saved scene from the vault",
+            "exported ",
+        ],
         "exported.png",
     );
 }
@@ -2136,6 +2153,211 @@ fn overlay_screens_open_and_close_by_key() {
     );
 }
 
+/// D121: a result row is a control. Mouse activation must use the same path as Enter and leave a log.
+#[test]
+fn overlay_result_rows_are_clickable() {
+    let _turn = take_turn();
+    run_scenario(
+        "overlay-click",
+        &[
+            "clicked notes/Meeting notes.md",
+            "clicked Chart",
+            "clicked Café notes.md",
+        ],
+        &[
+            "search-row-clicked.png",
+            "palette-row-clicked.png",
+            "switch-row-clicked.png",
+            "slash-row-clicked.png",
+        ],
+    );
+}
+
+/// GUI audit: the remaining outline context rows must each fire their own logged action.
+#[test]
+fn remaining_context_menu_rows_are_clickable() {
+    let _turn = take_turn();
+    run_scenario(
+        "context-actions-more",
+        &[
+            "outline action performed: Jump",
+            "outline action performed: OpenSplitRight",
+            "outline action performed: OpenSplitDown",
+            "outline action performed: Rename",
+            "outline action performed: TrashNote",
+        ],
+        &[
+            "context-jump.png",
+            "context-split-right.png",
+            "context-trash-note.png",
+        ],
+    );
+}
+
+/// GUI audit: the remaining top-menu rows and the two pane-related keys.
+#[test]
+fn remaining_menu_rows_and_keys_are_driven() {
+    let _turn = take_turn();
+    run_scenario(
+        "menu-rows-final",
+        &[
+            "menu item Search in vault",
+            "menu item Graph",
+            "menu item Split down",
+            "menu item Open today's note",
+            "menu Vault",
+            "menu item Close vault",
+        ],
+        &[
+            "edit-search.png",
+            "view-graph.png",
+            "split-down.png",
+            "today-opened.png",
+            "vault-closed.png",
+        ],
+    );
+}
+
+#[test]
+fn repeated_open_commands_focus_existing_tabs() {
+    let _turn = take_turn();
+    run_scenario(
+        "tabs-dedupe",
+        &[
+            "focused the existing Settings tab",
+            "focused the existing Backlinks tab",
+        ],
+        &[
+            "settings-opened.png",
+            "settings-focused.png",
+            "backlinks-focused.png",
+        ],
+    );
+}
+
+#[test]
+fn tab_title_close_other_pane_and_tear_off_are_driven() {
+    let _turn = take_turn();
+    run_scenario(
+        "tabs-controls",
+        &[
+            "clicked a tab",
+            "clicked a tab close button",
+            "split",
+            "tear-off drag started",
+        ],
+        &[
+            "tab-title-clicked.png",
+            "tab-close-clicked.png",
+            "other-pane-tab.png",
+            "torn-off.png",
+        ],
+    );
+}
+
+#[test]
+fn panel_rows_open_and_task_toggle_are_clickable() {
+    let _turn = take_turn();
+    run_scenario(
+        "panel-controls",
+        &[
+            "selected row 0 in Backlinks",
+            "opened ",
+            "selected row 0 in Tasks",
+            "toggled a task in ",
+        ],
+        &[
+            "backlinks-row.png",
+            "panel-open.png",
+            "tasks-row.png",
+            "task-toggled.png",
+        ],
+    );
+}
+
+#[test]
+fn tree_folders_and_outline_rows_are_clickable() {
+    let _turn = take_turn();
+    run_scenario(
+        "tree-outline-clicks",
+        &["folder ", "outline fold ", "outline jump to "],
+        &["tree-folder.png", "outline-chevron.png", "outline-text.png"],
+    );
+}
+
+#[test]
+fn reopen_split_down_and_local_graph_keys_work() {
+    let _turn = take_turn();
+    run_scenario(
+        "keys-more",
+        &["reopened", "ShowLocalGraph"],
+        &["reopened.png", "local-graph.png"],
+    );
+}
+
+#[test]
+fn graph_list_rows_are_clickable() {
+    let _turn = take_turn();
+    run_scenario(
+        "graph-list-row",
+        &["row clicked "],
+        &["list-shown.png", "graph-row.png"],
+    );
+}
+
+#[test]
+fn both_accent_swatches_are_clickable() {
+    let _turn = take_turn();
+    run_scenario(
+        "appearance-accents",
+        &["accent"],
+        &["accent-zero.png", "accent-one.png"],
+    );
+}
+
+#[test]
+fn settings_light_and_lower_controls_are_reachable() {
+    let _turn = take_turn();
+    run_scenario(
+        "settings-controls",
+        &[
+            "theme mode Light",
+            "autosave 5000 ms",
+            "autosave 15000 ms",
+            "trash retention 1 hour",
+            "trash retention 30 days",
+        ],
+        &[
+            "settings-light.png",
+            "settings-scrolled.png",
+            "lower-settings.png",
+            "autosave-set.png",
+            "retention-set.png",
+            "retention-set-2.png",
+        ],
+    );
+}
+
+#[test]
+fn mermaid_exports_and_rename_are_clickable() {
+    let _turn = take_turn();
+    run_scenario(
+        "mermaid-export-rename",
+        &["opened the Mermaid editor", "exported ", "rename node "],
+        &["export-svg.png", "export-png.png", "diagram-rename.png"],
+    );
+}
+
+#[test]
+fn pdf_outline_items_jump_to_their_page() {
+    let _turn = take_turn();
+    run_scenario(
+        "pdf-outline-click",
+        &["jumped to page "],
+        &["outline-panel.png", "outline-jumped.png"],
+    );
+}
+
 #[test]
 fn graph_filter_boxes_and_split_divider_are_driven() {
     let _turn = take_turn();
@@ -2243,7 +2465,37 @@ fn graph_list_view_is_clickable() {
 #[test]
 fn graph_local_scope_is_clickable() {
     let _turn = take_turn();
-    run_scenario("graph-local", &["scope toggled"], &["local-shown.png"]);
+    // The old marker was logged even when the toggle did nothing (the graph tab has no open note).
+    run_scenario(
+        "graph-local",
+        &["local scope around the open note"],
+        &["local-shown.png"],
+    );
+}
+
+/// REQ-GRPH-2: once Local really toggles, its depth, direction and pin controls must work too.
+#[test]
+fn graph_local_controls_are_clickable() {
+    let _turn = take_turn();
+    run_scenario(
+        "graph-local-controls",
+        &[
+            "local scope around the open note",
+            "less depth",
+            "more depth",
+            "direction changed",
+            "pin toggled",
+            "whole-vault scope",
+        ],
+        &[
+            "local-shown.png",
+            "depth-less.png",
+            "depth-more.png",
+            "direction-set.png",
+            "pinned.png",
+            "whole-shown.png",
+        ],
+    );
 }
 
 #[test]

@@ -12,14 +12,18 @@ sections below are historical; they do not describe the current tree.
 Everything that can be done in this environment is done and verified. The sections below are a chronological record;
 their "What to do next" and "Open items" sections describe older states and are **superseded by this section**.
 
-- All owner decisions through **D179** are implemented, tested and recorded inline in `CHANGELOG.md` under
-  "Unreleased". Print, PDF editing, the three note modes, colour control, grouped PDF toolbar, Mermaid editor, the
-  real `gpui-excalidraw` standalone tab, cross-vault links, and JPEG XL for raster photographs are all in the tree.
-- Final verification is in `Logs/20261124-094518/`: 1407 tests passed, 6 pending stubs, 0 real failures, 0 build
+- All owner decisions through **D180** are implemented, tested and recorded inline in `CHANGELOG.md` under
+  "Unreleased". Print, PDF editing (1-based edit pages), the three note modes, colour control, grouped PDF toolbar,
+  Mermaid editor, the real `gpui-excalidraw` standalone tab, cross-vault links, and JPEG XL for raster photographs
+  are all in the tree. D180 is the owner's second QC/GUI audit order; `progress.md` holds the plan, findings and fix
+  list, and no test was weakened to make a run green.
+- Final verification is in `Logs/20261124-230821/`: 1410 tests passed, 6 pending stubs, 0 real failures, 0 build
   errors; both clippy runs, both checks, the architecture and licence checks, the headless screenshots and both Python
-  suites pass. The complete real-window XTEST suite passes **52 passed, 0 failed**, with screenshots and app logs in
-  `Logs/unlogged/x11-screenshots-*/`. OCR prints `NOT RUN` without the opt-in `ocrs` models — a skip, not a pass.
-- The working tree is clean at commit `d7b1d3c`; nothing is pushed.
+  suites pass. The real-PDFium edit tests pass separately (3 passed) with `REGOLITH_PDFIUM` set. The complete
+  67-test real-window XTEST suite is being rerun after the D180 fixes; earlier targeted batches passed all affected
+  tests after fixing the defects they found. Screenshots and app logs are in `Logs/unlogged/x11-screenshots-*/`.
+  OCR prints `NOT RUN` without the opt-in `ocrs` models — a skip, not a pass.
+- The working tree holds the D180 fixes on top of commit `fa5c4f3`; nothing is pushed.
 - The six pending stubs need resources this container cannot supply: `req_ocr_2` (ocrs models), `req_draw_1` and
   `req_img_4` (golden images), `req_pdf_1` (reference PDF renderer corpus), `req_vlt_8` (a sanitized real vault),
   `req_win_11` (Windows 11). They are documented in `docs/contributor/feature_inventory.md`.

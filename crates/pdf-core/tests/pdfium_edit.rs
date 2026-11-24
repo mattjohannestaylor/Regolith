@@ -45,6 +45,92 @@ fn pdf_with_two_pages_and_a_field() -> Vec<u8> {
     out.into_bytes()
 }
 
+/// D160: every edit method takes a **1-based** page. Deleting page 2 must leave the first page's text, and
+/// deleting page 1 must leave the second page's text. The two pages of the fixture have distinct text, so an
+/// off-by-one cannot pass unnoticed.
+#[test]
+fn req_pdf_3_edit_pages_are_one_based() {
+    if std::env::var_os("REGOLITH_PDFIUM").is_none()
+        && let Some(path) = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tmp/lib/libpdfium.so")
+            .to_str()
+    {
+        // SAFETY: this single-threaded test sets the variable before any backend is created.
+        unsafe { std::env::set_var("REGOLITH_PDFIUM", path) };
+    }
+    let backend = PdfiumBackend::new().expect("load the PDFium library");
+    let original = pdf_with_two_pages_and_a_field();
+
+    let mut doc = backend.open(&original, None).expect("open the test PDF");
+    doc.delete_page(2).expect("delete page 2, not page 1");
+    assert_eq!(doc.page_count(), 1, "one page is left");
+    let text = doc
+        .text_layer(0)
+        .expect("text of the remaining page")
+        .iter()
+        .map(|run| run.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(text.contains("Hello"), "page 1 survived: {text:?}");
+    assert!(!text.contains("Second"), "page 2 was deleted: {text:?}");
+
+    let mut doc = backend
+        .open(&original, None)
+        .expect("open the test PDF again");
+    doc.delete_page(1).expect("delete page 1, not page 2");
+    let text = doc
+        .text_layer(0)
+        .expect("text of the remaining page")
+        .iter()
+        .map(|run| run.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(text.contains("Second"), "page 2 survived: {text:?}");
+    assert!(!text.contains("Hello"), "page 1 was deleted: {text:?}");
+}
+
+/// D180 audit: index 0 is a valid annotation index. A page with exactly one annotation must be able to
+/// lose it; the window previously treated `count - 1 == 0` as "nothing to delete".
+#[test]
+fn req_pdf_4_the_only_annotation_can_be_deleted() {
+    if std::env::var_os("REGOLITH_PDFIUM").is_none()
+        && let Some(path) = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tmp/lib/libpdfium.so")
+            .to_str()
+    {
+        // SAFETY: this single-threaded test sets the variable before any backend is created.
+        unsafe { std::env::set_var("REGOLITH_PDFIUM", path) };
+    }
+    let backend = PdfiumBackend::new().expect("load the PDFium library");
+    let mut doc = backend
+        .open(&pdf_with_two_pages_and_a_field(), None)
+        .expect("open the test PDF");
+    let index = doc
+        .add_annotation(&NewPdfAnnotation {
+            page: 2,
+            kind: PdfAnnotationKind::FreeText,
+            rect: RectF {
+                x: 20.0,
+                y: 20.0,
+                width: 60.0,
+                height: 20.0,
+            },
+            text: Some("only one".to_string()),
+            color: None,
+            link: None,
+        })
+        .expect("add one annotation");
+    assert_eq!(index, 0, "the first annotation has index 0");
+    assert_eq!(
+        doc.annotation_count(2),
+        1,
+        "there is exactly one annotation"
+    );
+    doc.delete_annotation(2, index)
+        .expect("delete annotation 0 of a page with one annotation");
+    assert_eq!(doc.annotation_count(2), 0, "the page is now empty");
+}
+
 /// Every operation of D160 against the real library, round-tripped through `save_bytes`.
 #[test]
 fn req_pdf_2_every_pdfium_edit_round_trips_through_a_saved_copy() {
@@ -75,9 +161,9 @@ fn req_pdf_2_every_pdfium_edit_round_trips_through_a_saved_copy() {
         "the text field was written back"
     );
 
-    doc.rotate_page(0, 90).expect("rotate page 1");
+    doc.rotate_page(1, 90).expect("rotate page 1");
     doc.set_crop_box(
-        1,
+        2,
         RectF {
             x: 10.0,
             y: 10.0,
@@ -101,7 +187,7 @@ fn req_pdf_2_every_pdfium_edit_round_trips_through_a_saved_copy() {
     ] {
         let index = doc
             .add_annotation(&NewPdfAnnotation {
-                page: 1,
+                page: 2,
                 kind,
                 rect: RectF {
                     x: 20.0,
@@ -121,13 +207,13 @@ fn req_pdf_2_every_pdfium_edit_round_trips_through_a_saved_copy() {
         assert!(index < 20, "the new annotation has a plausible index");
     }
     assert!(
-        doc.annotation_count(1) >= 10,
+        doc.annotation_count(2) >= 10,
         "the annotations are on the page"
     );
-    let last = doc.annotation_count(1) as u32 - 1;
-    doc.delete_annotation(1, last)
+    let last = doc.annotation_count(2) as u32 - 1;
+    doc.delete_annotation(2, last)
         .expect("delete an annotation");
-    doc.flatten_annotations(1).expect("flatten the rest");
+    doc.flatten_annotations(2).expect("flatten the rest");
 
     doc.add_attachment("note.txt", b"attached")
         .expect("attach a file");

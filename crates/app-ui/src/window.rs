@@ -849,6 +849,10 @@ struct NoteTab {
     attachment: Option<AttachmentState>,
     /// This tab's diagram document, while another tab is active (D151, D163, D164).
     diagram: Option<crate::diagramtab::DiagramState>,
+    /// This tab's navigation-panel rows, while another tab is active (items 21/22/25).
+    panel: Option<PanelState>,
+    /// This tab's read-only cross-vault note, while another tab is active (D172, D180 audit).
+    foreign: Option<ForeignNoteState>,
     /// What this tab shows (A1).
     view: TabView,
     /// This tab's folded outline entries, while another tab is active (the active tab's is `RootView::collapsed`).
@@ -1137,6 +1141,7 @@ impl RootView {
     /// Chooses the appearance mode and redraws everything that takes its colours from the theme.
     fn set_theme_mode(&mut self, mode: ThemeMode, cx: &mut Context<Self>) {
         self.theme_mode = mode;
+        self.log.event("settings", &format!("theme mode {mode:?}"));
         self.apply_current_theme(cx);
         // A `--dark` run or a fixed-appearance capture does not change the saved choice (D112).
         if !self.launch.force_dark
@@ -1163,6 +1168,13 @@ impl RootView {
     /// Chooses an accent colour, or clears it when `None`, and redraws with the new theme (D136).
     fn set_accent(&mut self, color: Option<Rgba>, cx: &mut Context<Self>) {
         self.accent = color;
+        self.log.event(
+            "settings",
+            &format!(
+                "accent {}",
+                color.map_or_else(|| "reset".to_string(), crate::themepref::hex_color)
+            ),
+        );
         self.apply_current_theme(cx);
         if let Err(reason) = crate::themepref::save_accent(color) {
             self.log
@@ -1646,6 +1658,9 @@ struct RootView {
     divider_drag: Option<DividerDrag>,
     /// The tab whose title the pointer went down on; released far from the bar, it becomes a window (REQ-WIN-5).
     tab_drag: Option<crate::tabs::TabId>,
+    /// Where the pointer went down on the tab strip. A plain click must not tear a tab into a window;
+    /// only a real drag to outside the bar does (D180 audit).
+    tab_drag_start: Option<gpui::Point<gpui::Pixels>>,
     rename: Option<RenameState>,
     /// A saved layout is being restored: tab changes do not write the layout until it is whole.
     restoring: bool,
@@ -2253,6 +2268,8 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            panel: None,
+            foreign: None,
             view: TabView::Note,
             collapsed: BTreeSet::new(),
         });
@@ -2285,13 +2302,15 @@ impl RootView {
         // The pane and the folded outline belong to the tab: the tab being shown brings its own back (REQ-WIN-5).
         let view = self.tab().view;
         let tab = self.tab_mut();
-        let (pdf, graph, history, trash, attachment, diagram, collapsed) = (
+        let (pdf, graph, history, trash, attachment, diagram, panel, foreign, collapsed) = (
             tab.pdf.take(),
             tab.graph.take(),
             tab.history.take(),
             tab.trash.take(),
             tab.attachment.take(),
             tab.diagram.take(),
+            tab.panel.take(),
+            tab.foreign.take(),
             std::mem::take(&mut tab.collapsed),
         );
         self.pdf = pdf;
@@ -2300,7 +2319,30 @@ impl RootView {
         self.trash_state = trash;
         self.attachment = attachment;
         self.diagram = diagram;
+        self.put_panel(view, panel);
+        self.foreign_note = foreign;
         self.collapsed = collapsed;
+        // The index may have changed while the tab was away: rebuild its rows before taking the
+        // mutable borrow of the panel state.
+        let panel_rows = match view {
+            // Backlinks rows need the note the panel was opened for, which is not active now; keep them.
+            TabView::Backlinks => None,
+            TabView::Tags => Some(self.tag_rows()),
+            TabView::Tasks => Some(self.task_rows()),
+            TabView::Bases => Some(self.bases_rows()),
+            _ => None,
+        };
+        if let Some(rows) = panel_rows
+            && let Some(state) = match view {
+                TabView::Backlinks => self.backlinks.as_mut(),
+                TabView::Tags => self.tags.as_mut(),
+                TabView::Tasks => self.tasks.as_mut(),
+                TabView::Bases => self.bases.as_mut(),
+                _ => None,
+            }
+        {
+            state.rows = rows;
+        }
         self.refresh_outline(cx);
         self.follow_active_note(cx);
         if view == TabView::Note {
@@ -2318,6 +2360,9 @@ impl RootView {
 
     /// Put the active tab's panes and folded outline back on the tab, before another tab is shown.
     fn stash_active_tab(&mut self) {
+        let view = self.tab().view;
+        let panel = self.take_panel(view);
+        let foreign = self.foreign_note.take();
         let (pdf, graph, history, trash, attachment, diagram, collapsed) = (
             self.pdf.take(),
             self.graph.take(),
@@ -2334,6 +2379,8 @@ impl RootView {
         tab.trash = trash;
         tab.attachment = attachment;
         tab.diagram = diagram;
+        tab.panel = panel;
+        tab.foreign = foreign;
         tab.collapsed = collapsed;
     }
 
@@ -2349,6 +2396,29 @@ impl RootView {
         if self.tabs.activate(id) {
             self.after_tab_change(window, cx);
         }
+    }
+
+    /// Focus a single-surface tab that is already open instead of stacking a second copy. Notes may be open more
+    /// than once, but Settings, Trash, Graph, Canvas and the navigation panels are one surface each (D179 audit).
+    fn focus_existing_tab(
+        &mut self,
+        view: TabView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let id = self
+            .tabs
+            .tabs()
+            .iter()
+            .find(|tab| tab.payload.view == view)
+            .map(|tab| tab.id);
+        let Some(id) = id else {
+            return false;
+        };
+        self.switch_tab(id, window, cx);
+        self.log
+            .event("tab", &format!("focused the existing {view:?} tab"));
+        true
     }
 
     /// Opens a new tab with an empty note (REQ-WIN-5).
@@ -2602,7 +2672,8 @@ impl RootView {
             ContextAction::History => self.open_history_tab(window, cx),
             ContextAction::TrashNote => self.trash_active_note(cx),
         }
-        self.log.event("menu", "outline action performed");
+        self.log
+            .event("menu", &format!("outline action performed: {action:?}"));
         cx.notify();
     }
 
@@ -2673,13 +2744,25 @@ impl RootView {
                     }),
                     ("menu.canvas", |t, w, c| t.open_canvas_tab(w, c)),
                     ("diagram.menu_mermaid", |t, w, c| {
-                        t.open_diagram_tab(DiagramDoc::Mermaid, String::new(), w, c)
+                        t.open_diagram_tab(DiagramDoc::Mermaid, String::new(), None, w, c)
                     }),
                     ("diagram.menu_excalidraw", |t, w, c| {
-                        t.open_diagram_tab(DiagramDoc::Excalidraw, example_excalidraw_scene(), w, c)
+                        t.open_diagram_tab(
+                            DiagramDoc::Excalidraw,
+                            example_excalidraw_scene(),
+                            None,
+                            w,
+                            c,
+                        )
                     }),
                     ("diagram.menu_drawio", |t, w, c| {
-                        t.open_diagram_tab(DiagramDoc::Drawio, EXAMPLE_DRAWIO.to_string(), w, c)
+                        t.open_diagram_tab(
+                            DiagramDoc::Drawio,
+                            EXAMPLE_DRAWIO.to_string(),
+                            None,
+                            w,
+                            c,
+                        )
                     }),
                 ],
             ),
@@ -2981,8 +3064,9 @@ impl RootView {
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, _: &MouseDownEvent, _window, _cx| {
-                            this.tab_drag = Some(id)
+                        cx.listener(move |this, _: &MouseDownEvent, window, _cx| {
+                            this.tab_drag = Some(id);
+                            this.tab_drag_start = Some(window.mouse_position());
                         }),
                     )
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -3193,6 +3277,7 @@ impl RootView {
             other: None,
             divider_drag: None,
             tab_drag: None,
+            tab_drag_start: None,
             rename: None,
             restoring: false,
             launch: options.clone(),
@@ -3443,6 +3528,9 @@ impl RootView {
         if self.tab().view == TabView::Settings {
             return;
         }
+        if self.focus_existing_tab(TabView::Settings, window, cx) {
+            return;
+        }
         self.stash_active_tab();
         let editor = self.new_tab_editor(window, cx);
         self.tabs.open(NoteTab {
@@ -3455,6 +3543,8 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            panel: None,
+            foreign: None,
             view: TabView::Settings,
             collapsed: BTreeSet::new(),
         });
@@ -3703,6 +3793,8 @@ impl RootView {
                         match crate::themepref::set_trash_ttl_secs(secs) {
                             Ok(()) => {
                                 this.status = format!("Deleted notes now kept for {label}");
+                                this.log
+                                    .event("settings", &format!("trash retention {label}"));
                                 // Purge anything that is now past the new retention period.
                                 let now = std::time::SystemTime::now()
                                     .duration_since(std::time::UNIX_EPOCH)
@@ -3764,6 +3856,8 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            panel: None,
+            foreign: None,
             view: TabView::History,
             collapsed: BTreeSet::new(),
         });
@@ -3969,8 +4063,8 @@ impl RootView {
                     "trash",
                     &format!("trashed {} as {}", path.as_str(), entry.id),
                 );
-                // Show the freshest state whenever the page opens next.
-                self.trash_state = None;
+                // Show the freshest state in the active pane and in any stashed Trash tab (D179 audit).
+                self.refresh_trash_state();
             }
             Err(e) => {
                 self.status = format!("Could not move the note to the trash: {e}");
@@ -3980,16 +4074,43 @@ impl RootView {
         cx.notify();
     }
 
+    /// Refresh the recycle bin in the active pane and in every stashed Trash tab (D179 audit).
+    fn refresh_trash_state(&mut self) {
+        let entries = crate::trash::list(&self.vault_root).unwrap_or_default();
+        let refresh = |state: &mut TrashState| {
+            state.entries = entries.clone();
+            state.selected = None;
+        };
+        match self.trash_state.as_mut() {
+            Some(state) => refresh(state),
+            None => {
+                self.trash_state = Some(TrashState {
+                    entries: entries.clone(),
+                    selected: None,
+                });
+            }
+        }
+        for tab in self.tabs.tabs_mut() {
+            if tab.payload.view == TabView::Trash
+                && let Some(state) = tab.payload.trash.as_mut()
+            {
+                refresh(state);
+            }
+        }
+    }
+
     /// Opens the recycle-bin tab (item 8), listing every trashed note with its age.
     fn open_trash_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tab().view == TabView::Trash {
             // The tab can already be active when a note is trashed from a different view. Refresh
             // instead of returning: a stale `None` would leave "No trash is open" on screen.
-            self.trash_state = Some(TrashState {
-                entries: crate::trash::list(&self.vault_root).unwrap_or_default(),
-                selected: None,
-            });
+            self.refresh_trash_state();
             self.log.event("trash", "refreshed the recycle bin");
+            cx.notify();
+            return;
+        }
+        if self.focus_existing_tab(TabView::Trash, window, cx) {
+            self.refresh_trash_state();
             cx.notify();
             return;
         }
@@ -4005,6 +4126,8 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            panel: None,
+            foreign: None,
             view: TabView::Trash,
             collapsed: BTreeSet::new(),
         });
@@ -4021,6 +4144,8 @@ impl RootView {
     fn select_trashed_note(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(state) = self.trash_state.as_mut() {
             state.selected = Some(index);
+            self.log
+                .event("trash", &format!("selected trashed note {index}"));
         }
         cx.notify();
     }
@@ -4183,6 +4308,32 @@ impl RootView {
             self.open_pdf(path, cx);
             return;
         }
+        // D161/D179: a saved scene is an editable diagram tab, not a generic attachment.
+        if path.as_str().to_ascii_lowercase().ends_with(".excalidraw") {
+            match self.with_session(|session| session.read_file(path)) {
+                Some(Ok(file)) => match String::from_utf8(file.bytes) {
+                    Ok(source) => {
+                        self.log
+                            .event("diagram", "opened a saved scene from the vault");
+                        self.open_diagram_tab(
+                            DiagramDoc::Excalidraw,
+                            source,
+                            Some(path.clone()),
+                            window,
+                            cx,
+                        );
+                    }
+                    Err(error) => self
+                        .log
+                        .event("diagram", &format!("the scene is not UTF-8 text: {error}")),
+                },
+                Some(Err(error)) => self
+                    .log
+                    .event("diagram", &format!("could not read the scene: {error:?}")),
+                None => self.log.event("diagram", "no vault is open for the scene"),
+            }
+            return;
+        }
         if self.tab().view == TabView::Attachment
             && self.attachment.as_ref().is_some_and(|a| a.path == *path)
         {
@@ -4209,6 +4360,8 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            panel: None,
+            foreign: None,
             view: TabView::Attachment,
             collapsed: BTreeSet::new(),
         });
@@ -4320,6 +4473,10 @@ impl RootView {
         if self.tab().view == view {
             return;
         }
+        if self.focus_existing_tab(view, window, cx) {
+            cx.notify();
+            return;
+        }
         let rows = match view {
             TabView::Backlinks => self.backlinks_rows(),
             TabView::Tags => self.tag_rows(),
@@ -4339,6 +4496,8 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            panel: None,
+            foreign: None,
             view,
             collapsed: BTreeSet::new(),
         });
@@ -4456,6 +4615,28 @@ impl RootView {
         .unwrap_or_default()
     }
 
+    /// The panel state belongs to the tab, not to the window: taking and putting it back on tab change keeps
+    /// a Backlinks/Tags/Tasks/Bases tab from showing another tab's rows (items 21/22/25, D179 audit).
+    fn take_panel(&mut self, view: TabView) -> Option<PanelState> {
+        match view {
+            TabView::Backlinks => self.backlinks.take(),
+            TabView::Tags => self.tags.take(),
+            TabView::Tasks => self.tasks.take(),
+            TabView::Bases => self.bases.take(),
+            _ => None,
+        }
+    }
+
+    fn put_panel(&mut self, view: TabView, state: Option<PanelState>) {
+        match view {
+            TabView::Backlinks => self.backlinks = state,
+            TabView::Tags => self.tags = state,
+            TabView::Tasks => self.tasks = state,
+            TabView::Bases => self.bases = state,
+            _ => {}
+        }
+    }
+
     fn select_panel_row(&mut self, view: TabView, index: usize, cx: &mut Context<Self>) {
         let changed = match view {
             TabView::Backlinks => self.backlinks.as_mut(),
@@ -4466,6 +4647,8 @@ impl RootView {
         };
         if let Some(state) = changed {
             state.selected = Some(index);
+            self.log
+                .event("panel", &format!("selected row {index} in {view:?}"));
         }
         cx.notify();
     }
@@ -4487,6 +4670,8 @@ impl RootView {
         };
         if let Ok(path) = VaultPath::new(&row.path) {
             self.open_note(&path, cx);
+            self.log
+                .event("panel", &format!("opened {} from a row", row.path));
             if row.line > 0 {
                 let text = self.editor().read(cx).text().to_string();
                 let offset = text.lines().take(row.line).map(|l| l.len() + 1).sum();
@@ -4647,6 +4832,9 @@ impl RootView {
         if self.tab().view == TabView::Canvas {
             return;
         }
+        if self.focus_existing_tab(TabView::Canvas, window, cx) {
+            return;
+        }
         self.stash_active_tab();
         let editor = self.new_tab_editor(window, cx);
         self.tabs.open(NoteTab {
@@ -4659,6 +4847,8 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            panel: None,
+            foreign: None,
             view: TabView::Canvas,
             collapsed: BTreeSet::new(),
         });
@@ -4673,6 +4863,7 @@ impl RootView {
         &mut self,
         doc: DiagramDoc,
         source: String,
+        path: Option<VaultPath>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -4682,6 +4873,29 @@ impl RootView {
             DiagramDoc::Drawio => TabView::Drawio,
         };
         if self.tab().view == view {
+            return;
+        }
+        // D180 audit: opening the same diagram twice focuses the tab instead of stacking copies.
+        let existing = self
+            .tabs
+            .tabs()
+            .iter()
+            .find(|tab| {
+                tab.payload.view == view
+                    && tab
+                        .payload
+                        .diagram
+                        .as_ref()
+                        .and_then(|state| state.path.as_deref())
+                        == path.as_ref().map(|path| path.as_str())
+            })
+            .map(|tab| tab.id);
+        if let Some(id) = existing {
+            self.switch_tab(id, window, cx);
+            self.log.event(
+                "diagram",
+                &format!("focused the existing {} tab", doc.label()),
+            );
             return;
         }
         self.stash_active_tab();
@@ -4708,13 +4922,16 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            panel: None,
+            foreign: None,
             view,
             collapsed: BTreeSet::new(),
         });
         if let Some(scene) = excalidraw_editor {
             self.excalidraw_editors.insert(id, scene);
         }
-        let state = DiagramState::new(doc, source);
+        let mut state = DiagramState::new(doc, source);
+        state.path = path.map(|path| path.as_str().to_string());
         self.diagram = Some(state);
         self.log
             .event("diagram", &format!("opened the {} editor", doc.label()));
@@ -4818,6 +5035,36 @@ impl RootView {
     }
 
     /// Save the live gpui-excalidraw scene as a real `.excalidraw` file in the vault (D161).
+    /// A fresh file for a new diagram. Never overwrite an unrelated file with a fixed name (INV-NOWRITE,
+    /// D179 audit); a scene opened from a vault path is written back to that path instead.
+    fn diagram_output_path(&self, stem: &str, extension: &str) -> PathBuf {
+        let candidate = |name: String| self.vault_root.join(name);
+        let name = format!("{stem}.{extension}");
+        if !candidate(name.clone()).exists() {
+            return candidate(name);
+        }
+        for n in 2..1000 {
+            let name = format!("{stem}-{n}.{extension}");
+            if !candidate(name.clone()).exists() {
+                return candidate(name);
+            }
+        }
+        candidate(name)
+    }
+
+    /// Where a diagram's source came from, or the default stem when it was created in the app.
+    fn diagram_stem(&self) -> String {
+        self.diagram
+            .as_ref()
+            .and_then(|state| state.path.as_deref())
+            .and_then(|path| {
+                PathBuf::from(path)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+            })
+            .unwrap_or_else(|| "diagram".to_string())
+    }
+
     fn diagram_save_scene(&mut self, cx: &mut Context<Self>) {
         self.sync_excalidraw_source(cx);
         let Some(id) = self.tabs.active().map(|tab| tab.id) else {
@@ -4833,7 +5080,13 @@ impl RootView {
                 return;
             }
         };
-        let path = self.vault_root.join("scene.excalidraw");
+        // D179 audit: save back to the file this scene was opened from; a new scene gets a fresh name.
+        let path = self
+            .diagram
+            .as_ref()
+            .and_then(|state| state.path.as_deref())
+            .map(|source| self.vault_root.join(source))
+            .unwrap_or_else(|| self.diagram_output_path("scene", "excalidraw"));
         match std::fs::write(&path, json.as_bytes()) {
             Ok(()) => {
                 let message = format!("saved {}", path.display());
@@ -4899,7 +5152,10 @@ impl RootView {
                 }
             }
         };
-        let path = self.vault_root.join(&name);
+        // D179 audit: export beside the scene's own file with its stem, never a fixed name that
+        // could overwrite an unrelated file.
+        let extension = name.rsplit('.').next().unwrap_or("svg");
+        let path = self.diagram_output_path(&self.diagram_stem(), extension);
         match std::fs::write(&path, &bytes) {
             Ok(()) => {
                 let message = format!("exported {}", path.display());
@@ -5673,6 +5929,8 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            panel: None,
+            foreign: None,
             view: TabView::CrossVault,
             collapsed: BTreeSet::new(),
         });
@@ -5748,6 +6006,8 @@ impl RootView {
                 trash: None,
                 attachment: None,
                 diagram: None,
+                panel: None,
+                foreign: None,
                 view: TabView::Ocr,
                 collapsed: BTreeSet::new(),
             });
@@ -5884,6 +6144,8 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            panel: None,
+            foreign: None,
             view: TabView::ImageEditor,
             collapsed: BTreeSet::new(),
         });
@@ -6337,6 +6599,8 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            panel: None,
+            foreign: None,
             view: TabView::Templates,
             collapsed: BTreeSet::new(),
         });
@@ -6563,6 +6827,8 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            panel: None,
+            foreign: None,
             view: TabView::Properties,
             collapsed: BTreeSet::new(),
         });
@@ -6749,6 +7015,10 @@ impl RootView {
             cx.notify();
             return;
         }
+        if self.focus_existing_tab(TabView::Graph, window, cx) {
+            cx.notify();
+            return;
+        }
         self.stash_active_tab();
         let editor = self.new_tab_editor(window, cx);
         self.tabs.open(NoteTab {
@@ -6761,6 +7031,8 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            panel: None,
+            foreign: None,
             view: TabView::Graph,
             collapsed: BTreeSet::new(),
         });
@@ -7001,7 +7273,18 @@ impl RootView {
 
     /// Switches the graph between the whole vault and the neighbourhood of the open note (REQ-GRPH-2).
     fn toggle_local(&mut self, cx: &mut Context<Self>) {
-        let centre = self.open_ref().map(|o| o.path.as_str().to_string());
+        // REQ-GRPH-2: the graph tab itself has no open note, so fall back to the note tab it replaced.
+        // Without this, clicking Local from the graph only logged a toggle and changed nothing.
+        let centre = self
+            .open_ref()
+            .or_else(|| {
+                self.tabs
+                    .tabs()
+                    .iter()
+                    .rev()
+                    .find_map(|tab| tab.payload.open.as_ref())
+            })
+            .map(|open| open.path.as_str().to_string());
         let Some(g) = self.graph.as_mut() else {
             return;
         };
@@ -7014,10 +7297,22 @@ impl RootView {
                     direction: Direction::Both,
                     pinned: false,
                 },
-                None => return,
+                None => {
+                    self.log.event("graph", "local scope needs an open note");
+                    return;
+                }
             },
         };
+        let whole = matches!(next, graphview::Scope::Global);
         g.scope = next;
+        self.log.event(
+            "graph",
+            if whole {
+                "whole-vault scope"
+            } else {
+                "local scope around the open note"
+            },
+        );
         self.refresh_graph(cx);
     }
 
@@ -7297,7 +7592,6 @@ impl RootView {
             .bg(rgb(if local { p.border } else { p.surface }))
             .cursor_pointer()
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.log.event("graph", "scope toggled");
                 this.toggle_local(cx);
             }))
             .child(self.msg(if local { "graph.whole" } else { "graph.local" }));
@@ -8170,6 +8464,8 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            panel: None,
+            foreign: None,
             view: TabView::Pdf,
             collapsed: BTreeSet::new(),
         });
@@ -8467,6 +8763,8 @@ impl RootView {
         if let Some(pane) = self.pdf.as_mut() {
             let delta = pane.view.page_top(page as usize) - pane.view.scroll_top();
             pane.view.scroll_by(delta);
+            self.log
+                .event("pdf", &format!("jumped to page {}", page + 1));
         }
         cx.notify();
     }
@@ -8528,7 +8826,10 @@ impl RootView {
     ) {
         match result {
             Ok(()) => self.log.event("pdf-edit", what),
-            Err(e) => self.log.event("pdf-edit", &format!("{what} failed: {e:?}")),
+            // D160: keep failures unmistakable so a XTEST cannot read them as the success marker.
+            Err(e) => self
+                .log
+                .event("error", &format!("pdf edit {what} failed: {e:?}")),
         }
         cx.notify();
     }
@@ -8702,8 +9003,10 @@ impl RootView {
         let Some(pane) = self.pdf.as_mut() else {
             return;
         };
-        let page = (pane.view.editing_page() + 1) as u32;
-        let (width, height) = pane.view.page_size(page).unwrap_or((612.0, 792.0));
+        // D160: edit methods take a 1-based page; `page_size`, like render/text, is 0-based.
+        let zero_based = pane.view.editing_page() as u32;
+        let page = zero_based + 1;
+        let (width, height) = pane.view.page_size(zero_based).unwrap_or((612.0, 792.0));
         let centered = RectF {
             x: width * 0.3,
             y: height * 0.3,
@@ -8768,13 +9071,14 @@ impl RootView {
                     .map(|_| ())
             }
             PdfEditOp::DeleteAnnotation => {
-                let last = pane.view.annotation_count(page).saturating_sub(1) as u32;
-                if last == 0 {
+                // D160: index 0 is valid when there is exactly one annotation.
+                let count = pane.view.annotation_count(page);
+                if count == 0 {
                     Err(regolith_markdown_pdf_core::PdfError::Damaged(
                         "no annotation to delete".to_string(),
                     ))
                 } else {
-                    pane.view.delete_annotation(page, last)
+                    pane.view.delete_annotation(page, (count - 1) as u32)
                 }
             }
             PdfEditOp::Flatten => pane.view.flatten_annotations(page),
@@ -8789,6 +9093,10 @@ impl RootView {
             }
             PdfEditOp::Attach | PdfEditOp::CopyPages | PdfEditOp::FormFields => unreachable!(),
         };
+        // D160: the window's pictures are keyed by page and zoom, so an edit must drop them too.
+        if result.is_ok() {
+            pane.images.clear();
+        }
         let what = match op {
             PdfEditOp::DeletePage => "delete page",
             PdfEditOp::CropPage => "crop page",
@@ -8884,12 +9192,12 @@ impl RootView {
         let Some(pane) = self.pdf.as_mut() else {
             return;
         };
-        let page = pane.view.editing_page();
+        let page = pane.view.editing_page() + 1;
         match pane.view.rotate_page(page, 90) {
             Ok(()) => {
                 pane.images.clear();
                 self.log
-                    .event("pdf", &format!("rotated page {} by 90°", page + 1));
+                    .event("pdf", &format!("rotated page {page} by 90°"));
             }
             Err(e) => self.log.event("pdf", &format!("rotation failed: {e:?}")),
         }
@@ -10434,7 +10742,7 @@ impl RootView {
     }
 
     /// The list under a text box: one row per hit or command, with the chosen row marked.
-    fn overlay_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn overlay_bar(&mut self, cx: &mut Context<Self>) -> Option<Div> {
         let state = self.overlay.as_ref()?;
         let p = self.palette;
         let mut list = div().flex().flex_col();
@@ -10444,15 +10752,24 @@ impl RootView {
         for (i, row) in state.rows.iter().enumerate() {
             let label = row.label().to_string();
             let detail = row.detail().unwrap_or("").to_string();
+            // D121: a result row is a real control; keyboard and mouse take the same path.
+            let chosen = row.clone();
             list = list.child(
                 div()
                     .id(("overlay-row", i))
                     .px(px(8.))
                     .py(px(2.))
+                    .cursor_pointer()
                     .bg(rgb(if i == state.selected {
                         p.surface
                     } else {
                         p.background
+                    }))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.log
+                            .event("overlay", &format!("clicked {}", chosen.label()));
+                        this.activate_overlay_row(chosen.clone());
+                        cx.notify();
                     }))
                     .child(label)
                     .child(div().text_color(rgb(p.muted)).child(detail)),
@@ -10476,9 +10793,10 @@ impl RootView {
             );
         bar = bar.child(
             div()
+                .id("overlay-results")
                 .max_h(px(220.))
                 .w(px(500.))
-                .overflow_hidden()
+                .overflow_y_scroll()
                 .child(list),
         );
         let _ = cx;
@@ -11258,18 +11576,23 @@ impl RootView {
     }
 
     /// The pointer was released: a tab dragged clear of the bar or the window becomes a window of its own.
-    fn finish_tab_drag(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn finish_tab_drag(&mut self, _ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.tab_drag.take() else {
             return;
         };
         let viewport = window.viewport_size();
-        let tear = crate::tabs::is_tear_off(
-            f32::from(ev.position.x),
-            f32::from(ev.position.y),
+        let now = window.mouse_position();
+        let start = self.tab_drag_start.take().unwrap_or(now);
+        // A click on a tab title ends below the bar too, because the tab strip itself sits below it.
+        // Tear off only when the pointer actually moved, never on a plain click (D180 audit).
+        let tear = crate::tabs::should_tear_off(
+            (f32::from(start.x), f32::from(start.y)),
+            (f32::from(now.x), f32::from(now.y)),
             f32::from(viewport.width),
             f32::from(viewport.height),
             TAB_BAR_PX,
             TEAR_OFF_PX,
+            8.0,
         );
         if !tear {
             return;
@@ -11277,6 +11600,7 @@ impl RootView {
         if self.tabs.active().map(|t| t.id) != Some(id) {
             self.switch_tab(id, window, cx);
         }
+        self.log.event("tab", "tear-off drag started");
         self.move_active_tab_to_new_window(window, cx);
     }
 
@@ -12229,18 +12553,25 @@ impl Render for RootView {
                 this.open_properties_tab(window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenMermaidEditor, window, cx| {
-                this.open_diagram_tab(DiagramDoc::Mermaid, String::new(), window, cx);
+                this.open_diagram_tab(DiagramDoc::Mermaid, String::new(), None, window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenExcalidraw, window, cx| {
                 this.open_diagram_tab(
                     DiagramDoc::Excalidraw,
                     example_excalidraw_scene(),
+                    None,
                     window,
                     cx,
                 );
             }))
             .on_action(cx.listener(|this, _: &OpenDrawio, window, cx| {
-                this.open_diagram_tab(DiagramDoc::Drawio, EXAMPLE_DRAWIO.to_string(), window, cx);
+                this.open_diagram_tab(
+                    DiagramDoc::Drawio,
+                    EXAMPLE_DRAWIO.to_string(),
+                    None,
+                    window,
+                    cx,
+                );
             }))
             .on_action(cx.listener(|this, _: &CalloutCollapsed, _window, cx| {
                 this.set_callout_default(true, cx);

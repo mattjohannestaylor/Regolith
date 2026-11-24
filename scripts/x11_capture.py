@@ -50,7 +50,8 @@ def sway_config() -> str:
 
 
 def parse_action(action: str) -> tuple:
-    """Parse `click:X,Y`, `drag:X1,Y1,X2,Y2`, `key:CHORD`, `type:TEXT`, `wait:SECONDS`.
+    """Parse `click:X,Y`, `clickright:X,Y`, `drag:X1,Y1,X2,Y2`, `wheel:X,Y,N`, `key:CHORD`,
+    `type:TEXT`, `wait:SECONDS`.
 
     The part after the first colon is the name of the capture, so a scenario can give a
     screenshot a readable name: `click:1070,44=appearance-open`.
@@ -65,6 +66,9 @@ def parse_action(action: str) -> tuple:
     if verb == "drag":
         x1, y1, x2, y2 = (int(v) for v in payload.split(","))
         return (verb, name, x1, y1, x2, y2)
+    if verb == "wheel":
+        x, y, count = (int(v) for v in payload.split(","))
+        return (verb, name, x, y, count)
     if verb in ("key", "type", "wait"):
         return (verb, name, payload)
     raise ValueError(f"unknown action {action!r}")
@@ -235,6 +239,169 @@ SCENARIOS: dict[str, list[str]] = {
         "click:930,637=history",
         "wait:1=history-open",
     ],
+    # GUI audit: the context-menu rows that were still unclicked. Each needs a fresh right-click.
+    "context-actions-more": [
+        "clickright:1100,213=menu-jump",
+        "click:930,230=context-jump",
+        "wait:1=jumped",
+        "clickright:1100,213=menu-split-right",
+        "click:930,296=context-split-right",
+        "wait:1=split-right-opened",
+        "clickright:1100,213=menu-split-below",
+        "click:930,329=context-split-below",
+        "wait:1=split-below-opened",
+        "clickright:1100,213=menu-rename",
+        "click:930,527=context-rename",
+        "wait:1=rename-box",
+        "clickright:1100,213=menu-trash-note",
+        "click:930,659=context-trash-note",
+        "wait:1=note-trashed",
+    ],
+    # GUI audit: menu rows not covered by menu-rows/menu-rows-more.
+    "menu-rows-final": [
+        "click:91,41=menu-edit-final",
+        "click:130,110=edit-search",
+        "wait:1=search-opened",
+        "click:400,300=refocus-search",
+        "click:154,41=menu-view-final",
+        "click:214,73=view-graph",
+        "wait:1=graph-opened",
+        "click:154,41=menu-view-split",
+        "click:214,143=view-split-down",
+        "wait:1=split-down",
+        "click:225,41=menu-note-final",
+        "click:288,254=note-today",
+        "wait:1=today-opened",
+        "click:289,41=menu-vault",
+        "click:362,143=vault-close-row",
+        "wait:1=vault-closed",
+    ],
+    # GUI audit: a repeated open command focuses the existing surface instead of stacking a duplicate.
+    "tabs-dedupe": [
+        "key:ctrl+alt+s=settings-open",
+        "wait:1=settings-opened",
+        "key:ctrl+t=note-tab-back",
+        "wait:1=note-active",
+        "key:ctrl+alt+s=settings-again",
+        "wait:1=settings-focused",
+        "key:ctrl+alt+k=backlinks-open",
+        "wait:1=backlinks-opened",
+        "key:ctrl+t=note-tab-back-2",
+        "wait:1=note-active-2",
+        "key:ctrl+alt+k=backlinks-again",
+        "wait:1=backlinks-focused",
+    ],
+    # GUI audit: tab-title, tab-close, other-pane-tab and a tear-off drag.
+    "tabs-controls": [
+        "click:340,169=tab-title-clicked",
+        "wait:1=title-focused",
+        "click:441,169=tab-new-for-close",
+        "wait:1=tab-added",
+        "click:513,169=tab-close-clicked",
+        "wait:1=tab-closed",
+        "click:154,41=view-menu-split",
+        "click:214,106=split-right-again",
+        "wait:2=two-panes-again",
+        "click:640,169=other-pane-tab",
+        "wait:1=other-tab-focused",
+        "drag:300,169,700,500=tear-off-tab",
+        "wait:1=torn-off",
+    ],
+    # GUI audit: the rows and buttons of the Backlinks and Tasks panels.
+    "panel-controls": [
+        "click:70,464=open-welcome",
+        "wait:1=welcome-open",
+        "key:ctrl+alt+k=backlinks-open",
+        "wait:1=backlinks-settled",
+        "click:400,170=backlinks-row",
+        "wait:1=row-selected",
+        "click:795,230=panel-open",
+        "wait:1=row-opened",
+        "key:ctrl+alt+j=tasks-open",
+        "wait:1=tasks-settled",
+        "click:400,170=tasks-row",
+        "click:795,288=panel-task-toggle",
+        "wait:1=task-toggled",
+    ],
+    # GUI audit: tree folders, outline chevrons and outline text jumps.
+    "tree-outline-clicks": [
+        "click:14,166=tree-expand",
+        "click:60,235=tree-folder",
+        "wait:1=folder-toggled",
+        "click:1054,205=outline-chevron",
+        "wait:1=folded-by-chevron",
+        "click:1100,205=outline-text",
+        "wait:1=jumped-by-text",
+    ],
+    # GUI audit: the Settings page's Light button and the controls below the fold.
+    "settings-controls": [
+        "key:ctrl+alt+s=settings-page",
+        "wait:1=settings-open",
+        "click:342,272=settings-light",
+        "wait:1=light-applied",
+        "wheel:700,500,12=settings-scrolled",
+        "wait:1=lower-settings",
+        "click:383,224=autosave-5000",
+        "wait:1=autosave-set",
+        "click:383,290=autosave-15000",
+        "wait:1=autosave-set-2",
+        "click:397,480=retention-1-hour",
+        "wait:1=retention-set",
+        "click:398,600=retention-30-days",
+        "wait:1=retention-set-2",
+    ],
+    # GUI audit: keyboard commands with no prior real-window evidence.
+    "keys-more": [
+        "click:441,169=tab-new-for-close",
+        "wait:1=tab-added",
+        "click:513,169=tab-closed-for-reopen",
+        "wait:1=tab-closed",
+        "key:ctrl+shift+t=reopen-closed",
+        "wait:1=reopened",
+        "key:ctrl+alt+g=local-graph-key",
+        "wait:1=local-graph",
+    ],
+    # GUI audit: graph list rows are clickable.
+    "graph-list-row": [
+        "click:1162,84=graph-open",
+        "wait:2=graph-canvas",
+        "click:1039,170=list-view",
+        "wait:1=list-shown",
+        "click:300,297=graph-row",
+        "wait:1=graph-row-opened",
+    ],
+    # GUI audit: appearance accent swatches zero and one.
+    "appearance-accents": [
+        "click:1070,84=appearance-open",
+        "click:399,129=accent-zero",
+        "click:431,129=accent-one",
+        "wait:1=accents-applied",
+    ],
+    # GUI audit: Mermaid export buttons and the diagram rename control.
+    "mermaid-export-rename": [
+        "key:ctrl+alt+shift+v=mermaid-open",
+        "wait:1=mermaid-ready",
+        "click:337,239=select-start",
+        "wait:1=start-selected",
+        "click:436,169=export-svg",
+        "wait:1=svg-exported",
+        "click:548,169=export-png",
+        "wait:1=png-exported",
+        "click:1201,169=properties-open",
+        "wait:1=properties-shown",
+        "click:340,665=label-box",
+        "type:Changed=label-typed",
+        "click:1213,665=diagram-rename",
+        "wait:1=renamed",
+    ],
+    # GUI audit: PDF outline items jump to their page.
+    "pdf-outline-click": [
+        "wait:3=pdf-open",
+        "click:665,207=outline-open",
+        "wait:1=outline-panel",
+        "click:950,319=outline-item",
+        "wait:1=outline-jumped",
+    ],
     # GUI audit: graph header controls. Each click now emits a `graph ...` app-log line (REQ-GRPH-8).
     "graph-controls": [
         "click:1162,84=graph-open",
@@ -264,6 +431,45 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:2=graph-canvas",
         "click:1103,170=local-scope",
         "wait:1=local-shown",
+    ],
+    # D121: result rows of all four overlays must be clickable, not keyboard-only.
+    "overlay-click": [
+        "key:ctrl+shift+f=search-open",
+        "wait:1=search-shown",
+        "click:100,156=search-row-clicked",
+        "wait:1=search-note-opened",
+        "click:400,300=refocus-1",
+        "key:ctrl+shift+p=palette-open",
+        "wait:1=palette-shown",
+        "click:100,156=palette-row-clicked",
+        "wait:1=palette-command-ran",
+        "click:400,300=refocus-2",
+        "key:ctrl+p=switch-open",
+        "wait:1=switch-shown",
+        "click:100,156=switch-row-clicked",
+        "wait:1=switched",
+        "click:400,300=refocus-3",
+        "key:ctrl+alt+i=slash-open",
+        "wait:1=slash-shown",
+        "click:100,156=slash-row-clicked",
+        "wait:1=block-inserted",
+    ],
+    # REQ-GRPH-2: the four controls that only appear for a local graph.
+    "graph-local-controls": [
+        "click:1162,84=graph-open",
+        "wait:2=graph-canvas",
+        "click:1103,170=local-scope",
+        "wait:1=local-shown",
+        "click:422,170=less-depth",
+        "wait:1=depth-less",
+        "click:568,170=more-depth",
+        "wait:1=depth-more",
+        "click:659,170=direction-changed",
+        "wait:1=direction-set",
+        "click:739,170=pin-toggled",
+        "wait:1=pinned",
+        "click:529,210=whole-vault",
+        "wait:1=whole-shown",
     ],
     "graph-close": [
         "click:1162,84=graph-open",
@@ -411,11 +617,12 @@ SCENARIOS: dict[str, list[str]] = {
         "click:690,247=markup-more-5",
         "click:713,452=add-popup",
         "wait:1=popup-added",
-        "click:808,247=flatten",
-        "wait:1=flattened",
+        # Delete an annotation before flattening: flatten makes the annotations part of the page.
         "click:852,247=objects-more",
         "click:875,309=delete-annotation",
         "wait:1=annotation-deleted",
+        "click:808,247=flatten",
+        "wait:1=flattened",
         "click:852,247=objects-more-2",
         "click:875,380=detach",
         "wait:1=detach-attempted",
@@ -617,6 +824,8 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=shape-drawn",
         "click:700,168=save-scene",
         "wait:1=scene-saved",
+        "click:80,433=open-saved-scene",
+        "wait:1=saved-scene-opened",
         "click:555,168=export-png",
         "wait:1=exported",
     ],
@@ -979,7 +1188,8 @@ def run_capture_locked(args) -> dict:
                     "# Callout demo\n",
                     encoding="utf-8",
                 )
-            if args.scenario in ("pdf", "pdf-form", "pdf-tools", "pdf-edit", "pdf-edit-all", "callouts", "image-editor", "ocr"):
+            if args.scenario in ("pdf", "pdf-form", "pdf-tools", "pdf-edit", "pdf-edit-all",
+                                 "pdf-outline-click", "callouts", "image-editor", "ocr"):
                 # Seed a saved tab so the PDF/note opens without a pointer; selections = "0:0" puts the
                 # caret on the first line. Only the PDF scenarios open a PDF: REGOLITH_PDFIUM may be set for
                 # the whole test process, and every other scenario must still start on a note.
@@ -992,6 +1202,11 @@ def run_capture_locked(args) -> dict:
                     path = "attachments/form.pdf"
                 elif args.scenario in ("pdf-tools", "pdf-edit", "pdf-edit-all"):
                     path = "attachments/pages.pdf"
+                elif args.scenario == "pdf-outline-click":
+                    source = ROOT / "fixtures/pdf-corpus/bookmarks.pdf"
+                    (work_vault / "attachments").mkdir(exist_ok=True)
+                    shutil.copyfile(source, work_vault / "attachments" / "bookmarks.pdf")
+                    path = "attachments/bookmarks.pdf"
                 elif args.scenario == "pdf":
                     path = "attachments/sample.pdf"
                 elif args.scenario == "image-editor":
@@ -1123,6 +1338,11 @@ def run_capture_locked(args) -> dict:
                                 time.sleep(0.3)
                                 run([xdotool, "mouseup", "1"])
                                 time.sleep(0.8)
+                            elif verb == "wheel":
+                                _, name, x, y, count = action
+                                move(x, y)
+                                run([xdotool, "click", "--repeat", str(count), "--delay", "120", "5"])
+                                time.sleep(1.0)
                             elif verb == "key":
                                 _, name, chord = action
                                 run([xdotool, "key", chord])

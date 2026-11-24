@@ -53,6 +53,9 @@ pub struct DiagramState {
     pub doc: DiagramDoc,
     /// The source of truth: Mermaid text, Excalidraw JSON or draw.io XML/SVG.
     pub source: String,
+    /// The vault file this document was opened from, when there is one (D179 audit). Save writes back
+    /// here instead of overwriting an unrelated file at a fixed name.
+    pub path: Option<String>,
     /// The most recent status message for the status bar.
     pub message: String,
     /// The id of the node picked on the canvas, used by the property editors.
@@ -71,6 +74,7 @@ impl DiagramState {
         Self {
             doc,
             source,
+            path: None,
             message: format!("{} ready", doc.label()),
             selected: None,
         }

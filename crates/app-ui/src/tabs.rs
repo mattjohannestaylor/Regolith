@@ -224,12 +224,56 @@ pub fn is_tear_off(x: f32, y: f32, width: f32, height: f32, bar_height: f32, mar
         || y > bar_height + margin
 }
 
+/// Whether a tab drag that started at `start` and ended at `end` tears the tab off. The tab strip itself sits
+/// below `is_tear_off`'s bar threshold, so the release point alone cannot distinguish a click from a drag
+/// (D180 audit): a plain click must switch tabs, not open a second window.
+pub fn should_tear_off(
+    start: (f32, f32),
+    end: (f32, f32),
+    width: f32,
+    height: f32,
+    bar_height: f32,
+    margin: f32,
+    moved_threshold: f32,
+) -> bool {
+    let moved =
+        (end.0 - start.0).abs() > moved_threshold || (end.1 - start.1).abs() > moved_threshold;
+    moved && is_tear_off(end.0, end.1, width, height, bar_height, margin)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn names(list: &TabList<&'static str>) -> Vec<&'static str> {
         list.tabs().iter().map(|t| t.payload).collect()
+    }
+
+    #[test]
+    fn a_click_on_a_tab_title_does_not_tear_it_off_but_a_drag_does() {
+        // The strip is at y=169 in a 1280x720 window, below the old threshold by itself (D180 audit).
+        let start = (300.0, 169.0);
+        assert!(!should_tear_off(
+            start, start, 1280.0, 720.0, 36.0, 100.0, 8.0
+        ));
+        assert!(!should_tear_off(
+            start,
+            (304.0, 171.0),
+            1280.0,
+            720.0,
+            36.0,
+            100.0,
+            8.0
+        ));
+        assert!(should_tear_off(
+            start,
+            (700.0, 500.0),
+            1280.0,
+            720.0,
+            36.0,
+            100.0,
+            8.0
+        ));
     }
 
     #[test]

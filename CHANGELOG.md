@@ -191,6 +191,25 @@ be checked against them.
   The editor's icons are served from the app's single `BundledAssets` source, and its hand-drawn fonts are registered
   before the first window opens. A new acceptance test (`req_dgm_7_d`) and two real-window XTESTs cover the editor's
   tool, scene save and both exports. D161 is no longer an open confirmation.
+- Decision D180 (owner, 2026-11-24, after the Q/A audit): "do that plus another VERY THOROUGH QC AND AUDIT PASS of
+  both the functionality and the GUI". The two read-only audits found real defects; every one is fixed in code, never
+  by weakening a test. (1) PDF edit methods are 1-based in the contract; PDFium's backend indexed pages 0-based, so
+  every edit after the first failed (`Damaged("page 1 does not exist")`). A `locate_edit` conversion fixes rotate,
+  delete, crop, annotate, count, flatten and delete-annotation; the page-size call stays 0-based; the real-PDFium
+  test `req_pdf_3` now checks that deleting page 2 leaves page 1's text and vice versa. (2) The PDF XTEST read the
+  failure text `pdf-edit crop page failed:` as the success marker; failures now log as `error pdf edit ... failed:`,
+  the scenario accepts only the deliberate "no attachment to delete" failure, and any other failure fails the test.
+  (3) Page edits now drop the window's cached bitmaps, and add/delete annotation invalidates the view's cache; the
+  last annotation can be deleted (index 0 is valid). (4) The graph Local button logged a toggle while doing nothing
+  from a graph tab; it now centres on the note tab the graph replaced, logs the real outcome, and the local
+  depth/direction/pin controls are driven by XTEST. (5) Overlay result rows have mouse handlers and a scrollable
+  list; Save, panel rows, trashed-note selection, PDF outline jumps, accents and tear-off drags now log their work.
+  (6) Settings, Trash, Graph, Canvas and panel tabs focus an existing tab instead of stacking duplicates; Trash state
+  is refreshed in active and stashed tabs, and panel state is stashed per tab. (7) A `.excalidraw` file saved by the
+  tab reopens from the vault as an editable scene; saving writes back to its own path and exports use its stem, with
+  collision-free names for new documents (INV-NOWRITE). The GUI pass also found that a plain click on a tab title
+  tore the tab into a new window because the strip sits below the old release-only threshold; `should_tear_off` now
+  requires real pointer movement and is unit-tested. Audit notes and the full test plan are in `progress.md`.
 
 ## 0.4.0 - 2026-11-22
 

@@ -178,14 +178,14 @@ impl PdfView {
         self.visible().start.min(self.sizes.len().saturating_sub(1))
     }
 
-    /// Rotate the page a page-edit action acts on, then drop every cached bitmap and text run for the document so
-    /// the next frame renders the new orientation (item 17).
+    /// Rotate a 1-based page, then drop every cached bitmap and text run for the document so the next frame
+    /// renders the new orientation (item 17, D160).
     pub fn rotate_page(&mut self, page: usize, degrees: i32) -> Result<(), PdfError> {
         let Some(doc) = self.doc.as_mut() else {
             return Err(PdfError::Damaged("no PDF is open".to_string()));
         };
         doc.rotate_page(page as u32, degrees)?;
-        if let Some(size) = self.sizes.get_mut(page)
+        if let Some(size) = self.sizes.get_mut(page.saturating_sub(1))
             && degrees.rem_euclid(180) == 90
         {
             *size = (size.1, size.0);
@@ -240,15 +240,18 @@ impl PdfView {
         self.after_edit()
     }
 
-    /// Add an annotation (item 17, D160).
+    /// Add an annotation on a 1-based page (item 17, D160). The old page picture is invalid after the edit.
     pub fn add_annotation(&mut self, spec: &NewPdfAnnotation) -> Result<u32, PdfError> {
-        self.doc
+        let index = self
+            .doc
             .as_mut()
             .ok_or_else(|| PdfError::Damaged("no PDF is open".to_string()))?
-            .add_annotation(spec)
+            .add_annotation(spec)?;
+        self.after_edit()?;
+        Ok(index)
     }
 
-    /// How many annotations a page has.
+    /// How many annotations a 1-based page has.
     pub fn annotation_count(&self, page: u32) -> usize {
         self.doc
             .as_ref()
@@ -256,12 +259,13 @@ impl PdfView {
             .unwrap_or(0)
     }
 
-    /// Delete a 0-based annotation (item 17, D160).
+    /// Delete a 0-based annotation from a 1-based page (item 17, D160).
     pub fn delete_annotation(&mut self, page: u32, index: u32) -> Result<(), PdfError> {
         self.doc
             .as_mut()
             .ok_or_else(|| PdfError::Damaged("no PDF is open".to_string()))?
-            .delete_annotation(page, index)
+            .delete_annotation(page, index)?;
+        self.after_edit()
     }
 
     /// Flatten a page's annotations into its content (item 17, D160).

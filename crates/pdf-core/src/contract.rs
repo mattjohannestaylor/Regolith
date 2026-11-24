@@ -191,8 +191,8 @@ pub trait PdfDocument: Send {
     /// The links of a page.
     fn links(&self, page: u32) -> Vec<PageLink>;
 
-    /// Rotate a page by `degrees` (a multiple of 90) and keep the change in the open document. The default is
-    /// `Unsupported`: editing needs a backend that can change a page and write the file back (item 17).
+    /// Rotate a 1-based page by `degrees` (a multiple of 90) and keep the change in the open document. The default
+    /// is `Unsupported`: editing needs a backend that can change a page and write the file back (item 17).
     fn rotate_page(&mut self, _page: u32, _degrees: i32) -> Result<(), PdfError> {
         Err(PdfError::Unsupported(
             "this backend cannot edit pages".to_string(),
@@ -227,7 +227,7 @@ pub trait PdfDocument: Send {
         ))
     }
 
-    /// The number of annotations on a page. The default is zero.
+    /// The number of annotations on a 1-based page. The default is zero.
     fn annotation_count(&self, _page: u32) -> usize {
         0
     }
