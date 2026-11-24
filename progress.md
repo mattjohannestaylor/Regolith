@@ -576,6 +576,24 @@ explicitly as blocked, not silently skipped.
 
 ## Work log (unattended run)
 
+- **2026-11-24, Mermaid editor model (item 8a; D164, D167):** built `crates/mermaid-editor` with the renderer's strict
+  parser, hit testing, source-level edits, SVG export and all 23 kinds in `ALL_KINDS`. Verified: `cargo test
+  -p regolith-markdown-mermaid-editor` 1 unit + 21 acceptance passed, clippy and check clean
+  (`Logs/20261124-012319/`, `-012339/`, `-012343/`). Visual node/edge edits work for flowchart; the other 22 kinds
+  parse, hit-test and export but need per-kind editors (open decision 6). Still to do: integrate into `app-ui` as a
+  first-class tab, with property editors, two-way sync and PNG export.
+- **2026-11-24, JPEG XL output (item 7; D148, D166):** cleared the D148 blocker. Licences checked from crate sources;
+  `media` now writes JXL by default and no longer writes JPEG. Container's broken `ld` needs
+  `. /workspace/tmp/jxl-ld/with-ld.sh` before cargo (an environment defect, not a repo defect). Verified with default
+  features: `cargo test -p regolith-markdown-media --test acceptance` 42 passed (`Logs/20261124-012506/`),
+  `cargo clippy -p regolith-markdown-media --all-targets -- -D warnings` clean (`Logs/20261124-012514/`).
+- **2026-11-24, real PDFium editing test (item 5; D160):** downloaded a real `libpdfium.so` to
+  `/workspace/tmp/lib/`, wrote `crates/pdf-core/tests/pdfium_edit.rs` covering every D160 operation round-tripped
+  through `save_bytes`, and retired the stale `req_pdf_2` stub (form-field editing is implemented). Verified:
+  `REGOLITH_PDFIUM=/workspace/tmp/lib/libpdfium.so cargo test -p regolith-markdown-pdf-core --features pdfium
+  --test pdfium_edit` 1 passed (`Logs/20261124-012248/`).
+- **2026-11-24, architecture graph:** added `diagram-view` and `mermaid-editor` to `crate-graph.toml` so
+  `scripts/check_arch.py` passes again: `architecture check ok: 25 crates` (`Logs/20261124-012436/`).
 - **2026-11-24, PDF backend and viewer (items 5, 5a; D159, D160):** added the full edit contract and PDFium
   implementation; removed the hayro fallback; added `PdfView::broken` and the missing-backend acceptance test;
   added a 14-button PDF edit bar to the viewer and wrappers in `PdfView`. Verified with real command output:
@@ -595,4 +613,23 @@ explicitly as blocked, not silently skipped.
 3. **Cross-vault links (D151).** The registry-based implementation is built and working. D151 says simplify to an
    ordinary link to a Markdown file on disk. A. Replace it now; B. Keep the registry and treat D151 as satisfied by
    the link behaviour; C. Support both. **Recommendation: A** to follow the decision, but it changes working code.
+4. **JPEG XL scope (D148, D166).** The agent removed ordinary JPEG output, kept JPEG decoding, and kept flat-image
+   PNG/WebP because D148 says "for photographs" and D89 still needs lossless WebP. A. Confirm that reading; B. Make
+   JXL the output for every image, including flat ones. **Recommendation: A** — converting a diagram to a lossy
+   format would be wrong. The `jpegxl` feature is now on by default so a default build really can output photos.
+5. **JPEG XL build on the owner's machine.** The feature is on by default and builds libjxl from source, needing
+   cmake, a C++ compiler and a working `ld`. This container's `/usr/bin/ld` is a dangling symlink (worked around with
+   `/workspace/tmp/jxl-ld/with-ld.sh`). A. Confirm cmake/C++ are available on the Fedora machine; B. Prefer a system
+   libjxl if one is installed. **Recommendation: A** — no system libjxl exists here, so vendored is required.
+6. **Mermaid editor breadth (D164, D167).** Visual node/edge source edits work for flowchart, the only Mermaid shape
+   with stable node ids in source. The other 22 kinds parse, hit-test and export but have no visual node/edge editor.
+   A. Build per-kind visual editors for all 23 kinds; B. Ship flowchart visual editing with the other 22 rendered and
+   editable through source plus property panels; C. Dropping kinds. **Recommendation: B** — "all diagram kinds" is met
+   by rendering and source editing; per-kind visual editors are a much larger separate scope. Flowchart-first is the
+   default while the app is being finished.
+7. **Mermaid drag positions and parser.** (a) Mermaid source has no absolute coordinates: should dragging a node be
+   view-only state, or be written back as source hints? **Recommendation: view-only** — do not change the user's source
+   by dragging. (b) The model uses the renderer's strict parser, which can reject sources an older non-strict parser
+   accepted. A. Keep strict and report errors; B. Fall back to the non-strict parser. **Recommendation: A** — a clear
+   error is better than silently changing a note.
 

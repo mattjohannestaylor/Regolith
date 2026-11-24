@@ -29,7 +29,7 @@ pub enum RasterFormat {
     Bmp,
     /// AVIF (decode only, D38).
     Avif,
-    /// JPEG XL. Output only, as a conversion target. Its encoder waits for an approved encoding crate (DECISIONS D98).
+    /// JPEG XL, the only format the app writes for photographs (D148), lossy or lossless.
     JpegXl,
 }
 
@@ -105,7 +105,7 @@ pub fn target_size(width: u32, height: u32, max_long_edge: u32) -> (u32, u32) {
 pub enum ImageClass {
     /// Few distinct colors, such as a screenshot: stays lossless.
     Flat,
-    /// Many distinct colors, such as a photograph: lossy WebP or JPEG.
+    /// Many distinct colors, such as a photograph: JPEG XL (lossy or lossless, D148).
     Photo,
 }
 
@@ -293,8 +293,10 @@ pub struct Ingested {
 }
 
 /// Run decode, orientation, resize and encode on one input (REQ-IMG-1). Flat images stay lossless
-/// (PNG); photographs become lossy WebP or JPEG. SVG is returned byte for byte. Unsupported formats
-/// (HEIC) are `Unsupported`; damaged input is `Decode`.
+/// (PNG); photographs are encoded as JPEG XL, lossy at `lossy_quality` (100 is lossless, D148).
+/// Ordinary JPEG output is gone: a JPEG is still read, but never written. SVG is returned byte for
+/// byte. Unsupported formats (HEIC) are `Unsupported`; damaged input is `Decode`. With the `jpegxl`
+/// feature absent, encoding a photograph reports `Unsupported` rather than writing another format.
 pub fn ingest(bytes: &[u8], options: &IngestOptions) -> Result<Ingested, MediaError> {
     crate::ops::ingest(bytes, options)
 }

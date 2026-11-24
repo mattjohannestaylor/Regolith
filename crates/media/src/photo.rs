@@ -1,16 +1,18 @@
-//! Photographs (REQ-IMG-1, D88): the EXIF orientation is applied to the pixels, and the metadata is left
-//! out of the output, so the location (GPS) goes with it. JPEG only for now.
+//! Photographs (REQ-IMG-1, D88, D148): a JPEG is still read here — with its EXIF orientation applied to
+//! the pixels — but what the app writes is JPEG XL, never ordinary JPEG. Re-encoding drops the metadata,
+//! so the location (GPS) goes with it.
 //!
 //! The JPEG segments are read here by hand: the orientation is also checked independently of the
-//! decoder, and the strip step has to remove whole segments before the file is written again.
+//! decoder, and `strip_metadata` removes whole segments before bytes are handed on.
 
 use std::io::Cursor;
 
-use image::codecs::jpeg::{JpegDecoder, JpegEncoder};
+use image::codecs::jpeg::JpegDecoder;
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder};
 
-use crate::contract::MediaError;
+use crate::contract::{MediaError, Raster};
+use crate::jxl;
 
 const APP1: u8 = 0xE1;
 const APP13: u8 = 0xED;
@@ -123,18 +125,29 @@ pub fn strip_metadata(jpeg: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Applies the EXIF orientation to the pixels and encodes the photograph again at `quality` (1 to 100).
-/// The output has no metadata, so the location is gone with it (REQ-IMG-1). The result is JPEG.
-pub fn normalize_jpeg(jpeg: &[u8], quality: u8) -> Result<Vec<u8>, MediaError> {
+/// Decode a JPEG into an RGBA raster, applying its EXIF orientation. JPEG stays an input format
+/// (D148); this is the shared first step of ingest and of a batch run on an existing photograph.
+pub fn decode_jpeg_raster(jpeg: &[u8]) -> Result<Raster, MediaError> {
     let mut decoder =
         JpegDecoder::new(Cursor::new(jpeg)).map_err(|e| MediaError::Decode(e.to_string()))?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut image =
         DynamicImage::from_decoder(decoder).map_err(|e| MediaError::Decode(e.to_string()))?;
     image.apply_orientation(orientation);
-    let mut out = Vec::new();
-    JpegEncoder::new_with_quality(&mut out, quality)
-        .encode_image(&image)
-        .map_err(|e| MediaError::Encode(e.to_string()))?;
-    Ok(out)
+    let rgba = image.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    Raster::new(width, height, rgba.into_raw())
+        .ok_or_else(|| MediaError::Decode("bad frame".into()))
+}
+
+/// Whether this JPEG carries an EXIF orientation tag, for `Ingested::orientation_applied`.
+pub fn jpeg_has_orientation(jpeg: &[u8]) -> bool {
+    jpeg_exif_orientation(jpeg).is_some()
+}
+
+/// Decode a JPEG, apply its orientation, and write it as JPEG XL at `quality` (1 to 100, where 100 is
+/// lossless). The output has no metadata, so the location is gone with it (REQ-IMG-1). D148 removes
+/// ordinary JPEG output: there is no longer a JPEG encoder here.
+pub fn normalize_photo(jpeg: &[u8], quality: u8) -> Result<Vec<u8>, MediaError> {
+    jxl::encode_jpegxl(&decode_jpeg_raster(jpeg)?, quality)
 }

@@ -89,6 +89,9 @@ pub(crate) fn detect(file_name: &str, bytes: &[u8]) -> MediaKind {
     if b.starts_with(b"\x89PNG\r\n\x1a\n") {
         return raster(RasterFormat::Png);
     }
+    if crate::jxl::is_jxl(b) {
+        return raster(RasterFormat::JpegXl);
+    }
     if b.starts_with(&[0xFF, 0xD8, 0xFF]) {
         return raster(RasterFormat::Jpeg);
     }
@@ -412,13 +415,57 @@ pub(crate) fn ingest(bytes: &[u8], options: &IngestOptions) -> Result<Ingested, 
                 orientation_applied: false,
             })
         }
+        MediaKind::Raster(RasterFormat::Jpeg) => {
+            // D148: a photograph is read as JPEG but written as JPEG XL, at the configured quality.
+            // Re-encoding also applies the EXIF orientation and drops the location metadata.
+            let raster = crate::photo::decode_jpeg_raster(bytes)?;
+            let (tw, th) = target(raster.width, raster.height, options.max_long_edge);
+            let resized = (tw, th) != (raster.width, raster.height);
+            let small = if resized {
+                resize(&raster, tw, th)
+            } else {
+                raster
+            };
+            Ok(Ingested {
+                kind,
+                bytes: crate::jxl::encode_jpegxl(&small, options.lossy_quality)?,
+                width: tw,
+                height: th,
+                format: Some(RasterFormat::JpegXl),
+                hash,
+                resized,
+                stripped_location: true,
+                orientation_applied: crate::photo::jpeg_has_orientation(bytes),
+            })
+        }
+        MediaKind::Raster(RasterFormat::JpegXl) => {
+            // Already the output format: keep the bytes when no resize is needed, and re-encode
+            // losslessly when it is.
+            let raster = crate::jxl::decode_jpegxl(bytes)?;
+            let (tw, th) = target(raster.width, raster.height, options.max_long_edge);
+            let resized = (tw, th) != (raster.width, raster.height);
+            let out = if resized {
+                crate::jxl::encode_jpegxl(&resize(&raster, tw, th), crate::jxl::LOSSLESS_QUALITY)?
+            } else {
+                bytes.to_vec()
+            };
+            Ok(Ingested {
+                kind,
+                bytes: out,
+                width: tw,
+                height: th,
+                format: Some(RasterFormat::JpegXl),
+                hash,
+                resized,
+                stripped_location: false,
+                orientation_applied: false,
+            })
+        }
         MediaKind::Raster(
-            format @ (RasterFormat::Jpeg
-            | RasterFormat::Gif
-            | RasterFormat::Bmp
-            | RasterFormat::WebP),
+            format @ (RasterFormat::Gif | RasterFormat::Bmp | RasterFormat::WebP),
         ) => {
-            // No decoder for these yet: the bytes are kept as they are and the size is read from the header.
+            // No decoder for these in the ingest path: the bytes are kept as they are and the size is
+            // read from the header. They are not photographs the app writes.
             let (width, height) = header_size(format, bytes)
                 .ok_or_else(|| MediaError::Decode("damaged image header".to_string()))?;
             Ok(Ingested {
@@ -469,10 +516,28 @@ pub(crate) fn plan(items: &[BatchItem], existing: &[String], op: &BatchOp) -> Ba
             continue;
         };
         match op {
-            BatchOp::Compress { .. } => plan.steps.push(BatchStep {
-                path: path.to_string(),
-                new_path: None,
-            }),
+            BatchOp::Compress { .. } => {
+                // D148: a photograph is compressed into JPEG XL, so its name has to change with the
+                // bytes. A file that is already JPEG XL keeps its name; other lossless formats are
+                // re-encoded in place.
+                let new_path = if matches!(format, RasterFormat::Jpeg) {
+                    let stem = &path[..path.len() - ext.len() - 1];
+                    let mut candidate = format!("{stem}.jxl");
+                    let mut n = 1;
+                    while taken.contains(&candidate) {
+                        candidate = format!("{stem}-{n}.jxl");
+                        n += 1;
+                    }
+                    taken.insert(candidate.clone());
+                    Some(candidate)
+                } else {
+                    None
+                };
+                plan.steps.push(BatchStep {
+                    path: path.to_string(),
+                    new_path,
+                })
+            }
             BatchOp::Convert(target) if *target == format => plan
                 .skipped
                 .push((path.to_string(), format!("already {}", target.extension()))),

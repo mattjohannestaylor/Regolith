@@ -3,15 +3,15 @@
 
 use std::io::Cursor;
 
-use image::codecs::jpeg::{JpegDecoder, JpegEncoder};
+use image::ExtendedColorType;
 use image::codecs::webp::{WebPDecoder, WebPEncoder};
-use image::metadata::Orientation;
-use image::{DynamicImage, ExtendedColorType, ImageDecoder, RgbaImage};
 
 use crate::contract::{BatchOp, BatchPlan, BatchStep, MediaError, Raster, RasterFormat};
-use crate::photo::normalize_jpeg;
+use crate::jxl;
+use crate::photo::{decode_jpeg_raster, normalize_photo};
 
-/// The JPEG quality used when a batch converts to JPEG `[A]`.
+/// The quality used when a batch converts a photograph `[A]`. On JPEG XL's distance scale 90 is
+/// visually lossless (D148).
 const CONVERT_QUALITY: u8 = 90;
 
 /// What one step produced.
@@ -40,6 +40,8 @@ fn sniff(bytes: &[u8]) -> Option<RasterFormat> {
         Some(RasterFormat::Png)
     } else if bytes.starts_with(&[0xFF, 0xD8]) {
         Some(RasterFormat::Jpeg)
+    } else if jxl::is_jxl(bytes) {
+        Some(RasterFormat::JpegXl)
     } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         Some(RasterFormat::WebP)
     } else {
@@ -47,26 +49,12 @@ fn sniff(bytes: &[u8]) -> Option<RasterFormat> {
     }
 }
 
-/// A JPEG as pixels, with its EXIF orientation applied, the same way `normalize_jpeg` reads it.
-fn decode_jpeg(bytes: &[u8]) -> Result<Raster, MediaError> {
-    let mut decoder =
-        JpegDecoder::new(Cursor::new(bytes)).map_err(|e| MediaError::Decode(e.to_string()))?;
-    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    let mut image =
-        DynamicImage::from_decoder(decoder).map_err(|e| MediaError::Decode(e.to_string()))?;
-    image.apply_orientation(orientation);
-    let rgba = image.to_rgba8();
-    let (width, height) = rgba.dimensions();
-    Raster::new(width, height, rgba.into_raw())
-        .ok_or_else(|| MediaError::Decode("bad frame".into()))
-}
-
 /// A WebP (lossless or lossy, as the `image` crate reads it) as pixels.
 fn decode_webp(bytes: &[u8]) -> Result<Raster, MediaError> {
     let decoder =
         WebPDecoder::new(Cursor::new(bytes)).map_err(|e| MediaError::Decode(e.to_string()))?;
-    let image =
-        DynamicImage::from_decoder(decoder).map_err(|e| MediaError::Decode(e.to_string()))?;
+    let image = image::DynamicImage::from_decoder(decoder)
+        .map_err(|e| MediaError::Decode(e.to_string()))?;
     let rgba = image.to_rgba8();
     let (width, height) = rgba.dimensions();
     Raster::new(width, height, rgba.into_raw())
@@ -76,10 +64,11 @@ fn decode_webp(bytes: &[u8]) -> Result<Raster, MediaError> {
 fn decode(bytes: &[u8]) -> Result<Raster, MediaError> {
     match sniff(bytes) {
         Some(RasterFormat::Png) => crate::png::decode(bytes),
-        Some(RasterFormat::Jpeg) => decode_jpeg(bytes),
+        Some(RasterFormat::Jpeg) => decode_jpeg_raster(bytes),
         Some(RasterFormat::WebP) => decode_webp(bytes),
+        Some(RasterFormat::JpegXl) => jxl::decode_jpegxl(bytes),
         _ => Err(MediaError::Unsupported(
-            "a batch run reads only PNG, JPEG and WebP".into(),
+            "a batch run reads only PNG, JPEG, WebP and JPEG XL".into(),
         )),
     }
 }
@@ -98,58 +87,19 @@ fn encode_webp_lossless(raster: &Raster) -> Result<Vec<u8>, MediaError> {
     Ok(out)
 }
 
-fn encode_jpeg(raster: &Raster, quality: u8) -> Result<Vec<u8>, MediaError> {
-    let rgba = RgbaImage::from_raw(raster.width, raster.height, raster.rgba.clone())
-        .ok_or_else(|| MediaError::Encode("bad pixel buffer".into()))?;
-    // JPEG has no alpha; transparent pixels come out as their colour, not as a background.
-    let rgb = DynamicImage::ImageRgba8(rgba).to_rgb8();
-    let mut out = Vec::new();
-    JpegEncoder::new_with_quality(&mut out, quality)
-        .encode_image(&rgb)
-        .map_err(|e| MediaError::Encode(e.to_string()))?;
-    Ok(out)
-}
-
 fn encode(raster: &Raster, target: RasterFormat, quality: u8) -> Result<Vec<u8>, MediaError> {
     match target {
         RasterFormat::Png => Ok(crate::png::encode(raster)),
-        RasterFormat::Jpeg => encode_jpeg(raster, quality),
+        // D148: ordinary JPEG output is removed. The bytes of an existing JPEG still decode above.
+        RasterFormat::Jpeg => Err(MediaError::Unsupported(
+            "JPEG output was removed by D148; use JPEG XL instead".into(),
+        )),
         RasterFormat::WebP => encode_webp_lossless(raster),
-        RasterFormat::JpegXl => encode_jpegxl(raster, quality),
+        RasterFormat::JpegXl => jxl::encode_jpegxl(raster, quality),
         other => Err(MediaError::Unsupported(format!(
             "{other:?} output is not built yet"
         ))),
     }
-}
-
-/// JPEG XL, the conversion target that is smaller than JPEG at the same visual quality (D98). With the `jpegxl`
-/// feature it encodes with libjxl through `jpegxl-rs`. Without it, a conversion to JPEG XL says so and writes nothing,
-/// so no file is ever written in a format that was not encoded.
-#[cfg(feature = "jpegxl")]
-fn encode_jpegxl(raster: &Raster, quality: u8) -> Result<Vec<u8>, MediaError> {
-    // libjxl measures quality as a distance: 0 is lossless, 1 is visually lossless, and larger is smaller and rougher.
-    // The 1-100 quality maps onto it with the same scale the JPEG path uses, so 90 is near visually lossless.
-    let distance = ((100.0 - f32::from(quality.clamp(1, 100))) / 10.0).clamp(0.0, 15.0);
-    let mut encoder = jpegxl_rs::encoder_builder()
-        .has_alpha(true)
-        .lossless(distance == 0.0)
-        .quality(distance)
-        .build()
-        .map_err(|e| MediaError::Encode(format!("JPEG XL encoder: {e}")))?;
-    // `encode` assumes three RGB channels, but a Raster is always RGBA. Give the frame four channels
-    // explicitly, or libjxl rejects the buffer ("the encoder API is used in an incorrect way").
-    let frame = jpegxl_rs::encode::EncoderFrame::new(&raster.rgba).num_channels(4);
-    let encoded = encoder
-        .encode_frame::<u8>(&frame, raster.width, raster.height)
-        .map_err(|e| MediaError::Encode(format!("JPEG XL encoding: {e}")))?;
-    Ok(encoded)
-}
-
-#[cfg(not(feature = "jpegxl"))]
-fn encode_jpegxl(_raster: &Raster, _quality: u8) -> Result<Vec<u8>, MediaError> {
-    Err(MediaError::Unsupported(
-        "JPEG XL output is not in this build; it needs the jpegxl feature (DECISIONS D98)".into(),
-    ))
 }
 
 /// One step of the batch on the bytes of one file.
@@ -157,14 +107,15 @@ fn convert_step(op: &BatchOp, bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
     match *op {
         BatchOp::Convert(target) => encode(&decode(bytes)?, target, CONVERT_QUALITY),
         BatchOp::Compress { quality } => match sniff(bytes) {
-            // A JPEG is re-encoded at the new quality with its orientation applied and its metadata gone.
-            Some(RasterFormat::Jpeg) => normalize_jpeg(bytes, quality),
-            // PNG is lossless: the quality does not apply, the file is simply encoded again.
-            // PNG and WebP here are lossless too: the quality does not apply, the file is encoded again.
+            // D148: a photograph is re-encoded to JPEG XL at the new quality, with its orientation
+            // applied and its metadata gone. The plan renames the file to `.jxl` so the name is honest.
+            Some(RasterFormat::Jpeg) => normalize_photo(bytes, quality),
+            Some(RasterFormat::JpegXl) => jxl::encode_jpegxl(&jxl::decode_jpegxl(bytes)?, quality),
+            // PNG and WebP here are lossless: the quality does not apply, the file is encoded again.
             Some(RasterFormat::Png) => encode(&decode(bytes)?, RasterFormat::Png, quality),
             Some(RasterFormat::WebP) => encode(&decode(bytes)?, RasterFormat::WebP, quality),
             _ => Err(MediaError::Unsupported(
-                "a batch run reads only PNG, JPEG and WebP".into(),
+                "a batch run reads only PNG, JPEG, WebP and JPEG XL".into(),
             )),
         },
     }
@@ -234,5 +185,20 @@ mod tests {
     #[test]
     fn jpeg_xl_has_its_extension() {
         assert_eq!(RasterFormat::JpegXl.extension(), "jxl");
+    }
+
+    #[test]
+    fn jpeg_output_is_refused_even_with_the_feature_on() {
+        // D148: the JPEG encoder is gone, so asking for JPEG output is a clear error rather than a
+        // silent fall-back. JPEG input still decodes (see decode_jpeg_raster).
+        let raster = Raster {
+            width: 1,
+            height: 1,
+            rgba: vec![0, 0, 0, 255],
+        };
+        assert!(matches!(
+            encode(&raster, RasterFormat::Jpeg, 90),
+            Err(MediaError::Unsupported(_))
+        ));
     }
 }

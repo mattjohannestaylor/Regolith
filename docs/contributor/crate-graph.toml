@@ -58,6 +58,16 @@ depends_on = []
 license = "GPL-3.0-or-later"
 depends_on = ["media"]
 
+# Native Excalidraw/draw.io viewing (D151, D161-D163, D165) and the visual Mermaid editor model
+# (D164, REQ-DGM-6). Both depend only on external crates already used in the workspace.
+[crate.diagram-view]
+license = "GPL-3.0-or-later"
+depends_on = []
+
+[crate.mermaid-editor]
+license = "GPL-3.0-or-later"
+depends_on = []
+
 [crate.blocks]
 license = "GPL-3.0-or-later"
 depends_on = ["md-syntax", "index", "tasks", "render-diagrams"]

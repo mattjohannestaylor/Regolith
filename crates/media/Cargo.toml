@@ -10,17 +10,25 @@ publish = false
 # D88: SVG rendering (REQ-DRAW-1). resvg 0.49.0, Apache-2.0 OR MIT. Re-exports usvg and tiny-skia.
 [dependencies]
 resvg = "0.49"
-# D88: JPEG decode and encode for photographs (REQ-IMG-1), and lossless WebP (`webp`, D89: the image
-# crate's WebP encoder is lossless only; lossy WebP would need libwebp, which is not approved). image 0.25.10.
+# D88/D148: JPEG *decode* only for photographs (REQ-IMG-1) — the app no longer writes JPEG — and
+# lossless WebP (`webp`, D89: the image crate's WebP encoder is lossless only; lossy WebP would need
+# libwebp, which is not approved). image 0.25.10.
 image = { version = "0.25", default-features = false, features = ["jpeg", "webp"] }
 
-# D98: JPEG XL output, behind the `jpegxl` feature, which is off by default so the default build is unchanged.
-# jpegxl-rs 0.16.0 (rust-version 1.92, matching the workspace) wraps libjxl. `vendored` builds libjxl from source and
-# needs cmake and a C++ compiler; without it the build links a system libjxl. The licence has not been checked here:
-# the owner runs the licence check before the feature is switched on (D98).
+# D148: JPEG XL is the only format the app writes for photographs, lossy and lossless; the ordinary
+# JPEG encoder is removed (JPEG input still decodes). jpegxl-rs 0.16.0 wraps libjxl 0.12.0. `vendored`
+# builds libjxl from source and needs cmake and a C++ compiler; no system libjxl is installed here, so
+# vendored is required. Licences checked 2026-11-24 from the crate sources: jpegxl-rs and jpegxl-sys
+# GPL-3.0-or-later, jpegxl-src BSD-3-Clause, bundled libjxl BSD-3-Clause plus a patent grant — all
+# allowed by deny.toml (D103). D148 makes JXL the app's only photo output, so the feature is on by
+# default: a default build that silently had no photo output would not honour that decision. Without
+# it, photo output reports Unsupported rather than silently writing a different format. Building
+# libjxl from source needs cmake, a C++ compiler and a working `ld`; on this container /usr/bin/ld is
+# a dangling symlink, so source /workspace/tmp/jxl-ld/with-ld.sh before cargo (see progress.md).
 jpegxl-rs = { version = "0.16", optional = true, default-features = false, features = ["vendored"] }
 
 [features]
+default = ["jpegxl"]
 jpegxl = ["dep:jpegxl-rs"]
 
 [dev-dependencies]

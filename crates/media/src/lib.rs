@@ -12,6 +12,7 @@
 mod batch;
 pub mod contract;
 mod edit;
+pub mod jxl;
 mod ops;
 mod photo;
 mod png;
@@ -21,6 +22,7 @@ mod thumbnail;
 pub use batch::*;
 pub use contract::*;
 pub use edit::*;
+pub use jxl::{LOSSLESS_QUALITY, decode_jpegxl, encode_jpegxl, is_jxl};
 pub use photo::*;
 pub use svg::*;
 pub use thumbnail::*;

@@ -103,6 +103,23 @@ continue the log that used to live in `DECISIONS.md`.
   replacement of D162; it is recorded as an agent decision because the owner has not reviewed it. New dependencies:
   `serde_json` (MIT OR Apache-2.0), `quick-xml` 0.41 (MIT) and `resvg` 0.49 (Apache-2.0 OR MIT), all already in the
   workspace, checked from the published manifests and the repository's licence configuration.
+- Decision D166 (agent, 2026-11-24): D148's blocker is cleared. The JPEG XL encoder (`jpegxl-rs` 0.16 wrapping
+  libjxl 0.12, `vendored`) builds: its licences are GPL-3.0-or-later for jpegxl-rs/jpegxl-sys and BSD-3-Clause for
+  jpegxl-src and the bundled libjxl with a patent grant, all allowed by `deny.toml` (D103). Ordinary JPEG *output*
+  is removed from `media`; JPEG still decodes. Flat images stay lossless WebP and explicit PNG/WebP conversions stay,
+  because D148 says "for photographs" and REQ-IMG-2/D89 still require lossless WebP. The `jpegxl` feature is now on
+  by default: a default build with no photo output would not honour D148. In this container `/usr/bin/ld` is a
+  dangling symlink, so building libjxl needs the no-root PATH helper at `/workspace/tmp/jxl-ld/with-ld.sh`
+  (source it before cargo); on the owner's machine a working `ld` is expected. `cargo deny` is not installed in this
+  container, so the licence check is from the published crate manifests, not that tool.
+- Decision D167 (agent, 2026-11-24): The native Mermaid editor model in `crates/mermaid-editor` uses the renderer's
+  strict parser. Visual node/edge source edits are implemented for flowchart/graph, the only shape with stable node
+  ids in Mermaid source; the other 22 kinds parse, hit-test and export but return a clear `Unsupported` error for
+  visual node/edge edits until per-kind editors exist. Drag positions are picked but not yet written back to source,
+  since Mermaid has no absolute coordinates. The owner must decide (a) whether per-kind editors for all 23 kinds are
+  required by D164's "all diagram kinds", (b) whether drag positions are view-only or source hints, and (c) whether
+  the strict parser may reject older sources. These are queued in `progress.md`; work continues on the default of
+  flowchart-first visual editing with all kinds parseable and exportable.
 
 ## 0.4.0 - 2026-11-22
 

@@ -1,0 +1,679 @@
+//! Targeted edits of Mermaid source text (D164, `REQ-DGM-6`).
+//!
+//! Edits never reformat or rewrite the whole diagram: each one returns byte ranges in the original
+//! source together with their replacement text, so a GPUI text buffer can apply the same deltas and
+//! keep undo, cursor positions and the rest of the note byte-exact.
+
+use std::ops::Range;
+
+use mermaid_rs_renderer::{Direction, NodeShape};
+
+use crate::error::EditorError;
+use crate::model::{self, Diagram, supports_source_node_edits};
+use crate::parse;
+use crate::source;
+
+/// A replacement of one byte range in the source. Ranges are half-open UTF-8 byte offsets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceEdit {
+    pub range: Range<usize>,
+    pub replacement: String,
+}
+
+/// The new source, the deltas that produced it and a short human-readable description.
+#[derive(Debug, Clone)]
+pub struct ApplyResult {
+    pub source: String,
+    pub edits: Vec<SourceEdit>,
+    pub description: String,
+}
+
+/// One visual action expressed as Mermaid source text.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Edit {
+    AddNode {
+        id: String,
+        label: String,
+        shape: NodeShape,
+    },
+    DeleteNode {
+        id: String,
+    },
+    RenameNode {
+        id: String,
+        label: String,
+    },
+    SetNodeShape {
+        id: String,
+        shape: NodeShape,
+    },
+    AddEdge {
+        from: String,
+        to: String,
+        label: Option<String>,
+    },
+    DeleteEdge {
+        from: String,
+        to: String,
+    },
+    SetEdgeLabel {
+        from: String,
+        to: String,
+        label: Option<String>,
+    },
+    SetDirection {
+        direction: Direction,
+    },
+    SetTitle {
+        title: String,
+    },
+    /// A chart-style key/value property, e.g. `title`, `direction` or `x-axis`.
+    SetProperty {
+        key: String,
+        value: String,
+    },
+}
+
+/// Replay source edits against the text they were computed from. Out-of-range or overlapping
+/// ranges are ignored rather than panicking; the editor model produces disjoint, in-range edits.
+pub fn apply_source_edits(source: &str, edits: &[SourceEdit]) -> String {
+    let mut sorted = edits.to_vec();
+    sorted.sort_by_key(|edit| edit.range.start);
+    let mut output = String::with_capacity(source.len());
+    let mut cursor = 0usize;
+    for edit in sorted {
+        let start = edit.range.start.min(source.len());
+        let end = edit.range.end.min(source.len()).max(start);
+        if !source.is_char_boundary(start) || !source.is_char_boundary(end) || start < cursor {
+            continue;
+        }
+        output.push_str(&source[cursor..start]);
+        output.push_str(&edit.replacement);
+        cursor = end;
+    }
+    output.push_str(&source[cursor..]);
+    output
+}
+
+/// Apply several edits in order. Each returned [`SourceEdit`] uses the byte offsets of the source
+/// it was applied to; `source` is the final text.
+pub fn apply_edits(source: &str, edits: &[Edit]) -> Result<ApplyResult, EditorError> {
+    let mut text = source.to_string();
+    let mut all = Vec::new();
+    let mut descriptions = Vec::new();
+    for edit in edits {
+        let result = apply_edit(&text, edit)?;
+        all.extend(result.edits);
+        descriptions.push(result.description);
+        text = result.source;
+    }
+    Ok(ApplyResult {
+        source: text,
+        edits: all,
+        description: descriptions.join("; "),
+    })
+}
+
+/// Apply one edit and reparse, refusing edits that cannot be expressed or did not take effect.
+pub fn apply_edit(source: &str, edit: &Edit) -> Result<ApplyResult, EditorError> {
+    let before = parse(source)?;
+    validate_arguments(edit)?;
+
+    let (new_source, edits, description) = match edit {
+        Edit::AddNode { id, label, shape } => add_node(&before, id, label, *shape)?,
+        Edit::DeleteNode { id } => delete_node(&before, id)?,
+        Edit::RenameNode { id, label } => rename_node(&before, id, label)?,
+        Edit::SetNodeShape { id, shape } => set_node_shape(&before, id, *shape)?,
+        Edit::AddEdge { from, to, label } => add_edge(&before, from, to, label.as_deref())?,
+        Edit::DeleteEdge { from, to } => delete_edge(&before, from, to)?,
+        Edit::SetEdgeLabel { from, to, label } => {
+            set_edge_label(&before, from, to, label.as_deref())?
+        }
+        Edit::SetDirection { direction } => set_direction(&before, *direction)?,
+        Edit::SetTitle { title } => set_title(&before, title)?,
+        Edit::SetProperty { key, value } => {
+            if key == "title" {
+                set_title(&before, value)?
+            } else if key == "direction" {
+                let direction = parse_direction_value(value)
+                    .ok_or_else(|| EditorError::invalid(format!("unknown direction '{value}'")))?;
+                set_direction(&before, direction)?
+            } else {
+                set_property(&before, key, value)?
+            }
+        }
+    };
+
+    let after = parse(&new_source).map_err(|err| {
+        EditorError::invalid(format!("the edit would make the diagram invalid: {err}"))
+    })?;
+    verify(edit, &after, &new_source)?;
+    Ok(ApplyResult {
+        source: new_source,
+        edits,
+        description,
+    })
+}
+
+fn validate_arguments(edit: &Edit) -> Result<(), EditorError> {
+    let id_ok =
+        |id: &str| !id.is_empty() && id.chars().all(|ch| !ch.is_whitespace() && !ch.is_control());
+    match edit {
+        Edit::AddNode { id, label, .. } => {
+            if !id_ok(id) {
+                return Err(EditorError::invalid(
+                    "a node id must be a single non-empty word",
+                ));
+            }
+            if label.is_empty() {
+                return Err(EditorError::invalid("a node label must not be empty"));
+            }
+        }
+        Edit::DeleteNode { id } | Edit::RenameNode { id, .. } | Edit::SetNodeShape { id, .. } => {
+            if !id_ok(id) {
+                return Err(EditorError::invalid(
+                    "a node id must be a single non-empty word",
+                ));
+            }
+        }
+        Edit::AddEdge { from, to, .. }
+        | Edit::DeleteEdge { from, to }
+        | Edit::SetEdgeLabel { from, to, .. } => {
+            if !id_ok(from) || !id_ok(to) {
+                return Err(EditorError::invalid(
+                    "edge endpoints must be non-empty words",
+                ));
+            }
+        }
+        Edit::SetTitle { title } => {
+            if title.is_empty() || title.contains(['\n', '\r']) {
+                return Err(EditorError::invalid("a title must be one non-empty line"));
+            }
+        }
+        Edit::SetProperty { key, value } => {
+            if key.is_empty()
+                || !key
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+            {
+                return Err(EditorError::invalid(
+                    "a property key must be a non-empty word",
+                ));
+            }
+            if value.contains(['\n', '\r']) {
+                return Err(EditorError::invalid("a property value must be one line"));
+            }
+        }
+        Edit::SetDirection { .. } => {}
+    }
+    Ok(())
+}
+
+fn verify(edit: &Edit, after: &Diagram, new_source: &str) -> Result<(), EditorError> {
+    let ok = match edit {
+        Edit::AddNode { id, label, shape } => after
+            .node(id)
+            .is_some_and(|node| &node.label == label && node.shape == *shape),
+        Edit::DeleteNode { id } => {
+            after.node(id).is_none()
+                && after
+                    .edges
+                    .iter()
+                    .all(|edge| edge.from != *id && edge.to != *id)
+        }
+        Edit::RenameNode { id, label } => after.node(id).is_some_and(|node| &node.label == label),
+        Edit::SetNodeShape { id, shape } => after.node(id).is_some_and(|node| node.shape == *shape),
+        Edit::AddEdge { from, to, label } => after.edges.iter().any(|edge| {
+            edge.from == *from
+                && edge.to == *to
+                && label
+                    .as_deref()
+                    .is_none_or(|expected| edge.label.as_deref() == Some(expected))
+        }),
+        Edit::DeleteEdge { from, to } => after
+            .edges
+            .iter()
+            .all(|edge| edge.from != *from || edge.to != *to),
+        Edit::SetEdgeLabel { from, to, label } => after.edges.iter().any(|edge| {
+            edge.from == *from && edge.to == *to && edge.label.as_deref() == label.as_deref()
+        }),
+        Edit::SetDirection { direction } => after.direction == *direction,
+        Edit::SetTitle { title } => title_is_present(after, new_source, title),
+        Edit::SetProperty { key, value } => {
+            if key == "title" {
+                title_is_present(after, new_source, value)
+            } else if key == "direction" {
+                parse_direction_value(value).is_some_and(|expected| after.direction == expected)
+            } else {
+                after
+                    .chart_properties()
+                    .iter()
+                    .any(|property| property.key == *key && property.value == *value)
+            }
+        }
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(EditorError::invalid(format!(
+            "the edit '{edit:?}' did not take effect in the source"
+        )))
+    }
+}
+
+fn title_is_present(diagram: &Diagram, source: &str, title: &str) -> bool {
+    diagram.chart().title.as_deref() == Some(title)
+        || source.lines().any(|line| {
+            let line = line.trim();
+            line == format!("title {title}") || line == format!("title: {title}")
+        })
+}
+
+fn node_edit_guard(diagram: &Diagram, operation: &str) -> Result<(), EditorError> {
+    if supports_source_node_edits(diagram.kind) {
+        Ok(())
+    } else {
+        Err(EditorError::unsupported(format!(
+            "{operation} is not expressible in {:?} Mermaid source; chart-shaped and other kinds need their own visual edit controls",
+            diagram.kind
+        )))
+    }
+}
+
+fn add_node(
+    diagram: &Diagram,
+    id: &str,
+    label: &str,
+    shape: NodeShape,
+) -> Result<(String, Vec<SourceEdit>, String), EditorError> {
+    node_edit_guard(diagram, "adding a node")?;
+    if diagram.node(id).is_some() {
+        return Err(EditorError::invalid(format!("node '{id}' already exists")));
+    }
+    let at = model::header_end(&diagram.source);
+    let text = insert_text(
+        &diagram.source,
+        at,
+        &format!("  {}\n", node_syntax(id, label, shape)?),
+    );
+    Ok((
+        apply_source_edits(&diagram.source, &[edit_at(at, text.clone())]),
+        vec![edit_at(at, text)],
+        format!("add node {id}"),
+    ))
+}
+
+fn delete_node(
+    diagram: &Diagram,
+    id: &str,
+) -> Result<(String, Vec<SourceEdit>, String), EditorError> {
+    node_edit_guard(diagram, "deleting a node")?;
+    let tokens = source::node_tokens(&diagram.source, id);
+    let edge_tokens = source::edges(&diagram.source);
+    let mut edits = Vec::new();
+    for segment in source::segments(&diagram.source) {
+        let declares = tokens
+            .iter()
+            .any(|token| token.whole.start >= segment.start && token.whole.end <= segment.end);
+        let links = edge_tokens
+            .iter()
+            .any(|edge| edge.segment.start == segment.start && (edge.from == id || edge.to == id));
+        if declares || links {
+            let range = source::removal_range(&diagram.source, segment);
+            edits.push(SourceEdit {
+                range,
+                replacement: String::new(),
+            });
+        }
+    }
+    if edits.is_empty() {
+        if diagram.node(id).is_some() {
+            return Err(EditorError::unsupported(format!(
+                "node '{id}' has no declaration or statement in the source"
+            )));
+        }
+        return Err(EditorError::not_found(format!("node '{id}' was not found")));
+    }
+    let new_source = apply_source_edits(&diagram.source, &edits);
+    Ok((new_source, edits, format!("delete node {id}")))
+}
+
+fn rename_node(
+    diagram: &Diagram,
+    id: &str,
+    label: &str,
+) -> Result<(String, Vec<SourceEdit>, String), EditorError> {
+    node_edit_guard(diagram, "renaming a node")?;
+    let node = diagram
+        .node(id)
+        .ok_or_else(|| EditorError::not_found(format!("node '{id}' was not found")))?;
+    let shape = node.shape;
+    let (source, edits) = replace_node(diagram, id, label, shape)?;
+    Ok((source, edits, format!("rename node {id}")))
+}
+
+fn set_node_shape(
+    diagram: &Diagram,
+    id: &str,
+    shape: NodeShape,
+) -> Result<(String, Vec<SourceEdit>, String), EditorError> {
+    node_edit_guard(diagram, "changing a node shape")?;
+    let node = diagram
+        .node(id)
+        .ok_or_else(|| EditorError::not_found(format!("node '{id}' was not found")))?;
+    let label = node.label.clone();
+    let (source, edits) = replace_node(diagram, id, &label, shape)?;
+    Ok((source, edits, format!("set shape of node {id}")))
+}
+
+fn replace_node(
+    diagram: &Diagram,
+    id: &str,
+    label: &str,
+    shape: NodeShape,
+) -> Result<(String, Vec<SourceEdit>), EditorError> {
+    let tokens = source::node_tokens(&diagram.source, id);
+    let token = tokens
+        .iter()
+        .find(|token| token.has_shape)
+        .or_else(|| tokens.first())
+        .ok_or_else(|| {
+            EditorError::unsupported(format!("node '{id}' has no declaration in the source"))
+        })?;
+    let replacement = node_syntax(id, label, shape)?;
+    let edits = vec![SourceEdit {
+        range: token.whole.clone(),
+        replacement,
+    }];
+    Ok((apply_source_edits(&diagram.source, &edits), edits))
+}
+
+fn add_edge(
+    diagram: &Diagram,
+    from: &str,
+    to: &str,
+    label: Option<&str>,
+) -> Result<(String, Vec<SourceEdit>, String), EditorError> {
+    node_edit_guard(diagram, "adding an edge")?;
+    for id in [from, to] {
+        if diagram.node(id).is_none() {
+            return Err(EditorError::not_found(format!(
+                "endpoint '{id}' was not found"
+            )));
+        }
+    }
+    let at = after_last_statement(&diagram.source);
+    let arrow = match label {
+        Some(label) => format!(" -->|{}| ", escape_label(label)),
+        None => " --> ".to_string(),
+    };
+    let text = insert_text(&diagram.source, at, &format!("  {from}{arrow}{to}\n"));
+    let edits = vec![edit_at(at, text)];
+    Ok((
+        apply_source_edits(&diagram.source, &edits),
+        edits,
+        format!("add edge {from} -> {to}"),
+    ))
+}
+
+fn delete_edge(
+    diagram: &Diagram,
+    from: &str,
+    to: &str,
+) -> Result<(String, Vec<SourceEdit>, String), EditorError> {
+    node_edit_guard(diagram, "deleting an edge")?;
+    let edges: Vec<_> = source::edges(&diagram.source)
+        .into_iter()
+        .filter(|edge| edge.from == from && edge.to == to)
+        .collect();
+    let edge = edges
+        .first()
+        .ok_or_else(|| EditorError::not_found(format!("edge {from} -> {to} was not found")))?;
+    let siblings = edges
+        .iter()
+        .filter(|other| other.segment.start == edge.segment.start)
+        .count();
+    if siblings > 1
+        || source::edges(&diagram.source)
+            .iter()
+            .filter(|other| other.segment.start == edge.segment.start)
+            .count()
+            > 1
+    {
+        return Err(EditorError::unsupported(
+            "an edge that shares a statement with other edges cannot be deleted individually",
+        ));
+    }
+    let edits = vec![SourceEdit {
+        range: source::removal_range(&diagram.source, edge.segment),
+        replacement: String::new(),
+    }];
+    let new_source = apply_source_edits(&diagram.source, &edits);
+    Ok((new_source, edits, format!("delete edge {from} -> {to}")))
+}
+
+fn set_edge_label(
+    diagram: &Diagram,
+    from: &str,
+    to: &str,
+    label: Option<&str>,
+) -> Result<(String, Vec<SourceEdit>, String), EditorError> {
+    node_edit_guard(diagram, "changing an edge label")?;
+    let source_edges = source::edges(&diagram.source);
+    let edge = source_edges
+        .iter()
+        .find(|edge| edge.from == from && edge.to == to)
+        .ok_or_else(|| EditorError::not_found(format!("edge {from} -> {to} was not found")))?;
+    let edit = if edge.mid_label {
+        let replacement = match label {
+            Some(label) => format!("-- {} -->", escape_label(label)),
+            None => "-->".to_string(),
+        };
+        SourceEdit {
+            range: edge.arrow.clone(),
+            replacement,
+        }
+    } else if let Some(full) = &edge.label_full {
+        SourceEdit {
+            range: full.clone(),
+            replacement: label
+                .map_or_else(String::new, |label| format!("|{}|", escape_label(label))),
+        }
+    } else if let Some(label) = label {
+        edit_at(edge.arrow.end, format!("|{}|", escape_label(label)))
+    } else {
+        return Err(EditorError::invalid("the edge has no label to remove"));
+    };
+    let edits = vec![edit];
+    Ok((
+        apply_source_edits(&diagram.source, &edits),
+        edits,
+        format!("set label of edge {from} -> {to}"),
+    ))
+}
+
+fn set_direction(
+    diagram: &Diagram,
+    direction: Direction,
+) -> Result<(String, Vec<SourceEdit>, String), EditorError> {
+    let token = direction_token(direction);
+    let edit = if let Some((_, value)) = source::property_line(&diagram.source, "direction") {
+        SourceEdit {
+            range: value,
+            replacement: token.to_string(),
+        }
+    } else if let Some(range) = source::header_direction(&diagram.source) {
+        SourceEdit {
+            range,
+            replacement: token.to_string(),
+        }
+    } else if matches!(
+        diagram.kind,
+        mermaid_rs_renderer::DiagramKind::Flowchart
+            | mermaid_rs_renderer::DiagramKind::Timeline
+            | mermaid_rs_renderer::DiagramKind::GitGraph
+    ) {
+        let at = model::header_end(&diagram.source);
+        edit_at(
+            at,
+            insert_text(&diagram.source, at, &format!("  direction {token}\n")),
+        )
+    } else {
+        return Err(EditorError::unsupported(format!(
+            "direction is not editable in {:?} Mermaid source",
+            diagram.kind
+        )));
+    };
+    let edits = vec![edit];
+    Ok((
+        apply_source_edits(&diagram.source, &edits),
+        edits,
+        format!("set direction {token}"),
+    ))
+}
+
+fn set_title(
+    diagram: &Diagram,
+    title: &str,
+) -> Result<(String, Vec<SourceEdit>, String), EditorError> {
+    let edit = if let Some((_, value)) = source::property_line(&diagram.source, "title") {
+        SourceEdit {
+            range: value,
+            replacement: title.to_string(),
+        }
+    } else {
+        let at = model::header_end(&diagram.source);
+        edit_at(
+            at,
+            insert_text(&diagram.source, at, &format!("  title {title}\n")),
+        )
+    };
+    let edits = vec![edit];
+    Ok((
+        apply_source_edits(&diagram.source, &edits),
+        edits,
+        format!("set title '{title}'"),
+    ))
+}
+
+fn set_property(
+    diagram: &Diagram,
+    key: &str,
+    value: &str,
+) -> Result<(String, Vec<SourceEdit>, String), EditorError> {
+    let Some((_, range)) = source::property_line(&diagram.source, key) else {
+        return Err(EditorError::unsupported(format!(
+            "property '{key}' is not present in this {:?} source and cannot be added safely",
+            diagram.kind
+        )));
+    };
+    let edits = vec![SourceEdit {
+        range,
+        replacement: value.to_string(),
+    }];
+    Ok((
+        apply_source_edits(&diagram.source, &edits),
+        edits,
+        format!("set {key} = {value}"),
+    ))
+}
+
+fn node_syntax(id: &str, label: &str, shape: NodeShape) -> Result<String, EditorError> {
+    let label = escape_label(label);
+    let syntax = match shape {
+        NodeShape::Rectangle => format!("[{label}]"),
+        NodeShape::RoundRect => format!("({label})"),
+        NodeShape::Stadium => format!("([{label}])"),
+        NodeShape::Subroutine => format!("[[{label}]]"),
+        NodeShape::Cylinder => format!("[({label})]"),
+        NodeShape::Circle => format!("(({label}))"),
+        NodeShape::DoubleCircle => format!("((({label})))"),
+        NodeShape::Diamond => format!("{{{label}}}"),
+        NodeShape::Hexagon => format!("{{{{{label}}}}}"),
+        NodeShape::Parallelogram => format!("[/{label}/]"),
+        NodeShape::ParallelogramAlt => format!("[\\{label}\\]"),
+        NodeShape::Trapezoid => format!("[/{label}\\]"),
+        NodeShape::TrapezoidAlt => format!("[\\{label}/]"),
+        NodeShape::Asymmetric => format!(">{label}]"),
+        other => {
+            return Err(EditorError::invalid(format!(
+                "the {other:?} shape has no flowchart source syntax; choose a shape Mermaid can write"
+            )));
+        }
+    };
+    Ok(format!("{id}{syntax}"))
+}
+
+fn escape_label(label: &str) -> String {
+    if label.chars().any(|ch| {
+        matches!(
+            ch,
+            '"' | '\'' | '[' | ']' | '(' | ')' | '{' | '}' | '|' | '\n' | '\r'
+        )
+    }) {
+        format!("\"{}\"", label.replace('"', "'"))
+    } else {
+        label.to_string()
+    }
+}
+
+fn parse_direction_value(text: &str) -> Option<Direction> {
+    match text {
+        "TD" | "TB" | "top-down" => Some(Direction::TopDown),
+        "LR" | "left-right" => Some(Direction::LeftRight),
+        "BT" | "bottom-top" => Some(Direction::BottomTop),
+        "RL" | "right-left" => Some(Direction::RightLeft),
+        _ => None,
+    }
+}
+
+fn direction_token(direction: Direction) -> &'static str {
+    match direction {
+        Direction::TopDown => "TD",
+        Direction::LeftRight => "LR",
+        Direction::BottomTop => "BT",
+        Direction::RightLeft => "RL",
+    }
+}
+
+fn edit_at(at: usize, replacement: String) -> SourceEdit {
+    SourceEdit {
+        range: at..at,
+        replacement,
+    }
+}
+
+fn insert_text(source: &str, at: usize, text: &str) -> String {
+    if at > 0
+        && source
+            .get(..at)
+            .is_some_and(|prefix| !prefix.ends_with('\n'))
+    {
+        format!("\n{text}")
+    } else {
+        text.to_string()
+    }
+}
+
+fn after_last_statement(source: &str) -> usize {
+    let statements = source::segments(source);
+    let Some(last) = statements.last() else {
+        return model::header_end(source);
+    };
+    let Some(line) = source::line_of(source, last.end) else {
+        return model::header_end(source);
+    };
+    line.end + line_terminator_len(source, line.end)
+}
+
+fn line_terminator_len(source: &str, at: usize) -> usize {
+    let bytes = source.as_bytes();
+    let mut length = 0;
+    if at < bytes.len() && bytes[at] == b'\r' {
+        length += 1;
+    }
+    if at + length < bytes.len() && bytes[at + length] == b'\n' {
+        length += 1;
+    }
+    length
+}

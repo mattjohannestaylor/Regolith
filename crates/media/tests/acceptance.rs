@@ -21,10 +21,14 @@ use regolith_markdown_testkit::golden::{
 };
 use regolith_markdown_testkit::images::encode_png_gray;
 
-// Items added for D89 (lossless WebP, editor operations, golden images).
+// Items added for D89 (lossless WebP, editor operations, golden images) and D148 (JPEG XL output).
 use regolith_markdown_media::{
-    Annotation, EditSession, apply_annotations, decode_png, encode_png, normalize_jpeg,
+    Annotation, EditSession, apply_annotations, decode_jpeg_raster, decode_png, encode_png,
     rasterize_svg, rotate_free, run_batch,
+};
+#[cfg(feature = "jpegxl")]
+use regolith_markdown_media::{
+    LOSSLESS_QUALITY, decode_jpegxl, encode_jpegxl, is_jxl, normalize_photo,
 };
 
 // ---- detection (REQ-DRAW-2 to 4, REQ-IMG-1 step 1) --------------------------------------------------
@@ -549,9 +553,10 @@ fn req_img_2_a_conversion_plan_lists_renames_and_avoids_collisions() {
 }
 
 #[test]
-fn req_img_2_a_compression_plan_keeps_every_name() {
+fn req_img_2_a_compression_plan_names_the_jpeg_xl_output() {
     let paths = ["a.png", "b.jpeg", "c.svg", "d.md"];
-    let existing: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+    let mut existing: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+    existing.push("b.jxl".to_string());
     let plan = plan_batch(
         &items(&paths),
         &existing,
@@ -562,9 +567,31 @@ fn req_img_2_a_compression_plan_keeps_every_name() {
             .iter()
             .map(|s| (s.path.as_str(), s.new_path.clone()))
             .collect::<Vec<_>>(),
-        vec![("a.png", None), ("b.jpeg", None)]
+        // D148: a compressed photograph is written as JPEG XL, so its name changes; a taken `.jxl`
+        // gets the usual -1 suffix. Lossless formats keep their names.
+        vec![("a.png", None), ("b.jpeg", Some("b-1.jxl".to_string()))]
     );
     assert_eq!(plan.skipped.len(), 2);
+}
+
+#[cfg(feature = "jpegxl")]
+#[test]
+fn req_img_2_compressing_a_jpeg_writes_a_renamed_jpeg_xl() {
+    let paths = ["photo.jpg"];
+    let existing = vec!["photo.jpg".to_string()];
+    let op = BatchOp::Compress { quality: 90 };
+    let plan = plan_batch(&items(&paths), &existing, &op);
+    let photo = gradient_jpeg(16, 12);
+    let run = run_batch(&plan, &op, |p| (p == "photo.jpg").then(|| photo.clone()));
+    assert!(run.failed.is_empty(), "{:?}", run.failed);
+    assert_eq!(run.done.len(), 1);
+    assert_eq!(run.done[0].write_to, "photo.jxl");
+    assert!(
+        is_jxl(&run.done[0].bytes),
+        "the bytes are JPEG XL, not JPEG"
+    );
+    let img = decode_jpegxl(&run.done[0].bytes).expect("the output decodes");
+    assert_eq!((img.width, img.height), (16, 12));
 }
 
 #[test]
@@ -850,6 +877,7 @@ fn gradient_jpeg(width: u32, height: u32) -> Vec<u8> {
 
 /// An EXIF block: a little-endian TIFF with the orientation, and optionally a GPS pointer to a latitude
 /// reference, which is where a location lives.
+#[cfg(feature = "jpegxl")]
 fn exif_block(orientation: u16, with_gps: bool) -> Vec<u8> {
     let mut t: Vec<u8> = b"II".to_vec();
     t.extend(42u16.to_le_bytes());
@@ -886,6 +914,7 @@ fn exif_block(orientation: u16, with_gps: bool) -> Vec<u8> {
 }
 
 /// Inserts an APP1 segment with `payload` right after the start-of-image marker.
+#[cfg(feature = "jpegxl")]
 fn with_app1(jpeg: &[u8], payload: &[u8]) -> Vec<u8> {
     let mut out = vec![0xFF, 0xD8, 0xFF, 0xE1];
     out.extend(((payload.len() + 2) as u16).to_be_bytes());
@@ -894,10 +923,10 @@ fn with_app1(jpeg: &[u8], payload: &[u8]) -> Vec<u8> {
     out
 }
 
+#[cfg(feature = "jpegxl")]
 #[test]
-fn req_img_1_exif_orientation_is_applied_and_location_is_stripped_from_jpeg() {
-    use image::GenericImageView;
-    use regolith_markdown_media::{jpeg_exif_orientation, normalize_jpeg, strip_metadata};
+fn req_img_1_exif_orientation_is_applied_and_location_is_stripped_from_jpeg_xl_output() {
+    use regolith_markdown_media::{jpeg_exif_orientation, strip_metadata};
     let (w, h) = (4u32, 2u32);
     for orientation in 1..=8u16 {
         let src = with_app1(&gradient_jpeg(w, h), &exif_block(orientation, true));
@@ -906,20 +935,23 @@ fn req_img_1_exif_orientation_is_applied_and_location_is_stripped_from_jpeg() {
             Some(orientation),
             "the test photo carries its orientation"
         );
-        let out = normalize_jpeg(&src, 95).expect("a photo with orientation normalizes");
-        let (ow, oh) = image::load_from_memory(&out)
-            .expect("the output is a JPEG")
-            .dimensions();
+        // D148: the JPEG is read, but what comes out is JPEG XL — never another JPEG.
+        let out = normalize_photo(&src, 95).expect("a photo with orientation normalizes");
+        assert!(
+            is_jxl(&out),
+            "orientation {orientation}: the output is JPEG XL"
+        );
+        let img = decode_jpegxl(&out).expect("the JPEG XL decodes");
         let (ew, eh) = if orientation >= 5 { (h, w) } else { (w, h) };
         assert_eq!(
-            (ow, oh),
+            (img.width, img.height),
             (ew, eh),
             "orientation {orientation} turns the pixels"
         );
         assert_eq!(
             jpeg_exif_orientation(&out),
             None,
-            "orientation {orientation}: the tag is gone"
+            "orientation {orientation}: a JPEG XL file carries no EXIF tag"
         );
         assert!(
             !out.windows(4).any(|x| x == b"Exif"),
@@ -929,21 +961,54 @@ fn req_img_1_exif_orientation_is_applied_and_location_is_stripped_from_jpeg() {
             !out.windows(2).any(|x| x == [0xFF, 0xE1]),
             "orientation {orientation}: no APP1 segment is left"
         );
+        assert!(
+            !out.windows(11).any(|x| x == b"GPSLatitude"),
+            "orientation {orientation}: no GPS block is left"
+        );
     }
     // 180 degrees: the top-left of the output is the bottom-right of the input. Red there is 3 * 40.
     let src = with_app1(&gradient_jpeg(w, h), &exif_block(3, false));
-    let out = image::load_from_memory(&normalize_jpeg(&src, 95).expect("normalize"))
-        .expect("decode")
-        .to_rgb8();
-    let red = out.get_pixel(0, 0).0[0] as i32;
+    let out = decode_jpegxl(&normalize_photo(&src, 95).expect("normalize")).expect("decode");
+    let red = out.pixel(0, 0)[0] as i32;
     assert!(
         (red - 120).abs() < 40,
         "the top-left pixel moved: red {red}, want about 120"
     );
-    // Metadata stripping alone removes the segments and leaves a decodable picture.
+    // Metadata stripping alone still works on a JPEG that the caller keeps as input.
     let stripped = strip_metadata(&src).expect("a JPEG");
     assert!(!stripped.windows(4).any(|x| x == b"Exif"));
     assert!(image::load_from_memory(&stripped).is_ok());
+}
+
+#[test]
+fn req_img_1_ordinary_jpeg_output_is_removed_but_jpeg_input_still_decodes() {
+    // D148: no caller can ask the encoder for a JPEG file any more. The refusal is a real error, not
+    // a silent fallback to another format.
+    let jpeg = gradient_jpeg(4, 4);
+    // The plan works by extension, so use a .png name for the plan and give it JPEG bytes: the
+    // decoder sniffs the content. Converting .jpg to .jpg would be skipped as "already JPEG".
+    let items = [BatchItem {
+        path: "photo.png".to_string(),
+    }];
+    let existing = vec!["photo.png".to_string()];
+    let op = BatchOp::Convert(RasterFormat::Jpeg);
+    let plan = plan_batch(&items, &existing, &op);
+    let run = run_batch(&plan, &op, |p| (p == "photo.png").then(|| jpeg.clone()));
+    assert_eq!(run.done.len(), 0, "no JPEG is written");
+    assert_eq!(run.failed.len(), 1);
+    assert!(
+        format!("{:?}", run.failed[0].1).contains("JPEG output was removed by D148"),
+        "the reason names the decision: {:?}",
+        run.failed[0]
+    );
+    // JPEG input stays readable: detection and decoding are unchanged.
+    assert_eq!(
+        detect_kind("photo.png", &jpeg),
+        MediaKind::Raster(RasterFormat::Jpeg),
+        "a JPEG named .png is still recognized by its bytes"
+    );
+    let decoded = decode_jpeg_raster(&jpeg).expect("JPEG still decodes");
+    assert_eq!((decoded.width, decoded.height), (4, 4));
 }
 
 // ---- REQ-IMG-2: a batch run does exactly its dry run (D88) ----------------------------------------------
@@ -999,6 +1064,7 @@ fn req_img_2_a_batch_run_does_exactly_the_steps_of_its_dry_run() {
 
 /// A deterministic photograph: a smooth gradient with a little noise, so it is neither flat colour nor
 /// random. The noise comes from a fixed linear congruential generator, so every run sees the same pixels.
+#[cfg(feature = "jpegxl")]
 fn photo_fixture(w: u32, h: u32) -> Raster {
     let mut state: u32 = 0x9e37_79b9;
     let noise: Vec<i32> = (0..w * h)
@@ -1036,28 +1102,80 @@ fn convert_one(name: &str, bytes: Vec<u8>, target: RasterFormat) -> Vec<u8> {
     run.done[0].bytes.clone()
 }
 
+#[cfg(feature = "jpegxl")]
 #[test]
-fn req_img_1_photographs_become_lossy_webp_or_jpeg_within_the_size_tolerance() {
-    // D89: the lossy output is JPEG. The image crate's WebP encoder is lossless only, so WebP output is
-    // lossless here. The size tolerance [A] is: a photograph becomes JPEG at most 75% of its PNG size, and
-    // a lower quality is never larger than a higher one.
+fn req_img_1_photographs_become_lossy_jpeg_xl_within_the_size_tolerance() {
+    // D148: the lossy output is JPEG XL. The size tolerance [A] is: a photograph becomes JPEG XL at
+    // most 75% of its PNG size, and a lower quality is never larger than a higher one.
     let photo = photo_fixture(160, 120);
     let png = encode_png(&photo);
-    let jpeg = convert_one("photo.png", png.clone(), RasterFormat::Jpeg);
+    let jxl = convert_one("photo.png", png.clone(), RasterFormat::JpegXl);
     assert!(
-        jpeg.len() * 100 <= png.len() * 75,
-        "the JPEG is {} bytes, the PNG {} bytes; allowed: 75%",
-        jpeg.len(),
+        jxl.len() * 100 <= png.len() * 75,
+        "the JPEG XL is {} bytes, the PNG {} bytes; allowed: 75%",
+        jxl.len(),
         png.len()
     );
-    assert!(jpeg.starts_with(&[0xFF, 0xD8]), "the output is a JPEG");
-    let lower = normalize_jpeg(&jpeg, 40).expect("a JPEG re-encodes at quality 40");
     assert!(
-        lower.len() <= jpeg.len(),
+        is_jxl(&jxl),
+        "the output is a JPEG XL codestream or container"
+    );
+    let lower = encode_jpegxl(&photo, 40).expect("the same photo encodes at quality 40");
+    assert!(
+        lower.len() <= jxl.len(),
         "quality 40 ({} bytes) is not larger than the batch's quality ({} bytes)",
         lower.len(),
-        jpeg.len()
+        jxl.len()
     );
+}
+
+#[cfg(feature = "jpegxl")]
+#[test]
+fn req_img_1_jpeg_xl_lossless_round_trips_every_pixel() {
+    // D148: lossless JPEG XL is one of the two forms the app writes. Quality 100 maps to libjxl
+    // distance 0, which must give the pixels back exactly, including alpha.
+    let raster = Raster::from_fn(37, 29, |x, y| {
+        [
+            (x * 7) as u8,
+            (y * 9) as u8,
+            ((x ^ y) * 3) as u8,
+            (x + y) as u8,
+        ]
+    });
+    let encoded = encode_jpegxl(&raster, LOSSLESS_QUALITY).expect("lossless JPEG XL");
+    assert!(is_jxl(&encoded));
+    let back = decode_jpegxl(&encoded).expect("the lossless file decodes");
+    assert_eq!(back, raster, "every RGBA pixel round-trips exactly");
+}
+
+#[cfg(feature = "jpegxl")]
+#[test]
+fn req_img_1_a_jpeg_photo_ingests_as_jpeg_xl_without_its_location() {
+    // D148: ingest writes photographs as JPEG XL, applies the orientation and drops the metadata.
+    let src = with_app1(&gradient_jpeg(8, 4), &exif_block(6, true));
+    let out = ingest(
+        &src,
+        &IngestOptions {
+            lossy_quality: 90,
+            ..IngestOptions::default()
+        },
+    )
+    .expect("ingest");
+    assert_eq!(
+        out.kind,
+        MediaKind::Raster(RasterFormat::Jpeg),
+        "the input was a JPEG"
+    );
+    assert_eq!(
+        out.format,
+        Some(RasterFormat::JpegXl),
+        "the output is JPEG XL"
+    );
+    assert!(is_jxl(&out.bytes), "the bytes really are JPEG XL");
+    assert!(out.orientation_applied && out.stripped_location);
+    let img = decode_jpegxl(&out.bytes).expect("the output decodes");
+    assert_eq!((img.width, img.height, out.width, out.height), (4, 8, 4, 8));
+    assert!(!out.bytes.windows(4).any(|x| x == b"Exif"));
 }
 
 #[test]
