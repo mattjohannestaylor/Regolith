@@ -1421,6 +1421,7 @@ impl RootView {
     /// Zooms the map by `factor` about its centre (REQ-GRPH-6). `[A]` the zoom is about the centre, not the
     /// pointer: the window does not yet map pointer positions into the map's own frame.
     fn graph_zoom(&mut self, factor: f32, cx: &mut Context<Self>) {
+        self.log.event("graph", &format!("zoom {factor}"));
         if let Some(g) = self.graph.as_mut() {
             g.viewport.zoom_at(
                 factor,
@@ -2963,6 +2964,7 @@ impl RootView {
                         }),
                     )
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.log.event("tab", "clicked a tab");
                         this.switch_tab(id, window, cx)
                     }))
                     .child(label);
@@ -2972,6 +2974,7 @@ impl RootView {
                     .cursor_pointer()
                     .aria_label(close_label.clone())
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.log.event("tab", "clicked a tab close button");
                         this.close_tab(id, window, cx)
                     }))
                     .child(close_mark.clone());
@@ -2995,7 +2998,10 @@ impl RootView {
             .py(px(2.))
             .cursor_pointer()
             .aria_label(new_label)
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.new_tab(window, cx)))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.log.event("tab", "clicked the new tab button");
+                this.new_tab(window, cx)
+            }))
             .child(new_mark);
         div()
             .id("tab-bar")
@@ -3954,6 +3960,14 @@ impl RootView {
     /// Opens the recycle-bin tab (item 8), listing every trashed note with its age.
     fn open_trash_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tab().view == TabView::Trash {
+            // The tab can already be active when a note is trashed from a different view. Refresh
+            // instead of returning: a stale `None` would leave "No trash is open" on screen.
+            self.trash_state = Some(TrashState {
+                entries: crate::trash::list(&self.vault_root).unwrap_or_default(),
+                selected: None,
+            });
+            self.log.event("trash", "refreshed the recycle bin");
+            cx.notify();
             return;
         }
         self.stash_active_tab();
@@ -4808,6 +4822,7 @@ impl RootView {
 
     /// Build the property box for the selected node's label.
     fn diagram_open_property_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.log.event("diagram", "opened the property editor");
         let label = self
             .diagram
             .as_ref()
@@ -5132,6 +5147,7 @@ impl RootView {
                             state.selected = Some(id.clone());
                             state.message = format!("selected {}", id);
                         }
+                        this.log.event("diagram", &format!("selected node {}", id));
                         cx.notify();
                     }))
                     .child(label),
@@ -6907,6 +6923,7 @@ impl RootView {
             .border_color(rgb(p.border))
             .cursor_pointer()
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.log.event("graph", "less depth");
                 this.change_local(cx, |s| {
                     if let graphview::Scope::Local { depth, .. } = s {
                         *depth = depth.saturating_sub(1).max(1);
@@ -6922,6 +6939,7 @@ impl RootView {
             .border_color(rgb(p.border))
             .cursor_pointer()
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.log.event("graph", "more depth");
                 this.change_local(cx, |s| {
                     if let graphview::Scope::Local { depth, .. } = s {
                         *depth = (*depth + 1).min(graphview::MAX_DEPTH);
@@ -6943,6 +6961,7 @@ impl RootView {
             .border_color(rgb(p.border))
             .cursor_pointer()
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.log.event("graph", "direction changed");
                 this.change_local(cx, |s| {
                     if let graphview::Scope::Local { direction, .. } = s {
                         *direction = match *direction {
@@ -6963,6 +6982,7 @@ impl RootView {
             .bg(rgb(if pinned { p.border } else { p.surface }))
             .cursor_pointer()
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.log.event("graph", "pin toggled");
                 this.change_local(cx, |s| {
                     if let graphview::Scope::Local { pinned, .. } = s {
                         *pinned = !*pinned;
@@ -7003,6 +7023,7 @@ impl RootView {
             .bg(rgb(if list { p.surface } else { p.border }))
             .cursor_pointer()
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.log.event("graph", "map view");
                 if let Some(g) = this.graph.as_mut() {
                     g.list = false;
                 }
@@ -7018,6 +7039,7 @@ impl RootView {
             .bg(rgb(if list { p.border } else { p.surface }))
             .cursor_pointer()
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.log.event("graph", "list view");
                 if let Some(g) = this.graph.as_mut() {
                     g.list = true;
                 }
@@ -7032,6 +7054,7 @@ impl RootView {
             .border_color(rgb(p.border))
             .cursor_pointer()
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.log.event("graph", "closed the graph");
                 this.close_graph();
                 cx.notify();
             }))
@@ -7046,6 +7069,7 @@ impl RootView {
             .bg(rgb(if local { p.border } else { p.surface }))
             .cursor_pointer()
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.log.event("graph", "scope toggled");
                 this.toggle_local(cx);
             }))
             .child(self.msg(if local { "graph.whole" } else { "graph.local" }));
@@ -7066,6 +7090,7 @@ impl RootView {
             .bg(rgb(if filters_open { p.border } else { p.surface }))
             .cursor_pointer()
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.log.event("graph", "filters toggled");
                 this.toggle_graph_filters(window, cx);
             }))
             .aria_label(self.msg("graph.filters"))
@@ -7083,6 +7108,7 @@ impl RootView {
             .bg(rgb(if orphans_on { p.border } else { p.surface }))
             .cursor_pointer()
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.log.event("graph", "orphans filter");
                 this.edit_graph_filter(|f, _| f.orphans = !f.orphans, cx);
             }))
             .aria_label(self.msg("graph.filter_orphans"))
@@ -7096,6 +7122,7 @@ impl RootView {
             .bg(rgb(if attachments_on { p.border } else { p.surface }))
             .cursor_pointer()
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.log.event("graph", "attachments filter");
                 this.edit_graph_filter(|f, _| f.attachments = !f.attachments, cx);
             }))
             .aria_label(self.msg("graph.filter_attachments"))
@@ -7109,6 +7136,7 @@ impl RootView {
             .bg(rgb(if unresolved_on { p.border } else { p.surface }))
             .cursor_pointer()
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.log.event("graph", "unresolved filter");
                 this.edit_graph_filter(|f, _| f.unresolved = !f.unresolved, cx);
             }))
             .aria_label(self.msg("graph.filter_unresolved"))
@@ -7122,6 +7150,7 @@ impl RootView {
             .bg(rgb(if folder_on { p.border } else { p.surface }))
             .cursor_pointer()
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.log.event("graph", "folder filter");
                 this.edit_graph_filter(
                     |f, folder| f.folder = if f.folder.is_some() { None } else { folder },
                     cx,
@@ -7197,7 +7226,14 @@ impl RootView {
             .as_ref()
             .map(|(_, text)| text.clone())
             .unwrap_or_default();
-        let preview_row = div().px(px(12.)).py(px(4.)).child(preview_text);
+        // The preview must not move the canvas when hover sets it: otherwise the node slides out from
+        // under the pointer and the click lands on empty space (found by the graph XTEST).
+        let preview_row = div()
+            .h(px(88.))
+            .overflow_hidden()
+            .px(px(12.))
+            .py(px(4.))
+            .child(preview_text);
         div()
             .flex_1()
             .h_full()
@@ -7390,6 +7426,8 @@ impl RootView {
                         cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
                             // A press on a node drags that node, and does not also drag the map.
                             cx.stop_propagation();
+                            this.log
+                                .event("graph", &format!("node pressed {}", down_id));
                             this.start_drag(GraphDrag::Node {
                                 id: down_id.clone(),
                                 last: window_point(ev.position),
@@ -7527,6 +7565,7 @@ impl RootView {
                     .py(px(3.))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.log.event("graph", &format!("row clicked {}", id));
                         this.open_graph_node(&id, window, cx);
                     }))
                     .child(div().flex_1().child(row.label.clone()))
@@ -8989,6 +9028,7 @@ impl RootView {
                     .border_color(rgb(p.border))
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.log.event("pdf", "closed the PDF tab");
                         this.pdf = None;
                         cx.notify();
                     }))
@@ -9044,6 +9084,7 @@ impl RootView {
                             .border_color(rgb(p.border))
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.log.event("pdf", "find previous");
                                 this.pdf_step_hit(false);
                                 cx.notify();
                             }))
@@ -9059,6 +9100,7 @@ impl RootView {
                             .border_color(rgb(p.border))
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.log.event("pdf", "find next");
                                 this.pdf_step_hit(true);
                                 cx.notify();
                             }))
@@ -10668,9 +10710,10 @@ impl RootView {
                 .px(px(6.))
                 .cursor_pointer()
                 .aria_label(label.clone())
-                .on_click(
-                    cx.listener(|this, _: &ClickEvent, window, cx| this.close_split(window, cx)),
-                )
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.log.event("pane", "clicked close split");
+                    this.close_split(window, cx)
+                }))
                 .child(label),
         )
     }
@@ -10829,6 +10872,7 @@ impl RootView {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                        this.log.event("pane", "clicked the other pane");
                         this.switch_pane(window, cx)
                     }),
                 )
@@ -12001,6 +12045,7 @@ impl Render for RootView {
                             .border_color(rgb(p.border))
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.log.event("click", "appearance button");
                                 this.appearance_open = !this.appearance_open;
                                 cx.notify();
                             }))

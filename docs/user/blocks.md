@@ -18,9 +18,15 @@ except what you type: the drawing is made from the text each time. Other editors
 | ` ```rg-query ` | a live list, table, count, chart or task list from your notes |
 | ` ```rg-svg ` | a vector drawing; scripts, links out and animation are removed |
 | ` ```rg-html ` | simple formatted text; only a safe subset is kept |
+| ` ```mermaid ` | a diagram, drawn as a vector card with a text alternative |
 | `[TOC]` on its own line | the headings of the note, each a link to its heading |
 
 Use the slash menu (`/chart`, `/query`, `/svg`, `/html`) to insert a block that already works.
+
+## Mermaid diagrams
+A `mermaid` fence draws its source as a vector card; the source stays plain text in the note and is
+never rewritten by the drawing. For visual editing open the native Mermaid editor from the View menu
+or with `Ctrl+Alt+Shift+V` (see the "Views beyond notes" page).
 
 Blocks are drawn in the colors of your theme, light or dark: a chart's ink, an HTML block's page and the color an SVG
 gets for `currentColor` are the theme's.

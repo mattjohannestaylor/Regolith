@@ -595,6 +595,34 @@ The model crates are finished and committed; this is the remaining visible work 
 
 ## Work log (unattended run)
 
+- **2026-11-24, final verification of the audit work:** main block `Logs/20261124-091146/` — 1407 passed,
+  6 pending stubs, 0 real failures, 0 build errors; both clippy runs, both checks, arch, licences, headless
+  screenshots and both Python suites pass. The complete serialized XTEST suite passes **49 passed, 0 failed**
+  (`Logs/20261124-091146/`, 49 tests driven through the real window with screenshots and app logs). OCR still prints
+  `NOT RUN` without the opt-in `ocrs` models; that is a skip, not a pass of real OCR.
+- **2026-11-24, GUI coverage expanded (owner items 7, 10, 17; REQ-GRPH-2/8):** a read-only audit of every
+  `.id`/click handler against the 34 XTESTs
+  found gaps. Added app-log events to all 13 graph header controls and node presses, and to PDF Close, so every
+  control now leaves evidence. Added XTEST scenarios and tests for the File/Edit/Note/Settings menu rows, seven
+  Outline context actions besides Copy path, the appearance bar and settings theme controls, graph header filters,
+  Save button, canvas delete, creating a note from a template and permanently deleting a trashed note. Two rendering
+  XTESTs that only checked that a PNG existed now also require a non-blank picture and the expected note in the app
+  log. **Two real defects found by the new captures and fixed:** (1) hovering a graph node inserted a preview row
+  that pushed the canvas ~60 px down, so the node moved out from under the pointer and a click missed — the row now
+  reserves its height; (2) reopening the already-active Trash tab after trashing another note left stale state and
+  showed "No trash is open" — `open_trash_tab` now refreshes the list. Both fixes are covered by the new XTESTs
+  `graph_controls_are_clickable_and_logged` and `trash_purge_is_clickable`. A second pass added app-log events for
+  the tab-strip buttons, the unfocused pane, Close split, Appearance, graph wheel zoom and the PDF Find step buttons,
+  with new XTESTs for the remaining menu rows, Mermaid editor controls and tab/pane controls.
+- **2026-11-24, user docs corrected against the code:** `docs/user/window.md` described `Ctrl+P` as the command
+  palette (it is Quick Switcher; the palette is `Ctrl+Shift+P`), gave `Ctrl+Shift+N` as new vault (it is new window;
+  new vault is `Ctrl+Alt+Shift+N`) and omitted most bindings. The table now lists the real chords from
+  `crates/app-ui/src/shortcuts.rs` and `window.rs`. `docs/user/views.md` still described a flat second row of PDF
+  edit buttons; it now describes the grouped toolbar and form panel (D170/D171), ordinary cross-vault links and the
+  opt-in migration tool (D172), the native Mermaid/Excalidraw/draw.io tabs (D161/D175), and the raster-only JXL and
+  no-destructive-resize rules (D173/D178). Verified the six remaining pending stubs are all external-only (OCR
+  multilingual models, golden images, reference renderer corpus, real macOS/Windows CI, mixed-DPI multi-window
+  desktop); no local work can close them.
 - **2026-11-24, all nine decisions implemented and tested (D170–D178):** the owner accepted the recommendations
   except item 2 (a separate Tools menu was rejected in favour of a properly designed toolbar) and item 7(a) (no
   Mermaid dragging at all). Implemented: a real PDF form-field panel with text boxes, a Set button and Enter-to-apply,

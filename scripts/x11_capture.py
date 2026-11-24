@@ -169,6 +169,129 @@ SCENARIOS: dict[str, list[str]] = {
         "click:541,129=high-contrast",
         "click:345,129=default-accent",
     ],
+    # GUI audit: the remaining visible menu rows, all driven by real mouse clicks. Vault menu rows
+    # open portal folder dialogs and are covered separately by the print/portal harness.
+    "menu-rows": [
+        # History first: it needs the note that is open at launch, before New tab creates an empty one.
+        "click:225,41=menu-note",
+        "click:288,69=note-history",
+        "wait:1=history-tab",
+        "click:225,41=menu-note-again",
+        "click:288,217=note-properties",
+        "wait:1=properties-tab",
+        "click:372,41=menu-settings",
+        "click:436,69=settings-page",
+        "wait:1=settings-open",
+        "click:91,41=menu-edit",
+        "click:130,180=edit-formatting",
+        "wait:1=formatting-toggled",
+        "click:38,41=menu-file",
+        "click:78,69=file-new-tab",
+        "wait:1=new-tab",
+    ],
+    # GUI audit: the remaining safe File/View/Note dropdown rows. Vault rows need a portal dialog and
+    # Rename needs a function key; both are covered elsewhere or blocked by the harness.
+    "menu-rows-more": [
+        "click:154,41=menu-view",
+        "click:214,217=view-theme",
+        "wait:1=theme-toggled",
+        "click:154,41=menu-view-again",
+        "click:214,365=view-bases",
+        "wait:1=bases-open",
+        "click:225,41=menu-note",
+        "click:288,180=note-templates",
+        "wait:1=templates-open",
+        "click:225,41=menu-note-again",
+        "click:288,328=note-monthly",
+        "wait:1=monthly-open",
+        "click:38,41=menu-file",
+        "click:78,106=file-save",
+        "wait:1=saved",
+        "click:38,41=menu-file-again",
+        "click:78,180=file-close-tab",
+        "wait:1=tab-closed",
+    ],
+    # GUI audit: every context action is exercised from a fresh right-click on the same Outline row.
+    "context-actions": [
+        "clickright:1100,213=menu-copy-link",
+        "click:930,360=copy-link",
+        "wait:1=link-copied",
+        "clickright:1100,213=menu-reveal",
+        "click:930,430=reveal",
+        "wait:1=revealed",
+        "clickright:1100,213=menu-insert-link",
+        "click:930,464=insert-link",
+        "wait:1=link-inserted",
+        "clickright:1100,213=menu-copy-heading",
+        "click:930,601=copy-heading",
+        "wait:1=heading-copied",
+        "clickright:1100,213=menu-open-tab",
+        "click:930,263=open-note-tab",
+        "wait:1=tab-opened",
+        "clickright:1100,213=menu-fold",
+        "click:930,498=fold-heading",
+        "wait:1=folded",
+        "clickright:1100,213=menu-history",
+        "click:930,637=history",
+        "wait:1=history-open",
+    ],
+    # GUI audit: graph header controls. Each click now emits a `graph ...` app-log line (REQ-GRPH-8).
+    "graph-controls": [
+        "click:1162,84=graph-open",
+        "wait:2=graph-canvas",
+        # The graph header is at y=170 here (no Appearance bar above it as in the smoke capture).
+        "click:466,170=orphans",
+        "click:577,170=attachments",
+        "click:694,170=unresolved",
+        "click:810,170=folder",
+        "click:912,170=filters",
+        "wait:1=filter-row",
+        "click:978,170=map-view",
+        # Opening a node closes the graph tab; do this last in this scenario.
+        "drag:737,461,737,461=node-press",
+        "wait:1=note-opened",
+    ],
+    # Small, deterministic graph scenarios: the header's button positions move when the view changes,
+    # so each of these starts from a freshly opened graph instead of chaining several view switches.
+    "graph-views": [
+        "click:1162,84=graph-open",
+        "wait:2=graph-canvas",
+        "click:1039,170=list-view",
+        "wait:1=list-shown",
+    ],
+    "graph-local": [
+        "click:1162,84=graph-open",
+        "wait:2=graph-canvas",
+        "click:1103,170=local-scope",
+        "wait:1=local-shown",
+    ],
+    "graph-close": [
+        "click:1162,84=graph-open",
+        "wait:2=graph-canvas",
+        "click:1173,170=graph-close",
+        "wait:1=graph-closed",
+    ],
+    # GUI audit: the rest of the appearance bar and the settings page's theme controls.
+    "appearance-all": [
+        "click:1070,84=appearance-open",
+        "click:283,129=auto",
+        "click:462,129=yellow-accent",
+        "click:541,129=high-contrast",
+        "click:345,129=default-accent",
+        "wait:1=bar-done",
+        "key:ctrl+alt+s=settings-page",
+        "wait:1=settings-open",
+        "click:342,321=settings-dark",
+        "click:342,363=settings-auto",
+        "click:380,408=settings-high-contrast",
+        "click:818,598=settings-reset",
+        "wait:1=settings-done",
+    ],
+    # GUI audit: the Save button in the window header (not just the Ctrl+S binding).
+    "save-button": [
+        "click:1231,84=save-clicked",
+        "wait:1=saved",
+    ],
     "tree": [
         "click:14,166=expand-attachments",
         "click:70,398=open-note",
@@ -215,6 +338,10 @@ SCENARIOS: dict[str, list[str]] = {
         "click:523,207=find-close",
         "click:665,207=outline-open",
         "wait:1=outline-panel",
+        "click:1138,415=remove-highlight",
+        "wait:1=highlight-removed",
+        "click:460,204=pdf-close",
+        "wait:1=pdf-closed",
     ],
     # Requires --portal: a private D-Bus session and the system's xdg-desktop-portal(-gtk).
     # Ctrl+L in the GTK folder dialog accepts an absolute destination; Return navigates into it
@@ -397,6 +524,8 @@ SCENARIOS: dict[str, list[str]] = {
         "click:605,291=select-second",
         "click:399,172=link-finish",
         "wait:1=arrow-added",
+        "click:489,172=delete-card",
+        "wait:1=card-deleted",
     ],
     # Bases view (item 13): a table of every note with its frontmatter properties.
     "bases": [
@@ -456,6 +585,22 @@ SCENARIOS: dict[str, list[str]] = {
         "click:1195,672=mermaid-apply-source",
         "wait:1=mermaid-source-applied",
     ],
+    # GUI audit: the remaining Mermaid editor controls. Node selection uses the captured positions of
+    # Start (337,239) and End (337,328); delete needs a selected node, so it comes after selection.
+    "mermaid-controls": [
+        "key:ctrl+alt+shift+v=mermaid-open",
+        "wait:2=mermaid-canvas",
+        "click:337,239=select-start",
+        "wait:1=start-selected",
+        "click:756,169=add-edge",
+        "wait:1=edge-added",
+        "click:868,169=delete-node",
+        "wait:1=node-deleted",
+        "click:987,169=direction",
+        "wait:1=direction-set",
+        "click:1201,169=properties",
+        "wait:1=properties-open",
+    ],
     # D161/D165: the standalone Excalidraw view.
     "excalidraw": [
         "key:ctrl+alt+shift+e=excalidraw-open",
@@ -499,6 +644,21 @@ SCENARIOS: dict[str, list[str]] = {
         "click:222,180=close-split",
         "wait:1=one-pane",
     ],
+    # GUI audit: the tab-strip buttons, the unfocused pane and the Close split button (all now logged).
+    "tabs-panes": [
+        "click:154,41=view-menu",
+        "click:214,106=split-right",
+        "wait:2=two-panes",
+        # Click empty space in the unfocused pane's strip; its chart body consumes pointer events.
+        "click:600,163=other-pane",
+        "wait:1=switched",
+        "click:600,163=other-pane-back",
+        "wait:1=switched-back",
+        "click:441,169=tab-new",
+        "wait:1=new-tab",
+        "click:600,169=close-split",
+        "wait:1=split-closed",
+    ],
     # The Properties panel (item 23): list frontmatter, edit one value with a targeted byte-range replacement.
     "properties": [
         "key:ctrl+alt+y=properties",
@@ -519,6 +679,11 @@ SCENARIOS: dict[str, list[str]] = {
         # Insert the selected template at the caret of the note behind the picker.
         "click:815,230=insert-template",
         "wait:1=inserted",
+        "key:ctrl+alt+e=templates-again",
+        "wait:1=picker-again",
+        "click:400,180=select-template-again",
+        "click:815,285=note-created",
+        "wait:1=created",
     ],
     # Navigation panels (items 21/22/25): backlinks, tags and tasks each open in their own tab.
     "panels": [
@@ -553,6 +718,16 @@ SCENARIOS: dict[str, list[str]] = {
         # Restore is the first button in the detail pane.
         "click:730,240=restore-trashed",
         "wait:1=restored",
+        # GUI audit: purge a note that is still in the bin. The copied vault is throwaway.
+        "click:70,398=select-readme",
+        "wait:1=readme-open",
+        "key:ctrl+alt+Delete=trashed-readme",
+        "wait:1=readme-trashed",
+        "key:ctrl+alt+r=trash-page-again",
+        "wait:1=trash-again",
+        "click:300,180=select-trashed-readme",
+        "click:797,285=delete-forever",
+        "wait:1=purged",
     ],
     # Right-click an Outline row (the heading of the seeded note) to open the context menu (item 7).
     "context-menu": [
@@ -641,7 +816,7 @@ def run_capture_locked(args) -> dict:
             settings = state_dir / "regolith" / "settings.toml"
             settings.parent.mkdir(parents=True)
             settings.write_text('[appearance]\ntheme = "light"\n', encoding="utf-8")
-            if args.scenario == "context-menu":
+            if args.scenario in ("context-menu", "context-actions"):
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(

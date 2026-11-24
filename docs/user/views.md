@@ -2,37 +2,74 @@
 
 ## Graph (`Ctrl+Alt+G`)
 The graph is a first-class tab. It draws one circle per note plus ghost and attachment nodes;
-pan by dragging, zoom with the buttons or the wheel, and switch between the map and the list with
-the toolbar. The filter row narrows by tag and link direction; **Local** shows only the neighbours
-of the open note at the chosen depth. Labels are placed so circles and text stay separated even in
-a dense hub.
+pan by dragging and zoom with the wheel, and switch between the map and the list with the toolbar.
+The filter row narrows by name, tag, folder, orphans, attachments and unresolved links; **Local**
+shows only the neighbours of the open note at the chosen depth, with buttons for depth, direction
+and pinning. Hovering a node shows a preview of its note without moving the map; clicking it opens
+the note. Labels are placed so circles and text stay separated even in a dense hub.
 
-## PDF (`Ctrl+Alt+P` prints the open note; PDFs open from the file tree)
-A PDF opens in its own tab with a dedicated toolbar:
+## PDF (PDFs open from the file tree; `Ctrl+Alt+P` prints the open note)
+A PDF opens in its own tab with a header and a **grouped toolbar** built like an office toolbar:
+labelled buttons, a small chevron beside each group, and short dropdowns — not a separate Tools
+menu.
 
-- **Zoom out / Zoom in / Fit width** — page scale.
-- **Previous page / Next page** — jump between pages; the header shows *Page N of M*.
-- **Find** — opens a search box with a live match count and Previous/Next buttons.
-- **Highlight** — saves a highlight over the current text selection.
-- **Outline** — shows the PDF's bookmarks; a click scrolls to that page.
-- **Close** — closes the tab.
+- The header has **Zoom out / Zoom in / Fit width** (page scale), **Previous page / Next page**
+  (the header shows *Page N of M*), **Find** (a search box with a live match count and
+  Previous/Next buttons), **Highlight**, **Outline** (bookmarks; a click scrolls to that page),
+  **Rotate page**, **Save edited copy** and **Close**.
+- The edit bar groups the fourteen commands. **Page** has a direct *Delete page* button and a
+  chevron for *Crop page* and *Copy pages*. **Markup** has a direct *Add highlight* button and a
+  chevron for *Add text*, *Add ink*, *Add square*, *Add underline* and *Add popup*. **Objects** has
+  a direct *Flatten* button and a chevron for *Delete annotation*, *Attach* and *Detach*.
+  *Form fields* is a direct button of its own.
 
-Below that toolbar is a second row of edit buttons: **Delete page**, **Crop page**, **Add text**,
-**Add highlight**, **Add ink**, **Add square**, **Add underline**, **Add popup**, **Delete
-annotation**, **Flatten**, **Attach**, **Detach**, **Copy pages** and **Form fields**. The main
-toolbar also has **Rotate page** and **Save edited copy**. Each edit works on the document in memory;
-**Save edited copy** writes it to a new `-edited.pdf` file. The original PDF is never overwritten.
-Form fields can be read and filled from that panel.
+Editing changes the document in memory; **Save edited copy** writes it to a new `-edited.pdf`
+file. The original PDF is never overwritten. Selecting text on a page and pressing `Ctrl+C`
+copies it.
+
+### Form fields (D170)
+Click **Form fields** to show the form editor under the toolbar. Every text field in the document
+gets a row with its name, a text box and a **Set** button. Type a value and click **Set** (or press
+Enter) to write it into the PDF in memory; the status line confirms the change. **Save edited
+copy** then writes the filled document to a real new PDF.
 
 PDF viewing and editing require the PDFium library. If it is not available the tab says plainly
-that the app is broken and why; it does not silently switch to a less capable renderer. Selecting
-text on a page and pressing `Ctrl+C` copies it. Passwords and failed documents show an explanatory
-message rather than a blank page.
+that the app is broken and why; it does not silently switch to a less capable renderer. Passwords
+and failed documents show an explanatory message rather than a blank page.
 
 ## Attachments
 Clicking a non-markdown file in the file tree opens it in its own attachment tab. Images (PNG,
 JPEG, WebP, SVG) are drawn; other types offer open-with guidance. Attachments are never treated as
 notes.
+
+## Notes linked from other vaults (D172)
+An ordinary Markdown link to a file on disk opens that file in a **read-only linked-note tab**:
+
+```markdown
+[Friend](../family/Friend.md)
+```
+
+The path is resolved relative to the note holding the link; an absolute path or `file:` URL also
+works. The active vault's session stays authoritative and nothing is written to the target. There
+is no vault registry, no `[[alias:Note]]` address and no cross-vault browser. If you have old
+`[[alias:Note]]` links, the opt-in tool `scripts/migrate_cross_vault_links.py` converts them to
+ordinary relative links: it does a dry run by default, makes backups, and only writes when you
+explicitly ask it to.
+
+## Native diagram tabs (D161, D163–D165)
+Mermaid, Excalidraw and draw.io diagrams are drawn and edited **natively** — there is no embedded
+webview, and no bundled draw.io icon, stencil or template assets. Open them with
+`Ctrl+Alt+Shift+V`, `Ctrl+Alt+Shift+E` and `Ctrl+Alt+Shift-X`, or from the Note menu.
+
+- **Mermaid** supports all 23 diagram kinds. A Mermaid fence in a note is drawn as a vector card;
+  the native editor adds visual node and edge editing with click-to-select, property editors and
+  two-way source sync (a visual edit rewrites the source, and editing the source reparses the
+  diagram). Mermaid auto-spaces the layout, so diagrams are never dragged by hand. **Export SVG**
+  and **Export PNG** are available.
+- **Excalidraw** and **draw.io** files open as standalone tabs drawn from their own vector data,
+  with the same export controls.
+
+Diagrams stay vector: SVG is never rasterized for a photograph output or silently converted.
 
 ## Version history (`Ctrl+Alt+H`)
 Every note has a history reachable from the Note menu, the Outline right-click menu and the key
@@ -46,23 +83,30 @@ retention period in Settings purges expired items automatically (default 30 days
 1 year).
 
 ## Image editor
-Open a PNG attachment and press **Edit image**. The editor applies real pixel operations: free rotation by ±15°,
-horizontal/vertical flip, resize, a line/rectangle/ellipse/pen/highlighter/soften/pixelate/marker annotation drawn
-with the mouse, and undo/redo. **Save a copy** writes a new `-edited.png` file; **Save as JPEG XL** writes a
-`-edited.jxl` photograph with the edits applied. Your original is never changed.
+Open a PNG attachment and press **Edit image**. The editor applies real pixel operations: free
+rotation by ±15°, horizontal/vertical flip, annotation with a line, rectangle, ellipse, pen,
+highlighter, soften, pixelate and marker tool drawn with the mouse, and undo/redo. **Save a copy**
+writes a new `-edited.png` file; **Save as JPEG XL** writes a `-edited.jxl` photograph with the
+edits applied. Your original is never changed.
 
-## Photographs and JPEG XL
-JPEG XL is the only format Regolith writes for photographs, in both lossy and lossless quality. JPEG files still
-open and are never changed on disk; exporting a photograph as ordinary JPEG is deliberately not offered. Flat
-images such as diagrams stay lossless WebP or PNG so they do not gain lossy artefacts. When you save a photograph
-from the image editor, choose **Save as JPEG XL** to get a `.jxl` file; **Save a copy** of a PNG keeps that PNG's
-lossless pixels.
+Saved images are **never destructively resized**: an image on disk keeps its full resolution no
+matter how large it is drawn, and batch compression does not shrink its pixel dimensions. Only
+display and thumbnail copies may be smaller.
+
+## Photographs and JPEG XL (D173)
+JPEG XL is the only format Regolith writes for photographs, in both lossy and lossless quality.
+JPEG files still open and are decoded normally; exporting a photograph as ordinary JPEG is
+deliberately not offered. Flat images such as diagrams stay lossless WebP or PNG so they do not
+gain lossy artefacts, and SVG/vector images are never rasterized for photo output. When you save a
+photograph from the image editor, choose **Save as JPEG XL** to get a `.jxl` file; **Save a copy**
+of a PNG keeps that PNG's lossless pixels.
 
 ## Extracted text (OCR)
-On a PNG attachment choose **Extract text (OCR)**. Regolith reads the image with the `ocrs` engine and shows the
-recognized text in its own tab. The two model files (`text-detection.rten` and `text-recognition.rten`) are not
-bundled: put their paths in `settings.toml` as `ocr.detection_model` and `ocr.recognition_model`, or set
-`REGOLITH_OCR_DET` / `REGOLITH_OCR_REC`. Without them the tab explains what to set.
+On a PNG attachment choose **Extract text (OCR)**. Regolith reads the image with the `ocrs` engine
+and shows the recognized text in its own tab. The two model files (`text-detection.rten` and
+`text-recognition.rten`) are not bundled: put their paths in `settings.toml` as `ocr.detection_model`
+and `ocr.recognition_model`, or set `REGOLITH_OCR_DET` / `REGOLITH_OCR_REC`. Without them the tab
+explains what to set.
 
 ## Canvas (`Ctrl+Alt+Shift+C`)
 A whiteboard tab with free-positioned cards. **Add card** places a card in the next grid slot; drag a card to move

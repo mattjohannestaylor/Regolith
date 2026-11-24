@@ -7,33 +7,50 @@ strip, switch with `Ctrl+Tab`/the tab bar, and close with `Ctrl+W` or the tab's 
 ## Menus and keyboard
 The menu bar (File, Edit, View, Note, Vault, Settings) is always visible at the top. Every item in
 it calls the same command as the command palette and the keyboard shortcut, so the three never
-drift apart. The command palette (`Ctrl+P`) searches every command.
+drift apart. **Quick Switcher** (`Ctrl+P`) searches open tabs and recent files; the **command
+palette** is `Ctrl+Shift+P`.
 
 | Action | Key |
 |---|---|
-| Command palette | `Ctrl+P` |
-| New tab / close tab | `Ctrl+T` / `Ctrl+W` |
+| Quick Switcher | `Ctrl+P` |
+| Command palette | `Ctrl+Shift+P` |
+| Find in vault | `Ctrl+Shift+F` |
+| New tab / close tab / reopen closed tab | `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+T` |
 | Split right / down | `Ctrl+\` / `Ctrl+Shift+\` |
-| Switch pane | `Ctrl+Alt+\` |
+| Switch pane / close split | `Ctrl+Alt+\` / `Ctrl+Alt+X` |
+| New window / new vault | `Ctrl+Shift+N` / `Ctrl+Alt+Shift+N` |
+| Move tab to new window / next window | `Ctrl+Alt+N` / `Ctrl+Alt+W` |
+| Open vault here / in a new window | `Ctrl+O` / `Ctrl+Shift+O` |
+| Close vault | `Ctrl+Alt+Q` |
+| Save | `Ctrl+S` |
+| Print | `Ctrl+Alt+P` |
 | Graph | `Ctrl+Alt+G` |
 | History | `Ctrl+Alt+H` |
 | Backlinks / Tags / Tasks | `Ctrl+Alt+K` / `Ctrl+Alt+L` / `Ctrl+Alt+J` |
 | Templates | `Ctrl+Alt+E` |
 | Properties | `Ctrl+Alt+Y` |
+| Bases / Canvas | `Ctrl+Alt+Shift+B` / `Ctrl+Alt+Shift+C` |
 | Settings | `Ctrl+Alt+S` |
 | Trash | `Ctrl+Alt+R` |
-| New vault / close vault | `Ctrl+Shift+N` / `Ctrl+Alt+Q` |
+| New / weekly / monthly note | `Ctrl+Alt+D` / `Ctrl+Alt+Shift+D` / `Ctrl+Alt+Shift+M` |
+| Mermaid / Excalidraw / draw.io editor | `Ctrl+Alt+Shift+V` / `Ctrl+Alt+Shift+E` / `Ctrl+Alt+Shift+X` |
+| Formatting bar / slash menu | `Ctrl+Alt+B` / `Ctrl+Alt+I` |
+| Find in PDF / copy PDF selection | `Ctrl+F` / `Ctrl+C` |
+| Cycle editor mode / toggle theme | `Ctrl+Alt+M` / `Ctrl+Alt+T` |
+| Callout collapsed / open | `Ctrl+Alt+C` / `Ctrl+Alt+O` |
+| Rename note | `F2` |
 
-On macOS substitute `Cmd` where the menu shows it; macOS is not an officially supported platform.
+Many bindings also have a `Cmd` variant for the (unsupported) macOS build; the table shows the
+Linux/Windows chord. macOS is not an officially supported platform.
 
 ## Splitting the page
 Use **View → Split right** or **View → Split down** (or the keys above) to show two views at once.
-`Ctrl+Alt+\` moves focus between panes. **View → Close split** or the *Close split* button in the
-pane header closes the split.
+`Ctrl+Alt+\` moves focus between panes. **View → Close split** or `Ctrl+Alt+X` closes the split.
 
 ## Editing
 Notes open in live preview: plain markdown on the left and its rendered form in place. The
 formatting bar offers bold, italic, strikethrough, code, links, headings, lists, task, quote,
 callout, code block and divider; each applies to the selection and can be undone. Autosave runs on
 the interval set in Settings (default 2 seconds). Renaming is available from the Note menu and from
-the Outline's right-click menu (function keys are not captured reliably on every window system).
+the Outline's right-click menu, and from `F2` (function keys are not captured reliably on every
+window system).

@@ -1004,7 +1004,22 @@ fn mermaid_fences_are_drawn_as_vector_cards() {
         String::from_utf8_lossy(&run.stderr)
     );
     assert!(run.status.success(), "the diagram capture failed");
-    assert!(out.join("diagram-card.png").is_file());
+    let png = out.join("diagram-card.png");
+    let bytes = std::fs::read(&png).expect("the Mermaid card screenshot");
+    assert!(
+        bytes.len() > 2000,
+        "the Mermaid card screenshot is nearly blank"
+    );
+    // The screenshot alone could be of another note: require the log line for the block note too.
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    assert!(
+        logs.iter().any(|log| log.contains("ok Diagrams.md")),
+        "the block note was not opened: {logs:?}"
+    );
 }
 
 /// Item 10: every formatting-bar control is clickable and announces its command in the app log.
@@ -1245,7 +1260,21 @@ fn excalidraw_and_drawio_fences_are_drawn_as_cards() {
         String::from_utf8_lossy(&run.stderr)
     );
     assert!(run.status.success(), "the diagram-lower capture failed");
-    assert!(out.join("diagram-lower.png").is_file());
+    let png = out.join("diagram-lower.png");
+    let bytes = std::fs::read(&png).expect("the embedded diagram card screenshot");
+    assert!(
+        bytes.len() > 2000,
+        "the embedded card screenshot is nearly blank"
+    );
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    assert!(
+        logs.iter().any(|log| log.contains("ok Embedded.md")),
+        "the note with the embedded diagram cards was not opened: {logs:?}"
+    );
 }
 
 /// The PDF view has a complete, logged toolset: page navigation, zoom, find, highlight and outline (item 5).
@@ -1993,4 +2022,262 @@ fn settings_edits_an_individual_colour() {
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     run_feature_capture("colours", "colour accent = #ff5500", "colour-applied.png");
+}
+
+/// Run one scenario and require both its app-log markers and non-blank screenshots. The harness
+/// clears old PNGs and app logs before every capture, so a marker or picture here came from this run.
+fn run_scenario(scenario: &str, markers: &[&str], pngs: &[&str]) {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name(format!("x11-screenshots-{scenario}"));
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        scenario.as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    if let Ok(pdfium) = std::env::var("REGOLITH_PDFIUM") {
+        command.env("REGOLITH_PDFIUM", pdfium);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST capture harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the {scenario} capture failed");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    for marker in markers {
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "the app did not log {marker:?} in {scenario}: {logs:?}"
+        );
+    }
+    for png in pngs {
+        let path = out.join(png);
+        let bytes = std::fs::read(&path).expect("read the screenshot");
+        assert!(bytes.len() > 2000, "{} is nearly blank", path.display());
+    }
+}
+
+/// The File, Edit, Note and Settings dropdown rows perform their commands when clicked (GUI audit).
+#[test]
+fn menus_drive_file_edit_note_and_settings_rows() {
+    let _turn = take_turn();
+    run_scenario(
+        "menu-rows",
+        &[
+            "menu File",
+            "menu item New tab",
+            "menu item Version history",
+            "opened the version history",
+            "menu item Properties",
+            "properties opened the properties panel",
+            "menu item Settings",
+            "settings opened the settings page",
+            "menu Edit",
+            "menu item Formatting bar",
+        ],
+        &[
+            "file-new-tab.png",
+            "settings-page.png",
+            "formatting-toggled.png",
+        ],
+    );
+}
+
+/// Tab buttons, the unfocused pane and Close split are reachable by mouse (GUI audit).
+#[test]
+fn tab_and_pane_controls_are_clickable() {
+    let _turn = take_turn();
+    run_scenario(
+        "tabs-panes",
+        &[
+            "clicked the other pane",
+            "clicked the new tab button",
+            "clicked close split",
+            "split closed",
+        ],
+        &["two-panes.png", "new-tab.png", "split-closed.png"],
+    );
+}
+
+/// More File/View/Note menu rows perform their commands when clicked (GUI audit).
+#[test]
+fn more_menu_rows_perform_their_commands() {
+    let _turn = take_turn();
+    run_scenario(
+        "menu-rows-more",
+        &[
+            "menu item Toggle theme",
+            "menu item Bases",
+            "menu item Insert template",
+            "menu item Open this month's note",
+            "menu item Save",
+            "saved 2026-11.md",
+            "menu item Close tab",
+            "closed",
+        ],
+        &["bases-open.png", "monthly-open.png", "tab-closed.png"],
+    );
+}
+
+/// All the Outline context actions besides "Copy note path" really run (owner item 7, GUI audit).
+#[test]
+fn outline_context_actions_beyond_copy_path() {
+    let _turn = take_turn();
+    run_scenario(
+        "context-actions",
+        &[
+            "Copy link to this heading",
+            "Reveal in the file tree",
+            "Insert a link at the caret",
+            "Copy heading text",
+            "Open note in a new tab",
+            "Fold or unfold this heading",
+            "Version history of this note",
+            "outline action performed",
+        ],
+        &["link-inserted.png", "tab-opened.png", "history-open.png"],
+    );
+}
+
+/// Every graph header control emits an app-log line and changes the view (GUI audit).
+#[test]
+fn graph_controls_are_clickable_and_logged() {
+    let _turn = take_turn();
+    run_scenario(
+        "graph-controls",
+        &[
+            "orphans filter",
+            "attachments filter",
+            "unresolved filter",
+            "folder filter",
+            "filters toggled",
+            "map view",
+            "node pressed",
+        ],
+        &["graph-canvas.png", "filter-row.png", "node-press.png"],
+    );
+}
+
+/// List, Local and Close each use their own launch: switching views reflows the graph header,
+/// and one sway seat cannot be restarted twice inside a single capture process.
+#[test]
+fn graph_list_view_is_clickable() {
+    let _turn = take_turn();
+    run_scenario("graph-views", &["list view"], &["list-shown.png"]);
+}
+
+#[test]
+fn graph_local_scope_is_clickable() {
+    let _turn = take_turn();
+    run_scenario("graph-local", &["scope toggled"], &["local-shown.png"]);
+}
+
+#[test]
+fn graph_close_is_clickable() {
+    let _turn = take_turn();
+    run_scenario("graph-close", &["closed the graph"], &["graph-closed.png"]);
+}
+
+/// The remaining appearance-bar and settings-page theme controls are real clicks (GUI audit).
+#[test]
+fn appearance_and_settings_theme_controls_are_clickable() {
+    let _turn = take_turn();
+    run_scenario(
+        "appearance-all",
+        &[
+            "light (mode auto)",
+            "high-contrast (mode auto)",
+            "settings opened the settings page",
+        ],
+        &[
+            "high-contrast.png",
+            "settings-page.png",
+            "settings-done.png",
+        ],
+    );
+}
+
+/// Mermaid add-edge, delete-node, direction and properties were never clicked (GUI audit).
+#[test]
+fn mermaid_editor_remaining_controls_are_clickable() {
+    let _turn = take_turn();
+    run_scenario(
+        "mermaid-controls",
+        &[
+            "selected node",
+            "set direction LR",
+            "opened the property editor",
+        ],
+        &["start-selected.png", "properties-open.png"],
+    );
+}
+
+/// The header Save button writes the note through the same path as Ctrl+S (GUI audit).
+#[test]
+fn save_button_writes_the_open_note() {
+    let _turn = take_turn();
+    run_scenario(
+        "save-button",
+        &["save button", "saved Rich blocks.md"],
+        &["saved.png"],
+    );
+}
+
+/// Canvas delete was an untested single click (the scenario promised it but never clicked it).
+#[test]
+fn canvas_delete_is_clickable() {
+    let _turn = take_turn();
+    run_scenario("canvas", &["deleted card"], &["card-deleted.png"]);
+}
+
+#[test]
+fn template_new_note_is_clickable() {
+    let _turn = take_turn();
+    run_scenario("templates", &["created a note from"], &["note-created.png"]);
+}
+
+#[test]
+fn trash_purge_is_clickable() {
+    let _turn = take_turn();
+    run_scenario("trash", &["permanently deleted a note"], &["purged.png"]);
+}
+
+/// PDF highlight removal and the tab's Close button are reachable by mouse (GUI audit).
+#[test]
+fn pdf_highlight_removal_and_close_are_clickable() {
+    let _turn = take_turn();
+    assert!(
+        std::env::var_os("REGOLITH_PDFIUM").is_some(),
+        "set REGOLITH_PDFIUM to libpdfium.so for this PDF test"
+    );
+    run_scenario(
+        "pdf-tools",
+        &["removed highlight a1 from pages.pdf", "closed the PDF tab"],
+        &["highlight-removed.png", "pdf-closed.png"],
+    );
 }

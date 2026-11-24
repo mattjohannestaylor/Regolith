@@ -1,6 +1,7 @@
 # Navigation panels
 
-All panels are real tabs. Open them from the View menu or with the keys below.
+All panels are real tabs. Open them from the View menu (graph, backlinks, tags, tasks, bases), the
+Note menu (history, trash, templates, properties, dated notes) or with the keys below.
 
 ## Backlinks (`Ctrl+Alt+K`)
 Lists every note that links to the currently open note. Clicking a row jumps to the link in that
@@ -19,9 +20,10 @@ A table over the vault with one row per note and its typed frontmatter propertie
 a row and use **Open the note** to jump to it. Nothing is parsed or written to build the view — it
 reads the index.
 
-## Daily and weekly notes (`Ctrl+Alt+D` / `Ctrl+Alt+Shift+D`)
-A dated note opens with today's date (`2026-11-23.md`) or the current ISO week
-(`Weekly/2026-W48.md`). Both are unsaved new notes pre-filled from the daily template until the first edit.
+## Daily, weekly and monthly notes (`Ctrl+Alt+D` / `Ctrl+Alt+Shift+D` / `Ctrl+Alt+Shift+M`)
+A dated note opens with today's date (`2026-11-24.md`), the current ISO week
+(`Weekly/2026-W48.md`) or the current month (`Monthly/2026-11.md`). They are unsaved new notes
+pre-filled from the daily template until the first edit.
 
 ## Templates (`Ctrl+Alt+E`)
 The template picker lists the templates in `.regolith/templates/`. Select one to insert it at the
