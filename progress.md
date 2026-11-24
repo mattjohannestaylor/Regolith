@@ -660,4 +660,14 @@ The model crates are finished and committed; this is the remaining visible work 
    by dragging. (b) The model uses the renderer's strict parser, which can reject sources an older non-strict parser
    accepted. A. Keep strict and report errors; B. Fall back to the non-strict parser. **Recommendation: A** — a clear
    error is better than silently changing a note.
+8. **The withdrawn-budget stubs (D152).** `req_ed_9`, `req_grph_3`, `req_grph_7`, `req_win_10`, `req_ocr_3` and
+   `req_pdf_8` fail on purpose against speed/memory targets the owner withdrew in D152. A. Replace each with a
+   measurement test that records a real number but asserts no threshold; B. Delete the stubs and record that their
+   contracts were withdrawn; C. Keep them failing until further notice. **Recommendation: A** — it keeps a real,
+   useful test and makes the suite honest without reintroducing a budget the owner rejected. Not done yet, because
+   rule 11 forbids changing a test just to get green without a recorded decision; this is that decision request.
+9. **Repository tracks compiled Python bytecode.** `scripts/__pycache__/*.pyc` are committed, and `.gitignore` does not
+   exclude `__pycache__`. AGENTS.md says to flag tracking problems rather than fix them. A. Add the ignore rule and
+   untrack the `.pyc` files; B. Leave as-is. **Recommendation: A** — they are generated artifacts; the new
+   `check_tree_clean.py` produced another one.
 
