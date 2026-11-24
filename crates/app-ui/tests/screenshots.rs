@@ -94,6 +94,10 @@ fn every_test_vault_page_is_drawn_and_saved() {
         "the Diagrams page holds a Mermaid fence drawn as a vector card"
     );
     assert!(
+        cards_of("blocks__Embedded.md.png") >= Some(2),
+        "the Embedded page holds an Excalidraw and a draw.io card (D151, D163, D165)"
+    );
+    assert!(
         cards_of("Welcome.md.png") >= Some(1),
         "the Welcome page holds a [TOC]"
     );
@@ -113,6 +117,7 @@ fn every_test_vault_page_is_drawn_and_saved() {
             "blocks__Queries.md.png",
             "blocks__Rich blocks.md.png",
             "blocks__Diagrams.md.png",
+            "blocks__Embedded.md.png",
             "notes__Code and math.md.png",
             "Welcome.md.png",
         ]
