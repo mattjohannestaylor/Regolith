@@ -120,6 +120,11 @@ continue the log that used to live in `DECISIONS.md`.
   required by D164's "all diagram kinds", (b) whether drag positions are view-only or source hints, and (c) whether
   the strict parser may reject older sources. These are queued in `progress.md`; work continues on the default of
   flowchart-first visual editing with all kinds parseable and exportable.
+- Decision D168 (agent, 2026-11-24): installed `cargo-deny` 0.22.0 locally so `scripts/check-licenses.sh` could run for
+  the first time. Licences, bans and sources pass; one advisory failed, RUSTSEC-2026-0592 (a stack overflow in
+  `Url::origin()` on nested `blob:` URLs) in `url` 2.5.8. Fixed by upgrading the lockfile to `url` 2.5.9 with
+  `cargo update -p url --precise 2.5.9` (a plain `cargo update -p url` left it at 2.5.8 under the workspace MSRV).
+  The full check now reports `advisories ok, bans ok, licenses ok, sources ok` (`Logs/20261124-013105/`).
 
 ## 0.4.0 - 2026-11-22
 
