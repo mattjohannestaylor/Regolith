@@ -69,6 +69,6 @@ These are not in the original 31-item ticket. They are tracked in `progress.md` 
 
 The GUI is **not** review-ready (D155): the owner has not done the whole-app visual pass, the partial items
 need a real desktop or reference corpus, and nine owner decisions in `progress.md` are still open. All locally
-possible code and GUI evidence is in place: `Logs/20261124-040224/` holds the final passing main verification
-block and the whole 32-test XTEST suite passes serially (the OCR test prints `NOT RUN` because the opt-in
+possible code and GUI evidence is in place: `Logs/20261124-042754/` holds the final passing main verification
+block and the whole 33-test XTEST suite passes serially (the OCR test prints `NOT RUN` because the opt-in
 `ocrs` models are not installed).

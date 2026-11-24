@@ -595,6 +595,15 @@ The model crates are finished and committed; this is the remaining visible work 
 
 ## Work log (unattended run)
 
+- **2026-11-24, final state of the unattended run:** on commit `fa2df71` the complete main verification block passes
+  (`Logs/20261124-042754/`: fmt, both clippy runs, both checks, the workspace tests, `check_arch.py` 25 crates,
+  `check-licenses.sh` ok, screenshots 2 passed, both Python suites ok; `test_summary.py`: 1399 passed, 12 pending
+  stubs, 0 real failures, 0 build errors). The **whole 33-test XTEST suite passes serially** (0 failed); the OCR test
+  prints `NOT RUN` because the opt-in `ocrs` models are not installed, never a false pass. Every control of the
+  formatting bar (15), the image editor (17) and both PDF toolbars (11 header + 14 edit) has now been clicked with
+  screenshots and app-log evidence. What remains is blocked on the owner (the nine decisions below, D155's whole-app
+  review) or on external resources (Windows/macOS, hosted CI, real desktop IME/scale, reference corpora, model
+  files). No locally possible code, test or GUI evidence is outstanding.
 - **2026-11-24, exhaustive toolbar GUI pass and XTEST repair (items 13, 26; D160):** committed as `61222f3` and
   `fad4d76`. Three real defects found by screenshots, all fixed: (1) the 14-button PDF edit bar had no
   `flex_wrap()` and silently clipped Flatten and Attach file; it is now two explicit rows of seven and all 14 are
