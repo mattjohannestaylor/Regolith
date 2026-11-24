@@ -7,6 +7,30 @@ Read this file, then `AGENTS.md`.
 and the results are recorded in `CHANGELOG.md` under 0.4.0. Statements saying "written, not compiled (D54)" in the
 sections below are historical; they do not describe the current tree.
 
+## Current state (2026-11-24): start here
+
+Everything that can be done in this environment is done and verified. The sections below are a chronological record;
+their "What to do next" and "Open items" sections describe older states and are **superseded by this section**.
+
+- All owner decisions through **D178** are implemented, tested and recorded inline in `CHANGELOG.md` under
+  "Unreleased". Print, PDF editing, the three note modes, colour control, grouped PDF toolbar, Mermaid editor, both
+  diagram tabs, cross-vault links, and JPEG XL for raster photographs are all in the tree.
+- Final verification is in `Logs/20261124-094518/`: 1407 tests passed, 6 pending stubs, 0 real failures, 0 build
+  errors; both clippy runs, both checks, the architecture and licence checks, the headless screenshots and both Python
+  suites pass. The complete real-window XTEST suite passes **52 passed, 0 failed**, with screenshots and app logs in
+  `Logs/unlogged/x11-screenshots-*/`. OCR prints `NOT RUN` without the opt-in `ocrs` models — a skip, not a pass.
+- The working tree is clean at commit `d7b1d3c`; nothing is pushed.
+- The six pending stubs need resources this container cannot supply: `req_ocr_2` (ocrs models), `req_draw_1` and
+  `req_img_4` (golden images), `req_pdf_1` (reference PDF renderer corpus), `req_vlt_8` (a sanitized real vault),
+  `req_win_11` (Windows 11). They are documented in `docs/contributor/feature_inventory.md`.
+
+**What is left for the owner, in order:**
+
+1. D155 — the whole-app visual review. This is the only gate on review-readiness.
+2. D161 — confirm the in-house native Excalidraw tab against the originally written `gpui-excalidraw` route.
+3. External-only work: Windows 11, hosted CI, real-desktop IME/scale/mixed-DPI, reference corpora, the `ocrs` models,
+   golden images, package install/uninstall, and the 14-day daily-driver review. None of these can be done here.
+
 ## 000. The 0.3.1 session: fixes after the owner's runs of 2026-11-07
 
 Written, not compiled, not run (D54). The list of what changed is in `CHANGELOG.md` under 0.3.1. What to run, in order:
