@@ -409,7 +409,7 @@ impl PdfDocument for PdfiumDocument {
         self.document
             .pages()
             .get(index)
-            .map(|p| usize::try_from(p.annotations().len()).unwrap_or(0))
+            .map(|p| p.annotations().len())
             .unwrap_or(0)
     }
 
@@ -476,8 +476,7 @@ impl PdfDocument for PdfiumDocument {
         for page in pages {
             let source_index = i32::try_from(page.saturating_sub(1))
                 .map_err(|_| PdfError::Damaged("page index is too large".to_string()))?;
-            let destination = i32::try_from(self.document.pages().len())
-                .map_err(|_| PdfError::Damaged("the document has too many pages".to_string()))?;
+            let destination = self.document.pages().len();
             self.document
                 .pages_mut()
                 .copy_page_from_document(&source, source_index, destination)
@@ -498,7 +497,7 @@ impl PdfDocument for PdfiumDocument {
                 {
                     out.push(PdfFormFieldValue {
                         name,
-                        value: field_value(&field).unwrap_or_default(),
+                        value: field_value(field).unwrap_or_default(),
                     });
                 }
             }

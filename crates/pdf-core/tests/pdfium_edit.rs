@@ -48,14 +48,13 @@ fn pdf_with_two_pages_and_a_field() -> Vec<u8> {
 /// Every operation of D160 against the real library, round-tripped through `save_bytes`.
 #[test]
 fn req_pdf_2_every_pdfium_edit_round_trips_through_a_saved_copy() {
-    if std::env::var_os("REGOLITH_PDFIUM").is_none() {
-        if let Some(path) = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    if std::env::var_os("REGOLITH_PDFIUM").is_none()
+        && let Some(path) = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tmp/lib/libpdfium.so")
             .to_str()
-        {
-            // SAFETY: this single-threaded test sets the variable before any backend is created.
-            unsafe { std::env::set_var("REGOLITH_PDFIUM", path) };
-        }
+    {
+        // SAFETY: this single-threaded test sets the variable before any backend is created.
+        unsafe { std::env::set_var("REGOLITH_PDFIUM", path) };
     }
     let backend = PdfiumBackend::new().expect("load the PDFium library");
     let original = pdf_with_two_pages_and_a_field();
