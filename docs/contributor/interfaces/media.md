@@ -15,8 +15,10 @@ snapshot, writes and rewrites links (REQ-WIN-8).
 - **Detection**: raster formats and SVG by content (a JPEG named `.png` is a JPEG); audio, video,
   `.drawio` and PDF by extension; a PDF also by header; HEIC is `Unknown` (as in Obsidian). A draw.io SVG
   has a `content` attribute on the **root** element that holds an `mxfile` (REQ-DRAW-2 `[U]`).
-- **Pipeline**: never upscale, long edge default 2560, flat images (at most 1,024 distinct colors) stay
-  PNG, photographs become lossy; SVG passes through byte for byte; the hash is of the original bytes.
+- **Pipeline**: D178 — saved images keep their full resolution; the long edge default 2560 applies to
+  *rendered and cached* copies only (never upscaled there). Flat raster images stay PNG, raster photographs
+  become JPEG XL; SVG passes through byte for byte and is never rasterized for photo output (D173); the hash
+  is of the original bytes.
 - **Names**: `{note}`, `{note-slug}`, `{date}`, `{date:FORMAT}` (formatted by a callback), `{n}`, `{hash8}`,
   `{original}`, `{ext}`; unknown variables stay; characters a file name cannot hold become `-`.
 - **Storage**: vault folder, next to the note, a subfolder named like the note, or a named subfolder.
@@ -29,9 +31,10 @@ snapshot, writes and rewrites links (REQ-WIN-8).
 
 ## What the tests exercise
 
-Detection tables; sizes; flat versus photo; name templates; storage; links and resizing; hashes and
-reuse; ingest of generated PNGs (resize, small image, SVG, refusal); batch plans; crop, rotate, flip,
-resize and aspect crop on tiny bitmaps with exact pixels.
+Detection tables; display sizes; flat versus photo; name templates; storage; links and resizing; hashes and
+reuse; ingest of generated PNGs (full-resolution storage, small image, SVG, refusal); batch plans that keep
+the full resolution; crop, rotate, flip, resize and aspect crop on tiny bitmaps with exact pixels when the
+user asks for it explicitly.
 
 ## Not covered (pending)
 

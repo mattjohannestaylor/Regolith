@@ -22,10 +22,10 @@ is a test in `crates/app-ui/tests/x11_capture.rs` that drives the real window.
 | 13 | Bases / database view | DONE (basic) | `TabView::Bases` table over index frontmatter; XTEST `bases_view_lists_notes_and_their_properties` |
 | 14 | Vim key mode | REMOVED 2026-11-24 | The owner rejected it after I explained it; the module, setting, menu item, key bindings and tests were deleted. |
 | 15 | Daily + weekly notes | DONE | ISO-week pure helper, `open_weekly_note`, Note menu and keys; XTEST `daily_and_weekly_notes_open_dated_documents` |
-| 16 | Cross-vault links | IMPLEMENTED, simplification queued | `crossvault.rs` resolves `[[alias:Note]]` from settings/`REGOLITH_VAULTS` and opens another vault's note read only; XTEST `cross_vault_links_open_a_note_from_another_vault`. D151 asks for an ordinary link to a Markdown file instead; open decision 3 in `progress.md`. |
-| 17 | PDF editing | DONE in core and viewer, GUI evidence pending | Full edit contract in `pdf-core` (delete page, crop box, ten annotation kinds, flatten, attachments, copy pages, form fields) and a 14-button edit bar in the PDF tab; the real-library test `pdfium_edit.rs` passes with a downloaded `libpdfium.so` (`Logs/20261124-012248/`). The `req_pdf_2` stub was retired because its form-field clause is now implemented. |
+| 16 | Cross-vault links | DONE (D172) | The `alias:Note` registry and browser are removed. An ordinary Markdown link to a file on disk opens a read-only linked-note tab; XTEST `cross_vault_links_open_a_note_from_another_vault` clicks a real link. `scripts/migrate_cross_vault_links.py` converts old alias links on request, with a dry run and backups. |
+| 17 | PDF editing | DONE | Full edit contract in `pdf-core`; a grouped toolbar (direct buttons, sub-buttons and small dropdowns, D171) reaches all 14 commands; a form-field panel writes real values (D170). XTESTs `every_pdf_edit_button_is_reachable_by_mouse` and `pdf_form_fields_are_edited_and_saved` pass with screenshots and logs. |
 | 18 | Image editor tools | DONE (basic) | `TabView::ImageEditor` drives the real `media::EditSession` (rotate free ±15°, flip, resize, line/rect/ellipse/pen/highlighter/blur/pixelate/marker, undo/redo, save a copy) from a visible tab reached by **Edit image** on a PNG attachment. XTEST `image_editor_applies_real_pixel_operations`; `line-drawn.png` shows a green annotation on the rotated swatch. The golden-image clause (`req_img_4`) still needs the owner's reference images. |
-| 19 | OCR of images/PDFs | DONE (basic) | The real `ocrs` engine (with `.rten` models supplied by the user via Settings or `REGOLITH_OCR_DET`/`REC`) is wired into an **Extract text (OCR)** button and a result tab. Verified: a known fixture reads back as `REGOLITH OCR TEST` (`Logs/ocrcap2-061551/x11-screenshots/ocr-result.png`); XTEST `ocr_reads_a_text_fixture_into_a_visible_tab`. The `req_ocr_2` recall corpus (accented French/German) and `req_ocr_3` CPU benchmark still need their fixtures/measurements. |
+| 19 | OCR of images/PDFs | DONE (basic) | The real `ocrs` engine (with `.rten` models supplied by the user via Settings or `REGOLITH_OCR_DET`/`REC`) is wired into an **Extract text (OCR)** button and a result tab. Verified: a known fixture reads back as `REGOLITH OCR TEST` (`Logs/ocrcap2-061551/x11-screenshots/ocr-result.png`); XTEST `ocr_reads_a_text_fixture_into_a_visible_tab`. The `req_ocr_2` recall corpus (accented French/German) still needs multilingual models; `req_ocr_3` is now a real queue-throughput measurement with no budget (D176). |
 | 20 | Mermaid/SVG display | DONE | Mermaid fences rendered to sanitized SVG cards; XTEST `mermaid_fences_are_drawn_as_vector_cards`, acceptance `req_dgm_1_a_mermaid_fence_is_drawn_as_a_vector_card` |
 | 21 | Backlinks panel | DONE | `ctrl-alt-k`; XTEST `navigation_panels_show_real_vault_data` |
 | 22 | Tags pane | DONE | `ctrl-alt-l`; same XTEST |
@@ -37,7 +37,7 @@ is a test in `crates/app-ui/tests/x11_capture.rs` that drives the real window.
 | 28 | Settings completeness | PARTIAL | Autosave interval and trash retention are exposed and persist. D152 withdrew the fixed speed/memory budgets, so they are no longer a promised setting. Individual colours, theme files and the read-only editor view are the remaining scope (D149, D150). |
 | 29 | Multi-window behaviour | STUB | Shared watcher/index logic is unit-tested; memory budgets, mixed-scale monitors, layout round-trip on a real desktop and `REQ-WIN-10`/`11` remain stubs. |
 | 30 | Release readiness | PARTIAL | Truthful `README.md`, `.github/workflows/ci.yml`, user/contributor docs and a passing Linux packaging checker are in place. Package installation on real package managers and a green hosted CI run are not done here. |
-| 31 | Performance/corpora/platform | STUB | `REQ-GRPH-3/7`, `REQ-PDF-1/8`, `REQ-ED-9`, `REQ-VLT-8` remain deliberately failing stubs: they need benchmarks, golden corpora and macOS/Windows CI that this Linux container cannot supply. D152 withdrew the fixed budgets behind several of them; see `progress.md`. |
+| 31 | Performance/corpora/platform | PARTIAL | The six withdrawn-budget stubs became real measurement tests with no thresholds (D176). `REQ-PDF-1`, `REQ-VLT-8` and the reference corpora plus macOS/Windows CI still need resources this container cannot supply. |
 
 ## Scope added by the owner's 2026-11-24 decisions (D145–D167)
 
@@ -53,22 +53,21 @@ These are not in the original 31-item ticket. They are tracked in `progress.md` 
 | D151 | Canvas and Bases in scope | DONE (items 12 and 13). |
 | D151/D163 | draw.io and Excalidraw in notes and as tabs | DONE. `diagram-view` converts both formats in pure Rust (8 acceptance tests); standalone `Excalidraw` / `draw.io` tabs render and export (XTESTs `native_excalidraw_view_opens_and_exports` / `native_drawio_view_opens_and_exports`). Fences of kind `excalidraw` and `drawio` are drawn as native SVG cards inside notes (`req_dgm_7_c`, XTEST `excalidraw_and_drawio_fences_are_drawn_as_cards`). D165 replaced the `excalidraw-image` dependency because it embeds a JavaScript engine. |
 | D159 | No silent PDF backend fallback | DONE: PDFium required, clear broken-app error when missing. |
-| D160 | Full PDFium editing | DONE, with exhaustive GUI evidence: all 14 edit buttons are visible in two rows after a clipping fix and clicked by `every_pdf_edit_button_is_reachable_by_mouse`; `pdf_editing_rotates_a_page_and_saves_a_real_copy` writes a real PDF copy. The two file-picker buttons need a desktop for a full path-selection check. |
-| D164 | Full native visual Mermaid editor | Model DONE in `mermaid-editor` (22 tests) and the GPUI view is live: hit-testable nodes/edges, Add node, Add edge, Delete node, direction, source and property boxes with two-way sync, SVG/PNG export. XTEST `native_mermaid_editor_opens_and_edits_a_diagram` passes with screenshots and app logs. Flowchart has visual node/edge edits; the other 22 kinds parse/hit-test/export but need per-kind editors (open decision 6). |
-| D152 | No fixed speed/memory budgets | Budget clauses withdrawn; the measurement stubs remain until the owner decides how to close them. |
+| D160 | Full PDFium editing | DONE, with exhaustive GUI evidence: a grouped toolbar with buttons and small dropdowns reaches all 14 commands; `every_pdf_edit_button_is_reachable_by_mouse` clicks them all. `pdf_editing_rotates_a_page_and_saves_a_real_copy` and `pdf_form_fields_are_edited_and_saved` write real PDF copies. The two file-picker buttons need a desktop for a full path-selection check. |
+| D164 | Full native visual Mermaid editor | Model DONE in `mermaid-editor` (22 tests) and the GPUI view is live: hit-testable nodes/edges, Add node, Add edge, Delete node, direction, source and property boxes with two-way sync, SVG/PNG export. XTEST `native_mermaid_editor_opens_and_edits_a_diagram` passes with screenshots and app logs. Flowchart has visual node/edge edits; the other 22 kinds parse/hit-test/export and are edited through source and property panels, as the owner chose in D175. Mermaid diagrams are never dragged: the renderer spaces them automatically. |
+| D152 | No fixed speed/memory budgets | Budget clauses withdrawn; all six failing stubs were replaced with real measurement tests that print numbers and assert no threshold (D176). |
 
 ## Summary
 
 - **Visible, tested in the window:** 1–14, 15, 16, 18, 19, 20–26 (26 items), plus D148 output, D149–D151, D159, D160, D163 and the D164 native editor.
-- **Partially delivered:** 17 (full PDFium editing is implemented; the form-field GUI is an open owner decision), 27, 28, 30 — the remaining clauses need a real desktop, hosted CI or a reference corpus. D164's visual node/edge editing covers flowchart; the other 22 Mermaid kinds parse, hit-test and export but have no per-kind visual editor (open decision 6).
-- **Not implemented:** none of 12–19 remain wholly unimplemented; 17 is partial only in its form-field GUI.
-- **Deliberately failing stubs kept, not weakened:** `req_ed_9`, `req_ocr_2`, `req_ocr_3`,
-  `req_grph_3`, `req_grph_7`, `req_draw_1`, `req_img_4`, `req_pdf_1`, `req_pdf_8`,
-  `req_vlt_8`, `req_win_10`, `req_win_11`. `req_pdf_2` was retired when its form-field clause was implemented;
-  `req_dgm_1` was replaced by the real vector-card test and `REQ-DGM-6` is being built.
+- **Partially delivered:** 27, 28, 30 and the reference-corpus clauses of 31 — they need a real desktop, hosted CI or reference corpora. All nine queued owner decisions are closed (D170–D178).
+- **Not implemented:** none of 12–19 remain wholly unimplemented.
+- **Deliberately failing stubs still kept (six, not weakened):** `req_ocr_2`, `req_draw_1`, `req_img_4`,
+  `req_pdf_1`, `req_vlt_8`, `req_win_11`. The six budget stubs were replaced by real measurement tests
+  (D176); `req_pdf_2` and `req_dgm_1` were retired earlier when their clauses were implemented.
 
 The GUI is **not** review-ready (D155): the owner has not done the whole-app visual pass, the partial items
-need a real desktop or reference corpus, and nine owner decisions in `progress.md` are still open. All locally
-possible code and GUI evidence is in place: `Logs/20261124-042754/` holds the final passing main verification
-block and the whole 33-test XTEST suite passes serially (the OCR test prints `NOT RUN` because the opt-in
-`ocrs` models are not installed).
+need a real desktop or reference corpus. All nine queued owner decisions are closed and implemented. All locally
+possible code and GUI evidence is in place: `Logs/20261124-065847/` holds the final passing main verification
+block (1407 passed, 6 pending stubs, 0 real failures) and the whole 34-test XTEST suite passes serially (the OCR
+test prints `NOT RUN` because the opt-in `ocrs` models are not installed).

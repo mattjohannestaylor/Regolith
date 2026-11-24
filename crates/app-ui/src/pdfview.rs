@@ -324,7 +324,9 @@ impl PdfView {
         self.doc
             .as_mut()
             .ok_or_else(|| PdfError::Damaged("no PDF is open".to_string()))?
-            .set_form_field_value(name, value)
+            .set_form_field_value(name, value)?;
+        // The page picture may contain the field: refresh the derived state like every other edit.
+        self.after_edit()
     }
 
     /// A page's size in points at 100 %.

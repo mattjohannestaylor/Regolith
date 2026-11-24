@@ -196,6 +196,7 @@ fn req_draw_4_audio_video_and_unknown_files_are_known_by_extension() {
 // ---- sizes, classes, names, places, links ----------------------------------------------------------
 
 #[test]
+// D178: this helper sizes display and cached copies only; saved images are never resized to it.
 fn req_img_1_the_target_size_keeps_the_aspect_and_never_enlarges() {
     assert_eq!(target_size(4000, 3000, 2560), (2560, 1920));
     assert_eq!(target_size(3000, 4000, 2560), (1920, 2560));
@@ -426,7 +427,9 @@ fn checkerboard(width: u32, height: u32) -> Vec<u8> {
 }
 
 #[test]
-fn req_img_1_a_large_flat_image_is_resized_and_stays_lossless() {
+fn req_img_1_a_large_image_keeps_its_full_saved_resolution() {
+    // D178: the owner forbids destructive resizing. `max_long_edge` is a display setting only;
+    // ingest must never shrink the saved bytes. The window may render a smaller copy.
     let input = checkerboard(2000, 1500);
     let out = ingest(
         &input,
@@ -442,21 +445,21 @@ fn req_img_1_a_large_flat_image_is_resized_and_stays_lossless() {
         Some(RasterFormat::Png),
         "a flat image stays lossless"
     );
-    assert_eq!((out.width, out.height), (1000, 750));
+    assert_eq!(
+        (out.width, out.height),
+        (2000, 1500),
+        "the saved image keeps every pixel of the original"
+    );
     assert_eq!(
         png_size(&out.bytes),
-        (1000, 750),
-        "the stored file has the reported size"
+        (2000, 1500),
+        "the stored file has the full resolution"
     );
-    assert!(out.resized);
+    assert!(!out.resized, "ingest never resizes destructively (D178)");
     assert_eq!(
         out.hash,
         content_hash(&input),
         "the hash is of the original, so the same paste is found again"
-    );
-    assert!(
-        out.bytes.len() < input.len(),
-        "smaller than the stored-block original"
     );
 }
 
@@ -592,6 +595,48 @@ fn req_img_2_compressing_a_jpeg_writes_a_renamed_jpeg_xl() {
     );
     let img = decode_jpegxl(&run.done[0].bytes).expect("the output decodes");
     assert_eq!((img.width, img.height), (16, 12));
+}
+
+#[test]
+fn req_img_2_batch_compression_keeps_the_full_resolution() {
+    // D178: a batch never shrinks a saved image either. The display size is a separate concern.
+    let photo = checkerboard(300, 200);
+    let plan = plan_batch(
+        &items(&["large.png"]),
+        &[],
+        &BatchOp::Compress { quality: 82 },
+    );
+    let run = run_batch(&plan, &BatchOp::Compress { quality: 82 }, |p| {
+        (p == "large.png").then(|| photo.clone())
+    });
+    assert!(run.failed.is_empty(), "{:?}", run.failed);
+    assert_eq!(run.done.len(), 1);
+    let out = decode_png(&run.done[0].bytes).expect("a PNG comes out");
+    assert_eq!((out.width, out.height), (300, 200));
+}
+
+#[test]
+fn req_img_2_svg_is_never_rasterized_or_written_as_jpeg_xl() {
+    // D173: JPEG XL is for raster photographs only. A vector file is not a photo; changing it into
+    // pixels would destroy what makes it a vector. The batch planner must skip it with that reason.
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"4\" height=\"4\"/></svg>";
+    let plan = plan_batch(
+        &items(&["figure.svg"]),
+        &[],
+        &BatchOp::Compress { quality: 90 },
+    );
+    assert!(plan.steps.is_empty(), "a vector file is not converted");
+    assert_eq!(plan.skipped.len(), 1);
+    assert!(
+        plan.skipped[0].1.contains("vector"),
+        "the reason says why: {:?}",
+        plan.skipped[0]
+    );
+
+    let out = ingest(svg.as_bytes(), &IngestOptions::default()).expect("ingest the SVG");
+    assert_eq!(out.kind, MediaKind::Svg);
+    assert_eq!(out.format, None, "no raster format is assigned to an SVG");
+    assert_eq!(out.bytes, svg.as_bytes(), "the vector bytes are untouched");
 }
 
 #[test]

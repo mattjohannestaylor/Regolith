@@ -101,7 +101,7 @@ pub struct ChartEntry {
 }
 
 /// The non-graph representation used by chart-shaped diagrams, for property panels and visual
-/// controls other than node dragging (D164(a)).
+/// controls (D164(a)). Mermaid lays diagrams out itself; nodes are never dragged (D175).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChartView {
     pub title: Option<String>,
@@ -230,7 +230,7 @@ impl Diagram {
         &self.chart.properties
     }
 
-    /// Whether the renderer produced draggable node boxes and routed edges for this kind.
+    /// Whether the renderer produced node boxes and routed edges that can be selected for this kind.
     pub fn supports_visual_nodes(&self) -> bool {
         supports_visual_nodes(self.kind)
     }
@@ -241,7 +241,7 @@ impl Diagram {
     }
 }
 
-/// Graph-shaped kinds: the UI may draw boxes, drag them and hit-test routed edges.
+/// Graph-shaped kinds: the UI may draw boxes and hit-test routed edges. Mermaid spaces them itself (D175).
 pub fn supports_visual_nodes(kind: DiagramKind) -> bool {
     matches!(
         kind,

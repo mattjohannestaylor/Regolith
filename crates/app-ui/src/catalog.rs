@@ -341,18 +341,17 @@ const MESSAGES: &[(&str, &str)] = &[
         "Set ocr.detection_model and ocr.recognition_model in Settings, or REGOLITH_OCR_DET/REGOLITH_OCR_REC, to enable OCR.",
     ),
     ("ocr.title", "Extracted text"),
-    // Cross-vault links (item 16).
-    (
-        "crossvault.howto",
-        "No other vaults are registered. Add vaults.list = [\"alias=/path/to/vault\"] to settings.toml, or set REGOLITH_VAULTS=alias=/path/to/vault.",
-    ),
+    // Notes reached by an ordinary link to a Markdown file on disk (D172).
     ("crossvault.read_error", "Could not read the note: {error}"),
+    ("crossvault.title", "Linked note (read-only)"),
+    ("pdf.page_group", "Page"),
+    ("pdf.markup_group", "Markup"),
+    ("pdf.objects_group", "Objects"),
     (
-        "crossvault.select",
-        "Choose a vault, then a note, to read it here. Notes from other vaults are read-only.",
+        "pdf.form_hint",
+        "Press Enter to set a field. Save edited copy writes the PDF.",
     ),
-    ("crossvault.title", "Cross-vault links"),
-    ("menu.cross_vault", "Cross-vault links"),
+    ("pdf.form_set", "Set"),
     ("pdf.rotate_page", "Rotate page"),
     ("pdf.save_copy", "Save edited copy"),
 ];

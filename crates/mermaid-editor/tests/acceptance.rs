@@ -92,6 +92,27 @@ fn req_dgm_6_hit_testing_finds_nodes_and_edges() {
 }
 
 #[test]
+fn req_dgm_6_a_selected_node_keeps_its_automatic_layout_and_its_source() {
+    // D175: Mermaid spaces diagrams itself. There is no drag edit and selecting a node does not
+    // move it or write a position into the note.
+    let before = parse(FLOW).unwrap();
+    let node = before.node("A").unwrap();
+    let rect = node.rect;
+    let hit = before.hit_test(rect.x + 1.0, rect.y + 1.0);
+    assert!(matches!(
+        hit,
+        regolith_markdown_mermaid_editor::Hit::Node(_)
+    ));
+    let after = parse(&before.source).unwrap();
+    assert_eq!(after.source, FLOW, "selection writes no source");
+    assert_eq!(
+        after.node("A").unwrap().rect,
+        rect,
+        "layout stays automatic"
+    );
+}
+
+#[test]
 fn req_dgm_6_all_twenty_three_kinds_parse_without_panic_and_keep_their_kind() {
     assert_eq!(ALL_KINDS.len(), 23);
     for (kind, source) in corpus() {

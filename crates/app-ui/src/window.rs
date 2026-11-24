@@ -46,7 +46,7 @@ use crate::blockviews::{
 };
 use crate::catalog::english_catalog;
 use crate::clock::SystemClock;
-use crate::crossvault::{self, VaultRegistry};
+use crate::crossvault;
 use crate::filetree::{FileTreeState, RowKind, TreeAction};
 use crate::foldstore;
 use crate::graphfilter;
@@ -136,7 +136,6 @@ actions!(
         OpenTasks,
         OpenBases,
         OpenCanvas,
-        OpenCrossVault,
         OpenTemplates,
         OpenProperties,
         OpenDailyNote,
@@ -519,9 +518,7 @@ enum Deferred {
     OpenNote(VaultPath, Option<usize>),
     /// A cross-vault link followed from the editor, which has no `Window` in its event callback (item 16).
     OpenForeignNote {
-        alias: String,
-        relative: PathBuf,
-        absolute: PathBuf,
+        path: PathBuf,
     },
     Command(String),
 }
@@ -635,15 +632,12 @@ struct OcrState {
     path: Option<VaultPath>,
 }
 
-/// A note read from another vault (item 16). It is shown read-only: the window keeps the session of its own
-/// vault, and editing a foreign file would need a second session with its own watcher and index.
+/// A note read through an ordinary link to a Markdown file on disk (D172). It is shown read-only: the window
+/// keeps the session of its own vault, and editing a foreign file would need a second session with its own
+/// watcher and index.
 struct ForeignNoteState {
-    /// The alias the link used.
-    alias: String,
-    /// The relative path inside the target vault.
-    relative: PathBuf,
-    /// The absolute path, for the log and the title.
-    absolute: PathBuf,
+    /// The absolute path of the linked file.
+    path: PathBuf,
     /// The file's text at open time.
     text: String,
 }
@@ -672,6 +666,14 @@ enum PdfEditOp {
     Detach,
     CopyPages,
     FormFields,
+}
+
+/// A group of related PDF edit commands with one direct button and a small dropdown (D171).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PdfToolCluster {
+    Page,
+    Markup,
+    Objects,
 }
 
 /// The state of the image editor tab (item 18). The pixel operations come from `media::edit`; this keeps the
@@ -795,6 +797,7 @@ enum TabView {
     Canvas,
     ImageEditor,
     Ocr,
+    /// A read-only note reached through an ordinary link to a Markdown file on disk (D172).
     CrossVault,
     /// The native visual Mermaid editor (D164).
     MermaidEditor,
@@ -1518,6 +1521,12 @@ struct PdfPane {
     annotation_error: Option<String>,
     /// Whether the outline panel is showing (REQ-PDF-2).
     outline_open: bool,
+    /// Whether the form-field editor panel is showing (D170).
+    form_open: bool,
+    /// One text box per editable form field, with the field name it writes (D170).
+    form_inputs: Vec<(String, Entity<TextBox>)>,
+    /// What the last field write did, shown beside the boxes.
+    form_status: Option<String>,
 }
 
 impl PdfPane {
@@ -1536,6 +1545,9 @@ impl PdfPane {
             annotations: Vec::new(),
             annotation_error: None,
             outline_open: false,
+            form_open: false,
+            form_inputs: Vec::new(),
+            form_status: None,
         }
     }
 }
@@ -1652,6 +1664,8 @@ struct RootView {
     open_menu: Option<MenuId>,
     /// The right-click menu on an Outline row, if any (A3).
     context_menu: Option<ContextMenuState>,
+    /// The small dropdown open on a PDF toolbar cluster (D171).
+    pdf_tool_menu: Option<PdfToolCluster>,
     /// How long the keyboard must rest before autosave; configurable in Settings (item 6/28).
     autosave_ms: u64,
     /// The open version-history tab, while it is active (item 1).
@@ -1669,11 +1683,9 @@ struct RootView {
     canvas: CanvasState,
     image_editor: Option<ImageEditorState>,
     ocr: OcrState,
-    /// The read-only note opened from another vault (item 16). The session of the current vault is never
-    /// switched: the text is read straight from the other vault's file.
+    /// The read-only note opened through an ordinary file link (D172). The session of the current vault is
+    /// never switched: the text is read straight from the linked file.
     foreign_note: Option<ForeignNoteState>,
-    /// The aliases and roots of the other vaults that links may address (item 16).
-    vaults: VaultRegistry,
     /// The open diagram document while its tab is active (D151, D163, D164).
     diagram: Option<crate::diagramtab::DiagramState>,
     /// The Mermaid source text box (the source side of two-way sync).
@@ -2183,14 +2195,13 @@ impl RootView {
                     EditorEvent::RedoRequested => this.host_undo_redo(&source, true, cx),
                     EditorEvent::OpenWikiLink(target) => this.follow_wiki_link(target.as_ref(), cx),
                     EditorEvent::OpenLink(url) => {
-                        // Web addresses go to the system; a link to a note in the vault opens it.
+                        // Web addresses go to the system. Every other link is a path to a Markdown file:
+                        // inside this vault it opens normally, outside it opens read-only (D172).
                         let url: &str = url.as_ref();
                         if url.starts_with("http://") || url.starts_with("https://") {
                             cx.open_url(url);
-                        } else if url.ends_with(".md")
-                            && let Ok(vp) = VaultPath::new(url)
-                        {
-                            this.open_note(&vp, cx);
+                        } else {
+                            this.follow_file_link(url, cx);
                         }
                     }
                     _ => {}
@@ -2647,7 +2658,6 @@ impl RootView {
                     ("diagram.menu_drawio", |t, w, c| {
                         t.open_diagram_tab(DiagramDoc::Drawio, EXAMPLE_DRAWIO.to_string(), w, c)
                     }),
-                    ("menu.cross_vault", |t, w, c| t.open_cross_vault_tab(w, c)),
                 ],
             ),
             (
@@ -2726,6 +2736,95 @@ impl RootView {
             );
         }
         bar.into_any_element()
+    }
+
+    /// The small dropdown of one PDF toolbar group, painted last so it sits above the panes (D171).
+    fn pdf_tool_dropdown(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = self.palette;
+        let cluster = self.pdf_tool_menu?;
+        let (left, rows): (f32, Vec<(PdfEditOp, SharedString, &str)>) = match cluster {
+            PdfToolCluster::Page => (
+                470.0,
+                vec![
+                    (
+                        PdfEditOp::CropPage,
+                        self.msg("pdf.crop_page").into(),
+                        "pdf-tool-page-0",
+                    ),
+                    (
+                        PdfEditOp::CopyPages,
+                        self.msg("pdf.copy_pages").into(),
+                        "pdf-tool-page-1",
+                    ),
+                ],
+            ),
+            PdfToolCluster::Markup => (
+                683.0,
+                vec![
+                    (
+                        PdfEditOp::AddText,
+                        self.msg("pdf.add_text").into(),
+                        "pdf-tool-markup-0",
+                    ),
+                    (
+                        PdfEditOp::AddInk,
+                        self.msg("pdf.add_ink").into(),
+                        "pdf-tool-markup-1",
+                    ),
+                    (
+                        PdfEditOp::AddSquare,
+                        self.msg("pdf.add_square").into(),
+                        "pdf-tool-markup-2",
+                    ),
+                    (
+                        PdfEditOp::AddUnderline,
+                        self.msg("pdf.add_underline").into(),
+                        "pdf-tool-markup-3",
+                    ),
+                    (
+                        PdfEditOp::AddPopup,
+                        self.msg("pdf.add_popup").into(),
+                        "pdf-tool-markup-4",
+                    ),
+                ],
+            ),
+            PdfToolCluster::Objects => (
+                845.0,
+                vec![
+                    (
+                        PdfEditOp::DeleteAnnotation,
+                        self.msg("pdf.delete_annotation").into(),
+                        "pdf-tool-objects-0",
+                    ),
+                    (
+                        PdfEditOp::Attach,
+                        self.msg("pdf.attach").into(),
+                        "pdf-tool-objects-1",
+                    ),
+                    (
+                        PdfEditOp::Detach,
+                        self.msg("pdf.detach").into(),
+                        "pdf-tool-objects-2",
+                    ),
+                ],
+            ),
+        };
+        let mut column = div()
+            .id("pdf-tool-dropdown")
+            .absolute()
+            .left(px(left))
+            .top(px(268.))
+            .min_w(px(210.))
+            .flex()
+            .flex_col()
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(p.surface))
+            .shadow_lg();
+        for (op, label, id) in rows {
+            column = column.child(self.pdf_dropdown_row(op, label, SharedString::from(id), cx));
+        }
+        Some(column.into_any_element())
     }
 
     /// The open menu's dropdown, painted last so it is always on top of the panes (A2). Each row is a real action
@@ -3030,6 +3129,7 @@ impl RootView {
             formatting_open: true,
             open_menu: None,
             context_menu: None,
+            pdf_tool_menu: None,
             autosave_ms: crate::themepref::autosave_ms(),
             history: None,
             trash_state: None,
@@ -3041,7 +3141,6 @@ impl RootView {
             canvas: CanvasState::default(),
             image_editor: None,
             foreign_note: None,
-            vaults: VaultRegistry::load(),
             diagram: None,
             diagram_source_input: None,
             diagram_property_input: None,
@@ -5321,9 +5420,9 @@ impl RootView {
             .into_any_element()
     }
 
-    /// Open the cross-vault browser (item 16). It lists the other vaults and the notes in them, and opens a note
-    /// read-only when one is chosen. A wikilink such as `[[work:Ideas]]` opens the same tab directly.
-    fn open_cross_vault_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Open a tab that shows one read-only note reached through an ordinary file link (D172). There is no
+    /// vault registry or vault browser: the link is a path on disk, like any other Markdown link.
+    fn open_foreign_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tab().view == TabView::CrossVault {
             return;
         }
@@ -5342,38 +5441,23 @@ impl RootView {
             view: TabView::CrossVault,
             collapsed: BTreeSet::new(),
         });
-        self.log.event("cross-vault", "browser opened");
         cx.notify();
     }
 
-    /// Read a note from a registered vault and show it in the cross-vault tab (item 16). Nothing is written and
-    /// the current session is not changed; the file is read straight from the target vault's root.
-    fn open_foreign_note(
-        &mut self,
-        alias: &str,
-        relative: &std::path::Path,
-        absolute: &std::path::Path,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_cross_vault_tab(window, cx);
-        let (text, error) = match std::fs::read_to_string(absolute) {
+    /// Read a linked note straight from disk and show it read-only (D151, D172). Nothing is written and the
+    /// current vault's session, watcher and index are left alone.
+    fn open_foreign_note(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_foreign_tab(window, cx);
+        let (text, error) = match std::fs::read_to_string(&path) {
             Ok(text) => (text, None),
             Err(e) => (
                 self.msgf("crossvault.read_error", &[("error", &format!("{e}"))]),
                 Some(e.to_string()),
             ),
         };
-        self.log.event(
-            "cross-vault",
-            &format!("opened {alias}:{}", relative.display()),
-        );
-        self.foreign_note = Some(ForeignNoteState {
-            alias: alias.to_string(),
-            relative: relative.to_path_buf(),
-            absolute: absolute.to_path_buf(),
-            text,
-        });
+        self.log
+            .event("cross-vault", &format!("opened {}", path.display()));
+        self.foreign_note = Some(ForeignNoteState { path, text });
         if let Some(error) = error {
             self.status = error;
         }
@@ -5381,125 +5465,34 @@ impl RootView {
         cx.notify();
     }
 
-    /// The cross-vault browser: registered vaults on the left, notes in the selected vault, and the text of a
-    /// chosen foreign note on the right (item 16).
-    fn crossvault_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// The read-only view of one linked note: its path and text, with no editing controls (D172).
+    fn foreign_note_pane(&mut self, _cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        let aliases: Vec<String> = self.vaults.names().map(str::to_string).collect();
-        let selected = self
-            .foreign_note
-            .as_ref()
-            .map(|f| f.alias.clone())
-            .or_else(|| aliases.first().cloned());
-        let notes: Vec<(PathBuf, PathBuf)> = selected
-            .as_ref()
-            .map(|alias| self.vaults.notes(alias))
-            .unwrap_or_default();
-        let mut list = div()
-            .id("crossvault-list")
-            .w(px(280.))
-            .h_full()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p_3()
-            .border_r_1()
-            .border_color(rgb(p.border));
-        for alias in &aliases {
-            let active = selected.as_deref() == Some(alias.as_str());
-            let click_alias = alias.clone();
-            list = list.child(
-                div()
-                    .id(SharedString::from(format!("crossvault-alias-{alias}")))
-                    .px(px(8.))
-                    .py(px(4.))
-                    .cursor_pointer()
-                    .bg(if active {
-                        rgb(p.surface)
-                    } else {
-                        rgb(p.background)
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let first = this.vaults.notes(&click_alias).into_iter().next();
-                        if let Some((rel, abs)) = first {
-                            this.open_foreign_note(&click_alias, &rel, &abs, window, cx);
-                        } else {
-                            this.log
-                                .event("cross-vault", &format!("{click_alias}: no notes"));
-                            cx.notify();
-                        }
-                    }))
-                    .child(format!(
-                        "{}  {}",
-                        alias,
-                        self.vaults
-                            .get(alias)
-                            .map(|p| p.display().to_string())
-                            .unwrap_or_default()
-                    )),
-            );
-            if active {
-                for (rel, abs) in &notes {
-                    let (rel_c, abs_c) = (rel.clone(), abs.clone());
-                    let alias_c = alias.clone();
-                    list = list.child(
-                        div()
-                            .id(SharedString::from(format!(
-                                "crossvault-note-{}",
-                                rel.display()
-                            )))
-                            .pl(px(20.))
-                            .py(px(3.))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.open_foreign_note(&alias_c, &rel_c, &abs_c, window, cx);
-                            }))
-                            .child(rel.display().to_string()),
-                    );
-                }
-            }
-        }
-        if aliases.is_empty() {
-            list = list.child(
-                div()
-                    .text_color(rgb(p.muted))
-                    .child(self.msg("crossvault.howto")),
-            );
-        }
-        let right = if let Some(f) = self.foreign_note.as_ref() {
+        if let Some(f) = self.foreign_note.as_ref() {
             div()
+                .id("foreign-note-page")
                 .h_full()
                 .flex_1()
+                .overflow_y_scroll()
+                .p_6()
                 .flex()
                 .flex_col()
                 .gap_2()
-                .p_6()
-                .child(div().text_size(px(18.)).child(format!(
-                    "{}:{}",
-                    f.alias,
-                    f.relative.display()
-                )))
+                .child(div().text_size(px(18.)).child(f.path.display().to_string()))
                 .child(
                     div()
                         .text_color(rgb(p.muted))
-                        .child(f.absolute.display().to_string()),
+                        .child(self.msg("crossvault.title")),
                 )
                 .child(div().whitespace_normal().child(f.text.clone()))
+                .into_any_element()
         } else {
             div()
                 .flex_1()
                 .p_6()
                 .text_color(rgb(p.muted))
-                .child(self.msg("crossvault.select"))
-        };
-        div()
-            .flex()
-            .flex_1()
-            .size_full()
-            .child(list)
-            .child(right)
-            .into_any_element()
+                .into_any_element()
+        }
     }
 
     /// Run OCR on a vault image with the real `ocrs` engine (item 19). The two model files are supplied by the
@@ -8273,12 +8266,116 @@ impl RootView {
         cx.notify();
     }
 
+    /// One labelled command button in the grouped PDF toolbar (D171). Direct buttons and dropdown rows
+    /// both route through `pdf_edit`, so every command has the same log evidence.
+    fn pdf_edit_button(
+        &self,
+        op: PdfEditOp,
+        label: SharedString,
+        id: SharedString,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .id(id)
+            .flex_shrink_0()
+            .px(px(6.))
+            .py(px(2.))
+            .border_1()
+            .border_color(rgb(self.palette.border))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.pdf_edit(op, window, cx);
+            }))
+            .aria_label(label.clone())
+            .child(label)
+            .into_any_element()
+    }
+
+    /// The small chevron that opens one group's dropdown (D171).
+    fn pdf_cluster_chevron(
+        &self,
+        cluster: PdfToolCluster,
+        id: SharedString,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let glyph = icon("chevron-down").map_or("", |i| i.glyph);
+        div()
+            .id(id)
+            .flex_shrink_0()
+            .px(px(5.))
+            .py(px(2.))
+            .border_1()
+            .border_color(rgb(self.palette.border))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                this.log.event("click", &format!("pdf toolbar {cluster:?}"));
+                this.open_menu = None;
+                this.context_menu = None;
+                this.pdf_tool_menu = if this.pdf_tool_menu == Some(cluster) {
+                    None
+                } else {
+                    Some(cluster)
+                };
+                cx.notify();
+            }))
+            .child(glyph)
+            .into_any_element()
+    }
+
+    /// A row inside a toolbar dropdown. It closes the dropdown before running the command.
+    fn pdf_dropdown_row(
+        &self,
+        op: PdfEditOp,
+        label: SharedString,
+        id: SharedString,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .id(id)
+            .px(px(10.))
+            .py(px(5.))
+            .cursor_pointer()
+            .hover(|h| h.bg(rgb(self.palette.border)))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.pdf_tool_menu = None;
+                this.pdf_edit(op, window, cx);
+                cx.notify();
+            }))
+            .child(label)
+            .into_any_element()
+    }
+
+    /// Write one value into the open PDF and record what happened (D170).
+    fn pdf_apply_form_field(&mut self, name: &str, text: String, cx: &mut Context<Self>) {
+        let result = match self.pdf.as_mut() {
+            Some(pane) => {
+                let result = pane.view.set_form_field_value(name, &text);
+                if result.is_ok() {
+                    pane.images.clear();
+                }
+                result
+            }
+            None => Err(regolith_markdown_pdf_core::PdfError::Damaged(
+                "no PDF is open".to_string(),
+            )),
+        };
+        let status = match &result {
+            Ok(()) => format!("{name} = {text}"),
+            Err(e) => format!("{name}: {e:?}"),
+        };
+        if let Some(pane) = self.pdf.as_mut() {
+            pane.form_status = Some(status);
+        }
+        self.pdf_edit_result(&format!("set form field {name}"), result, cx);
+    }
+
     /// Perform one of the edit operations the PDFium API supports easily (D160). Each acts on the page in view.
-    fn pdf_edit(&mut self, op: PdfEditOp, cx: &mut Context<Self>) {
+    fn pdf_edit(&mut self, op: PdfEditOp, window: &mut Window, cx: &mut Context<Self>) {
         match op {
             PdfEditOp::Attach => return self.pdf_attach(cx),
             PdfEditOp::CopyPages => return self.pdf_copy_pages(cx),
             PdfEditOp::FormFields => {
+                // D170: show a real editor for the field values, not just a list of their names.
                 let fields = self
                     .pdf
                     .as_ref()
@@ -8295,6 +8392,40 @@ impl RootView {
                             .join(", ")
                     ),
                 );
+                let open = !self.pdf.as_ref().is_some_and(|p| p.form_open);
+                let mut inputs = Vec::new();
+                if open {
+                    for field in &fields {
+                        let name = field.name.clone();
+                        let value = field.value.clone();
+                        let input = cx.new(|cx| {
+                            let mut box_ = TextBox::new("Form field value", window, cx);
+                            box_.set_text(&value, cx);
+                            box_
+                        });
+                        let field_name = name.clone();
+                        cx.subscribe(
+                            &input,
+                            move |this: &mut RootView,
+                                  source: Entity<TextBox>,
+                                  event: &crate::textbox::TextBoxEvent,
+                                  cx| {
+                                if !matches!(event, crate::textbox::TextBoxEvent::Submit) {
+                                    return;
+                                }
+                                let text = source.read(cx).text(cx);
+                                this.pdf_apply_form_field(&field_name, text, cx);
+                            },
+                        )
+                        .detach();
+                        inputs.push((name, input));
+                    }
+                }
+                if let Some(pane) = self.pdf.as_mut() {
+                    pane.form_open = open;
+                    pane.form_inputs = inputs;
+                    pane.form_status = None;
+                }
                 cx.notify();
                 return;
             }
@@ -8545,6 +8676,8 @@ impl RootView {
         let outline_empty = self.msg("pdf.outline_empty");
         let remove_label = self.msg("pdf.annotation_delete");
         let edit_title_label = self.msg("pdf.edit_title");
+        let form_hint_label = self.msg("pdf.form_hint");
+        let form_set_label = self.msg("pdf.form_set");
         let edit_labels = [
             self.msg("pdf.delete_page"),
             self.msg("pdf.crop_page"),
@@ -8561,6 +8694,86 @@ impl RootView {
             self.msg("pdf.copy_pages"),
             self.msg("pdf.form_fields"),
         ];
+        // D171: a real toolbar — labelled buttons, a small chevron beside each group, and short
+        // dropdowns — instead of a flat wall of buttons or a separate Tools menu. All 14 commands
+        // stay reachable by mouse and keep their `pdf-edit <op>` log markers.
+        let mut edit_bar = div()
+            .id("pdf-edit-bar")
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .px(px(12.))
+            .py(px(3.))
+            .border_b_1()
+            .border_color(rgb(p.border));
+        let group = |name: SharedString| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(2.))
+                .px(px(4.))
+                .border_1()
+                .border_color(rgb(p.border))
+                .child(div().text_color(rgb(p.muted)).child(name))
+        };
+        edit_bar = edit_bar.child(div().text_color(rgb(p.muted)).child(edit_title_label));
+
+        // Page: delete directly; crop and copy in the dropdown.
+        let mut page = group(self.msg("pdf.page_group").into());
+        page = page.child(self.pdf_edit_button(
+            PdfEditOp::DeletePage,
+            SharedString::from(edit_labels[0].clone()),
+            SharedString::from(format!("pdf-edit-{:?}", PdfEditOp::DeletePage)),
+            cx,
+        ));
+        page = page.child(self.pdf_cluster_chevron(
+            PdfToolCluster::Page,
+            SharedString::from(format!("pdf-tool-{:?}-more", PdfToolCluster::Page)),
+            cx,
+        ));
+        edit_bar = edit_bar.child(page);
+
+        // Markup: highlight directly; the other five annotation kinds in the dropdown.
+        let mut markup = group(self.msg("pdf.markup_group").into());
+        markup = markup.child(self.pdf_edit_button(
+            PdfEditOp::AddHighlight,
+            SharedString::from(edit_labels[3].clone()),
+            SharedString::from(format!("pdf-edit-{:?}", PdfEditOp::AddHighlight)),
+            cx,
+        ));
+        markup = markup.child(self.pdf_cluster_chevron(
+            PdfToolCluster::Markup,
+            SharedString::from(format!("pdf-tool-{:?}-more", PdfToolCluster::Markup)),
+            cx,
+        ));
+        edit_bar = edit_bar.child(markup);
+
+        // Objects: flatten directly; delete annotation, attach and detach in the dropdown.
+        let mut objects = group(self.msg("pdf.objects_group").into());
+        objects = objects.child(self.pdf_edit_button(
+            PdfEditOp::Flatten,
+            SharedString::from(edit_labels[9].clone()),
+            SharedString::from(format!("pdf-edit-{:?}", PdfEditOp::Flatten)),
+            cx,
+        ));
+        objects = objects.child(self.pdf_cluster_chevron(
+            PdfToolCluster::Objects,
+            SharedString::from(format!("pdf-tool-{:?}-more", PdfToolCluster::Objects)),
+            cx,
+        ));
+        edit_bar = edit_bar.child(objects);
+
+        // Form fields toggles the field editor panel (D170).
+        edit_bar = edit_bar.child(self.pdf_edit_button(
+            PdfEditOp::FormFields,
+            SharedString::from(edit_labels[13].clone()),
+            SharedString::from(format!("pdf-edit-{:?}", PdfEditOp::FormFields)),
+            cx,
+        ));
+
         let Some(pane) = self.pdf.as_mut() else {
             return div().into_any_element();
         };
@@ -8782,64 +8995,6 @@ impl RootView {
                     .aria_label(close_label.clone())
                     .child(close_label),
             );
-        // The edit bar (item 17, D160): every PDFium edit the app supports, as a clickable control.
-        // Two explicit rows of seven: a single flex_wrap row silently dropped two buttons at 1280px.
-        let mut edit_bar = div()
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap_1()
-            .px(px(12.))
-            .py(px(3.))
-            .border_b_1()
-            .border_color(rgb(p.border));
-        let mut edit_row = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_1()
-            .child(edit_title_label);
-        for (index, (op, label)) in [
-            PdfEditOp::DeletePage,
-            PdfEditOp::CropPage,
-            PdfEditOp::AddText,
-            PdfEditOp::AddHighlight,
-            PdfEditOp::AddInk,
-            PdfEditOp::AddSquare,
-            PdfEditOp::AddUnderline,
-            PdfEditOp::AddPopup,
-            PdfEditOp::DeleteAnnotation,
-            PdfEditOp::Flatten,
-            PdfEditOp::Attach,
-            PdfEditOp::Detach,
-            PdfEditOp::CopyPages,
-            PdfEditOp::FormFields,
-        ]
-        .into_iter()
-        .zip(edit_labels)
-        .enumerate()
-        {
-            let id = format!("pdf-edit-{op:?}");
-            let button = div()
-                .id(id)
-                .flex_shrink_0()
-                .px(px(6.))
-                .py(px(2.))
-                .border_1()
-                .border_color(rgb(p.border))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    this.pdf_edit(op, cx);
-                }))
-                .aria_label(label.clone())
-                .child(label);
-            edit_row = edit_row.child(button);
-            if index % 7 == 6 {
-                edit_bar = edit_bar.child(edit_row);
-                edit_row = div().flex().flex_row().items_center().gap_1();
-            }
-        }
-        edit_bar = edit_bar.child(edit_row);
         // The Find bar (REQ-PDF-2): the text box, how many finds there are, and the two buttons that step through them.
         let find_bar: Option<Div> = if pane.find_open {
             pane.find.clone().map(|find| {
@@ -8911,6 +9066,64 @@ impl RootView {
                             .child(find_next_label.clone()),
                     )
             })
+        } else {
+            None
+        };
+        // D170: one text box per form field. Writing a value and pressing Enter changes the PDF in
+        // memory; "Save edited copy" is the existing way to write it to a new file.
+        let form_bar: Option<AnyElement> = if pane.form_open {
+            let mut bar = div()
+                .id("pdf-form-panel")
+                .flex()
+                .flex_col()
+                .gap_1()
+                .px(px(12.))
+                .py(px(4.))
+                .border_b_1()
+                .border_color(rgb(p.border))
+                .child(
+                    div()
+                        .text_color(rgb(p.muted))
+                        .child(form_hint_label.clone()),
+                );
+            for (name, input) in &pane.form_inputs {
+                let field_name = name.clone();
+                let field_input = input.clone();
+                let set_label = form_set_label.clone();
+                bar = bar.child(
+                    div()
+                        .id(SharedString::from(format!("pdf-form-row-{name}")))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(div().w(px(160.)).child(name.clone()))
+                        .child(
+                            div()
+                                .w(px(260.))
+                                .border_1()
+                                .border_color(rgb(p.border))
+                                .child(input.clone()),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("pdf-form-set-{name}")))
+                                .cursor_pointer()
+                                .px(px(6.))
+                                .border_1()
+                                .border_color(rgb(p.border))
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    let text = field_input.read(cx).text(cx);
+                                    this.pdf_apply_form_field(&field_name, text, cx);
+                                }))
+                                .child(set_label),
+                        ),
+                );
+            }
+            if let Some(status) = &pane.form_status {
+                bar = bar.child(div().child(status.clone()));
+            }
+            Some(bar.into_any_element())
         } else {
             None
         };
@@ -9156,6 +9369,7 @@ impl RootView {
             .child(header)
             .child(edit_bar)
             .children(find_bar)
+            .children(form_bar)
             .child(body)
             .into_any_element()
     }
@@ -11139,24 +11353,6 @@ impl RootView {
     }
 
     fn follow_wiki_link(&mut self, target: &str, cx: &mut Context<Self>) {
-        // Item 16: `[[alias:Note]]` addresses another registered vault. Its notes are read-only and never
-        // change this window's session. Unregistered aliases stay local so an ordinary `File: name.md`
-        // wikilink is unaffected.
-        if let Some((alias, note)) = crossvault::split_target(target, &self.vaults)
-            && let Some(root) = self.vaults.get(alias).map(PathBuf::from)
-            && let Some(abs) = crossvault::resolve_note(&root, note)
-        {
-            let rel = abs
-                .strip_prefix(&root)
-                .map(|p| p.to_path_buf())
-                .unwrap_or_else(|_| abs.clone());
-            self.deferred.push(Deferred::OpenForeignNote {
-                alias: alias.to_string(),
-                relative: rel,
-                absolute: abs,
-            });
-            return;
-        }
         let from = self
             .open_ref()
             .map(|o| o.path.clone())
@@ -11167,35 +11363,36 @@ impl RootView {
         let resolved = self.with_session(|s| s.resolve_link(&from, target));
         match resolved {
             Some(Resolution::Resolved(path)) => self.open_note(&path, cx),
-            _ => {
-                // D151: a link to a note in another vault is an ordinary link to a Markdown file on disk.
-                // The registry above still handles `alias:Note` links; this handles plain relative and file: links.
-                let absolute_from = self.vault_root.join(from.as_str());
-                if let Some(absolute) = crossvault::resolve_file_link(&absolute_from, target) {
-                    let relative = absolute
-                        .strip_prefix(&self.vault_root)
-                        .map(|p| p.to_path_buf())
-                        .unwrap_or_else(|_| {
-                            absolute
-                                .file_name()
-                                .map(PathBuf::from)
-                                .unwrap_or_else(|| absolute.clone())
-                        });
-                    self.log.event(
-                        "cross-vault",
-                        &format!("file link opened {}", absolute.display()),
-                    );
-                    self.deferred.push(Deferred::OpenForeignNote {
-                        alias: "file".to_string(),
-                        relative,
-                        absolute,
-                    });
-                } else {
-                    self.status = self.msgf("status.unresolved_link", &[("target", target)]);
-                }
-                cx.notify();
-            }
+            _ => self.follow_file_link(target, cx),
         }
+    }
+
+    /// Follow an ordinary link to a Markdown file (D172). A file inside this vault opens as a normal note;
+    /// one outside it opens as a read-only linked note. Nothing is written in either case.
+    fn follow_file_link(&mut self, target: &str, cx: &mut Context<Self>) {
+        let from = self
+            .open_ref()
+            .map(|o| o.path.clone())
+            .or_else(|| self.files.first().cloned());
+        let Some(from) = from else {
+            return;
+        };
+        let absolute_from = self.vault_root.join(from.as_str());
+        if let Some(absolute) = crossvault::resolve_file_link(&absolute_from, target) {
+            if let Ok(relative) = absolute.strip_prefix(&self.vault_root)
+                && let Ok(vp) = VaultPath::new(&relative.to_string_lossy())
+            {
+                self.open_note(&vp, cx);
+                return;
+            }
+            self.log
+                .event("cross-vault", &format!("opened {}", absolute.display()));
+            self.deferred
+                .push(Deferred::OpenForeignNote { path: absolute });
+        } else {
+            self.status = self.msgf("status.unresolved_link", &[("target", target)]);
+        }
+        cx.notify();
     }
 
     fn click_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -11247,11 +11444,7 @@ impl Render for RootView {
                         self.jump_to(offset, window, cx);
                     }
                 }
-                Deferred::OpenForeignNote {
-                    alias,
-                    relative,
-                    absolute,
-                } => self.open_foreign_note(&alias, &relative, &absolute, window, cx),
+                Deferred::OpenForeignNote { path } => self.open_foreign_note(path, window, cx),
                 Deferred::Command(id) => self.run_palette_command(&id, window, cx),
             }
         }
@@ -11516,7 +11709,7 @@ impl Render for RootView {
             TabView::Canvas => self.canvas_pane(cx),
             TabView::ImageEditor => self.image_editor_pane(cx),
             TabView::Ocr => self.ocr_pane(cx),
-            TabView::CrossVault => self.crossvault_pane(cx),
+            TabView::CrossVault => self.foreign_note_pane(cx),
             TabView::MermaidEditor | TabView::Excalidraw | TabView::Drawio => {
                 self.diagram_pane(window, cx)
             }
@@ -11562,10 +11755,13 @@ impl Render for RootView {
                 this.log
                     .event("key", &format!("{shown} held {}", ev.is_held));
                 if k.key.as_str() == "escape"
-                    && (this.context_menu.is_some() || this.open_menu.is_some())
+                    && (this.context_menu.is_some()
+                        || this.open_menu.is_some()
+                        || this.pdf_tool_menu.is_some())
                 {
                     this.context_menu = None;
                     this.open_menu = None;
+                    this.pdf_tool_menu = None;
                     cx.notify();
                     return;
                 }
@@ -11734,9 +11930,6 @@ impl Render for RootView {
             .on_action(cx.listener(|this, _: &OpenCanvas, window, cx| {
                 this.open_canvas_tab(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &OpenCrossVault, window, cx| {
-                this.open_cross_vault_tab(window, cx);
-            }))
             .on_action(cx.listener(|this, _: &OpenBases, window, cx| {
                 this.open_panel_tab(TabView::Bases, window, cx);
             }))
@@ -11854,6 +12047,7 @@ impl Render for RootView {
             // Last, so they paint above the panes (A2 menus, A3 context menu).
             .children(self.menu_dropdown(cx))
             .children(self.context_menu_overlay(window, cx))
+            .children(self.pdf_tool_dropdown(cx))
     }
 }
 
@@ -12035,7 +12229,6 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
                 KeyBinding::new("ctrl-alt-j", OpenTasks, None),
                 KeyBinding::new("ctrl-alt-shift-b", OpenBases, None),
                 KeyBinding::new("ctrl-alt-shift-c", OpenCanvas, None),
-                KeyBinding::new("ctrl-alt-v", OpenCrossVault, None),
                 KeyBinding::new("ctrl-alt-e", OpenTemplates, None),
                 KeyBinding::new("ctrl-alt-y", OpenProperties, None),
                 KeyBinding::new("ctrl-alt-d", OpenDailyNote, None),

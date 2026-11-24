@@ -385,78 +385,54 @@ pub(crate) fn ingest(bytes: &[u8], options: &IngestOptions) -> Result<Ingested, 
             orientation_applied: false,
         }),
         MediaKind::Raster(RasterFormat::Png) => {
+            // D178: saved images keep their full resolution. `max_long_edge` only affects rendered
+            // and cached thumbnails; it never changes the bytes stored in the vault.
+            // Decode to validate the whole file (a valid header with a broken IDAT is still damaged),
+            // but keep the original bytes: display copies are made separately by the thumbnail cache.
             let raster = png::decode(bytes)?;
-            let (tw, th) = target(raster.width, raster.height, options.max_long_edge);
-            let resized = (tw, th) != (raster.width, raster.height);
-            if !resized {
-                return Ok(Ingested {
-                    kind,
-                    bytes: bytes.to_vec(),
-                    width: raster.width,
-                    height: raster.height,
-                    format: Some(RasterFormat::Png),
-                    hash,
-                    resized: false,
-                    stripped_location: false,
-                    orientation_applied: false,
-                });
-            }
-            // Flat images stay lossless; there is no lossy encoder yet, so photographs do too `[A]`.
-            let small = resize(&raster, tw, th);
+            let (width, height) = (raster.width, raster.height);
             Ok(Ingested {
                 kind,
-                bytes: png::encode(&small),
-                width: tw,
-                height: th,
+                bytes: bytes.to_vec(),
+                width,
+                height,
                 format: Some(RasterFormat::Png),
                 hash,
-                resized: true,
+                resized: false,
                 stripped_location: false,
                 orientation_applied: false,
             })
         }
         MediaKind::Raster(RasterFormat::Jpeg) => {
             // D148: a photograph is read as JPEG but written as JPEG XL, at the configured quality.
-            // Re-encoding also applies the EXIF orientation and drops the location metadata.
+            // Re-encoding applies the EXIF orientation and drops the location metadata. D178: the
+            // pixel size is never reduced — the full-resolution raster is encoded.
             let raster = crate::photo::decode_jpeg_raster(bytes)?;
-            let (tw, th) = target(raster.width, raster.height, options.max_long_edge);
-            let resized = (tw, th) != (raster.width, raster.height);
-            let small = if resized {
-                resize(&raster, tw, th)
-            } else {
-                raster
-            };
+            let width = raster.width;
+            let height = raster.height;
             Ok(Ingested {
                 kind,
-                bytes: crate::jxl::encode_jpegxl(&small, options.lossy_quality)?,
-                width: tw,
-                height: th,
+                bytes: crate::jxl::encode_jpegxl(&raster, options.lossy_quality)?,
+                width,
+                height,
                 format: Some(RasterFormat::JpegXl),
                 hash,
-                resized,
+                resized: false,
                 stripped_location: true,
                 orientation_applied: crate::photo::jpeg_has_orientation(bytes),
             })
         }
         MediaKind::Raster(RasterFormat::JpegXl) => {
-            // Already the output format: keep the bytes when no resize is needed, and re-encode
-            // losslessly when it is.
+            // Already the output format: keep the original bytes and full resolution unchanged.
             let raster = crate::jxl::decode_jpegxl(bytes)?;
-            let (tw, th) = target(raster.width, raster.height, options.max_long_edge);
-            let resized = (tw, th) != (raster.width, raster.height);
-            let out = if resized {
-                crate::jxl::encode_jpegxl(&resize(&raster, tw, th), crate::jxl::LOSSLESS_QUALITY)?
-            } else {
-                bytes.to_vec()
-            };
             Ok(Ingested {
                 kind,
-                bytes: out,
-                width: tw,
-                height: th,
+                bytes: bytes.to_vec(),
+                width: raster.width,
+                height: raster.height,
                 format: Some(RasterFormat::JpegXl),
                 hash,
-                resized,
+                resized: false,
                 stripped_location: false,
                 orientation_applied: false,
             })

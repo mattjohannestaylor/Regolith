@@ -637,3 +637,52 @@ fn req_ocr_3_a_batch_of_one_runs_one_job_and_a_pause_runs_none() {
     x.resume();
     assert_eq!(x.run_batch().len(), 1, "one slot, one job");
 }
+
+// ---- REQ-OCR-3: measurement only, no budget (D152, D176) --------------------------------------------------------
+
+#[test]
+fn req_ocr_3_fake_backend_queue_throughput_is_measured_without_a_budget() {
+    use std::time::Instant;
+
+    // The real OCR CPU cost cannot be measured here: no `.rten` recognition models are installed.
+    // This records the honest headless proxy — queue throughput with the fake engine — and says so.
+    const JOBS: usize = 60;
+    let files: Vec<(String, Vec<u8>)> = (0..JOBS)
+        .map(|i| (format!("f{i:03}.png"), format!("word{i}").into_bytes()))
+        .collect();
+    let refs: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(p, b)| (p.as_str(), b.as_slice()))
+        .collect();
+    let (b, calls) = backends(&refs, "measure", false);
+    let mut opts = on();
+    opts.concurrency = 3;
+    let mut x = new_extractor(opts, b).expect("extractor");
+    for (path, _) in &files {
+        x.enqueue(&vp(path), SourceKind::Image, Priority::Background);
+    }
+    let start = Instant::now();
+    let mut events = Vec::new();
+    while events.len() < JOBS {
+        let batch = x.run_batch();
+        assert!(!batch.is_empty(), "the queue drains");
+        events.extend(batch);
+    }
+    let elapsed = start.elapsed();
+    let jobs_per_s = JOBS as f64 / elapsed.as_secs_f64();
+    let engine_calls = calls.load(Ordering::SeqCst);
+    println!(
+        "REQ-OCR-3 measured: {JOBS} fake-OCR image jobs at concurrency 3 in {:.3}s => {jobs_per_s:.0} jobs/s; progress={:?}; engine calls={engine_calls}; no threshold is asserted (queue cost, not OCR CPU)",
+        elapsed.as_secs_f64(),
+        x.progress()
+    );
+    assert_eq!(events.len(), JOBS);
+    assert!(
+        events
+            .iter()
+            .all(|e| matches!(e.outcome, JobOutcome::Done(TextSource::Ocr)))
+    );
+    assert_eq!(x.progress().done, JOBS);
+    assert_eq!(engine_calls, JOBS);
+    assert!(jobs_per_s.is_finite() && jobs_per_s > 0.0);
+}

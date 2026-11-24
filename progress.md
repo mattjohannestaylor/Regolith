@@ -512,7 +512,7 @@ mouse click and by its keyboard route, with a screenshot and app log kept for ea
 59. **PDF**: open, zoom, page navigation, find with real hits, outline click, add/remove highlight with the sidecar
     checked, print through the folder dialog, rotate, save a copy, follow a link, copy selected text, password
     prompt, and the clear broken-app error when PDFium is missing. Every new editing operation from item 5.
-60. **Diagram views**: open, edit, drag nodes and edges, change properties, two-way sync to source text, export SVG
+60. **Diagram views**: open, edit, select nodes and edges, change properties, two-way sync to source text, export SVG
     and PNG, switch away and back with no loss; draw.io and Excalidraw embedded in notes as well as standalone.
 61. **Mouse-only paths**: drag tabs between panes, resize panes, right-click every context target, every button in
     every view, query row and task checkbox clicks, drag cards on Canvas.
@@ -595,6 +595,22 @@ The model crates are finished and committed; this is the remaining visible work 
 
 ## Work log (unattended run)
 
+- **2026-11-24, all nine decisions implemented and tested (D170–D178):** the owner accepted the recommendations
+  except item 2 (a separate Tools menu was rejected in favour of a properly designed toolbar) and item 7(a) (no
+  Mermaid dragging at all). Implemented: a real PDF form-field panel with text boxes, a Set button and Enter-to-apply,
+  writing through PDFium and saving into a real PDF copy (new XTEST `pdf_form_fields_are_edited_and_saved`, fixture
+  `fixtures/pdf-corpus/text_form.pdf`); a grouped PDF toolbar with direct buttons, sub-buttons and small dropdowns
+  replacing the flat 14-button bar (`every_pdf_edit_button_is_reachable_by_mouse` clicks every command); removal of
+  the cross-vault registry, browser, menu item and key, leaving ordinary file links that open a read-only tab
+  (`cross_vault_links_open_a_note_from_another_vault` rewritten and passing), plus an explicit opt-in migration tool
+  `scripts/migrate_cross_vault_links.py` with five tests; no destructive image resizing on ingest or batch
+  compression — saved images keep full resolution, display copies may be smaller (D178); JXL stays raster-only
+  with a test that SVG is never rasterized; six withdrawn-budget stubs replaced by real measurement tests with no
+  thresholds (D176), their generator entries removed; committed `.pyc` files untracked and ignored (D177). The XTEST
+  harness now clears old screenshots and logs before each capture (a stale log had made one toolbar XTEST pass
+  falsely) and all 34 serialized XTESTs pass. Final main block `Logs/20261124-065847/`: 1407 passed, 6 pending
+  stubs, 0 real failures, 0 build errors; both clippy runs, both checks, arch, licences, screenshots and Python
+  suites pass.
 - **2026-11-24, final state of the unattended run:** on commit `fa2df71` the complete main verification block passes
   (`Logs/20261124-042754/`: fmt, both clippy runs, both checks, the workspace tests, `check_arch.py` 25 crates,
   `check-licenses.sh` ok, screenshots 2 passed, both Python suites ok; `test_summary.py`: 1399 passed, 12 pending
@@ -707,43 +723,30 @@ The model crates are finished and committed; this is the remaining visible work 
   `cargo check -p regolith-markdown-pdf-core --features pdfium` exit 0. No PDFium library is present in this
   container, so the real-backend editing path is compiled but not exercised; the contract tests use fakes.
 
-## Open decisions for the owner (queued, do not block work)
+## Decisions for the owner — all answered 2026-11-24, now being implemented
 
-1. **PDF form-field GUI.** The operations are implemented and behind the trait, but the window currently only lists
-   field names. A. Keep it as a list plus API and document how to fill fields; B. Add a dedicated field editor with
-   text boxes; C. Drop form-field editing from scope. **Recommendation: B** if you want "full and complete" editing.
-2. **PDF edit bar layout.** A. One row of 14 labelled buttons (current); B. Group them under a Tools menu; C. Both.
-   **Recommendation: C** — buttons are easy to drive in tests, a menu is easier to read at small window sizes.
-3. **Cross-vault links (D151).** The registry-based implementation is built and working. D151 says simplify to an
-   ordinary link to a Markdown file on disk. A. Replace it now; B. Keep the registry and treat D151 as satisfied by
-   the link behaviour; C. Support both. **Recommendation: A** to follow the decision, but it changes working code.
-4. **JPEG XL scope (D148, D166).** The agent removed ordinary JPEG output, kept JPEG decoding, and kept flat-image
-   PNG/WebP because D148 says "for photographs" and D89 still needs lossless WebP. A. Confirm that reading; B. Make
-   JXL the output for every image, including flat ones. **Recommendation: A** — converting a diagram to a lossy
-   format would be wrong. The `jpegxl` feature is now on by default so a default build really can output photos.
-5. **JPEG XL build on the owner's machine.** The feature is on by default and builds libjxl from source, needing
-   cmake, a C++ compiler and a working `ld`. This container's `/usr/bin/ld` is a dangling symlink (worked around with
-   `/workspace/tmp/jxl-ld/with-ld.sh`). A. Confirm cmake/C++ are available on the Fedora machine; B. Prefer a system
-   libjxl if one is installed. **Recommendation: A** — no system libjxl exists here, so vendored is required.
-6. **Mermaid editor breadth (D164, D167).** Visual node/edge source edits work for flowchart, the only Mermaid shape
-   with stable node ids in source. The other 22 kinds parse, hit-test and export but have no visual node/edge editor.
-   A. Build per-kind visual editors for all 23 kinds; B. Ship flowchart visual editing with the other 22 rendered and
-   editable through source plus property panels; C. Dropping kinds. **Recommendation: B** — "all diagram kinds" is met
-   by rendering and source editing; per-kind visual editors are a much larger separate scope. Flowchart-first is the
-   default while the app is being finished.
-7. **Mermaid drag positions and parser.** (a) Mermaid source has no absolute coordinates: should dragging a node be
-   view-only state, or be written back as source hints? **Recommendation: view-only** — do not change the user's source
-   by dragging. (b) The model uses the renderer's strict parser, which can reject sources an older non-strict parser
-   accepted. A. Keep strict and report errors; B. Fall back to the non-strict parser. **Recommendation: A** — a clear
-   error is better than silently changing a note.
-8. **The withdrawn-budget stubs (D152).** `req_ed_9`, `req_grph_3`, `req_grph_7`, `req_win_10`, `req_ocr_3` and
-   `req_pdf_8` fail on purpose against speed/memory targets the owner withdrew in D152. A. Replace each with a
-   measurement test that records a real number but asserts no threshold; B. Delete the stubs and record that their
-   contracts were withdrawn; C. Keep them failing until further notice. **Recommendation: A** — it keeps a real,
-   useful test and makes the suite honest without reintroducing a budget the owner rejected. Not done yet, because
-   rule 11 forbids changing a test just to get green without a recorded decision; this is that decision request.
-9. **Repository tracks compiled Python bytecode.** `scripts/__pycache__/*.pyc` are committed, and `.gitignore` does not
-   exclude `__pycache__`. AGENTS.md says to flag tracking problems rather than fix them. A. Add the ignore rule and
-   untrack the `.pyc` files; B. Leave as-is. **Recommendation: A** — they are generated artifacts; the new
-   `check_tree_clean.py` produced another one.
+The owner accepted every recommendation except items 2 and 7(a), and added a hard rule about image resizing. The
+resolutions are D170 to D178 in `CHANGELOG.md`; the text below is kept as the record of the questions asked.
+
+1. **PDF form-field GUI — RESOLVED: B (D170).** Build a real field editor with text boxes.
+2. **PDF edit bar layout — RESOLVED: D171.** The separate Tools menu is rejected. A properly designed toolbar with
+   buttons, sub-buttons and small dropdowns, like an office suite, keeps all 14 commands reachable by mouse.
+3. **Cross-vault links (D151) — RESOLVED: A (D172).** Remove the `alias:Note` registry and browser; ordinary links
+   to Markdown files on disk only. Convert existing alias links with an explicit, opt-in migration tool; the app
+   never silently writes notes (INV-NOWRITE). This supersedes D169's "support both".
+4. **JPEG XL scope (D148, D166) — RESOLVED: A (D173).** JXL for raster photographs only; flat raster stays
+   PNG/WebP, JPEG still opens, and SVG is never rasterized or converted to JXL.
+5. **JPEG XL build on the owner's machine — RESOLVED: A (D174).** Leave the encoder building from source. Plain-language
+   explanation of "photo saving" given to the owner: decode JPEG to pixels, apply EXIF rotation, drop GPS, write `.jxl`.
+6. **Mermaid editor breadth (D164, D167) — RESOLVED: B (D175).** Flowchart visual node/edge editing; all other kinds
+   drawn, hit-tested for properties and edited through the source with two-way sync.
+7. **Mermaid drag positions and parser — RESOLVED: (a) neither, no drag at all (D175); (b) A, strict parser.**
+   Mermaid auto-spaces layouts; dragging is removed entirely and never writes positions into source. Strict parsing
+   with a clear error stays.
+8. **The withdrawn-budget stubs (D152) — RESOLVED: A (D176).** Replace all six failing stubs with real measurement
+   tests that record numbers and assert no threshold; delete the stubs honestly.
+9. **Repository tracks compiled Python bytecode — RESOLVED: A (D177).** Add `__pycache__/` and `*.pyc` to
+   `.gitignore`, untrack the committed `.pyc` files.
+10. **No destructive image resizing — NEW HARD RULE (D178).** Saved images keep full resolution; the window may
+    render a smaller version. Remove the automatic resize on ingest and batch compression. Never rasterize SVG.
 

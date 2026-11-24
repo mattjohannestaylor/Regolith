@@ -3202,12 +3202,10 @@ fn req_qry_14_query_cards_have_list_table_and_count_roles_with_labels() {
 
 // ---- REQ-VLT-16: cross-vault links (item 16) ---------------------------------------------------------------
 
-/// A link addressed to a registered alias resolves inside that vault and reads the target without touching the
-/// current vault. Ambiguous names are not guessed, and an unregistered alias stays local.
+/// D172: there is no vault registry. A link to a note in another vault is an ordinary link to a Markdown
+/// file on disk, and the target is read without writing to either note.
 #[test]
-fn req_vlt_16_cross_vault_links_resolve_and_open_read_only() {
-    use regolith_markdown_app_ui::crossvault::{self, VaultRegistry};
-
+fn req_vlt_16_a_link_to_a_note_in_another_vault_is_an_ordinary_file_link() {
     let base = std::path::PathBuf::from("/workspace/tmp")
         .join(format!("regolith-req-vlt-16-{}", std::process::id()));
     let other = base.join("other");
@@ -3215,37 +3213,27 @@ fn req_vlt_16_cross_vault_links_resolve_and_open_read_only() {
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&other).unwrap();
     std::fs::create_dir_all(&current).unwrap();
-    std::fs::write(current.join("Note.md"), "[[other:Friend]]\n").unwrap();
+    let source = "see [Friend](../other/Friend.md)\n";
+    std::fs::write(current.join("Note.md"), source).unwrap();
     std::fs::write(other.join("Friend.md"), "# Friend\n\nFrom another vault.\n").unwrap();
 
-    let vaults = VaultRegistry::from_specs(&[&format!("other={}", other.display())]);
-    assert_eq!(
-        crossvault::split_target("other:Friend", &vaults),
-        Some(("other", "Friend"))
-    );
-    assert_eq!(crossvault::split_target("local:Friend", &vaults), None);
-
+    let from = current.join("Note.md");
     let target =
-        crossvault::resolve_note(&other, "Friend").expect("resolve the other vault's note");
+        regolith_markdown_app_ui::crossvault::resolve_file_link(&from, "../other/Friend.md")
+            .expect("the ordinary file link resolves");
     assert_eq!(target, other.join("Friend.md"));
     let text = std::fs::read_to_string(&target).unwrap();
     assert!(text.contains("From another vault."));
-    // The link resolved by reading only: the source note is unchanged.
+    // Following a link reads only: neither note was rewritten.
+    assert_eq!(std::fs::read_to_string(&from).unwrap(), source);
     assert_eq!(
-        std::fs::read_to_string(current.join("Note.md")).unwrap(),
-        "[[other:Friend]]\n"
+        std::fs::read_to_string(other.join("Friend.md")).unwrap(),
+        "# Friend\n\nFrom another vault.\n"
     );
-
-    std::fs::create_dir_all(other.join("dup")).unwrap();
-    std::fs::write(other.join("dup/Friend.md"), "duplicate\n").unwrap();
+    // The retired `alias:Note` address is no longer a cross-vault address.
     assert_eq!(
-        crossvault::resolve_note(&other, "dup/Friend.md"),
-        Some(other.join("dup/Friend.md")),
-        "an exact relative path still wins"
-    );
-    assert_eq!(
-        crossvault::resolve_note(&other, "Friend.md"),
-        Some(other.join("Friend.md"))
+        regolith_markdown_app_ui::crossvault::resolve_file_link(&from, "other:Friend"),
+        None
     );
     let _ = std::fs::remove_dir_all(&base);
 }

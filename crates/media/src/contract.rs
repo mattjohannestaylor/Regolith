@@ -94,8 +94,9 @@ pub fn detect_kind(file_name: &str, bytes: &[u8]) -> MediaKind {
 
 // ---- sizes and policy ------------------------------------------------------------------------------
 
-/// The size after the resize step (REQ-IMG-1 step 3): the long edge becomes `max_long_edge`, the
-/// aspect ratio is kept, nothing is ever enlarged, and no side drops below 1. Pure.
+/// The size of a *rendered or cached* copy: the long edge becomes `max_long_edge`, the aspect ratio
+/// is kept, nothing is ever enlarged, and no side drops below 1. Pure. Under D178 this is a display
+/// setting only — the saved image is never resized to this size.
 pub fn target_size(width: u32, height: u32, max_long_edge: u32) -> (u32, u32) {
     crate::ops::target(width, height, max_long_edge)
 }
@@ -251,7 +252,7 @@ pub fn find_duplicate<'a>(existing: &'a [(String, String)], hash: &str) -> Optio
 /// Pipeline settings (REQ-IMG-1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IngestOptions {
-    /// Longest side after resizing. Default 2560.
+    /// Longest side for a *display* copy. Default 2560. Under D178 this never changes the saved image.
     pub max_long_edge: u32,
     /// Quality for lossy output, 1 to 100. Default 82.
     pub lossy_quality: u8,
@@ -284,7 +285,8 @@ pub struct Ingested {
     pub format: Option<RasterFormat>,
     /// Hash of the original input bytes (see [`content_hash`]), so the same paste is found again.
     pub hash: String,
-    /// The image was made smaller.
+    /// The image was made smaller. Always `false` after ingest under D178; the image editor can set
+    /// it when the user explicitly asks for a resize.
     pub resized: bool,
     /// Location metadata was removed.
     pub stripped_location: bool,
@@ -292,8 +294,9 @@ pub struct Ingested {
     pub orientation_applied: bool,
 }
 
-/// Run decode, orientation, resize and encode on one input (REQ-IMG-1). Flat images stay lossless
-/// (PNG); photographs are encoded as JPEG XL, lossy at `lossy_quality` (100 is lossless, D148).
+/// Run decode, orientation and encode on one input (REQ-IMG-1). Saved images are never resized (D178):
+/// use [`target_size`] for a smaller *rendered* copy. Flat images stay lossless (PNG); photographs are
+/// encoded as JPEG XL, lossy at `lossy_quality` (100 is lossless, D148).
 /// Ordinary JPEG output is gone: a JPEG is still read, but never written. SVG is returned byte for
 /// byte. Unsupported formats (HEIC) are `Unsupported`; damaged input is `Decode`. With the `jpegxl`
 /// feature absent, encoding a photograph reports `Unsupported` rather than writing another format.

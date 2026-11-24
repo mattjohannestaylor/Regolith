@@ -2081,3 +2081,46 @@ fn req_task_5_a_session_lists_the_saved_view_files_by_name_and_none_when_there_a
     assert_eq!(names, vec!["today", "week"], "name order, .toml only");
     assert_eq!(files[0].text, "limit = 3\n");
 }
+
+// ---- REQ-WIN-10: measurement only, no budget (D152, D176) -------------------------------------------------------
+
+/// Resident set size in KiB on Linux; `None` elsewhere (no dependency, no budget).
+fn rss_kib() -> Option<u64> {
+    let s = std::fs::read_to_string("/proc/self/status").ok()?;
+    s.lines()
+        .find(|l| l.starts_with("VmRSS:"))
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|v| v.parse().ok())
+}
+
+#[test]
+fn req_win_10_window_and_session_counts_and_open_time_are_measured_without_a_budget() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n")]);
+    let first = open(&mut e, &dir);
+    let start = Instant::now();
+    for count in 1..=5 {
+        if count > 1 {
+            e.ws.new_window(first.session).expect("another window");
+        }
+        let s = e.ws.stats();
+        println!(
+            "REQ-WIN-10 measured: windows={count}, sessions={}, watchers={}, indexes={}, elapsed={:.3}ms, rss={}; no threshold is asserted",
+            s.sessions,
+            s.watchers,
+            s.indexes,
+            start.elapsed().as_secs_f64() * 1.0e3,
+            rss_kib()
+                .map(|k| format!("{k} KiB"))
+                .unwrap_or_else(|| "n/a (not Linux)".into())
+        );
+        assert_eq!(s.windows, count, "the count matches the windows opened");
+        assert!(s.sessions == 1 && s.watchers >= 1 && s.indexes >= 1);
+    }
+    let end = e.ws.stats();
+    assert_eq!(
+        (end.sessions, end.windows, end.watchers, end.indexes),
+        (1, 5, 1, 1)
+    );
+    assert!(start.elapsed().as_nanos() > 0);
+}

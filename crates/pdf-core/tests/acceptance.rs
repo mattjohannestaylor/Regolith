@@ -990,3 +990,41 @@ fn req_pdf_2_every_edit_operation_sits_behind_the_backend_trait() {
     assert_eq!(full.form_field_values()[0].value, "old");
     full.set_form_field_value("name", "new").expect("sets");
 }
+
+// ---- REQ-PDF-8: measurement only, no budget (D152, D176) --------------------------------------------------------
+
+#[test]
+fn req_pdf_8_virtualization_and_page_cache_arithmetic_is_measured_without_a_budget() {
+    use std::time::Instant;
+
+    // Headless arithmetic only: scrolling a real 1,000-page PDF needs a backend and a window.
+    let heights = vec![800.0_f32; 1_000];
+    let capacity = 8 * 1024 * 1024usize;
+    let mut cache = new_page_cache(capacity);
+    const STEPS: u32 = 200;
+    let mut visible_total = 0usize;
+    let start = Instant::now();
+    for step in 0..STEPS {
+        let range = visible_pages(&heights, 10.0, step as f32 * 5_000.0, 900.0, 2);
+        assert!(range.start <= range.end && range.end <= 1_000);
+        visible_total += range.len();
+        for page in range {
+            cache.put(key(page as u32 + 1), image(64 * 1024));
+        }
+        let _ = cache.get(key(step + 1));
+    }
+    let elapsed = start.elapsed();
+    let us_per_step = elapsed.as_secs_f64() * 1.0e6 / f64::from(STEPS);
+    println!(
+        "REQ-PDF-8 measured: 1,000 pages, {STEPS} scroll steps, {visible_total} visible-page puts in {:.3}ms ({us_per_step:.1}us/step); cache holds {} pages / {} bytes of {capacity}; no threshold is asserted",
+        elapsed.as_secs_f64() * 1.0e3,
+        cache.len(),
+        cache.bytes()
+    );
+    assert!(
+        cache.bytes() <= capacity,
+        "capacity is a contract invariant, not a budget"
+    );
+    assert!(!cache.is_empty() && visible_total > 0);
+    assert!(us_per_step.is_finite() && us_per_step > 0.0);
+}

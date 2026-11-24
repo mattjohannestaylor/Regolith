@@ -87,8 +87,9 @@ continue the log that used to live in `DECISIONS.md`.
   (a) The editor must cover **all diagram kinds the Rust renderer supports** (owner refined option C on
   2026-11-24). That is the renderer's 23 kinds: flowchart, sequence, class, state, ER, pie, XY chart, quadrant,
   Sankey, Gantt, timeline, journey, Kanban, C4, block, architecture, requirement, mindmap, gitGraph, ZenUML,
-  packet, radar and treemap. Kinds Mermaid.js supports but this renderer does not are out of scope. Node-and-edge
-  dragging applies to graph-shaped diagrams; chart-shaped ones need their own visual controls.
+  packet, radar and treemap. Kinds Mermaid.js supports but this renderer does not are out of scope. The
+  dragging sentence here was superseded by D175: Mermaid lays itself out automatically and dragging is not
+  offered at all; click-to-select and property panels remain.
   (b) "Full and complete" means visual editing with live two-way sync to the Mermaid source, property editors for
   shapes, labels and line styles, and export to SVG
   and PNG (owner chose option B; Mermify's presets, share links and glassmorphic styling were not chosen). The
@@ -115,8 +116,9 @@ continue the log that used to live in `DECISIONS.md`.
 - Decision D167 (agent, 2026-11-24): The native Mermaid editor model in `crates/mermaid-editor` uses the renderer's
   strict parser. Visual node/edge source edits are implemented for flowchart/graph, the only shape with stable node
   ids in Mermaid source; the other 22 kinds parse, hit-test and export but return a clear `Unsupported` error for
-  visual node/edge edits until per-kind editors exist. Drag positions are picked but not yet written back to source,
-  since Mermaid has no absolute coordinates. The owner must decide (a) whether per-kind editors for all 23 kinds are
+  visual node/edge edits until per-kind editors exist. The drag sentence below was written before the code: no
+  drag was ever implemented — Mermaid computes its own layout and the editor offers click-to-select only (D175).
+  The owner must decide (a) whether per-kind editors for all 23 kinds are
   required by D164's "all diagram kinds", (b) whether drag positions are view-only or source hints, and (c) whether
   the strict parser may reject older sources. These are queued in `progress.md`; work continues on the default of
   flowchart-first visual editing with all kinds parseable and exportable.
@@ -130,7 +132,54 @@ continue the log that used to live in `DECISIONS.md`.
   links, because removing the registry would break an existing acceptance test and working links. The owner's strict
   replacement (option A) is still open in `progress.md` decision 3; the agent chose to support both. Also: the
   formatting bar starts visible so the window looks unchanged, and its key/menu toggle hides it; custom theme files
-  live beside `settings.toml` in the state folder, not in the vault.
+  live beside `settings.toml` in the state folder, not in the vault. Superseded by D172 for cross-vault links.
+
+The owner answered the nine queued decisions on 2026-11-24 with "unless stated otherwise your recommendation is
+accepted", and overrode three of them. Those answers are recorded here before any code is changed, so each edit can
+be checked against them.
+
+- Decision D170 (owner, 2026-11-24): item 1, option B. Add a real PDF form-field editor: a panel with an entry for
+  each field that writes the value through the existing PDFium-backed `set_form_field_value` and saves it into a
+  copy. A list of names alone is not usable editing. (Accepted recommendation.)
+- Decision D171 (owner, 2026-11-24): item 2, **not** option C. The owner rejected the separate Tools menu as the
+  lazy way out: "a properly designed toolbar with buttons, subbuttons, and small dropdowns can accomplish this
+  perfectly just like every other office suite". The PDF edit controls must be organised into a real toolbar with
+  grouped buttons and small dropdowns, like an office suite; every command stays reachable by mouse. No separate
+  menu is added merely to hide controls at small window sizes. This supersedes the two-row flat bar recorded in the
+  work log and the "one row of 14" wording in `progress.md`.
+- Decision D172 (owner, 2026-11-24): item 3, option A. Remove the `alias:Note` vault registry and the cross-vault
+  browser; a note in another vault is reached by an ordinary link to a Markdown file on disk, as D151 said. Existing
+  alias links get a one-time conversion. The conversion is an explicit, reviewable migration tool, not a silent
+  rewrite by the running app: the app never writes to a note the user did not edit (INV-NOWRITE). Ordinary relative,
+  absolute and `file:` links and read-only opening stay. This supersedes D169's "support both".
+- Decision D173 (owner, 2026-11-24): item 4, option A, with the owner's clarification "make sure you mean RASTER
+  images only. Don't go rasterizing svg files." JPEG XL is the output format for raster photographs only. Existing
+  JPEG files still open, flat raster images stay PNG/WebP, and SVG (including Mermaid, Excalidraw and draw.io
+  output) is never converted to JXL or rasterized for photo output. The batch planner already skips `.svg` with the
+  reason "SVG is a vector image"; this keeps that rule and adds a test for it.
+- Decision D174 (owner, 2026-11-24): item 5, option A. Leave the JPEG XL encoder building from source; the owner's
+  Fedora machine is expected to have `cmake`, a C++ compiler and a working `ld`. The agent explained in plain
+  language what "photo saving" means: a JPEG photo is decoded to pixels, its EXIF rotation applied and location
+  removed, then written as a `.jxl` file (`crates/media/src/ops.rs` `ingest`, JPEG branch). No second build path
+  for a system libjxl is added.
+- Decision D175 (owner, 2026-11-24): items 6 and 7. Item 6, option B: flowcharts keep visual node/edge editing; the
+  other 22 kinds are drawn, hit-tested for properties, and edited through the Mermaid source with two-way sync.
+  Item 7(a), **neither** A nor B: "don't start dragging mermaid diagrams they auto space obviously" — remove
+  dragging entirely; Mermaid lays out the diagram itself and the user's source text is never rewritten by a drag.
+  Item 7(b) was not overridden: keep the renderer's strict parser and report errors clearly (the accepted
+  recommendation). This supersedes the drag positions in D167.
+- Decision D176 (owner, 2026-11-24): item 8, option A. D152 withdrew all speed and memory budgets. Replace each of
+  the six deliberately failing `acceptance_pending` stubs (`req_ed_9`, `req_grph_3`, `req_grph_7`, `req_win_10`,
+  `req_ocr_3`, `req_pdf_8`) with a real test that records an actual measured number and asserts no threshold. The
+  stubs are deleted when their replacements land; the pending count drops by six honestly.
+- Decision D177 (owner, 2026-11-24): item 9, option A. Add `__pycache__/` and `*.pyc` to `.gitignore` and untrack
+  the committed bytecode files. They are generated artifacts and make every script run dirty the tree.
+- Decision D178 (owner, 2026-11-24): **never destructively resize any image.** The automatic resize on ingest and
+  batch compression (`crates/media/src/ops.rs` `target`/`ingest`, default `max_long_edge` 2560 in `contract.rs`)
+  is removed: saved images keep their full original resolution. Rendered size and saved size do not have to match
+  for large images — the window may draw a scaled-down version, but that is display-only. This changes the earlier
+  resize step (REQ-IMG-1 step 3) and supersedes it for saved images. An explicit resize the user chooses in the
+  image editor remains an explicit action. No SVG is ever rasterized for photo output (D173).
 
 ## 0.4.0 - 2026-11-22
 

@@ -544,7 +544,8 @@ fn pdf_editing_rotates_a_page_and_saves_a_real_copy() {
     assert!(out.join("pdf-rotated.png").is_file());
 }
 
-/// Cross-vault links open a note from a registered second vault in a visible, read-only tab (item 16).
+/// D172: an ordinary Markdown link opens a note from another vault in a visible, read-only tab. No
+/// registry, no key binding and no environment variable are involved.
 #[test]
 fn cross_vault_links_open_a_note_from_another_vault() {
     // One compositor and one X seat: parallel captures click into each other's windows.
@@ -558,11 +559,6 @@ fn cross_vault_links_open_a_note_from_another_vault() {
         "build the window binary first (see the test above)"
     );
     let out = out_dir().with_file_name("x11-screenshots-crossvault");
-    let other = root.join("test-vault-other");
-    assert!(
-        other.join("Friend.md").is_file(),
-        "the other-vault fixture is missing"
-    );
     let mut command = Command::new("python3");
     command.args([
         root.join("scripts/x11_capture.py").as_os_str(),
@@ -578,7 +574,6 @@ fn cross_vault_links_open_a_note_from_another_vault() {
     if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
         command.env("XDOTOOL_BIN", xdotool);
     }
-    command.env("REGOLITH_VAULTS", format!("other={}", other.display()));
     let run = command
         .current_dir(&root)
         .output()
@@ -596,7 +591,7 @@ fn cross_vault_links_open_a_note_from_another_vault() {
         .collect();
     assert!(
         logs.iter()
-            .any(|log| log.contains("cross-vault opened other:Friend.md")),
+            .any(|log| log.contains("cross-vault opened ") && log.contains("other/Friend.md")),
         "missing cross-vault navigation: {logs:?}"
     );
     assert!(out.join("cv-note-open.png").is_file());
@@ -1079,7 +1074,67 @@ fn every_formatting_button_is_reachable_by_mouse() {
     assert!(out.join("format-last.png").is_file());
 }
 
-/// D160: every control in the two-row PDF edit bar is reachable by mouse and leaves a log line.
+/// D170: the form-field panel writes a real value through PDFium and the edited copy can be saved.
+#[test]
+fn pdf_form_fields_are_edited_and_saved() {
+    let _turn = take_turn();
+    let root = root();
+    let pdfium = std::env::var("REGOLITH_PDFIUM").expect("set REGOLITH_PDFIUM to libpdfium.so");
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(app.is_file(), "build the window binary first");
+    let out = out_dir().with_file_name("x11-screenshots-pdf-form");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "pdf-form".as_ref(),
+        "--pdfium".as_ref(),
+        Path::new(&pdfium).as_os_str(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the form-field capture failed");
+    let edited = std::fs::read(out.join("form-edited.pdf")).expect("the saved PDF copy");
+    assert!(edited.starts_with(b"%PDF-"), "the copy is a real PDF");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    for marker in [
+        "pdf-edit form fields: Text Box",
+        "pdf-edit set form field Text Box",
+        "pdf      saved edited copy form-edited.pdf",
+    ] {
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
+    assert!(out.join("form-panel.png").is_file());
+    assert!(out.join("form-set.png").is_file());
+}
+
+/// D160/D171: every command in the grouped PDF toolbar — direct buttons and dropdown rows — is
+/// reachable by mouse and leaves a log line.
 /// The two file-picker buttons log only when a path is chosen, so the test checks the twelve that
 /// act on the open document and keeps the captured dialog frames for the other two.
 #[test]

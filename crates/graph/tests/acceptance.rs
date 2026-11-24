@@ -626,3 +626,90 @@ fn req_grph_7_above_the_node_limit_the_default_hides_ghosts_attachments_and_tags
     let (_, notice) = apply_large_graph_default(&Filter::default(), 12_000, LARGE_GRAPH_NODES);
     assert!(notice.expect("notice").hidden.is_empty());
 }
+
+// ---- REQ-GRPH-3 / 7: measurements only, no budget (D152, D176) ---------------------------------------------------
+
+#[test]
+fn req_grph_3_layout_step_time_at_small_node_counts_is_measured_without_a_budget() {
+    use std::time::Instant;
+
+    for &n in &[50usize, 100, 150, 300] {
+        let data = ring_with_chords(n);
+        let mut layout = new_layout(&data, None, &LayoutOptions::default());
+        let _ = layout.step(); // warm-up, excluded from the measurement
+        const ROUNDS: u32 = 20;
+        let mut max_move_sum = 0.0f64;
+        let start = Instant::now();
+        for _ in 0..ROUNDS {
+            let step = layout.step();
+            assert!(step.max_move.is_finite(), "a finite force step");
+            max_move_sum += f64::from(step.max_move);
+        }
+        let elapsed = start.elapsed();
+        let us_per_step = elapsed.as_secs_f64() * 1.0e6 / f64::from(ROUNDS);
+        println!(
+            "REQ-GRPH-3 measured: n={n}, {ROUNDS} steps in {:.3}ms => {us_per_step:.1}us/step; no threshold is asserted",
+            elapsed.as_secs_f64() * 1.0e3
+        );
+        assert_eq!(layout.positions().len(), n);
+        assert!(us_per_step.is_finite() && us_per_step > 0.0 && max_move_sum.is_finite());
+    }
+}
+
+#[test]
+fn req_grph_7_cached_first_frame_setup_time_is_measured_without_a_budget() {
+    use std::time::Instant;
+
+    let nodes: Vec<Node> = (0..10_000)
+        .map(|i| Node {
+            id: format!("n{i}.md"),
+            kind: NodeKind::Note,
+            label: format!("n{i}"),
+            tags: vec![],
+        })
+        .collect();
+    let edges: Vec<Edge> = (0..50_000)
+        .map(|i| Edge {
+            from: nodes[i % 10_000].id.clone(),
+            to: nodes[(i * 7 + 1) % 10_000].id.clone(),
+            kind: EdgeKind::Wikilink,
+        })
+        .collect();
+    let data = GraphData { nodes, edges };
+    let cached: Positions = data
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            let v = i as f32 * 0.01;
+            (n.id.clone(), Point { x: v, y: -v })
+        })
+        .collect();
+
+    let start = Instant::now();
+    let text = positions_to_text(&cached);
+    let restored = positions_from_text(&text);
+    let layout = new_layout(&data, Some(&restored), &LayoutOptions::default());
+    let first_frame = layout.positions();
+    let elapsed = start.elapsed();
+
+    println!(
+        "REQ-GRPH-7 measured: {} nodes / {} edges, {} bytes of cached text, first frame from cache in {:.3}ms ({} positions); no threshold is asserted",
+        data.nodes.len(),
+        data.edges.len(),
+        text.len(),
+        elapsed.as_secs_f64() * 1.0e3,
+        first_frame.len()
+    );
+    assert_eq!(
+        first_frame, restored,
+        "the first frame is the cache exactly"
+    );
+    assert_eq!(first_frame.len(), 10_000);
+    assert!(
+        first_frame
+            .iter()
+            .all(|(_, p)| p.x.is_finite() && p.y.is_finite())
+    );
+    assert!(elapsed.as_nanos() > 0);
+}

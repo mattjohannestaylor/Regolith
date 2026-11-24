@@ -297,3 +297,41 @@ fn req_ed_8_the_engine_is_handed_the_shown_lines_and_the_selection_as_plain_posi
         "Reading mode says the note cannot be changed"
     );
 }
+
+// ---- REQ-ED-9: measurement only, no budget (D152, D176) ----------------------------------------------------------
+
+#[test]
+fn req_ed_9_access_tree_and_spell_throughput_is_measured_without_a_budget() {
+    use std::time::Instant;
+
+    let text = (0..200)
+        .map(|i| format!("# Heading {i}\n\nPlain *em* text with teh and words.\n"))
+        .collect::<String>();
+    let mut editor = new_editor(&text);
+    editor.set_mode(EditorMode::LivePreview);
+
+    const ROUNDS: u32 = 50;
+    let mut first_len: Option<usize> = None;
+    let mut lines = 0usize;
+    let mut issues = 0usize;
+    let start = Instant::now();
+    for _ in 0..ROUNDS {
+        let tree = access_tree(&*editor);
+        match first_len {
+            None => first_len = Some(tree.lines.len()),
+            Some(n) => assert_eq!(tree.lines.len(), n, "the same note gives the same tree"),
+        }
+        lines += tree.lines.len();
+        issues += spell_issues(&*editor, &Teh).len();
+    }
+    let elapsed = start.elapsed();
+    let rounds_per_s = f64::from(ROUNDS) / elapsed.as_secs_f64();
+    println!(
+        "REQ-ED-9 measured: {ROUNDS} access_tree+spell rounds over {} bytes, {lines} tree lines, {issues} spell issues in {:.3}s ({rounds_per_s:.0} rounds/s); no threshold is asserted",
+        text.len(),
+        elapsed.as_secs_f64()
+    );
+    assert!(first_len.unwrap_or(0) > 0 && lines == ROUNDS as usize * first_len.unwrap());
+    assert!(elapsed.as_nanos() > 0 && issues > 0);
+    assert!(rounds_per_s.is_finite() && rounds_per_s > 0.0);
+}

@@ -119,9 +119,8 @@ def app_environment(sway_env: dict, display: str, state_dir: pathlib.Path, pdfiu
     env.pop("WAYLAND_SOCKET", None)
     if pdfium:
         env["REGOLITH_PDFIUM"] = pdfium
-    # Item 16: the harness may register other vaults for a cross-vault link scenario.
-    if "REGOLITH_VAULTS" in os.environ:
-        env["REGOLITH_VAULTS"] = os.environ["REGOLITH_VAULTS"]
+    # D172: there is no vault registry. Other vaults are reached by ordinary file links, so no
+    # REGOLITH_VAULTS environment variable is passed to the app.
     return env
 
 
@@ -263,41 +262,65 @@ SCENARIOS: dict[str, list[str]] = {
     # buttons come last so a dialog cannot swallow the other operations.
     "pdf-edit-all": [
         "wait:3=pdf-open",
-        "click:355,246=delete-page",
+        "click:410,247=delete-page",
         "wait:1=page-deleted",
-        "click:466,246=crop-page",
+        "click:477,247=page-more",
+        "click:500,309=crop-page",
         "wait:1=page-cropped",
-        "click:560,246=add-text",
-        "wait:1=text-added",
-        "click:663,246=add-highlight",
+        "click:615,247=add-highlight",
         "wait:1=highlight-added",
-        "click:762,246=add-ink",
+        "click:690,247=markup-more",
+        "click:713,308=add-text",
+        "wait:1=text-added",
+        "click:690,247=markup-more-2",
+        "click:713,345=add-ink",
         "wait:1=ink-added",
-        "click:852,246=add-square",
+        "click:690,247=markup-more-3",
+        "click:713,380=add-square",
         "wait:1=square-added",
-        "click:968,246=add-underline",
+        "click:690,247=markup-more-4",
+        "click:713,416=add-underline",
         "wait:1=underline-added",
-        "click:328,283=add-popup",
+        "click:690,247=markup-more-5",
+        "click:713,452=add-popup",
         "wait:1=popup-added",
-        "click:454,283=delete-annotation",
-        "wait:1=annotation-deleted",
-        "click:562,283=flatten",
+        "click:808,247=flatten",
         "wait:1=flattened",
-        "click:768,283=detach",
+        "click:852,247=objects-more",
+        "click:875,309=delete-annotation",
+        "wait:1=annotation-deleted",
+        "click:852,247=objects-more-2",
+        "click:875,380=detach",
         "wait:1=detach-attempted",
-        "click:1009,283=form-fields",
+        "click:927,247=form-fields",
         "wait:1=fields-listed",
-        "click:644,283=attach-file",
+        "click:852,247=objects-more-3",
+        "click:875,344=attach-file",
         "wait:1=attach-dialog",
-        "click:900,283=copy-pages",
+        "click:477,247=page-more-2",
+        "click:500,344=copy-pages",
         "wait:1=copy-dialog",
     ],
-    # Cross-vault links (item 16): open the browser, then a note from the registered other vault.
+
+    # D170: open the form-field editor on a PDF that really has a field, type a value and save a copy.
+    "pdf-form": [
+        "wait:3=pdf-form-open",
+        "click:927,247=form-fields",
+        "wait:2=form-panel",
+        "click:500,320=form-input",
+        "type:Typed value=form-typed",
+        "key:Return=form-submitted",
+        "wait:2=form-set",
+        "click:724,319=form-set-button",
+        "wait:1=form-set-clicked",
+        "click:729,170=save-copy",
+        "wait:2=form-saved",
+    ],
+    # D172: an ordinary Markdown link opens a read-only note from another vault. The harness seeds
+    # a note with the link and a second vault beside the copied one.
     "crossvault": [
         "wait:2=cv-before",
-        "key:ctrl+alt+v=cv-open",
-        "wait:2=cv-browser",
-        "click:330,237=cv-note-click",
+        "click:320,216=cv-note-click",
         "wait:2=cv-note-open",
     ],
     # OCR (item 19): read a text fixture with the real ocrs engine; the harness sets REGOLITH_OCR_DET/REC.
@@ -627,6 +650,24 @@ def run_capture_locked(args) -> dict:
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
                 )
+            if args.scenario == "crossvault":
+                # D172: the second vault is just a folder on disk; the link is an ordinary relative path.
+                other = scratch_dir / "other"
+                other.mkdir(parents=True, exist_ok=True)
+                (other / "Friend.md").write_text(
+                    "# Friend\n\nFrom another vault.\n", encoding="utf-8"
+                )
+                (work_vault / "LinkNote.md").write_text(
+                    "[Friend](../other/Friend.md)\n", encoding="utf-8"
+                )
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[tab]]\npath = "LinkNote.md"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
             if args.scenario in ("diagram", "diagram-lower"):
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
@@ -715,13 +756,18 @@ def run_capture_locked(args) -> dict:
                     "# Callout demo\n",
                     encoding="utf-8",
                 )
-            if args.scenario in ("pdf", "pdf-tools", "pdf-edit", "pdf-edit-all", "callouts", "image-editor", "ocr"):
+            if args.scenario in ("pdf", "pdf-form", "pdf-tools", "pdf-edit", "pdf-edit-all", "callouts", "image-editor", "ocr"):
                 # Seed a saved tab so the PDF/note opens without a pointer; selections = "0:0" puts the
                 # caret on the first line. Only the PDF scenarios open a PDF: REGOLITH_PDFIUM may be set for
                 # the whole test process, and every other scenario must still start on a note.
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
-                if args.scenario in ("pdf-tools", "pdf-edit", "pdf-edit-all"):
+                if args.scenario == "pdf-form":
+                    source = ROOT / "fixtures/pdf-corpus/text_form.pdf"
+                    (work_vault / "attachments").mkdir(exist_ok=True)
+                    shutil.copyfile(source, work_vault / "attachments" / "form.pdf")
+                    path = "attachments/form.pdf"
+                elif args.scenario in ("pdf-tools", "pdf-edit", "pdf-edit-all"):
                     path = "attachments/pages.pdf"
                 elif args.scenario == "pdf":
                     path = "attachments/sample.pdf"
@@ -737,7 +783,15 @@ def run_capture_locked(args) -> dict:
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
                 )
+            # Start every capture from a clean slate. A stale log from an earlier run could make a
+            # log-marker assertion pass even when this run clicked nothing (found during the D171 pass).
+            for old in out.glob("*.png"):
+                old.unlink()
             app_log = out / "app-log"
+            if app_log.exists():
+                for old in app_log.iterdir():
+                    if old.is_file():
+                        old.unlink()
             app_log.mkdir(exist_ok=True)
             with wayland.HeadlessSway(sway_bin, scratch_dir / "runtime", out) as sway:
                 display = xwayland_display(sway.run, xdotool)
@@ -873,15 +927,16 @@ def run_capture_locked(args) -> dict:
                                 _, name, seconds = action
                                 time.sleep(float(seconds))
                             shot(name)
-                        if args.scenario == "pdf-edit":
-                            # Item 17: keep the file the app actually wrote, not just a screenshot of the rotation.
-                            edited = work_vault / "pages-edited.pdf"
+                        if args.scenario in ("pdf-edit", "pdf-form"):
+                            # Item 17 / D170: keep the file the app actually wrote, not just a screenshot.
+                            name = "pages-edited.pdf" if args.scenario == "pdf-edit" else "form-edited.pdf"
+                            edited = work_vault / name
                             if not edited.is_file():
                                 raise RuntimeError("the app did not write the edited PDF copy")
                             data = edited.read_bytes()
                             if not data.startswith(b"%PDF-"):
                                 raise RuntimeError("the edited copy is not a PDF")
-                            (out / "pages-edited.pdf").write_bytes(data)
+                            (out / name).write_bytes(data)
                             print(f"edited PDF: {len(data)} bytes, header {data[:8]!r}", flush=True)
                         if args.scenario == "image-editor":
                             # D148: keep the actual JPEG XL file the app wrote, not just a screenshot.
