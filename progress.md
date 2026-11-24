@@ -635,11 +635,12 @@ The model crates are finished and committed; this is the remaining visible work 
   through `save_bytes`, and retired the stale `req_pdf_2` stub (form-field editing is implemented). Verified:
   `REGOLITH_PDFIUM=/workspace/tmp/lib/libpdfium.so cargo test -p regolith-markdown-pdf-core --features pdfium
   --test pdfium_edit` 1 passed (`Logs/20261124-012248/`).
-- **2026-11-24, JPEG XL GUI gap found (item 7):** the JXL codec and photo ingest (`media::ingest`) are done and
-  tested, but no window code calls them: `app-ui` only uses `media` for the image editor and PNG thumbnails. So a
-  user cannot yet produce a `.jxl` from the app. Wire `media::ingest`/compress into the attachment and image-editor
-  save paths and capture it before calling D148 visible. The user guide was not changed to claim a feature that
-  is not in the window yet.
+- **2026-11-24, JPEG XL GUI (item 7, D148):** the earlier gap is closed. Added a **Save as JPEG XL** button to the
+  image editor; it encodes the current raster with `media::encode_jpegxl` at quality 90 and writes `<stem>-edited.jxl`
+  to the vault. Acceptance `req_img_6_the_image_editor_can_write_a_jpeg_xl_copy` and the XTEST
+  `image_editor_applies_real_pixel_operations` pass; the harness checks the file's JXL magic bytes and keeps the
+  real 5151-byte file (`Logs/review/diagrams/jxl/`, `swatch-edited.jxl` visible in the file tree of
+  `save-jxl-done.png`). The user guide now describes it.
 - **2026-11-24, licence and advisory check (D168):** installed `cargo-deny` 0.22.0; `scripts/check-licenses.sh`
   initially failed on RUSTSEC-2026-0592 in `url` 2.5.8, fixed by upgrading the lockfile to 2.5.9 with
   `cargo update -p url --precise 2.5.9`. Full result: `advisories ok, bans ok, licenses ok, sources ok`

@@ -46,7 +46,7 @@ These are not in the original 31-item ticket. They are tracked in `progress.md` 
 
 | Decision | Scope | State |
 |---|---|---|
-| D148 | JPEG XL is the only photo output; JPEG still decodes | DONE in `media`, on by default; 42 acceptance tests pass. Licence and build findings in D166. GUI wiring pending: no window code calls `media::ingest`, so a user cannot yet produce a `.jxl` from the app. |
+| D148 | JPEG XL is the only photo output; JPEG still decodes | DONE in `media` (on by default, 42 acceptance tests) and visible in the window: the image editor's **Save as JPEG XL** writes a real `.jxl` file, verified by magic bytes in the XTEST (`Logs/review/diagrams/jxl/`). Licence and build findings in D166. Automatic ingest of an imported JPEG still lives only in `media`, not a UI flow. |
 | D149 | Read-only editor view | IN PROGRESS with the GUI work; formatted and plain-text views already exist. |
 | D150 | Individual colours and theme files | IN PROGRESS with the GUI work; presets and accents already exist. |
 | D151 | Monthly notes | IN PROGRESS with the GUI work; daily and weekly exist. |
