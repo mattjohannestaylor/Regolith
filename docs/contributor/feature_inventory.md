@@ -47,26 +47,26 @@ These are not in the original 31-item ticket. They are tracked in `progress.md` 
 | Decision | Scope | State |
 |---|---|---|
 | D148 | JPEG XL is the only photo output; JPEG still decodes | DONE in `media` (on by default, 42 acceptance tests) and visible in the window: the image editor's **Save as JPEG XL** writes a real `.jxl` file, verified by magic bytes in the XTEST (`Logs/review/diagrams/jxl/`). Licence and build findings in D166. Automatic ingest of an imported JPEG still lives only in `media`, not a UI flow. |
-| D149 | Read-only editor view | IN PROGRESS with the GUI work; formatted and plain-text views already exist. |
-| D150 | Individual colours and theme files | IN PROGRESS with the GUI work; presets and accents already exist. |
-| D151 | Monthly notes | IN PROGRESS with the GUI work; daily and weekly exist. |
+| D149 | Read-only editor view | DONE. `ctrl-alt-m` cycles live preview → source → reading; the XTEST `the_editor_reaches_the_read_only_mode_by_key` shows the status-bar reason and the app log. Evidence in `Logs/review/features/reading-mode/`. |
+| D150 | Individual colours and theme files | DONE. The Settings page edits every colour token and loads a theme file; `settings_edits_an_individual_colour` applies `#ff5500` with real clicks and a screenshot. Evidence in `Logs/review/features/colours/`. |
+| D151 | Monthly notes | DONE. `ctrl-alt-shift-m` opens `Monthly/2026-11.md`; XTEST `monthly_note_opens_a_dated_document`. Evidence in `Logs/review/features/monthly/`. |
 | D151 | Canvas and Bases in scope | DONE (items 12 and 13). |
-| D151/D163 | draw.io and Excalidraw in notes and as tabs | Core viewer DONE in `diagram-view` (6 acceptance tests) and standalone tabs DONE: `Excalidraw` / `draw.io` views with SVG rendering and export, XTEST `native_excalidraw_view_opens_and_exports` / `native_drawio_view_opens_and_exports`. Embedding inside note bodies is still pending. D165 replaced the `excalidraw-image` dependency because it embeds a JavaScript engine. |
+| D151/D163 | draw.io and Excalidraw in notes and as tabs | DONE. `diagram-view` converts both formats in pure Rust (8 acceptance tests); standalone `Excalidraw` / `draw.io` tabs render and export (XTESTs `native_excalidraw_view_opens_and_exports` / `native_drawio_view_opens_and_exports`). Fences of kind `excalidraw` and `drawio` are drawn as native SVG cards inside notes (`req_dgm_7_c`, XTEST `excalidraw_and_drawio_fences_are_drawn_as_cards`). D165 replaced the `excalidraw-image` dependency because it embeds a JavaScript engine. |
 | D159 | No silent PDF backend fallback | DONE: PDFium required, clear broken-app error when missing. |
-| D160 | Full PDFium editing | DONE in core/viewer, GUI evidence pending. |
+| D160 | Full PDFium editing | DONE, with GUI evidence: the 14-button edit bar and a real saved copy are exercised by `pdf_editing_rotates_a_page_and_saves_a_real_copy` and `pdf_view_has_navigation_zoom_find_outline_and_highlight`. |
 | D164 | Full native visual Mermaid editor | Model DONE in `mermaid-editor` (22 tests) and the GPUI view is live: hit-testable nodes/edges, Add node, Add edge, Delete node, direction, source and property boxes with two-way sync, SVG/PNG export. XTEST `native_mermaid_editor_opens_and_edits_a_diagram` passes with screenshots and app logs. Flowchart has visual node/edge edits; the other 22 kinds parse/hit-test/export but need per-kind editors (open decision 6). |
 | D152 | No fixed speed/memory budgets | Budget clauses withdrawn; the measurement stubs remain until the owner decides how to close them. |
 
 ## Summary
 
-- **Visible, tested in the window:** 1–14, 15, 16, 18, 19, 20–26 (26 items), plus D148 output and D159.
-- **Partially delivered:** 17 (GUI evidence), 27, 28, 30 (the remaining clauses need a real desktop, hosted CI or a reference corpus), plus D149–D151 and D164 (core done, GUI pending).
-- **Not implemented:** none of 12–19 remain wholly unimplemented; 17 is partial.
+- **Visible, tested in the window:** 1–14, 15, 16, 18, 19, 20–26 (26 items), plus D148 output, D149–D151, D159, D160, D163 and the D164 native editor.
+- **Partially delivered:** 17 (full PDFium editing is implemented; the form-field GUI is an open owner decision), 27, 28, 30 — the remaining clauses need a real desktop, hosted CI or a reference corpus. D164's visual node/edge editing covers flowchart; the other 22 Mermaid kinds parse, hit-test and export but have no per-kind visual editor (open decision 6).
+- **Not implemented:** none of 12–19 remain wholly unimplemented; 17 is partial only in its form-field GUI.
 - **Deliberately failing stubs kept, not weakened:** `req_ed_9`, `req_ocr_2`, `req_ocr_3`,
   `req_grph_3`, `req_grph_7`, `req_draw_1`, `req_img_4`, `req_pdf_1`, `req_pdf_8`,
   `req_vlt_8`, `req_win_10`, `req_win_11`. `req_pdf_2` was retired when its form-field clause was implemented;
   `req_dgm_1` was replaced by the real vector-card test and `REQ-DGM-6` is being built.
 
-The GUI is **not** review-ready (D155): item 3 needs the owner's visual sign-off, the partial items
-need a real desktop or reference corpus, and the new scope above is still landing. This document will
-be updated as work lands.
+The GUI is **not** review-ready (D155): the owner has not done the whole-app visual pass, the partial items
+need a real desktop or reference corpus, and nine owner decisions in `progress.md` are still open. All locally
+possible code and GUI evidence is in place; `Logs/20261124-024640/` holds the final passing verification block.
