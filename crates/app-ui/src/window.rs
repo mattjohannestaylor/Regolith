@@ -8782,17 +8782,23 @@ impl RootView {
                     .child(close_label),
             );
         // The edit bar (item 17, D160): every PDFium edit the app supports, as a clickable control.
+        // Two explicit rows of seven: a single flex_wrap row silently dropped two buttons at 1280px.
         let mut edit_bar = div()
             .flex()
-            .flex_row()
-            .items_center()
+            .flex_col()
+            .items_start()
             .gap_1()
             .px(px(12.))
             .py(px(3.))
             .border_b_1()
-            .border_color(rgb(p.border))
+            .border_color(rgb(p.border));
+        let mut edit_row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
             .child(edit_title_label);
-        for (op, label) in [
+        for (index, (op, label)) in [
             PdfEditOp::DeletePage,
             PdfEditOp::CropPage,
             PdfEditOp::AddText,
@@ -8810,23 +8816,29 @@ impl RootView {
         ]
         .into_iter()
         .zip(edit_labels)
+        .enumerate()
         {
             let id = format!("pdf-edit-{op:?}");
-            edit_bar = edit_bar.child(
-                div()
-                    .id(id)
-                    .px(px(6.))
-                    .py(px(2.))
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.pdf_edit(op, cx);
-                    }))
-                    .aria_label(label.clone())
-                    .child(label),
-            );
+            let button = div()
+                .id(id)
+                .flex_shrink_0()
+                .px(px(6.))
+                .py(px(2.))
+                .border_1()
+                .border_color(rgb(p.border))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.pdf_edit(op, cx);
+                }))
+                .aria_label(label.clone())
+                .child(label);
+            edit_row = edit_row.child(button);
+            if index % 7 == 6 {
+                edit_bar = edit_bar.child(edit_row);
+                edit_row = div().flex().flex_row().items_center().gap_1();
+            }
         }
+        edit_bar = edit_bar.child(edit_row);
         // The Find bar (REQ-PDF-2): the text box, how many finds there are, and the two buttons that step through them.
         let find_bar: Option<Div> = if pane.find_open {
             pane.find.clone().map(|find| {

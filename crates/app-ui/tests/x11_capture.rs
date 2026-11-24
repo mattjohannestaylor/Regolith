@@ -685,6 +685,26 @@ fn image_editor_applies_real_pixel_operations() {
         "image    drew Line",
         "image    applied undo",
         "image    saved a JPEG XL copy",
+        // Item 26: the rest of the toolbar, each driven by a real click (and a drag for a tool).
+        "image    applied rotate-15",
+        "image    applied flip-v",
+        "image    applied half",
+        "image    tool Rectangle",
+        "image    drew Rectangle",
+        "image    tool Ellipse",
+        "image    drew Ellipse",
+        "image    tool Pen",
+        "image    drew Pen",
+        "image    tool Highlighter",
+        "image    drew Highlighter",
+        "image    tool Soften",
+        "image    drew Soften",
+        "image    tool Pixelate",
+        "image    drew Pixelate",
+        "image    tool Marker",
+        "image    drew Marker",
+        "image    applied redo",
+        "image    saved a copy",
     ] {
         assert!(
             logs.iter().any(|log| log.contains(marker)),
@@ -692,6 +712,21 @@ fn image_editor_applies_real_pixel_operations() {
         );
     }
     assert!(out.join("line-drawn.png").is_file());
+    for png in [
+        "rotated-left.png",
+        "flipped-v.png",
+        "halved.png",
+        "drew-rectangle.png",
+        "drew-ellipse.png",
+        "drew-pen.png",
+        "drew-highlighter.png",
+        "drew-soften.png",
+        "drew-pixelate.png",
+        "drew-marker.png",
+        "copy-saved.png",
+    ] {
+        assert!(out.join(png).is_file(), "missing screenshot {png}");
+    }
     let jxl = std::fs::read(out.join("swatch-edited.jxl")).expect("the JPEG XL file the app wrote");
     assert!(
         jxl.starts_with(b"\xff\x0a") || jxl.get(4..8) == Some(b"JXL "),
@@ -897,6 +932,77 @@ fn mermaid_fences_are_drawn_as_vector_cards() {
     );
     assert!(run.status.success(), "the diagram capture failed");
     assert!(out.join("diagram-card.png").is_file());
+}
+
+/// D160: every control in the two-row PDF edit bar is reachable by mouse and leaves a log line.
+/// The two file-picker buttons log only when a path is chosen, so the test checks the twelve that
+/// act on the open document and keeps the captured dialog frames for the other two.
+#[test]
+fn every_pdf_edit_button_is_reachable_by_mouse() {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(app.is_file(), "build the window binary first");
+    let out = out_dir().with_file_name("x11-screenshots-pdf-edit-all");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "pdf-edit-all".as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the pdf-edit-all capture failed");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    for marker in [
+        "pdf-edit delete page",
+        "pdf-edit crop page",
+        "pdf-edit add free text",
+        "pdf-edit add highlight",
+        "pdf-edit add ink",
+        "pdf-edit add square",
+        "pdf-edit add underline",
+        "pdf-edit add popup",
+        "pdf-edit delete annotation",
+        "pdf-edit flatten annotations",
+        "pdf-edit delete attachment",
+        "pdf-edit form fields:",
+    ] {
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
+    for png in [
+        "page-deleted.png",
+        "flattened.png",
+        "fields-listed.png",
+        "attach-dialog.png",
+        "copy-dialog.png",
+    ] {
+        assert!(out.join(png).is_file(), "missing screenshot {png}");
+    }
 }
 
 /// D151/D163/D165: the Excalidraw and draw.io fences further down a note are drawn as native SVG

@@ -233,10 +233,44 @@ SCENARIOS: dict[str, list[str]] = {
     # PDF editing (item 17): rotate the visible page and save an edited copy to the vault.
     "pdf-edit": [
         "wait:3=pdf-open",
-        "click:490,170=rotate-page",
+        # Coordinates from the 1280x720 capture: Rotate page and Save edited copy are in the header.
+        "click:504,170=rotate-page",
         "wait:2=pdf-rotated",
-        "click:580,170=save-copy",
+        "click:630,170=save-copy",
         "wait:2=pdf-saved",
+    ],
+    # D160: every button of the two-row PDF edit bar, driven by real clicks. The two file-picker
+    # buttons come last so a dialog cannot swallow the other operations.
+    "pdf-edit-all": [
+        "wait:3=pdf-open",
+        "click:355,209=delete-page",
+        "wait:1=page-deleted",
+        "click:466,209=crop-page",
+        "wait:1=page-cropped",
+        "click:560,209=add-text",
+        "wait:1=text-added",
+        "click:663,209=add-highlight",
+        "wait:1=highlight-added",
+        "click:762,209=add-ink",
+        "wait:1=ink-added",
+        "click:852,209=add-square",
+        "wait:1=square-added",
+        "click:968,209=add-underline",
+        "wait:1=underline-added",
+        "click:328,247=add-popup",
+        "wait:1=popup-added",
+        "click:454,247=delete-annotation",
+        "wait:1=annotation-deleted",
+        "click:562,247=flatten",
+        "wait:1=flattened",
+        "click:768,247=detach",
+        "wait:1=detach-attempted",
+        "click:1009,247=form-fields",
+        "wait:1=fields-listed",
+        "click:644,247=attach-file",
+        "wait:1=attach-dialog",
+        "click:900,247=copy-pages",
+        "wait:1=copy-dialog",
     ],
     # Cross-vault links (item 16): open the browser, then a note from the registered other vault.
     "crossvault": [
@@ -263,14 +297,47 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=flipped",
         "click:715,170=double",
         "wait:1=doubled",
+        # Item 26: every drawing tool by mouse, while the image is enlarged so each drag lands on it.
         "click:780,170=line-tool",
-        "drag:640,460,670,490=draw-line",
+        "drag:630,455,670,485=drew-line",
         "wait:1=line-drawn",
+        "click:848,170=rectangle-tool",
+        "drag:625,445,665,475=drew-rectangle",
+        "wait:1=rectangle-shown",
+        "click:943,170=ellipse-tool",
+        "drag:625,490,665,515=drew-ellipse",
+        "wait:1=ellipse-shown",
+        "click:1001,170=pen-tool",
+        "drag:630,445,670,470=drew-pen",
+        "wait:1=pen-shown",
+        "click:325,208=highlighter-tool",
+        "drag:630,490,670,515=drew-highlighter",
+        "wait:1=highlighter-shown",
+        "click:415,208=soften-tool",
+        "drag:635,450,665,475=drew-soften",
+        "wait:1=soften-shown",
+        "click:490,208=pixelate-tool",
+        "drag:635,490,665,515=drew-pixelate",
+        "wait:1=pixelate-shown",
+        "click:568,208=marker-tool",
+        "drag:645,480,655,490=drew-marker",
+        "wait:1=marker-shown",
+        # The remaining transforms, history and both save paths.
+        "click:325,170=rotate-left",
+        "wait:1=rotated-left",
+        "click:587,170=flip-v",
+        "wait:1=flipped-v",
+        "click:648,170=half",
+        "wait:1=halved",
         "click:623,208=undo",
         "wait:1=undone",
+        "click:700,208=redo",
+        "wait:1=redone",
         # D148: the only photo output is JPEG XL, written as a real file beside the note.
         "click:926,208=save-jxl",
         "wait:2=save-jxl-done",
+        "click:791,208=save-copy",
+        "wait:2=copy-saved",
     ],
     # Canvas whiteboard (item 12): add cards, drag one, link two and delete one.
     "canvas": [
@@ -628,13 +695,13 @@ def run_capture_locked(args) -> dict:
                     "# Callout demo\n",
                     encoding="utf-8",
                 )
-            if args.scenario in ("pdf", "pdf-tools", "pdf-edit", "callouts", "image-editor", "ocr"):
+            if args.scenario in ("pdf", "pdf-tools", "pdf-edit", "pdf-edit-all", "callouts", "image-editor", "ocr"):
                 # Seed a saved tab so the PDF/note opens without a pointer; selections = "0:0" puts the
                 # caret on the first line. Only the PDF scenarios open a PDF: REGOLITH_PDFIUM may be set for
                 # the whole test process, and every other scenario must still start on a note.
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
-                if args.scenario in ("pdf-tools", "pdf-edit"):
+                if args.scenario in ("pdf-tools", "pdf-edit", "pdf-edit-all"):
                     path = "attachments/pages.pdf"
                 elif args.scenario == "pdf":
                     path = "attachments/sample.pdf"
