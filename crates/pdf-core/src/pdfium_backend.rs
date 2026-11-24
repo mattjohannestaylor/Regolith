@@ -9,7 +9,8 @@
 //! 3. the current folder;
 //! 4. the system's library folders.
 //!
-//! When none of them works, [`PdfiumBackend::new`] says why and the program uses the hayro backend instead.
+//! When none of them works, [`PdfiumBackend::new`] says why. PDFium is required (D159): the program tells the
+//! person that it is broken for PDFs and does not silently use a backend with fewer features.
 //!
 //! Pages are numbered from 0 here, as everywhere in this crate's documents. Rectangles come out with the origin at
 //! the top left, in points, as the contract says; PDFium's own origin is the bottom left.
@@ -18,12 +19,15 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use pdfium_render::prelude::{
-    PdfBookmark, PdfColor, PdfPageRenderRotation, PdfRect, PdfRenderConfig, Pdfium, PdfiumError,
+    PdfBookmark, PdfColor, PdfFormField, PdfFormFieldCommon, PdfPageAnnotationCommon,
+    PdfPageRenderRotation, PdfPoints, PdfRect, PdfRenderConfig, Pdfium, PdfiumError,
     PdfiumInternalError,
 };
 
 use crate::contract::{
-    OutlineItem, PageImage, PageLink, PdfBackend, PdfDocument, PdfError, RectF, TextRun,
+    NewPdfAnnotation, OutlineItem, PageImage, PageLink, PdfAnnotationKind,
+    PdfAttachment as ContractAttachment, PdfBackend, PdfDocument, PdfError, PdfFormFieldValue,
+    RectF, TextRun,
 };
 
 /// The deepest outline level that is read, so a damaged file with a loop in its outline cannot run for ever.
@@ -108,6 +112,44 @@ fn damaged(error: PdfiumError) -> PdfError {
     PdfError::Damaged(error.to_string())
 }
 
+/// A contract rectangle (top-left origin) as a PDFium rectangle (bottom-left origin), in points.
+fn to_pdf_rect(rect: RectF, page_height: f32) -> PdfRect {
+    PdfRect::new(
+        PdfPoints::new(page_height - rect.y - rect.height),
+        PdfPoints::new(rect.x),
+        PdfPoints::new(page_height - rect.y),
+        PdfPoints::new(rect.x + rect.width),
+    )
+}
+
+/// Sets the common properties of a new annotation. Each creator returns a different concrete type,
+/// so this is shared through the common trait.
+fn configure_annotation<T: PdfPageAnnotationCommon>(
+    mut annotation: T,
+    spec: &NewPdfAnnotation,
+    bounds: PdfRect,
+) -> Result<(), PdfiumError> {
+    annotation.set_bounds(bounds)?;
+    if let Some(text) = &spec.text {
+        annotation.set_contents(text)?;
+    }
+    if let Some((r, g, b)) = spec.color {
+        let color = PdfColor::new(r, g, b, 255);
+        annotation.set_stroke_color(color)?;
+        annotation.set_fill_color(color)?;
+    }
+    Ok(())
+}
+
+/// The value of a form field, when the high-level API can read it (item 17, D160).
+fn field_value(field: &PdfFormField<'_>) -> Option<String> {
+    match field {
+        PdfFormField::Text(text) => text.value(),
+        PdfFormField::Checkbox(checkbox) => checkbox.is_checked().ok().map(|v| v.to_string()),
+        _ => None,
+    }
+}
+
 /// A PDFium rectangle (bottom-left origin) as a contract rectangle (top-left origin), in points.
 pub(crate) fn to_rect(rect: PdfRect, page_height: f32) -> RectF {
     let left = rect.left().value;
@@ -154,6 +196,18 @@ impl PdfiumDocument {
         let index = i32::try_from(page).ok()?;
         let (width, height) = *self.sizes.get(usize::try_from(page).ok()?)?;
         Some((index, width, height))
+    }
+
+    /// Read the page sizes again after an edit that changes the page count or a page's rotation.
+    fn refresh_sizes(&mut self) -> Result<(), PdfError> {
+        let count = self.document.pages().len();
+        let mut sizes = Vec::with_capacity(usize::try_from(count).unwrap_or(0));
+        for index in 0..count {
+            let rect = self.document.pages().page_size(index).map_err(damaged)?;
+            sizes.push((rect.width().value, rect.height().value));
+        }
+        self.sizes = sizes;
+        Ok(())
     }
 }
 
@@ -257,6 +311,232 @@ impl PdfDocument for PdfiumDocument {
 
     fn save_bytes(&self) -> Result<Vec<u8>, PdfError> {
         self.document.save_to_bytes().map_err(damaged)
+    }
+
+    fn delete_page(&mut self, page: u32) -> Result<(), PdfError> {
+        let (index, _, _) = self
+            .locate(page)
+            .ok_or_else(|| PdfError::Damaged(format!("page {page} does not exist")))?;
+        let pdf_page = self.document.pages_mut().get(index).map_err(damaged)?;
+        pdf_page.delete().map_err(damaged)?;
+        self.refresh_sizes()
+    }
+
+    fn set_crop_box(&mut self, page: u32, rect: RectF) -> Result<(), PdfError> {
+        let (index, _, height) = self
+            .locate(page)
+            .ok_or_else(|| PdfError::Damaged(format!("page {page} does not exist")))?;
+        let pdf_rect = to_pdf_rect(rect, height);
+        let mut pdf_page = self.document.pages_mut().get(index).map_err(damaged)?;
+        pdf_page
+            .boundaries_mut()
+            .set_crop(pdf_rect)
+            .map_err(damaged)
+    }
+
+    fn add_annotation(&mut self, spec: &NewPdfAnnotation) -> Result<u32, PdfError> {
+        let (index, _, height) = self
+            .locate(spec.page)
+            .ok_or_else(|| PdfError::Damaged(format!("page {} does not exist", spec.page)))?;
+        let bounds = to_pdf_rect(spec.rect, height);
+        let text = spec.text.as_deref().unwrap_or("");
+        let mut pdf_page = self.document.pages_mut().get(index).map_err(damaged)?;
+        let annotations = pdf_page.annotations_mut();
+        match spec.kind {
+            PdfAnnotationKind::FreeText => configure_annotation(
+                annotations
+                    .create_free_text_annotation(text)
+                    .map_err(damaged)?,
+                spec,
+                bounds,
+            ),
+            PdfAnnotationKind::Highlight => configure_annotation(
+                annotations.create_highlight_annotation().map_err(damaged)?,
+                spec,
+                bounds,
+            ),
+            PdfAnnotationKind::Ink => configure_annotation(
+                annotations.create_ink_annotation().map_err(damaged)?,
+                spec,
+                bounds,
+            ),
+            PdfAnnotationKind::Square => configure_annotation(
+                annotations.create_square_annotation().map_err(damaged)?,
+                spec,
+                bounds,
+            ),
+            PdfAnnotationKind::Stamp => configure_annotation(
+                annotations.create_stamp_annotation().map_err(damaged)?,
+                spec,
+                bounds,
+            ),
+            PdfAnnotationKind::Strikeout => configure_annotation(
+                annotations.create_strikeout_annotation().map_err(damaged)?,
+                spec,
+                bounds,
+            ),
+            PdfAnnotationKind::Underline => configure_annotation(
+                annotations.create_underline_annotation().map_err(damaged)?,
+                spec,
+                bounds,
+            ),
+            PdfAnnotationKind::Text => configure_annotation(
+                annotations.create_text_annotation(text).map_err(damaged)?,
+                spec,
+                bounds,
+            ),
+            PdfAnnotationKind::Link => configure_annotation(
+                annotations
+                    .create_link_annotation(spec.link.as_deref().unwrap_or(""))
+                    .map_err(damaged)?,
+                spec,
+                bounds,
+            ),
+            PdfAnnotationKind::Popup => configure_annotation(
+                annotations.create_popup_annotation().map_err(damaged)?,
+                spec,
+                bounds,
+            ),
+        }
+        .map_err(damaged)?;
+        Ok(u32::try_from(annotations.len().saturating_sub(1)).unwrap_or(u32::MAX))
+    }
+
+    fn annotation_count(&self, page: u32) -> usize {
+        let Some((index, _, _)) = self.locate(page) else {
+            return 0;
+        };
+        self.document
+            .pages()
+            .get(index)
+            .map(|p| usize::try_from(p.annotations().len()).unwrap_or(0))
+            .unwrap_or(0)
+    }
+
+    fn delete_annotation(&mut self, page: u32, index: u32) -> Result<(), PdfError> {
+        let (page_index, _, _) = self
+            .locate(page)
+            .ok_or_else(|| PdfError::Damaged(format!("page {page} does not exist")))?;
+        let annotation_index = usize::try_from(index)
+            .map_err(|_| PdfError::Damaged("annotation index is too large".to_string()))?;
+        let mut pdf_page = self.document.pages_mut().get(page_index).map_err(damaged)?;
+        let annotations = pdf_page.annotations_mut();
+        let annotation = annotations.get(annotation_index).map_err(damaged)?;
+        annotations.delete_annotation(annotation).map_err(damaged)
+    }
+
+    fn flatten_annotations(&mut self, page: u32) -> Result<(), PdfError> {
+        let (index, _, _) = self
+            .locate(page)
+            .ok_or_else(|| PdfError::Damaged(format!("page {page} does not exist")))?;
+        let mut pdf_page = self.document.pages_mut().get(index).map_err(damaged)?;
+        pdf_page.flatten().map_err(damaged)
+    }
+
+    fn add_attachment(&mut self, name: &str, bytes: &[u8]) -> Result<(), PdfError> {
+        self.document
+            .attachments_mut()
+            .create_attachment_from_bytes(name, bytes)
+            .map(|_| ())
+            .map_err(damaged)
+    }
+
+    fn delete_attachment(&mut self, index: u32) -> Result<(), PdfError> {
+        let i = u16::try_from(index)
+            .map_err(|_| PdfError::Damaged("attachment index is too large".to_string()))?;
+        self.document
+            .attachments_mut()
+            .delete_at_index(i)
+            .map_err(damaged)
+    }
+
+    fn attachments(&self) -> Vec<ContractAttachment> {
+        let mut out = Vec::new();
+        for attachment in self.document.attachments().iter() {
+            if let Ok(bytes) = attachment.save_to_bytes() {
+                out.push(ContractAttachment {
+                    name: attachment.name(),
+                    bytes,
+                });
+            }
+        }
+        out
+    }
+
+    fn copy_pages_from(
+        &mut self,
+        other: &[u8],
+        password: Option<&str>,
+        pages: &[u32],
+    ) -> Result<(), PdfError> {
+        let pdfium = library()?;
+        let source = pdfium
+            .load_pdf_from_byte_vec(other.to_vec(), password)
+            .map_err(|error| map_error(&error, password.is_some()))?;
+        for page in pages {
+            let source_index = i32::try_from(page.saturating_sub(1))
+                .map_err(|_| PdfError::Damaged("page index is too large".to_string()))?;
+            let destination = i32::try_from(self.document.pages().len())
+                .map_err(|_| PdfError::Damaged("the document has too many pages".to_string()))?;
+            self.document
+                .pages_mut()
+                .copy_page_from_document(&source, source_index, destination)
+                .map_err(damaged)?;
+        }
+        self.refresh_sizes()
+    }
+
+    fn form_field_values(&self) -> Vec<PdfFormFieldValue> {
+        let mut out = Vec::new();
+        for page_index in 0..self.document.pages().len() {
+            let Ok(page) = self.document.pages().get(page_index) else {
+                continue;
+            };
+            for annotation in page.annotations().iter() {
+                if let Some(field) = annotation.as_form_field()
+                    && let Some(name) = field.name()
+                {
+                    out.push(PdfFormFieldValue {
+                        name,
+                        value: field_value(&field).unwrap_or_default(),
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    fn set_form_field_value(&mut self, name: &str, value: &str) -> Result<(), PdfError> {
+        let wanted = name.to_string();
+        for page_index in 0..self.document.pages().len() {
+            let Ok(mut page) = self.document.pages_mut().get(page_index) else {
+                continue;
+            };
+            for annotation_index in 0..page.annotations().len() {
+                let Ok(mut annotation) = page.annotations_mut().get(annotation_index) else {
+                    continue;
+                };
+                let Some(field) = annotation.as_form_field_mut() else {
+                    continue;
+                };
+                if field.name().as_deref() != Some(wanted.as_str()) {
+                    continue;
+                }
+                match field {
+                    PdfFormField::Text(text) => {
+                        text.set_value(value).map_err(damaged)?;
+                        return Ok(());
+                    }
+                    PdfFormField::Checkbox(checkbox) => {
+                        let checked = matches!(value, "true" | "1" | "yes" | "on");
+                        checkbox.set_checked(checked).map_err(damaged)?;
+                        return Ok(());
+                    }
+                    _ => continue,
+                }
+            }
+        }
+        Err(PdfError::Damaged(format!("no editable field named {name}")))
     }
 
     fn outline(&self) -> Vec<OutlineItem> {

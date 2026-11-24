@@ -2193,6 +2193,30 @@ fn req_pdf_1_a_locked_file_asks_for_a_password_and_a_wrong_one_says_so() {
     );
 }
 
+/// D159: a missing PDFium library is a broken app with a clear reason, never a silent switch to a
+/// backend with fewer features.
+#[test]
+fn req_pdf_1_a_missing_backend_is_a_clear_broken_app_error() {
+    let view = PdfView::broken("the PDFium library was not found");
+    match view.failure() {
+        Some(PdfFailure::BackendMissing { reason }) => {
+            assert!(reason.contains("broken"), "{reason}");
+            assert!(
+                reason.contains("the PDFium library was not found"),
+                "{reason}"
+            );
+            assert!(reason.contains("cannot be opened"), "{reason}");
+        }
+        other => panic!("expected a missing-backend failure, got {other:?}"),
+    }
+    assert_eq!(
+        view.page_count(),
+        0,
+        "no file is opened without the backend"
+    );
+    assert!(view.save_bytes().is_err(), "there is nothing to save");
+}
+
 #[test]
 fn req_pdf_1_a_damaged_file_gives_a_reason_and_offers_the_system_viewer() {
     let (backend, _) = fake_backend();

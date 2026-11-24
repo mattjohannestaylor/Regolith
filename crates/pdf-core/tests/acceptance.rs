@@ -786,3 +786,207 @@ fn req_pdf_2_page_editing_sits_behind_the_backend_trait() {
     editable.rotate_page(0, 90).expect("rotates");
     assert_eq!(editable.save_bytes().unwrap(), b"%PDF-1.7 edited");
 }
+
+/// Item 17, D160: every editing operation is behind the trait, and a backend that cannot do one
+/// says so rather than pretending. This test needs no PDF library.
+#[test]
+fn req_pdf_2_every_edit_operation_sits_behind_the_backend_trait() {
+    use regolith_markdown_pdf_core::{
+        NewPdfAnnotation, PdfAnnotationKind, PdfAttachment, PdfBackend, PdfDocument, PdfError,
+        PdfFormFieldValue, RectF,
+    };
+
+    struct Minimal;
+    impl PdfBackend for Minimal {
+        fn name(&self) -> String {
+            "minimal".into()
+        }
+        fn open(&self, _: &[u8], _: Option<&str>) -> Result<Box<dyn PdfDocument>, PdfError> {
+            Ok(Box::new(MinimalDoc))
+        }
+    }
+    struct MinimalDoc;
+    impl PdfDocument for MinimalDoc {
+        fn page_count(&self) -> usize {
+            1
+        }
+        fn page_size(&self, _: u32) -> Option<(f32, f32)> {
+            Some((200.0, 200.0))
+        }
+        fn render(
+            &self,
+            _: u32,
+            _: f32,
+        ) -> Result<regolith_markdown_pdf_core::PageImage, PdfError> {
+            Err(PdfError::Unsupported("no renderer".into()))
+        }
+        fn text_layer(&self, _: u32) -> Result<Vec<regolith_markdown_pdf_core::TextRun>, PdfError> {
+            Ok(Vec::new())
+        }
+        fn outline(&self) -> Vec<regolith_markdown_pdf_core::OutlineItem> {
+            Vec::new()
+        }
+        fn links(&self, _: u32) -> Vec<regolith_markdown_pdf_core::PageLink> {
+            Vec::new()
+        }
+    }
+    let minimal: Box<dyn PdfBackend> = Box::new(Minimal);
+    let mut doc = minimal.open(b"%PDF-1.7", None).expect("opens");
+    assert!(matches!(doc.delete_page(0), Err(PdfError::Unsupported(_))));
+    assert!(matches!(
+        doc.set_crop_box(0, RectF::default()),
+        Err(PdfError::Unsupported(_))
+    ));
+    assert!(matches!(
+        doc.add_annotation(&NewPdfAnnotation {
+            page: 1,
+            kind: PdfAnnotationKind::Highlight,
+            rect: RectF::default(),
+            text: None,
+            color: None,
+            link: None,
+        }),
+        Err(PdfError::Unsupported(_))
+    ));
+    assert_eq!(doc.annotation_count(0), 0);
+    assert!(matches!(
+        doc.delete_annotation(1, 0),
+        Err(PdfError::Unsupported(_))
+    ));
+    assert!(matches!(
+        doc.flatten_annotations(1),
+        Err(PdfError::Unsupported(_))
+    ));
+    assert!(matches!(
+        doc.add_attachment("a.txt", b"a"),
+        Err(PdfError::Unsupported(_))
+    ));
+    assert!(matches!(
+        doc.delete_attachment(0),
+        Err(PdfError::Unsupported(_))
+    ));
+    assert!(doc.attachments().is_empty());
+    assert!(matches!(
+        doc.copy_pages_from(b"%PDF-1.7", None, &[1]),
+        Err(PdfError::Unsupported(_))
+    ));
+    assert!(doc.form_field_values().is_empty());
+    assert!(matches!(
+        doc.set_form_field_value("name", "value"),
+        Err(PdfError::Unsupported(_))
+    ));
+
+    struct Full;
+    impl PdfDocument for Full {
+        fn page_count(&self) -> usize {
+            2
+        }
+        fn page_size(&self, _: u32) -> Option<(f32, f32)> {
+            Some((200.0, 200.0))
+        }
+        fn render(
+            &self,
+            _: u32,
+            _: f32,
+        ) -> Result<regolith_markdown_pdf_core::PageImage, PdfError> {
+            Err(PdfError::Unsupported("no renderer".into()))
+        }
+        fn text_layer(&self, _: u32) -> Result<Vec<regolith_markdown_pdf_core::TextRun>, PdfError> {
+            Ok(Vec::new())
+        }
+        fn outline(&self) -> Vec<regolith_markdown_pdf_core::OutlineItem> {
+            Vec::new()
+        }
+        fn links(&self, _: u32) -> Vec<regolith_markdown_pdf_core::PageLink> {
+            Vec::new()
+        }
+        fn delete_page(&mut self, page: u32) -> Result<(), PdfError> {
+            assert_eq!(page, 1);
+            Ok(())
+        }
+        fn set_crop_box(&mut self, page: u32, rect: RectF) -> Result<(), PdfError> {
+            assert_eq!((page, rect.width), (1, 100.0));
+            Ok(())
+        }
+        fn add_annotation(&mut self, spec: &NewPdfAnnotation) -> Result<u32, PdfError> {
+            assert_eq!(spec.kind, PdfAnnotationKind::FreeText);
+            Ok(3)
+        }
+        fn annotation_count(&self, page: u32) -> usize {
+            assert_eq!(page, 1);
+            4
+        }
+        fn delete_annotation(&mut self, page: u32, index: u32) -> Result<(), PdfError> {
+            assert_eq!((page, index), (1, 3));
+            Ok(())
+        }
+        fn flatten_annotations(&mut self, page: u32) -> Result<(), PdfError> {
+            assert_eq!(page, 1);
+            Ok(())
+        }
+        fn add_attachment(&mut self, name: &str, bytes: &[u8]) -> Result<(), PdfError> {
+            assert_eq!((name, bytes), ("a.txt", b"a".as_slice()));
+            Ok(())
+        }
+        fn delete_attachment(&mut self, index: u32) -> Result<(), PdfError> {
+            assert_eq!(index, 0);
+            Ok(())
+        }
+        fn attachments(&self) -> Vec<PdfAttachment> {
+            vec![PdfAttachment {
+                name: "a.txt".into(),
+                bytes: b"a".to_vec(),
+            }]
+        }
+        fn copy_pages_from(
+            &mut self,
+            other: &[u8],
+            password: Option<&str>,
+            pages: &[u32],
+        ) -> Result<(), PdfError> {
+            assert_eq!(other, b"%PDF-1.7");
+            assert_eq!(password, None);
+            assert_eq!(pages, &[1]);
+            Ok(())
+        }
+        fn form_field_values(&self) -> Vec<PdfFormFieldValue> {
+            vec![PdfFormFieldValue {
+                name: "name".into(),
+                value: "old".into(),
+            }]
+        }
+        fn set_form_field_value(&mut self, name: &str, value: &str) -> Result<(), PdfError> {
+            assert_eq!((name, value), ("name", "new"));
+            Ok(())
+        }
+    }
+    let mut full: Box<dyn PdfDocument> = Box::new(Full);
+    full.delete_page(1).expect("deletes");
+    full.set_crop_box(
+        1,
+        RectF {
+            width: 100.0,
+            ..RectF::default()
+        },
+    )
+    .expect("crops");
+    let spec = NewPdfAnnotation {
+        page: 1,
+        kind: PdfAnnotationKind::FreeText,
+        rect: RectF::default(),
+        text: Some("hello".into()),
+        color: Some((255, 0, 0)),
+        link: None,
+    };
+    assert_eq!(full.add_annotation(&spec).expect("adds"), 3);
+    assert_eq!(full.annotation_count(1), 4);
+    full.delete_annotation(1, 3).expect("deletes");
+    full.flatten_annotations(1).expect("flattens");
+    full.add_attachment("a.txt", b"a").expect("attaches");
+    full.delete_attachment(0).expect("detaches");
+    assert_eq!(full.attachments()[0].name, "a.txt");
+    full.copy_pages_from(b"%PDF-1.7", None, &[1])
+        .expect("copies");
+    assert_eq!(full.form_field_values()[0].value, "old");
+    full.set_form_field_value("name", "new").expect("sets");
+}

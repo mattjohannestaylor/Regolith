@@ -7,9 +7,10 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use regolith_markdown_pdf_core::{
-    FitMode, PageCache, PageImage, PageKey, PageLink, PdfBackend, PdfDocument, PdfError, RectF,
-    TextRun, caret_at_point, find_in_text_layer, fit_zoom, link_at_point, new_page_cache,
-    selected_text as text_of_range, selection_rects, visible_pages,
+    FitMode, NewPdfAnnotation, PageCache, PageImage, PageKey, PageLink, PdfAttachment, PdfBackend,
+    PdfDocument, PdfError, PdfFormFieldValue, RectF, TextRun, caret_at_point, find_in_text_layer,
+    fit_zoom, link_at_point, new_page_cache, selected_text as text_of_range, selection_rects,
+    visible_pages,
 };
 
 /// The vertical gap between pages, in zoomed layout units `[A]`.
@@ -32,6 +33,9 @@ pub enum PdfFailure {
     PasswordRequired,
     /// The password given is wrong.
     WrongPassword,
+    /// The required PDF engine is missing, so the app is broken for PDFs. This is not a file problem
+    /// and there is no other backend to fall back to (D159).
+    BackendMissing { reason: String },
     /// The file cannot be shown. The reason is a sentence for the user, and `system_viewer` says whether to offer
     /// "open in system viewer" next to it.
     Failed { reason: String, system_viewer: bool },
@@ -122,6 +126,37 @@ impl PdfView {
         view
     }
 
+    /// A view for a missing PDF engine. No file is opened and no other backend is used: the app is
+    /// broken for PDFs and says so plainly (D159).
+    pub fn broken(reason: &str) -> PdfView {
+        let mut view = Self::open_no_backend();
+        view.failure = Some(PdfFailure::BackendMissing {
+            reason: format!(
+                "This app is broken: the required PDF engine could not be loaded ({reason}). PDFs cannot be opened."
+            ),
+        });
+        view
+    }
+
+    fn open_no_backend() -> PdfView {
+        PdfView {
+            doc: None,
+            texts: HashMap::new(),
+            links: HashMap::new(),
+            query: String::new(),
+            hits: Vec::new(),
+            current: 0,
+            selection: None,
+            sizes: Vec::new(),
+            zoom: 1.0,
+            scroll_top: 0.0,
+            viewport: (0.0, 0.0),
+            cache: new_page_cache(CACHE_BYTES),
+            failure: None,
+            device_scale: 1.0,
+        }
+    }
+
     /// Why the file is not open, or `None` when it is open.
     pub fn failure(&self) -> Option<&PdfFailure> {
         self.failure.as_ref()
@@ -167,6 +202,134 @@ impl PdfView {
             .as_ref()
             .ok_or_else(|| PdfError::Damaged("no PDF is open".to_string()))?
             .save_bytes()
+    }
+
+    /// Read the document again after an edit and drop every cache that describes the old file (item 17).
+    fn after_edit(&mut self) -> Result<(), PdfError> {
+        let doc = self
+            .doc
+            .as_ref()
+            .ok_or_else(|| PdfError::Damaged("no PDF is open".to_string()))?;
+        self.sizes = (0..doc.page_count() as u32)
+            .map(|page| doc.page_size(page).unwrap_or((612.0, 792.0)))
+            .collect();
+        self.texts.clear();
+        self.links.clear();
+        self.query.clear();
+        self.hits.clear();
+        self.current = 0;
+        self.cache = new_page_cache(CACHE_BYTES);
+        Ok(())
+    }
+
+    /// Delete a 1-based page (item 17, D160).
+    pub fn delete_page(&mut self, page: u32) -> Result<(), PdfError> {
+        self.doc
+            .as_mut()
+            .ok_or_else(|| PdfError::Damaged("no PDF is open".to_string()))?
+            .delete_page(page)?;
+        self.after_edit()
+    }
+
+    /// Change a page's crop box (item 17, D160).
+    pub fn set_crop_box(&mut self, page: u32, rect: RectF) -> Result<(), PdfError> {
+        self.doc
+            .as_mut()
+            .ok_or_else(|| PdfError::Damaged("no PDF is open".to_string()))?
+            .set_crop_box(page, rect)?;
+        self.after_edit()
+    }
+
+    /// Add an annotation (item 17, D160).
+    pub fn add_annotation(&mut self, spec: &NewPdfAnnotation) -> Result<u32, PdfError> {
+        self.doc
+            .as_mut()
+            .ok_or_else(|| PdfError::Damaged("no PDF is open".to_string()))?
+            .add_annotation(spec)
+    }
+
+    /// How many annotations a page has.
+    pub fn annotation_count(&self, page: u32) -> usize {
+        self.doc
+            .as_ref()
+            .map(|d| d.annotation_count(page))
+            .unwrap_or(0)
+    }
+
+    /// Delete a 0-based annotation (item 17, D160).
+    pub fn delete_annotation(&mut self, page: u32, index: u32) -> Result<(), PdfError> {
+        self.doc
+            .as_mut()
+            .ok_or_else(|| PdfError::Damaged("no PDF is open".to_string()))?
+            .delete_annotation(page, index)
+    }
+
+    /// Flatten a page's annotations into its content (item 17, D160).
+    pub fn flatten_annotations(&mut self, page: u32) -> Result<(), PdfError> {
+        self.doc
+            .as_mut()
+            .ok_or_else(|| PdfError::Damaged("no PDF is open".to_string()))?
+            .flatten_annotations(page)?;
+        self.after_edit()
+    }
+
+    /// Attach a file (item 17, D160).
+    pub fn add_attachment(&mut self, name: &str, bytes: &[u8]) -> Result<(), PdfError> {
+        self.doc
+            .as_mut()
+            .ok_or_else(|| PdfError::Damaged("no PDF is open".to_string()))?
+            .add_attachment(name, bytes)
+    }
+
+    /// Delete a 0-based attachment (item 17, D160).
+    pub fn delete_attachment(&mut self, index: u32) -> Result<(), PdfError> {
+        self.doc
+            .as_mut()
+            .ok_or_else(|| PdfError::Damaged("no PDF is open".to_string()))?
+            .delete_attachment(index)
+    }
+
+    /// The files attached to the document.
+    pub fn attachments(&self) -> Vec<PdfAttachment> {
+        self.doc
+            .as_ref()
+            .map(|d| d.attachments())
+            .unwrap_or_default()
+    }
+
+    /// Copy pages from another PDF (item 17, D160).
+    pub fn copy_pages_from(
+        &mut self,
+        other: &[u8],
+        password: Option<&str>,
+        pages: &[u32],
+    ) -> Result<(), PdfError> {
+        self.doc
+            .as_mut()
+            .ok_or_else(|| PdfError::Damaged("no PDF is open".to_string()))?
+            .copy_pages_from(other, password, pages)?;
+        self.after_edit()
+    }
+
+    /// The editable form fields and their values.
+    pub fn form_field_values(&self) -> Vec<PdfFormFieldValue> {
+        self.doc
+            .as_ref()
+            .map(|d| d.form_field_values())
+            .unwrap_or_default()
+    }
+
+    /// Set a form field's value.
+    pub fn set_form_field_value(&mut self, name: &str, value: &str) -> Result<(), PdfError> {
+        self.doc
+            .as_mut()
+            .ok_or_else(|| PdfError::Damaged("no PDF is open".to_string()))?
+            .set_form_field_value(name, value)
+    }
+
+    /// A page's size in points at 100 %.
+    pub fn page_size(&self, page: u32) -> Option<(f32, f32)> {
+        self.sizes.get(page as usize).copied()
     }
 
     /// The number of pages.

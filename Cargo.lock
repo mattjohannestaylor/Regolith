@@ -5166,6 +5166,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "regolith-markdown-mermaid-editor"
+version = "0.4.0"
+dependencies = [
+ "mermaid-rs-renderer",
+ "regolith-markdown-testkit",
+]
+
+[[package]]
 name = "regolith-markdown-pdf-core"
 version = "0.4.0"
 dependencies = [

@@ -76,8 +76,8 @@ use regolith_markdown_media::{
     decode_png, encode_png,
 };
 use regolith_markdown_pdf_core::{
-    Annotation, FitMode, HayroBackend, OutlineItem, PageImage, PageLink, PdfBackend, PdfiumBackend,
-    RectF,
+    Annotation, FitMode, NewPdfAnnotation, OutlineItem, PageImage, PageLink, PdfAnnotationKind,
+    PdfBackend, PdfiumBackend, RectF,
 };
 use regolith_markdown_tasks::{IndexedTask, Weekday};
 use regolith_markdown_workspace::CalloutFold;
@@ -612,6 +612,25 @@ struct ForeignNoteState {
 enum ImageAction {
     Transform(&'static str),
     Tool(ImageTool),
+}
+
+/// A PDF edit button in the viewer's edit bar (item 17, D160).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PdfEditOp {
+    DeletePage,
+    CropPage,
+    AddText,
+    AddHighlight,
+    AddInk,
+    AddSquare,
+    AddUnderline,
+    AddPopup,
+    DeleteAnnotation,
+    Flatten,
+    Attach,
+    Detach,
+    CopyPages,
+    FormFields,
 }
 
 /// The state of the image editor tab (item 18). The pixel operations come from `media::edit`; this keeps the
@@ -1316,24 +1335,34 @@ impl PdfPane {
     }
 }
 
-/// The PDF engine (D120): PDFium when its library can be loaded, hayro when it cannot, and the reason kept for the log.
+/// The PDF engine (D120, D159): PDFium is required. If its library cannot be loaded the app is broken for PDFs;
+/// there is no silent fallback to a backend with fewer features. The reason is kept for the log and for the pane.
 struct PdfEngine {
-    backend: Box<dyn PdfBackend>,
-    fallback: Option<String>,
+    backend: Option<Box<dyn PdfBackend>>,
+    broken: Option<String>,
 }
 
 fn pdf_engine() -> &'static PdfEngine {
     static ENGINE: std::sync::OnceLock<PdfEngine> = std::sync::OnceLock::new();
     ENGINE.get_or_init(|| match PdfiumBackend::new() {
         Ok(backend) => PdfEngine {
-            backend: Box::new(backend),
-            fallback: None,
+            backend: Some(Box::new(backend)),
+            broken: None,
         },
         Err(reason) => PdfEngine {
-            backend: Box::new(HayroBackend),
-            fallback: Some(reason),
+            backend: None,
+            broken: Some(reason),
         },
     })
+}
+
+/// Open a PDF with the required backend, or a view that says why the app is broken (D159).
+fn open_pdf_view(bytes: &[u8], password: Option<&str>) -> PdfView {
+    let engine = pdf_engine();
+    match engine.backend.as_deref() {
+        Some(backend) => PdfView::open(backend, bytes, password),
+        None => PdfView::broken(engine.broken.as_deref().unwrap_or("unknown reason")),
+    }
 }
 
 /// A coloured rectangle laid over a page. `rect` is in points from the top left of the page and is drawn at `zoom`.
@@ -6864,12 +6893,11 @@ impl RootView {
         let read = self.with_session(|s| s.read_file(path));
         match read.unwrap_or_else(|| Err(WorkspaceError::Unknown("no vault is open".to_string()))) {
             Ok(file) => {
-                let engine = pdf_engine();
-                if let Some(reason) = &engine.fallback {
+                if let Some(reason) = &pdf_engine().broken {
                     self.log
-                        .event("pdf", &format!("PDFium is not used: {reason}"));
+                        .event("error", &format!("PDF engine is missing: {reason}"));
                 }
-                let view = PdfView::open(engine.backend.as_ref(), &file.bytes, None);
+                let view = open_pdf_view(&file.bytes, None);
                 let state = if view.failure().is_some() {
                     "not open"
                 } else {
@@ -7192,11 +7220,7 @@ impl RootView {
                 return;
             }
         };
-        let view = PdfView::open(
-            pdf_engine().backend.as_ref(),
-            &bytes,
-            Some(password.as_str()),
-        );
+        let view = open_pdf_view(&bytes, Some(password.as_str()));
         let state = match view.failure() {
             None => "open",
             Some(PdfFailure::WrongPassword) => "wrong password",
@@ -7210,6 +7234,226 @@ impl RootView {
             pane.images.clear();
         }
         cx.notify();
+    }
+
+    /// Log the result of one PDF edit, so every button leaves evidence (item 17, D160).
+    fn pdf_edit_result(
+        &mut self,
+        what: &str,
+        result: Result<(), regolith_markdown_pdf_core::PdfError>,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(()) => self.log.event("pdf-edit", what),
+            Err(e) => self.log.event("pdf-edit", &format!("{what} failed: {e:?}")),
+        }
+        cx.notify();
+    }
+
+    /// Perform one of the edit operations the PDFium API supports easily (D160). Each acts on the page in view.
+    fn pdf_edit(&mut self, op: PdfEditOp, cx: &mut Context<Self>) {
+        match op {
+            PdfEditOp::Attach => return self.pdf_attach(cx),
+            PdfEditOp::CopyPages => return self.pdf_copy_pages(cx),
+            PdfEditOp::FormFields => {
+                let fields = self
+                    .pdf
+                    .as_ref()
+                    .map(|p| p.view.form_field_values())
+                    .unwrap_or_default();
+                self.log.event(
+                    "pdf-edit",
+                    &format!(
+                        "form fields: {}",
+                        fields
+                            .iter()
+                            .map(|f| f.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                );
+                cx.notify();
+                return;
+            }
+            _ => {}
+        }
+        let edit_note_label = self.msg("pdf.edit_note");
+        let Some(pane) = self.pdf.as_mut() else {
+            return;
+        };
+        let page = (pane.view.editing_page() + 1) as u32;
+        let (width, height) = pane.view.page_size(page).unwrap_or((612.0, 792.0));
+        let centered = RectF {
+            x: width * 0.3,
+            y: height * 0.3,
+            width: width * 0.4,
+            height: height * 0.2,
+        };
+        let result = match op {
+            PdfEditOp::DeletePage => {
+                if pane.view.page_count() <= 1 {
+                    Err(regolith_markdown_pdf_core::PdfError::Damaged(
+                        "cannot delete the only page".to_string(),
+                    ))
+                } else {
+                    pane.view.delete_page(page)
+                }
+            }
+            PdfEditOp::CropPage => {
+                let rect = RectF {
+                    x: width * 0.1,
+                    y: height * 0.1,
+                    width: width * 0.8,
+                    height: height * 0.8,
+                };
+                pane.view.set_crop_box(page, rect)
+            }
+            PdfEditOp::AddText | PdfEditOp::AddPopup => {
+                let kind = if op == PdfEditOp::AddText {
+                    PdfAnnotationKind::FreeText
+                } else {
+                    PdfAnnotationKind::Popup
+                };
+                pane.view
+                    .add_annotation(&NewPdfAnnotation {
+                        page,
+                        kind,
+                        rect: centered,
+                        text: Some(edit_note_label),
+                        color: None,
+                        link: None,
+                    })
+                    .map(|_| ())
+            }
+            PdfEditOp::AddHighlight
+            | PdfEditOp::AddInk
+            | PdfEditOp::AddSquare
+            | PdfEditOp::AddUnderline => {
+                let kind = match op {
+                    PdfEditOp::AddHighlight => PdfAnnotationKind::Highlight,
+                    PdfEditOp::AddInk => PdfAnnotationKind::Ink,
+                    PdfEditOp::AddSquare => PdfAnnotationKind::Square,
+                    _ => PdfAnnotationKind::Underline,
+                };
+                pane.view
+                    .add_annotation(&NewPdfAnnotation {
+                        page,
+                        kind,
+                        rect: centered,
+                        text: None,
+                        color: Some((255, 224, 0)),
+                        link: None,
+                    })
+                    .map(|_| ())
+            }
+            PdfEditOp::DeleteAnnotation => {
+                let last = pane.view.annotation_count(page).saturating_sub(1) as u32;
+                if last == 0 {
+                    Err(regolith_markdown_pdf_core::PdfError::Damaged(
+                        "no annotation to delete".to_string(),
+                    ))
+                } else {
+                    pane.view.delete_annotation(page, last)
+                }
+            }
+            PdfEditOp::Flatten => pane.view.flatten_annotations(page),
+            PdfEditOp::Detach => {
+                if pane.view.attachments().is_empty() {
+                    Err(regolith_markdown_pdf_core::PdfError::Damaged(
+                        "no attachment to delete".to_string(),
+                    ))
+                } else {
+                    pane.view.delete_attachment(0)
+                }
+            }
+            PdfEditOp::Attach | PdfEditOp::CopyPages | PdfEditOp::FormFields => unreachable!(),
+        };
+        let what = match op {
+            PdfEditOp::DeletePage => "delete page",
+            PdfEditOp::CropPage => "crop page",
+            PdfEditOp::AddText => "add free text",
+            PdfEditOp::AddHighlight => "add highlight",
+            PdfEditOp::AddInk => "add ink",
+            PdfEditOp::AddSquare => "add square",
+            PdfEditOp::AddUnderline => "add underline",
+            PdfEditOp::AddPopup => "add popup",
+            PdfEditOp::DeleteAnnotation => "delete annotation",
+            PdfEditOp::Flatten => "flatten annotations",
+            PdfEditOp::Detach => "delete attachment",
+            PdfEditOp::Attach | PdfEditOp::CopyPages | PdfEditOp::FormFields => "",
+        };
+        self.pdf_edit_result(what, result, cx);
+    }
+
+    /// Attach a real file from disk to the open PDF (D160).
+    fn pdf_attach(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let Ok(bytes) = std::fs::read(&path) else {
+                return;
+            };
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            this.update(cx, |this, cx| {
+                let result = this
+                    .pdf
+                    .as_mut()
+                    .ok_or_else(|| {
+                        regolith_markdown_pdf_core::PdfError::Damaged("no PDF is open".to_string())
+                    })
+                    .and_then(|pane| pane.view.add_attachment(&name, &bytes));
+                this.pdf_edit_result("attach file", result, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Copy a page from another PDF into this one (D160).
+    fn pdf_copy_pages(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let Ok(bytes) = std::fs::read(&path) else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                let result = this
+                    .pdf
+                    .as_mut()
+                    .ok_or_else(|| {
+                        regolith_markdown_pdf_core::PdfError::Damaged("no PDF is open".to_string())
+                    })
+                    .and_then(|pane| pane.view.copy_pages_from(&bytes, None, &[1]));
+                this.pdf_edit_result("copy page", result, cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The PDF viewer pane (REQ-PDF-1): a header with zoom, fit and close, then the pages in view, or the reason the
@@ -7277,6 +7521,23 @@ impl RootView {
         let outline_label = self.msg("pdf.outline");
         let outline_empty = self.msg("pdf.outline_empty");
         let remove_label = self.msg("pdf.annotation_delete");
+        let edit_title_label = self.msg("pdf.edit_title");
+        let edit_labels = [
+            self.msg("pdf.delete_page"),
+            self.msg("pdf.crop_page"),
+            self.msg("pdf.add_text"),
+            self.msg("pdf.add_highlight"),
+            self.msg("pdf.add_ink"),
+            self.msg("pdf.add_square"),
+            self.msg("pdf.add_underline"),
+            self.msg("pdf.add_popup"),
+            self.msg("pdf.delete_annotation"),
+            self.msg("pdf.flatten"),
+            self.msg("pdf.attach"),
+            self.msg("pdf.detach"),
+            self.msg("pdf.copy_pages"),
+            self.msg("pdf.form_fields"),
+        ];
         let Some(pane) = self.pdf.as_mut() else {
             return div().into_any_element();
         };
@@ -7497,6 +7758,52 @@ impl RootView {
                     .aria_label(close_label.clone())
                     .child(close_label),
             );
+        // The edit bar (item 17, D160): every PDFium edit the app supports, as a clickable control.
+        let mut edit_bar = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .px(px(12.))
+            .py(px(3.))
+            .border_b_1()
+            .border_color(rgb(p.border))
+            .child(edit_title_label);
+        for (op, label) in [
+            PdfEditOp::DeletePage,
+            PdfEditOp::CropPage,
+            PdfEditOp::AddText,
+            PdfEditOp::AddHighlight,
+            PdfEditOp::AddInk,
+            PdfEditOp::AddSquare,
+            PdfEditOp::AddUnderline,
+            PdfEditOp::AddPopup,
+            PdfEditOp::DeleteAnnotation,
+            PdfEditOp::Flatten,
+            PdfEditOp::Attach,
+            PdfEditOp::Detach,
+            PdfEditOp::CopyPages,
+            PdfEditOp::FormFields,
+        ]
+        .into_iter()
+        .zip(edit_labels)
+        {
+            let id = format!("pdf-edit-{op:?}");
+            edit_bar = edit_bar.child(
+                div()
+                    .id(id)
+                    .px(px(6.))
+                    .py(px(2.))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.pdf_edit(op, cx);
+                    }))
+                    .aria_label(label.clone())
+                    .child(label),
+            );
+        }
         // The Find bar (REQ-PDF-2): the text box, how many finds there are, and the two buttons that step through them.
         let find_bar: Option<Div> = if pane.find_open {
             pane.find.clone().map(|find| {
@@ -7598,11 +7905,13 @@ impl RootView {
                     .child(hint_label)
                     .into_any_element()
             }
-            Some(PdfFailure::Failed { reason, .. }) => div()
-                .p(px(16.))
-                .child(failed_label)
-                .child(reason)
-                .into_any_element(),
+            Some(PdfFailure::Failed { reason, .. } | PdfFailure::BackendMissing { reason }) => {
+                div()
+                    .p(px(16.))
+                    .child(failed_label)
+                    .child(reason)
+                    .into_any_element()
+            }
             None => {
                 let heights = pane.view.page_heights();
                 let visible = pane.view.visible();
@@ -7809,6 +8118,7 @@ impl RootView {
             .overflow_hidden()
             .text_color(rgb(p.text))
             .child(header)
+            .child(edit_bar)
             .children(find_bar)
             .child(body)
             .into_any_element()

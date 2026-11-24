@@ -5,8 +5,9 @@
 //! not drawing: the backend trait (REQ-PDF-2), the page cache (REQ-PDF-8), page virtualization and
 //! zoom arithmetic (REQ-PDF-1), text-layer geometry for selection and search, the annotation sidecar
 //! (REQ-PDF-4), link syntax (REQ-PDF-3, REQ-PDF-7) and quotes with backlinks (REQ-PDF-5, REQ-PDF-6).
-//! The PDF file itself is never modified. Pages are 1-based; geometry is in PDF points with the
-//! origin at the top left `[A]`.
+//! Editing (item 17, D160) is behind the same trait: a backend that cannot change a document answers
+//! `Unsupported`; PDFium can edit and write a copy with `save_bytes`. Pages are 1-based; geometry is
+//! in PDF points with the origin at the top left `[A]`.
 
 use std::ops::Range;
 
@@ -109,6 +110,67 @@ pub enum PageLink {
     },
 }
 
+/// A kind of annotation a backend can create (item 17, D160). These are PDF annotations in the file
+/// itself, not the sidecar highlights in [`Annotation`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PdfAnnotationKind {
+    /// A text box drawn on the page.
+    FreeText,
+    /// A highlight over text.
+    Highlight,
+    /// A freehand ink stroke.
+    Ink,
+    /// A rectangle.
+    Square,
+    /// A stamp.
+    Stamp,
+    /// A strikeout over text.
+    Strikeout,
+    /// An underline under text.
+    Underline,
+    /// A text note (an icon with a popup).
+    Text,
+    /// A link to a web address.
+    Link,
+    /// A popup note.
+    Popup,
+}
+
+/// What to add to a page. `rect` is in points from the top left, as everywhere in this crate.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewPdfAnnotation {
+    /// The 1-based page.
+    pub page: u32,
+    /// What kind of annotation to create.
+    pub kind: PdfAnnotationKind,
+    /// Where it goes.
+    pub rect: RectF,
+    /// Text for the annotation, when it has any.
+    pub text: Option<String>,
+    /// An RGB colour, when the annotation has one.
+    pub color: Option<(u8, u8, u8)>,
+    /// A URI for a link annotation.
+    pub link: Option<String>,
+}
+
+/// A file attached to a PDF (item 17, D160).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PdfAttachment {
+    /// The name shown in the PDF viewer.
+    pub name: String,
+    /// The attached bytes.
+    pub bytes: Vec<u8>,
+}
+
+/// A form field and its value, for editing text and checkbox fields (item 17, D160).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PdfFormFieldValue {
+    /// The field's name.
+    pub name: String,
+    /// Its value: text for a text field, "true" or "false" for a checkbox.
+    pub value: String,
+}
+
 /// An open document (REQ-PDF-1).
 pub trait PdfDocument: Send {
     /// Number of pages.
@@ -141,6 +203,90 @@ pub trait PdfDocument: Send {
     fn save_bytes(&self) -> Result<Vec<u8>, PdfError> {
         Err(PdfError::Unsupported(
             "this backend cannot save an edited PDF".to_string(),
+        ))
+    }
+
+    /// Delete a 1-based page. The default is `Unsupported`.
+    fn delete_page(&mut self, _page: u32) -> Result<(), PdfError> {
+        Err(PdfError::Unsupported(
+            "this backend cannot delete pages".to_string(),
+        ))
+    }
+
+    /// Set the crop box of a 1-based page, in points from the top left. The default is `Unsupported`.
+    fn set_crop_box(&mut self, _page: u32, _rect: RectF) -> Result<(), PdfError> {
+        Err(PdfError::Unsupported(
+            "this backend cannot change the crop box".to_string(),
+        ))
+    }
+
+    /// Add an annotation and return its 0-based index on the page. The default is `Unsupported`.
+    fn add_annotation(&mut self, _spec: &NewPdfAnnotation) -> Result<u32, PdfError> {
+        Err(PdfError::Unsupported(
+            "this backend cannot add annotations".to_string(),
+        ))
+    }
+
+    /// The number of annotations on a page. The default is zero.
+    fn annotation_count(&self, _page: u32) -> usize {
+        0
+    }
+
+    /// Delete a 0-based annotation from a 1-based page. The default is `Unsupported`.
+    fn delete_annotation(&mut self, _page: u32, _index: u32) -> Result<(), PdfError> {
+        Err(PdfError::Unsupported(
+            "this backend cannot delete annotations".to_string(),
+        ))
+    }
+
+    /// Flatten the annotations of a 1-based page into its content. The default is `Unsupported`.
+    fn flatten_annotations(&mut self, _page: u32) -> Result<(), PdfError> {
+        Err(PdfError::Unsupported(
+            "this backend cannot flatten annotations".to_string(),
+        ))
+    }
+
+    /// Attach a file to the document. The default is `Unsupported`.
+    fn add_attachment(&mut self, _name: &str, _bytes: &[u8]) -> Result<(), PdfError> {
+        Err(PdfError::Unsupported(
+            "this backend cannot add attachments".to_string(),
+        ))
+    }
+
+    /// Delete a 0-based attachment. The default is `Unsupported`.
+    fn delete_attachment(&mut self, _index: u32) -> Result<(), PdfError> {
+        Err(PdfError::Unsupported(
+            "this backend cannot delete attachments".to_string(),
+        ))
+    }
+
+    /// The files attached to the document. The default is empty.
+    fn attachments(&self) -> Vec<PdfAttachment> {
+        Vec::new()
+    }
+
+    /// Copy 1-based pages from another PDF to the end of this one. The default is `Unsupported`.
+    fn copy_pages_from(
+        &mut self,
+        _other: &[u8],
+        _password: Option<&str>,
+        _pages: &[u32],
+    ) -> Result<(), PdfError> {
+        Err(PdfError::Unsupported(
+            "this backend cannot copy pages".to_string(),
+        ))
+    }
+
+    /// The editable form fields of the document, with their current values. The default is empty.
+    fn form_field_values(&self) -> Vec<PdfFormFieldValue> {
+        Vec::new()
+    }
+
+    /// Set a form field's value: text for a text field, "true" or "false" for a checkbox. The default
+    /// is `Unsupported`.
+    fn set_form_field_value(&mut self, _name: &str, _value: &str) -> Result<(), PdfError> {
+        Err(PdfError::Unsupported(
+            "this backend cannot edit form fields".to_string(),
         ))
     }
 }

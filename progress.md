@@ -385,12 +385,13 @@ behaviour and evidence a human can look at.
 3. Add **monthly notes** (D151). Daily and weekly exist.
 4. Reduce **cross-vault links** to an ordinary link to a Markdown file on disk (D151). `crossvault.rs` is a registry
    system and needs simplifying.
-5. Finish **PDF editing** past rotate-and-save-copy (D153, D160): delete a page, change the crop box, create and
+5. [DONE in the core and viewer, GUI evidence pending] Finish **PDF editing** past rotate-and-save-copy (D153, D160): delete a page, change the crop box, create and
    delete annotations (free text, highlight, ink, square, stamp, strikeout, underline, text, link, popup), flatten
    annotations, add/delete attachments, copy or append pages. Check form fields and free-text drawing against the
    high-level API first. See the current PDF capabilities below.
-5a. **Remove the silent PDF backend fallback** (D159). Require PDFium; when its library is missing, show a clear
-    "app is broken" reason instead of switching to hayro. Update the Cargo.toml comment and the `PdfView::open` path.
+5a. [DONE, GUI evidence pending] **Remove the silent PDF backend fallback** (D159). Require PDFium; when its library
+    is missing, show a clear "app is broken" reason instead of switching to hayro. The `PdfEngine` now has no backend
+    and `PdfView::broken` reports `PdfFailure::BackendMissing`; hayro was removed from the window feature.
 6. Add **draw.io and Excalidraw**: embedded in notes and as their own editing/viewing tabs, like PDF (D151,
    D161–D163). Use `gpui-excalidraw` 0.1.9 (MIT) for the standalone tab after a compatibility check against the
    pinned `gpui-pre` 0.3.9; `excalidraw-image` 0.2.0 (MIT) for scenes embedded in notes, through the existing
@@ -565,6 +566,33 @@ explicitly as blocked, not silently skipped.
   rectangles, case-insensitive find, caret at point, selected text, link at point, PDF wiki-link parse/format, quote
   with backlink, group references by page, and the annotation sidecar (versioned JSON, stable ids, load/save/add
   highlight).
-- **Not present**: reference-render comparison over a corpus, the 1,000-page benchmark, form-field editing, free-text
-  stamping, page deletion. The contract header still says "The PDF file itself is never modified", which is stale
-  now that rotation and save-to-bytes exist.
+- **Now present (2026-11-24)**: page deletion, crop box, ten annotation kinds, annotation deletion and flattening,
+  attachment add/delete, page copy from another PDF, and form-field read/write. The contract header no longer says
+  the file is never modified.
+- **Still not present**: reference-render comparison over a corpus, the 1,000-page benchmark, and a real form-field
+  editor UI (the operations are behind the trait and callable; the GUI currently only lists the fields).
+
+---
+
+## Work log (unattended run)
+
+- **2026-11-24, PDF backend and viewer (items 5, 5a; D159, D160):** added the full edit contract and PDFium
+  implementation; removed the hayro fallback; added `PdfView::broken` and the missing-backend acceptance test;
+  added a 14-button PDF edit bar to the viewer and wrappers in `PdfView`. Verified with real command output:
+  `cargo check -p regolith-markdown-app-ui --all-targets --features window` exit 0,
+  `cargo test -p regolith-markdown-app-ui` 138 + 90 passed with only the known pending stub,
+  `cargo test -p regolith-markdown-pdf-core` 22 passed + 3 known pending stubs,
+  `cargo check -p regolith-markdown-pdf-core --features pdfium` exit 0. No PDFium library is present in this
+  container, so the real-backend editing path is compiled but not exercised; the contract tests use fakes.
+
+## Open decisions for the owner (queued, do not block work)
+
+1. **PDF form-field GUI.** The operations are implemented and behind the trait, but the window currently only lists
+   field names. A. Keep it as a list plus API and document how to fill fields; B. Add a dedicated field editor with
+   text boxes; C. Drop form-field editing from scope. **Recommendation: B** if you want "full and complete" editing.
+2. **PDF edit bar layout.** A. One row of 14 labelled buttons (current); B. Group them under a Tools menu; C. Both.
+   **Recommendation: C** — buttons are easy to drive in tests, a menu is easier to read at small window sizes.
+3. **Cross-vault links (D151).** The registry-based implementation is built and working. D151 says simplify to an
+   ordinary link to a Markdown file on disk. A. Replace it now; B. Keep the registry and treat D151 as satisfied by
+   the link behaviour; C. Support both. **Recommendation: A** to follow the decision, but it changes working code.
+
