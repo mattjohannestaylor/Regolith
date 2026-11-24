@@ -6,6 +6,43 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+On 2026-11-24 the owner answered fifteen questions about the work still open. The answers are recorded here, in plain
+language, so every later change can be checked against them. "Question N" refers to that numbered list; the D numbers
+continue the log that used to live in `DECISIONS.md`.
+
+- Decision D145 (owner, 2026-11-24): Keep "The Regolith contributors" as the copyright name in the licence notices.
+  (Question 1.)
+- Decision D146 (owner, 2026-11-24): Run the automatic checks on GitHub. These are the same checks that run locally,
+  not a separate suite: the local run proves this tree works now, while the server run happens automatically on every
+  change from anyone and leaves a lasting result other people can see. (Question 2.)
+- Decision D147 (owner, 2026-11-24): Do not support Windows 10; it is no longer supported by its maker. Windows 11
+  remains the second target after Linux. (Question 3.)
+- Decision D148 (owner, 2026-11-24): Keep saving WebP files without losing quality. Keep JPEG XL as a conversion
+  target, as chosen earlier; it is still off by default until its licence is checked. Use ordinary JPEG when a
+  photograph has to be made smaller, because every image viewer can open it. (Question 4.)
+- Decision D149 (owner, 2026-11-24): The editor must show a note in three ways — formatted as you type, read-only, and
+  plain text. The formatted and plain-text views already exist; the read-only view still has to be built.
+  (Question 5.)
+- Decision D150 (owner, 2026-11-24): Colour control includes both changing individual colours and loading theme
+  files, not just picking a preset. (Question 6.)
+- Decision D151 (owner, 2026-11-24): Rewrite the old list of things "left out of the first release" so it matches the
+  app. Canvas and Bases are in. Notes come in three kinds: daily, weekly and monthly. A link to a note in another
+  vault is just an ordinary link to a Markdown file on disk, not a new system. PDF editing is in. draw.io and
+  Excalidraw are both added, both as pieces that can be placed inside a note and as their own editing and viewing
+  tabs like the PDF. (Question 7.)
+- Decision D152 (owner, 2026-11-24): There are no fixed speed or memory targets. The aim is simply the best the app
+  can do; the earlier guessed budgets are withdrawn. (Question 8.)
+- Decision D153 (owner, 2026-11-24): PDF editing is in scope. The page rotation and save-a-copy already built are only
+  a first step, not the finished feature. (Question 9.)
+- Decision D154 (owner, 2026-11-24): Decisions I made without review stay marked as mine, not the owner's. The
+  owner's name is used only for decisions the owner made or reviewed. (Question 10.)
+- Decision D155 (owner, 2026-11-24): No separate approval of individual screens. The owner will review the whole app
+  in one pass after everything possible has been finished here. (Question 11.)
+- Decision D156 (owner, 2026-11-24): The project already has a test vault. I am responsible for finding test files
+  online to exercise every part of the app. (Questions 12 and 13.)
+- Decision D157 (owner, 2026-11-24): The release happens whenever the owner says. (Question 14.) Question 15 was a
+  duplicate of question 7 and needs no separate answer.
+
 ## 0.4.0 - 2026-11-22
 
 D54 is revoked: cargo, the tests, formatting, clippy, the licence and architecture checks and the screenshot tests run
@@ -119,7 +156,7 @@ this container has no `/dev/uinput` or `/dev/input` at all.
   dark for one run without saving. The Appearance bar offers the three modes, the built-in themes' accent colours,
   "Default" and a high-contrast switch (REQ-VIS-5). Tests: `req_set_2_auto_follows_the_system_and_a_saved_light_or_dark_wins`,
   `req_set_2_a_the_colour_selector_offers_the_built_in_themes_and_an_accent`.
-  - Decision D136 (owner, 2026-11-22): (a) and (c), the recommended option, adopted by default on 2026-11-22
+  - Decision D136 (agent, 2026-11-22): (a) and (c), the recommended option, adopted by default on 2026-11-22
     (agent). The window's Appearance bar offers Light, Dark and Auto and swatches from the built-in themes'
     accents, plus "Default" to clear the choice.
 - **Print command (REQ-CMD-6, D126).** `ctrl-alt-p` builds the pages from the open note, uses the bundled krilla writer
@@ -434,7 +471,7 @@ the authoring session has no cargo, so the owner's `cargo xtask logged` run is t
   the dark theme: the window's chrome, the editor styling of every open tab, the colors blocks are drawn in, and the
   inversion of PDF pages change together. Source mode stays unstyled. The note's text is not touched. Test:
   `req_set_2_b`. The `auto` theme of REQ-SET-2 is still not built.
-  - Decision D112 (owner, 2026-11-15): (b), key `ctrl-alt-t`, not saved between runs (agent, 2026-11-15; the
+  - Decision D112 (agent, 2026-11-15): (b), key `ctrl-alt-t`, not saved between runs (agent, 2026-11-15; the
     owner is asked to confirm the key and whether the choice should persist; `auto` is not built).
 - **Cards of a closed note are dropped (REQ-BLK-3, D113).** When a tab closes, the blocks the closed note draws are
   compared with the blocks of every note still open, and only the cards of blocks no open note draws are dropped (at
@@ -470,7 +507,7 @@ the authoring session has no cargo, so the owner's `cargo xtask logged` run is t
 
 - Saved views and the query cache (REQ-TASK-5, REQ-QRY-11) (D114, agent, 2026-11-15): (b) (agent, 2026-11-15):
   the window reads the folder at most once a second, and the copy's version includes a hash of the views.
-- Third-party notices (DOD-8, section 11.1) (D115, owner, 2026-11-15): (b) (agent, 2026-11-15). Run by the owner
+- Third-party notices (DOD-8, section 11.1) (D115, agent, 2026-11-15): (b) (agent, 2026-11-15). Run by the owner
   through `cargo xtask logged`.
 ## 0.3.37 - 2026-11-14
 
