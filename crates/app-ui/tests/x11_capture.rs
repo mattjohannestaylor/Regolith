@@ -1012,6 +1012,73 @@ fn mermaid_fences_are_drawn_as_vector_cards() {
     assert!(out.join("diagram-card.png").is_file());
 }
 
+/// Item 10: every formatting-bar control is clickable and announces its command in the app log.
+#[test]
+fn every_formatting_button_is_reachable_by_mouse() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(app.is_file(), "build the window binary first");
+    let out = out_dir().with_file_name("x11-screenshots-formatting");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "formatting".as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the formatting capture failed");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    for id in [
+        "format.bold",
+        "format.italic",
+        "format.strike",
+        "format.code",
+        "format.h1",
+        "format.h2",
+        "format.h3",
+        "format.bullet",
+        "format.numbered",
+        "format.task",
+        "format.quote",
+        "format.callout",
+        "format.fence",
+        "format.divider",
+        "format.link",
+    ] {
+        let marker = format!("formatting {id}");
+        assert!(
+            logs.iter().any(|log| log.contains(&marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
+    assert!(out.join("format-last.png").is_file());
+}
+
 /// D160: every control in the two-row PDF edit bar is reachable by mouse and leaves a log line.
 /// The two file-picker buttons log only when a path is chosen, so the test checks the twelve that
 /// act on the open document and keeps the captured dialog frames for the other two.

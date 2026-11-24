@@ -126,6 +126,26 @@ def app_environment(sway_env: dict, display: str, state_dir: pathlib.Path, pdfiu
 
 
 SCENARIOS: dict[str, list[str]] = {
+    # Item 10: every formatting control, clicked by mouse. Each button logs `click formatting <id>`.
+    # Link opens a text box, so it is last; the harness copies the vault, so the note can change.
+    "formatting": [
+        "click:40,125=format-bold",
+        "click:90,125=format-italic",
+        "click:168,125=format-strike",
+        "click:268,125=format-code",
+        "click:400,125=format-h1",
+        "click:490,125=format-h2",
+        "click:582,125=format-h3",
+        "click:678,125=format-bullet",
+        "click:790,125=format-numbered",
+        "click:875,125=format-task",
+        "click:937,125=format-quote",
+        "click:1023,125=format-callout",
+        "click:1092,125=format-fence",
+        "click:1172,125=format-divider",
+        "click:322,125=format-link",
+        "wait:1=format-last",
+    ],
     "coords": [
         "click:1070,84=appearance-open",
         "wait:1=appearance-options",
