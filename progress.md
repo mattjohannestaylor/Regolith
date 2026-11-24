@@ -523,6 +523,25 @@ mouse click and by its keyboard route, with a screenshot and app log kept for ea
 Anything the container cannot do (real GPU, Windows, macOS, the owner's desktop, final sign-off) must be listed
 explicitly as blocked, not silently skipped.
 
+### F0. Diagram GUI integration plan (do after the GUI-gap agent frees `window.rs`)
+
+The model crates are finished and committed; this is the remaining visible work for D151/D163/D164.
+1. Add `regolith-markdown-diagram-view` and `regolith-markdown-mermaid-editor` to `app-ui`'s dependencies and to
+   `crate-graph.toml`'s `app-ui` edge list, then re-run `check_arch.py`.
+2. Add a `crates/app-ui/src/diagramtab.rs` module: a `DiagramDoc` enum (Mermaid source, Excalidraw scene, draw.io
+   XML/SVG) plus per-tab state holding the source, the parsed diagram, the selected node/edge hit and the exported
+   bytes. Use `mermaid_editor::{parse, apply_edit, render_svg, ALL_KINDS}` and `diagram_view::{detect, to_svg, to_png}`.
+3. Add `TabView::{MermaidEditor, Excalidraw, Drawio}` variants, RootView state and NoteTab storage so switching away
+   and back keeps the source and selection. Add View-menu items and distinct keys in `shortcuts.rs` (check every
+   existing chord before adding one).
+4. Draw a native GPUI view: nodes and edges from the parsed `Diagram` (rects + routed points), a source editor with
+   two-way sync (`SourceEdit` ranges map onto buffer edits), property editors for the selected node/label/edge,
+   and SVG/PNG export buttons that write real files. No webview, no glassmorphism, no presets.
+5. Add acceptance tests first (`req_dgm_6_*` for the editor, `req_dgm_7_*` for the diagram views) and an XTEST
+   scenario with screenshots and app logs for each control. Do not weaken a stub.
+6. Honest scope: only flowchart has visual node/edge source edits; the other 22 kinds parse, hit-test and export
+   (open decision 6). Do not claim per-kind visual editors.
+
 ### F. Documentation, specification and release
 
 64. Update `ARCHITECTURE_AND_DESIGN.md` section 10 with D159–D164 and `REQ-DGM-6` once the specification file is
