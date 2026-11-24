@@ -67,7 +67,8 @@ fn req_pdf_2_every_pdfium_edit_round_trips_through_a_saved_copy() {
         fields.iter().any(|f| f.name == "name" && f.value == "old"),
         "the text field is read: {fields:?}"
     );
-    doc.set_form_field_value("name", "new").expect("fill the field");
+    doc.set_form_field_value("name", "new")
+        .expect("fill the field");
     assert!(
         doc.form_field_values()
             .iter()
@@ -120,19 +121,25 @@ fn req_pdf_2_every_pdfium_edit_round_trips_through_a_saved_copy() {
             .expect("add each annotation kind");
         assert!(index < 20, "the new annotation has a plausible index");
     }
-    assert!(doc.annotation_count(1) >= 10, "the annotations are on the page");
+    assert!(
+        doc.annotation_count(1) >= 10,
+        "the annotations are on the page"
+    );
     let last = doc.annotation_count(1) as u32 - 1;
-    doc.delete_annotation(1, last).expect("delete an annotation");
+    doc.delete_annotation(1, last)
+        .expect("delete an annotation");
     doc.flatten_annotations(1).expect("flatten the rest");
 
-    doc.add_attachment("note.txt", b"attached").expect("attach a file");
+    doc.add_attachment("note.txt", b"attached")
+        .expect("attach a file");
     assert_eq!(doc.attachments().len(), 1, "the attachment is listed");
     assert_eq!(doc.attachments()[0].bytes, b"attached");
     doc.delete_attachment(0).expect("delete the attachment");
     assert!(doc.attachments().is_empty());
 
     let other = pdf_with_two_pages_and_a_field();
-    doc.copy_pages_from(&other, None, &[2]).expect("copy a page");
+    doc.copy_pages_from(&other, None, &[2])
+        .expect("copy a page");
     assert_eq!(doc.page_count(), 3, "the copied page was appended");
 
     let saved = doc.save_bytes().expect("save an edited copy");
