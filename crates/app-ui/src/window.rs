@@ -23,6 +23,8 @@ use gpui::{
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::diagramtab::{DiagramDoc, DiagramState};
+
 use regolith_markdown_app_model::{
     Catalog, CommandSpec, Context as AppContext, REQUIRED_COLOR_TOKENS, Registry, Rgba, Surface,
     Theme, ThemeKind, ThemeMode, builtin_themes, format_message, lookup, new_keymap, new_registry,
@@ -59,7 +61,8 @@ use crate::pdfview::{PAGE_GAP, PdfFailure, PdfView, dark_invert};
 use crate::printing::{BODY_SIZE, FileSink, PrintInput, PrintOptions, PrintSink, print_document};
 use crate::shell::{list_view, radius};
 use crate::shortcuts::{
-    CLOSE_SPLIT_KEY, MONTHLY_NOTE_KEY, NEW_VAULT_KEY, NEW_WINDOW_KEY, formatting_bar_visible,
+    CLOSE_SPLIT_KEY, DRAWIO_KEY, EXCALIDRAW_KEY, MERMAID_EDITOR_KEY, MONTHLY_NOTE_KEY,
+    NEW_VAULT_KEY, NEW_WINDOW_KEY, formatting_bar_visible,
 };
 use crate::sync::{self, CrMap};
 use crate::tabs::{TabId, TabList};
@@ -138,9 +141,17 @@ actions!(
         OpenProperties,
         OpenDailyNote,
         OpenWeeklyNote,
-        OpenMonthlyNote
+        OpenMonthlyNote,
+        OpenMermaidEditor,
+        OpenExcalidraw,
+        OpenDrawio
     ]
 );
+
+/// A starter scene so the Excalidraw tab has something to draw before the user opens a file (D161, D165).
+const EXAMPLE_EXCALIDRAW: &str = r##"{"type":"excalidraw","version":2,"elements":[{"type":"rectangle","id":"box","x":60,"y":60,"width":180,"height":90,"strokeColor":"#1e1e1e","backgroundColor":"transparent","strokeWidth":2},{"type":"text","id":"label","x":85,"y":95,"width":120,"height":20,"text":"Excalidraw","fontSize":20,"strokeColor":"#1e1e1e"}]}"##;
+/// A starter raw draw.io file for the same reason (D163).
+const EXAMPLE_DRAWIO: &str = r#"<?xml version="1.0" encoding="UTF-8"?><mxfile host="app.diagrams.net"><diagram name="Page-1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="Start" vertex="1" parent="1"><mxGeometry x="60" y="60" width="120" height="60" as="geometry"/></mxCell><mxCell id="3" value="Finish" vertex="1" parent="1"><mxGeometry x="280" y="60" width="120" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
 
 /// A top-level menu action. Non-capturing functions so the menu table can be shared by the bar and its dropdown.
 type MenuAction = fn(&mut RootView, &mut Window, &mut Context<RootView>);
@@ -785,6 +796,12 @@ enum TabView {
     ImageEditor,
     Ocr,
     CrossVault,
+    /// The native visual Mermaid editor (D164).
+    MermaidEditor,
+    /// An Excalidraw scene viewed natively (D161, D165).
+    Excalidraw,
+    /// A draw.io SVG or raw file viewed natively (D163).
+    Drawio,
 }
 
 /// One tab: its note, its editor (with its own undo history and caret), whether its text has unsaved changes, and
@@ -803,6 +820,8 @@ struct NoteTab {
     trash: Option<TrashState>,
     /// This tab's attachment state, while another tab is active (item 4).
     attachment: Option<AttachmentState>,
+    /// This tab's diagram document, while another tab is active (D151, D163, D164).
+    diagram: Option<crate::diagramtab::DiagramState>,
     /// What this tab shows (A1).
     view: TabView,
     /// This tab's folded outline entries, while another tab is active (the active tab's is `RootView::collapsed`).
@@ -1655,6 +1674,12 @@ struct RootView {
     foreign_note: Option<ForeignNoteState>,
     /// The aliases and roots of the other vaults that links may address (item 16).
     vaults: VaultRegistry,
+    /// The open diagram document while its tab is active (D151, D163, D164).
+    diagram: Option<crate::diagramtab::DiagramState>,
+    /// The Mermaid source text box (the source side of two-way sync).
+    diagram_source_input: Option<Entity<TextBox>>,
+    /// The property text box for the selected node's label.
+    diagram_property_input: Option<Entity<TextBox>>,
     templates_panel: Option<PanelState>,
     /// The view to insert a chosen template into; captured when the picker opens (item 24).
     template_target_view: Option<ViewId>,
@@ -2188,6 +2213,7 @@ impl RootView {
             history: None,
             trash: None,
             attachment: None,
+            diagram: None,
             view: TabView::Note,
             collapsed: BTreeSet::new(),
         });
@@ -2220,12 +2246,13 @@ impl RootView {
         // The pane and the folded outline belong to the tab: the tab being shown brings its own back (REQ-WIN-5).
         let view = self.tab().view;
         let tab = self.tab_mut();
-        let (pdf, graph, history, trash, attachment, collapsed) = (
+        let (pdf, graph, history, trash, attachment, diagram, collapsed) = (
             tab.pdf.take(),
             tab.graph.take(),
             tab.history.take(),
             tab.trash.take(),
             tab.attachment.take(),
+            tab.diagram.take(),
             std::mem::take(&mut tab.collapsed),
         );
         self.pdf = pdf;
@@ -2233,6 +2260,7 @@ impl RootView {
         self.history = history;
         self.trash_state = trash;
         self.attachment = attachment;
+        self.diagram = diagram;
         self.collapsed = collapsed;
         self.refresh_outline(cx);
         self.follow_active_note(cx);
@@ -2251,12 +2279,13 @@ impl RootView {
 
     /// Put the active tab's panes and folded outline back on the tab, before another tab is shown.
     fn stash_active_tab(&mut self) {
-        let (pdf, graph, history, trash, attachment, collapsed) = (
+        let (pdf, graph, history, trash, attachment, diagram, collapsed) = (
             self.pdf.take(),
             self.graph.take(),
             self.history.take(),
             self.trash_state.take(),
             self.attachment.take(),
+            self.diagram.take(),
             std::mem::take(&mut self.collapsed),
         );
         let tab = self.tab_mut();
@@ -2265,6 +2294,7 @@ impl RootView {
         tab.history = history;
         tab.trash = trash;
         tab.attachment = attachment;
+        tab.diagram = diagram;
         tab.collapsed = collapsed;
     }
 
@@ -2603,6 +2633,20 @@ impl RootView {
                         t.open_panel_tab(TabView::Bases, w, c)
                     }),
                     ("menu.canvas", |t, w, c| t.open_canvas_tab(w, c)),
+                    ("diagram.menu_mermaid", |t, w, c| {
+                        t.open_diagram_tab(DiagramDoc::Mermaid, String::new(), w, c)
+                    }),
+                    ("diagram.menu_excalidraw", |t, w, c| {
+                        t.open_diagram_tab(
+                            DiagramDoc::Excalidraw,
+                            EXAMPLE_EXCALIDRAW.to_string(),
+                            w,
+                            c,
+                        )
+                    }),
+                    ("diagram.menu_drawio", |t, w, c| {
+                        t.open_diagram_tab(DiagramDoc::Drawio, EXAMPLE_DRAWIO.to_string(), w, c)
+                    }),
                     ("menu.cross_vault", |t, w, c| t.open_cross_vault_tab(w, c)),
                 ],
             ),
@@ -2772,6 +2816,9 @@ impl RootView {
                     TabView::ImageEditor => self.msg("image.editor"),
                     TabView::Ocr => self.msg("ocr.title"),
                     TabView::CrossVault => self.msg("crossvault.title"),
+                    TabView::MermaidEditor => self.msg("diagram.menu_mermaid"),
+                    TabView::Excalidraw => self.msg("diagram.menu_excalidraw"),
+                    TabView::Drawio => self.msg("diagram.menu_drawio"),
                     TabView::Templates => self.msg("menu.templates"),
                     TabView::Properties => self.msg("menu.properties"),
                     TabView::Attachment => {
@@ -2995,6 +3042,9 @@ impl RootView {
             image_editor: None,
             foreign_note: None,
             vaults: VaultRegistry::load(),
+            diagram: None,
+            diagram_source_input: None,
+            diagram_property_input: None,
             ocr: OcrState {
                 text: String::new(),
                 status: String::new(),
@@ -3276,6 +3326,7 @@ impl RootView {
             history: None,
             trash: None,
             attachment: None,
+            diagram: None,
             view: TabView::Settings,
             collapsed: BTreeSet::new(),
         });
@@ -3584,6 +3635,7 @@ impl RootView {
             history: None,
             trash: None,
             attachment: None,
+            diagram: None,
             view: TabView::History,
             collapsed: BTreeSet::new(),
         });
@@ -3816,6 +3868,7 @@ impl RootView {
             history: None,
             trash: None,
             attachment: None,
+            diagram: None,
             view: TabView::Trash,
             collapsed: BTreeSet::new(),
         });
@@ -4019,6 +4072,7 @@ impl RootView {
             history: None,
             trash: None,
             attachment: None,
+            diagram: None,
             view: TabView::Attachment,
             collapsed: BTreeSet::new(),
         });
@@ -4148,6 +4202,7 @@ impl RootView {
             history: None,
             trash: None,
             attachment: None,
+            diagram: None,
             view,
             collapsed: BTreeSet::new(),
         });
@@ -4467,12 +4522,571 @@ impl RootView {
             history: None,
             trash: None,
             attachment: None,
+            diagram: None,
             view: TabView::Canvas,
             collapsed: BTreeSet::new(),
         });
         self.log.event("canvas", "opened the canvas");
         self.focus.focus(window, cx);
         cx.notify();
+    }
+
+    /// Open a native diagram document as a first-class tab (D151, D163, D164). The source is kept in
+    /// the tab so switching away and back does not lose edits.
+    fn open_diagram_tab(
+        &mut self,
+        doc: DiagramDoc,
+        source: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = match doc {
+            DiagramDoc::Mermaid => TabView::MermaidEditor,
+            DiagramDoc::Excalidraw => TabView::Excalidraw,
+            DiagramDoc::Drawio => TabView::Drawio,
+        };
+        if self.tab().view == view {
+            return;
+        }
+        self.stash_active_tab();
+        let editor = self.new_tab_editor(window, cx);
+        self.tabs.open(NoteTab {
+            open: None,
+            editor,
+            scroll: ScrollHandle::new(),
+            pdf: None,
+            graph: None,
+            history: None,
+            trash: None,
+            attachment: None,
+            diagram: None,
+            view,
+            collapsed: BTreeSet::new(),
+        });
+        let state = DiagramState::new(doc, source);
+        self.diagram = Some(state);
+        self.log
+            .event("diagram", &format!("opened the {} editor", doc.label()));
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Apply a visual edit to the open Mermaid source (the view side of two-way sync, D164).
+    fn diagram_apply(
+        &mut self,
+        edit: regolith_markdown_mermaid_editor::Edit,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(state) = self.diagram.as_mut() else {
+            return;
+        };
+        match state.apply(&edit) {
+            Ok(description) => {
+                self.log.event("diagram", &description);
+            }
+            Err(error) => {
+                state.message = error.to_string();
+                self.log.event("diagram", &format!("edit refused: {error}"));
+            }
+        }
+        if let Some(input) = self.diagram_source_input.as_ref() {
+            let source = self
+                .diagram
+                .as_ref()
+                .map(|s| s.source.clone())
+                .unwrap_or_default();
+            input.update(cx, |box_, cx| box_.set_text(&source, cx));
+        }
+        cx.notify();
+    }
+
+    /// Apply a change typed into the source box (the source side of two-way sync, D164).
+    fn diagram_set_source(&mut self, cx: &mut Context<Self>) {
+        let Some(source) = self
+            .diagram_source_input
+            .as_ref()
+            .map(|input| input.read(cx).text(cx))
+        else {
+            return;
+        };
+        if let Some(state) = self.diagram.as_mut()
+            && let Err(error) = state.set_source(source)
+        {
+            self.log
+                .event("diagram", &format!("source refused: {error}"));
+        } else {
+            self.log.event("diagram", "source updated the diagram");
+        }
+        cx.notify();
+    }
+
+    /// Rename the selected node from the property box (D164).
+    fn diagram_rename(&mut self, cx: &mut Context<Self>) {
+        let (id, label) = {
+            let Some(input) = self.diagram_property_input.as_ref() else {
+                return;
+            };
+            let Some(state) = self.diagram.as_ref() else {
+                return;
+            };
+            let Some(id) = state.selected.clone() else {
+                return;
+            };
+            (id, input.read(cx).text(cx))
+        };
+        self.diagram_apply(
+            regolith_markdown_mermaid_editor::Edit::RenameNode { id, label },
+            cx,
+        );
+    }
+
+    /// Export the visible diagram to a real file in the vault, so export is more than a caption (D164).
+    fn diagram_export(&mut self, png: bool, cx: &mut Context<Self>) {
+        let Some(state) = self.diagram.as_ref() else {
+            return;
+        };
+        let (name, bytes): (String, Vec<u8>) = if png {
+            match state.png(1280, 720) {
+                Ok(bytes) => ("diagram.png".to_string(), bytes),
+                Err(error) => {
+                    self.diagram_message(error.to_string(), cx);
+                    return;
+                }
+            }
+        } else {
+            match state.svg() {
+                Ok(svg) => ("diagram.svg".to_string(), svg.into_bytes()),
+                Err(error) => {
+                    self.diagram_message(error.to_string(), cx);
+                    return;
+                }
+            }
+        };
+        let path = self.vault_root.join(&name);
+        match std::fs::write(&path, &bytes) {
+            Ok(()) => {
+                let message = format!("exported {}", path.display());
+                self.diagram_message(message.clone(), cx);
+                self.log.event("diagram", &message);
+            }
+            Err(error) => {
+                let message = format!("export failed: {error}");
+                self.diagram_message(message.clone(), cx);
+                self.log.event("diagram", &message);
+            }
+        }
+    }
+
+    fn diagram_message(&mut self, message: String, cx: &mut Context<Self>) {
+        if let Some(state) = self.diagram.as_mut() {
+            state.message = message;
+        }
+        cx.notify();
+    }
+
+    /// Build the box used to type a fresh Mermaid source. Submitting applies it to the diagram.
+    fn diagram_open_source_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let source = self
+            .diagram
+            .as_ref()
+            .map(|s| s.source.clone())
+            .unwrap_or_default();
+        let input = cx.new(|cx| TextBox::new("Mermaid source", window, cx));
+        input.update(cx, |box_, cx| box_.set_text(&source, cx));
+        cx.subscribe(
+            &input,
+            move |this: &mut RootView, _source, event: &TextBoxEvent, cx| {
+                if matches!(event, TextBoxEvent::Submit) {
+                    this.diagram_set_source(cx);
+                }
+            },
+        )
+        .detach();
+        self.diagram_source_input = Some(input.clone());
+        input.update(cx, |box_, cx| box_.focus(window, cx));
+        cx.notify();
+    }
+
+    /// Build the property box for the selected node's label.
+    fn diagram_open_property_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let label = self
+            .diagram
+            .as_ref()
+            .and_then(|s| {
+                s.selected
+                    .as_ref()
+                    .and_then(|id| s.diagram().ok()?.node(id).map(|n| n.label.clone()))
+            })
+            .unwrap_or_default();
+        let input = cx.new(|cx| TextBox::new("Node label", window, cx));
+        input.update(cx, |box_, cx| box_.set_text(&label, cx));
+        cx.subscribe(
+            &input,
+            move |this: &mut RootView, _source, event: &TextBoxEvent, cx| {
+                if matches!(event, TextBoxEvent::Submit) {
+                    this.diagram_rename(cx);
+                }
+            },
+        )
+        .detach();
+        self.diagram_property_input = Some(input.clone());
+        input.update(cx, |box_, cx| box_.focus(window, cx));
+        cx.notify();
+    }
+
+    /// The native diagram view: a drawn canvas, a source box and the controls that edit it (D151, D163, D164).
+    fn diagram_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let Some(state) = self.diagram.as_ref() else {
+            return div()
+                .flex_1()
+                .p_6()
+                .child(self.msg("panel.none_open"))
+                .into_any_element();
+        };
+        let doc = state.doc;
+        let status = state.message.clone();
+        let selected = state.selected.clone();
+        // Take a snapshot of the geometry so the closure below has no borrow of `self`.
+        let parsed = state.diagram().ok();
+        let nodes: Vec<(String, String, f32, f32, f32, f32)> = parsed
+            .as_ref()
+            .map(|d| {
+                d.nodes
+                    .iter()
+                    .map(|n| {
+                        (
+                            n.id.clone(),
+                            n.label.clone(),
+                            n.rect.x,
+                            n.rect.y,
+                            n.rect.width,
+                            n.rect.height,
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let edges: Vec<(f32, f32, f32, f32)> = parsed
+            .as_ref()
+            .map(|d| {
+                d.edges
+                    .iter()
+                    .flat_map(|e| {
+                        e.points
+                            .windows(2)
+                            .map(|w| (w[0].x, w[0].y, w[1].x, w[1].y))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let board_w = parsed
+            .as_ref()
+            .map(|d| d.width + 40.0)
+            .unwrap_or(900.0)
+            .max(640.0);
+        let board_h = parsed
+            .as_ref()
+            .map(|d| d.height + 40.0)
+            .unwrap_or(540.0)
+            .max(420.0);
+        let is_mermaid = doc == DiagramDoc::Mermaid;
+        let source_input = self.diagram_source_input.clone();
+        let property_input = self.diagram_property_input.clone();
+
+        let mut toolbar = div()
+            .id("diagram-toolbar")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px(px(12.))
+            .py(px(3.))
+            .border_b_1()
+            .border_color(rgb(p.border))
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(self.msgf("diagram.title", &[("kind", doc.label())])),
+            );
+        toolbar = toolbar
+            .child(
+                div()
+                    .id("diagram-export-svg")
+                    .px(px(8.))
+                    .py(px(3.))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.diagram_export(false, cx)
+                    }))
+                    .child(self.msg("diagram.export_svg")),
+            )
+            .child(
+                div()
+                    .id("diagram-export-png")
+                    .px(px(8.))
+                    .py(px(3.))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.diagram_export(true, cx)
+                    }))
+                    .child(self.msg("diagram.export_png")),
+            );
+        if is_mermaid {
+            use regolith_markdown_mermaid_editor::{Direction, Edit, NodeShape};
+            toolbar = toolbar
+                .child(
+                    div()
+                        .id("diagram-add-node")
+                        .px(px(8.))
+                        .py(px(3.))
+                        .border_1()
+                        .border_color(rgb(p.border))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.diagram_apply(
+                                Edit::AddNode {
+                                    id: format!(
+                                        "n{}",
+                                        this.diagram.as_ref().map_or(0, |s| s
+                                            .diagram()
+                                            .map_or(0, |d| d.nodes.len()))
+                                    ),
+                                    label: "New node".to_string(),
+                                    shape: NodeShape::Rectangle,
+                                },
+                                cx,
+                            )
+                        }))
+                        .child(self.msg("diagram.add_node")),
+                )
+                .child(
+                    div()
+                        .id("diagram-add-edge")
+                        .px(px(8.))
+                        .py(px(3.))
+                        .border_1()
+                        .border_color(rgb(p.border))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            let (from, to) = this
+                                .diagram
+                                .as_ref()
+                                .and_then(|s| s.diagram().ok())
+                                .map(|d| {
+                                    (
+                                        d.nodes.first().map(|n| n.id.clone()).unwrap_or_default(),
+                                        d.nodes.last().map(|n| n.id.clone()).unwrap_or_default(),
+                                    )
+                                })
+                                .unwrap_or_default();
+                            this.diagram_apply(
+                                Edit::AddEdge {
+                                    from,
+                                    to,
+                                    label: None,
+                                },
+                                cx,
+                            )
+                        }))
+                        .child(self.msg("diagram.add_edge")),
+                )
+                .child(
+                    div()
+                        .id("diagram-delete-node")
+                        .px(px(8.))
+                        .py(px(3.))
+                        .border_1()
+                        .border_color(rgb(p.border))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            let Some(id) = this.diagram.as_ref().and_then(|s| s.selected.clone())
+                            else {
+                                return;
+                            };
+                            this.diagram_apply(Edit::DeleteNode { id }, cx)
+                        }))
+                        .child(self.msg("diagram.delete_node")),
+                )
+                .child(
+                    div()
+                        .id("diagram-direction")
+                        .px(px(8.))
+                        .py(px(3.))
+                        .border_1()
+                        .border_color(rgb(p.border))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.diagram_apply(
+                                Edit::SetDirection {
+                                    direction: Direction::LeftRight,
+                                },
+                                cx,
+                            )
+                        }))
+                        .child(self.msg("diagram.direction_lr")),
+                )
+                .child(
+                    div()
+                        .id("diagram-source")
+                        .px(px(8.))
+                        .py(px(3.))
+                        .border_1()
+                        .border_color(rgb(p.border))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.diagram_open_source_input(window, cx)
+                        }))
+                        .child(self.msg("diagram.edit_source")),
+                )
+                .child(
+                    div()
+                        .id("diagram-properties")
+                        .px(px(8.))
+                        .py(px(3.))
+                        .border_1()
+                        .border_color(rgb(p.border))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.diagram_open_property_input(window, cx)
+                        }))
+                        .child(self.msg("diagram.properties")),
+                );
+        }
+
+        let mut board = div()
+            .id("diagram-board")
+            .relative()
+            .w(px(board_w))
+            .h(px(board_h))
+            .overflow_hidden()
+            .bg(rgb(p.surface))
+            .child(
+                canvas(
+                    |_bounds, _window, _cx| (),
+                    move |bounds, _state, window, _cx| {
+                        for (x1, y1, x2, y2) in edges.clone() {
+                            let mut path = PathBuilder::stroke(px(2.));
+                            path.move_to(point(bounds.origin.x + px(x1), bounds.origin.y + px(y1)));
+                            path.line_to(point(bounds.origin.x + px(x2), bounds.origin.y + px(y2)));
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, rgb(p.accent));
+                            }
+                        }
+                    },
+                )
+                .absolute()
+                .size_full(),
+            );
+        if nodes.is_empty() {
+            board = board.child(
+                div()
+                    .absolute()
+                    .left(px(20.))
+                    .top(px(20.))
+                    .child(format!("No nodes to draw. {status}")),
+            );
+        }
+        for (id, label, x, y, w, h) in nodes {
+            let chosen = selected.as_deref() == Some(id.as_str());
+            board = board.child(
+                div()
+                    .id(SharedString::from(format!("diagram-node-{id}")))
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(w.max(24.0)))
+                    .h(px(h.max(18.0)))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .border_1()
+                    .border_color(rgb(if chosen { p.accent } else { p.border }))
+                    .bg(rgb(p.surface))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        if let Some(state) = this.diagram.as_mut() {
+                            state.selected = Some(id.clone());
+                            state.message = format!("selected {}", id);
+                        }
+                        cx.notify();
+                    }))
+                    .child(label),
+            );
+        }
+
+        let mut column = div().flex_1().h_full().flex().flex_col().child(toolbar);
+        column = column.child(
+            div()
+                .id("diagram-canvas-scroll")
+                .flex_1()
+                .overflow_scroll()
+                .p_4()
+                .child(board),
+        );
+        if let Some(input) = source_input {
+            column = column.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px(px(12.))
+                    .py(px(3.))
+                    .border_t_1()
+                    .border_color(rgb(p.border))
+                    .child(self.msg("diagram.source"))
+                    .child(input)
+                    .child(
+                        div()
+                            .id("diagram-source-apply")
+                            .px(px(8.))
+                            .py(px(2.))
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.diagram_set_source(cx)
+                            }))
+                            .child(self.msg("diagram.apply_source")),
+                    ),
+            );
+        }
+        if let Some(input) = property_input {
+            column = column.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px(px(12.))
+                    .py(px(3.))
+                    .border_t_1()
+                    .border_color(rgb(p.border))
+                    .child(self.msg("diagram.label"))
+                    .child(input)
+                    .child(
+                        div()
+                            .id("diagram-rename")
+                            .px(px(8.))
+                            .py(px(2.))
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.diagram_rename(cx)
+                            }))
+                            .child(self.msg("diagram.rename")),
+                    ),
+            );
+        }
+        let _ = window;
+        column.into_any_element()
     }
 
     /// Add a free-positioned card at the next grid slot (item 12).
@@ -4705,6 +5319,7 @@ impl RootView {
             history: None,
             trash: None,
             attachment: None,
+            diagram: None,
             view: TabView::CrossVault,
             collapsed: BTreeSet::new(),
         });
@@ -4885,6 +5500,7 @@ impl RootView {
                 history: None,
                 trash: None,
                 attachment: None,
+                diagram: None,
                 view: TabView::Ocr,
                 collapsed: BTreeSet::new(),
             });
@@ -5020,6 +5636,7 @@ impl RootView {
             history: None,
             trash: None,
             attachment: None,
+            diagram: None,
             view: TabView::ImageEditor,
             collapsed: BTreeSet::new(),
         });
@@ -5446,6 +6063,7 @@ impl RootView {
             history: None,
             trash: None,
             attachment: None,
+            diagram: None,
             view: TabView::Templates,
             collapsed: BTreeSet::new(),
         });
@@ -5671,6 +6289,7 @@ impl RootView {
             history: None,
             trash: None,
             attachment: None,
+            diagram: None,
             view: TabView::Properties,
             collapsed: BTreeSet::new(),
         });
@@ -5868,6 +6487,7 @@ impl RootView {
             history: None,
             trash: None,
             attachment: None,
+            diagram: None,
             view: TabView::Graph,
             collapsed: BTreeSet::new(),
         });
@@ -7244,6 +7864,7 @@ impl RootView {
             history: None,
             trash: None,
             attachment: None,
+            diagram: None,
             view: TabView::Pdf,
             collapsed: BTreeSet::new(),
         });
@@ -10171,7 +10792,10 @@ impl RootView {
                 | TabView::Canvas
                 | TabView::ImageEditor
                 | TabView::Ocr
-                | TabView::CrossVault => continue,
+                | TabView::CrossVault
+                | TabView::MermaidEditor
+                | TabView::Excalidraw
+                | TabView::Drawio => continue,
             };
             if Some(tab.id) == active_id {
                 active = out.len();
@@ -10835,6 +11459,9 @@ impl Render for RootView {
             TabView::ImageEditor => self.image_editor_pane(cx),
             TabView::Ocr => self.ocr_pane(cx),
             TabView::CrossVault => self.crossvault_pane(cx),
+            TabView::MermaidEditor | TabView::Excalidraw | TabView::Drawio => {
+                self.diagram_pane(window, cx)
+            }
             TabView::Note => center.into_any_element(),
         };
         let focused = div()
@@ -11072,6 +11699,20 @@ impl Render for RootView {
             }))
             .on_action(cx.listener(|this, _: &OpenProperties, window, cx| {
                 this.open_properties_tab(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenMermaidEditor, window, cx| {
+                this.open_diagram_tab(DiagramDoc::Mermaid, String::new(), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenExcalidraw, window, cx| {
+                this.open_diagram_tab(
+                    DiagramDoc::Excalidraw,
+                    EXAMPLE_EXCALIDRAW.to_string(),
+                    window,
+                    cx,
+                );
+            }))
+            .on_action(cx.listener(|this, _: &OpenDrawio, window, cx| {
+                this.open_diagram_tab(DiagramDoc::Drawio, EXAMPLE_DRAWIO.to_string(), window, cx);
             }))
             .on_action(cx.listener(|this, _: &CalloutCollapsed, _window, cx| {
                 this.set_callout_default(true, cx);
@@ -11342,6 +11983,9 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
                 KeyBinding::new("ctrl-alt-d", OpenDailyNote, None),
                 KeyBinding::new("ctrl-alt-shift-d", OpenWeeklyNote, None),
                 KeyBinding::new(MONTHLY_NOTE_KEY, OpenMonthlyNote, None),
+                KeyBinding::new(MERMAID_EDITOR_KEY, OpenMermaidEditor, None),
+                KeyBinding::new(EXCALIDRAW_KEY, OpenExcalidraw, None),
+                KeyBinding::new(DRAWIO_KEY, OpenDrawio, None),
                 KeyBinding::new("cmd-shift-o", OpenVaultNewWindow, None),
                 KeyBinding::new(NEW_WINDOW_KEY, NewWindow, None),
                 KeyBinding::new("cmd-shift-n", NewWindow, None),

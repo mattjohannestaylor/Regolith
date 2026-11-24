@@ -3495,3 +3495,129 @@ fn req_set_1_the_trash_purge_is_started_on_launch_and_repeats() {
         "the timer purges repeatedly, not just when the TTL changes"
     );
 }
+
+// ---- D164 / REQ-DGM-6: native Mermaid editor, and D151/D163 diagram views --------------------
+
+#[test]
+fn req_dgm_6_a_native_editor_parses_hit_tests_and_exports() {
+    use regolith_markdown_app_ui::diagramtab::{DiagramDoc, DiagramState};
+
+    let state = DiagramState::new(DiagramDoc::Mermaid, String::new());
+    let diagram = state.diagram().expect("the starter document parses");
+    assert_eq!(
+        diagram.nodes.len(),
+        2,
+        "nodes come from the renderer's layout"
+    );
+    assert_eq!(diagram.edges.len(), 1);
+    let first = &diagram.nodes[0];
+    let point = first.rect.center();
+    assert!(
+        diagram.hit_test(point.x, point.y) == regolith_markdown_mermaid_editor::Hit::Node(0),
+        "the node box is hit-testable"
+    );
+    let svg = state.svg().expect("exports real SVG");
+    assert!(svg.contains("<svg"), "{svg}");
+    let png = state.png(400, 240).expect("exports real PNG");
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+}
+
+#[test]
+fn req_dgm_6_b_visual_edits_and_source_edits_are_two_way() {
+    use regolith_markdown_app_ui::diagramtab::{DiagramDoc, DiagramState};
+    use regolith_markdown_mermaid_editor::{Edit, NodeShape};
+
+    let mut state = DiagramState::new(DiagramDoc::Mermaid, String::new());
+    let before = state.source.clone();
+    state
+        .apply(&Edit::AddNode {
+            id: "C".to_string(),
+            label: "Choice".to_string(),
+            shape: NodeShape::Rectangle,
+        })
+        .expect("a visual edit changes the source");
+    assert!(state.source.contains("Choice"));
+    assert_ne!(state.source, before);
+    assert_eq!(state.diagram().expect("still parses").nodes.len(), 3);
+
+    let typed = "flowchart LR\n  A-->B".to_string();
+    state.set_source(typed.clone()).expect("valid typed source");
+    assert_eq!(state.source, typed);
+    assert_eq!(state.diagram().expect("reparsed").edges.len(), 1);
+    let damaged = "flowchart TD\n  subgraph Group\n  A --> B\n";
+    state
+        .set_source(damaged.to_string())
+        .expect_err("a damaged source is reported, not silently drawn");
+    assert_eq!(
+        state.source, damaged,
+        "the user's text is never thrown away"
+    );
+}
+
+#[test]
+fn req_dgm_7_a_excalidraw_and_drawio_open_without_a_browser() {
+    use regolith_markdown_app_ui::diagramtab::{DiagramDoc, DiagramState};
+
+    let scene = r##"{"type":"excalidraw","elements":[{"type":"rectangle","x":0,"y":0,"width":40,"height":20}]}"##;
+    let state = DiagramState::new(DiagramDoc::Excalidraw, scene.to_string());
+    assert!(state.svg().expect("draws the scene").contains("<rect"));
+    let png = state.png(200, 120).expect("exports a PNG");
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    let mut state = DiagramState::new(
+        DiagramDoc::Drawio,
+        r#"<mxfile><mxGraphModel><root><mxCell id="0"/><mxCell id="2" value="Start" vertex="1"><mxGeometry x="20" y="20" width="80" height="40" as="geometry"/></mxCell></root></mxGraphModel></mxfile>"#.to_string(),
+    );
+    let svg = state.svg().expect("draws the draw.io file");
+    assert!(svg.contains("Start"), "{svg}");
+    assert_eq!(state.doc, DiagramDoc::Drawio);
+    state.selected = Some("ignored".to_string());
+    assert_eq!(
+        state.selected.as_deref(),
+        Some("ignored"),
+        "selection survives"
+    );
+}
+
+#[test]
+fn req_dgm_7_b_the_window_wires_three_native_diagram_tabs() {
+    let source = window_source();
+    for variant in [
+        "TabView::MermaidEditor",
+        "TabView::Excalidraw",
+        "TabView::Drawio",
+    ] {
+        assert!(source.contains(variant), "missing tab {variant}");
+    }
+    for action in ["OpenMermaidEditor", "OpenExcalidraw", "OpenDrawio"] {
+        assert!(source.contains(action), "missing action {action}");
+    }
+    for key in ["MERMAID_EDITOR_KEY", "EXCALIDRAW_KEY", "DRAWIO_KEY"] {
+        assert!(source.contains(key), "missing key binding {key}");
+    }
+    let pane = fn_body(&source, "diagram_pane");
+    assert!(
+        pane.contains("diagram.export_svg"),
+        "SVG export is reachable"
+    );
+    assert!(
+        pane.contains("diagram.export_png"),
+        "PNG export is reachable"
+    );
+    assert!(
+        pane.contains("diagram.add_node"),
+        "visual node editing is reachable"
+    );
+    assert!(
+        pane.contains("diagram.apply_source"),
+        "source sync is reachable"
+    );
+    assert!(
+        !source.contains("webview") && !source.contains("deno_core"),
+        "no browser engine or JavaScript runtime is used (D164, D165)"
+    );
+    let catalog =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/catalog.rs"))
+            .expect("catalog source");
+    assert!(catalog.contains("diagram.export_svg"));
+}

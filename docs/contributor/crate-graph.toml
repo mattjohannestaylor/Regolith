@@ -86,7 +86,7 @@ depends_on = ["editor-core", "editor-engine"]
 
 [crate.app-ui]
 license = "GPL-3.0-or-later"
-depends_on = ["text-buffer", "md-syntax", "md-transforms", "editor-core", "vault-core", "index", "extract", "vcs", "tasks", "graph", "workspace", "media", "render-diagrams", "blocks", "pdf-core", "app-model", "editor-ui", "editor-engine"]
+depends_on = ["text-buffer", "md-syntax", "md-transforms", "editor-core", "vault-core", "index", "extract", "vcs", "tasks", "graph", "workspace", "media", "render-diagrams", "blocks", "diagram-view", "mermaid-editor", "pdf-core", "app-model", "editor-ui", "editor-engine"]
 
 [crate.app]
 license = "GPL-3.0-or-later"

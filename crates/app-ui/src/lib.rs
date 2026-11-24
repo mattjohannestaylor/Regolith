@@ -15,6 +15,7 @@ mod catalog;
 pub mod clock;
 pub mod contract;
 pub mod crossvault;
+pub mod diagramtab;
 mod filetree;
 pub mod foldstore;
 mod fonts;
