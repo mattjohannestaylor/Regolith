@@ -8579,6 +8579,7 @@ impl RootView {
         let header = div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
             .gap_1()
             .px(px(12.))

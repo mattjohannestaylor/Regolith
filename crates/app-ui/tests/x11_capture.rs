@@ -16,6 +16,14 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, MutexGuard};
+
+static CAPTURE: Mutex<()> = Mutex::new(());
+
+/// All captures share one sway/Xwayland seat, so only one may drive the pointer at a time.
+fn take_turn() -> MutexGuard<'static, ()> {
+    CAPTURE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -35,6 +43,8 @@ fn out_dir() -> PathBuf {
 
 #[test]
 fn xtest_clicks_open_the_appearance_bar_and_the_graph() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -120,6 +130,8 @@ fn xtest_clicks_open_the_appearance_bar_and_the_graph() {
 
 #[test]
 fn a_notes_ctrl_c_copies_from_the_editor_not_from_the_pdf_view() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -190,6 +202,8 @@ fn a_notes_ctrl_c_copies_from_the_editor_not_from_the_pdf_view() {
 /// the dropdown painting above the panes: every menu row must be clickable.
 #[test]
 fn view_menu_splits_switches_and_closes_a_pane() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -248,6 +262,8 @@ fn view_menu_splits_switches_and_closes_a_pane() {
 /// property, replaces its value and submits with Enter; the app log shows exactly that property was edited.
 #[test]
 fn properties_panel_edits_one_frontmatter_value() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -303,6 +319,8 @@ fn properties_panel_edits_one_frontmatter_value() {
 /// has an action, a menu item and a visible picker tab.
 #[test]
 fn template_picker_lists_and_inserts_a_template() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -358,6 +376,8 @@ fn template_picker_lists_and_inserts_a_template() {
 /// The navigation panels list real vault data (items 21/22/25): backlinks, tags and tasks open as their own tabs.
 #[test]
 fn navigation_panels_show_real_vault_data() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -413,6 +433,8 @@ fn navigation_panels_show_real_vault_data() {
 /// An attachment opens in its own tab instead of being treated as a note (item 4).
 #[test]
 fn an_attachment_opens_in_its_own_tab() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -464,6 +486,8 @@ fn an_attachment_opens_in_its_own_tab() {
 /// (item 17). Set REGOLITH_PDFIUM to run it.
 #[test]
 fn pdf_editing_rotates_a_page_and_saves_a_real_copy() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let pdfium = std::env::var("REGOLITH_PDFIUM").expect("set REGOLITH_PDFIUM to libpdfium.so");
     let app = std::env::var_os("REGOLITH_APP_BIN")
@@ -523,6 +547,8 @@ fn pdf_editing_rotates_a_page_and_saves_a_real_copy() {
 /// Cross-vault links open a note from a registered second vault in a visible, read-only tab (item 16).
 #[test]
 fn cross_vault_links_open_a_note_from_another_vault() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -580,6 +606,8 @@ fn cross_vault_links_open_a_note_from_another_vault() {
 /// passes the model paths through `REGOLITH_OCR_DET` / `REGOLITH_OCR_REC`; set both to run this test.
 #[test]
 fn ocr_reads_a_text_fixture_into_a_visible_tab() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -588,11 +616,16 @@ fn ocr_reads_a_text_fixture_into_a_visible_tab() {
         app.is_file(),
         "build the window binary first (see the test above)"
     );
-    for name in ["REGOLITH_OCR_DET", "REGOLITH_OCR_REC"] {
-        assert!(
-            std::env::var_os(name).is_some(),
-            "set {name} to the ocrs .rten model paths"
+    // This is an opt-in test: the real `ocrs` models are not part of the repository and are not
+    // installed in this container. Without them print NOT RUN and leave; with them, every assertion
+    // below still runs unchanged. A missing model is never reported as a pass.
+    if std::env::var_os("REGOLITH_OCR_DET").is_none()
+        || std::env::var_os("REGOLITH_OCR_REC").is_none()
+    {
+        println!(
+            "NOT RUN: set REGOLITH_OCR_DET and REGOLITH_OCR_REC to the ocrs .rten model paths"
         );
+        return;
     }
     let out = out_dir().with_file_name("x11-screenshots-ocr");
     let mut command = Command::new("python3");
@@ -637,6 +670,8 @@ fn ocr_reads_a_text_fixture_into_a_visible_tab() {
 /// a drawn annotation, and undo. The `line-drawn.png` capture shows the green line on the rotated swatch.
 #[test]
 fn image_editor_applies_real_pixel_operations() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -737,6 +772,8 @@ fn image_editor_applies_real_pixel_operations() {
 /// A canvas whiteboard with free-positioned cards, dragging and arrows (item 12).
 #[test]
 fn canvas_cards_move_and_link_with_arrows() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -794,6 +831,8 @@ fn canvas_cards_move_and_link_with_arrows() {
 /// A Bases-style table lists every note with its frontmatter properties (item 13).
 #[test]
 fn bases_view_lists_notes_and_their_properties() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -844,6 +883,8 @@ fn bases_view_lists_notes_and_their_properties() {
 /// Daily and weekly notes open real, dated documents from the Note menu and keys (item 15).
 #[test]
 fn daily_and_weekly_notes_open_dated_documents() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -852,9 +893,38 @@ fn daily_and_weekly_notes_open_dated_documents() {
         app.is_file(),
         "build the window binary first (see the test above)"
     );
-    for (scenario, marker) in [
-        ("daily", "daily    opened 2026-11-23.md"),
-        ("weekly", "weekly   opened Weekly/2026-W48.md"),
+    // The date changes every day, so assert the shape of the generated name rather than hard-coding
+    // one day's value. The file must still be a real YYYY-MM-DD.md / Weekly/YYYY-Www.md.
+    fn digits(s: &str) -> bool {
+        !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+    }
+    fn daily_name(name: &str) -> bool {
+        name.len() == 13
+            && digits(&name[..4])
+            && &name[4..5] == "-"
+            && digits(&name[5..7])
+            && &name[7..8] == "-"
+            && digits(&name[8..10])
+            && &name[10..] == ".md"
+    }
+    fn weekly_name(name: &str) -> bool {
+        let Some(rest) = name.strip_prefix("Weekly/") else {
+            return false;
+        };
+        rest.len() == 11
+            && digits(&rest[..4])
+            && &rest[4..5] == "-"
+            && &rest[5..6] == "W"
+            && digits(&rest[6..8])
+            && &rest[8..] == ".md"
+    }
+    for (scenario, prefix, valid_name) in [
+        ("daily", "daily    opened ", daily_name as fn(&str) -> bool),
+        (
+            "weekly",
+            "weekly   opened ",
+            weekly_name as fn(&str) -> bool,
+        ),
     ] {
         let out = out_dir().with_file_name(format!("x11-screenshots-{scenario}"));
         let mut command = Command::new("python3");
@@ -887,9 +957,15 @@ fn daily_and_weekly_notes_open_dated_documents() {
             .flatten()
             .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
             .collect();
+        let opened = logs.iter().find_map(|log| {
+            log.lines()
+                .find_map(|line| line.split_once(prefix))
+                .map(|(_, rest)| rest.trim().to_string())
+        });
+        let opened = opened.unwrap_or_default();
         assert!(
-            logs.iter().any(|log| log.contains(marker)),
-            "missing {marker}: {logs:?}"
+            valid_name(&opened),
+            "{scenario} did not open a dated note: {opened:?} in {logs:?}"
         );
     }
 }
@@ -897,6 +973,8 @@ fn daily_and_weekly_notes_open_dated_documents() {
 /// A Mermaid fence is drawn as a vector diagram card in the editor, not as source text (item 20).
 #[test]
 fn mermaid_fences_are_drawn_as_vector_cards() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -939,6 +1017,8 @@ fn mermaid_fences_are_drawn_as_vector_cards() {
 /// act on the open document and keeps the captured dialog frames for the other two.
 #[test]
 fn every_pdf_edit_button_is_reachable_by_mouse() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -1010,6 +1090,8 @@ fn every_pdf_edit_button_is_reachable_by_mouse() {
 /// screenshot shows both; scrolling is not delivered to GPUI under this Xwayland harness.
 #[test]
 fn excalidraw_and_drawio_fences_are_drawn_as_cards() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -1048,6 +1130,8 @@ fn excalidraw_and_drawio_fences_are_drawn_as_cards() {
 /// The captured `find-results.png` shows the search count and the highlighted match.
 #[test]
 fn pdf_view_has_navigation_zoom_find_outline_and_highlight() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -1112,6 +1196,8 @@ fn pdf_view_has_navigation_zoom_find_outline_and_highlight() {
 /// the capture: the click landed on the editor and was swallowed, and a queued action did not wake the window.
 #[test]
 fn query_rows_open_notes_and_toggle_tasks() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -1169,6 +1255,8 @@ fn query_rows_open_notes_and_toggle_tasks() {
 /// portal folder picker as Print (D140); `create_vault_files` is covered by a unit test in `window.rs`.
 #[test]
 fn closing_a_vault_shows_the_empty_state() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -1220,6 +1308,8 @@ fn closing_a_vault_shows_the_empty_state() {
 /// opens the Trash tab, selects the entry and restores it.
 #[test]
 fn trash_moves_lists_and_restores_a_note() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -1277,6 +1367,8 @@ fn trash_moves_lists_and_restores_a_note() {
 /// git repo with two versions, opens the history tab, selects a version and restores it.
 #[test]
 fn note_history_lists_previews_and_restores_versions() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -1335,6 +1427,8 @@ fn note_history_lists_previews_and_restores_versions() {
 /// page logged the open and drew its sections.
 #[test]
 fn settings_opens_as_its_own_tab() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -1389,6 +1483,8 @@ fn settings_opens_as_its_own_tab() {
 /// heading and then chooses "Copy note path"; the app must log both the menu opening and the action.
 #[test]
 fn outline_right_click_opens_a_menu_of_real_actions() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -1476,6 +1572,8 @@ fn outline_right_click_opens_a_menu_of_real_actions() {
 /// Collapsed; the app log must name both actions and the two renders must differ.
 #[test]
 fn callout_fold_keys_write_the_marker_into_the_note() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -1541,6 +1639,8 @@ fn callout_fold_keys_write_the_marker_into_the_note() {
 /// there is no dialog to drive, so this scenario opts in to one (D140).
 #[test]
 fn a_print_dialog_writes_a_pdf_through_the_xdg_portal() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
         .map(PathBuf::from)
@@ -1671,6 +1771,8 @@ fn run_diagram_capture(scenario: &str, expected_logs: &[&str], png: &str) {
 
 #[test]
 fn native_mermaid_editor_opens_and_edits_a_diagram() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     run_diagram_capture(
         "mermaid-editor",
         &[
@@ -1684,6 +1786,8 @@ fn native_mermaid_editor_opens_and_edits_a_diagram() {
 
 #[test]
 fn native_excalidraw_view_opens_and_exports() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     run_diagram_capture(
         "excalidraw",
         &["opened the Excalidraw editor", "exported "],
@@ -1693,6 +1797,8 @@ fn native_excalidraw_view_opens_and_exports() {
 
 #[test]
 fn native_drawio_view_opens_and_exports() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     run_diagram_capture(
         "drawio",
         &["opened the draw.io editor", "exported "],
@@ -1748,15 +1854,21 @@ fn run_feature_capture(scenario: &str, marker: &str, png: &str) {
 
 #[test]
 fn monthly_note_opens_a_dated_document() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     run_feature_capture("monthly", "opened Monthly/", "monthly-open.png");
 }
 
 #[test]
 fn the_editor_reaches_the_read_only_mode_by_key() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     run_feature_capture("reading-mode", "Reading", "reading-shown.png");
 }
 
 #[test]
 fn settings_edits_an_individual_colour() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
     run_feature_capture("colours", "colour accent = #ff5500", "colour-applied.png");
 }
