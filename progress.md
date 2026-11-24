@@ -595,6 +595,11 @@ The model crates are finished and committed; this is the remaining visible work 
 
 ## Work log (unattended run)
 
+- **2026-11-24, full verification block on the final tree:** `cargo fmt --all -- --check`, both clippy runs with
+  `-D warnings`, both workspace checks, the workspace tests, `check_arch.py`, `check-licenses.sh`, the screenshot
+  test and both Python suites all pass. `test_summary.py` on the workspace log: `passed: 1395 pending stubs: 12
+  REAL failures: 0 build errors: 0` (`Logs/20261124-020001/`). Cargo and scripts were run through
+  `cargo xtask logged` with the JXL PATH helper and `REGOLITH_PDFIUM` set.
 - **2026-11-24, native diagram GUI (items 6, 8a; D151, D163, D164):** added three first-class tabs
   (`Mermaid editor`, `Excalidraw`, `draw.io`) with View-menu rows and keys `ctrl-alt-shift-v/e/x`, a native canvas
   with hit-testable nodes and routed edges, source/property boxes, SVG/PNG export and per-tab state. Four new
