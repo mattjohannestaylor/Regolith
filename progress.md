@@ -364,3 +364,207 @@ selection and Print no longer need the owner's machine — the container harness
 
 So the state is: **the GUI is ready for the owner's human review**, with a curated set in `Logs/review/` and an honest
 list of what still needs a real desktop. It is *not* a claim that every feature was exercised here.
+
+---
+
+## Master work list (agent) — 2026-11-24
+
+This is the complete list of what is left. It gathers together: the owner's decisions D145–D164 in `CHANGELOG.md`;
+the 31-item owner defect ticket and Part 2 of `/workspace/UNFINISHED_WORK.md`; the deliberately failing acceptance
+stubs; and the unfinished items from the GUI audit in the earlier sections of this file.
+
+**Nothing on this list has been started.** The owner will say when development begins. D155: there is no review
+until the whole app is finished. D158: Vim is removed. The "ready for review" conclusion earlier in this file is
+historical. No item is closed by pointing at a backend, a spec or an internal API — each needs visible, working
+behaviour and evidence a human can look at.
+
+### A. New scope from the owner's decisions (D145–D164)
+
+1. Add a **read-only view** as the third editor mode (D149). Formatted and plain-text views exist; read-only does not.
+2. Let the user **change individual colours** and **load theme files** (D150). Only presets and accents exist now.
+3. Add **monthly notes** (D151). Daily and weekly exist.
+4. Reduce **cross-vault links** to an ordinary link to a Markdown file on disk (D151). `crossvault.rs` is a registry
+   system and needs simplifying.
+5. Finish **PDF editing** past rotate-and-save-copy (D153, D160): delete a page, change the crop box, create and
+   delete annotations (free text, highlight, ink, square, stamp, strikeout, underline, text, link, popup), flatten
+   annotations, add/delete attachments, copy or append pages. Check form fields and free-text drawing against the
+   high-level API first. See the current PDF capabilities below.
+5a. **Remove the silent PDF backend fallback** (D159). Require PDFium; when its library is missing, show a clear
+    "app is broken" reason instead of switching to hayro. Update the Cargo.toml comment and the `PdfView::open` path.
+6. Add **draw.io and Excalidraw**: embedded in notes and as their own editing/viewing tabs, like PDF (D151,
+   D161–D163). Use `gpui-excalidraw` 0.1.9 (MIT) for the standalone tab after a compatibility check against the
+   pinned `gpui-pre` 0.3.9; `excalidraw-image` 0.2.0 (MIT) for scenes embedded in notes, through the existing
+   `DRAWN_KINDS` card path; in-house views for draw.io SVGs and raw files using the detection already in
+   `crates/media` plus `resvg`, with no bundled draw.io assets. Both new dependencies need licence and architecture
+   checks before they land.
+7. Make **JPEG XL** the only image output (D148). Licence unchecked and `jpegxl-sys` cannot build here (no `ld`);
+   resolve both before removing JPEG output so smaller photos remain possible.
+8. Rewrite the old "left out of the first release" assumptions (A1–A17) and remove the withdrawn speed/memory
+   budgets from the docs (D151, D152). Refresh the feature inventory and work documents, which contradict the code.
+8a. Build the **full visual Mermaid editor** (D164, `REQ-DGM-6`): native GPUI, all 23 diagram kinds the Rust
+    renderer supports, visual editing with two-way source sync, property editors for shapes, labels and line styles,
+    and SVG and PNG export. Use `mermaid-rs-renderer`'s `parse_mermaid` and `compute_layout` for nodes, edges and
+    hit boxes; no webview, no glassmorphic styling, no presets or share links. Write the acceptance tests first.
+    `ARCHITECTURE_AND_DESIGN.md` is missing from this copy, so its section 10 must be updated when it is restored.
+
+### B. The 31-item owner defect ticket (2026-11-23)
+
+Each item needs a working, visible implementation plus evidence a human can look at. "Built" below means code
+exists in the tree; it still has to be exercised in the window and captured. Items 20–24 are settled by the
+2026-11-24 decisions above. The owner's requirements stand whether or not a requirement ID or the spec mentions
+them.
+
+9. **Version history per note** (`REQ-GIT-6`): the VCS backend and restore exist; no UI. Build a per-note history
+   panel with dates and summaries, a diff of a chosen version, and a one-step undoable restore.
+10. **Formatting bar, every function**: verify the full control set is present and usable in the window, works on a
+   real selection, reflects state and can be undone, by mouse and keyboard.
+11. **Graph rendering quality**: the blank canvas, clipped toolbar and stuck overlay were fixed in the 0.4.0 audit;
+   the layout, spacing, node/edge drawing and legibility still need a human review at 1280×720 and up, in both
+   themes.
+12. **Attachments as their own tab**: the `Attachment` view exists; verify clicking an attachment opens it as a
+   dedicated tab and that open/close behaves like the graph.
+13. **PDF as its own view**: the `Pdf` view exists; verify navigation, zoom, find, outline, highlight and print are
+   all reachable in that view (and extend it with items 5 and 5a).
+14. **A real settings page**: the `Settings` view exists; make sure every configurable option has an organised
+   section, changes persist across restart, and the top Appearance strip is not the only settings UI.
+15. **Outline right-click context menu**: build a menu with a dozen or more actions (open, split, rename, copy link,
+   copy path, reveal, insert link, move, duplicate, delete, history, and so on); each must perform the action.
+16. **Note recycling bin and delete timer**: the `Trash` view exists; verify delete moves a note there, restore puts
+   it back, permanent delete works, and the retention time is user-settable and actually purges.
+17. **Create / open / close vault**: open exists; add create-vault and close-vault to a real vault menu with feedback
+   and errors for invalid vaults.
+18. **Split page, discoverable**: the keys and panes exist; add visible menu/toolbar controls for split, switch and
+    close, and confirm a person can use them.
+19. **Full feature inventory before "done"**: the ticket is not exhaustive; inventory what the owner expects and
+    close the gaps before any completion claim.
+20. **Canvas**: built as a view; verify and finish it to the owner's expectation.
+21. **Bases / database views**: built as a view; verify and finish it.
+22. **Vim key mode**: removed by D158. No work.
+23. **Weekly notes**: built; add monthly notes (item 3).
+24. **Cross-vault links**: simplify to an ordinary link to a Markdown file on disk (item 4).
+25. **PDF editing**: items 5 and 5a.
+26. **Image editor tools**: the `ImageEditor` view exists; verify every tool works and is reachable.
+27. **OCR of images and PDFs**: the `Ocr` view and engine exist; verify end to end, with the corpora and CPU evidence.
+28. **Mermaid, SVG and draw.io display**: item 6 for Excalidraw/draw.io, item 8a for the full Mermaid editor.
+29. **Backlinks panel**: the `Backlinks` view exists; verify it lists notes that link here and jumps to the link.
+30. **Tag pane and tag management**: the `Tags` view exists; verify listing and editing.
+31. **Frontmatter / properties UI**: the `Properties` view exists; verify editing a value writes the note once.
+32. **Templates UI**: the `Templates` view exists; verify the picker lists and inserts a template.
+33. **Tasks view UI**: the `Tasks` view exists; verify it shows real task data from the vault.
+34. **Query row clicks and task checkboxes**: wire and verify click-through and toggling in the window.
+35. **Accessibility**: finish per-window input-method context, scale factor and accessibility tree; add AC-ED-8 and
+    the Orca walkthrough.
+36. **Settings that are promised but absent**: item 6 plus autosave interval, trash retention, OCR model paths,
+    individual colours and theme files.
+37. **Multi-window behaviour**: focus, tab handoff, rename seen from two windows, per-window state, 1/2/5 windows,
+    mixed-scale monitors and layout restored after restart.
+38. **Release readiness**: section F below.
+39. **Performance, corpora and platform stubs**: section C below.
+
+### C. Stubs, tests and evidence (never weaken one)
+
+40. Replace the 13 deliberately failing checks with real tests or evidence: `req_draw_1`, `req_img_4`, `req_ed_9`,
+    `req_ocr_2`, `req_ocr_3`, `req_grph_3`, `req_grph_7`, `req_pdf_1`, `req_pdf_2`, `req_pdf_8`, `req_vlt_8`,
+    `req_win_10`, `req_win_11`. Also the remaining stubs named in Part 2 of `UNFINISHED_WORK.md` (`REQ-QRY-10b`,
+    `REQ-QRY-14b`, `REQ-DGM-1` as its text predates D57). Delete a stub only when the real test replaces it.
+41. Write acceptance criteria and invariants named in the spec but not yet in a test: AC-BLK-1, AC-BLK-4, AC-ED-4,
+    AC-ED-6, AC-ED-9, AC-ED-10, AC-GIT-4, AC-GIT-5, AC-QRY-2, AC-SRCH-1 to 3 and 5, AC-VIS-2 to 4, INV-ED-6,
+    INV-HTML, INV-INDEX, INV-QRY-1, INV-WIN-1 and INV-WIN-2. Confirm AC-ED-5 and the test side of AC-ED-7.
+42. Add the chart golden reference image; generate or obtain the drawing and image-tool goldens.
+43. Byte-exact test of a real editor save, and check `$$` is not rewritten on save (ZG1).
+44. Run the PDF and OCR engines over `fixtures/pdf-corpus` and `fixtures/ocr-corpus`; record results in
+    `docs/evidence/d7-pdf/` and `docs/evidence/d8-ocr/`. Compare Mermaid and math output with the reference
+    renderer (`REQ-DGM-5`).
+45. Run a fuzz/soak job for at least 24 hours with no invariant violation; record real benchmark numbers (graph
+    layout cost, 10,000-note first frame, 1,000-page PDF, query index copy, OCR CPU, memory with 1/2/5 windows).
+46. Add the local "is the tree committed?" check that replaces server checks (D146).
+47. No test weakened, stub ignored or check bypassed to get green (project rule 11).
+
+### D. QC before any completion claim
+
+48. Full local block clean: formatting, both clippy runs with warnings denied, workspace tests, both builds,
+    architecture check, licence check, screenshot test, test summary, Python suites. Report only actual output.
+49. Fix the `jpegxl-sys` build so the all-features build can run at all.
+50. Add the new dependencies (`gpui-excalidraw`, `excalidraw-image`) to the licence and architecture checks, with
+    reasons in `CHANGELOG.md` (project rule 7).
+51. Everything in section B has fresh captures and logs; the curated review set is kept up to date.
+
+### E. Exhaustive GUI testing — mouse and keyboard
+
+The current XTEST harness has 32 one-path scenarios and 24 tests. Every control in every view must be exercised by
+mouse click and by its keyboard route, with a screenshot and app log kept for each.
+
+52. **Every menu and item**, opened and activated by mouse and by key: vault, edit, view, note, tools, settings,
+    context menus.
+53. **Every key binding** (~50 in `window.rs`), including the untested `ctrl-alt-r`, `ctrl-alt-n`, `ctrl-alt-o`,
+    `ctrl-alt-w`, `ctrl-alt-c`, `ctrl-shift-t`, `ctrl-t`, `f2`, and the `cmd-` variants.
+54. **Every tab/view** end to end: note, graph, PDF, settings, history, trash, attachment, backlinks, tags, tasks,
+    templates, properties, Bases, Canvas, image editor, OCR, cross-vault links, and the new Excalidraw, draw.io and
+    Mermaid editor views. Open, use, switch away, switch back, close, confirm nothing is lost.
+55. **Editor**: typing, selection, copy/cut/paste, undo/redo, save and autosave, all three modes with caret,
+    selection and scroll preserved across switches, slash menu, callout folds, outline click, input methods, cards.
+56. **Formatting bar**: each of its controls on a real selection, then undone, by mouse and by keyboard.
+57. **Settings**: every switch and field, including the colour editor and theme files; change one, restart, confirm
+    it persisted.
+58. **Graph**: pan, zoom, both layouts, text/tag filters, node click, every toolbar button, several window sizes,
+    both themes, with a human looking at legibility.
+59. **PDF**: open, zoom, page navigation, find with real hits, outline click, add/remove highlight with the sidecar
+    checked, print through the folder dialog, rotate, save a copy, follow a link, copy selected text, password
+    prompt, and the clear broken-app error when PDFium is missing. Every new editing operation from item 5.
+60. **Diagram views**: open, edit, drag nodes and edges, change properties, two-way sync to source text, export SVG
+    and PNG, switch away and back with no loss; draw.io and Excalidraw embedded in notes as well as standalone.
+61. **Mouse-only paths**: drag tabs between panes, resize panes, right-click every context target, every button in
+    every view, query row and task checkbox clicks, drag cards on Canvas.
+62. **Error paths**: invalid vault, missing PDFium, missing OCR models, password-protected PDF, disk full, kill the
+    process mid-save.
+63. **Multi-window**: 1, 2 and 5 windows; focus, tab handoff, rename seen from two windows, layout restored.
+
+Anything the container cannot do (real GPU, Windows, macOS, the owner's desktop, final sign-off) must be listed
+explicitly as blocked, not silently skipped.
+
+### F. Documentation, specification and release
+
+64. Update `ARCHITECTURE_AND_DESIGN.md` section 10 with D159–D164 and `REQ-DGM-6` once the specification file is
+    restored; it is not present in this repository copy.
+65. Rewrite the old "left out" assumptions (A1–A17) and withdrawn budgets in the docs; refresh the feature
+    inventory and the consolidated work document so they match the code.
+66. Read the user guide pages against the running window and write user docs for the rest of the app.
+67. Pick a repository host and restore the CI workflow; get a green CI run (formatting, clippy, licences,
+    advisories, tests, architecture, goldens, release builds, nightly fuzz/soak/benchmarks). D146: server checks
+    stay deferred until after release; local checks only before then.
+68. Install and uninstall the deb, rpm, AppImage and Nix packages on Linux.
+69. Gate 0 exit review; cross-feature integration (Gate 3); real and public vaults with no writes on open and an
+    identical round trip; bug bash (Gate 4) and 14 days as the only daily driver; licence audit and third-party
+    notices (Gate 5).
+70. The owner reviews the whole app once, after all possible work is finished (D155). Release when the owner says
+    (D157).
+
+### G. Blocked outside this container
+
+71. Windows 11 second-target work: per-OS code, several windows and vaults, Windows screen reader, VM checks,
+    installer and code signing. No Windows 10 (D147). macOS is not supported (D107).
+72. Real desktop checks: Fedora 44 KDE on Wayland and X11, 100/150/200% scale and mixed-DPI monitors, discrete and
+    integrated GPU behaviour, keyboard-only run, touchpad, high contrast, reduced motion, long notes, input methods
+    (Japanese, Chinese, Korean, dead keys), desktop appearance changes, and a person's visual sign-off.
+73. Data safety by hand: unplug a network drive, fill the disk, and a person watching a real save.
+
+### Current capabilities of `crates/pdf-core` (read from the code, 2026-11-24)
+
+`pdf-core` is a library with no workspace dependencies and three optional features.
+
+- **`hayro`** (pure Rust, default backend when the feature is on): open, page count, page sizes, render at any zoom
+  on an opaque white page, and clear password errors. No text layer, outline or links — `text_layer` returns
+  `Unsupported`, outline and links are empty. No editing.
+- **`pdfium`** (native library loaded at runtime; falls back to hayro when missing): page count and sizes, render,
+  text layer with one run per line segment and its bounds, outline/bookmarks, links (page and web), password
+  handling, plus **page rotation and save-to-bytes** (`rotate_page`, `save_bytes`). The high-level PDFium API cannot
+  write back form fields or free text.
+- **`krilla`** (writer for printing, not for reading PDFs): real embedded fonts with fallbacks, produces PDF bytes
+  from pages. `MinimalPdfWriter` is the fallback writer.
+- **Backend-independent helpers**: page virtualization, fit/zoom, bounded least-recently-used page cache, selection
+  rectangles, case-insensitive find, caret at point, selected text, link at point, PDF wiki-link parse/format, quote
+  with backlink, group references by page, and the annotation sidecar (versioned JSON, stable ids, load/save/add
+  highlight).
+- **Not present**: reference-render comparison over a corpus, the 1,000-page benchmark, form-field editing, free-text
+  stamping, page deletion. The contract header still says "The PDF file itself is never modified", which is stale
+  now that rotation and save-to-bytes exist.

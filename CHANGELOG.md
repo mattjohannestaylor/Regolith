@@ -50,6 +50,51 @@ continue the log that used to live in `DECISIONS.md`.
 - Decision D158 (owner, 2026-11-24): Vim key mode is rejected and removed. After I explained what it does, the owner
   said it was disgusting and told me to remove it. The editor module, the setting, the menu item, the key bindings,
   the status display and the tests were deleted on 2026-11-24. The rest of question 7 stands as recorded in D151.
+- Decision D159 (owner, 2026-11-24): No silent fallback between PDF backends. If the required backend is missing,
+  the app reports that it is broken and shows a clear reason; it must not quietly switch to another backend with
+  fewer features. PDFium is the required backend because it supplies text, links, the outline, passwords and
+  editing; the hayro-only path is not an acceptable substitute. (Corrects the fallback described in D120/D131.)
+- Decision D160 (owner, 2026-11-24): Implement the PDF editing the current PDFium library can do easily, not just
+  page rotation and save-a-copy. From the API that means: delete a page, change the crop box, create and delete
+  annotations (free text, highlight, ink, square, stamp, strikeout, underline, text, link, popup), flatten
+  annotations, add or delete file attachments, and copy or append pages from another document. Form-field values
+  and free-text drawing need checking against the high-level API before being promised.
+- Decision D161 (owner, 2026-11-24): Use `gpui-excalidraw` 0.1.9 (MIT) for the standalone Excalidraw editing and
+  viewing tab, after checking that it can work with our pinned `gpui-pre` 0.3.9. It is a Rust reimplementation with
+  a data model, hand-drawn renderer and editor UI, so it supplies the editor rather than just a picture. The owner
+  chose this over embedding the Excalidraw web component (which adds a browser runtime) and over writing an editor
+  by hand (the most work for the least fidelity). The existing Mermaid support is not a graphical editor: a fenced
+  block's source text is rendered to an SVG card in `blockviews.rs`, and `TabView` has no diagram tab, so the
+  standalone tab is new work. Licence checked on crates.io: MIT.
+- Decision D162 (owner, 2026-11-24): Use `excalidraw-image` 0.2.0 (MIT, rust-version 1.75) to turn `.excalidraw`
+  scenes into SVG/PNG for embedding in notes, drawn through the existing `DRAWN_KINDS` card path in
+  `blockviews.rs`. It is self-contained and needs no Node, Bun or Deno. The owner rejected `excalidraw-render`
+  because its licence expression includes CC-BY-4.0, which would need a review we do not need to take on. Licence
+  checked on crates.io: MIT.
+- Decision D163 (owner, 2026-11-24): draw.io support is limited to views we write ourselves for the `DrawioSvg` and
+  `DrawioRaw` files that `crates/media` already detects, rendered through the existing `resvg` path. Do not bundle
+  the draw.io icon sets, stencil libraries or diagram templates. The draw.io source `LICENSE` is plain Apache-2.0
+  on both `master` and `dev`; the owner's memory of a modified licence was historically right (issue #4674,
+  "JGraph Adapted Apache License", extra section 10 against Atlassian use, closed 2024-09-30) but the extra terms
+  now sit in `README.md`, not the licence. They forbid using those assets in Atlassian products or marketplace
+  products without written permission, and do not apply to end-user diagram output. No mature pure-Rust draw.io
+  editor exists; `diagram-ir` 0.1.1 (`MIT OR Apache-2.0`) only parses to an IR, and `drawio-exporter` 1.6.0 (MIT)
+  is a wrapper around the installed app. Licences checked on crates.io.
+- Decision D164 (owner, 2026-11-24): A **full and complete visual Mermaid editor** is required, not just rendering
+  fences into SVG cards. This supersedes the render-only scope in `REQ-DGM-1` as recorded in the surviving work
+  documents; the original `ARCHITECTURE_AND_DESIGN.md` is not present in this repository copy, so its section 10
+  could not be updated and must be when the specification is restored. New requirement: `REQ-DGM-6`.
+  (a) The editor must cover **all diagram kinds the Rust renderer supports** (owner refined option C on
+  2026-11-24). That is the renderer's 23 kinds: flowchart, sequence, class, state, ER, pie, XY chart, quadrant,
+  Sankey, Gantt, timeline, journey, Kanban, C4, block, architecture, requirement, mindmap, gitGraph, ZenUML,
+  packet, radar and treemap. Kinds Mermaid.js supports but this renderer does not are out of scope. Node-and-edge
+  dragging applies to graph-shaped diagrams; chart-shaped ones need their own visual controls.
+  (b) "Full and complete" means visual editing with live two-way sync to the Mermaid source, property editors for
+  shapes, labels and line styles, and export to SVG
+  and PNG (owner chose option B; Mermify's presets, share links and glassmorphic styling were not chosen). The
+  implementation is native GPUI using `mermaid-rs-renderer`'s `parse_mermaid` and `compute_layout` for hit testing
+  and source edits; no webview or browser engine. The owner expects about an hour of agent runtime and a few cargo
+  builds. The agent's earlier duration guess was speculation and is withdrawn.
 
 ## 0.4.0 - 2026-11-22
 
