@@ -17,8 +17,17 @@ A PDF opens in its own tab with a dedicated toolbar:
 - **Outline** — shows the PDF's bookmarks; a click scrolls to that page.
 - **Close** — closes the tab.
 
-Selecting text on a page and pressing `Ctrl+C` copies it. Passwords and failed documents show an
-explanatory message rather than a blank page.
+Below that toolbar is a second row of edit buttons: **Delete page**, **Crop page**, **Add text**,
+**Add highlight**, **Add ink**, **Add square**, **Add underline**, **Add popup**, **Delete
+annotation**, **Flatten**, **Attach**, **Detach**, **Copy pages** and **Form fields**. The main
+toolbar also has **Rotate page** and **Save edited copy**. Each edit works on the document in memory;
+**Save edited copy** writes it to a new `-edited.pdf` file. The original PDF is never overwritten.
+Form fields can be read and filled from that panel.
+
+PDF viewing and editing require the PDFium library. If it is not available the tab says plainly
+that the app is broken and why; it does not silently switch to a less capable renderer. Selecting
+text on a page and pressing `Ctrl+C` copies it. Passwords and failed documents show an explanatory
+message rather than a blank page.
 
 ## Attachments
 Clicking a non-markdown file in the file tree opens it in its own attachment tab. Images (PNG,

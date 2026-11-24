@@ -592,6 +592,15 @@ explicitly as blocked, not silently skipped.
   through `save_bytes`, and retired the stale `req_pdf_2` stub (form-field editing is implemented). Verified:
   `REGOLITH_PDFIUM=/workspace/tmp/lib/libpdfium.so cargo test -p regolith-markdown-pdf-core --features pdfium
   --test pdfium_edit` 1 passed (`Logs/20261124-012248/`).
+- **2026-11-24, JPEG XL GUI gap found (item 7):** the JXL codec and photo ingest (`media::ingest`) are done and
+  tested, but no window code calls them: `app-ui` only uses `media` for the image editor and PNG thumbnails. So a
+  user cannot yet produce a `.jxl` from the app. Wire `media::ingest`/compress into the attachment and image-editor
+  save paths and capture it before calling D148 visible. The user guide was not changed to claim a feature that
+  is not in the window yet.
+- **2026-11-24, licence and advisory check (D168):** installed `cargo-deny` 0.22.0; `scripts/check-licenses.sh`
+  initially failed on RUSTSEC-2026-0592 in `url` 2.5.8, fixed by upgrading the lockfile to 2.5.9 with
+  `cargo update -p url --precise 2.5.9`. Full result: `advisories ok, bans ok, licenses ok, sources ok`
+  (`Logs/20261124-013105/`).
 - **2026-11-24, architecture graph:** added `diagram-view` and `mermaid-editor` to `crate-graph.toml` so
   `scripts/check_arch.py` passes again: `architecture check ok: 25 crates` (`Logs/20261124-012436/`).
 - **2026-11-24, PDF backend and viewer (items 5, 5a; D159, D160):** added the full edit contract and PDFium
