@@ -609,6 +609,12 @@ The model crates are finished and committed; this is the remaining visible work 
   (now handled, with an assertion on the vertex positions). Screenshots and app logs curated in `Logs/review/diagrams/`;
   XTEST evidence `Logs/20261124-015652/`. Honest scope: flowchart has visual node/edge edits, the other 22 kinds
   parse/hit-test/export (open decision 6).
+- **2026-11-24, GUI evidence for the GUI-gap agent's features (D149–D151):** three new permanent XTESTs pass with
+  screenshots and app logs: `monthly_note_opens_a_dated_document` (`Monthly/2026-11.md` tab),
+  `the_editor_reaches_the_read_only_mode_by_key` (status bar "Reading: the note cannot be changed") and
+  `settings_edits_an_individual_colour` (accent token set to `#ff5500`). Evidence in `Logs/review/features/`.
+  These are real clicks/keys, not model-only assertions; the agent had reported that its screenshots did not cover
+  the new settings controls, so this closes that gap.
 - **2026-11-24, GUI gaps closed (items 1–4, 8, 10, 12, 18; D150, D151):** committed as `8e38a07`. Monthly notes
   (`Monthly/YYYY-MM.md`, `ctrl-alt-shift-m`), per-colour editing and theme files in Settings, an hourly trash purge
   timer, distinct window keys (`shortcuts.rs`), Bases panel row clicks, and ordinary file links alongside the
