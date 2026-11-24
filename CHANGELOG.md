@@ -125,6 +125,12 @@ continue the log that used to live in `DECISIONS.md`.
   `Url::origin()` on nested `blob:` URLs) in `url` 2.5.8. Fixed by upgrading the lockfile to `url` 2.5.9 with
   `cargo update -p url --precise 2.5.9` (a plain `cargo update -p url` left it at 2.5.8 under the workspace MSRV).
   The full check now reports `advisories ok, bans ok, licenses ok, sources ok` (`Logs/20261124-013105/`).
+- Decision D169 (agent, 2026-11-24): D151 asks for cross-vault links to become ordinary links to Markdown files. The
+  working `alias:Note` registry is kept as well as support for ordinary relative, absolute and `file:` Markdown
+  links, because removing the registry would break an existing acceptance test and working links. The owner's strict
+  replacement (option A) is still open in `progress.md` decision 3; the agent chose to support both. Also: the
+  formatting bar starts visible so the window looks unchanged, and its key/menu toggle hides it; custom theme files
+  live beside `settings.toml` in the state folder, not in the vault.
 
 ## 0.4.0 - 2026-11-22
 

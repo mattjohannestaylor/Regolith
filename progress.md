@@ -595,6 +595,16 @@ The model crates are finished and committed; this is the remaining visible work 
 
 ## Work log (unattended run)
 
+- **2026-11-24, GUI gaps closed (items 1–4, 8, 10, 12, 18; D150, D151):** committed as `8e38a07`. Monthly notes
+  (`Monthly/YYYY-MM.md`, `ctrl-alt-shift-m`), per-colour editing and theme files in Settings, an hourly trash purge
+  timer, distinct window keys (`shortcuts.rs`), Bases panel row clicks, and ordinary file links alongside the
+  cross-vault registry. Targeted tests passed: app-model 12+29, app-ui 142+96, vault-core 34+46, workspace 27+54;
+  app-ui all-features check and screenshot tests passed. The screenshots do **not** cover the new settings controls;
+  no claim is made that they were seen rendering. Clippy findings this exposed in `pdfium_backend.rs` and the real
+  PDF test were fixed (commit `39e1d88`).
+- **2026-11-24, full workspace suite:** `cargo test --workspace --no-fail-fast` → 1385 passed, 12 pending stubs,
+  `REAL failures: 0`, `build errors: 0` (`Logs/20261124-013311/`, `scripts/test_summary.py`). The eight failing
+  targets are all `acceptance_pending` files, as intended.
 - **2026-11-24, Mermaid editor model (item 8a; D164, D167):** built `crates/mermaid-editor` with the renderer's strict
   parser, hit testing, source-level edits, SVG export and all 23 kinds in `ALL_KINDS`. Verified: `cargo test
   -p regolith-markdown-mermaid-editor` 1 unit + 21 acceptance passed, clippy and check clean
