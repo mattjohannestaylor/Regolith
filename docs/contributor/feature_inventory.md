@@ -22,8 +22,8 @@ is a test in `crates/app-ui/tests/x11_capture.rs` that drives the real window.
 | 13 | Bases / database view | DONE (basic) | `TabView::Bases` table over index frontmatter; XTEST `bases_view_lists_notes_and_their_properties` |
 | 14 | Vim key mode | REMOVED 2026-11-24 | The owner rejected it after I explained it; the module, setting, menu item, key bindings and tests were deleted. |
 | 15 | Daily + weekly notes | DONE | ISO-week pure helper, `open_weekly_note`, Note menu and keys; XTEST `daily_and_weekly_notes_open_dated_documents` |
-| 16 | Cross-vault links | NOT IMPLEMENTED | Link resolution is single-vault; needs a multi-vault registry and resolution rules. |
-| 17 | PDF editing | NOT IMPLEMENTED | Viewer/find/outline/highlight/print work; no page/text editing engine. `req_pdf_2_pending` stub kept. |
+| 16 | Cross-vault links | IMPLEMENTED, simplification queued | `crossvault.rs` resolves `[[alias:Note]]` from settings/`REGOLITH_VAULTS` and opens another vault's note read only; XTEST `cross_vault_links_open_a_note_from_another_vault`. D151 asks for an ordinary link to a Markdown file instead; open decision 3 in `progress.md`. |
+| 17 | PDF editing | DONE in core and viewer, GUI evidence pending | Full edit contract in `pdf-core` (delete page, crop box, ten annotation kinds, flatten, attachments, copy pages, form fields) and a 14-button edit bar in the PDF tab; the real-library test `pdfium_edit.rs` passes with a downloaded `libpdfium.so` (`Logs/20261124-012248/`). The `req_pdf_2` stub was retired because its form-field clause is now implemented. |
 | 18 | Image editor tools | DONE (basic) | `TabView::ImageEditor` drives the real `media::EditSession` (rotate free ±15°, flip, resize, line/rect/ellipse/pen/highlighter/blur/pixelate/marker, undo/redo, save a copy) from a visible tab reached by **Edit image** on a PNG attachment. XTEST `image_editor_applies_real_pixel_operations`; `line-drawn.png` shows a green annotation on the rotated swatch. The golden-image clause (`req_img_4`) still needs the owner's reference images. |
 | 19 | OCR of images/PDFs | DONE (basic) | The real `ocrs` engine (with `.rten` models supplied by the user via Settings or `REGOLITH_OCR_DET`/`REC`) is wired into an **Extract text (OCR)** button and a result tab. Verified: a known fixture reads back as `REGOLITH OCR TEST` (`Logs/ocrcap2-061551/x11-screenshots/ocr-result.png`); XTEST `ocr_reads_a_text_fixture_into_a_visible_tab`. The `req_ocr_2` recall corpus (accented French/German) and `req_ocr_3` CPU benchmark still need their fixtures/measurements. |
 | 20 | Mermaid/SVG display | DONE | Mermaid fences rendered to sanitized SVG cards; XTEST `mermaid_fences_are_drawn_as_vector_cards`, acceptance `req_dgm_1_a_mermaid_fence_is_drawn_as_a_vector_card` |
@@ -34,20 +34,39 @@ is a test in `crates/app-ui/tests/x11_capture.rs` that drives the real window.
 | 25 | Tasks view | DONE | `ctrl-alt-j`, verified toggle; same panel XTEST |
 | 26 | Query row clicks | DONE | Row open + checkbox toggle; XTEST `query_rows_open_notes_and_toggle_tasks` |
 | 27 | Accessibility | PARTIAL | Query cards have list/table/status roles and announced counts (acceptance `req_qry_14_*`). Per-window IME/scale/accessibility tree and the Orca walkthrough still need the owner's desktop. |
-| 28 | Settings completeness | PARTIAL | Autosave interval and trash retention are exposed and persist. Performance budgets are still estimates, not measured or exposed. |
+| 28 | Settings completeness | PARTIAL | Autosave interval and trash retention are exposed and persist. D152 withdrew the fixed speed/memory budgets, so they are no longer a promised setting. Individual colours, theme files and the read-only editor view are the remaining scope (D149, D150). |
 | 29 | Multi-window behaviour | STUB | Shared watcher/index logic is unit-tested; memory budgets, mixed-scale monitors, layout round-trip on a real desktop and `REQ-WIN-10`/`11` remain stubs. |
 | 30 | Release readiness | PARTIAL | Truthful `README.md`, `.github/workflows/ci.yml`, user/contributor docs and a passing Linux packaging checker are in place. Package installation on real package managers and a green hosted CI run are not done here. |
-| 31 | Performance/corpora/platform | STUB | `REQ-GRPH-3/7`, `REQ-PDF-1/8`, `REQ-ED-9`, `REQ-VLT-8` remain deliberately failing stubs: they need benchmarks, golden corpora and macOS/Windows CI that this Linux container cannot supply. |
+| 31 | Performance/corpora/platform | STUB | `REQ-GRPH-3/7`, `REQ-PDF-1/8`, `REQ-ED-9`, `REQ-VLT-8` remain deliberately failing stubs: they need benchmarks, golden corpora and macOS/Windows CI that this Linux container cannot supply. D152 withdrew the fixed budgets behind several of them; see `progress.md`. |
+
+## Scope added by the owner's 2026-11-24 decisions (D145–D167)
+
+These are not in the original 31-item ticket. They are tracked in `progress.md` item A and here so
+"finished" cannot be claimed without them.
+
+| Decision | Scope | State |
+|---|---|---|
+| D148 | JPEG XL is the only photo output; JPEG still decodes | DONE in `media`, on by default; 42 acceptance tests pass. Licence and build findings in D166. |
+| D149 | Read-only editor view | IN PROGRESS with the GUI work; formatted and plain-text views already exist. |
+| D150 | Individual colours and theme files | IN PROGRESS with the GUI work; presets and accents already exist. |
+| D151 | Monthly notes | IN PROGRESS with the GUI work; daily and weekly exist. |
+| D151 | Canvas and Bases in scope | DONE (items 12 and 13). |
+| D151/D163 | draw.io and Excalidraw in notes and as tabs | Core viewer DONE in `diagram-view` (6 acceptance tests); GUI tab integration pending. D165 replaced the `excalidraw-image` dependency because it embeds a JavaScript engine. |
+| D159 | No silent PDF backend fallback | DONE: PDFium required, clear broken-app error when missing. |
+| D160 | Full PDFium editing | DONE in core/viewer, GUI evidence pending. |
+| D164 | Full native visual Mermaid editor | Model DONE in `mermaid-editor` (22 tests: parse, hit test, edits, all 23 kinds, SVG export); GPUI view, property editors, two-way sync and PNG export pending. Flowchart has visual node/edge edits; the other 22 kinds need per-kind editors (open decision 6). |
+| D152 | No fixed speed/memory budgets | Budget clauses withdrawn; the measurement stubs remain until the owner decides how to close them. |
 
 ## Summary
 
-- **Visible, tested in the window:** 1–14, 15, 16, 18, 19, 20–26 (26 items).
-- **Partially delivered:** 17 (render corpus, forms and free text), 27, 28, 30 (the remaining clauses need a real desktop, hosted CI or a reference corpus).
+- **Visible, tested in the window:** 1–14, 15, 16, 18, 19, 20–26 (26 items), plus D148 output and D159.
+- **Partially delivered:** 17 (GUI evidence), 27, 28, 30 (the remaining clauses need a real desktop, hosted CI or a reference corpus), plus D149–D151 and D164 (core done, GUI pending).
 - **Not implemented:** none of 12–19 remain wholly unimplemented; 17 is partial.
 - **Deliberately failing stubs kept, not weakened:** `req_ed_9`, `req_ocr_2`, `req_ocr_3`,
-  `req_grph_3`, `req_grph_7`, `req_draw_1`, `req_img_4`, `req_pdf_1`, `req_pdf_2`, `req_pdf_8`,
-  `req_vlt_8`, `req_win_10`, `req_win_11`.
+  `req_grph_3`, `req_grph_7`, `req_draw_1`, `req_img_4`, `req_pdf_1`, `req_pdf_8`,
+  `req_vlt_8`, `req_win_10`, `req_win_11`. `req_pdf_2` was retired when its form-field clause was implemented;
+  `req_dgm_1` was replaced by the real vector-card test and `REQ-DGM-6` is being built.
 
-The GUI is **not** review-ready: item 3 needs the owner's visual sign-off, the partial items need a
-real desktop or reference corpus, and the not-implemented items are still open. This document will be
-updated as work lands.
+The GUI is **not** review-ready (D155): item 3 needs the owner's visual sign-off, the partial items
+need a real desktop or reference corpus, and the new scope above is still landing. This document will
+be updated as work lands.
