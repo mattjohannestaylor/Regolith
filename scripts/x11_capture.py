@@ -303,6 +303,32 @@ SCENARIOS: dict[str, list[str]] = {
     "diagram": [
         "wait:2=diagram-card",
     ],
+    # D164: the native Mermaid editor tab, its visual edits and its source sync. Coordinates were
+    # taken from a 1280x720 capture: the tab bar is at y=128 and the diagram toolbar at y=168.
+    "mermaid-editor": [
+        "key:ctrl+alt+shift+v=mermaid-open",
+        "wait:2=mermaid-canvas",
+        "click:655,168=mermaid-add-node",
+        "wait:1=mermaid-node-added",
+        "click:1090,168=mermaid-edit-source",
+        "wait:1=mermaid-source-box",
+        "click:1195,672=mermaid-apply-source",
+        "wait:1=mermaid-source-applied",
+    ],
+    # D161/D165: the standalone Excalidraw view.
+    "excalidraw": [
+        "key:ctrl+alt+shift+e=excalidraw-open",
+        "wait:2=excalidraw-canvas",
+        "click:430,168=excalidraw-export-svg",
+        "wait:1=excalidraw-exported",
+    ],
+    # D163: the standalone draw.io view.
+    "drawio": [
+        "key:ctrl+alt+shift+x=drawio-open",
+        "wait:2=drawio-canvas",
+        "click:545,168=drawio-export-png",
+        "wait:1=drawio-exported",
+    ],
     # Query rows and task checkboxes (item 26): open a note with rg-query blocks, capture the rows, then click.
     "query": [
         "wait:1=rows-rendered",

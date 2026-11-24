@@ -4791,6 +4791,16 @@ impl RootView {
             .unwrap_or(540.0)
             .max(420.0);
         let is_mermaid = doc == DiagramDoc::Mermaid;
+        // Excalidraw and draw.io have no Mermaid node model: draw their SVG directly, as the attachment
+        // tab does. Mermaid uses the hit-testable node/edge canvas below.
+        let preview: Option<Arc<Image>> = if is_mermaid {
+            None
+        } else {
+            state
+                .svg()
+                .ok()
+                .map(|svg| Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes())))
+        };
         let source_input = self.diagram_source_input.clone();
         let property_input = self.diagram_property_input.clone();
 
@@ -4983,7 +4993,16 @@ impl RootView {
                 .absolute()
                 .size_full(),
             );
-        if nodes.is_empty() {
+        let has_preview = preview.is_some();
+        if let Some(preview) = preview {
+            board = board.child(
+                img(preview)
+                    .absolute()
+                    .size_full()
+                    .object_fit(ObjectFit::Contain),
+            );
+        }
+        if nodes.is_empty() && !has_preview {
             board = board.child(
                 div()
                     .absolute()

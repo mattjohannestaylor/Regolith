@@ -1463,3 +1463,88 @@ fn a_print_dialog_writes_a_pdf_through_the_xdg_portal() {
     assert!(bytes.starts_with(b"%PDF-"), "the written file is not a PDF");
     assert!(bytes.len() > 2000, "the written PDF is suspiciously small");
 }
+
+/// D164/D161/D163: drive a native diagram tab with real keys and clicks, keep its screenshot and
+/// check the app logged the action. The harness writes the PNGs and manifest under `Logs/<run>/`.
+fn run_diagram_capture(scenario: &str, expected_logs: &[&str], png: &str) {
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name(format!("x11-screenshots-{scenario}"));
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        scenario.as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the {scenario} capture failed");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    for expected in expected_logs {
+        assert!(
+            logs.iter().any(|log| log.contains(expected)),
+            "the app did not log {expected:?}: {logs:?}"
+        );
+    }
+    assert!(
+        out.join(png).is_file(),
+        "the {scenario} tab was not captured ({png})"
+    );
+}
+
+#[test]
+fn native_mermaid_editor_opens_and_edits_a_diagram() {
+    run_diagram_capture(
+        "mermaid-editor",
+        &[
+            "opened the Mermaid editor",
+            "add node",
+            "source updated the diagram",
+        ],
+        "mermaid-source-applied.png",
+    );
+}
+
+#[test]
+fn native_excalidraw_view_opens_and_exports() {
+    run_diagram_capture(
+        "excalidraw",
+        &["opened the Excalidraw editor", "exported "],
+        "excalidraw-exported.png",
+    );
+}
+
+#[test]
+fn native_drawio_view_opens_and_exports() {
+    run_diagram_capture(
+        "drawio",
+        &["opened the draw.io editor", "exported "],
+        "drawio-exported.png",
+    );
+}

@@ -58,6 +58,16 @@ fn req_dgm_6_raw_drawio_files_are_detected_and_drawn_as_svg() {
     assert!(svg.contains("Start"), "the first cell's label is drawn");
     assert!(svg.contains("Finish"), "the second cell's label is drawn");
     assert!(svg.matches("<rect").count() == 2, "two vertices are drawn");
+    // The geometry is written as self-closing <mxGeometry/>: both vertices must keep their own
+    // position, not collapse to (0, 0) with their labels on top of each other.
+    assert!(
+        svg.contains("<rect x=\"40\" y=\"60\""),
+        "first vertex position: {svg}"
+    );
+    assert!(
+        svg.contains("<rect x=\"300\" y=\"60\""),
+        "second vertex position: {svg}"
+    );
 }
 
 #[test]

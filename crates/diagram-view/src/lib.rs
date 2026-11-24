@@ -232,38 +232,44 @@ fn drawio_svg(xml: &str) -> Result<String, DiagramError> {
     let mut cells: Vec<Cell> = Vec::new();
     let mut current: Option<Cell> = None;
     loop {
-        match reader.read_event_into(&mut buf) {
-            Ok(quick_xml::events::Event::Start(event)) => {
-                if event.local_name().as_ref() == b"mxCell" {
-                    if let Some(cell) = current.take() {
-                        cells.push(cell);
-                    }
-                    current = Some(Cell {
-                        id: attr(&event, b"id", &reader).unwrap_or_default(),
-                        value: attr(&event, b"value", &reader).unwrap_or_default(),
-                        vertex: attr(&event, b"vertex", &reader).as_deref() == Some("1"),
-                        ..Cell::default()
-                    });
-                } else if event.local_name().as_ref() == b"mxGeometry"
-                    && let Some(cell) = current.as_mut()
-                {
-                    cell.x = attr(&event, b"x", &reader)
-                        .and_then(|v| v.parse().ok())
-                        .unwrap_or(0.0);
-                    cell.y = attr(&event, b"y", &reader)
-                        .and_then(|v| v.parse().ok())
-                        .unwrap_or(0.0);
-                    cell.width = attr(&event, b"width", &reader)
-                        .and_then(|v| v.parse().ok())
-                        .unwrap_or(80.0);
-                    cell.height = attr(&event, b"height", &reader)
-                        .and_then(|v| v.parse().ok())
-                        .unwrap_or(40.0);
-                }
-            }
+        // draw.io writes geometry as a self-closing `<mxGeometry .../>`; quick-xml reports that as
+        // `Empty`, not `Start`. Handling only `Start` silently put every vertex at (0, 0) and drew
+        // all labels on top of each other (found by the draw.io GUI capture).
+        let event = match reader.read_event_into(&mut buf) {
+            Ok(quick_xml::events::Event::Start(event))
+            | Ok(quick_xml::events::Event::Empty(event)) => event,
             Ok(quick_xml::events::Event::Eof) => break,
             Err(e) => return Err(DiagramError::Damaged(e.to_string())),
-            _ => {}
+            _ => {
+                buf.clear();
+                continue;
+            }
+        };
+        if event.local_name().as_ref() == b"mxCell" {
+            if let Some(cell) = current.take() {
+                cells.push(cell);
+            }
+            current = Some(Cell {
+                id: attr(&event, b"id", &reader).unwrap_or_default(),
+                value: attr(&event, b"value", &reader).unwrap_or_default(),
+                vertex: attr(&event, b"vertex", &reader).as_deref() == Some("1"),
+                ..Cell::default()
+            });
+        } else if event.local_name().as_ref() == b"mxGeometry"
+            && let Some(cell) = current.as_mut()
+        {
+            cell.x = attr(&event, b"x", &reader)
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.0);
+            cell.y = attr(&event, b"y", &reader)
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.0);
+            cell.width = attr(&event, b"width", &reader)
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(80.0);
+            cell.height = attr(&event, b"height", &reader)
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(40.0);
         }
         buf.clear();
     }
