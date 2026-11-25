@@ -1,18 +1,5 @@
 **Continuing earlier work? Read `HANDOFF.md` first.** It says what exists, what is unverified, and what to do next.
 
-# Running Rust here
-
-D54 (never run Rust in the agent's sandbox) is **revoked** by the owner on 2026-11-22. This machine has a Rust
-toolchain, cargo and the crate cache, so the agent runs `cargo`, `rustc`, `rustfmt`, `clippy`, `cargo-deny` and every
-check itself, and fixes what the output shows. This includes `scripts/check_arch.py` (calls `cargo metadata`) and
-`scripts/check-licenses.sh` (calls `cargo deny`).
-
-- Run the checks in Commands below after every change that can affect them. Keep logs through `cargo xtask logged`.
-- Report only what a command actually printed. Never claim a build, test, clippy or licence result without the output.
-- Do not weaken a test, an acceptance stub or a check to make a run green. Fix the code instead.
-- Historical "written, not compiled (D54)" notes in `CHANGELOG.md` and `HANDOFF.md` describe the old
-  sandbox rule; they are records, not instructions. The decision itself is in the 0.4.0 changelog entry.
-
 # Project context
 
 Read ARCHITECTURE_AND_DESIGN.md first. It is the specification.
@@ -95,9 +82,6 @@ drives the real GTK folder chooser; pass `--dest DIR` to choose where the PDF la
 `xdotool key Return` reaches the editor as Newline; hold the key (`keydown`/`keyup`) to submit a text-box row. The
 XTEST tests also guard D139 (editor keys are registered after the app's global bindings so `ctrl-c` in a note copies
 from the editor) and D140 (Print writes a real PDF through the portal).
-
-## Current gate
-Gate 0 (foundations), in progress. See section 8.5 and docs/contributor/gate0-checklist.md.
 
 ## Logging (every cargo, rustc, rustfmt, clippy and script run)
 
