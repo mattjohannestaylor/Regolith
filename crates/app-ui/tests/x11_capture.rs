@@ -81,6 +81,15 @@ const SCENARIOS: &[&str] = &[
     "trash",
     "tree-outline-clicks",
     "vault",
+    "daily",
+    "drawio",
+    "excalidraw",
+    "excalidraw-draw",
+    "mermaid-editor",
+    "pdf",
+    "query-open",
+    "query-toggle",
+    "weekly",
 ];
 
 static BATCH: OnceLock<Result<(), String>> = OnceLock::new();
@@ -1315,9 +1324,8 @@ fn a_print_dialog_writes_a_pdf_through_the_xdg_portal() {
     );
     let out = out_dir().with_file_name("x11-screenshots-print");
     let dest = out.join("print-dest");
-    // Start clean: a PDF left by an earlier run must not satisfy the assertion.
-    let _ = std::fs::remove_dir_all(&dest);
-    std::fs::create_dir_all(&dest).expect("create the print destination");
+    // The batched harness clears this destination before it runs the print scenario. Deleting it
+    // here would remove the PDF the shared batch has already written (D187).
     ensure_batch();
 
     for name in ["portal-dialog", "select-folder", "printed"] {
@@ -1944,7 +1952,7 @@ fn save_button_writes_the_open_note() {
     let _turn = take_turn();
     run_scenario(
         "save-button",
-        &["save button", "saved Rich blocks.md"],
+        &["save button", "saved 日本語のノート.md"],
         &["saved.png"],
     );
 }

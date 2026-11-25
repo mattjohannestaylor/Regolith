@@ -310,11 +310,13 @@ be checked against them.
 - Decision D187 (agent, 2026-11-25, owner order): the opt-in real-window suite no longer starts a fresh sway,
   Xwayland and app process for each of its 58 scenarios. `scripts/x11_capture.py --all` keeps one compositor
   session and one Python process, gives each scenario a fresh vault/state/app process and writes to the same
-  per-scenario output directories the assertions already read. Interaction sleeps scale by `--pace` (0.25 in
-  the batch); deadlines and process-start waits are unchanged, and the click press/release separation that
-  D181 needed is kept. The 68 Rust tests keep every screenshot and app-log assertion but share one harness
-  run via `OnceLock`. `progress.md` holds the owner's instruction and the remaining work; finished work is
-  recorded here.
+  per-scenario output directories the assertions already read. A blanket per-action second was replaced by
+  waiting until the app's flushed log stops changing, so clicks are observed rather than guessed at; the
+  press/release edge separation D181 needed, the pointer settle and the window-ready wait are kept. Each new
+  app window is focused explicitly and the previous one must unmap before the next scenario starts, a silent
+  click is retried once, and the stale `tabs-panes` coordinates are corrected to the controls now on screen.
+  The 68 Rust tests keep every screenshot and app-log assertion but share one harness run via `OnceLock`.
+  `progress.md` holds the owner's instruction and the remaining work; finished work is recorded here.
 
 ## 0.4.0 - 2026-11-22
 

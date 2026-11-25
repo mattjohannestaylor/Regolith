@@ -1313,6 +1313,13 @@ def run_capture_locked(args) -> dict:
                     if old.is_file():
                         old.unlink()
             app_log.mkdir(exist_ok=True)
+            if args.scenario == "print":
+                # Start clean here, not in the Rust test: in a batch that test runs after the PDF
+                # has already been written and would delete the file it is about to assert on.
+                dest.mkdir(parents=True, exist_ok=True)
+                for old in dest.iterdir():
+                    if old.is_file():
+                        old.unlink()
             sway_cm = (nullcontext(BATCH["sway"]) if BATCH is not None else
                        wayland.HeadlessSway(sway_bin, scratch_dir / "runtime", out))
             with sway_cm as sway:
