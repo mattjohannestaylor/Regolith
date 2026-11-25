@@ -25,12 +25,40 @@ const CHILD_ENV: &str = "REGOLITH_OFFLINE_TEST_CHILD";
 /// Run one test of this binary with a controlled Git environment. Changing process-wide environment
 /// variables in the parallel test process would make unrelated fixtures race.
 fn run_child(test: &str, vars: &[(&str, &str)]) -> Output {
+    run_child_without(test, vars, &[])
+}
+
+fn run_child_without(test: &str, vars: &[(&str, &str)], removed: &[&str]) -> Output {
+    let mut command = Command::new(std::env::current_exe().expect("test binary"));
+    command
+        .args(["--exact", test, "--nocapture"])
+        .env(CHILD_ENV, "1")
+        .envs(vars.iter().copied());
+    for key in removed {
+        command.env_remove(key);
+    }
+    command.output().expect("run the isolated test")
+}
+
+#[cfg(unix)]
+fn run_child_at(test: &str, vars: &[(&str, &str)], cwd: &Path) -> Output {
     Command::new(std::env::current_exe().expect("test binary"))
+        .current_dir(cwd)
         .args(["--exact", test, "--nocapture"])
         .env(CHILD_ENV, "1")
         .envs(vars.iter().copied())
         .output()
         .expect("run the isolated test")
+}
+
+#[cfg(unix)]
+fn real_git_path() -> PathBuf {
+    let output = Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .expect("find git");
+    assert!(output.status.success(), "git must be on PATH");
+    PathBuf::from(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
 fn child_path(name: &str) -> PathBuf {
@@ -186,7 +214,9 @@ fn refusal(error: VcsError, setting: &str) -> String {
     match error {
         VcsError::OfflinePolicyRefusal(message) => {
             assert!(
-                message.to_ascii_lowercase().contains(setting),
+                message
+                    .to_ascii_lowercase()
+                    .contains(&setting.to_ascii_lowercase()),
                 "the refusal names {setting}: {message}"
             );
             message
@@ -338,6 +368,11 @@ fn req_off_1_path_valued_git_configuration_is_refused_before_filesystem_access()
             "core.excludesfile",
         ),
         ("include.path", "../outside.gitconfig", "include.path"),
+        (
+            "init.templateDir",
+            "../outside-template",
+            "init.templatedir",
+        ),
         (
             "includeIf.gitdir:*.path",
             "../outside.gitconfig",
@@ -1099,4 +1134,575 @@ fn req_off_1_init_works_and_remote_commands_are_not_local_defaults() {
         v.file_at(&commit, &vp("n.md")).expect("file").as_deref(),
         Some(&b"first\n"[..])
     );
+}
+
+#[test]
+fn req_off_1_d186_trace2_environment_and_config_targets_cannot_write() {
+    if std::env::var_os(CHILD_ENV).is_some() {
+        let source = child_path("REGOLITH_TEST_SOURCE");
+        let v = open(&source);
+        v.status().expect("status under Trace2 configuration");
+        return;
+    }
+
+    let source = repo_with(&[("n.md", "base\n")]);
+    let configs = TempDir::new("offline-trace2-config").expect("config dir");
+    let global = configs.path().join("global.gitconfig");
+    let system = configs.path().join("system.gitconfig");
+    let global_normal = configs.path().join("global.normal");
+    let global_event = configs.path().join("global.event");
+    let global_perf = configs.path().join("global.perf");
+    let system_normal = configs.path().join("system.normal");
+    let system_event = configs.path().join("system.event");
+    let system_perf = configs.path().join("system.perf");
+    let inherited_normal = configs.path().join("inherited.normal");
+    let inherited_event = configs.path().join("inherited.event");
+    let inherited_perf = configs.path().join("inherited.perf");
+    let trace_config = |normal: &Path, event: &Path, perf: &Path| {
+        let config_path = |path: &Path| path.to_string_lossy().replace('\\', "/");
+        format!(
+            "[trace2]\n\tnormalTarget = {}\n\teventTarget = {}\n\tperfTarget = {}\n",
+            config_path(normal),
+            config_path(event),
+            config_path(perf)
+        )
+    };
+    std::fs::write(
+        &global,
+        format!(
+            "{}[credential]\n\thelper = store\n",
+            trace_config(&global_normal, &global_event, &global_perf)
+        )
+        .as_bytes(),
+    )
+    .expect("global Trace2 and auth config");
+    std::fs::write(
+        &system,
+        trace_config(&system_normal, &system_event, &system_perf).as_bytes(),
+    )
+    .expect("system Trace2 config");
+    let source_path = source.path().to_str().expect("UTF-8 source").to_owned();
+    let global_path = global.to_str().expect("UTF-8 global config").to_owned();
+    let system_path = system.to_str().expect("UTF-8 system config").to_owned();
+    let inherited_normal = inherited_normal.to_str().expect("UTF-8 trace").to_owned();
+    let inherited_event = inherited_event.to_str().expect("UTF-8 trace").to_owned();
+    let inherited_perf = inherited_perf.to_str().expect("UTF-8 trace").to_owned();
+    assert_child(run_child_without(
+        "req_off_1_d186_trace2_environment_and_config_targets_cannot_write",
+        &[
+            ("GIT_CONFIG_GLOBAL", &global_path),
+            ("GIT_CONFIG_SYSTEM", &system_path),
+            ("GIT_TRACE2", &inherited_normal),
+            ("GIT_TRACE2_EVENT", &inherited_event),
+            ("GIT_TRACE2_PERF", &inherited_perf),
+            ("REGOLITH_TEST_SOURCE", &source_path),
+        ],
+        &["GIT_CONFIG_NOSYSTEM"],
+    ));
+    for trace in [
+        global_normal,
+        global_event,
+        global_perf,
+        system_normal,
+        system_event,
+        system_perf,
+        PathBuf::from(inherited_normal),
+        PathBuf::from(inherited_event),
+        PathBuf::from(inherited_perf),
+    ] {
+        assert!(!trace.exists(), "Trace2 wrote {}", trace.display());
+    }
+    assert!(
+        std::fs::read_to_string(&global)
+            .expect("global config")
+            .contains("helper = store"),
+        "the safety fence preserves authentication configuration"
+    );
+}
+
+#[test]
+fn req_off_1_d186_effective_git_configuration_environment_paths_are_local() {
+    if std::env::var_os(CHILD_ENV).is_some() {
+        let source = child_path("REGOLITH_TEST_SOURCE");
+        let setting = std::env::var("REGOLITH_TEST_SETTING").expect("setting");
+        let unsafe_value = std::env::var_os("REGOLITH_TEST_UNSAFE").expect("unsafe path");
+        let message = refusal(
+            expect_refusal(detect(&source, &options()), "unsafe Git environment path"),
+            &setting,
+        );
+        assert!(
+            !message.contains(&*unsafe_value.to_string_lossy()),
+            "the configured path is not leaked: {message}"
+        );
+        return;
+    }
+
+    let source = repo_with(&[("n.md", "base\n")]);
+    let source_path = source.path().to_str().expect("UTF-8 source").to_owned();
+    let unsafe_value = "//workspace/tmp/d186-unsafe-git-config".to_owned();
+    for setting in [
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_SYSTEM",
+        "HOME",
+        "XDG_CONFIG_HOME",
+    ] {
+        assert_child(run_child(
+            "req_off_1_d186_effective_git_configuration_environment_paths_are_local",
+            &[
+                (setting, &unsafe_value),
+                ("REGOLITH_TEST_SOURCE", &source_path),
+                ("REGOLITH_TEST_SETTING", setting),
+                ("REGOLITH_TEST_UNSAFE", &unsafe_value),
+            ],
+        ));
+    }
+}
+
+#[test]
+fn req_off_1_d186_default_global_configuration_paths_are_validated() {
+    if std::env::var_os(CHILD_ENV).is_some() {
+        let source = child_path("REGOLITH_TEST_SOURCE");
+        let setting = std::env::var("REGOLITH_TEST_SETTING").expect("setting");
+        refusal(
+            expect_refusal(detect(&source, &options()), "default global config path"),
+            &setting,
+        );
+        return;
+    }
+
+    let source = repo_with(&[("n.md", "base\n")]);
+    let home = TempDir::new("offline-safe-home").expect("home dir");
+    let source_path = source.path().to_str().expect("UTF-8 source").to_owned();
+    let home_path = home.path().to_str().expect("UTF-8 home").to_owned();
+    let unsafe_value = "//workspace/tmp/d186-unsafe-default-config";
+    assert_child(run_child_without(
+        "req_off_1_d186_default_global_configuration_paths_are_validated",
+        &[
+            ("HOME", &home_path),
+            ("XDG_CONFIG_HOME", unsafe_value),
+            ("REGOLITH_TEST_SOURCE", &source_path),
+            ("REGOLITH_TEST_SETTING", "XDG_CONFIG_HOME"),
+        ],
+        &["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"],
+    ));
+    assert_child(run_child_without(
+        "req_off_1_d186_default_global_configuration_paths_are_validated",
+        &[
+            ("HOME", unsafe_value),
+            ("REGOLITH_TEST_SOURCE", &source_path),
+            ("REGOLITH_TEST_SETTING", "HOME"),
+        ],
+        &[
+            "GIT_CONFIG_GLOBAL",
+            "XDG_CONFIG_HOME",
+            "GIT_CONFIG_NOSYSTEM",
+        ],
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn req_off_1_d186_detect_and_init_validate_roots_before_io() {
+    if std::env::var_os(CHILD_ENV).is_some() {
+        let root = child_path("REGOLITH_TEST_ROOT");
+        let wrapper = child_path("REGOLITH_TEST_GIT_WRAPPER");
+        let marker = child_path("REGOLITH_TEST_MARKER");
+        let operation = std::env::var("REGOLITH_TEST_OPERATION").expect("operation");
+        let options = VcsOptions {
+            device: "offline-test".to_string(),
+            git_binary: Some(wrapper),
+        };
+        let result = if operation == "init" {
+            init(&root, &options).map(|_| ())
+        } else {
+            detect(&root, &options).map(|_| ())
+        };
+        refusal(
+            expect_refusal(result, "unsafe repository root"),
+            "repository root",
+        );
+        assert!(!marker.exists(), "Git ran before the root was validated");
+        return;
+    }
+
+    let dir = TempDir::new("offline-unsafe-root").expect("root dir");
+    let root = dir.path().join("new-vault");
+    let unsafe_root = format!("//{}", root.to_string_lossy().trim_start_matches('/'));
+    let marker = dir.path().join("git-ran");
+    let wrapper = dir.path().join("git-wrapper");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nprintf ran > {}\nexit 97\n",
+            shell_quote(&marker.to_string_lossy())
+        ),
+    )
+    .expect("write wrapper");
+    make_executable(&wrapper);
+    let wrapper_path = wrapper.to_str().expect("UTF-8 wrapper").to_owned();
+    let marker_path = marker.to_str().expect("UTF-8 marker").to_owned();
+    for operation in ["detect", "init"] {
+        assert_child(run_child(
+            "req_off_1_d186_detect_and_init_validate_roots_before_io",
+            &[
+                ("REGOLITH_TEST_ROOT", &unsafe_root),
+                ("REGOLITH_TEST_GIT_WRAPPER", &wrapper_path),
+                ("REGOLITH_TEST_MARKER", &marker_path),
+                ("REGOLITH_TEST_OPERATION", operation),
+            ],
+        ));
+        assert!(!root.exists(), "a refused {operation} created the root");
+        assert!(!marker.exists(), "a refused {operation} ran Git");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn req_off_1_d186_gitfile_and_commondir_are_validated_before_git() {
+    if std::env::var_os(CHILD_ENV).is_some() {
+        let root = child_path("REGOLITH_TEST_ROOT");
+        let wrapper = child_path("REGOLITH_TEST_GIT_WRAPPER");
+        let marker = child_path("REGOLITH_TEST_MARKER");
+        let setting = std::env::var("REGOLITH_TEST_SETTING").expect("setting");
+        let options = VcsOptions {
+            device: "offline-test".to_string(),
+            git_binary: Some(wrapper),
+        };
+        let message = refusal(
+            expect_refusal(detect(&root, &options), "unsafe repository link"),
+            &setting,
+        );
+        assert!(
+            !message.contains("//workspace/tmp"),
+            "the target is not leaked"
+        );
+        assert!(!marker.exists(), "Git ran before the link was validated");
+        return;
+    }
+
+    let real_git = real_git_path();
+    for case in ["unsafe-gitfile", "malformed-gitfile", "commondir"] {
+        let setting = if case == "commondir" {
+            "commondir"
+        } else {
+            "gitfile"
+        };
+        let dir = TempDir::new("offline-repository-link").expect("repository dir");
+        let repo = (setting == "commondir").then(|| repo_with(&[("n.md", "base\n")]));
+        let root = repo
+            .as_ref()
+            .map(|repo| repo.path().to_path_buf())
+            .unwrap_or_else(|| dir.path().to_path_buf());
+        if setting == "commondir" {
+            std::fs::write(
+                root.join(".git/commondir"),
+                b"//workspace/tmp/d186-unsafe-common-dir\n",
+            )
+            .expect("unsafe commondir");
+        } else {
+            let text = if case == "malformed-gitfile" {
+                b"not a gitfile\n".to_vec()
+            } else {
+                b"gitdir: //workspace/tmp/d186-unsafe-git-dir\n".to_vec()
+            };
+            std::fs::write(root.join(".git"), text).expect("unsafe gitfile");
+        }
+        let marker = dir.path().join("git-ran");
+        let wrapper = dir.path().join("git-wrapper");
+        std::fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/sh\nprintf ran > {}\nexec {} \"$@\"\n",
+                shell_quote(&marker.to_string_lossy()),
+                shell_quote(&real_git.to_string_lossy())
+            ),
+        )
+        .expect("write wrapper");
+        make_executable(&wrapper);
+        let root_path = root.to_str().expect("UTF-8 root").to_owned();
+        let wrapper_path = wrapper.to_str().expect("UTF-8 wrapper").to_owned();
+        let marker_path = marker.to_str().expect("UTF-8 marker").to_owned();
+        assert_child(run_child(
+            "req_off_1_d186_gitfile_and_commondir_are_validated_before_git",
+            &[
+                ("REGOLITH_TEST_ROOT", &root_path),
+                ("REGOLITH_TEST_GIT_WRAPPER", &wrapper_path),
+                ("REGOLITH_TEST_MARKER", &marker_path),
+                ("REGOLITH_TEST_SETTING", setting),
+            ],
+        ));
+        assert!(!marker.exists(), "Git ran before {setting} was validated");
+    }
+}
+
+#[test]
+fn req_off_1_d186_local_relative_gitfile_and_commondir_remain_usable() {
+    let dir = repo_with(&[("n.md", "base\n")]);
+    let worktree = dir.path().join("worktree");
+    git(
+        dir.path(),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "linked",
+            worktree.to_str().expect("UTF-8"),
+        ],
+    );
+    std::fs::write(
+        worktree.join(".git"),
+        b"gitdir: ../.git/worktrees/worktree\n",
+    )
+    .expect("relative gitfile");
+    let v = detect(&worktree, &options())
+        .expect("detect")
+        .expect("worktree");
+    v.status().expect("status in a linked worktree");
+
+    std::fs::create_dir_all(dir.path().join(".git/objects/info")).expect("objects info");
+    std::fs::write(
+        dir.path().join(".git/objects/info/alternates"),
+        b"../outside-objects\n",
+    )
+    .expect("common-dir alternates");
+    refusal(
+        expect_refusal(detect(&worktree, &options()), "worktree alternates"),
+        "alternates",
+    );
+}
+
+#[test]
+fn req_off_1_d186_alternates_and_http_alternates_are_refused() {
+    for name in ["alternates", "http-alternates"] {
+        let dir = repo_with(&[("n.md", "base\n")]);
+        std::fs::create_dir_all(dir.path().join(".git/objects/info")).expect("objects info");
+        std::fs::write(
+            dir.path().join(".git/objects/info").join(name),
+            b"../outside-objects\n",
+        )
+        .expect(name);
+        let before = visible_state(dir.path());
+        refusal(
+            expect_refusal(detect(dir.path(), &options()), "object alternates"),
+            "alternates",
+        );
+        assert_eq!(visible_state(dir.path()), before, "refusal changes nothing");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn req_off_1_d186_git_reported_pack_and_exclude_paths_are_validated() {
+    if std::env::var_os(CHILD_ENV).is_some() {
+        let source = child_path("REGOLITH_TEST_SOURCE");
+        let wrapper = child_path("REGOLITH_TEST_GIT_WRAPPER");
+        let reported = child_path("REGOLITH_TEST_REPORTED");
+        let operation = std::env::var("REGOLITH_TEST_OPERATION").expect("operation");
+        let git_options = VcsOptions {
+            device: "offline-test".to_string(),
+            git_binary: Some(wrapper),
+        };
+        if operation == "pack" {
+            refusal(
+                expect_refusal(detect(&source, &git_options), "unsafe pack path"),
+                "objects/pack",
+            );
+        } else {
+            let mut v = detect(&source, &git_options)
+                .expect("detect")
+                .expect("repository");
+            let before = std::fs::read(&reported).expect("exclude sentinel");
+            refusal(
+                expect_refusal(v.ensure_excluded(&["*.tmp"]), "unsafe exclude path"),
+                "info/exclude",
+            );
+            assert_eq!(std::fs::read(&reported).expect("exclude unchanged"), before);
+        }
+        return;
+    }
+
+    let source = repo_with(&[("n.md", "base\n")]);
+    let fixtures = TempDir::new("offline-reported-paths").expect("fixture dir");
+    let pack = fixtures.path().join("pack");
+    std::fs::create_dir(&pack).expect("pack dir");
+    let exclude = fixtures.path().join("exclude");
+    std::fs::write(&exclude, b"sentinel\n").expect("exclude sentinel");
+    let real_git = real_git_path();
+    let wrapper = fixtures.path().join("git-wrapper");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\ncase \"$REGOLITH_TEST_OPERATION:$*\" in\n  pack:*'rev-parse --git-path objects/pack') printf '%s\\n' \"$REGOLITH_TEST_REPORTED\"; exit 0;;\n  exclude:*'rev-parse --git-path info/exclude') printf '%s\\n' \"$REGOLITH_TEST_REPORTED\"; exit 0;;\nesac\nexec {} \"$@\"\n",
+            shell_quote(&real_git.to_string_lossy())
+        ),
+    )
+    .expect("write wrapper");
+    make_executable(&wrapper);
+    let source_path = source.path().to_str().expect("UTF-8 source").to_owned();
+    let wrapper_path = wrapper.to_str().expect("UTF-8 wrapper").to_owned();
+    for (operation, reported, setting) in [
+        ("pack", pack, "objects/pack"),
+        ("exclude", exclude, "info/exclude"),
+    ] {
+        let reported = format!("//{}", reported.to_string_lossy().trim_start_matches('/'));
+        assert_child(run_child(
+            "req_off_1_d186_git_reported_pack_and_exclude_paths_are_validated",
+            &[
+                ("REGOLITH_TEST_SOURCE", &source_path),
+                ("REGOLITH_TEST_GIT_WRAPPER", &wrapper_path),
+                ("REGOLITH_TEST_REPORTED", &reported),
+                ("REGOLITH_TEST_OPERATION", operation),
+                ("REGOLITH_TEST_SETTING", setting),
+            ],
+        ));
+    }
+    assert_eq!(
+        std::fs::read(fixtures.path().join("exclude")).expect("exclude sentinel"),
+        b"sentinel\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn req_off_1_d186_temporary_index_directory_is_validated() {
+    if std::env::var_os(CHILD_ENV).is_some() {
+        let source = child_path("REGOLITH_TEST_SOURCE");
+        let mut v = open(&source);
+        refusal(
+            expect_refusal(v.snapshot(&request(None)), "unsafe temporary index"),
+            "temporary index",
+        );
+        assert_eq!(
+            std::fs::read(source.join("n.md")).expect("note"),
+            b"base\n",
+            "a refused snapshot does not touch the note"
+        );
+        return;
+    }
+
+    let source = repo_with(&[("n.md", "base\n")]);
+    let temp = TempDir::new("offline-unsafe-index").expect("temp dir");
+    let unsafe_temp = format!(
+        "//{}",
+        temp.path().to_string_lossy().trim_start_matches('/')
+    );
+    let source_path = source.path().to_str().expect("UTF-8 source").to_owned();
+    assert_child(run_child(
+        "req_off_1_d186_temporary_index_directory_is_validated",
+        &[
+            ("TMPDIR", &unsafe_temp),
+            ("REGOLITH_TEST_SOURCE", &source_path),
+        ],
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn req_off_1_d186_git_binary_and_path_candidates_are_local() {
+    if std::env::var_os(CHILD_ENV).is_some() {
+        let source = child_path("REGOLITH_TEST_SOURCE");
+        let marker = child_path("REGOLITH_TEST_MARKER");
+        let operation = std::env::var("REGOLITH_TEST_OPERATION").expect("operation");
+        if operation == "missing" {
+            match detect(&source, &options()) {
+                Err(VcsError::GitBinaryMissing(_)) => {}
+                Err(error) => panic!("a missing local Git must remain GitBinaryMissing: {error:?}"),
+                Ok(_) => panic!("a missing local Git must remain GitBinaryMissing"),
+            }
+            return;
+        }
+        let options = if matches!(operation.as_str(), "configured" | "configured-relative") {
+            VcsOptions {
+                device: "offline-test".to_string(),
+                git_binary: Some(PathBuf::from(
+                    std::env::var_os("REGOLITH_TEST_BINARY").expect("binary"),
+                )),
+            }
+        } else {
+            options()
+        };
+        match detect(&source, &options) {
+            Err(error) if operation == "configured" => {
+                refusal(error, "git binary");
+            }
+            Ok(Some(_))
+                if matches!(
+                    operation.as_str(),
+                    "path" | "relative-path" | "configured-relative"
+                ) => {}
+            Err(error) => panic!("unexpected {operation} error: {error:?}"),
+            Ok(None) => panic!("{operation} did not detect the repository"),
+            Ok(Some(_)) => panic!("an unsafe configured binary was accepted"),
+        }
+        assert!(!marker.exists(), "an unsafe binary candidate ran");
+        return;
+    }
+
+    let source = repo_with(&[("n.md", "base\n")]);
+    let fixtures = TempDir::new("offline-unsafe-binary").expect("fixture dir");
+    let marker = fixtures.path().join("git-ran");
+    let evil_text = format!(
+        "#!/bin/sh\nprintf ran > {}\nexit 97\n",
+        shell_quote(&marker.to_string_lossy())
+    );
+    let unsafe_dir = fixtures.path().join("unsafe-bin");
+    std::fs::create_dir(&unsafe_dir).expect("unsafe binary dir");
+    let unsafe_binary = unsafe_dir.join("git");
+    std::fs::write(&unsafe_binary, &evil_text).expect("write unsafe git");
+    make_executable(&unsafe_binary);
+
+    // A relative PATH/configured binary is resolved by the parent, then executed with the repository
+    // as cwd. Pin the validated absolute candidate so a different file at that relative path in the
+    // repository cannot replace it between lookup and execution.
+    let real_git = real_git_path();
+    let relative_dir = fixtures.path().join("bin");
+    std::fs::create_dir(&relative_dir).expect("relative binary dir");
+    std::os::unix::fs::symlink(&real_git, relative_dir.join("git")).expect("safe Git symlink");
+    let source_bin = source.path().join("bin");
+    std::fs::create_dir(&source_bin).expect("repository binary dir");
+    let repository_git = source_bin.join("git");
+    std::fs::write(&repository_git, &evil_text).expect("write repository git");
+    make_executable(&repository_git);
+
+    let unsafe_dir = format!("//{}", unsafe_dir.to_string_lossy().trim_start_matches('/'));
+    let unsafe_binary = format!("{unsafe_dir}/git");
+    let safe_dir = real_git.parent().expect("Git directory").to_owned();
+    let path = format!("{unsafe_dir}:{}", safe_dir.display());
+    let relative_path = format!("bin:{}", safe_dir.display());
+    let source_path = source.path().to_str().expect("UTF-8 source").to_owned();
+    let marker_path = marker.to_str().expect("UTF-8 marker").to_owned();
+    for (operation, binary, path, isolated_cwd) in [
+        ("configured", Some(unsafe_binary.as_str()), None, false),
+        ("path", None, Some(path.as_str()), false),
+        ("relative-path", None, Some(relative_path.as_str()), true),
+        ("configured-relative", Some("bin/git"), None, true),
+        ("missing", None, Some(""), false),
+    ] {
+        let mut vars = vec![
+            ("REGOLITH_TEST_SOURCE", source_path.as_str()),
+            ("REGOLITH_TEST_MARKER", marker_path.as_str()),
+            ("REGOLITH_TEST_OPERATION", operation),
+        ];
+        if let Some(binary) = binary {
+            vars.push(("REGOLITH_TEST_BINARY", binary));
+        }
+        if let Some(path) = path {
+            vars.push(("PATH", path));
+        }
+        let output = if isolated_cwd {
+            run_child_at(
+                "req_off_1_d186_git_binary_and_path_candidates_are_local",
+                &vars,
+                fixtures.path(),
+            )
+        } else {
+            run_child(
+                "req_off_1_d186_git_binary_and_path_candidates_are_local",
+                &vars,
+            )
+        };
+        assert_child(output);
+        assert!(!marker.exists(), "an unsafe {operation} binary ran");
+    }
 }

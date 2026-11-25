@@ -1,14 +1,16 @@
-//! Running the `git` binary under Regolith's offline policy (REQ-OFF-1, D184, D185).
+//! Running the `git` binary under Regolith's offline policy (REQ-OFF-1, D184, D185, D186).
 //!
 //! Local work and explicit remote work have different runners. Every invocation disables configured
 //! hooks, fsmonitor, automatic maintenance, recursive submodules, external diff/textconv and signing.
 //! Local invocations also prohibit every transport and lazy object fetches. Only [`RemoteGit`] can run
 //! `fetch` or `push`, and those are the only production operations allowed to contact a remote.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+use regolith_markdown_vault_core::path_is_local;
 
 use crate::contract::VcsError;
 
@@ -34,10 +36,22 @@ pub(crate) fn find_on_path() -> Option<PathBuf> {
         &["git"]
     };
     let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
+    let cwd = std::env::current_dir().ok()?;
+    for mut dir in std::env::split_paths(&path) {
+        if dir.as_os_str().is_empty() {
+            // An empty PATH component means the process cwd. Keep the executed path explicit so
+            // Command cannot search the unsanitized PATH again after this check.
+            dir = PathBuf::from(".");
+        }
+        if !dir.is_absolute() {
+            dir = cwd.join(dir);
+        }
+        if !path_is_local(&dir) {
+            continue;
+        }
         for name in names {
             let candidate = dir.join(name);
-            if candidate.is_file() {
+            if path_is_local(&candidate) && candidate.is_file() {
                 return Some(candidate);
             }
         }
@@ -85,6 +99,28 @@ enum RunMode {
     Push,
 }
 
+/// Trace2 targets must be explicitly disabled, not removed: Git 2.56.1 falls back to system/global
+/// `trace2.*Target` configuration when the corresponding environment variable is unset or empty.
+const TRACE2_TARGET_ENV: &[&str] = &["GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF"];
+
+fn environment_name_is(name: &OsStr, expected: &str) -> bool {
+    if cfg!(windows) {
+        name.to_string_lossy().eq_ignore_ascii_case(expected)
+    } else {
+        name == OsStr::new(expected)
+    }
+}
+
+fn is_trace2_environment(name: &OsStr) -> bool {
+    let name = name.to_string_lossy();
+    if cfg!(windows) {
+        name.get(.."GIT_TRACE2".len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("GIT_TRACE2"))
+    } else {
+        name.starts_with("GIT_TRACE2")
+    }
+}
+
 /// Process-wide Git settings that can redirect a command away from `cwd`, replace its configuration,
 /// choose helper programs, or copy remote credentials into trace files. They are removed before the
 /// small set of environment variables Regolith supplies itself is applied. `GIT_INDEX_FILE` is the one
@@ -114,6 +150,17 @@ const INHERITED_GIT_ENV_TO_REMOVE: &[&str] = &[
     "GIT_TRACE2",
     "GIT_TRACE2_EVENT",
     "GIT_TRACE2_PERF",
+    "GIT_TRACE2_REDACT",
+    "GIT_TRACE2_PARENT_SID",
+    "GIT_TRACE2_PARENT_NAME",
+    "GIT_TRACE2_CONFIG_PARAMS",
+    "GIT_TRACE2_ENV_VARS",
+    "GIT_TRACE2_DST_DEBUG",
+    "GIT_TRACE2_BRIEF",
+    "GIT_TRACE2_EVENT_BRIEF",
+    "GIT_TRACE2_EVENT_NESTING",
+    "GIT_TRACE2_PERF_BRIEF",
+    "GIT_TRACE2_MAX_FILES",
     "GIT_TRACE_PACKET",
     "GIT_TRACE_PERFORMANCE",
     "GIT_TRACE_SETUP",
@@ -198,14 +245,24 @@ impl<'a> Git<'a> {
         for key in INHERITED_GIT_ENV_TO_REMOVE {
             cmd.env_remove(key);
         }
-        // Regolith's own settings come next. The policy below is applied afterwards so no internal
-        // caller can weaken it. The temporary snapshot index is deliberately preserved.
-        for (key, value) in &self.envs {
-            cmd.env(key, value);
-        }
-        for key in INHERITED_GIT_ENV_TO_REMOVE {
-            if *key != "GIT_INDEX_FILE" {
+        // Also remove future/unknown Trace2 selectors rather than only the ones known today.
+        for (key, _) in std::env::vars_os() {
+            if is_trace2_environment(&key) {
                 cmd.env_remove(key);
+            }
+        }
+        // Regolith's own settings come next. Filtered caller settings are never applied; the
+        // temporary snapshot index is the one intentional exception.
+        for (key, value) in &self.envs {
+            let filtered = INHERITED_GIT_ENV_TO_REMOVE
+                .iter()
+                .any(|name| environment_name_is(key, name))
+                || is_trace2_environment(key);
+            if !filtered || environment_name_is(key, "GIT_INDEX_FILE") {
+                // Remove the inherited spelling first so Windows' case-insensitive environment
+                // cannot retain a different-case value beside the caller's effective last value.
+                cmd.env_remove(key);
+                cmd.env(key, value);
             }
         }
         if let Some(work_tree) = &self.work_tree {
@@ -217,6 +274,10 @@ impl<'a> Git<'a> {
             .env("GIT_SEQUENCE_EDITOR", "true")
             .env("GIT_PAGER", "")
             .env("LC_ALL", "C");
+        for key in TRACE2_TARGET_ENV {
+            // Verified against Git 2.56.1: unset or empty still honors system/global Trace2 targets.
+            cmd.env(key, "0");
+        }
 
         // Command-scope configuration overrides repository, worktree and global configuration. `/dev/null`
         // is Git's documented way to disable every hook; Windows' null device is `NUL`.
@@ -264,38 +325,98 @@ impl<'a> Git<'a> {
     }
 }
 
-fn validate_config_environment(envs: &[(OsString, OsString)]) -> Result<(), VcsError> {
-    fn network(text: &std::ffi::OsStr) -> bool {
-        let text = text.to_string_lossy();
-        text.starts_with(r"\\") || text.starts_with("//") || text.starts_with(r"\??\")
+pub(crate) fn ensure_local_path(path: &Path, setting: &str) -> Result<(), VcsError> {
+    if path_is_local(path) {
+        Ok(())
+    } else {
+        Err(VcsError::OfflinePolicyRefusal(format!(
+            "offline Git policy refuses {setting}: paths must be local"
+        )))
     }
-    for key in [
-        "GIT_CONFIG_GLOBAL",
-        "GIT_CONFIG_SYSTEM",
-        "HOME",
-        "XDG_CONFIG_HOME",
-    ] {
-        if let Some(value) = std::env::var_os(key)
-            && network(&value)
-        {
-            return Err(VcsError::OfflinePolicyRefusal(format!(
-                "offline Git policy refuses {key}: configuration paths must be local"
-            )));
+}
+
+fn effective_environment(
+    envs: &[(OsString, OsString)],
+    key: &str,
+    include_inherited: bool,
+) -> Option<OsString> {
+    envs.iter()
+        .rev()
+        .find(|(name, _)| environment_name_is(name, key))
+        .map(|(_, value)| value.clone())
+        .or_else(|| include_inherited.then(|| std::env::var_os(key)).flatten())
+}
+
+fn local_environment_path(cwd: &Path, key: &str, value: OsString) -> Result<PathBuf, VcsError> {
+    let path = PathBuf::from(value);
+    ensure_local_path(&path, key)?;
+    let anchored = if path.is_absolute() {
+        path
+    } else {
+        cwd.join(path)
+    };
+    ensure_local_path(&anchored, key)?;
+    Ok(anchored)
+}
+
+fn validate_config_environment(envs: &[(OsString, OsString)], cwd: &Path) -> Result<(), VcsError> {
+    let global = effective_environment(envs, "GIT_CONFIG_GLOBAL", true);
+    let system = effective_environment(envs, "GIT_CONFIG_SYSTEM", true);
+    let home = effective_environment(envs, "HOME", true).filter(|value| !value.is_empty());
+    let xdg =
+        effective_environment(envs, "XDG_CONFIG_HOME", true).filter(|value| !value.is_empty());
+
+    if let Some(value) = global.clone() {
+        local_environment_path(cwd, "GIT_CONFIG_GLOBAL", value)?;
+    }
+    if let Some(value) = system.clone() {
+        local_environment_path(cwd, "GIT_CONFIG_SYSTEM", value)?;
+    }
+    #[cfg(unix)]
+    if system.is_none() {
+        ensure_local_path(Path::new("/etc/gitconfig"), "GIT_CONFIG_SYSTEM")?;
+    }
+
+    let home = match home {
+        Some(value) => Some(local_environment_path(cwd, "HOME", value)?),
+        None => match std::env::home_dir() {
+            Some(path) => {
+                ensure_local_path(&path, "HOME")?;
+                Some(path)
+            }
+            None => None,
+        },
+    };
+    let xdg = match xdg {
+        Some(value) => Some(local_environment_path(cwd, "XDG_CONFIG_HOME", value)?),
+        None => None,
+    };
+
+    // With GIT_CONFIG_GLOBAL unset, Git reads both default user files. Validate the paths, not
+    // their contents: authentication and credential helpers in those files must remain available.
+    if global.is_none() {
+        if let Some(home) = &home {
+            ensure_local_path(&home.join(".gitconfig"), "default global Git config")?;
         }
-        if let Some((_, value)) = envs.iter().find(|(name, _)| name == key)
-            && network(value)
-        {
-            return Err(VcsError::OfflinePolicyRefusal(format!(
-                "offline Git policy refuses {key}: configuration paths must be local"
-            )));
+        let xdg_base = xdg.or_else(|| home.as_ref().map(|home| home.join(".config")));
+        if let Some(xdg) = xdg_base {
+            ensure_local_path(&xdg.join("git/config"), "default global Git config")?;
         }
+    }
+
+    // Inherited GIT_INDEX_FILE is removed by the runner. Only Regolith's last caller value is
+    // effective, and it must name the validated private temporary index.
+    if let Some(value) = effective_environment(envs, "GIT_INDEX_FILE", false) {
+        local_environment_path(cwd, "GIT_INDEX_FILE", value)?;
     }
     Ok(())
 }
 
 impl<'a> Git<'a> {
     fn execute(self, args: &[&str], mode: RunMode) -> Result<Out, VcsError> {
-        validate_config_environment(&self.envs)?;
+        validate_config_environment(&self.envs, self.cwd)?;
+        ensure_local_path(self.binary, "Git binary")?;
+        ensure_local_path(self.cwd, "repository root")?;
         if self.check_policy {
             crate::repo::ensure_offline_safe_at(self.binary, self.cwd)?;
         }
@@ -599,12 +720,16 @@ mod tests {
             "GIT_CEILING_DIRECTORIES",
             "GIT_DISCOVERY_ACROSS_FILESYSTEM",
             "GIT_TRACE",
-            "GIT_TRACE2",
             "GIT_TRACE_PACKET",
             "GIT_TRACE_CURL",
         ] {
             assert!(removed(&cmd, key), "inherited {key} must be removed");
         }
+        assert_eq!(
+            final_env(&cmd, "GIT_TRACE2"),
+            Some(std::ffi::OsStr::new("0")),
+            "Trace2 is explicitly disabled so global/system targets cannot take over"
+        );
         let intentional = Git::local(Path::new("git"), Path::new("."))
             .env("GIT_INDEX_FILE", "snapshot.index")
             .command(&["write-tree"], RunMode::Local);
@@ -790,5 +915,102 @@ mod tests {
         assert!(redacted.contains("access_token=redacted"));
         assert!(redacted.contains("sig=redacted"));
         assert!(redacted.contains("mode=redacted"));
+    }
+
+    fn final_env<'a>(cmd: &'a Command, key: &str) -> Option<&'a std::ffi::OsStr> {
+        cmd.get_envs()
+            .filter(|(name, _)| *name == std::ffi::OsStr::new(key))
+            .last()
+            .and_then(|(_, value)| value)
+    }
+
+    #[test]
+    fn req_off_1_d186_trace2_targets_are_zeroed_after_caller_environment_attempts() {
+        let targets = ["GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF"];
+        let selectors = [
+            "GIT_TRACE2_REDACT",
+            "GIT_TRACE2_PARENT_SID",
+            "GIT_TRACE2_PARENT_NAME",
+            "GIT_TRACE2_CONFIG_PARAMS",
+            "GIT_TRACE2_ENV_VARS",
+            "GIT_TRACE2_DST_DEBUG",
+            "GIT_TRACE2_BRIEF",
+            "GIT_TRACE2_EVENT_BRIEF",
+            "GIT_TRACE2_EVENT_NESTING",
+            "GIT_TRACE2_PERF_BRIEF",
+            "GIT_TRACE2_MAX_FILES",
+        ];
+        let mut git = Git::local(Path::new("git"), Path::new("."));
+        for key in targets.into_iter().chain(selectors) {
+            git = git.env(key, "/unsafe/trace-target");
+        }
+        let cmd = git.command(&["status"], RunMode::Local);
+        for key in targets {
+            assert_eq!(
+                final_env(&cmd, key),
+                Some(std::ffi::OsStr::new("0")),
+                "{key} must suppress system/global Trace2 targets"
+            );
+        }
+        for key in selectors {
+            assert!(removed(&cmd, key), "caller {key} must be removed");
+        }
+    }
+
+    #[test]
+    fn req_off_1_d186_duplicate_configuration_environment_keys_use_the_last_value() {
+        for key in [
+            "GIT_CONFIG_GLOBAL",
+            "GIT_CONFIG_SYSTEM",
+            "HOME",
+            "XDG_CONFIG_HOME",
+            "GIT_INDEX_FILE",
+        ] {
+            let name = OsString::from(key);
+            let safe = OsString::from("safe-local-path");
+            let unsafe_value = OsString::from("//server/share/config");
+            let safe_last = [
+                (name.clone(), unsafe_value.clone()),
+                (name.clone(), safe.clone()),
+            ];
+            assert!(
+                validate_config_environment(&safe_last, Path::new(".")).is_ok(),
+                "the safe last {key} value must win"
+            );
+            let mut git = Git::local(Path::new("git"), Path::new("."));
+            for (name, value) in &safe_last {
+                git = git.env(name.to_str().expect("ASCII environment key"), value.clone());
+            }
+            let cmd = git.command(&["status"], RunMode::Local);
+            assert_eq!(
+                final_env(&cmd, key),
+                Some(safe_last[1].1.as_os_str()),
+                "the spawned command must use the safe last {key} value"
+            );
+            let unsafe_last = [(name.clone(), safe), (name.clone(), unsafe_value)];
+            assert!(
+                matches!(
+                    validate_config_environment(&unsafe_last, Path::new(".")),
+                    Err(VcsError::OfflinePolicyRefusal(_))
+                ),
+                "the unsafe last {key} value must be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn req_off_1_d186_authentication_configuration_environment_is_preserved() {
+        let cmd = Git::local(Path::new("git"), Path::new("."))
+            .env("GIT_CONFIG_GLOBAL", "/safe/global.gitconfig")
+            .env("GIT_CONFIG_SYSTEM", "/safe/system.gitconfig")
+            .command(&["status"], RunMode::Local);
+        assert_eq!(
+            final_env(&cmd, "GIT_CONFIG_GLOBAL"),
+            Some(std::ffi::OsStr::new("/safe/global.gitconfig"))
+        );
+        assert_eq!(
+            final_env(&cmd, "GIT_CONFIG_SYSTEM"),
+            Some(std::ffi::OsStr::new("/safe/system.gitconfig"))
+        );
     }
 }

@@ -2,7 +2,8 @@
 //!
 //! Snapshots are built in a **temporary index file** (`GIT_INDEX_FILE`), written with `write-tree` and
 //! `commit-tree`, and recorded on the hidden ref with `update-ref`. The repository's own index, HEAD,
-//! branches and working tree are never written by a snapshot (INV-GIT-1).
+//! branches and working tree are never written by a snapshot (INV-GIT-1). REQ-OFF-1 / D186 validates
+//! every repository, configuration and temporary path before Git or Regolith opens it.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -13,8 +14,8 @@ use regolith_markdown_vault_core::{VaultPath, path_is_local};
 
 use crate::contract::*;
 use crate::git::{
-    Git, NET_ATTEMPTS, NET_RETRY_DELAY, Out, RemoteGit, clone_local, failure, find_on_path,
-    is_transient_network_failure, missing_hint, redact_git_diagnostics,
+    Git, NET_ATTEMPTS, NET_RETRY_DELAY, Out, RemoteGit, clone_local, ensure_local_path, failure,
+    find_on_path, is_transient_network_failure, missing_hint, redact_git_diagnostics,
 };
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -102,38 +103,156 @@ fn sanitize_device(device: &str) -> String {
 }
 
 /// Find the git binary the options ask for and the one local work will use.
-fn binaries(options: &VcsOptions) -> (Option<PathBuf>, Option<PathBuf>) {
+fn binaries(options: &VcsOptions) -> Result<(Option<PathBuf>, Option<PathBuf>), VcsError> {
     let info = match &options.git_binary {
-        Some(p) => p.is_file().then(|| p.clone()),
+        Some(path) => {
+            ensure_local_path(path, "Git binary")?;
+            let path = absolute_path(path);
+            ensure_local_path(&path, "Git binary")?;
+            path.is_file().then_some(path)
+        }
         None => find_on_path(),
     };
     let local = info.clone().or_else(find_on_path);
-    (info, local)
+    Ok((info, local))
 }
 
-fn find_repo_root(start: &Path) -> Option<PathBuf> {
-    let mut dir = regolith_markdown_vault_core::canonical_path(start).ok()?;
+fn validate_root_path(path: &Path) -> Result<PathBuf, VcsError> {
+    ensure_local_path(path, "repository root")?;
+    let absolute = absolute_path(path);
+    ensure_local_path(&absolute, "repository root")?;
+    Ok(absolute)
+}
+
+fn find_repo_root(start: &Path) -> Result<Option<PathBuf>, VcsError> {
+    let mut dir = match regolith_markdown_vault_core::canonical_path(start) {
+        Ok(path) => path,
+        Err(_) => return Ok(None),
+    };
     loop {
-        if dir.join(".git").exists() {
-            return Some(dir);
+        ensure_local_path(&dir, "repository root")?;
+        let marker = dir.join(".git");
+        ensure_local_path(&marker, "repository root")?;
+        if marker.exists() {
+            return Ok(Some(dir));
         }
         if !dir.pop() {
-            return None;
+            return Ok(None);
         }
     }
+}
+
+fn read_repository_link(
+    file: &Path,
+    prefix: &str,
+    base: &Path,
+    setting: &str,
+) -> Result<PathBuf, VcsError> {
+    let bytes = std::fs::read(file).map_err(|error| VcsError::Io(error.to_string()))?;
+    let text = String::from_utf8(bytes)
+        .map_err(|_| offline_refusal(setting, "repository link files must be UTF-8"))?;
+    let target = text
+        .strip_prefix(prefix)
+        .ok_or_else(|| offline_refusal(setting, "repository link file is malformed"))?;
+    let target = target.trim_end_matches(['\n', '\r']);
+    if target.is_empty() || target.contains(['\n', '\r']) {
+        return Err(offline_refusal(
+            setting,
+            "repository link files must contain one local target path",
+        ));
+    }
+    let target = Path::new(target);
+    ensure_local_path(target, setting)?;
+    let resolved = if target.is_absolute() {
+        target.to_path_buf()
+    } else {
+        base.join(target)
+    };
+    ensure_local_path(&resolved, setting)?;
+    Ok(resolved)
+}
+
+/// Inspect repository indirection before Git can follow it. A gitfile is relative to the worktree;
+/// commondir is relative to the per-worktree git directory (D186).
+fn inspect_repository_links(cwd: &Path) -> Result<(), VcsError> {
+    let cwd = validate_root_path(cwd)?;
+    let dot_git = cwd.join(".git");
+    ensure_local_path(&dot_git, "repository root")?;
+    let git_dir = match std::fs::metadata(&dot_git) {
+        Ok(metadata) if metadata.is_dir() => dot_git,
+        Ok(metadata) if metadata.is_file() => {
+            read_repository_link(&dot_git, "gitdir: ", &cwd, "gitfile")?
+        }
+        Ok(_) => {
+            return Err(offline_refusal(
+                "gitfile",
+                "the repository marker must be a directory or gitfile",
+            ));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => cwd.clone(),
+        Err(error) => return Err(VcsError::Io(error.to_string())),
+    };
+    ensure_local_path(&git_dir, "gitfile")?;
+
+    let commondir_file = git_dir.join("commondir");
+    ensure_local_path(&commondir_file, "commondir")?;
+    let common_dir = match std::fs::symlink_metadata(&commondir_file) {
+        Ok(_) => read_repository_link(&commondir_file, "", &git_dir, "commondir")?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => git_dir,
+        Err(error) => return Err(VcsError::Io(error.to_string())),
+    };
+    ensure_local_path(&common_dir, "commondir")?;
+
+    // GIT_OBJECT_DIRECTORY and GIT_ALTERNATE_OBJECT_DIRECTORIES are removed by the runner, so the
+    // common object database is the effective one. Refuse both local and HTTP alternates rather
+    // than opening a path or allowing a later object read to lazy-fetch through them.
+    let info = common_dir.join("objects/info");
+    ensure_local_path(&info, "objects/info alternates")?;
+    for name in ["alternates", "http-alternates"] {
+        let path = info.join(name);
+        ensure_local_path(&path, "objects/info alternates")?;
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) => {
+                return Err(offline_refusal(
+                    "objects/info alternates",
+                    "alternate object stores are not followed; hydrate the repository before reopening",
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(VcsError::Io(error.to_string())),
+        }
+    }
+    Ok(())
+}
+
+fn git_reported_path(root: &Path, text: &str, setting: &str) -> Result<PathBuf, VcsError> {
+    if text.is_empty() {
+        return Err(offline_refusal(setting, "Git returned an empty path"));
+    }
+    let reported = Path::new(text);
+    ensure_local_path(reported, setting)?;
+    let resolved = if reported.is_absolute() {
+        reported.to_path_buf()
+    } else {
+        root.join(reported)
+    };
+    ensure_local_path(&resolved, setting)?;
+    Ok(resolved)
 }
 
 pub(crate) fn detect(
     vault_root: &Path,
     options: &VcsOptions,
 ) -> Result<Option<Box<dyn Vcs>>, VcsError> {
-    let Some(root) = find_repo_root(vault_root) else {
+    let vault_root = validate_root_path(vault_root)?;
+    let Some(root) = find_repo_root(&vault_root)? else {
         return Ok(None);
     };
-    let (info_bin, local) = binaries(options);
-    let local = local.ok_or_else(|| VcsError::GitBinaryMissing(missing_hint()))?;
-    let vault = regolith_markdown_vault_core::canonical_path(vault_root)
+    let vault = regolith_markdown_vault_core::canonical_path(&vault_root)
         .map_err(|e| VcsError::Io(e.to_string()))?;
+    ensure_local_path(&vault, "repository root")?;
+    let (info_bin, local) = binaries(options)?;
+    let local = local.ok_or_else(|| VcsError::GitBinaryMissing(missing_hint()))?;
     let prefix = vault
         .strip_prefix(&root)
         .map(|p| {
@@ -150,6 +269,7 @@ pub(crate) fn detect(
     if !git_dir_out.ok {
         return Err(VcsError::NotARepo);
     }
+    let git_dir = git_reported_path(&root, &git_dir_out.text(), "Git directory")?;
     let mut repo = Repo {
         info: RepoInfo {
             root,
@@ -160,7 +280,7 @@ pub(crate) fn detect(
         },
         local,
         device: sanitize_device(&options.device),
-        git_dir: PathBuf::from(git_dir_out.text()),
+        git_dir,
         log: Vec::new(),
     };
     repo.ensure_offline_safe()?;
@@ -169,15 +289,19 @@ pub(crate) fn detect(
 }
 
 pub(crate) fn init(vault_root: &Path, options: &VcsOptions) -> Result<Box<dyn Vcs>, VcsError> {
-    let (_, local) = binaries(options);
+    let root = validate_root_path(vault_root)?;
+    let (_, local) = binaries(options)?;
     let local = local.ok_or_else(|| VcsError::GitBinaryMissing(missing_hint()))?;
-    std::fs::create_dir_all(vault_root).map_err(|e| VcsError::Io(e.to_string()))?;
-    ensure_git_config_safe(&local, vault_root)?;
-    let out = Git::local(&local, vault_root).run(&["init", "-q"])?;
+    std::fs::create_dir_all(&root).map_err(|e| VcsError::Io(e.to_string()))?;
+    let root = regolith_markdown_vault_core::canonical_path(&root)
+        .map_err(|e| VcsError::Io(e.to_string()))?;
+    ensure_local_path(&root, "repository root")?;
+    ensure_git_config_safe(&local, &root)?;
+    let out = Git::local(&local, &root).run(&["init", "-q"])?;
     if !out.ok {
         return Err(failure(&out, "init"));
     }
-    detect(vault_root, options)?.ok_or(VcsError::NotARepo)
+    detect(&root, options)?.ok_or(VcsError::NotARepo)
 }
 
 fn local_clone_refusal() -> VcsError {
@@ -273,7 +397,7 @@ pub(crate) fn clone_repo(
     if !path_is_local(&destination) {
         return Err(local_clone_refusal());
     }
-    let (info_bin, _) = binaries(options);
+    let (info_bin, _) = binaries(options)?;
     let bin = info_bin.ok_or_else(|| VcsError::GitBinaryMissing(missing_hint()))?;
     let parent = destination
         .parent()
@@ -327,9 +451,7 @@ pub(crate) fn clone_repo(
         detect(&stage.repo, options)?.ok_or(VcsError::NotARepo)?;
         Ok(())
     })();
-    if let Err(error) = validated {
-        return Err(error);
-    }
+    validated?;
     stage.publish(&destination, existed_before)?;
     match detect(&destination, options) {
         Ok(vcs) => {
@@ -356,6 +478,7 @@ fn config_record(record: &[u8]) -> (&[u8], &[u8], bool) {
 /// before any later Git process can open them, because an include or worktree/attributes/exclude path
 /// may name a network share (D186). Global/system paths are checked by the runner before Git starts.
 fn ensure_git_config_safe(binary: &Path, cwd: &Path) -> Result<(), VcsError> {
+    inspect_repository_links(cwd)?;
     let out = Git::local(binary, cwd).work_tree(cwd).run(&[
         "config",
         "--null",
@@ -400,7 +523,7 @@ fn ensure_git_config_safe(binary: &Path, cwd: &Path) -> Result<(), VcsError> {
         }
         if matches!(
             key.as_str(),
-            "core.worktree" | "core.attributesfile" | "core.excludesfile"
+            "core.worktree" | "core.attributesfile" | "core.excludesfile" | "init.templatedir"
         ) {
             return Err(offline_refusal(
                 &key,
@@ -471,12 +594,7 @@ fn ensure_no_promisor_pack(binary: &Path, root: &Path) -> Result<(), VcsError> {
     if !out.ok {
         return Err(failure(&out, "rev-parse --git-path objects/pack"));
     }
-    let pack = PathBuf::from(out.text());
-    let pack = if pack.is_absolute() {
-        pack
-    } else {
-        root.join(pack)
-    };
+    let pack = git_reported_path(root, &out.text(), "objects/pack path")?;
     match std::fs::read_dir(&pack) {
         Ok(entries) => {
             for entry in entries {
@@ -554,9 +672,22 @@ impl Repo {
         Ok(out.ok.then(|| out.text()).filter(|s| !s.is_empty()))
     }
 
-    fn temp_index(&self) -> PathBuf {
-        let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        std::env::temp_dir().join(format!("regolith-index-{}-{n}", std::process::id()))
+    fn temp_index(&self) -> Result<PathBuf, VcsError> {
+        let dir = std::env::temp_dir();
+        ensure_local_path(&dir, "temporary index directory")?;
+        let dir = if dir.is_absolute() {
+            dir
+        } else {
+            absolute_path(&dir)
+        };
+        ensure_local_path(&dir, "temporary index directory")?;
+        let path = dir.join(format!(
+            "regolith-index-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        ensure_local_path(&path, "temporary index directory")?;
+        Ok(path)
     }
 
     fn ident_env(&self) -> Vec<(&'static str, String)> {
@@ -589,7 +720,7 @@ impl Repo {
         changed: Option<&[VaultPath]>,
         prev: Option<&str>,
     ) -> Result<(String, usize, bool), VcsError> {
-        let tmp = self.temp_index();
+        let tmp = self.temp_index()?;
         let result = self.snapshot_tree_in(&tmp, changed, prev);
         let _ = std::fs::remove_file(&tmp);
         result
@@ -886,12 +1017,7 @@ impl Vcs for Repo {
         if !out.ok {
             return Err(failure(&out, "rev-parse"));
         }
-        let rel = PathBuf::from(out.text());
-        let path = if rel.is_absolute() {
-            rel
-        } else {
-            self.info.root.join(rel)
-        };
+        let path = git_reported_path(&self.info.root, &out.text(), "info/exclude path")?;
         let existing = std::fs::read_to_string(&path).unwrap_or_default();
         let have: HashSet<&str> = existing.lines().map(str::trim).collect();
         let missing: Vec<&&str> = patterns.iter().filter(|p| !have.contains(**p)).collect();
@@ -1123,7 +1249,7 @@ impl Vcs for Repo {
                 .rev(&format!("{snapshot_id}^{{tree}}"))?
                 .ok_or_else(|| VcsError::Git("the snapshot has no tree".to_string()))?,
             Some(paths) => {
-                let tmp = self.temp_index();
+                let tmp = self.temp_index()?;
                 let result = (|| -> Result<String, VcsError> {
                     if let Some(h) = &head {
                         let out = self
