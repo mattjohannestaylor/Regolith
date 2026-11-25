@@ -9,11 +9,10 @@ sections below are historical; they do not describe the current tree.
 
 ## Current state (2026-11-25): start here
 
-The D184 network-removal change is implemented and its targeted checks pass; the final full verification block is
-next. The sections below are a chronological record; their "What to do next" and "Open items" sections describe
-older states and are **superseded by this section**.
+D182–D186 are implemented, committed and verified on the clean tree. The sections below are a chronological record;
+their "What to do next" and "Open items" sections describe older states and are **superseded by this section**.
 
-- All owner decisions through **D184** and enforcement decision **D185** are implemented and recorded inline in
+- All owner decisions through **D184** and enforcement decisions **D185/D186** are implemented and recorded inline in
   `CHANGELOG.md` under "Unreleased". The app's default build now includes the GUI (D183); `--no-default-features` is
   the explicit headless escape hatch. Normal operation now makes zero network connections (D184): REQ-WIN-4 uses a
   private Unix-domain socket on Linux and Windows, and only explicitly invoked Git `fetch`/`push` can contact a
@@ -33,11 +32,21 @@ older states and are **superseded by this section**.
   failed test passed on immediate targeted rerun, and the harness now separates press/release edges. Raw
   screenshots and app logs remain in `Logs/unlogged/x11-screenshots-*/`. OCR prints `NOT RUN` without the opt-in
   `ocrs` models — a skip, not a pass.
-- D180/D181 code and evidence is committed. The D182/D183/D184/D185 implementation is committed as `9d2f0db`, and
-  the owner's `AGENTS.md` update is committed as `de44b84`; nothing has been pushed. Final full verification, the
-  default-binary network trace and evidence curation are still in progress. Windows AF_UNIX/Git runtime behavior
-  remains unverified offline. Excalifont's independent SIL OFL 1.1 licence is now confirmed by the official
-  Excalidraw source's generated font metadata and retained beside the bundled TTF.
+- D180/D181 code and evidence is committed. The D182–D185 implementation is `9d2f0db`, the owner's `AGENTS.md`
+  update is `de44b84`, the D186 local-root/IPC/VCS hardening is `e1e62bc`, `c0d6abf`, `0f10952`, `f096852`,
+  `d62de34`, `7efeddc`, the failed-read/UTF-8/diagnostic closeout is `1b01b9b`, and the handoff Clippy fix is
+  `620eae1`; nothing has been pushed. The committed tree's full block passes:
+  `Logs/review/features/offline-ipc/verification-block/` holds 14 logs that all exit 0 apart from the workspace
+  test's deliberate 101 (six pending stubs). The classifier reports **1524 passed, 6 pending stubs, 0 real failures,
+  0 build errors**; both Clippy runs, both checks, architecture, licences, headless screenshots, the Windows
+  platform check/Clippy and both Python suites pass. The default GUI binary was traced in a real headless sway
+  window (`Logs/review/features/offline-ipc/real-window/`): 249 network syscalls, 36 AF_UNIX and **zero**
+  AF_INET/AF_INET6 calls, with a visually inspected `startup.png`. PDFium tests need
+  `REGOLITH_PDFIUM=/workspace/tmp/lib/libpdfium.so` in this container. Windows AF_UNIX/Git runtime behavior remains
+  unverified offline. Excalifont's independent SIL OFL 1.1 licence is confirmed from the official Excalidraw font
+  metadata and retained beside the bundled TTF. The real-window history and refusal XTESTs passed against the
+  rebuilt binary earlier in this session; the full 68-test XTEST suite was stopped before any test completed and is
+  **NOT RUN**, not a pass.
 - The six pending stubs need resources this container cannot supply: `req_ocr_2` (ocrs models), `req_draw_1` and
   `req_img_4` (golden images), `req_pdf_1` (reference PDF renderer corpus), `req_vlt_8` (a sanitized real vault),
   `req_win_11` (Windows 11). They are documented in `docs/contributor/feature_inventory.md`.

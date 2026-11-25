@@ -65,9 +65,17 @@ the disabling refusal is retained after its event is consumed and a last-window 
 to the workspace and shown. Ordinary Git failures emit `VcsFailed` without disabling Git or blocking local
 editing/saves. The IPC handoff is acknowledged and fails closed, with bounded connect/request/poll budgets
 and raw Unix path bytes. Focused checks after these fixes: VCS 32, workspace 79, app-ui acceptance 109, and
-targeted Clippy clean. A real-window history-refusal XTEST (`history-refused`) shows the reason in the pane
-and status bar; the full block, default-binary network trace and serialized XTEST suite follow on the committed
-tree. Windows runtime behavior is still unverified without Windows 11.
+targeted Clippy clean.
+
+**Final closeout (2026-11-25):** a full verification block on the clean committed tree `620eae1` passes; its logs
+and the real-window network trace are curated in `Logs/review/features/offline-ipc/`. The block is **1524 passed,
+6 pending stubs, 0 real failures, 0 build errors**; both Clippy runs, both checks, architecture, licences,
+headless screenshots, the Windows platform check/Clippy, both Python suites and the summary self-test all exit 0.
+The default GUI binary's strace in a real headless sway window has 36 AF_UNIX and **zero** AF_INET/AF_INET6 calls,
+and `startup.png` shows the window correctly. The two real-window history XTESTs passed earlier against the
+rebuilt binary. The full 68-test XTEST suite was started but stopped before any test completed, so it is
+**NOT RUN** here, not claimed as a pass; the earlier D181 67/0 full-suite evidence predates D186. Windows runtime
+behavior is still unverified without Windows 11. Nothing was pushed.
 
 ## Owner order 2026-11-25 (READ FIRST — newest instructions)
 
