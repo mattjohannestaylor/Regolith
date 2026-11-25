@@ -846,12 +846,18 @@ fn req_win_4d_single_instance_handoff_uses_no_tcp_socket_api() {
         "TcpStream",
         "UdpSocket",
         "SocketAddr",
+        "Domain::IPV4",
+        "Domain::IPV6",
     ] {
         assert!(
             !source.contains(forbidden),
             "the offline single-instance handoff must not use {forbidden}"
         );
     }
+    assert!(
+        source.contains("Domain::UNIX"),
+        "the bounded socket2 client must remain AF_UNIX-only"
+    );
 }
 
 #[test]

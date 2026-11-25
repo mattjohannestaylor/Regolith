@@ -17,8 +17,10 @@ signed off.** Historical "there is no application yet" wording in older document
 
 Normal local use makes **zero network connections**. Single-instance handoff uses a private local Unix-domain
 socket on Linux and Windows, not a TCP/loopback connection, so it does not trigger a network firewall prompt.
-Web and email links are shown but never opened in an external application. The only remote-network operations
-are Git `fetch` and `push` when you explicitly invoke them (D184, REQ-OFF-1).
+Web and email links are shown but never opened in an external application. Vault roots must be local:
+UNC shares, mapped network drives and Windows reparse points are refused before scanning or writing.
+The only remote-network operations are Git `fetch` and `push` when you explicitly invoke them
+(D184, REQ-OFF-1).
 
 ## Platforms
 Linux is the first target (Wayland and X11), developed and tested on Fedora 44 KDE. Windows 11 is the
