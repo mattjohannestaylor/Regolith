@@ -2813,6 +2813,7 @@ impl RootView {
             .py(px(4.))
             .border_b_1()
             .border_color(rgb(p.border))
+            .bg(rgb(p.surface))
             .flex()
             .flex_row()
             .items_center()
@@ -3090,7 +3091,7 @@ impl RootView {
                     .flex_row()
                     .items_center()
                     .border_1()
-                    .border_color(rgb(p.border))
+                    .border_color(rgb(if is_active { p.accent } else { p.border }))
                     .bg(rgb(if is_active { p.background } else { p.surface }))
                     .text_color(rgb(if is_active { p.text } else { p.muted }))
                     .child(title)
@@ -12650,6 +12651,7 @@ impl Render for RootView {
                     .py(px(4.))
                     .border_t_1()
                     .border_color(rgb(p.border))
+                    .bg(rgb(p.surface))
                     .text_color(rgb(p.muted))
                     .child(self.status.clone()),
             )
@@ -12764,7 +12766,7 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
         .run(move |cx: &mut App| {
             // The font that ships with the app, in the window's text system (D125).
             if let Err(error) = crate::bundled::register_fonts(cx) {
-                log.event("fonts", &format!("Inter was not added: {error}"));
+                log.event("fonts", &format!("CommitMono was not added: {error}"));
             }
             // D161: gpui-excalidraw builds its editor on gpui-kit. Initialise those layers and add the
             // two hand-drawn faces before any window opens, so the editor's canvas uses its own fonts.

@@ -214,6 +214,16 @@ be checked against them.
   headless screenshots and both Python suites pass) and the complete 67-test serialized real-window XTEST suite
   (67 passed, 0 failed; the OCR test prints `NOT RUN` without the opt-in models). Audit notes and the full test plan
   are in `progress.md`.
+- Decision D181 (owner, 2026-11-25): "we're changing the font across the app to be CommitMonoV143 which is in
+  `/workspace/CommitMonoV143`"; the UI is "bland and hard to look at" and the target is "obsidian ui crossed with a
+  modern TUI interface". The four static 400/700 regular/italic OTF faces of CommitMonoV143 are bundled under
+  `crates/app-ui/assets/fonts/`, with its SIL Open Font License 1.1 notice; the family inside those files is
+  `CommitMono`, so that is the family named in the UI, prose and code stacks and in the print writer. The variable
+  file's default instance is too light for interface text. This supersedes REQ-VIS-3's proportional default; the
+  three font settings stay independent and any family can still be chosen. Print wrapping now counts CommitMono's
+  0.56em fixed advance. The built-in light, dark and high-contrast themes gain tinted, layered surfaces and a violet
+  terminal-style accent, with WCAG AA/AAA contrast preserved. No dependency was added (the fonts are assets), so
+  `cargo deny` needs no new entry; architecture and licence checks still pass.
 
 ## 0.4.0 - 2026-11-22
 

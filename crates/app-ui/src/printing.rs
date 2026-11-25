@@ -20,7 +20,7 @@ use regolith_markdown_pdf_core::{
     PathSeg, PdfFont, PdfOp, PdfPage, PdfRgb, PdfWriteError, PdfWriter,
 };
 use regolith_markdown_render_diagrams::html::{Color, parse_color};
-use regolith_markdown_render_diagrams::{DrawOp, Face, HtmlLayout, Theme, glyph_em};
+use regolith_markdown_render_diagrams::{DrawOp, Face, HtmlLayout, Theme};
 
 use crate::print::{PrintBlock, PrintKind, PrintSetup, paginate};
 
@@ -665,15 +665,19 @@ pub fn svg_drawing(svg: &str, theme: &Theme) -> Result<SvgDrawing, String> {
     })
 }
 
-/// Wrap text into lines that fit `max_w`, measured with Inter's own glyph widths, the font the print writer draws with
-/// (D125, D126).
+/// The advance of CommitMono's regular face: 560 units per 1000 (D181). Every glyph has the same
+/// width, so wrapping can count characters instead of asking a proportional font for metrics.
+const COMMITMONO_ADVANCE_EM: f32 = 0.56;
+
+/// Wrap text into lines that fit `max_w`, measured with the bundled CommitMono's fixed advance, the
+/// font the print writer draws with (D125, D126, D181).
 pub fn wrap(text: &str, size: f32, max_w: f32) -> Vec<String> {
-    let space = glyph_em(' ', false) * size;
+    let space = COMMITMONO_ADVANCE_EM * size;
     let mut lines = Vec::new();
     let mut cur = String::new();
     let mut cur_w = 0.0f32;
     for word in text.split_whitespace() {
-        let ww = word.chars().map(|c| glyph_em(c, false)).sum::<f32>() * size;
+        let ww = word.chars().count() as f32 * COMMITMONO_ADVANCE_EM * size;
         if !cur.is_empty() && cur_w + space + ww > max_w {
             lines.push(std::mem::take(&mut cur));
             cur_w = 0.0;

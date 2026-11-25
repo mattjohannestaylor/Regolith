@@ -1,14 +1,16 @@
-//! The font that ships with the app (D125): Inter 4.1, SIL Open Font License 1.1 (`assets/fonts/LICENSE-Inter.txt`).
+//! The font that ships with the app (D125, D181): CommitMonoV143, SIL Open Font License 1.1
+//! (`assets/fonts/LICENSE-CommitMono.txt`). The four static faces 400/700 regular and italic are
+//! used; the variable font's default instance is too light for interface text and its family name
+//! differs from the static cuts.
 //!
 //! Two things make the window and the pictures it draws use it:
 //!
-//! - [`register_fonts`] adds the four faces to the window's text system, so the interface and the notes use Inter
-//!   whether or not the computer has it. The font stack in `fonts.rs` already names Inter first.
+//! - [`register_fonts`] adds the four faces to the window's text system, so the interface and the notes use
+//!   CommitMono whether or not the computer has it. The stacks in `fonts.rs` name it first.
 //! - [`BundledAssets`] is the application's asset source. GPUI draws SVG (the chart, `rg-html` and `rg-svg` blocks)
 //!   with its own font database and loads exactly two bundled font files from the asset source, at fixed paths made for
-//!   other fonts. Inter is served at both. The renderer takes the family name from the font data and not from the
-//!   path, so the pictures find `Inter` Regular and `Inter` Bold; Inter Italic and Bold Italic in a picture come from
-//!   the system if it has them. This is a workaround for what GPUI offers, and it is one place to change.
+//!   other fonts. CommitMono is served at both. The renderer takes the family name from the font data and not from the
+//!   path, so the pictures find `CommitMono` Regular and Bold; italic faces come from the system if it needs them.
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -18,17 +20,17 @@ use regolith_markdown_pdf_core::{
     FontFile, KrillaFonts, KrillaWriter, MinimalPdfWriter, PdfWriter,
 };
 
-pub(crate) const REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
-pub(crate) const BOLD: &[u8] = include_bytes!("../assets/fonts/Inter-Bold.ttf");
-pub(crate) const ITALIC: &[u8] = include_bytes!("../assets/fonts/Inter-Italic.ttf");
-pub(crate) const BOLD_ITALIC: &[u8] = include_bytes!("../assets/fonts/Inter-BoldItalic.ttf");
+pub(crate) const REGULAR: &[u8] = include_bytes!("../assets/fonts/CommitMono-Regular.otf");
+pub(crate) const BOLD: &[u8] = include_bytes!("../assets/fonts/CommitMono-Bold.otf");
+pub(crate) const ITALIC: &[u8] = include_bytes!("../assets/fonts/CommitMono-Italic.otf");
+pub(crate) const BOLD_ITALIC: &[u8] = include_bytes!("../assets/fonts/CommitMono-BoldItalic.otf");
 
 /// The path GPUI's SVG renderer loads its proportional font from.
 const SVG_SANS_PATH: &str = "fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf";
-/// The path GPUI's SVG renderer loads its monospace font from. Inter Bold is served here so the pictures have a bold.
+/// The path GPUI's SVG renderer loads its monospace font from; CommitMono Bold is served here.
 const SVG_MONO_PATH: &str = "fonts/lilex/Lilex-Regular.ttf";
 
-/// Adds Inter to the window's text system.
+/// Adds CommitMono to the window's text system.
 pub(crate) fn register_fonts(cx: &mut App) -> Result<()> {
     cx.text_system().add_fonts(vec![
         Cow::Borrowed(REGULAR),
@@ -38,7 +40,7 @@ pub(crate) fn register_fonts(cx: &mut App) -> Result<()> {
     ])
 }
 
-/// The application's asset source: Inter, at the two paths GPUI's SVG renderer loads fonts from.
+/// The application's asset source: CommitMono, at the two paths GPUI's SVG renderer loads fonts from.
 pub(crate) struct BundledAssets;
 
 impl AssetSource for BundledAssets {
@@ -59,8 +61,9 @@ impl AssetSource for BundledAssets {
     }
 }
 
-/// Font files that cover what Inter does not, best first, looked for in the system's font folders (D126): Chinese,
-/// Japanese and Korean, then wide-coverage Latin, Greek and Cyrillic with symbols.
+/// Font files that cover what CommitMono does not, best first, looked for in the system's font
+/// folders (D126): Chinese, Japanese and Korean, then wide-coverage Latin, Greek and Cyrillic with
+/// symbols.
 const FALLBACK_NAMES: &[&str] = &[
     "NotoSansCJK-Regular.ttc",
     "NotoSansCJKjp-Regular.otf",
@@ -68,12 +71,6 @@ const FALLBACK_NAMES: &[&str] = &[
     "DroidSansFallbackFull.ttf",
     "DejaVuSans.ttf",
     "NotoSansSymbols2-Regular.ttf",
-];
-/// Font files for code, best first.
-const MONO_NAMES: &[&str] = &[
-    "DejaVuSansMono.ttf",
-    "LiberationMono-Regular.ttf",
-    "NotoSansMono-Regular.ttf",
 ];
 
 /// The first file called `name` in `dir` or in a folder below it, at most `depth` levels down.
@@ -115,17 +112,17 @@ fn read_font(path: PathBuf) -> Option<FontFile> {
         .map(|bytes| FontFile::new(bytes, 0))
 }
 
-/// The writer the print pipeline uses (D126): krilla with Inter, and the system's fonts for what Inter lacks. When krilla
-/// cannot start with those fonts it tries again with Inter alone, and when that fails too it is the minimal writer, which
-/// draws the standard fonts and Western European text only. The Print command calls this (REQ-CMD-6).
+/// The writer the print pipeline uses (D126, D181): krilla with CommitMono, and the system's fonts
+/// for what it lacks. When krilla cannot start with those fonts it tries again with CommitMono
+/// alone, and when that fails too it is the minimal writer, which draws the standard PDF fonts.
 pub(crate) fn print_writer() -> Box<dyn PdfWriter> {
-    let inter = |bytes: &[u8]| FontFile::new(bytes.to_vec(), 0);
+    let face = |bytes: &[u8]| FontFile::new(bytes.to_vec(), 0);
     let fonts = KrillaFonts {
-        regular: inter(REGULAR),
-        bold: inter(BOLD),
-        italic: inter(ITALIC),
-        bold_italic: inter(BOLD_ITALIC),
-        mono: find_font(MONO_NAMES).and_then(read_font),
+        regular: face(REGULAR),
+        bold: face(BOLD),
+        italic: face(ITALIC),
+        bold_italic: face(BOLD_ITALIC),
+        mono: Some(face(REGULAR)),
         fallback: FALLBACK_NAMES
             .iter()
             .filter_map(|name| find_font(&[*name]).and_then(read_font))
@@ -134,13 +131,33 @@ pub(crate) fn print_writer() -> Box<dyn PdfWriter> {
     if let Ok(writer) = KrillaWriter::new(fonts.clone()) {
         return Box::new(writer);
     }
-    let inter_only = KrillaFonts {
-        mono: None,
+    let bundled_only = KrillaFonts {
         fallback: Vec::new(),
         ..fonts
     };
-    match KrillaWriter::new(inter_only) {
+    match KrillaWriter::new(bundled_only) {
         Ok(writer) => Box::new(writer),
         Err(_) => Box::new(MinimalPdfWriter),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_faces_come_from_commitmono_v143() {
+        for (name, bytes) in [
+            ("regular", REGULAR),
+            ("bold", BOLD),
+            ("italic", ITALIC),
+            ("bold italic", BOLD_ITALIC),
+        ] {
+            let text = String::from_utf8_lossy(bytes);
+            assert!(
+                text.contains("CommitMono"),
+                "the {name} face does not name CommitMono"
+            );
+        }
     }
 }

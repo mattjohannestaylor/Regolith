@@ -483,6 +483,39 @@ fn req_vis_5_the_shipped_themes_have_the_terminal_palette() {
     }
 }
 
+#[test]
+fn req_vis_5_the_shipped_themes_stay_valid_and_the_dark_one_is_tinted() {
+    // D181: the Obsidian/TUI restyle keeps WCAG contrast and makes surfaces distinct.
+    for t in builtin_themes() {
+        assert!(
+            regolith_markdown_app_model::validate_theme(&t).is_empty(),
+            "{} is invalid: {:?}",
+            t.id,
+            regolith_markdown_app_model::validate_theme(&t)
+        );
+    }
+    let color = |t: &regolith_markdown_app_model::Theme, name: &str| {
+        t.colors
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, c)| (c.r, c.g, c.b))
+            .unwrap()
+    };
+    for t in builtin_themes() {
+        assert_ne!(
+            color(&t, "background"),
+            color(&t, "surface"),
+            "{} needs a distinct surface to read as layered",
+            t.id
+        );
+    }
+    let (r, g, b) = color(&builtin_themes()[1], "background");
+    assert!(
+        r.max(g).saturating_sub(r.min(g)) >= 3 || b.saturating_sub(r) >= 3,
+        "the dark theme must be tinted, not a neutral grey: #{r:02x}{g:02x}{b:02x}"
+    );
+}
+
 // ---- REQ-VIS-2, 4, 6: the audit ------------------------------------------------------------------------------------------
 
 fn violations(root: &Path) -> Vec<(String, String)> {
@@ -996,22 +1029,17 @@ fn req_vis_6_motion_is_short_and_off_when_reduced() {
 }
 
 #[test]
-fn req_vis_3_the_default_interface_font_is_proportional_and_the_three_fonts_are_independent() {
-    let mono = ["mono", "monospace", "courier"];
+fn req_vis_3_commitmono_is_the_bundled_default_for_ui_prose_and_code() {
+    // D181 supersedes the old proportional default: the whole app ships with CommitMonoV143.
     let stack = ui_font_stack("");
-    assert!(!stack.is_empty());
-    assert!(
-        !stack[0].to_lowercase().contains("mono"),
-        "the first choice is proportional: {stack:?}"
-    );
-    assert!(stack.iter().any(|f| f == "sans-serif"));
-    // The user can still choose a monospace interface.
+    assert_eq!(stack[0], "CommitMono", "the interface default: {stack:?}");
+    assert_eq!(prose_font_stack("")[0], "CommitMono");
+    assert_eq!(code_font_stack("")[0], "CommitMono");
+    // The three settings remain independent, so a user can still override any one of them.
     assert_eq!(ui_font_stack("JetBrains Mono")[0], "JetBrains Mono");
-    assert!(
-        code_font_stack("")[0].to_lowercase().contains(mono[0]),
-        "code defaults to monospace"
-    );
-    assert!(!prose_font_stack("")[0].to_lowercase().contains(mono[0]));
+    assert_eq!(prose_font_stack("Charter")[0], "Charter");
+    assert_eq!(code_font_stack("DejaVu Sans Mono")[0], "DejaVu Sans Mono");
+    assert_eq!(ui_font_stack("")[1], "Noto Sans");
     let mut doc = default_settings();
     assert_eq!(
         doc.get("fonts.ui"),

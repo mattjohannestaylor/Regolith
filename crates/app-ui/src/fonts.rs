@@ -1,13 +1,18 @@
-//! Font stacks and the reading width (REQ-VIS-3, REQ-SET-3). The three fonts are chosen
-//! independently; the default interface font is proportional, and a monospace interface stays
-//! possible because the user can pick any family.
+//! Font stacks and the reading width (REQ-VIS-3, REQ-SET-3, D181). CommitMonoV143 is bundled and
+//! is the default for the interface, prose and code; each setting still overrides its own role.
 
-/// Proportional families tried in order when the user chose none.
-pub const PROPORTIONAL_STACK: [&str; 4] = ["Inter", "Noto Sans", "system-ui", "sans-serif"];
+/// The family name inside the bundled CommitMonoV143 OTF files (D181). The release directory is
+/// `CommitMonoV143`, but the static faces call the family `CommitMono`; the variable font file calls
+/// itself `CommitMonoV143` and its default instance is very light, so the bundled faces are the
+/// static 400 and 700 cuts.
+pub const BUNDLED_FONT_FAMILY: &str = "CommitMono";
 
-/// Monospace families tried in order when the user chose none.
+/// Families tried in order when the user chose no UI or prose font (D181).
+pub const DEFAULT_STACK: [&str; 4] = [BUNDLED_FONT_FAMILY, "Noto Sans", "system-ui", "sans-serif"];
+
+/// Families tried in order when the user chose no code font (D181).
 pub const MONOSPACE_STACK: [&str; 4] = [
-    "JetBrains Mono",
+    BUNDLED_FONT_FAMILY,
     "DejaVu Sans Mono",
     "ui-monospace",
     "monospace",
@@ -23,15 +28,14 @@ fn stack(setting: &str, fallback: &[&str]) -> Vec<String> {
     out
 }
 
-/// The interface font stack for the setting `fonts.ui`: the chosen family first, then proportional
-/// fallbacks.
+/// The interface font stack for the setting `fonts.ui`: the chosen family first, then fallbacks.
 pub fn ui_font_stack(setting: &str) -> Vec<String> {
-    stack(setting, &PROPORTIONAL_STACK)
+    stack(setting, &DEFAULT_STACK)
 }
 
 /// The prose font stack for `fonts.prose`.
 pub fn prose_font_stack(setting: &str) -> Vec<String> {
-    stack(setting, &PROPORTIONAL_STACK)
+    stack(setting, &DEFAULT_STACK)
 }
 
 /// The code font stack for `fonts.code`.

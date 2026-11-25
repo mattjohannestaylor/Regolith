@@ -1,5 +1,23 @@
 # GUI review readiness — audit plan and findings (D137)
 
+## Owner order 2026-11-25 (READ FIRST — newest instructions)
+
+> "we're changing the font across the app to be CommitMonoV143 which is in /workspace/CommitMonoV143
+> the UI is still also bland and hard to look at. were going for obsidian ui crossed with a modern TUI interface."
+
+**Plan (D181):**
+1. Acceptance tests first: the three font roles default to the bundled family; built-in themes remain valid,
+   tinted and layered. Rewrite the old REQ-VIS-3 proportional-default assertion to the new owner contract — the
+   owner's decision supersedes it, and the test is changed, not weakened.
+2. Bundle the four static faces + OFL notice, name `CommitMono` first in UI/prose/code stacks, register them with
+   GPUI and serve them to the SVG renderer; point the print writer and its wrapping at the same font.
+3. Restyle the three built-in themes: tinted backgrounds, distinct surfaces, violet terminal accent, and the
+   existing ANSI terminal palette; keep contrast at AA/AAA.
+4. Verify with the full block and headless/real-window captures; attach evidence and report the real output.
+
+**Progress:** steps 1–3 implemented; step 4 in progress. The running serialized XTEST suite must finish before the
+app binary is rebuilt, so no `cargo build` of the window binary is done until then.
+
 ## Owner orders 2026-11-24 evening (READ FIRST — newest instructions)
 
 The owner asked why the standalone Excalidraw tab used the in-house viewer instead of the crate chosen in D161.
