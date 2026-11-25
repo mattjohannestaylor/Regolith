@@ -82,7 +82,7 @@ fn main() -> ExitCode {
     #[cfg(feature = "window")]
     let mut instance = None;
     #[cfg(feature = "window")]
-    match {
+    let handoff = {
         use regolith_markdown_app::start_instance;
         use regolith_markdown_workspace::{InstanceOptions, LaunchRequest, default_runtime_dir};
         let user = std::env::var("USER")
@@ -102,7 +102,9 @@ fn main() -> ExitCode {
             new_window,
         };
         start_instance(&options, &request, |primary| instance = primary)
-    } {
+    };
+    #[cfg(feature = "window")]
+    match handoff {
         Ok(false) => return ExitCode::SUCCESS,
         Ok(true) => {}
         Err(error) => {
