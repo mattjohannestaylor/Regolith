@@ -32,11 +32,36 @@ pub fn path_is_local(path: &Path) -> bool {
 
 fn lexical_network_path(path: &Path) -> bool {
     let text = path.to_string_lossy();
-    text.starts_with(r"\\")
-        || text.starts_with("//")
-        || text.starts_with(r"\??\")
-        || text.starts_with(r"\\?\")
-        || text.starts_with("//?/")
+    if text.starts_with(r"\??\") {
+        return true;
+    }
+    if text.starts_with(r"\\?\") || text.starts_with("//?/") {
+        // Windows canonicalize returns `\\?\C:\...` for ordinary local directories. Only that fixed
+        // disk spelling is local; verbatim UNC, GLOBALROOT and volume names remain devices.
+        #[cfg(windows)]
+        if windows_verbatim_disk(path) {
+            return false;
+        }
+        return true;
+    }
+    text.starts_with(r"\\") || text.starts_with("//")
+}
+
+#[cfg(windows)]
+fn windows_verbatim_disk(path: &Path) -> bool {
+    use std::path::Prefix;
+    path.has_root()
+        && path
+            .components()
+            .next()
+            .is_some_and(|part| matches!(part, Component::Prefix(Prefix::VerbatimDisk(_))))
+}
+
+#[cfg(any(windows, test))]
+fn drive_type_is_local(drive_type: u32) -> bool {
+    // DRIVE_FIXED, REMOVABLE, CDROM and RAMDISK are local. DRIVE_REMOTE, NO_ROOT_DIR,
+    // ROOT_NOT_MOUNTED and UNKNOWN are not safe for the default-offline policy.
+    matches!(drive_type, 2 | 3 | 5 | 6)
 }
 
 #[cfg(windows)]
@@ -50,17 +75,19 @@ fn windows_path_is_local(path: &Path) -> bool {
     };
 
     let Some(root) = drive_root(path) else {
-        // Relative paths are checked after the caller anchors them to a local base.
-        return path
-            .components()
-            .all(|part| !matches!(part, Component::Prefix(_)));
+        // Relative paths are checked after the caller anchors them to a local base. Root-relative and
+        // drive-relative spellings depend on process state and are not accepted as already anchored.
+        return !path.has_root()
+            && path
+                .components()
+                .all(|part| !matches!(part, Component::Prefix(_)));
     };
     let Some(root_wide) = wide(std::ffi::OsStr::new(&root)) else {
         return false;
     };
     // GetDriveTypeW classifies a mapped drive without opening the share. DRIVE_REMOTE is 4;
     // DRIVE_NO_ROOT_DIR and DRIVE_ROOT_NOT_MOUNTED are 1 and 0. Fixed/removable/CD/RAM are local.
-    if !matches!(unsafe { GetDriveTypeW(root_wide.as_ptr()) }, 2 | 3 | 5 | 6) {
+    if !drive_type_is_local(unsafe { GetDriveTypeW(root_wide.as_ptr()) }) {
         return false;
     }
 
@@ -481,10 +508,34 @@ mod tests {
             r"\\server\share\repo",
             r"\\?\UNC\server\share\repo",
             r"\??\UNC\server\share\repo",
+            r"\\.\C:\repo",
+            r"\\?\GLOBALROOT\Device\HarddiskVolume1\repo",
+            r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\repo",
             "//server/share/repo",
         ] {
             assert!(!path_is_local(Path::new(path)), "{path}");
         }
+        assert!(path_is_local(Path::new("relative/repo")));
+    }
+
+    #[test]
+    fn req_off_1_drive_types_reject_remote_and_unknown_and_allow_local_media() {
+        for local in [2, 3, 5, 6] {
+            assert!(drive_type_is_local(local), "local drive type {local}");
+        }
+        for remote in [0, 1, 4, 7] {
+            assert!(
+                !drive_type_is_local(remote),
+                "non-local drive type {remote}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn req_off_1_windows_drive_relative_and_root_relative_paths_need_anchoring() {
+        assert!(!path_is_local(Path::new(r"C:relative")));
+        assert!(!path_is_local(Path::new(r"\root-relative")));
         assert!(path_is_local(Path::new("relative/repo")));
     }
 }

@@ -61,6 +61,18 @@ fn req_off_1_windows_existing_ipc_directory_is_hardened_before_use() {
 }
 
 #[test]
+fn req_off_1_windows_verbatim_local_drive_root_is_accepted() {
+    let scratch = Scratch::new("verbatim-local");
+    let canonical = std::fs::canonicalize(&scratch.0).expect("canonical local directory");
+    assert!(
+        canonical.to_string_lossy().starts_with(r"\\?\"),
+        "Windows canonicalize returns a verbatim local drive path: {}",
+        canonical.display()
+    );
+    assert!(path_is_local(&canonical), "a fixed verbatim drive is local");
+}
+
+#[test]
 fn req_off_1_windows_ipc_directory_refuses_a_junction() {
     let scratch = Scratch::new("junction");
     let target = scratch.0.join("target");

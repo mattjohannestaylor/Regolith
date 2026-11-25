@@ -4,9 +4,17 @@
 
 #![forbid(unsafe_code)]
 
+use std::path::{Path, PathBuf};
+
 use regolith_markdown_workspace::{
     Instance, InstanceOptions, LaunchRequest, PrimaryInstance, WorkspaceError, acquire_instance,
 };
+
+/// Validate and anchor a launch vault before IPC, logging or window I/O (REQ-OFF-1 / D184).
+pub fn local_vault_root(root: &Path) -> Result<PathBuf, WorkspaceError> {
+    regolith_markdown_vault_core::validate_vault_root(root)
+        .map_err(|error| WorkspaceError::InvalidSetting(error.to_string()))
+}
 
 /// Acquire the primary instance or forward this launch to it.
 ///

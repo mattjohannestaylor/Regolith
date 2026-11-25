@@ -3445,6 +3445,29 @@ fn req_off_1_unc_paths_are_not_followed_as_local_note_links() {
     }
 }
 
+#[test]
+fn req_off_1_ui_vault_roots_are_validated_before_filesystem_access() {
+    let source = window_source();
+    for (function, first_io) in [
+        ("open_vault_at", "canonical_path"),
+        ("create_vault_files", "create_dir_all"),
+        ("run_window", "AppLog::open"),
+        ("capture_vault_pages_with", "collect_notes"),
+    ] {
+        let body = fn_body(&source, function);
+        let validation = body
+            .find("validate_vault_root")
+            .unwrap_or_else(|| panic!("{function} must validate its vault root"));
+        let io = body
+            .find(first_io)
+            .unwrap_or_else(|| panic!("{function} must contain {first_io}"));
+        assert!(
+            validation < io,
+            "{function} touches the filesystem before validating the vault root"
+        );
+    }
+}
+
 fn fn_body(source: &str, name: &str) -> String {
     let at = source
         .find(&format!("fn {name}("))

@@ -19,6 +19,39 @@ pub fn canonical_path(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     std::fs::canonicalize(path).map(|canonical| simplify_verbatim(&canonical))
 }
 
+/// Validate and anchor a real-disk vault root before any vault, index, Git or window I/O (REQ-OFF-1 / D186).
+///
+/// The original spelling is checked first so a Windows device-relative path cannot be hidden by anchoring.
+/// Relative paths are joined to the current directory without canonicalization or creating descendants; the
+/// anchored path is checked again in case the current directory itself is a network or reparse location.
+pub fn validate_vault_root(root: &Path) -> io::Result<PathBuf> {
+    let refuse = || {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "vault roots must be local paths without network drives, devices or reparse points",
+        )
+    };
+    if !crate::path_is_local(root) {
+        return Err(refuse());
+    }
+    let anchored = if root.is_absolute() {
+        root.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("the current directory is unreadable: {error}"),
+                )
+            })?
+            .join(root)
+    };
+    if !crate::path_is_local(&anchored) {
+        return Err(refuse());
+    }
+    Ok(anchored)
+}
+
 /// `path` without its verbatim prefix when that is safe, else unchanged.
 pub(crate) fn simplify_verbatim(path: &Path) -> PathBuf {
     path.to_str()

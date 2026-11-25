@@ -825,6 +825,53 @@ mod tests {
         }
 
         #[test]
+        fn req_win_4_connect_timeout_bounds_a_full_accept_queue() {
+            let dir = scratch("connect-timeout");
+            create_private_dir(&dir).expect("scratch dir");
+            let socket = dir.join(format!("{}.sock", endpoint_name("private")));
+            let address = SockAddr::unix(&socket).expect("socket address");
+            let listener = Socket::new(Domain::UNIX, Type::STREAM, None).expect("listener socket");
+            listener.bind(&address).expect("bind local listener");
+            listener.listen(1).expect("tiny accept queue");
+            let mut clients = Vec::new();
+            let mut queue_full = None;
+            for _ in 0..128 {
+                let client = Socket::new(Domain::UNIX, Type::STREAM, None).expect("client socket");
+                match client.connect_timeout(&address, Duration::from_millis(20)) {
+                    Ok(()) => clients.push(client),
+                    Err(error) => {
+                        // Linux may report POLLHUP without SO_ERROR for a full AF_UNIX queue rather
+                        // than ErrorKind::TimedOut. Either result proves the queue is saturated.
+                        queue_full = Some(error);
+                        break;
+                    }
+                }
+            }
+            assert!(
+                !clients.is_empty() && queue_full.is_some(),
+                "the listener's tiny accept queue was filled"
+            );
+            let start = Instant::now();
+            let error = connect_with_timeout(&socket, Duration::from_millis(100))
+                .expect_err("a full accept queue must not connect");
+            assert!(
+                !matches!(
+                    error.kind(),
+                    ErrorKind::NotFound | ErrorKind::ConnectionRefused
+                ),
+                "a full queue is transient, not proof of a stale endpoint: {error}"
+            );
+            assert!(
+                start.elapsed() < Duration::from_secs(1),
+                "{:?}",
+                start.elapsed()
+            );
+            drop(clients);
+            drop(listener);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
         fn unix_handoff_uses_a_private_socket_instead_of_tcp() {
             let dir = scratch("socket");
             let primary = launch(&dir).expect("acquire in a new directory");

@@ -2793,3 +2793,115 @@ fn req_win_10_window_and_session_counts_and_open_time_are_measured_without_a_bud
     );
     assert!(start.elapsed().as_nanos() > 0);
 }
+
+#[test]
+fn req_off_1_workspace_refuses_non_local_roots_on_every_open_path() {
+    let mut e = env();
+    let safe = vault_with(&[("a.md", "alpha\n")]);
+    let first = open(&mut e, &safe);
+    let bad = Path::new("//server/share/repo");
+    let before = e.ws.stats();
+    let recent = e.ws.recent_vaults();
+
+    match e.ws.open_vault(bad, &SessionOptions::default()) {
+        Err(WorkspaceError::InvalidSetting(_)) => {}
+        other => panic!("open_vault must refuse a network root: {other:?}"),
+    }
+    match e
+        .ws
+        .open_vault_in_window(first.window, bad, &SessionOptions::default())
+    {
+        Err(WorkspaceError::InvalidSetting(_)) => {}
+        other => panic!("open_vault_in_window must refuse a network root: {other:?}"),
+    }
+    match e.ws.handle_launch(&LaunchRequest {
+        vault: Some(bad.to_path_buf()),
+        new_window: false,
+    }) {
+        Err(WorkspaceError::InvalidSetting(_)) => {}
+        other => panic!("handle_launch must refuse a network root: {other:?}"),
+    }
+    match e.ws.forget_recent(bad) {
+        Err(WorkspaceError::InvalidSetting(_)) => {}
+        other => panic!("forget_recent must not canonicalize a network root: {other:?}"),
+    }
+    assert_eq!(e.ws.stats(), before, "no session or window changes");
+    assert_eq!(e.ws.recent_vaults(), recent, "no recent-vault changes");
+}
+
+#[cfg(unix)]
+#[test]
+fn req_off_1_unix_workspace_refuses_a_double_slash_root_even_when_it_names_the_open_fixture() {
+    let mut e = env();
+    let safe = vault_with(&[("a.md", "alpha\n")]);
+    let first = open(&mut e, &safe);
+    let before = tree_digest(safe.path()).expect("digest");
+    let recent = e.ws.recent_vaults();
+    let stats = e.ws.stats();
+    let absolute = safe.path().to_str().expect("UTF-8 fixture");
+    let misleading = PathBuf::from(format!("//{absolute}"));
+    assert!(
+        misleading.exists(),
+        "the local fixture is reachable through // on Unix"
+    );
+    match e.ws.open_vault(&misleading, &SessionOptions::default()) {
+        Err(WorkspaceError::InvalidSetting(_)) => {}
+        other => panic!("a UNC-like spelling must be refused before canonicalization: {other:?}"),
+    }
+    assert_eq!(e.ws.stats(), stats);
+    assert_eq!(e.ws.recent_vaults(), recent);
+    assert_eq!(tree_digest(safe.path()).expect("digest"), before);
+    assert_eq!(e.ws.session_of(first.window), Some(first.session));
+}
+
+#[test]
+fn req_off_1_launch_without_a_root_refuses_a_non_local_recent_vault() {
+    let state = TempDir::new("ws-state-nonlocal-recent").expect("temp dir");
+    let bad = PathBuf::from("//server/share/repo");
+    std::fs::write(
+        state.path().join("recent.txt"),
+        format!("{}\n", bad.display()),
+    )
+    .expect("persisted recent list");
+    let options = WorkspaceOptions {
+        state_dir: state.path().to_path_buf(),
+        clock: Arc::new(TestClock(Mutex::new(dt(2026, 10, 15, 9, 30)))),
+        device: "test".to_string(),
+    };
+    let mut ws = new_workspace(options).expect("workspace");
+    match ws.handle_launch(&LaunchRequest {
+        vault: None,
+        new_window: false,
+    }) {
+        Err(WorkspaceError::InvalidSetting(_)) => {}
+        other => panic!("a non-local recent root must be refused: {other:?}"),
+    }
+    assert_eq!(ws.stats().sessions, 0);
+    assert_eq!(ws.stats().windows, 0);
+    assert_eq!(ws.recent_vaults(), vec![bad]);
+}
+
+#[cfg(windows)]
+#[test]
+fn req_off_1_windows_workspace_refuses_a_reparse_root_before_scanning() {
+    let mut e = env();
+    let target = vault_with(&[("a.md", "alpha\n")]);
+    let before = tree_digest(target.path()).expect("target digest");
+    let junction = e.state.path().join("network-like-junction");
+    let status = Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&junction)
+        .arg(target.path())
+        .status()
+        .expect("create a directory junction");
+    assert!(status.success(), "mklink /J must create the fixture");
+    match e.ws.open_vault(&junction, &SessionOptions::default()) {
+        Err(WorkspaceError::InvalidSetting(_)) => {}
+        other => panic!("a reparse vault root must be refused: {other:?}"),
+    }
+    assert_eq!(e.ws.stats().sessions, 0);
+    assert_eq!(e.ws.stats().windows, 0);
+    assert!(e.ws.recent_vaults().is_empty());
+    assert_eq!(tree_digest(target.path()).expect("target digest"), before);
+    std::fs::remove_dir(&junction).expect("remove the junction itself");
+}

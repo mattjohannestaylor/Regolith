@@ -22,7 +22,7 @@ mod resolve;
 mod stdfs;
 mod vault_impl;
 
-pub use canonical::canonical_path;
+pub use canonical::{canonical_path, validate_vault_root};
 pub use contract::*;
 pub use portable::{NameProblem, name_collisions, portable_name_problems};
 pub use regolith_markdown_platform::path_is_local;

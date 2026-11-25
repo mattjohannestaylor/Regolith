@@ -1495,6 +1495,8 @@ impl RootView {
 /// Initialises a new vault in `root`: the app state folder and a starter note. Existing notes and state are
 /// never overwritten, so pointing "New vault" at a folder that already holds a vault is harmless (item 9).
 pub fn create_vault_files(root: &std::path::Path) -> Result<(), String> {
+    let root =
+        regolith_markdown_vault_core::validate_vault_root(root).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(root.join(".regolith")).map_err(|e| e.to_string())?;
     let welcome = root.join("Welcome.md");
     if !welcome.exists() {
@@ -3435,7 +3437,9 @@ impl RootView {
             }
         })
         .detach();
-        exclude_layout_from_git(&view.vault_root, &view.log);
+        if shared.opened.is_ok() {
+            exclude_layout_from_git(&view.vault_root, &view.log);
+        }
         // Folds made just before the window closes are saved (REQ-ED-13, decision 1). The hook runs before the
         // window closes and returns true, so the close is never blocked.
         let weak = cx.weak_entity();
@@ -10931,6 +10935,16 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let root = match regolith_markdown_vault_core::validate_vault_root(&root) {
+            Ok(root) => root,
+            Err(error) => {
+                self.log
+                    .event("error", &format!("the vault root was refused: {error}"));
+                self.status = format!("Could not open the vault: {error}");
+                cx.notify();
+                return;
+            }
+        };
         let root = regolith_markdown_vault_core::canonical_path(&root).unwrap_or(root);
         if !here {
             let request = LaunchRequest {
@@ -12710,6 +12724,7 @@ fn open_root_window(
     windows: &WindowRegistry,
 ) {
     let id = shared.opened.as_ref().ok().map(|o| o.window);
+    let opened_ok = shared.opened.is_ok();
     let saved = shared.restore.as_ref().and_then(|l| l.geometry);
     let bounds = match saved {
         Some(g) if g.width > 0 && g.height > 0 => Bounds {
@@ -12730,7 +12745,9 @@ fn open_root_window(
         },
         move |window, cx| {
             let root = cx.new(|cx| RootView::new(options, shared, log, window, cx));
-            root.update(cx, |view, cx| view.start_trash_purge(cx));
+            if opened_ok {
+                root.update(cx, |view, cx| view.start_trash_purge(cx));
+            }
             root
         },
     );
@@ -12789,6 +12806,16 @@ fn handle_launch_request(
 
 /// Open the window and run until it closes.
 pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstance>>) {
+    let options = match regolith_markdown_vault_core::validate_vault_root(&options.vault_root) {
+        Ok(vault_root) => LaunchOptions {
+            vault_root,
+            ..options
+        },
+        Err(error) => {
+            eprintln!("regolith: refusing a non-local vault root ({error})");
+            return;
+        }
+    };
     let dir = options.log_dir.clone().unwrap_or_else(default_log_dir);
     let log = match AppLog::open(&dir) {
         Ok(log) => Arc::new(log),
@@ -13076,8 +13103,10 @@ pub fn capture_vault_pages_with(
     dark: bool,
     only: &[&str],
 ) -> Result<Vec<PageShot>, String> {
+    let vault_root = regolith_markdown_vault_core::validate_vault_root(vault_root)
+        .map_err(|e| format!("cannot use the vault root: {e}"))?;
     let mut notes = Vec::new();
-    collect_notes(vault_root, vault_root, &mut notes)
+    collect_notes(&vault_root, &vault_root, &mut notes)
         .map_err(|e| format!("cannot list the vault: {e}"))?;
     notes.sort();
     if !only.is_empty() {
@@ -13098,7 +13127,7 @@ pub fn capture_vault_pages_with(
     let log = Arc::new(AppLog::open(&scratch).map_err(|e| format!("cannot open the log: {e}"))?);
     let options = LaunchOptions {
         log_dir: Some(scratch.clone()),
-        vault_root: vault_root.to_path_buf(),
+        vault_root: vault_root.clone(),
         dark,
         force_dark: dark,
         // The developer's saved theme must not decide whether a "light" frame is light (D137).
@@ -13117,7 +13146,7 @@ pub fn capture_vault_pages_with(
     let ws: SharedWorkspace = Rc::new(RefCell::new(workspace));
     let opened = ws
         .borrow_mut()
-        .open_vault(vault_root, &SessionOptions::default());
+        .open_vault(&vault_root, &SessionOptions::default());
     let layouts: LayoutMap = Rc::new(RefCell::new(std::collections::BTreeMap::new()));
     let windows: WindowRegistry = Rc::new(RefCell::new(std::collections::HashMap::new()));
     let shared = Shared {
@@ -13293,6 +13322,46 @@ mod vault_management_tests {
             "keep me"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn req_off_1_create_vault_accepts_a_verbatim_local_root() {
+        let dir = std::env::temp_dir().join(format!(
+            "regolith-new-vault-verbatim-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).expect("scratch directory");
+        let canonical = std::fs::canonicalize(&dir).expect("canonical local directory");
+        assert!(canonical.to_string_lossy().starts_with(r"\\?\"));
+        create_vault_files(&canonical).expect("a local verbatim drive is valid");
+        assert!(canonical.join("Welcome.md").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn req_off_1_create_vault_refuses_non_local_roots_before_writing() {
+        use regolith_markdown_testkit::tempdir::{TempDir, tree_digest};
+
+        let dir = TempDir::new("new-vault-nonlocal").expect("temp dir");
+        std::fs::write(dir.path().join("note.md"), b"keep me\n").expect("fixture note");
+        let before = tree_digest(dir.path()).expect("digest");
+        let absolute = dir.path().to_str().expect("UTF-8 fixture");
+        let misleading = std::path::PathBuf::from(format!("//{absolute}"));
+        assert!(
+            misleading.exists(),
+            "the fixture is reachable through // on Unix"
+        );
+        let error = create_vault_files(&misleading).expect_err("network-like root must be refused");
+        assert!(error.contains("local"), "{error}");
+        assert!(!dir.path().join(".regolith").exists());
+        assert!(!dir.path().join("Welcome.md").exists());
+        assert_eq!(tree_digest(dir.path()).expect("digest"), before);
     }
 }
 

@@ -47,6 +47,14 @@ fn forbidden_template_folder(folder: &str) -> bool {
         .is_some_and(|c| c.eq_ignore_ascii_case(".obsidian"))
 }
 
+/// Validate before canonicalization or any vault/index/Git I/O (REQ-OFF-1 / D186).
+fn local_canonical_root(root: &Path) -> Result<PathBuf, WorkspaceError> {
+    let anchored = regolith_markdown_vault_core::validate_vault_root(root)
+        .map_err(|error| WorkspaceError::InvalidSetting(error.to_string()))?;
+    regolith_markdown_vault_core::canonical_path(&anchored)
+        .map_err(|error| WorkspaceError::Io(error.to_string()))
+}
+
 impl WorkspaceImpl {
     fn save_recent(&self) -> Result<(), WorkspaceError> {
         std::fs::create_dir_all(&self.options.state_dir)
@@ -96,8 +104,7 @@ impl WorkspaceImpl {
                 "the template folder may not be inside .obsidian".to_string(),
             ));
         }
-        let canonical = regolith_markdown_vault_core::canonical_path(root)
-            .map_err(|e| WorkspaceError::Io(e.to_string()))?;
+        let canonical = local_canonical_root(root)?;
         let existing = self
             .sessions
             .iter()
@@ -182,8 +189,7 @@ impl Workspace for WorkspaceImpl {
             }
         }
         // Join the new vault first, so that a failure leaves the window where it was.
-        let canonical = regolith_markdown_vault_core::canonical_path(root)
-            .map_err(|e| WorkspaceError::Io(e.to_string()))?;
+        let canonical = local_canonical_root(root)?;
         if self
             .sessions
             .get(&old)
@@ -280,8 +286,7 @@ impl Workspace for WorkspaceImpl {
                 .cloned()
                 .ok_or_else(|| WorkspaceError::Unknown("no vault to open".to_string()))?,
         };
-        let canonical = regolith_markdown_vault_core::canonical_path(&root)
-            .map_err(|e| WorkspaceError::Io(e.to_string()))?;
+        let canonical = local_canonical_root(&root)?;
         let existing = self
             .sessions
             .iter()
@@ -354,8 +359,15 @@ impl Workspace for WorkspaceImpl {
     }
 
     fn forget_recent(&mut self, root: &Path) -> Result<(), WorkspaceError> {
-        let canonical = regolith_markdown_vault_core::canonical_path(root)
-            .unwrap_or_else(|_| root.to_path_buf());
+        let canonical = match local_canonical_root(root) {
+            Ok(canonical) => canonical,
+            Err(WorkspaceError::InvalidSetting(message)) => {
+                return Err(WorkspaceError::InvalidSetting(message));
+            }
+            // A local vault that no longer exists can still be removed from the recent list by its
+            // original spelling. A policy refusal above never falls back to raw filesystem access.
+            Err(_) => root.to_path_buf(),
+        };
         self.recent.retain(|p| p != &canonical && p != root);
         self.save_recent()
     }

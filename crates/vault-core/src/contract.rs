@@ -463,7 +463,9 @@ pub trait FileSystem: Send + Sync {
 ///
 /// Implemented in `src/vault_impl.rs`. Written, not compiled.
 pub fn open_vault(root: &Path, options: &VaultOptions) -> Result<Box<dyn Vault>, VaultError> {
-    open_vault_with(root, options, Box::new(crate::stdfs::StdFileSystem))
+    let root =
+        crate::validate_vault_root(root).map_err(|error| VaultError::Io(error.to_string()))?;
+    open_vault_with(&root, options, Box::new(crate::stdfs::StdFileSystem))
 }
 
 /// Open a vault that performs all its I/O through `fs` (fault injection, in-memory tests).

@@ -59,6 +59,13 @@ fn main() -> ExitCode {
     }
     let root: PathBuf =
         root.unwrap_or_else(|| std::env::current_dir().expect("the current folder is readable"));
+    let root = match regolith_markdown_app::local_vault_root(&root) {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("regolith: refusing a non-local vault root ({error:?})");
+            return ExitCode::FAILURE;
+        }
+    };
     // Where this run's log goes: --log-dir, then REGOLITH_LOG_DIR, then `Logs` in the repository root,
     // then the platform's state folder (chosen inside the window crate).
     #[cfg(feature = "window")]
