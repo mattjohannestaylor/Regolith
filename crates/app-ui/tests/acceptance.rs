@@ -779,6 +779,44 @@ fn req_fold_2_the_folder_page_can_be_hidden_from_the_file_list() {
 }
 
 #[test]
+fn req_fold_4_a_large_vault_builds_the_tree_in_one_pass() {
+    // The reviewed vault has 66,686 files. The old row builder rescanned every file for every
+    // folder and called `folder_page` (four more scans) per folder, so one frame could stall for
+    // seconds. This is the same shape: 300 folders, 45,000 notes, all expanded.
+    let mut names = vec!["README.md".to_string()];
+    let mut expanded = vec!["notes".to_string()];
+    for folder in 0..300 {
+        let dir = format!("notes/f{folder:03}");
+        expanded.push(dir.clone());
+        names.push(format!("{dir}/index.md"));
+        for note in 0..150 {
+            names.push(format!("{dir}/n{note:03}.md"));
+        }
+    }
+    let files: Vec<VaultPath> = names
+        .iter()
+        .map(|p| VaultPath::new(p).expect("path"))
+        .collect();
+    let mut tree = FileTreeState::default();
+    tree.expanded.extend(expanded);
+    let started = std::time::Instant::now();
+    let rows = tree.rows(&files);
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "building the tree took {elapsed:?}; it must not rescan the vault per folder (D188)"
+    );
+    assert_eq!(rows.len(), 45_602, "every file and folder is still there");
+    assert!(
+        rows.iter().any(|r| {
+            r.path == "notes/f000"
+                && matches!(&r.kind, RowKind::Folder { page: Some(p), .. } if p == "notes/f000/index.md")
+        }),
+        "folder pages are still found without a full-vault scan"
+    );
+}
+
+#[test]
 fn req_cmd_6_print_has_a_command_a_binding_that_does_not_clash_and_light_paper_colors() {
     let spec = print_command_spec();
     assert_eq!(spec.default_binding.as_deref(), Some(PRINT_BINDING));

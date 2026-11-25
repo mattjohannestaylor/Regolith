@@ -32,6 +32,15 @@ app startup, explicit UI transition waits and intentional pointer settling, not 
 6. **Package install/uninstall** verification.
 7. **14-day daily-driver review.**
 8. **Large-repository performance budgets** — release-mode benchmarks on the reference machine.
+9. **Full visual redesign to the owner's guidance image** (`/workspace/Regolith Knowledge Workspace UI.png`): the
+   search field, sidebar navigation sections (Notes / Graph / Search / Tags / Templates / Trash), backlinks and
+   metadata tabs, and metadata chips are still absent. D188 only restyled the existing chrome in place because the
+   XTEST suite asserts fixed control coordinates; adding those surfaces needs the assertions re-derived first.
+
+**D188 status:** the owner's 66,686-file vault and the ~5 s maximize stall were traced in the real window. The tree
+is now indexed once, cached and virtualized; layout saves are coalesced. Maximize redraws in 0.12–0.30 s in headless
+sway (`Logs/review/features/offline-ipc/maximize/`). Chrome styling follows the guidance without moving any control.
+The clean XTEST rerun passes **68 passed, 0 failed in 1003 s**. Evidence and limits are in `CHANGELOG.md` under D188.
 
 **Finished work:** D182–D187, the full verification block and the network trace are recorded in `CHANGELOG.md`
 under "Unreleased"; evidence is in `Logs/review/features/offline-ipc/`. The final rerun on clean tree `11c60d2`

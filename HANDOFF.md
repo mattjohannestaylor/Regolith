@@ -36,7 +36,9 @@ their "What to do next" and "Open items" sections describe older states and are 
   update is `de44b84`, the D186 local-root/IPC/VCS hardening is `e1e62bc`, `c0d6abf`, `0f10952`, `f096852`,
   `d62de34`, `7efeddc`, the failed-read/UTF-8/diagnostic closeout is `1b01b9b`, and the handoff Clippy fix is
   `620eae1`; D187's batched XTEST work is `05991ab`, `72b847b`, `c41255e`, `70bd5a4` and `11c60d2`.
-  Nothing has been pushed. The final clean tree `11c60d2` passes the full block:
+  D188 (uncommitted at the time of writing) fixes the multi-second maximize stall on a 66,686-file vault by
+  indexing the tree once, caching its rows, virtualizing the sidebar and coalescing layout saves; the new chrome
+  follows the owner's guidance image without moving any control. Nothing has been pushed. Tree `11c60d2` passed the full block:
   `Logs/review/features/offline-ipc/verification-block/` holds 15 logs that all exit 0 apart from the workspace
   test's deliberate 101 (six pending stubs). The classifier reports **1524 passed, 6 pending stubs, 0 real failures,
   0 build errors**; both Clippy runs, both checks, architecture, licences, headless screenshots, the Windows

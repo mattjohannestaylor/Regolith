@@ -228,6 +228,11 @@ struct Palette {
     error: u32,
 }
 
+/// A theme colour with an alpha byte: the GPUI `rgba` helper takes one packed hex value.
+fn alpha(hex: u32, a: u8) -> gpui::Rgba {
+    gpui::rgba((hex << 8) | u32::from(a))
+}
+
 fn token(theme: &Theme, name: &str) -> u32 {
     theme
         .colors
@@ -1746,6 +1751,14 @@ struct RootView {
     index_checked: Instant,
     files: Vec<VaultPath>,
     tree: FileTreeState,
+    /// The file tree is rebuilt only when the file list or the tree state changes, never on every
+    /// frame (D188). The version guards against the list being replaced with a different vault.
+    files_version: u64,
+    tree_rows_cache: Option<(u64, FileTreeState, Arc<Vec<crate::filetree::TreeRow>>)>,
+    /// The sidebar's own scroll handle: it lets `render` draw only the rows in the viewport (D188).
+    tree_scroll: ScrollHandle,
+    /// Coalesces the burst of bounds events a maximize produces into one layout save (D188).
+    layout_save_seq: u64,
     /// The open tabs, each with its own note, editor (undo history and caret), dirty flag and scroll position
     /// (REQ-WIN-5, BV-2, D99). The window always has at least one.
     tabs: TabList<NoteTab>,
@@ -2119,6 +2132,7 @@ impl RootView {
         });
         if let Some(files) = files {
             self.files = files;
+            self.files_version = self.files_version.wrapping_add(1);
         }
     }
 
@@ -2871,9 +2885,17 @@ impl RootView {
                     .id(("menu", i))
                     .px(px(8.))
                     .py(px(2.))
-                    .cursor_pointer()
+                    .rounded(px(6.))
                     .border_1()
-                    .border_color(rgb(if open { p.accent } else { p.border }))
+                    .border_color(alpha(p.border, 0))
+                    .cursor_pointer()
+                    .bg(if open {
+                        alpha(p.accent, 56)
+                    } else {
+                        alpha(p.border, 0)
+                    })
+                    .hover(|h| h.bg(alpha(p.border, 102)))
+                    .text_color(if open { rgb(p.accent) } else { rgb(p.text) })
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.log.event("click", &format!("menu {menu_id:?}"));
                         this.open_menu = if this.open_menu == Some(menu_id) {
@@ -3333,6 +3355,10 @@ impl RootView {
             index_checked: Instant::now(),
             files: Vec::new(),
             tree: FileTreeState::default(),
+            files_version: 0,
+            tree_rows_cache: None,
+            tree_scroll: ScrollHandle::new(),
+            layout_save_seq: 0,
             tabs: TabList::new(),
             placeholder,
             collapsed: BTreeSet::new(),
@@ -3363,8 +3389,10 @@ impl RootView {
                 if options.dark { "dark" } else { "light" }
             ),
         );
-        let log_path = view.log.path().display().to_string();
-        view.status = view.msgf("status.log", &[("path", &log_path)]);
+        // Keep the log location in the app log, not in the visible status bar: a raw absolute
+        // path there was the first thing people saw on launch (D188).
+        view.log
+            .event("log", &view.log.path().display().to_string());
         match &shared.opened {
             Ok(opened) => {
                 // The window is a view onto the vault's session (REQ-WIN-1); it holds no vault or index of its own.
@@ -3398,9 +3426,24 @@ impl RootView {
         // Where the window sits is part of the layout (REQ-WIN-6); focus drives the session's blur snapshot
         // (REQ-WIN-9), which fires when no window of the vault has focus.
         view.geometry = Some(geometry_of(window));
-        cx.observe_window_bounds(window, |this, window, _cx| {
+        cx.observe_window_bounds(window, |this, window, cx| {
             this.geometry = Some(geometry_of(window));
-            this.save_layout(false);
+            // D188: a maximize fires many bounds events. Each save reads and rewrites state.toml
+            // and asks Git to keep it excluded, so doing it per event blocked the UI for seconds.
+            // Coalesce the burst and save once with the final geometry.
+            this.layout_save_seq = this.layout_save_seq.wrapping_add(1);
+            let seq = this.layout_save_seq;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let _ = this.update(cx, |this, _| {
+                    if this.layout_save_seq == seq {
+                        this.save_layout(false);
+                    }
+                });
+            })
+            .detach();
         })
         .detach();
         cx.observe_window_activation(window, |this, window, _cx| {
@@ -10966,8 +11009,11 @@ impl RootView {
                     .id(("format-button", i))
                     .px(px(6.))
                     .py(px(2.))
+                    .rounded(px(4.))
                     .border_1()
-                    .border_color(rgb(p.border))
+                    .border_color(alpha(p.border, 0))
+                    .bg(alpha(p.border, 77))
+                    .hover(|h| h.bg(alpha(p.accent, 71)).text_color(rgb(p.accent)))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.log.event("click", &format!("formatting {command}"));
@@ -12170,6 +12216,28 @@ impl RootView {
     }
 }
 
+impl RootView {
+    /// The tree rows, rebuilt only when the file list or the tree state changed (D188). A frame must
+    /// never rescan a large vault just to draw the same rows again.
+    fn cached_tree_rows(&mut self) -> Arc<Vec<crate::filetree::TreeRow>> {
+        let stale = self
+            .tree_rows_cache
+            .as_ref()
+            .map_or(true, |(version, state, _)| {
+                *version != self.files_version || *state != self.tree
+            });
+        if stale {
+            let rows = Arc::new(self.tree.rows(&self.files));
+            self.tree_rows_cache = Some((self.files_version, self.tree.clone(), rows));
+        }
+        self.tree_rows_cache
+            .as_ref()
+            .expect("the tree rows were just built")
+            .2
+            .clone()
+    }
+}
+
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A new frame: the blocks the editor asks for in it are the ones on the page now.
@@ -12193,9 +12261,32 @@ impl Render for RootView {
             let ed = self.editor().read(cx);
             (ed.text().to_string(), ed.cursor())
         };
+        let before_caret = text.get(..caret.min(text.len())).unwrap_or("");
+        let line_no = before_caret.bytes().filter(|b| *b == b'\n').count() + 1;
+        let col_no = before_caret
+            .rsplit('\n')
+            .next()
+            .unwrap_or("")
+            .chars()
+            .count()
+            + 1;
         let outline = build_outline(&scan(&text).headings, text.len());
         let outline_rows = outline_rows(&outline, &self.collapsed, caret);
-        let tree_rows = self.tree.rows(&self.files);
+        let tree_rows = self.cached_tree_rows();
+        // D188: build elements only for the rows in the sidebar viewport. A 66k-file vault used to
+        // create 66k GPUI elements every frame, which stalled maximize for seconds. Exact-height
+        // rows and same-height spacers keep the scrollbar and every offset identical to the full list.
+        // 30 px is the height the rows had with `.py(px(2.))` and the default text style; keeping it
+        // exact matters because the real-window assertions click at fixed row coordinates (D188).
+        const TREE_ROW_H: f32 = 30.0;
+        let viewport = self.tree_scroll.bounds();
+        let top = (f32::from(-self.tree_scroll.offset().y) / TREE_ROW_H).max(0.0) as usize;
+        let visible = (f32::from(viewport.size.height) / TREE_ROW_H).ceil() as usize;
+        let overscan = 8usize;
+        let first = top.saturating_sub(overscan);
+        let last = (top + visible + overscan + 1).min(tree_rows.len());
+        let before_px = first as f32 * TREE_ROW_H;
+        let after_px = (tree_rows.len() - last) as f32 * TREE_ROW_H;
         let chevron_right = icon("chevron-right").map_or("", |i| i.glyph);
         let chevron_down = icon("chevron-down").map_or("", |i| i.glyph);
         let current_name = self
@@ -12208,11 +12299,13 @@ impl Render for RootView {
             current_name
         };
 
+        let tree_scroll = self.tree_scroll.clone();
         let sidebar = div()
             .id("sidebar")
             .w(px(260.))
             .h_full()
             .flex_none()
+            .track_scroll(&tree_scroll)
             .overflow_y_scroll()
             .border_r_1()
             .border_color(rgb(p.border))
@@ -12226,7 +12319,9 @@ impl Render for RootView {
                     .text_color(rgb(p.muted))
                     .child(self.msg("sidebar.files")),
             )
-            .children(tree_rows.into_iter().enumerate().map(|(i, row)| {
+            .child(div().h(px(before_px)).flex_none())
+            .children(tree_rows[first..last].iter().enumerate().map(|(j, row)| {
+                let i = first + j;
                 let indent = px(8. + 14. * row.depth as f32);
                 let path = row.path.clone();
                 let line = div()
@@ -12235,8 +12330,9 @@ impl Render for RootView {
                     .flex_row()
                     .items_center()
                     .pl(indent)
-                    .py(px(2.));
-                match row.kind {
+                    .h(px(TREE_ROW_H))
+                    .flex_none();
+                match &row.kind {
                     RowKind::Folder { expanded, .. } => {
                         let chev_path = path.clone();
                         let name_path = path.clone();
@@ -12251,7 +12347,7 @@ impl Render for RootView {
                                     this.tree.click_chevron(&chev_path);
                                     cx.notify();
                                 }))
-                                .child(if expanded {
+                                .child(if *expanded {
                                     chevron_down
                                 } else {
                                     chevron_right
@@ -12265,7 +12361,7 @@ impl Render for RootView {
                                     this.log.event("click", &format!("folder {name_path}"));
                                     this.click_folder(&name_path, window, cx);
                                 }))
-                                .child(row.name),
+                                .child(row.name.clone()),
                         )
                     }
                     RowKind::File => line.child(div().w(px(16.))).child(
@@ -12281,10 +12377,11 @@ impl Render for RootView {
                                 this.log.event("click", &format!("file {path}"));
                                 this.click_file(&path, window, cx);
                             }))
-                            .child(row.name),
+                            .child(row.name.clone()),
                     ),
                 }
-            }));
+            }))
+            .child(div().h(px(after_px)).flex_none());
 
         let scroll = self.scroll();
         let tab_bar = self.tab_bar(cx);
@@ -12419,9 +12516,11 @@ impl Render for RootView {
             .px(px(10.))
             .py(px(2.))
             .mr(px(8.))
+            .rounded(px(4.))
             .border_1()
-            .border_color(rgb(p.border))
-            .bg(rgb(if graph_open { p.border } else { p.surface }))
+            .border_color(alpha(p.border, 0))
+            .bg(alpha(if graph_open { p.accent } else { p.border }, 77))
+            .hover(|h| h.bg(alpha(p.accent, 71)))
             .cursor_pointer()
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.log.event("click", "graph button");
@@ -12738,14 +12837,27 @@ impl Render for RootView {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .child(div().flex_1().child(title))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(div().text_color(rgb(p.accent)).child("▲"))
+                            .child(div().text_color(rgb(p.muted)).child("Regolith"))
+                            .child(div().child(title)),
+                    )
                     .child(
                         div()
                             .id("appearance-button")
                             .px(px(10.))
                             .py(px(2.))
+                            .rounded(px(4.))
                             .border_1()
-                            .border_color(rgb(p.border))
+                            .border_color(alpha(p.border, 0))
+                            .bg(alpha(p.border, 77))
+                            .hover(|h| h.bg(alpha(p.accent, 71)))
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                 this.log.event("click", "appearance button");
@@ -12760,8 +12872,12 @@ impl Render for RootView {
                             .id("save-button")
                             .px(px(10.))
                             .py(px(2.))
+                            .rounded(px(4.))
                             .border_1()
-                            .border_color(rgb(p.border))
+                            .border_color(alpha(p.border, 0))
+                            .bg(alpha(p.accent, 56))
+                            .hover(|h| h.bg(alpha(p.accent, 97)))
+                            .text_color(rgb(p.accent))
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                 this.log.event("click", "save button");
@@ -12791,7 +12907,20 @@ impl Render for RootView {
                     .border_color(rgb(p.border))
                     .bg(rgb(p.surface))
                     .text_color(rgb(p.muted))
-                    .child(self.status.clone()),
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .w(px(7.))
+                            .h(px(7.))
+                            .rounded_full()
+                            .bg(rgb(0x3f_bf_7f))
+                            .flex_none(),
+                    )
+                    .child(div().flex_1().child(self.status.clone()))
+                    .child(format!("Ln {line_no}, Col {col_no} · {} bytes", text.len())),
             )
             // Last, so they paint above the panes (A2 menus, A3 context menu).
             .children(self.menu_dropdown(cx))

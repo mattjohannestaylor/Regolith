@@ -320,6 +320,28 @@ be checked against them.
   save-button and `tabs-panes` expectations were corrected to the controls and notes now on screen. Result:
   **68 passed, 0 failed in 973 s**, with 694 captured PNGs curated in `Logs/review/features/offline-ipc/xtest/`.
   `progress.md` holds the owner's instruction and the remaining work; finished work is recorded here.
+- Decision D188 (agent, 2026-11-25, owner order: "how could you have possibly tested the app if you didn't maximize
+  the window"): the real window is now opened, maximized and timed against a synthetic 66,001-file vault, the size in
+  the owner's own app log (`Logs/regolith-2026-11-25_154804.log`: `vault opened, 66686 files`). Three causes of the
+  multi-second stall were found and fixed. The file-tree builder scanned all files once per folder and called
+  `folder_page` (four more scans) for every folder; it now indexes the paths once and looks up folder pages in that
+  folder's own children (`req_fold_4_a_large_vault_builds_the_tree_in_one_pass`: 45,602 rows in 0.11 s). The rows were
+  rebuilt and a GPUI element created for every file on every frame; they are now cached until the file list or tree
+  state changes, and the sidebar draws only the viewport rows with exactly sized spacers. Every window-bounds event
+  synchronously read and rewrote `state.toml` and spawned a Git process to exclude it; those events are now coalesced
+  into one save 250 ms after the last one. Measured in headless sway with `swaymsg fullscreen enable`: the first
+  redraw after maximize is **0.12–0.30 s** instead of the reported ~5 s; the PNGs and timings are curated in
+  `Logs/review/features/offline-ipc/maximize/`. Two intermediate XTEST runs were rejected, not hidden: the first had
+  its log folder evicted by other `xtask logged` runs during the suite (only five run folders are kept), and the
+  second had five click assertions miss because the styling pass removed 1 px borders and changed the tree row
+  height from 30 px to 22 px. Both are fixed — borders are restored with transparent colour and the row height is
+  pinned to the original 30 px — and the clean rerun passes **68 passed, 0 failed in 1003 s** (694 PNGs curated in
+  `Logs/review/features/offline-ipc/xtest/`; 29 silent clicks retried). A geometry-preserving
+  visual pass follows the owner's design guidance: flat
+  rounded controls with hover and purple accents, an active-tab underline, a `▲ Regolith` identity, and a status bar
+  with a green Ready dot, cursor position and byte count instead of a raw absolute log path (the path stays in the
+  app log). Control positions are unchanged so the XTEST coordinates still apply. The whole-app redesign in the
+  guidance (search field, sidebar sections, backlinks/metadata tabs) is **not** implemented and remains owner work.
 
 ## 0.4.0 - 2026-11-22
 
