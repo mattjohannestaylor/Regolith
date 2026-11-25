@@ -67,6 +67,8 @@ const MESSAGES: &[(&str, &str)] = &[
     ("appearance.high_contrast", "High contrast"),
     ("appearance.light", "Light"),
     ("appearance.title", "Appearance:"),
+    ("brand.mark", "\u{25b2}"),
+    ("brand.name", "Regolith"),
     ("blocks.refreshing", "Refreshing\u{2026}"),
     ("editor.placeholder", "Start writing\u{2026}"),
     ("overlay.empty", "Nothing matches"),

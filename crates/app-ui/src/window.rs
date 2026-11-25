@@ -12844,8 +12844,12 @@ impl Render for RootView {
                             .flex_row()
                             .items_center()
                             .gap_2()
-                            .child(div().text_color(rgb(p.accent)).child("▲"))
-                            .child(div().text_color(rgb(p.muted)).child("Regolith"))
+                            .child(
+                                div()
+                                    .text_color(rgb(p.accent))
+                                    .child(self.msg("brand.mark")),
+                            )
+                            .child(div().text_color(rgb(p.muted)).child(self.msg("brand.name")))
                             .child(div().child(title)),
                     )
                     .child(
