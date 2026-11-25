@@ -35,7 +35,9 @@ its source regression fails before the patch and passes after it, and the real-e
 merge-option injection, clone-time global filters, inherited Git configuration/helper/trace overrides, UNC clone
 paths, URL secret disclosure and missing bulk-refusal events. The focused runs pass **17/17 REQ-OFF-1 VCS tests**,
 **63/63 workspace acceptance tests**, **3/3 app-ui offline tests**, targeted Clippy and the all-features app-ui check.
-The complete verification block and final committed-tree rerun are still pending.
+The complete verification block and final committed-tree rerun are still pending. The vendored Virgil font's
+SIL OFL 1.1 text is confirmed in its metadata; Excalifont has only a copyright notice and no licence identifier,
+text or URL, so its independent font licence remains unconfirmed offline.
 
 ## Owner order 2026-11-25 (READ FIRST — newest instructions)
 

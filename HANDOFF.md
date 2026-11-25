@@ -33,9 +33,10 @@ older states and are **superseded by this section**.
   failed test passed on immediate targeted rerun, and the harness now separates press/release edges. Raw
   screenshots and app logs remain in `Logs/unlogged/x11-screenshots-*/`. OCR prints `NOT RUN` without the opt-in
   `ocrs` models — a skip, not a pass.
-- D180/D181 code and evidence is committed. The D182/D183/D184/D185 changes are in the working tree and not pushed;
-  final full verification and commit are still pending for them. Windows AF_UNIX/Git runtime behavior and the
-  independent Excalifont licence remain unverified offline; only the Linux Rust target is installed.
+- D180/D181 code and evidence is committed. The D182/D183/D184/D185 implementation is committed as `9d2f0db`, and
+  the owner's `AGENTS.md` update is committed as `de44b84`; nothing has been pushed. Final full verification, the
+  default-binary network trace and evidence curation are still in progress. Windows AF_UNIX/Git runtime behavior and
+  the independent Excalifont licence remain unverified offline; only the Linux Rust target is installed.
 - The six pending stubs need resources this container cannot supply: `req_ocr_2` (ocrs models), `req_draw_1` and
   `req_img_4` (golden images), `req_pdf_1` (reference PDF renderer corpus), `req_vlt_8` (a sanitized real vault),
   `req_win_11` (Windows 11). They are documented in `docs/contributor/feature_inventory.md`.

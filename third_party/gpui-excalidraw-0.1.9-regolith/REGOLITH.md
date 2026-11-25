@@ -7,6 +7,10 @@ Excalidraw tab remains the real upstream editor required by D161 and D179.
 - Crates.io archive SHA-256: `9f1263a9ed4ac326e959a5c8eb1b11de7116e8f618963e0b49d167cb5ce5d7f2`
   (the value recorded for the registry package in `Cargo.lock` before this path dependency).
 - Licence: MIT; the unchanged upstream `LICENSE` is retained.
+- Font licences: `Virgil-Regular.ttf` carries the SIL Open Font License 1.1 in its name-table metadata.
+  `Excalifont-Regular.ttf` carries `Copyright (c) 2024 by Excalidraw. All rights reserved.` but no licence
+  identifier, licence text or licence URL. Its independent font licence is therefore **unconfirmed offline**;
+  the crate's MIT licence must not be treated as evidence of permission to redistribute that font.
 
 ## Only functional change (D184 / REQ-OFF-1)
 

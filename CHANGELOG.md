@@ -246,7 +246,9 @@ be checked against them.
   welcome screen's `xdg-open https://excalidraw.com` Sign up row. The real editor required by D161/D179, its assets
   and exporters are unchanged, its MIT licence is retained, and provenance is recorded beside the source. Windows adds
   the MIT-licensed `uds_windows` 1.2.1 dependency because Rust's standard Windows AF_UNIX socket API is still
-  nightly-only; it supplies the same listener/stream surface without enabling a nightly feature. This supersedes D104's firewall-prompt rationale for the handoff;
+  nightly-only; it supplies the same listener/stream surface without enabling a nightly feature. Virgil's font
+  metadata carries the SIL OFL 1.1 text; Excalifont has only a copyright notice and no licence identifier, text or
+  URL, so its independent font licence remains unconfirmed offline. This supersedes D104's firewall-prompt rationale for the handoff;
   the five-attempt, five-second-spacing policy remains for transient local IPC failures, but no handoff path creates
   a TCP/IP socket or asks a firewall for network access. New requirement: **REQ-OFF-1**, normal operation creates no
   network connection.
