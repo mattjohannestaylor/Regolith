@@ -44,9 +44,8 @@ their "What to do next" and "Open items" sections describe older states and are 
   AF_INET/AF_INET6 calls, with a visually inspected `startup.png`. PDFium tests need
   `REGOLITH_PDFIUM=/workspace/tmp/lib/libpdfium.so` in this container. Windows AF_UNIX/Git runtime behavior remains
   unverified offline. Excalifont's independent SIL OFL 1.1 licence is confirmed from the official Excalidraw font
-  metadata and retained beside the bundled TTF. The real-window history and refusal XTESTs passed against the
-  rebuilt binary earlier in this session; the full 68-test XTEST suite was stopped before any test completed and is
-  **NOT RUN**, not a pass.
+  metadata and retained beside the bundled TTF. The full real-window suite passed **68 passed, 0 failed** in 973 s
+  after D187 batched it into one compositor session (`Logs/review/features/offline-ipc/xtest/`, 694 PNGs).
 - The six pending stubs need resources this container cannot supply: `req_ocr_2` (ocrs models), `req_draw_1` and
   `req_img_4` (golden images), `req_pdf_1` (reference PDF renderer corpus), `req_vlt_8` (a sanitized real vault),
   `req_win_11` (Windows 11). They are documented in `docs/contributor/feature_inventory.md`.

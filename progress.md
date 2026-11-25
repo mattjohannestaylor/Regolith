@@ -8,11 +8,18 @@
 > something is very wrong... do not stop."
 
 **Plan:**
-1. Batch the 58 XTEST scenarios into one harness process and one sway/Xwayland session. Keep a fresh app process
+1. Batch the XTEST scenarios into one harness process and one sway/Xwayland session. Keep a fresh app process
    and a fresh vault per scenario, and write to the exact per-scenario output directories the assertions read.
 2. Replace the 68 per-test harness spawns with one batch call; keep every existing per-scenario assertion.
 3. Run the fixed suite with a short bounded timeout, curate the evidence and report the real counts.
 4. Keep finished work in `CHANGELOG.md`; this file holds live instructions and remaining work only.
+
+**Status: DONE.** One harness process and one compositor session now run all 67 scenarios the assertions read.
+The app window is focused explicitly, the previous one must unmap first, actions settle on flushed app-log events,
+silent clicks are retried, and stale coordinates and log markers were corrected. Two original tests were merged
+by the mechanical edit and restored before the final run. Result: **68 passed, 0 failed in 973 s** (was 2122 s),
+with 694 PNGs and logs in `Logs/review/features/offline-ipc/xtest/`. The remaining ~16 minutes are per-scenario
+app startup, explicit UI transition waits and intentional pointer settling, not 58 compositor launches.
 
 **Remaining work (besides the test suite):**
 1. **D155 — whole-app visual review** at a real window; the only gate on review-readiness; needs the owner.

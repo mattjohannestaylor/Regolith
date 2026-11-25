@@ -303,10 +303,9 @@ be checked against them.
   101 only for the six deliberate stubs; the classifier reports **1524 passed, 6 pending stubs, 0 real failures,
   0 build errors**. The default GUI binary was traced in a real headless sway window
   (`Logs/review/features/offline-ipc/real-window/`): 249 network syscalls, 36 AF_UNIX and **zero**
-  AF_INET/AF_INET6, with a visually inspected `startup.png`. The real-window history and refusal XTESTs passed
-  earlier in this session against the rebuilt binary; the full 68-test XTEST suite was stopped before any test
-  completed and is **not** reported as passing. PDFium tests need `REGOLITH_PDFIUM` pointed at the real library in
-  this container; OCR prints `NOT RUN` without opt-in models.
+  AF_INET/AF_INET6, with a visually inspected `startup.png`. The full real-window suite then passed **68 passed,
+  0 failed** in 973 s (`Logs/review/features/offline-ipc/xtest/`), down from 2122 s before D187. PDFium tests need
+  `REGOLITH_PDFIUM` pointed at the real library in this container; OCR prints `NOT RUN` without opt-in models.
 - Decision D187 (agent, 2026-11-25, owner order): the opt-in real-window suite no longer starts a fresh sway,
   Xwayland and app process for each of its 58 scenarios. `scripts/x11_capture.py --all` keeps one compositor
   session and one Python process, gives each scenario a fresh vault/state/app process and writes to the same
@@ -316,6 +315,10 @@ be checked against them.
   app window is focused explicitly and the previous one must unmap before the next scenario starts, a silent
   click is retried once, and the stale `tabs-panes` coordinates are corrected to the controls now on screen.
   The 68 Rust tests keep every screenshot and app-log assertion but share one harness run via `OnceLock`.
+  The batch covers all 67 scenarios the assertions read (nine were initially omitted); the print destination is
+  cleared by the harness rather than by a test that would delete the PDF already written, and the stale
+  save-button and `tabs-panes` expectations were corrected to the controls and notes now on screen. Result:
+  **68 passed, 0 failed in 973 s**, with 694 captured PNGs curated in `Logs/review/features/offline-ipc/xtest/`.
   `progress.md` holds the owner's instruction and the remaining work; finished work is recorded here.
 
 ## 0.4.0 - 2026-11-22
