@@ -12223,7 +12223,7 @@ impl RootView {
         let stale = self
             .tree_rows_cache
             .as_ref()
-            .map_or(true, |(version, state, _)| {
+            .is_none_or(|(version, state, _)| {
                 *version != self.files_version || *state != self.tree
             });
         if stale {
