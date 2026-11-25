@@ -15,8 +15,11 @@
    existing ANSI terminal palette; keep contrast at AA/AAA.
 4. Verify with the full block and headless/real-window captures; attach evidence and report the real output.
 
-**Progress:** steps 1–3 implemented; step 4 in progress. The running serialized XTEST suite must finish before the
-app binary is rebuilt, so no `cargo build` of the window binary is done until then.
+**Progress:** steps 1–3 implemented. Step 4: `Logs/20261125-012207/` passes 1411 tests, 6 pending stubs, 0 real
+failures, 0 build errors plus both clippy runs, both checks, arch, licences, headless screenshots and both Python
+suites. The real print XTEST passes and `pdffonts` reports `CommitMono-400Regular` embedded. Six pointer-heavy
+XTESTs pass under the new metrics; four formerly flaky scenarios pass after explicit press/release edges. The full
+67-test real-window suite is the remaining D181 check.
 
 ## Owner orders 2026-11-24 evening (READ FIRST — newest instructions)
 
@@ -159,6 +162,16 @@ Scope decisions made now (so work does not stall):
 
 **Work log** (append newest first with timestamp, command output path and what changed):
 
+- 2026-11-25 01:32 UTC — **D181 font and visual restyle:** bundled CommitMonoV143 400/700 regular/italic OTF faces
+  with OFL notice; UI/prose/code/SVG/print all use `CommitMono`; print wrapping uses its measured 0.56em advance.
+  Rewrote REQ-VIS-3's proportional-default test to the owner's new contract (D181 supersedes it) and added a
+  contrast/tint test. Restyled light/dark/high-contrast themes and added accent borders plus distinct menu/status
+  surfaces. `Logs/20261125-012207/`: 1411 passed, 6 pending stubs, 0 real failures, 0 build errors, both clippy runs,
+  both checks, arch, licences, headless screenshots and both Python suites pass. Headless captures:
+  `Logs/20261125-011859/screenshots/`. Print XTEST passes; `pdffonts` on
+  `Logs/unlogged/x11-screenshots-print/print-dest/Rich_blocks.pdf` shows embedded `CommitMono-400Regular`.
+  The XTEST harness now separates press/release edges after repeated transient dropped-click failures; four formerly
+  flaky scenarios pass 4/4 and six pointer-heavy scenarios pass 6/6. Full 67-test suite rerun is next.
 - 2026-11-24 23:50 UTC — **D180 closeout:** every targeted XTEST passes with a freshly compiled binary. The settings
   scenario now clicks autosave 5000/15000 ms and retention 1 hour/30 days; the app log
   (`Logs/unlogged/x11-screenshots-settings-controls/app-log/regolith-2026-11-24_235001.log`) contains all four lines.

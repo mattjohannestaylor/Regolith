@@ -1332,7 +1332,12 @@ def run_capture_locked(args) -> dict:
                             if verb in ("click", "clickright"):
                                 _, name, x, y = action
                                 move(x, y)
-                                run([xdotool, "click", "3" if verb == "clickright" else "1"])
+                                # xdotool's one-shot click can collapse both edges under load in
+                                # Xwayland; keep them separate and observable (D181 harness fix).
+                                button = "3" if verb == "clickright" else "1"
+                                run([xdotool, "mousedown", button])
+                                time.sleep(0.12)
+                                run([xdotool, "mouseup", button])
                                 time.sleep(1.0)
                             elif verb == "drag":
                                 _, name, x1, y1, x2, y2 = action
