@@ -178,6 +178,66 @@ fn xtest_clicks_open_the_appearance_bar_and_the_graph() {
     let out = out_dir();
     ensure_batch();
 
+    let read = |name: &str| {
+        let path = out.join(format!("{name}.png"));
+        assert!(path.is_file(), "{} was not captured", path.display());
+        let bytes = std::fs::read(&path).expect("read the PNG");
+        assert!(bytes.len() > 2000, "{} is nearly blank", path.display());
+        bytes
+    };
+    for name in [
+        "00-before",
+        "appearance-open",
+        "dark",
+        "light",
+        "graph-open",
+        "graph-filters",
+    ] {
+        read(name);
+    }
+    // A click really reached the window: the theme changed and the graph button was logged.
+    assert_ne!(
+        read("00-before"),
+        read("appearance-open"),
+        "clicking Appearance did not change the screen"
+    );
+    assert_ne!(
+        read("dark"),
+        read("light"),
+        "clicking the theme buttons did not change the screen"
+    );
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    assert!(
+        logs.iter().any(|log| log.contains("theme    dark")),
+        "the app log has no dark theme; the Appearance click did not reach the window"
+    );
+    assert!(
+        logs.iter().any(|log| log.contains("click    graph button")),
+        "the app log has no graph click; the pointer did not reach the header"
+    );
+    assert!(out.join("sway.log").is_file(), "sway's log was not kept");
+    assert!(out.join("manifest.json").is_file(), "no capture manifest");
+}
+
+#[test]
+fn a_notes_ctrl_c_copies_from_the_editor_not_from_the_pdf_view() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-editing");
+    ensure_batch();
+
     let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
         .expect("read the app log directory")
         .flatten()

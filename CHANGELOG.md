@@ -307,6 +307,14 @@ be checked against them.
   earlier in this session against the rebuilt binary; the full 68-test XTEST suite was stopped before any test
   completed and is **not** reported as passing. PDFium tests need `REGOLITH_PDFIUM` pointed at the real library in
   this container; OCR prints `NOT RUN` without opt-in models.
+- Decision D187 (agent, 2026-11-25, owner order): the opt-in real-window suite no longer starts a fresh sway,
+  Xwayland and app process for each of its 58 scenarios. `scripts/x11_capture.py --all` keeps one compositor
+  session and one Python process, gives each scenario a fresh vault/state/app process and writes to the same
+  per-scenario output directories the assertions already read. Interaction sleeps scale by `--pace` (0.25 in
+  the batch); deadlines and process-start waits are unchanged, and the click press/release separation that
+  D181 needed is kept. The 68 Rust tests keep every screenshot and app-log assertion but share one harness
+  run via `OnceLock`. `progress.md` holds the owner's instruction and the remaining work; finished work is
+  recorded here.
 
 ## 0.4.0 - 2026-11-22
 

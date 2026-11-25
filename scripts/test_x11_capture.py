@@ -65,6 +65,15 @@ class X11CaptureTests(unittest.TestCase):
                     verb = x.parse_action(action)[0]
                     self.assertIn(verb, {"click", "clickright", "drag", "wheel", "key", "type", "wait"})
 
+    def test_batch_output_directories_match_the_single_run_layout(self):
+        base = "/workspace/tmp/Logs/run/x11-screenshots"
+        self.assertEqual(x.out_for("smoke", base, True), pathlib.Path(base))
+        self.assertEqual(x.out_for("print", base, True),
+                         pathlib.Path("/workspace/tmp/Logs/run/x11-screenshots-print"))
+        self.assertEqual(x.out_for("history-refused", base, True),
+                         pathlib.Path("/workspace/tmp/Logs/run/x11-screenshots-history-refused"))
+        self.assertEqual(x.out_for("print", base, False), pathlib.Path(base))
+
     def test_scenario_actions_substitute_the_print_destination(self):
         dest = pathlib.Path("/workspace/tmp/print-dest")
         actions = x.scenario_actions("print", dest)
