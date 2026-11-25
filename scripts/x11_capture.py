@@ -51,8 +51,45 @@ PACE = 1.0
 
 
 def pause(seconds: float) -> None:
-    """Scale only interaction waits; deadlines and process startup waits stay as they are."""
+    """Short mechanical waits (pointer motion, click edges) that must not be removed."""
     time.sleep(seconds * PACE)
+
+
+def settle_app(app_log: pathlib.Path, timeout: float = 1.2, quiet: float = 0.1) -> None:
+    """Wait until the app's log stops changing instead of sleeping a fixed second after every
+    action. Actions that log return in about `quiet`; an action with no log line costs `timeout`
+    at most. This is both faster and more reliable than a blanket delay (D187)."""
+    deadline = time.monotonic() + timeout
+    last, changed = -1, time.monotonic()
+    while time.monotonic() < deadline:
+        size = sum(entry.stat().st_size for entry in app_log.glob("*.log")) if app_log.is_dir() else 0
+        if size != last:
+            last, changed = size, time.monotonic()
+        elif time.monotonic() - changed >= quiet:
+            return
+        time.sleep(0.05)
+
+
+def log_size(app_log: pathlib.Path) -> int:
+    return sum(entry.stat().st_size for entry in app_log.glob("*.log")) if app_log.is_dir() else 0
+
+
+def focus_app(run, xdotool: str, pid: int) -> None:
+    """A previous scenario's window can still own the X focus when the next app maps. Give the
+    fresh app's window focus explicitly before sending any clicks or keys (D187)."""
+    found = run([xdotool, "search", "--pid", str(pid)]).stdout.split()
+    if found:
+        run([xdotool, "windowactivate", "--sync", found[-1]])
+        run([xdotool, "windowfocus", "--sync", found[-1]])
+
+
+def wait_window_gone(run, xdotool: str, pid: int, timeout: float = 3.0) -> None:
+    """Do not start the next scenario while the previous app's window is still mapped."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not run([xdotool, "search", "--pid", str(pid)]).stdout.strip():
+            return
+        time.sleep(0.1)
 
 
 def out_for(scenario: str, base: str, many: bool) -> pathlib.Path:
@@ -939,14 +976,15 @@ SCENARIOS: dict[str, list[str]] = {
         "click:154,41=view-menu",
         "click:214,106=split-right",
         "wait:2=two-panes",
-        # Click empty space in the unfocused pane's strip; its chart body consumes pointer events.
-        "click:600,163=other-pane",
+        # Click inside the other pane's editor body: the strip's chart consumes pointer events.
+        "click:800,300=other-pane",
         "wait:1=switched",
-        "click:600,163=other-pane-back",
+        "click:400,300=other-pane-back",
         "wait:1=switched-back",
-        "click:441,169=tab-new",
+        # The left strip is "…x + Close split": 441 is the tab's close button, 464 is "+".
+        "click:464,169=tab-new",
         "wait:1=new-tab",
-        "click:600,169=close-split",
+        "click:620,169=close-split",
         "wait:1=split-closed",
     ],
     # The Properties panel (item 23): list frontmatter, edit one value with a targeted byte-range replacement.
@@ -1343,7 +1381,7 @@ def run_capture_locked(args) -> dict:
 
                     def shot(name):
                         path = out / f"{name}.png"
-                        pause(args.settle)
+                        time.sleep(0.05 * PACE)
                         sway.capture(path)
                         entry = {"name": name, "path": str(path),
                                  "colours": wayland.colour_count(path, identify),
@@ -1381,29 +1419,39 @@ def run_capture_locked(args) -> dict:
                                 # xdotool's one-shot click can collapse both edges under load in
                                 # Xwayland; keep them separate and observable (D181 harness fix).
                                 button = "3" if verb == "clickright" else "1"
+                                before = log_size(app_log)
                                 run([xdotool, "mousedown", button])
-                                pause(0.12)
+                                time.sleep(0.1)
                                 run([xdotool, "mouseup", button])
-                                pause(1.0)
+                                settle_app(app_log)
+                                if log_size(app_log) == before:
+                                    # A swallowed XTEST click logs nothing. Try the same point once
+                                    # more before recording a screenshot (D187).
+                                    print("retrying silent click:", name, flush=True)
+                                    move(x, y)
+                                    run([xdotool, "mousedown", button])
+                                    time.sleep(0.1)
+                                    run([xdotool, "mouseup", button])
+                                    settle_app(app_log)
                             elif verb == "drag":
                                 _, name, x1, y1, x2, y2 = action
                                 move(x1, y1)
                                 run([xdotool, "mousedown", "1"])
-                                pause(0.3)
+                                time.sleep(0.15)
                                 move((x1 + x2) // 2, (y1 + y2) // 2)
                                 move(x2, y2)
-                                pause(0.3)
+                                time.sleep(0.15)
                                 run([xdotool, "mouseup", "1"])
-                                pause(0.8)
+                                settle_app(app_log)
                             elif verb == "wheel":
                                 _, name, x, y, count = action
                                 move(x, y)
                                 run([xdotool, "click", "--repeat", str(count), "--delay", "120", "5"])
-                                pause(1.0)
+                                settle_app(app_log)
                             elif verb == "key":
                                 _, name, chord = action
                                 run([xdotool, "key", chord])
-                                pause(1.0)
+                                settle_app(app_log)
                                 if chord == "ctrl+alt+p" and gtk_portal_pid:
                                     # The GTK portal can miss the first FileChooser request right after it
                                     # registers. Check that it actually mapped a window before typing a path
@@ -1422,7 +1470,7 @@ def run_capture_locked(args) -> dict:
                             elif verb == "type":
                                 _, name, text = action
                                 run([xdotool, "type", "--delay", "60", text])
-                                pause(1.0)
+                                settle_app(app_log)
                             elif verb == "wait":
                                 _, name, seconds = action
                                 pause(float(seconds))
@@ -1455,6 +1503,8 @@ def run_capture_locked(args) -> dict:
                                 process.wait(timeout=5)
                             except subprocess.TimeoutExpired:
                                 process.kill()
+                                process.wait(timeout=5)
+                        wait_window_gone(run, xdotool, process.pid)
                 finally:
                     stop_processes(portal_processes)
     finally:

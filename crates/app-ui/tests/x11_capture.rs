@@ -112,8 +112,6 @@ fn ensure_batch() {
                 app.as_os_str(),
                 "--scenarios".as_ref(),
                 scenarios.as_ref(),
-                "--pace".as_ref(),
-                "0.25".as_ref(),
             ]);
             if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
                 command.env("XDOTOOL_BIN", xdotool);
