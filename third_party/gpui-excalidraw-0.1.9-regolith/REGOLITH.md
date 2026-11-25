@@ -8,9 +8,12 @@ Excalidraw tab remains the real upstream editor required by D161 and D179.
   (the value recorded for the registry package in `Cargo.lock` before this path dependency).
 - Licence: MIT; the unchanged upstream `LICENSE` is retained.
 - Font licences: `Virgil-Regular.ttf` carries the SIL Open Font License 1.1 in its name-table metadata.
-  `Excalifont-Regular.ttf` carries `Copyright (c) 2024 by Excalidraw. All rights reserved.` but no licence
-  identifier, licence text or licence URL. Its independent font licence is therefore **unconfirmed offline**;
-  the crate's MIT licence must not be treated as evidence of permission to redistribute that font.
+  Excalifont is independently licensed under the same SIL Open Font License 1.1. The bundled TTF's name
+  table omits the licence fields, but its copyright, family, version and identifier match the official
+  Excalidraw source's generated metadata comment at
+  `packages/excalidraw/fonts/Excalifont/index.ts`, which contains the copyright and full OFL text. That notice
+  is retained beside the font as `assets/fonts/LICENSE-Excalifont.txt`; the crate's MIT licence is not used
+  as evidence for the font.
 
 ## Only functional change (D184 / REQ-OFF-1)
 

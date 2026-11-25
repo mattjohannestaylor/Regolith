@@ -130,6 +130,8 @@ pub(crate) struct Git<'a> {
     pub cwd: &'a Path,
     envs: Vec<(OsString, OsString)>,
     stdin: Option<Vec<u8>>,
+    work_tree: Option<PathBuf>,
+    check_policy: bool,
 }
 
 /// The only runner that may contact a remote, and only through `fetch` or `push`.
@@ -144,13 +146,29 @@ impl<'a> Git<'a> {
             cwd,
             envs: Vec::new(),
             stdin: None,
+            work_tree: None,
+            check_policy: false,
         }
     }
 
     pub(crate) fn remote(binary: &'a Path, cwd: &'a Path) -> RemoteGit<'a> {
         RemoteGit {
-            git: Git::local(binary, cwd),
+            git: Git::local(binary, cwd).work_tree(cwd).checked(),
         }
+    }
+
+    /// Pin the worktree after inherited and caller-supplied environment has been filtered. Repository
+    /// configuration cannot redirect a validated command through `core.worktree` (D186).
+    pub(crate) fn work_tree(mut self, path: &'a Path) -> Self {
+        self.work_tree = Some(path.to_path_buf());
+        self
+    }
+
+    /// Revalidate repository policy immediately before every spawned process. The scan itself uses an
+    /// unchecked runner so it cannot recurse (D186).
+    pub(crate) fn checked(mut self) -> Self {
+        self.check_policy = true;
+        self
     }
 
     pub(crate) fn env(mut self, key: &str, value: impl Into<OsString>) -> Self {
@@ -189,6 +207,9 @@ impl<'a> Git<'a> {
             if *key != "GIT_INDEX_FILE" {
                 cmd.env_remove(key);
             }
+        }
+        if let Some(work_tree) = &self.work_tree {
+            cmd.env("GIT_WORK_TREE", work_tree);
         }
         cmd.env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_OPTIONAL_LOCKS", "0")
@@ -241,8 +262,43 @@ impl<'a> Git<'a> {
         cmd.args(hardened_args(args));
         cmd
     }
+}
 
+fn validate_config_environment(envs: &[(OsString, OsString)]) -> Result<(), VcsError> {
+    fn network(text: &std::ffi::OsStr) -> bool {
+        let text = text.to_string_lossy();
+        text.starts_with(r"\\") || text.starts_with("//") || text.starts_with(r"\??\")
+    }
+    for key in [
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_SYSTEM",
+        "HOME",
+        "XDG_CONFIG_HOME",
+    ] {
+        if let Some(value) = std::env::var_os(key)
+            && network(&value)
+        {
+            return Err(VcsError::OfflinePolicyRefusal(format!(
+                "offline Git policy refuses {key}: configuration paths must be local"
+            )));
+        }
+        if let Some((_, value)) = envs.iter().find(|(name, _)| name == key)
+            && network(value)
+        {
+            return Err(VcsError::OfflinePolicyRefusal(format!(
+                "offline Git policy refuses {key}: configuration paths must be local"
+            )));
+        }
+    }
+    Ok(())
+}
+
+impl<'a> Git<'a> {
     fn execute(self, args: &[&str], mode: RunMode) -> Result<Out, VcsError> {
+        validate_config_environment(&self.envs)?;
+        if self.check_policy {
+            crate::repo::ensure_offline_safe_at(self.binary, self.cwd)?;
+        }
         let mut cmd = self.command(args, mode);
         let mut child = cmd.spawn().map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
@@ -376,7 +432,7 @@ fn redact_url_userinfo(text: &str) -> String {
             out.replace_range(authority..authority + at, "redacted");
             from = authority + "redacted".len() + 1;
         } else {
-            from = end.max(authority + 3);
+            from = end.max(authority.saturating_add(3).min(out.len()));
         }
     }
     out
@@ -560,6 +616,18 @@ mod tests {
     }
 
     #[test]
+    fn req_off_1_the_runner_pins_the_validated_worktree() {
+        let git = Git::local(Path::new("git"), Path::new("/repo"))
+            .env("GIT_WORK_TREE", "../inherited")
+            .work_tree(Path::new("/repo"));
+        let cmd = git.command(&["status"], RunMode::Local);
+        assert_eq!(
+            env(&cmd, "GIT_WORK_TREE"),
+            Some(std::ffi::OsStr::new("/repo"))
+        );
+    }
+
+    #[test]
     fn req_off_1_configured_programs_are_disabled_on_every_command() {
         let git = Git::local(Path::new("git"), Path::new("."));
         let cmd = git.command(&["status"], RunMode::Local);
@@ -693,6 +761,21 @@ mod tests {
             stderr: "fatal: nope".to_string(),
         };
         assert_eq!(failure(&out, "x"), VcsError::Git("fatal: nope".to_string()));
+    }
+
+    #[test]
+    fn req_off_1_malformed_url_diagnostics_are_redacted_without_panicking() {
+        for input in ["https://", "https://x", "https://ab", "fatal: https://"] {
+            let redacted = redact_git_diagnostics(input);
+            assert!(
+                redacted.contains("https://"),
+                "{input:?} became {redacted:?}"
+            );
+        }
+        assert_eq!(
+            redact_git_diagnostics("https://user:pass@x?token=secret"),
+            "https://redacted@x?token=redacted"
+        );
     }
 
     #[test]

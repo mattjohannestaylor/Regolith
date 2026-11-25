@@ -27,6 +27,7 @@ the contract and tests assume, and it can change by editing both and recording i
 | `md-syntax` | `src/contract.rs` | [md-syntax.md](md-syntax.md) | sketched, tests written |
 | `md-transforms` | `src/contract.rs` | [md-transforms.md](md-transforms.md) | sketched, tests written |
 | `editor-core` | `src/contract.rs` | [editor-core.md](editor-core.md) | sketched, tests written |
+| `platform` | `src/lib.rs` | [platform.md](platform.md) | implemented; Linux tests and Windows cross-check |
 | `vault-core` | `src/contract.rs` | [vault-core.md](vault-core.md) | sketched, tests written |
 | `index` | `src/contract.rs` | [index.md](index.md) | sketched, tests written |
 | `tasks` | `src/contract.rs` | [tasks.md](tasks.md) | sketched, tests written |

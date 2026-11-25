@@ -29,6 +29,8 @@ class X11CaptureTests(unittest.TestCase):
         self.assertEqual(x.parse_action("click:1070,44"), ("click", "click-1070-44", 1070, 44))
         self.assertEqual(x.parse_action("click:218,89=dark"), ("click", "dark", 218, 89))
         self.assertEqual(x.parse_action("drag:1,2,3,4=pan"), ("drag", "pan", 1, 2, 3, 4))
+        self.assertEqual(x.parse_action("wheel:700,500,12=settings-scrolled"),
+                         ("wheel", "settings-scrolled", 700, 500, 12))
         self.assertEqual(x.parse_action("type:Rich=filtered"), ("type", "filtered", "Rich"))
         with self.assertRaises(ValueError):
             x.parse_action("bogus:1")
@@ -61,7 +63,7 @@ class X11CaptureTests(unittest.TestCase):
             for action in actions:
                 with self.subTest(scenario=name, action=action):
                     verb = x.parse_action(action)[0]
-                    self.assertIn(verb, {"click", "clickright", "drag", "key", "type", "wait"})
+                    self.assertIn(verb, {"click", "clickright", "drag", "wheel", "key", "type", "wait"})
 
     def test_scenario_actions_substitute_the_print_destination(self):
         dest = pathlib.Path("/workspace/tmp/print-dest")

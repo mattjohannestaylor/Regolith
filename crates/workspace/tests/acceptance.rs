@@ -12,10 +12,17 @@
 //! `docs/contributor/interfaces/workspace.md`. AC-WIN-3 (memory with 1, 2 and 5 windows) is a
 //! benchmark and stays pending in `acceptance_pending.rs`.
 
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::time::{Duration, Instant};
+
+#[cfg(unix)]
+use std::os::unix::net::{UnixListener as TestListener, UnixStream as TestStream};
+#[cfg(windows)]
+use uds_windows::{UnixListener as TestListener, UnixStream as TestStream};
 
 use regolith_markdown_editor_core::{Origin, Selection, Transaction};
 use regolith_markdown_index::{SearchOptions, parse_query};
@@ -354,18 +361,34 @@ fn req_win_4_a_second_launch_is_handed_to_the_running_instance() {
         vault: Some(canonical),
         new_window: true,
     };
-    match acquire_instance(&options, &second).expect("acquire again") {
-        Instance::Forwarded => {}
-        Instance::Primary(_) => {
-            panic!("an instance is running, so the second launch hands over its request")
-        }
-    }
-    let start = Instant::now();
+    let (sender, receiver) = mpsc::channel();
     let mut received = Vec::new();
-    while received.is_empty() && start.elapsed() < Duration::from_secs(5) {
-        received = primary.poll_requests();
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    std::thread::scope(|scope| {
+        let options = options.clone();
+        let second = second.clone();
+        scope.spawn(move || {
+            let outcome = acquire_instance(&options, &second).map(|instance| {
+                assert!(
+                    matches!(instance, Instance::Forwarded),
+                    "an instance is running, so the second launch hands over its request"
+                );
+            });
+            sender.send(outcome).expect("report the second launch");
+        });
+        let start = Instant::now();
+        let outcome = loop {
+            received.extend(primary.poll_requests());
+            if let Ok(outcome) = receiver.try_recv() {
+                break outcome;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "the acknowledged handoff did not finish"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        outcome.expect("the second launch is forwarded");
+    });
     assert_eq!(received, vec![second], "the request arrives intact");
     assert_eq!(
         tree_digest(vault.path()).expect("digest"),
@@ -389,6 +412,7 @@ fn req_win_4_concurrent_first_launches_create_exactly_one_primary() {
     const LAUNCHES: usize = 6;
     let start = Arc::new(Barrier::new(LAUNCHES + 1));
     let release = Arc::new(Barrier::new(LAUNCHES + 1));
+    let stop_polling = Arc::new(AtomicBool::new(false));
     let (sender, receiver) = mpsc::channel();
     std::thread::scope(|scope| {
         for _ in 0..LAUNCHES {
@@ -396,16 +420,26 @@ fn req_win_4_concurrent_first_launches_create_exactly_one_primary() {
             let request = request.clone();
             let start = Arc::clone(&start);
             let release = Arc::clone(&release);
+            let stop_polling = Arc::clone(&stop_polling);
             let sender = sender.clone();
             scope.spawn(move || {
                 start.wait();
-                let instance = acquire_instance(&options, &request);
+                let mut instance = acquire_instance(&options, &request);
                 let outcome = match &instance {
                     Ok(Instance::Primary(_)) => "primary".to_string(),
                     Ok(Instance::Forwarded) => "forwarded".to_string(),
                     Err(error) => format!("error: {error:?}"),
                 };
                 sender.send(outcome).expect("report outcome");
+                // The winner must service acknowledgement reads while the other launches hand over.
+                if matches!(instance, Ok(Instance::Primary(_))) {
+                    while !stop_polling.load(Ordering::Acquire) {
+                        if let Ok(Instance::Primary(primary)) = instance.as_mut() {
+                            let _ = primary.poll_requests();
+                        }
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                }
                 // Keep every primary alive until all launches have made their decision.
                 release.wait();
                 drop(instance);
@@ -419,6 +453,7 @@ fn req_win_4_concurrent_first_launches_create_exactly_one_primary() {
                     .expect("every launch decides")
             })
             .collect();
+        stop_polling.store(true, Ordering::Release);
         release.wait();
         assert_eq!(
             outcomes
@@ -440,6 +475,271 @@ fn req_win_4_concurrent_first_launches_create_exactly_one_primary() {
     let endpoint = endpoint_name("alice");
     assert!(!runtime.path().join(format!("{endpoint}.lock")).exists());
     assert!(!runtime.path().join(format!("{endpoint}.sock")).exists());
+}
+
+#[test]
+fn req_win_4_a_rejected_token_is_not_reported_as_forwarded() {
+    let runtime = TempDir::new("runtime-reject").expect("temp dir");
+    make_private(runtime.path());
+    let options = InstanceOptions {
+        runtime_dir: runtime.path().to_path_buf(),
+        user: "alice".to_string(),
+    };
+    let endpoint = endpoint_name("alice");
+    let lock = runtime.path().join(format!("{endpoint}.lock"));
+    let socket = lock.with_extension("sock");
+    let lock_text = format!("local\n{}\n", "a".repeat(32));
+    std::fs::write(&lock, &lock_text).expect("live lock");
+    let listener = TestListener::bind(&socket).expect("live local listener");
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let (mut stream, _) = listener.accept().expect("handoff connection");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("read timeout");
+            let mut request = Vec::new();
+            let mut byte = [0u8; 1];
+            while request.iter().filter(|&&b| b == b'\n').count() < 3 {
+                assert_eq!(stream.read(&mut byte).expect("read request"), 1);
+                request.push(byte[0]);
+            }
+            assert!(request.starts_with(format!("{}\n", "a".repeat(32)).as_bytes()));
+            stream.write_all(b"reject\n").expect("reject handoff");
+        });
+        let error = match acquire_instance(
+            &options,
+            &LaunchRequest {
+                vault: None,
+                new_window: false,
+            },
+        ) {
+            Err(error) => error,
+            Ok(_) => panic!("a rejected token must not be reported as forwarded"),
+        };
+        assert!(matches!(error, WorkspaceError::Ipc(_)), "{error:?}");
+    });
+    assert_eq!(std::fs::read_to_string(&lock).expect("lock"), lock_text);
+    assert!(
+        TestListener::bind(&socket).is_err(),
+        "the rejected launch must not unlink the live endpoint"
+    );
+}
+
+#[test]
+fn req_win_4_malformed_and_unreadable_locks_fail_closed_without_unlinking_the_listener() {
+    for unreadable in [false, true] {
+        let runtime = TempDir::new(if unreadable {
+            "runtime-lock-directory"
+        } else {
+            "runtime-lock-malformed"
+        })
+        .expect("temp dir");
+        make_private(runtime.path());
+        let options = InstanceOptions {
+            runtime_dir: runtime.path().to_path_buf(),
+            user: "alice".to_string(),
+        };
+        let request = LaunchRequest {
+            vault: None,
+            new_window: false,
+        };
+        let mut primary = match acquire_instance(&options, &request).expect("first primary") {
+            Instance::Primary(primary) => primary,
+            Instance::Forwarded => panic!("nothing was running"),
+        };
+        let endpoint = endpoint_name("alice");
+        let lock = runtime.path().join(format!("{endpoint}.lock"));
+        let socket = lock.with_extension("sock");
+        let original = std::fs::read_to_string(&lock).expect("original lock");
+        let token = original.lines().nth(1).expect("token").to_string();
+        if unreadable {
+            std::fs::remove_file(&lock).expect("remove readable lock");
+            std::fs::create_dir(&lock).expect("unreadable lock representation");
+            assert!(std::fs::metadata(&lock).expect("directory").is_dir());
+        } else {
+            std::fs::write(&lock, "not a local endpoint\n").expect("malformed lock");
+            assert_eq!(
+                std::fs::read_to_string(&lock).expect("malformed lock"),
+                "not a local endpoint\n"
+            );
+        }
+        let error = match acquire_instance(&options, &request) {
+            Err(error) => error,
+            Ok(_) => panic!("an invalid live lock must fail closed"),
+        };
+        assert!(matches!(error, WorkspaceError::Ipc(_)), "{error:?}");
+
+        // Prove the original listener survived: its own token still receives an acknowledgement.
+        let mut stream = TestStream::connect(&socket).expect("original listener still accepts");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("ack timeout");
+        stream
+            .write_all(format!("{token}\nnew_window=false\nvault=\n").as_bytes())
+            .expect("probe request");
+        assert_eq!(primary.poll_requests(), vec![request]);
+        let mut ack = [0u8; 3];
+        stream.read_exact(&mut ack).expect("acknowledgement");
+        assert_eq!(&ack, b"ok\n");
+
+        if unreadable {
+            std::fs::remove_dir(&lock).expect("remove lock directory");
+        }
+        std::fs::write(&lock, original).expect("restore owned lock for cleanup");
+        drop(primary);
+        assert!(
+            !socket.exists(),
+            "the original primary cleans up its endpoint"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn req_win_4_non_utf8_unix_vault_paths_round_trip_exactly() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let runtime = TempDir::new("runtime-raw-path").expect("temp dir");
+    make_private(runtime.path());
+    let vault = TempDir::new("vault-raw-path").expect("temp dir");
+    let raw = vault
+        .path()
+        .join(OsString::from_vec(b"vault-\xff".to_vec()));
+    std::fs::create_dir(&raw).expect("raw Unix directory");
+    let raw = std::fs::canonicalize(&raw).expect("canonical raw path");
+    let options = InstanceOptions {
+        runtime_dir: runtime.path().to_path_buf(),
+        user: "alice".to_string(),
+    };
+    let mut primary = match acquire_instance(
+        &options,
+        &LaunchRequest {
+            vault: None,
+            new_window: false,
+        },
+    )
+    .expect("primary")
+    {
+        Instance::Primary(primary) => primary,
+        Instance::Forwarded => panic!("nothing was running"),
+    };
+    let request = LaunchRequest {
+        vault: Some(raw.clone()),
+        new_window: true,
+    };
+    let expected = request.clone();
+    let (sender, receiver) = mpsc::channel();
+    std::thread::scope(|scope| {
+        let options = options.clone();
+        let request = request.clone();
+        scope.spawn(move || {
+            sender
+                .send(acquire_instance(&options, &request).is_ok())
+                .expect("report raw-path handoff");
+        });
+        let start = Instant::now();
+        let mut received = Vec::new();
+        loop {
+            received.extend(primary.poll_requests());
+            if let Ok(forwarded) = receiver.try_recv() {
+                assert!(forwarded, "the raw-path handoff is acknowledged");
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "handoff timed out"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(received, vec![expected], "raw OsStr bytes survive the wire");
+    });
+}
+
+#[test]
+fn req_win_4_poll_requests_has_one_overall_deadline() {
+    let runtime = TempDir::new("runtime-poll-deadline").expect("temp dir");
+    make_private(runtime.path());
+    let options = InstanceOptions {
+        runtime_dir: runtime.path().to_path_buf(),
+        user: "alice".to_string(),
+    };
+    let mut primary = match acquire_instance(
+        &options,
+        &LaunchRequest {
+            vault: None,
+            new_window: false,
+        },
+    )
+    .expect("primary")
+    {
+        Instance::Primary(primary) => primary,
+        Instance::Forwarded => panic!("nothing was running"),
+    };
+    let lock = runtime
+        .path()
+        .join(format!("{}.lock", endpoint_name("alice")));
+    let socket = lock.with_extension("sock");
+    let token = std::fs::read_to_string(&lock)
+        .expect("lock")
+        .lines()
+        .nth(1)
+        .expect("token")
+        .to_string();
+    let (ready_tx, ready_rx) = mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let mut stream = TestStream::connect(&socket).expect("connect slow client");
+            stream
+                .write_all(format!("{token}\n").as_bytes())
+                .expect("token line");
+            ready_tx.send(()).expect("client ready");
+            for _ in 0..40 {
+                std::thread::sleep(Duration::from_millis(50));
+                if stream.write_all(b"n").is_err() {
+                    break;
+                }
+            }
+        });
+        ready_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("slow client connected");
+        let start = Instant::now();
+        let received = primary.poll_requests();
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "one slow client must not extend polling beyond the overall budget: {:?}",
+            start.elapsed()
+        );
+        assert!(
+            received.is_empty(),
+            "an incomplete request is not delivered"
+        );
+    });
+}
+
+#[test]
+fn req_win_4_a_stale_valid_lock_is_still_replaced() {
+    let runtime = TempDir::new("runtime-stale-valid").expect("temp dir");
+    make_private(runtime.path());
+    let options = InstanceOptions {
+        runtime_dir: runtime.path().to_path_buf(),
+        user: "alice".to_string(),
+    };
+    let lock = runtime
+        .path()
+        .join(format!("{}.lock", endpoint_name("alice")));
+    std::fs::write(&lock, format!("local\n{}\n", "b".repeat(32))).expect("stale valid lock");
+    assert!(matches!(
+        acquire_instance(
+            &options,
+            &LaunchRequest {
+                vault: None,
+                new_window: false,
+            },
+        ),
+        Ok(Instance::Primary(_))
+    ));
 }
 
 #[test]
@@ -569,6 +869,41 @@ fn req_win_4d_windows_uses_a_stable_unix_socket_dependency() {
     assert!(
         manifest.contains("uds_windows = \"1.2.1\""),
         "the Windows target declares the stable MIT-licensed AF_UNIX implementation"
+    );
+}
+
+#[test]
+fn req_win_4e_windows_ipc_directory_has_an_explicit_private_dacl() {
+    let source = include_str!("../../platform/src/lib.rs");
+    assert!(
+        source.contains("SetNamedSecurityInfoW"),
+        "Windows must enforce the runtime directory DACL instead of assuming inheritance is private"
+    );
+    assert!(
+        source.contains("PROTECTED_DACL_SECURITY_INFORMATION"),
+        "the private DACL must not inherit permissive entries from TEMP or LOCALAPPDATA"
+    );
+    assert!(
+        source.contains("D:P(A;OICI;FA;;;OW)"),
+        "only the directory owner receives inheritable full access"
+    );
+    assert!(
+        source.contains("EqualSid"),
+        "an existing directory must belong to the process token owner before its ACL is changed"
+    );
+    let instance = include_str!("../src/instance.rs");
+    assert!(
+        instance.contains("regolith_markdown_platform::create_private_directory"),
+        "the IPC directory must be created with its private DACL"
+    );
+    assert!(
+        instance.contains("regolith_markdown_platform::reapply_and_verify_private_directory"),
+        "the stored DACL must be hardened and read back before IPC files are written"
+    );
+    let manifest = include_str!("../../platform/Cargo.toml");
+    assert!(
+        manifest.contains("windows-sys"),
+        "the narrow platform crate declares the Windows API used to enforce the DACL"
     );
 }
 

@@ -260,8 +260,10 @@ fn req_off_1_custom_filter_commands_are_refused_before_they_run() {
                 .expect("attributes");
             let before = visible_state(dir.path());
             let detected = detect(dir.path(), &options());
-            let error = expect_refusal(detected, "a custom filter");
-            let message = refusal(error, &setting);
+            let error = expect_refusal(detected, "a custom filter or its include");
+            // D186: includes are refused before Git follows them, so an included filter is reported as
+            // the include itself rather than read through a potentially network-backed config path.
+            let message = refusal(error, if included { "include.path" } else { &setting });
             assert!(
                 !message.contains(program.to_string_lossy().as_ref()),
                 "a configured command value is not leaked: {message}"
@@ -319,6 +321,91 @@ fn req_off_1_merge_option_configuration_is_refused_before_it_can_change_the_comm
         );
         assert_eq!(visible_state(dir.path()), before, "refusal changes nothing");
     }
+}
+
+#[test]
+fn req_off_1_path_valued_git_configuration_is_refused_before_filesystem_access() {
+    for (key, value, setting) in [
+        ("core.worktree", "../outside", "core.worktree"),
+        (
+            "core.attributesFile",
+            "../outside.attributes",
+            "core.attributesfile",
+        ),
+        (
+            "core.excludesFile",
+            "../outside.ignore",
+            "core.excludesfile",
+        ),
+        ("include.path", "../outside.gitconfig", "include.path"),
+        (
+            "includeIf.gitdir:*.path",
+            "../outside.gitconfig",
+            "includeif.gitdir:*.path",
+        ),
+    ] {
+        let dir = repo_with(&[("n.md", "base\n")]);
+        let before = visible_state(dir.path());
+        let head_file = std::fs::read(dir.path().join(".git/HEAD")).expect("HEAD file");
+        let branch_ref =
+            std::fs::read(dir.path().join(".git/refs/heads/main")).expect("branch ref");
+        git(dir.path(), &["config", key, value]);
+        refusal(
+            expect_refusal(detect(dir.path(), &options()), "detect"),
+            setting,
+        );
+        // Ordinary Git observation would follow the fixture's hostile core.worktree. Compare the raw
+        // repository bytes instead: Regolith's refusal must leave HEAD, refs, index and note untouched.
+        assert_eq!(
+            std::fs::read(dir.path().join(".git/HEAD")).expect("HEAD unchanged"),
+            head_file
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join(".git/refs/heads/main")).expect("branch ref unchanged"),
+            branch_ref
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join(".git/index")).ok(),
+            before.index
+        );
+        assert_eq!(std::fs::read(dir.path().join("n.md")).ok(), before.note);
+        assert!(
+            !dir.path()
+                .parent()
+                .expect("parent")
+                .join("outside")
+                .exists(),
+            "the configured path was not opened"
+        );
+    }
+}
+
+#[test]
+fn req_off_1_a_valueless_promisor_boolean_is_treated_as_true() {
+    let dir = repo_with(&[("n.md", "base\n")]);
+    let mut config = std::fs::OpenOptions::new()
+        .append(true)
+        .open(dir.path().join(".git/config"))
+        .expect("open config");
+    use std::io::Write;
+    config
+        .write_all(b"\n[remote \"origin\"]\n\tpromisor\n")
+        .expect("write valueless promisor");
+    drop(config);
+    assert_eq!(
+        git(
+            dir.path(),
+            &["config", "--type=bool", "--get", "remote.origin.promisor"]
+        ),
+        "true",
+        "the fixture uses Git's valueless-true spelling"
+    );
+    let before = visible_state(dir.path());
+    refusal(
+        expect_refusal(detect(dir.path(), &options()), "detect"),
+        "promisor",
+    );
+    assert_eq!(visible_state(dir.path()), before, "refusal changes nothing");
 }
 
 #[test]
@@ -706,6 +793,22 @@ fn req_off_1_remote_names_cannot_inject_git_options() {
 }
 
 #[test]
+fn req_off_1_explicit_snapshot_push_rechecks_the_repository_policy() {
+    let dir = repo_with(&[("n.md", "base\n")]);
+    let mut v = open(dir.path());
+    git(
+        dir.path(),
+        &["config", "filter.marker.clean", "program-that-must-not-run"],
+    );
+    let before = visible_state(dir.path());
+    refusal(
+        expect_refusal(v.push_snapshots("origin"), "snapshot push"),
+        "filter.marker.clean",
+    );
+    assert_eq!(visible_state(dir.path()), before, "refusal changes nothing");
+}
+
+#[test]
 fn req_off_1_clone_accepts_only_existing_local_paths() {
     let source = repo_with(&[("n.md", "local\n")]);
     let destination = TempDir::new("offline-local-clone").expect("temp dir");
@@ -714,6 +817,20 @@ fn req_off_1_clone_accepts_only_existing_local_paths() {
         .expect("a local clone remains available");
     assert_eq!(
         std::fs::read(target.join("n.md")).expect("note"),
+        b"local\n"
+    );
+    assert!(v.info().head.is_some());
+
+    let empty_target = destination.path().join("empty-copy");
+    std::fs::create_dir(&empty_target).expect("existing empty destination");
+    let v = clone_repo(
+        source.path().to_str().expect("utf-8"),
+        &empty_target,
+        &options(),
+    )
+    .expect("clone into an existing empty directory");
+    assert_eq!(
+        std::fs::read(empty_target.join("n.md")).expect("note"),
         b"local\n"
     );
     assert!(v.info().head.is_some());
@@ -808,6 +925,81 @@ fn req_off_1_clone_refuses_global_filters_before_checkout() {
             ("REGOLITH_TEST_SOURCE", &source_path),
             ("REGOLITH_TEST_DESTINATION", &destination_path),
             ("REGOLITH_TEST_MARKER", &marker_path),
+        ],
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn req_off_1_a_failed_clone_into_an_existing_empty_directory_leaves_it_empty() {
+    if std::env::var_os(CHILD_ENV).is_some() {
+        let source = child_path("REGOLITH_TEST_SOURCE");
+        let target = child_path("REGOLITH_TEST_DESTINATION");
+        let wrapper = child_path("REGOLITH_TEST_GIT_WRAPPER");
+        let options = VcsOptions {
+            device: "offline-test".to_string(),
+            git_binary: Some(wrapper),
+        };
+        refusal(
+            expect_refusal(
+                clone_repo(source.to_str().expect("utf-8"), &target, &options),
+                "clone that becomes unsafe after creation",
+            ),
+            "filter.marker.clean",
+        );
+        assert!(target.is_dir(), "the pre-existing empty directory remains");
+        assert!(
+            std::fs::read_dir(&target)
+                .expect("destination")
+                .next()
+                .is_none(),
+            "a refused clone leaves no partial repository or checkout"
+        );
+        assert!(
+            std::fs::read_dir(target.parent().expect("parent"))
+                .expect("parent entries")
+                .filter_map(Result::ok)
+                .all(|entry| !entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".regolith-clone-")),
+            "staging directories are cleaned up"
+        );
+        return;
+    }
+
+    let source = repo_with(&[("n.md", "local\n")]);
+    let destination = TempDir::new("offline-clone-cleanup").expect("temp dir");
+    let target = destination.path().join("copy");
+    std::fs::create_dir(&target).expect("existing empty destination");
+    let real_git = {
+        let output = Command::new("sh")
+            .args(["-c", "command -v git"])
+            .output()
+            .expect("find git");
+        assert!(output.status.success(), "git must be on PATH");
+        PathBuf::from(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    };
+    let wrapper = destination.path().join("git-wrapper");
+    let global = destination.path().join("gitconfig");
+    std::fs::write(&global, b"").expect("safe global config");
+    let script = format!(
+        "#!/bin/sh\nclone=0\nfor arg do\n  if [ \"$arg\" = clone ]; then clone=1; fi\ndone\n{} \"$@\"\nstatus=$?\nif [ \"$clone\" = 1 ] && [ \"$status\" = 0 ]; then\n  printf '\\n[filter \\\"marker\\\"]\\n\\tclean = program-that-must-not-run\\n' >> \"$GIT_CONFIG_GLOBAL\"\nfi\nexit \"$status\"\n",
+        shell_quote(&real_git.to_string_lossy()),
+    );
+    std::fs::write(&wrapper, script).expect("write wrapper");
+    make_executable(&wrapper);
+    let source_path = source.path().to_str().expect("utf-8 source").to_owned();
+    let target_path = target.to_str().expect("utf-8 target").to_owned();
+    let wrapper_path = wrapper.to_str().expect("utf-8 wrapper").to_owned();
+    let global_path = global.to_str().expect("utf-8 config").to_owned();
+    assert_child(run_child(
+        "req_off_1_a_failed_clone_into_an_existing_empty_directory_leaves_it_empty",
+        &[
+            ("GIT_CONFIG_GLOBAL", &global_path),
+            ("REGOLITH_TEST_SOURCE", &source_path),
+            ("REGOLITH_TEST_DESTINATION", &target_path),
+            ("REGOLITH_TEST_GIT_WRAPPER", &wrapper_path),
         ],
     ));
 }

@@ -13,6 +13,9 @@ regolith-markdown-editor-core = { path = "../editor-core" }
 regolith-markdown-index = { path = "../index" }
 regolith-markdown-vcs = { path = "../vcs" }
 regolith-markdown-media = { path = "../media" }
+regolith-markdown-platform = { path = "../platform" }
+# D186: bounded AF_UNIX client connects for the local handoff. MIT OR Apache-2.0; no INET domain is used.
+socket2 = "0.6.5"
 
 # D184: stable Windows AF_UNIX. Rust's std::os::windows::net socket API is still nightly-only;
 # uds_windows 1.2.1 is MIT-licensed and provides the same listener/stream surface used below.

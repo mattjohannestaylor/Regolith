@@ -817,7 +817,8 @@ pub trait PrimaryInstance {
     /// The endpoint name (see [`endpoint_name`]).
     fn endpoint(&self) -> &str;
 
-    /// Requests received from later launches, oldest first. Does not block.
+    /// Requests received from later launches, oldest first. Services ready local handoffs within one
+    /// fixed 300 ms budget; a stalled client cannot extend the call (REQ-WIN-4 / D186).
     fn poll_requests(&mut self) -> Vec<LaunchRequest>;
 }
 

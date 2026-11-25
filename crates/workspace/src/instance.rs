@@ -14,9 +14,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+#[cfg(unix)]
 use std::os::unix::net::{UnixListener as LocalListener, UnixStream as LocalStream};
 #[cfg(windows)]
 use uds_windows::{UnixListener as LocalListener, UnixStream as LocalStream};
+
+use socket2::{Domain, SockAddr, Socket, Type};
 #[cfg(not(any(unix, windows)))]
 compile_error!("Regolith single-instance handoff requires Unix-domain sockets on Unix or Windows");
 
@@ -88,8 +92,8 @@ pub(crate) fn default_runtime_dir(user: &str) -> PathBuf {
     )
 }
 
-/// Make `dir`, and what leads to it, private to this user. On Unix what is created has mode 0700; elsewhere the
-/// directory takes the access list of its parent (see [`runtime_dir_for`]).
+/// Make `dir`, and what leads to it, private to this user. On Unix what is created has mode 0700; on Windows the
+/// final directory is created with an explicit inheritable Owner Rights DACL.
 fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
@@ -99,9 +103,9 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
             .mode(0o700)
             .create(dir)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        std::fs::create_dir_all(dir)
+        regolith_markdown_platform::create_private_directory(dir)
     }
 }
 
@@ -125,10 +129,16 @@ fn ensure_private_dir(dir: &Path) -> Result<(), WorkspaceError> {
     )))
 }
 
-/// Windows keeps a directory under the user's profile private by its access list; there is no mode to check.
-#[cfg(not(unix))]
-fn ensure_private_dir(_dir: &Path) -> Result<(), WorkspaceError> {
-    Ok(())
+/// Replace an existing Windows directory's DACL and verify the stored owner, protection and ACEs. Nothing in
+/// the directory is opened for writing until this succeeds.
+#[cfg(windows)]
+fn ensure_private_dir(dir: &Path) -> Result<(), WorkspaceError> {
+    regolith_markdown_platform::reapply_and_verify_private_directory(dir).map_err(|e| {
+        WorkspaceError::Ipc(format!(
+            "{} could not be verified as a private IPC directory: {e}",
+            dir.display()
+        ))
+    })
 }
 
 /// Write a new file that only this user can read: mode 0600 on Unix, the access list of its directory elsewhere. Fails if
@@ -204,44 +214,120 @@ fn tokens_equal(a: &str, b: &str) -> bool {
             == 0
 }
 
-fn hex(s: &str) -> String {
-    s.bytes().map(|b| format!("{b:02x}")).collect()
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn unhex(s: &str) -> Option<String> {
+fn unhex(s: &str) -> Option<Vec<u8>> {
     if !s.len().is_multiple_of(2) || !s.is_ascii() {
         return None;
     }
-    let bytes: Option<Vec<u8>> = (0..s.len())
+    (0..s.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
-        .collect();
-    String::from_utf8(bytes?).ok()
+        .collect()
 }
 
 fn encode(request: &LaunchRequest) -> String {
-    let vault = request
-        .vault
-        .as_ref()
-        .map(|p| hex(&p.to_string_lossy()))
-        .unwrap_or_default();
+    let vault = request.vault.as_ref().map_or_else(String::new, |p| {
+        #[cfg(unix)]
+        {
+            hex(p.as_os_str().as_bytes())
+        }
+        #[cfg(windows)]
+        {
+            hex(p.to_string_lossy().as_bytes())
+        }
+    });
     format!("new_window={}\nvault={vault}\n", request.new_window)
 }
 
 fn decode(text: &str) -> Option<LaunchRequest> {
-    let mut new_window = false;
-    let mut vault = None;
-    for line in text.lines() {
-        let (k, v) = line.split_once('=')?;
-        match k {
-            "new_window" => new_window = v == "true",
-            "vault" if !v.is_empty() => {
-                vault = Some(PathBuf::from(unhex(v)?));
-            }
-            _ => {}
+    let mut lines = text.split_inclusive('\n');
+    let new_window_line = lines.next()?.strip_suffix('\n')?;
+    let vault_line = lines.next()?.strip_suffix('\n')?;
+    if lines.next().is_some() {
+        return None;
+    }
+    let (key, value) = new_window_line.split_once('=')?;
+    if key != "new_window" || !matches!(value, "true" | "false") {
+        return None;
+    }
+    let new_window = value == "true";
+    let (key, value) = vault_line.split_once('=')?;
+    if key != "vault" {
+        return None;
+    }
+    let vault = if value.is_empty() {
+        None
+    } else {
+        let bytes = unhex(value)?;
+        #[cfg(unix)]
+        {
+            Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
+        }
+        #[cfg(windows)]
+        {
+            Some(PathBuf::from(String::from_utf8(bytes).ok()?))
+        }
+    };
+    Some(LaunchRequest { vault, new_window })
+}
+
+/// One poll services every ready handoff within this fixed budget (REQ-WIN-4 / D186). A client may not
+/// extend a frame by trickling bytes, and many stalled clients may not multiply the window's latency.
+const POLL_BUDGET: Duration = Duration::from_millis(300);
+const MAX_REQUEST_BYTES: usize = 64 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ack {
+    Ok,
+    Reject,
+}
+
+fn remaining(deadline: Instant) -> std::io::Result<Duration> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|left| !left.is_zero())
+        .ok_or_else(|| std::io::Error::new(ErrorKind::TimedOut, "local IPC deadline expired"))
+}
+
+fn write_ack(stream: &mut LocalStream, ack: Ack, deadline: Instant) -> std::io::Result<()> {
+    stream.set_write_timeout(Some(remaining(deadline)?))?;
+    stream.write_all(match ack {
+        Ack::Ok => b"ok\n",
+        Ack::Reject => b"reject\n",
+    })?;
+    stream.flush()
+}
+
+fn read_ack(stream: &mut Socket, deadline: Instant) -> std::io::Result<Ack> {
+    let mut bytes = Vec::with_capacity(7);
+    let mut one = [0u8; 1];
+    while bytes.len() < 7 {
+        stream.set_read_timeout(Some(remaining(deadline)?))?;
+        stream.read_exact(&mut one)?;
+        bytes.push(one[0]);
+        if one[0] == b'\n' {
+            break;
         }
     }
-    Some(LaunchRequest { vault, new_window })
+    match bytes.as_slice() {
+        b"ok\n" => Ok(Ack::Ok),
+        b"reject\n" => Ok(Ack::Reject),
+        _ => Err(std::io::Error::new(
+            ErrorKind::InvalidData,
+            "malformed local IPC acknowledgement",
+        )),
+    }
+}
+
+/// Connect only to an AF_UNIX pathname endpoint, with a real deadline for a full accept queue.
+fn connect_with_timeout(path: &Path, timeout: Duration) -> std::io::Result<Socket> {
+    let socket = Socket::new(Domain::UNIX, Type::STREAM, None)?;
+    let address = SockAddr::unix(path)?;
+    socket.connect_timeout(&address, timeout)?;
+    Ok(socket)
 }
 
 struct Primary {
@@ -261,39 +347,66 @@ impl PrimaryInstance for Primary {
 
     fn poll_requests(&mut self) -> Vec<LaunchRequest> {
         let mut out = Vec::new();
-        while let Ok((mut stream, _)) = self
-            .listener
-            .as_ref()
-            .expect("the primary listener is open while polling")
-            .accept()
-        {
-            let _ = stream.set_nonblocking(false);
-            let _ = stream.set_read_timeout(Some(Duration::from_millis(300)));
-            let mut data = Vec::new();
-            let mut buf = [0u8; 4096];
-            loop {
-                match stream.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        data.extend_from_slice(&buf[..n]);
-                        if data.len() > 64 * 1024 {
-                            break;
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-            let text = String::from_utf8_lossy(&data);
-            let Some((token, rest)) = text.split_once('\n') else {
-                continue;
+        let deadline = Instant::now() + POLL_BUDGET;
+        while Instant::now() < deadline {
+            let accepted = self
+                .listener
+                .as_ref()
+                .expect("the primary listener is open while polling")
+                .accept();
+            let Ok((mut stream, _)) = accepted else {
+                break;
             };
-            if tokens_equal(token, &self.token)
-                && let Some(req) = decode(rest)
-            {
-                out.push(req);
+            let _ = stream.set_nonblocking(false);
+            match self.read_request(&mut stream, deadline) {
+                Some(request) => {
+                    out.push(request);
+                    if write_ack(&mut stream, Ack::Ok, deadline).is_err() {
+                        // The sender cannot know this request was queued, so let it retry.
+                        out.pop();
+                    }
+                }
+                None => {
+                    let _ = write_ack(&mut stream, Ack::Reject, deadline);
+                }
             }
         }
         out
+    }
+}
+
+impl Primary {
+    fn read_request(&self, stream: &mut LocalStream, deadline: Instant) -> Option<LaunchRequest> {
+        stream
+            .set_read_timeout(Some(remaining(deadline).ok()?))
+            .ok()?;
+        let mut data = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            if Instant::now() >= deadline || data.len() > MAX_REQUEST_BYTES {
+                return None;
+            }
+            match stream.read(&mut buf) {
+                Ok(0) => return None,
+                Ok(n) => {
+                    data.extend_from_slice(&buf[..n]);
+                    if data.len() > MAX_REQUEST_BYTES {
+                        return None;
+                    }
+                    // The request is exactly three newline-terminated lines. The sender waits for our
+                    // acknowledgement, so waiting for EOF here would deadlock until the deadline.
+                    if data.iter().filter(|&&b| b == b'\n').count() >= 3 {
+                        break;
+                    }
+                }
+                Err(_) => return None,
+            }
+        }
+        let text = String::from_utf8(data).ok()?;
+        let (token, rest) = text.split_once('\n')?;
+        tokens_equal(token, &self.token)
+            .then(|| decode(rest))
+            .flatten()
     }
 }
 
@@ -307,8 +420,8 @@ impl Drop for Primary {
             // Fail closed: stale files are recoverable, deleting a live replacement is not.
             return;
         };
-        if let Ok(text) = std::fs::read_to_string(&self.file)
-            && text.lines().nth(1) == Some(self.token.as_str())
+        if let LockState::Valid(token) = read_lock(&self.file)
+            && tokens_equal(&token, &self.token)
         {
             let _ = std::fs::remove_file(&self.file);
             let _ = std::fs::remove_file(&self.socket);
@@ -316,18 +429,38 @@ impl Drop for Primary {
     }
 }
 
-fn read_lock(path: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let mut lines = text.lines();
-    if lines.next()?.trim() != "local" {
-        return None;
-    }
-    let token = lines.next()?.trim().to_string();
-    (token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit())).then_some(token)
+enum LockState {
+    Missing,
+    Valid(String),
+    Invalid(String),
 }
 
-/// How long a local write may take. This is not a network timeout: Unix-domain sockets never enter the
-/// TCP/IP stack. Five seconds retains the patient local-handoff policy from D105.
+fn read_lock(path: &Path) -> LockState {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => return LockState::Missing,
+        Err(error) => {
+            return LockState::Invalid(format!("{} could not be read: {error}", path.display()));
+        }
+    };
+    let mut lines = text.lines();
+    if lines.next() != Some("local") {
+        return LockState::Invalid(format!("{} is not a local endpoint", path.display()));
+    }
+    let Some(token) = lines.next() else {
+        return LockState::Invalid(format!("{} has no token", path.display()));
+    };
+    if lines.next().is_some() {
+        return LockState::Invalid(format!("{} has extra records", path.display()));
+    }
+    if token.len() != 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return LockState::Invalid(format!("{} has an invalid token", path.display()));
+    }
+    LockState::Valid(token.to_string())
+}
+
+/// How long one complete local connect/write/acknowledgement attempt may take. This is not a network
+/// timeout: Unix-domain sockets never enter the TCP/IP stack. Five seconds retains D105's patient policy.
 const LOCAL_IO_TIMEOUT: Duration = Duration::from_secs(5);
 const _: () = assert!(LOCAL_IO_TIMEOUT.as_secs() >= 5);
 /// How many times a launch tries to reach the running instance before it decides the lock file is stale: the first
@@ -341,60 +474,98 @@ const _: () = assert!(FORWARD_RETRY_DELAY.as_secs() >= 5);
 
 /// What the local handoff to a running instance found.
 enum Handoff {
-    /// The request was written to the running instance.
+    /// The running instance acknowledged that it queued the request.
     Sent,
-    /// No instance is there: no readable local lock, or its socket is gone (a stale file).
+    /// No instance is there: the socket is missing or refused, with no readable live lock.
     NoInstance(Option<String>),
-    /// The lock exists but its socket could not be reached. The launch stops rather than taking over
-    /// a lock that may still belong to a live instance.
+    /// A lock or endpoint may still belong to a live instance. The launch stops rather than taking it over.
     Unreachable(String),
 }
 
-/// Hand `request` to the instance named in the lock file at `file` over a Unix-domain socket.
+/// Hand `request` to the instance named in the lock file at `file` over an AF_UNIX socket.
 ///
-/// The lock file is read again on every attempt. A missing socket or a refused local connection means no
-/// instance is running; any other failure is retried. If every attempt fails, what each attempt found,
-/// and how long it took, is returned so that it can be reported.
+/// The lock file is read again on every attempt. Only a missing/refused endpoint proves staleness. An
+/// invalid lock, a live socket without a readable lock, a rejected token, or a missing acknowledgement
+/// fails closed. Every connect/write/acknowledgement attempt shares one five-second deadline.
 fn forward(file: &Path, request: &LaunchRequest) -> Handoff {
+    let socket = file.with_extension("sock");
     let mut attempts: Vec<String> = Vec::new();
     for attempt in 0..FORWARD_ATTEMPTS {
         if attempt > 0 {
             std::thread::sleep(FORWARD_RETRY_DELAY);
         }
-        let Some(token) = read_lock(file) else {
-            if attempts.is_empty() {
-                return Handoff::NoInstance(None);
+        match read_lock(file) {
+            LockState::Invalid(why) => {
+                return Handoff::Unreachable(format!("the lock file is unsafe to replace: {why}"));
             }
-            // The lock file was there before and is gone now, most likely because the running
-            // instance exited. The earlier failures are kept: they are the only record of why the
-            // retries began.
-            return Handoff::NoInstance(Some(format!(
-                "the lock file was removed after {} failed attempt(s): {}",
-                attempts.len(),
-                attempts.join("; ")
-            )));
-        };
-        let socket = file.with_extension("sock");
-        let started = Instant::now();
-        match LocalStream::connect(&socket) {
-            Ok(mut stream) => {
-                let payload = format!("{token}\n{}", encode(request));
-                let written = stream
-                    .set_write_timeout(Some(LOCAL_IO_TIMEOUT))
-                    .and_then(|()| stream.write_all(payload.as_bytes()))
-                    .and_then(|()| stream.flush());
-                match written {
-                    Ok(()) => return Handoff::Sent,
-                    Err(e) => attempts.push(attempt_failure(attempt, "write", &e, started)),
+            LockState::Missing => {
+                let started = Instant::now();
+                match connect_with_timeout(&socket, LOCAL_IO_TIMEOUT) {
+                    Ok(_stream) => attempts.push(format!(
+                        "attempt {attempt}: local socket {} accepts connections but its lock is missing \
+                         after {} ms",
+                        socket.display(),
+                        started.elapsed().as_millis()
+                    )),
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            ErrorKind::NotFound | ErrorKind::ConnectionRefused
+                        ) =>
+                    {
+                        return Handoff::NoInstance(if attempts.is_empty() {
+                            None
+                        } else {
+                            Some(format!(
+                                "the lock disappeared and its socket is gone after {} failed attempt(s): {}",
+                                attempts.len(),
+                                attempts.join("; ")
+                            ))
+                        });
+                    }
+                    Err(e) => attempts.push(attempt_failure(attempt, "connect", &e, started)),
                 }
             }
-            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
-                return Handoff::NoInstance(Some(format!(
-                    "local socket {} is gone: {e}",
-                    socket.display()
-                )));
+            LockState::Valid(token) => {
+                let started = Instant::now();
+                let deadline = started + LOCAL_IO_TIMEOUT;
+                let mut stream = match connect_with_timeout(&socket, LOCAL_IO_TIMEOUT) {
+                    Ok(stream) => stream,
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            ErrorKind::NotFound | ErrorKind::ConnectionRefused
+                        ) =>
+                    {
+                        return Handoff::NoInstance(Some(format!(
+                            "local socket {} is gone: {e}",
+                            socket.display()
+                        )));
+                    }
+                    Err(e) => {
+                        attempts.push(attempt_failure(attempt, "connect", &e, started));
+                        continue;
+                    }
+                };
+                let payload = format!("{token}\n{}", encode(request));
+                let outcome = (|| -> std::io::Result<Ack> {
+                    stream.set_write_timeout(Some(remaining(deadline)?))?;
+                    stream.write_all(payload.as_bytes())?;
+                    stream.flush()?;
+                    read_ack(&mut stream, deadline)
+                })();
+                match outcome {
+                    Ok(Ack::Ok) => return Handoff::Sent,
+                    Ok(Ack::Reject) => {
+                        return Handoff::Unreachable(
+                            "the local instance rejected the lock token".to_string(),
+                        );
+                    }
+                    Err(e) => {
+                        attempts.push(attempt_failure(attempt, "acknowledgement", &e, started))
+                    }
+                }
             }
-            Err(e) => attempts.push(attempt_failure(attempt, "connect", &e, started)),
         }
     }
     if attempts.is_empty() {
@@ -514,7 +685,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_lock_file_is_replaced_by_a_new_instance() {
+    fn req_win_4_malformed_lock_is_not_replaced() {
         let dir =
             std::env::temp_dir().join(format!("regolith-instance-garbage-{}", std::process::id()));
         create_private_dir(&dir).expect("scratch dir");
@@ -522,19 +693,22 @@ mod tests {
             runtime_dir: dir.clone(),
             user: "garbage".to_string(),
         };
-        std::fs::write(
-            dir.join(format!("{}.lock", endpoint_name("garbage"))),
-            "not a local endpoint\n",
-        )
-        .expect("lock");
+        let lock = dir.join(format!("{}.lock", endpoint_name("garbage")));
+        std::fs::write(&lock, "not a local endpoint\n").expect("lock");
         let request = LaunchRequest {
             vault: None,
             new_window: false,
         };
-        match acquire(&options, &request).expect("acquire") {
-            Instance::Primary(_) => {}
-            Instance::Forwarded => panic!("a lock file nobody can read names no instance"),
+        match acquire(&options, &request) {
+            Err(WorkspaceError::Ipc(_)) => {}
+            Err(other) => panic!("a different error: {other:?}"),
+            Ok(_) => panic!("a malformed lock must fail closed"),
         }
+        assert_eq!(
+            std::fs::read_to_string(&lock).expect("lock is left alone"),
+            "not a local endpoint\n"
+        );
+        assert!(!lock.with_extension("sock").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -36,8 +36,25 @@ merge-option injection, clone-time global filters, inherited Git configuration/h
 paths, URL secret disclosure and missing bulk-refusal events. The focused runs pass **17/17 REQ-OFF-1 VCS tests**,
 **63/63 workspace acceptance tests**, **3/3 app-ui offline tests**, targeted Clippy and the all-features app-ui check.
 The complete verification block and final committed-tree rerun are still pending. The vendored Virgil font's
-SIL OFL 1.1 text is confirmed in its metadata; Excalifont has only a copyright notice and no licence identifier,
-text or URL, so its independent font licence remains unconfirmed offline.
+SIL OFL 1.1 text is confirmed in its metadata. Excalifont's independent SIL OFL 1.1 licence is confirmed by
+the official Excalidraw source's generated `fonts/Excalifont/index.ts` metadata comment; its copyright,
+family, version and identifier match the bundled TTF, and the full notice is retained beside the font.
+
+**D186 follow-up (2026-11-25):** the second offline audit found path-valued Git configuration, valueless
+promisor markers, redaction and clone-publication gaps, file-URL/local-path issues, and missing Windows ACL
+enforcement. Regressions were added before the fixes. Local Git now refuses includes and redirecting path
+settings, pins the validated worktree, revalidates before each process, stages clones before publication and
+rechecks snapshot pushes. Cross-vault links accept standard local `file:` URLs and share the Windows
+network/reparse path check. The new GPL `regolith-markdown-platform` crate isolates the Windows FFI: the IPC
+directory gets an inheritable Owner Rights DACL, a foreign owner is refused before modification, and the
+stored protected ACL is read back before any lock or socket is written. Its direct Windows-only
+`windows-sys` 0.61.2 dependency is MIT OR Apache-2.0 and recorded in `CHANGELOG.md`.
+Focused baseline: VCS **20 unit + 29 acceptance + 21 offline**, workspace **64/64**, app-ui offline **3/3**,
+cross-vault **3/3**, Python **80/80**, architecture **26 crates**, and licence checks pass. The platform crate
+and its Windows-only acceptance tests cross-compile and pass Windows-target Clippy. The full workspace
+Windows check is blocked by the container's missing MinGW C/C++ compilers, not by a reported Regolith error;
+Windows runtime behavior remains unverified. Remaining audit follow-ups (Trace2 configuration, centralized
+history reads, IPC acknowledgement/liveness and non-UTF-8 requests) are being closed before the final block.
 
 ## Owner order 2026-11-25 (READ FIRST — newest instructions)
 

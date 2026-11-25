@@ -39,7 +39,7 @@ ARCHITECTURE_AND_DESIGN.md   the specification
 CHANGELOG.md                 release notes with decisions attached to each change
 progress.md                  live work log for the 31-item fix ticket
 AGENTS.md                    context file for people and coding tools
-crates/                      21 crates (short directory names; packages are regolith-markdown-<name>)
+crates/                      26 crates (short directory names; packages are regolith-markdown-<name>)
 third_party/                 pinned upstream dependencies with Regolith patches and provenance
 fixtures/                    test inputs; f6-roundtrip/ is the committed corpus
 docs/                        bakeoff/ evidence/ user/ contributor/

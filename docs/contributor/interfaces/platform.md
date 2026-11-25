@@ -1,0 +1,39 @@
+# platform contract
+
+Requirements: REQ-OFF-1, REQ-WIN-4e, D186. Code: `crates/platform/src/lib.rs`.
+Tests: `crates/platform/tests/acceptance.rs`, `crates/vault-core/tests/offline_path.rs`, and the
+Windows IPC source assertion in `crates/workspace/tests/acceptance.rs`.
+
+## What it is
+
+A small GPL-3.0-or-later crate for the narrow operating-system checks required by the offline policy.
+It has no Regolith dependencies. Existing crates keep `forbid(unsafe_code)`; the Windows FFI is isolated
+here behind safe functions and RAII guards for descriptors and token handles.
+
+- `path_is_local` rejects UNC and NT device spellings on every platform. On Windows it also rejects
+  mapped/unknown drives and every existing reparse-point component before a caller reads the target.
+  Missing descendants below an already-checked local directory are allowed.
+- `create_private_directory` creates only the final Windows IPC directory and associates
+  `D:P(A;OICI;FA;;;OW)` with it atomically. Owner Rights inherits to child files and directories; the
+  protected DACL does not merge permissive entries from `TEMP` or `LOCALAPPDATA`.
+- `reapply_and_verify_private_directory` refuses a foreign-owned directory before changing it, replaces
+  its DACL, then reads back the owner, protected bit and exact ACL. A NULL/invalid/broader DACL, absent
+  owner, reparse point or verification error fails closed before the workspace writes a lock or socket.
+
+## Dependency decision
+
+`windows-sys` 0.61.2 is a direct Windows-only dependency, licensed MIT OR Apache-2.0. It is required for
+stable drive/reparse checks, process-token owner comparison, named security-descriptor read-back and
+protected DACL application. The version was already present transitively through `uds_windows`; making
+it direct records the actual API dependency rather than relying on that accident.
+
+## Limits
+
+- Windows runtime acceptance tests exist, but this container has no Windows 11 runner. The crate and its
+  tests cross-compile and pass Windows-target Clippy; that is not runtime verification.
+- Path-based checks are not an atomic defense against a hostile process replacing a parent directory
+  between validation and use. Normal per-user profile/runtime parents are the intended boundary.
+- The owner-only DACL does not exclude Administrators/SYSTEM or revoke already-open handles. Explicitly
+  permissive ACLs on arbitrary pre-existing child files are not repaired by changing the parent.
+- Exact ACL comparison is deliberately conservative. If Windows canonicalizes padding differently,
+  acquisition refuses rather than accepting a broader or unverified policy.

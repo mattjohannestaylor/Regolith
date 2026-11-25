@@ -6121,6 +6121,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "regolith-markdown-platform"
+version = "0.4.0"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "regolith-markdown-render-diagrams"
 version = "0.4.0"
 dependencies = [
@@ -6188,6 +6195,7 @@ dependencies = [
 name = "regolith-markdown-vault-core"
 version = "0.4.0"
 dependencies = [
+ "regolith-markdown-platform",
  "regolith-markdown-syntax",
  "regolith-markdown-testkit",
 ]
@@ -6208,9 +6216,11 @@ dependencies = [
  "regolith-markdown-editor-core",
  "regolith-markdown-index",
  "regolith-markdown-media",
+ "regolith-markdown-platform",
  "regolith-markdown-testkit",
  "regolith-markdown-vault-core",
  "regolith-markdown-vcs",
+ "socket2",
  "uds_windows",
 ]
 

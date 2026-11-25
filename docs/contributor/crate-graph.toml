@@ -22,9 +22,13 @@ depends_on = ["text-buffer", "md-syntax"]
 license = "GPL-3.0-or-later"
 depends_on = ["text-buffer", "md-syntax", "md-transforms"]
 
+[crate.platform]
+license = "GPL-3.0-or-later"
+depends_on = []
+
 [crate.vault-core]
 license = "GPL-3.0-or-later"
-depends_on = ["md-syntax"]
+depends_on = ["md-syntax", "platform"]
 
 [crate.index]
 license = "GPL-3.0-or-later"
@@ -48,7 +52,7 @@ depends_on = []
 
 [crate.workspace]
 license = "GPL-3.0-or-later"
-depends_on = ["vault-core", "editor-core", "index", "vcs", "media"]
+depends_on = ["vault-core", "editor-core", "index", "vcs", "media", "platform"]
 
 [crate.media]
 license = "GPL-3.0-or-later"

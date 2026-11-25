@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 regolith-markdown-syntax = { path = "../md-syntax" }
+regolith-markdown-platform = { path = "../platform" }
 
 [dev-dependencies]
 regolith-markdown-testkit = { path = "../testkit" }

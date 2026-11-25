@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use regolith_markdown_vault_core::VaultPath;
+use regolith_markdown_vault_core::{VaultPath, path_is_local};
 
 use crate::contract::*;
 use crate::git::{
@@ -143,7 +143,10 @@ pub(crate) fn detect(
                 .join("/")
         })
         .unwrap_or_default();
-    let git_dir_out = Git::local(&local, &root).run(&["rev-parse", "--absolute-git-dir"])?;
+    ensure_git_config_safe(&local, &root)?;
+    let git_dir_out = Git::local(&local, &root)
+        .work_tree(&root)
+        .run(&["rev-parse", "--absolute-git-dir"])?;
     if !git_dir_out.ok {
         return Err(VcsError::NotARepo);
     }
@@ -169,17 +172,12 @@ pub(crate) fn init(vault_root: &Path, options: &VcsOptions) -> Result<Box<dyn Vc
     let (_, local) = binaries(options);
     let local = local.ok_or_else(|| VcsError::GitBinaryMissing(missing_hint()))?;
     std::fs::create_dir_all(vault_root).map_err(|e| VcsError::Io(e.to_string()))?;
+    ensure_git_config_safe(&local, vault_root)?;
     let out = Git::local(&local, vault_root).run(&["init", "-q"])?;
     if !out.ok {
         return Err(failure(&out, "init"));
     }
     detect(vault_root, options)?.ok_or(VcsError::NotARepo)
-}
-
-fn is_network_path(text: &str) -> bool {
-    // UNC, its device-namespace spelling, and the native NT object-manager spelling are all network
-    // or device addresses on Windows. Reject them on every platform before any filesystem call.
-    text.starts_with(r"\\") || text.starts_with("//") || text.starts_with(r"\??\")
 }
 
 fn local_clone_refusal() -> VcsError {
@@ -189,9 +187,77 @@ fn local_clone_refusal() -> VcsError {
     )
 }
 
-fn discard_new_clone(destination: &Path, existed_before: bool) {
-    if !existed_before {
+fn absolute_path(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().map_or_else(|_| path.to_path_buf(), |cwd| cwd.join(path))
+    }
+}
+
+struct CloneStage {
+    root: PathBuf,
+    repo: PathBuf,
+    owner: String,
+}
+
+impl CloneStage {
+    fn new(parent: &Path) -> Result<Self, VcsError> {
+        let number = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let owner = format!("{}-{number}", std::process::id());
+        let root = parent.join(format!(".regolith-clone-{owner}"));
+        std::fs::create_dir(&root).map_err(|e| VcsError::Io(e.to_string()))?;
+        let marker = root.join("owner");
+        if let Err(error) = std::fs::write(&marker, owner.as_bytes()) {
+            let _ = std::fs::remove_dir_all(&root);
+            return Err(VcsError::Io(error.to_string()));
+        }
+        Ok(Self {
+            repo: root.join("repo"),
+            root,
+            owner,
+        })
+    }
+
+    fn mark_repo(&self) -> Result<(), VcsError> {
+        let marker = self.repo.join(".git/regolith-clone-owner");
+        std::fs::write(marker, self.owner.as_bytes()).map_err(|e| VcsError::Io(e.to_string()))
+    }
+
+    fn publish(&self, destination: &Path, existed_before: bool) -> Result<(), VcsError> {
+        if destination.exists() {
+            std::fs::remove_dir(destination).map_err(|e| VcsError::Io(e.to_string()))?;
+        }
+        if let Err(error) = std::fs::rename(&self.repo, destination) {
+            if existed_before && !destination.exists() {
+                let _ = std::fs::create_dir(destination);
+            }
+            return Err(VcsError::Io(error.to_string()));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for CloneStage {
+    fn drop(&mut self) {
+        let owned = std::fs::read_to_string(self.root.join("owner"))
+            .map(|text| text == self.owner)
+            .unwrap_or(false);
+        if owned {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+}
+
+fn discard_published_clone(destination: &Path, owner: &str, existed_before: bool) {
+    let owned = std::fs::read_to_string(destination.join(".git/regolith-clone-owner"))
+        .map(|text| text == owner)
+        .unwrap_or(false);
+    if owned {
         let _ = std::fs::remove_dir_all(destination);
+        if existed_before && !destination.exists() {
+            let _ = std::fs::create_dir(destination);
+        }
     }
 }
 
@@ -200,7 +266,11 @@ pub(crate) fn clone_repo(
     destination: &Path,
     options: &VcsOptions,
 ) -> Result<Box<dyn Vcs>, VcsError> {
-    if is_network_path(source) || is_network_path(&destination.to_string_lossy()) {
+    if !path_is_local(destination) || !path_is_local(Path::new(source)) {
+        return Err(local_clone_refusal());
+    }
+    let destination = absolute_path(destination);
+    if !path_is_local(&destination) {
         return Err(local_clone_refusal());
     }
     let (info_bin, _) = binaries(options);
@@ -209,55 +279,89 @@ pub(crate) fn clone_repo(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let source = Path::new(source);
-    let source = if source.is_absolute() {
-        source.to_path_buf()
-    } else {
-        parent.join(source)
-    };
+    if !path_is_local(parent) {
+        return Err(local_clone_refusal());
+    }
+    let source = absolute_path(&parent.join(source));
+    if !path_is_local(&source) {
+        return Err(local_clone_refusal());
+    }
     let source =
         regolith_markdown_vault_core::canonical_path(&source).map_err(|_| local_clone_refusal())?;
-    if !source.exists() {
+    if !path_is_local(&source) || !source.exists() {
         return Err(local_clone_refusal());
     }
     // A global smudge/process filter is configuration too. Inspect it before Git can check out even
-    // one file, then keep the clone without a checkout until the destination passes the same fence.
+    // one file, then keep the clone without a checkout until the staged destination passes the fence.
     ensure_git_config_safe(&bin, &source)?;
     let existed_before = destination.exists();
-    std::fs::create_dir_all(parent).map_err(|e| VcsError::Io(e.to_string()))?;
-    let out = clone_local(&bin, parent, &source, destination)?;
-    if !out.ok {
-        let error = failure(&out, "clone");
-        discard_new_clone(destination, existed_before);
-        return Err(error);
+    if existed_before {
+        let empty = std::fs::read_dir(&destination)
+            .map(|mut entries| entries.next().is_none())
+            .unwrap_or(false);
+        if !empty {
+            return Err(VcsError::Io(format!(
+                "clone destination {} is not an empty directory",
+                destination.display()
+            )));
+        }
     }
+    std::fs::create_dir_all(parent).map_err(|e| VcsError::Io(e.to_string()))?;
+    let stage = CloneStage::new(parent)?;
+    let out = clone_local(&bin, parent, &source, &stage.repo)?;
+    if !out.ok {
+        return Err(failure(&out, "clone"));
+    }
+    stage.mark_repo()?;
     let validated = (|| -> Result<(), VcsError> {
-        ensure_git_config_safe(&bin, destination)?;
-        ensure_no_promisor_pack(&bin, destination)?;
-        let checkout = Git::local(&bin, destination).run(&["checkout", "-q"])?;
+        ensure_git_config_safe(&bin, &stage.repo)?;
+        ensure_no_promisor_pack(&bin, &stage.repo)?;
+        let checkout = Git::local(&bin, &stage.repo)
+            .work_tree(&stage.repo)
+            .run(&["checkout", "-q"])?;
         if !checkout.ok {
             return Err(failure(&checkout, "checkout"));
         }
+        // Detect before publication so a policy or repository-shape failure cannot leave a partial
+        // clone at the caller's destination.
+        detect(&stage.repo, options)?.ok_or(VcsError::NotARepo)?;
         Ok(())
     })();
     if let Err(error) = validated {
-        discard_new_clone(destination, existed_before);
         return Err(error);
     }
-    match detect(destination, options) {
-        Ok(vcs) => vcs.ok_or(VcsError::NotARepo),
+    stage.publish(&destination, existed_before)?;
+    match detect(&destination, options) {
+        Ok(vcs) => {
+            let _ = std::fs::remove_file(destination.join(".git/regolith-clone-owner"));
+            vcs.ok_or(VcsError::NotARepo)
+        }
         Err(error) => {
-            discard_new_clone(destination, existed_before);
+            discard_published_clone(&destination, &stage.owner, existed_before);
             Err(error)
         }
     }
 }
 
-/// Inspect the configuration Git will actually use, including global config, includes and worktree
-/// config. This runs before clone checkout as well as before repository operations: a smudge/process
-/// filter runs during checkout, so checking only the newly created repository afterwards is too late.
+/// Split Git's `--null --list` record. A valueless key has no newline and means boolean true; it is not
+/// an absent setting (D186).
+fn config_record(record: &[u8]) -> (&[u8], &[u8], bool) {
+    match record.iter().position(|byte| *byte == b'\n') {
+        Some(separator) => (&record[..separator], &record[separator + 1..], false),
+        None => (record, &[], true),
+    }
+}
+
+/// Inspect configuration without following includes. Includes and path-valued settings are refused
+/// before any later Git process can open them, because an include or worktree/attributes/exclude path
+/// may name a network share (D186). Global/system paths are checked by the runner before Git starts.
 fn ensure_git_config_safe(binary: &Path, cwd: &Path) -> Result<(), VcsError> {
-    let out = Git::local(binary, cwd).run(&["config", "--null", "--list"])?;
+    let out = Git::local(binary, cwd).work_tree(cwd).run(&[
+        "config",
+        "--null",
+        "--list",
+        "--no-includes",
+    ])?;
     if !out.ok {
         return Err(failure(&out, "config --list"));
     }
@@ -268,12 +372,10 @@ fn ensure_git_config_safe(binary: &Path, cwd: &Path) -> Result<(), VcsError> {
         .split(|byte| *byte == 0)
         .filter(|r| !r.is_empty())
     {
-        let Some(separator) = record.iter().position(|byte| *byte == b'\n') else {
-            continue;
-        };
-        let key = String::from_utf8_lossy(&record[..separator]).to_ascii_lowercase();
-        let value = String::from_utf8_lossy(&record[separator + 1..]);
-        if key == "extensions.partialclone" && !value.trim().is_empty() {
+        let (key, value, valueless) = config_record(record);
+        let key = String::from_utf8_lossy(key).to_ascii_lowercase();
+        let value = String::from_utf8_lossy(value);
+        if key == "extensions.partialclone" && (valueless || !value.trim().is_empty()) {
             return Err(offline_refusal(
                 &key,
                 "partial/promisor clones can lazily fetch objects; hydrate with an explicit Git fetch before reopening",
@@ -285,22 +387,36 @@ fn ensure_git_config_safe(binary: &Path, cwd: &Path) -> Result<(), VcsError> {
         .split(|byte| *byte == 0)
         .filter(|r| !r.is_empty())
     {
-        let Some(separator) = record.iter().position(|byte| *byte == b'\n') else {
-            continue;
-        };
-        let key = String::from_utf8_lossy(&record[..separator]).to_ascii_lowercase();
-        let value = String::from_utf8_lossy(&record[separator + 1..]);
+        let (key, value, valueless) = config_record(record);
+        let key = String::from_utf8_lossy(key).to_ascii_lowercase();
+        let value = String::from_utf8_lossy(value);
         let nonempty = !value.trim().is_empty();
+
+        if key == "include.path" || (key.starts_with("includeif.") && key.ends_with(".path")) {
+            return Err(offline_refusal(
+                &key,
+                "configuration includes are not followed; inline the settings so every path stays local",
+            ));
+        }
+        if matches!(
+            key.as_str(),
+            "core.worktree" | "core.attributesfile" | "core.excludesfile"
+        ) {
+            return Err(offline_refusal(
+                &key,
+                "path-valued Git configuration can redirect file access to a network share",
+            ));
+        }
         if key.starts_with("filter.")
             && (key.ends_with(".clean") || key.ends_with(".smudge") || key.ends_with(".process"))
-            && nonempty
+            && (valueless || nonempty)
         {
             return Err(offline_refusal(
                 &key,
                 "custom filter commands are not run; bypassing one could store the wrong bytes",
             ));
         }
-        if key.starts_with("merge.") && key.ends_with(".driver") && nonempty {
+        if key.starts_with("merge.") && key.ends_with(".driver") && (valueless || nonempty) {
             return Err(offline_refusal(
                 &key,
                 "custom merge drivers are not run by offline Regolith",
@@ -314,17 +430,21 @@ fn ensure_git_config_safe(binary: &Path, cwd: &Path) -> Result<(), VcsError> {
         }
         if key.starts_with("remote.")
             && key.ends_with(".promisor")
-            && !matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "" | "false" | "no" | "off" | "0"
-            )
+            && (valueless
+                || !matches!(
+                    value.trim().to_ascii_lowercase().as_str(),
+                    "false" | "no" | "off" | "0"
+                ))
         {
             return Err(offline_refusal(
                 &key,
                 "partial/promisor clones can lazily fetch objects; hydrate with an explicit Git fetch before reopening",
             ));
         }
-        if key.starts_with("remote.") && key.ends_with(".partialclonefilter") && nonempty {
+        if key.starts_with("remote.")
+            && key.ends_with(".partialclonefilter")
+            && (valueless || nonempty)
+        {
             return Err(offline_refusal(
                 &key,
                 "partial/promisor clones can lazily fetch objects; hydrate with an explicit Git fetch before reopening",
@@ -334,10 +454,20 @@ fn ensure_git_config_safe(binary: &Path, cwd: &Path) -> Result<(), VcsError> {
     Ok(())
 }
 
+/// Revalidate immediately before a repository-owned Git process is spawned (D186).
+pub(crate) fn ensure_offline_safe_at(binary: &Path, cwd: &Path) -> Result<(), VcsError> {
+    ensure_git_config_safe(binary, cwd)?;
+    ensure_no_promisor_pack(binary, cwd)
+}
+
 /// A promisor marker can remain after its remote configuration has been removed. Ask Git for the
 /// object path so linked worktrees and separate git directories use the right pack folder.
 fn ensure_no_promisor_pack(binary: &Path, root: &Path) -> Result<(), VcsError> {
-    let out = Git::local(binary, root).run(&["rev-parse", "--git-path", "objects/pack"])?;
+    let out = Git::local(binary, root).work_tree(root).run(&[
+        "rev-parse",
+        "--git-path",
+        "objects/pack",
+    ])?;
     if !out.ok {
         return Err(failure(&out, "rev-parse --git-path objects/pack"));
     }
@@ -368,6 +498,8 @@ fn ensure_no_promisor_pack(binary: &Path, root: &Path) -> Result<(), VcsError> {
 impl Repo {
     fn git(&self) -> Git<'_> {
         Git::local(&self.local, &self.info.root)
+            .work_tree(&self.info.root)
+            .checked()
     }
 
     fn net_git(&self) -> Result<RemoteGit<'_>, VcsError> {
@@ -381,8 +513,7 @@ impl Repo {
     /// safe without changing the bytes Regolith would store (REQ-OFF-1, D185). Git resolves includes,
     /// worktree config and boolean values for us; the error names keys, never configured values.
     fn ensure_offline_safe(&self) -> Result<(), VcsError> {
-        ensure_git_config_safe(&self.local, &self.info.root)?;
-        ensure_no_promisor_pack(&self.local, &self.info.root)
+        ensure_offline_safe_at(&self.local, &self.info.root)
     }
 
     fn hidden_ref(&self) -> String {
@@ -1400,6 +1531,7 @@ impl Vcs for Repo {
 
     fn push_snapshots(&mut self, remote: &str) -> Result<(), VcsError> {
         let remote = remote_name(remote)?;
+        self.ensure_offline_safe()?;
         let r = self.hidden_ref();
         let spec = format!("{r}:{r}");
         let out = self.net(NetworkCommand::Push, &["push", "-q", "--", remote, &spec])?;

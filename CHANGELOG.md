@@ -247,8 +247,10 @@ be checked against them.
   and exporters are unchanged, its MIT licence is retained, and provenance is recorded beside the source. Windows adds
   the MIT-licensed `uds_windows` 1.2.1 dependency because Rust's standard Windows AF_UNIX socket API is still
   nightly-only; it supplies the same listener/stream surface without enabling a nightly feature. Virgil's font
-  metadata carries the SIL OFL 1.1 text; Excalifont has only a copyright notice and no licence identifier, text or
-  URL, so its independent font licence remains unconfirmed offline. This supersedes D104's firewall-prompt rationale for the handoff;
+  metadata carries the SIL OFL 1.1 text. Excalifont's independent SIL OFL 1.1 licence is confirmed by the
+  official Excalidraw source's generated `fonts/Excalifont/index.ts` metadata comment, whose copyright,
+  family, version and identifier match the bundled TTF; the full notice is retained as
+  `assets/fonts/LICENSE-Excalifont.txt`. This supersedes D104's firewall-prompt rationale for the handoff;
   the five-attempt, five-second-spacing policy remains for transient local IPC failures, but no handoff path creates
   a TCP/IP socket or asks a firewall for network access. New requirement: **REQ-OFF-1**, normal operation creates no
   network connection.
@@ -263,6 +265,25 @@ be checked against them.
   configuration before checkout, and uses `--no-checkout` until validation succeeds. URL credentials and sensitive
   query values are redacted from errors and logs. `workspace` reports every session-owned refusal once and keeps
   editing available. The owner should review this supersession of D6's implementation split.
+- Decision D186 (agent, 2026-11-25, follow-up enforcement of D184/D185): close the remaining local-policy
+  gaps found by the offline audit. Git refuses includes and path-valued configuration that could redirect
+  worktree/attributes/excludes access, pins the validated worktree, revalidates policy before each process,
+  detects valueless promisor settings, stages local clones before publication, rechecks snapshot pushes,
+  and rejects canonical network/reparse paths. Cross-vault file links accept standard local `file:` URLs,
+  reject remote authorities and share the local-path check. A dedicated GPL `regolith-markdown-platform`
+  crate isolates Windows drive/reparse checks and private IPC DACLs so existing crates retain
+  `forbid(unsafe_code)`. Its Windows-only direct `windows-sys` 0.61.2 dependency is MIT OR Apache-2.0;
+  it is needed for stable token-owner comparison, named security-descriptor read-back and protected DACL
+  application. The IPC directory uses `D:P(A;OICI;FA;;;OW)`, refuses a foreign owner before modification,
+  and verifies the stored protected ACL before writing its lock or socket. The handoff adds an explicit
+  `ok`/`reject` acknowledgement, fails closed on malformed locks and acquisition errors, bounds each
+  connect/request/poll operation, preserves raw Unix path bytes, and exits nonzero rather than starting a
+  duplicate primary. Its direct `socket2` 0.6.5 dependency is MIT OR Apache-2.0 and is used only with
+  `Domain::UNIX` to put a deadline on AF_UNIX connects; `uds_windows` still supplies the Windows listener.
+  Per-command revalidation does
+  not make config reads atomic against a concurrent external writer, and path-based checks do not prevent
+  parent-directory replacement by a hostile process; both limits are documented rather than described as
+  solved. Windows runtime behavior remains unverified until a Windows 11 run.
 
 ## 0.4.0 - 2026-11-22
 

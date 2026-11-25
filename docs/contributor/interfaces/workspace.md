@@ -3,7 +3,7 @@
 Requirements: REQ-WIN-1 to 10, REQ-OFF-1, REQ-DAILY-3, REQ-TPL-1 and 3, and the session-level parts of
 REQ-VLT-5 (three-way merge for a dirty buffer) and REQ-VLT-7 (snapshot before a bulk rename). Invariants:
 INV-NOWRITE. Code: `crates/workspace/src/contract.rs`. Tests: `crates/workspace/tests/acceptance.rs`.
-Decisions: D49, D184, D185.
+Decisions: D49, D184, D185, D186.
 
 ## What it is
 
@@ -20,7 +20,10 @@ socket in the runtime directory, never in a vault and never a TCP/IP socket. Lin
 AF_UNIX (the stable MIT-licensed `uds_windows` crate on Windows); explicit Git `fetch`/`push` is the
 only remote-network feature. Acquisition and cleanup share an inter-process file lock, socket paths
 above the 107-byte AF_UNIX limit are refused, and an overlong system runtime path falls back to the
-shorter private per-user directory.
+shorter private per-user directory. On Windows the final directory is created with an explicit inheritable
+Owner Rights DACL. Existing directories are refused unless their owner matches the process token owner;
+the replacement protected DACL is read back and compared before any lock, token or socket is written
+(D186). The narrow FFI lives in `platform`, so `workspace` retains `forbid(unsafe_code)`.
 
 ## Decisions `[A]`
 

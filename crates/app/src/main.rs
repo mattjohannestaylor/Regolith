@@ -10,9 +10,11 @@
 //! window is the default build (D183): `cargo run -p regolith-markdown-app`. An explicitly headless
 //! binary remains available with `--no-default-features` for library/test builds (INV-ARCH-1).
 
+use std::path::PathBuf;
+use std::process::ExitCode;
+
 #[cfg(feature = "window")]
 use std::path::Path;
-use std::path::PathBuf;
 
 /// The `Logs` folder at the root of the source tree this binary was built from, if that tree is still
 /// there. A binary that has left its source tree (an installed one) gets `None` and logs to the
@@ -32,11 +34,11 @@ fn repo_logs() -> Option<PathBuf> {
     not(feature = "window"),
     allow(unused_variables, unused_imports, unused_assignments)
 )]
-fn main() {
+fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") {
         println!("Regolith {}", env!("CARGO_PKG_VERSION"));
-        return;
+        return ExitCode::SUCCESS;
     }
     // `regolith [FOLDER] [--dark] [--log-dir DIR]`
     let mut root: Option<PathBuf> = None;
@@ -69,12 +71,13 @@ fn main() {
         .or_else(repo_logs);
 
     // One instance per user (REQ-WIN-4): a second launch hands its request to the running one and ends here. The
-    // endpoint is an OS local socket, so nothing is written into the vault.
+    // endpoint is an OS local socket, so nothing is written into the vault. IPC errors fail closed (D186).
     #[cfg(feature = "window")]
-    let instance = {
-        use regolith_markdown_workspace::{
-            Instance, InstanceOptions, LaunchRequest, acquire_instance, default_runtime_dir,
-        };
+    let mut instance = None;
+    #[cfg(feature = "window")]
+    match {
+        use regolith_markdown_app::start_instance;
+        use regolith_markdown_workspace::{InstanceOptions, LaunchRequest, default_runtime_dir};
         let user = std::env::var("USER")
             .or_else(|_| std::env::var("USERNAME"))
             .unwrap_or_else(|_| "user".to_string());
@@ -91,17 +94,17 @@ fn main() {
             ),
             new_window,
         };
-        match acquire_instance(&options, &request) {
-            Ok(Instance::Forwarded) => return,
-            Ok(Instance::Primary(primary)) => Some(primary),
-            Err(e) => {
-                eprintln!(
-                    "regolith: single-instance handoff unavailable ({e:?}); starting a separate instance"
-                );
-                None
-            }
+        start_instance(&options, &request, |primary| instance = primary)
+    } {
+        Ok(false) => return ExitCode::SUCCESS,
+        Ok(true) => {}
+        Err(error) => {
+            eprintln!(
+                "regolith: single-instance handoff unavailable ({error:?}); refusing to start a second instance"
+            );
+            return ExitCode::FAILURE;
         }
-    };
+    }
 
     // The saved mode (light, dark or auto) and the system appearance decide the start theme in the
     // window; `--dark` forces dark for this run without changing the saved choice (D112, REQ-SET-2).
@@ -123,4 +126,5 @@ fn main() {
         env!("CARGO_PKG_VERSION"),
         root.display()
     );
+    ExitCode::SUCCESS
 }
