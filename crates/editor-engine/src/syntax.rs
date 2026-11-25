@@ -284,8 +284,8 @@ fn roman(mut n: u32) -> String {
 
 /// What a click on a link-like construct targets. `Page` opens a page by
 /// title (a `[[wiki-link]]` or a `#tag` — Logseq semantics); `Url` is an
-/// inline or bare URL (hosts open http(s) externally, resolve files
-/// themselves).
+/// inline or bare URL. Hosts decide whether to open it; Regolith's offline host
+/// blocks external schemes (D184).
 #[derive(Debug, PartialEq, Clone)]
 pub enum LinkHit {
     Page(String),
@@ -295,8 +295,10 @@ pub enum LinkHit {
     BlockRef(String),
 }
 
-/// Whether `url` may be handed to the OS URL opener (`cx.open_url` —
-/// `NSWorkspace openURL:` on macOS, `ShellExecute` on Windows).
+/// Whether `url` names an external HTTP(S) or mail address that a host could
+/// hand to an OS URL opener (`cx.open_url` — `NSWorkspace openURL:` on macOS,
+/// `ShellExecute` on Windows). Regolith's offline host does not hand any of
+/// them to the OS (D184); the allowlist remains useful to other hosts and tests.
 ///
 /// Link targets are *attacker-authorable*: a synced note, an imported vault, a
 /// PDF's `/URI` annotation. The OS opener runs whichever handler owns the

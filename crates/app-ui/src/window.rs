@@ -36,6 +36,7 @@ use regolith_markdown_editor_ui::{EditorPalette, syntax_style};
 use regolith_markdown_index::{SearchOptions, parse_query};
 use regolith_markdown_syntax::scan;
 use regolith_markdown_vault_core::{FileKind, RenamePlan, Resolution, VaultPath};
+use regolith_markdown_vcs::VcsError;
 
 use crate::applog::{
     AppLog, default_log_dir, describe_key, install_panic_hook, user_settings_path,
@@ -2125,12 +2126,45 @@ impl RootView {
         }
     }
 
+    fn report_vcs_refusal(&mut self, error: &VcsError) {
+        let reason = match error {
+            VcsError::OfflinePolicyRefusal(message) => message.as_str(),
+            other => {
+                return self
+                    .log
+                    .event("error", &format!("Git is unavailable: {other:?}"));
+            }
+        };
+        self.log
+            .event("error", &format!("Git history disabled: {reason}"));
+        self.status = format!("Git history disabled: {reason}");
+    }
+
+    /// Opening skips ordinary startup events, but an offline-policy refusal is user-visible status, not
+    /// a file change. Report one that was already present when this window adopted the session.
+    fn report_initial_vcs_refusal(&mut self) {
+        let refusal = self
+            .with_session(|s| {
+                s.events_after(EventSeq::default())
+                    .into_iter()
+                    .find_map(|(_, event)| match event {
+                        SessionEvent::VcsRefused(error) => Some(error),
+                        _ => None,
+                    })
+            })
+            .flatten();
+        if let Some(error) = refusal {
+            self.report_vcs_refusal(&error);
+        }
+    }
+
     /// Bring the session up to date with the folder and show what changed from outside or in another window: a clean
     /// document reloaded, a dirty one merged or put in conflict (REQ-VLT-5, REQ-WIN-8). Runs on the UI tick.
     fn pump_session(&mut self, cx: &mut Context<Self>) {
         let cursor = self.event_cursor;
         let Some(events) = self.with_session(|s| {
-            // Snapshots whose time has come (REQ-WIN-9: per vault, not per window); errors are the session's to log.
+            // Snapshots whose time has come (REQ-WIN-9: per vault, not per window). The session emits
+            // a shared VcsRefused event if a repository becomes unsafe; editing continues.
             let _ = s.run_due_snapshots(now_ms());
             s.pump();
             s.events_after(cursor)
@@ -2144,6 +2178,7 @@ impl RootView {
         let mut files_changed = false;
         let mut docs: BTreeSet<DocumentId> = BTreeSet::new();
         let mut conflicted: Option<DocumentId> = None;
+        let mut vcs_refused: Option<VcsError> = None;
         for (_, event) in &events {
             match event {
                 SessionEvent::FileChanged(_) => files_changed = true,
@@ -2151,6 +2186,7 @@ impl RootView {
                     docs.insert(*d);
                 }
                 SessionEvent::DocumentConflict(d) => conflicted = Some(*d),
+                SessionEvent::VcsRefused(error) => vcs_refused = Some(error.clone()),
                 _ => {}
             }
         }
@@ -2181,6 +2217,9 @@ impl RootView {
                 .flatten()
                 .unwrap_or_default();
             self.status = self.msgf("status.conflict", &[("name", &name)]);
+        }
+        if let Some(error) = vcs_refused {
+            self.report_vcs_refusal(&error);
         }
         cx.notify();
     }
@@ -2238,11 +2277,14 @@ impl RootView {
                     EditorEvent::RedoRequested => this.host_undo_redo(&source, true, cx),
                     EditorEvent::OpenWikiLink(target) => this.follow_wiki_link(target.as_ref(), cx),
                     EditorEvent::OpenLink(url) => {
-                        // Web addresses go to the system. Every other link is a path to a Markdown file:
-                        // inside this vault it opens normally, outside it opens read-only (D172).
+                        // D184: this offline app never hands a web address to a browser or mail client.
+                        // Every other link is a path to a Markdown file: inside this vault it opens normally,
+                        // outside it opens read-only (D172).
                         let url: &str = url.as_ref();
                         if url.starts_with("http://") || url.starts_with("https://") {
-                            cx.open_url(url);
+                            this.status = "External links are disabled in offline mode".to_string();
+                            this.log.event("link", "blocked an external URL (offline)");
+                            cx.notify();
                         } else {
                             this.follow_file_link(url, cx);
                         }
@@ -3337,6 +3379,7 @@ impl RootView {
                     .unwrap_or_default();
                 view.log
                     .event("vault", &format!("opened, {} files", view.files.len()));
+                view.report_initial_vcs_refusal();
                 // The block settings (REQ-BLK-3, REQ-QRY-7): the vault's settings file and the user's, over the defaults.
                 let (timeout, query_limit) = load_block_settings(&options.vault_root, &view.log);
                 view.blocks.borrow_mut().configure(timeout, query_limit);
@@ -8634,8 +8677,8 @@ impl RootView {
         }
     }
 
-    /// The left button came up on a page. A click that selected nothing follows the link under it, if there is one:
-    /// a link inside the file scrolls to its page, and a web or mail address opens in the system's program.
+    /// The left button came up on a page. A click that selected nothing follows an internal link to its page.
+    /// External links are reported but never handed to a browser or mail client (D184).
     fn pdf_mouse_up(
         &mut self,
         page: usize,
@@ -8661,14 +8704,8 @@ impl RootView {
                 }
             }
             Some(PageLink::External { url, .. }) => {
-                // Only addresses a person expects a link to open. A file may carry any scheme (`file:`, `javascript:`).
-                let lower = url.to_ascii_lowercase();
-                if lower.starts_with("https://")
-                    || lower.starts_with("http://")
-                    || lower.starts_with("mailto:")
-                {
-                    cx.open_url(&url);
-                }
+                self.status = format!("External link disabled in offline mode: {url}");
+                self.log.event("pdf", "blocked an external link (offline)");
             }
             None => {}
         }
@@ -11019,6 +11056,7 @@ impl RootView {
             })
             .flatten()
             .unwrap_or_default();
+        self.report_initial_vcs_refusal();
         self.refresh_files();
         self.add_tab(window, cx);
         let saved = self

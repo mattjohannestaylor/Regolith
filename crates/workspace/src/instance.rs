@@ -1,20 +1,24 @@
-//! Single-instance handoff (REQ-WIN-4): the first process listens on a loopback port and records the
-//! port and a secret token in a file in the runtime directory (never in a vault). A later launch reads
-//! the file, connects and hands over its request. A stale file, whose port nobody answers, is replaced.
+//! Single-instance handoff (REQ-WIN-4, D184): the first process listens on a local Unix-domain socket
+//! and records a transport marker and secret token in a file in the runtime directory (never in a vault).
+//! The socket path is derived from the lock path. A later launch reads the file, connects and hands over its
+//! request. A stale file, whose socket nobody answers, is replaced. No TCP/IP socket is created, so an offline
+//! app never asks the firewall for network access.
 //!
 //! The file holds the secret that lets a program send this instance a request, so it is private to the user: it lives
 //! in a directory no other user can open (`default_runtime_dir`), is written with mode 0600 on Unix, and the secret is
-//! 128 random bits from the operating system, compared in constant time. Before 0.3.34 the secret was a hash of the time,
-//! the process id and the port, and the directory could be the shared `/tmp`.
-//!
-//! Only a *refused* connection proves that nobody is listening. Any other failure to reach the port
-//! (a timeout on a busy machine, an interrupted write) is retried a few times first, because treating
-//! a live instance as stale would start a second one and take the lock file away from the first.
+//! 128 random bits from the operating system, compared in constant time.
 
+use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+#[cfg(unix)]
+use std::os::unix::net::{UnixListener as LocalListener, UnixStream as LocalStream};
+#[cfg(windows)]
+use uds_windows::{UnixListener as LocalListener, UnixStream as LocalStream};
+#[cfg(not(any(unix, windows)))]
+compile_error!("Regolith single-instance handoff requires Unix-domain sockets on Unix or Windows");
 
 use crate::contract::{Instance, InstanceOptions, LaunchRequest, PrimaryInstance, WorkspaceError};
 
@@ -29,6 +33,17 @@ fn fnv(bytes: &[u8]) -> u64 {
 
 pub(crate) fn endpoint_name(user: &str) -> String {
     format!("regolith-{:016x}", fnv(user.as_bytes()))
+}
+
+/// AF_UNIX pathname sockets have a 108-byte `sun_path` on Linux and Windows, including the terminator.
+const MAX_SOCKET_PATH_BYTES: usize = 107;
+
+fn socket_path(runtime_dir: &Path, user: &str) -> PathBuf {
+    runtime_dir.join(format!("{}.sock", endpoint_name(user)))
+}
+
+fn socket_path_fits(runtime_dir: &Path, user: &str) -> bool {
+    socket_path(runtime_dir, user).as_os_str().len() <= MAX_SOCKET_PATH_BYTES
 }
 
 /// The directory for the lock file of `user`: one that other users cannot open.
@@ -48,11 +63,18 @@ pub(crate) fn runtime_dir_for(
     let set = |name: &str| env(name).filter(|p| !p.as_os_str().is_empty());
     if windows {
         if let Some(local) = set("LOCALAPPDATA") {
-            return local.join("Regolith").join("run");
+            let candidate = local.join("Regolith").join("run");
+            if socket_path_fits(&candidate, user) {
+                return candidate;
+            }
         }
-    } else if let Some(runtime) = set("XDG_RUNTIME_DIR") {
+    } else if let Some(runtime) = set("XDG_RUNTIME_DIR")
+        && socket_path_fits(&runtime, user)
+    {
         return runtime;
     }
+    // A long profile/runtime path cannot hold a pathname AF_UNIX endpoint. The private per-user
+    // temporary directory is shorter; acquire still validates it in case TEMP/TMP itself is long.
     temp.join(endpoint_name(user))
 }
 
@@ -120,6 +142,21 @@ fn create_private_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         options.mode(0o600);
     }
     options.open(path)?.write_all(bytes)
+}
+
+/// Serialize endpoint replacement across processes. The file stays in place so every opener locks the
+/// same inode; the operating system releases the lock if a launch exits or crashes. It contains no secret.
+fn acquisition_lock(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(path)?;
+    file.lock()?;
+    Ok(file)
 }
 
 /// Fill `bytes` from the system's random generator. `false` where there is none to read this way.
@@ -209,9 +246,12 @@ fn decode(text: &str) -> Option<LaunchRequest> {
 
 struct Primary {
     endpoint: String,
-    listener: TcpListener,
+    // Taken and closed first so cleanup never depends on unlinking an open listener.
+    listener: Option<LocalListener>,
     token: String,
     file: PathBuf,
+    socket: PathBuf,
+    acquire_file: PathBuf,
 }
 
 impl PrimaryInstance for Primary {
@@ -221,7 +261,12 @@ impl PrimaryInstance for Primary {
 
     fn poll_requests(&mut self) -> Vec<LaunchRequest> {
         let mut out = Vec::new();
-        while let Ok((mut stream, _)) = self.listener.accept() {
+        while let Ok((mut stream, _)) = self
+            .listener
+            .as_ref()
+            .expect("the primary listener is open while polling")
+            .accept()
+        {
             let _ = stream.set_nonblocking(false);
             let _ = stream.set_read_timeout(Some(Duration::from_millis(300)));
             let mut data = Vec::new();
@@ -254,63 +299,69 @@ impl PrimaryInstance for Primary {
 
 impl Drop for Primary {
     fn drop(&mut self) {
-        // Remove the file only if it is still ours.
+        // Close the listener first so socket cleanup does not depend on platform handle-sharing rules.
+        drop(self.listener.take());
+        // Replacement uses the same inter-process lock. Without it, a new primary could publish between
+        // the token check and the unlinks, and this old primary would delete the replacement's endpoint.
+        let Ok(_acquisition) = acquisition_lock(&self.acquire_file) else {
+            // Fail closed: stale files are recoverable, deleting a live replacement is not.
+            return;
+        };
         if let Ok(text) = std::fs::read_to_string(&self.file)
             && text.lines().nth(1) == Some(self.token.as_str())
         {
             let _ = std::fs::remove_file(&self.file);
+            let _ = std::fs::remove_file(&self.socket);
         }
     }
 }
 
-fn read_lock(path: &Path) -> Option<(u16, String)> {
+fn read_lock(path: &Path) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     let mut lines = text.lines();
-    let port = lines.next()?.trim().parse().ok()?;
+    if lines.next()?.trim() != "local" {
+        return None;
+    }
     let token = lines.next()?.trim().to_string();
-    Some((port, token))
+    (token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit())).then_some(token)
 }
 
-/// How long one attempt to reach the running instance may take. Five seconds: every network timeout in the
-/// workspace allows this long, and the retries below wait between tries (D105).
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-const _: () = assert!(CONNECT_TIMEOUT.as_secs() >= 5);
+/// How long a local write may take. This is not a network timeout: Unix-domain sockets never enter the
+/// TCP/IP stack. Five seconds retains the patient local-handoff policy from D105.
+const LOCAL_IO_TIMEOUT: Duration = Duration::from_secs(5);
+const _: () = assert!(LOCAL_IO_TIMEOUT.as_secs() >= 5);
 /// How many times a launch tries to reach the running instance before it decides the lock file is stale: the first
 /// try and four retries (D105).
 const FORWARD_ATTEMPTS: u32 = 5;
 const _: () = assert!(FORWARD_ATTEMPTS >= 5);
-/// The pause between two attempts. Five seconds, so that a retry is never back to back with the attempt before it:
-/// the approval of a per-connection firewall prompt, or a briefly busy network, can take longer than 40 ms (0.3.7,
-/// D104). Worst case, a launch against a running instance that never answers gives up after
-/// `FORWARD_ATTEMPTS * CONNECT_TIMEOUT + (FORWARD_ATTEMPTS - 1) * FORWARD_RETRY_DELAY`, which is 45 seconds (D105).
+/// The pause between two attempts. Five seconds, so a retry is never back to back with the attempt before it
+/// (D104). A busy local process gets time to finish before the next try.
 const FORWARD_RETRY_DELAY: Duration = Duration::from_secs(5);
-// A retry must never be back to back with the attempt before it (D104). This fails the build if the delay is shortened.
 const _: () = assert!(FORWARD_RETRY_DELAY.as_secs() >= 5);
 
-/// What the handoff to a running instance found.
+/// What the local handoff to a running instance found.
 enum Handoff {
     /// The request was written to the running instance.
     Sent,
-    /// No instance is there: no lock file. The reason is set when the lock file names a port that refused the
-    /// connection (a stale file from a process that has gone).
+    /// No instance is there: no readable local lock, or its socket is gone (a stale file).
     NoInstance(Option<String>),
-    /// The lock file names a port, but no attempt reached it. The launch stops with an error and does not
-    /// take over the lock file. The reason lists every attempt, in order, with how long it took.
+    /// The lock exists but its socket could not be reached. The launch stops rather than taking over
+    /// a lock that may still belong to a live instance.
     Unreachable(String),
 }
 
-/// Hand `request` to the instance named in the lock file at `file`.
+/// Hand `request` to the instance named in the lock file at `file` over a Unix-domain socket.
 ///
-/// The lock file is read again on every attempt. Only a refused connection (or a missing or unreadable lock
-/// file) means no instance is running; any other failure is retried. If every attempt fails, what
-/// each attempt found, and how long it took, is returned so that it can be reported.
+/// The lock file is read again on every attempt. A missing socket or a refused local connection means no
+/// instance is running; any other failure is retried. If every attempt fails, what each attempt found,
+/// and how long it took, is returned so that it can be reported.
 fn forward(file: &Path, request: &LaunchRequest) -> Handoff {
     let mut attempts: Vec<String> = Vec::new();
     for attempt in 0..FORWARD_ATTEMPTS {
         if attempt > 0 {
             std::thread::sleep(FORWARD_RETRY_DELAY);
         }
-        let Some((port, token)) = read_lock(file) else {
+        let Some(token) = read_lock(file) else {
             if attempts.is_empty() {
                 return Handoff::NoInstance(None);
             }
@@ -323,25 +374,27 @@ fn forward(file: &Path, request: &LaunchRequest) -> Handoff {
                 attempts.join("; ")
             )));
         };
-        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let socket = file.with_extension("sock");
         let started = Instant::now();
-        match TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT) {
+        match LocalStream::connect(&socket) {
             Ok(mut stream) => {
                 let payload = format!("{token}\n{}", encode(request));
-                match stream
-                    .write_all(payload.as_bytes())
-                    .and_then(|()| stream.flush())
-                {
+                let written = stream
+                    .set_write_timeout(Some(LOCAL_IO_TIMEOUT))
+                    .and_then(|()| stream.write_all(payload.as_bytes()))
+                    .and_then(|()| stream.flush());
+                match written {
                     Ok(()) => return Handoff::Sent,
-                    Err(e) => attempts.push(attempt_failure(attempt, port, "write", &e, started)),
+                    Err(e) => attempts.push(attempt_failure(attempt, "write", &e, started)),
                 }
             }
-            Err(e) if e.kind() == ErrorKind::ConnectionRefused => {
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
                 return Handoff::NoInstance(Some(format!(
-                    "port {port} refused the connection: {e}"
+                    "local socket {} is gone: {e}",
+                    socket.display()
                 )));
             }
-            Err(e) => attempts.push(attempt_failure(attempt, port, "connect", &e, started)),
+            Err(e) => attempts.push(attempt_failure(attempt, "connect", &e, started)),
         }
     }
     if attempts.is_empty() {
@@ -350,16 +403,10 @@ fn forward(file: &Path, request: &LaunchRequest) -> Handoff {
     Handoff::Unreachable(attempts.join("; "))
 }
 
-/// One line for the diagnostic: which attempt failed, at which step, how long it took, and why.
-fn attempt_failure(
-    attempt: u32,
-    port: u16,
-    step: &str,
-    e: &std::io::Error,
-    started: Instant,
-) -> String {
+/// One line for the diagnostic: which attempt failed, at which local step, how long it took, and why.
+fn attempt_failure(attempt: u32, step: &str, e: &std::io::Error, started: Instant) -> String {
     format!(
-        "attempt {attempt}: {step} to port {port} failed after {} ms: {e} ({:?})",
+        "attempt {attempt}: {step} to the local socket failed after {} ms: {e} ({:?})",
         started.elapsed().as_millis(),
         e.kind()
     )
@@ -374,6 +421,15 @@ pub(crate) fn acquire(
     ensure_private_dir(&options.runtime_dir)?;
     let endpoint = endpoint_name(&options.user);
     let file = options.runtime_dir.join(format!("{endpoint}.lock"));
+    let socket = socket_path(&options.runtime_dir, &options.user);
+    if !socket_path_fits(&options.runtime_dir, &options.user) {
+        return Err(WorkspaceError::Ipc(format!(
+            "local socket path {} is {} bytes; AF_UNIX pathname sockets allow at most {MAX_SOCKET_PATH_BYTES}",
+            socket.display(),
+            socket.as_os_str().len()
+        )));
+    }
+    let acquire_file = options.runtime_dir.join(format!("{endpoint}.acquire"));
     match forward(&file, request) {
         Handoff::Sent => return Ok(Instance::Forwarded),
         Handoff::NoInstance(None) => {}
@@ -390,21 +446,52 @@ pub(crate) fn acquire(
             )));
         }
     }
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(io)?;
-    listener.set_nonblocking(true).map_err(io)?;
-    let port = listener.local_addr().map_err(io)?.port();
+    // The first check is lock-free so ordinary forwarding never waits behind another launch. A launch that
+    // found no instance takes this lock and checks again: simultaneous first launches can no longer unlink or
+    // publish over each other. Cleanup takes the same lock before its token check and unlinks.
+    let _acquisition = acquisition_lock(&acquire_file).map_err(io)?;
+    match forward(&file, request) {
+        Handoff::Sent => return Ok(Instance::Forwarded),
+        Handoff::NoInstance(_) => {}
+        Handoff::Unreachable(why) => {
+            return Err(WorkspaceError::Ipc(format!(
+                "another instance is running but did not answer, so no second instance was started and the \
+                 lock file {} was left alone ({why})",
+                file.display()
+            )));
+        }
+    }
+    // A stale socket can survive a crashed process. Only a missing or stale endpoint reaches this bind.
+    let _ = std::fs::remove_file(&socket);
+    let listener = LocalListener::bind(&socket).map_err(io)?;
     let token = random_token();
     let tmp = options.runtime_dir.join(format!("{endpoint}.lock.tmp"));
-    // A leftover of a launch that died. The file is created new, with its final mode, so the secret is never readable by
-    // anyone else, even for a moment.
-    let _ = std::fs::remove_file(&tmp);
-    create_private_file(&tmp, format!("{port}\n{token}\n").as_bytes()).map_err(io)?;
-    std::fs::rename(&tmp, &file).map_err(io)?;
+    let published = (|| -> std::io::Result<()> {
+        listener.set_nonblocking(true)?;
+        // A leftover of a launch that died. The file is created new, with its final mode, so the secret is
+        // never readable by anyone else, even for a moment.
+        let _ = std::fs::remove_file(&tmp);
+        create_private_file(&tmp, format!("local\n{token}\n").as_bytes())?;
+        // Unlike Unix, Windows' std::fs::rename does not replace an existing destination.
+        #[cfg(windows)]
+        if file.exists() {
+            std::fs::remove_file(&file)?;
+        }
+        std::fs::rename(&tmp, &file)
+    })();
+    if let Err(e) = published {
+        drop(listener);
+        let _ = std::fs::remove_file(&socket);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(io(e));
+    }
     Ok(Instance::Primary(Box::new(Primary {
         endpoint,
-        listener,
+        listener: Some(listener),
         token,
         file,
+        socket,
+        acquire_file,
     })))
 }
 
@@ -437,7 +524,7 @@ mod tests {
         };
         std::fs::write(
             dir.join(format!("{}.lock", endpoint_name("garbage"))),
-            "not a port\n",
+            "not a local endpoint\n",
         )
         .expect("lock");
         let request = LaunchRequest {
@@ -454,9 +541,9 @@ mod tests {
     #[test]
     fn each_failed_attempt_is_reported_with_its_step_and_time() {
         let e = std::io::Error::new(ErrorKind::TimedOut, "timed out");
-        let line = attempt_failure(4, 43543, "connect", &e, Instant::now());
+        let line = attempt_failure(4, "connect", &e, Instant::now());
         assert!(
-            line.starts_with("attempt 4: connect to port 43543 failed after "),
+            line.starts_with("attempt 4: connect to the local socket failed after "),
             "{line}"
         );
         assert!(line.ends_with(" ms: timed out (TimedOut)"), "{line}");
@@ -524,6 +611,21 @@ mod tests {
         assert_ne!(own, PathBuf::from("/tmp"));
     }
 
+    #[test]
+    fn an_overlong_system_runtime_directory_uses_the_short_private_fallback() {
+        let long = PathBuf::from(format!("/runtime/{}", "x".repeat(MAX_SOCKET_PATH_BYTES)));
+        let temp = PathBuf::from("/tmp");
+        for windows in [false, true] {
+            let env = |name: &str| {
+                (windows && name == "LOCALAPPDATA" || !windows && name == "XDG_RUNTIME_DIR")
+                    .then(|| long.clone())
+            };
+            let chosen = runtime_dir_for(windows, &env, temp.clone(), "ann");
+            assert_eq!(chosen, temp.join(endpoint_name("ann")));
+            assert!(socket_path_fits(&chosen, "ann"), "{}", chosen.display());
+        }
+    }
+
     #[cfg(unix)]
     mod private_to_the_user {
         use super::*;
@@ -546,6 +648,20 @@ mod tests {
                 new_window: false,
             };
             acquire(&options, &request)
+        }
+
+        #[test]
+        fn unix_handoff_uses_a_private_socket_instead_of_tcp() {
+            let dir = scratch("socket");
+            let primary = launch(&dir).expect("acquire in a new directory");
+            let file = dir.join(format!("{}.lock", endpoint_name("private")));
+            let socket = file.with_extension("sock");
+            let text = std::fs::read_to_string(&file).expect("read");
+            assert_eq!(text.lines().next(), Some("local"), "{text:?}");
+            assert!(socket.exists(), "the Unix socket is present");
+            drop(primary);
+            assert!(!socket.exists(), "the primary removes its socket");
+            let _ = std::fs::remove_dir_all(&dir);
         }
 
         #[test]

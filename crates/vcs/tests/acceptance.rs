@@ -2,10 +2,10 @@
 //! INV-GIT-1 (a snapshot changes nothing the user can see) and AC-GIT-1 to 4.
 //!
 //! The tests build real repositories in temporary directories with the real `git` binary (including a
-//! bare remote on disk for the sync tests, AC-GIT-2) and then ask `vcs` about them. `detect`, `init` and
-//! `clone_repo` are `todo!()` until Gate 1 task B7, so they fail until then and must pass unedited
-//! afterwards. They need `git` on `PATH`. Where the specification is silent, the expectation is marked
-//! `[A]` and listed in `docs/contributor/interfaces/vcs.md`.
+//! bare remote on disk for the sync tests, AC-GIT-2) and then ask `vcs` about them. They need `git` on
+//! `PATH`. D185 keeps these operations on the hardened CLI; `offline.rs` covers REQ-OFF-1. Where the
+//! specification is silent, the expectation is marked `[A]` and listed in
+//! `docs/contributor/interfaces/vcs.md`.
 //!
 //! Each test repository gets a local `user.name` and `user.email`, because commits made by the code
 //! under test need an identity and a clean machine may have no global git configuration.
@@ -240,7 +240,7 @@ fn req_git_1_a_repository_is_found_at_the_vault_root_or_above_it() {
 }
 
 #[test]
-fn req_git_1_init_and_clone() {
+fn req_git_1_init_and_local_clone() {
     let fresh = TempDir::new("init").expect("temp dir");
     let v = init(fresh.path(), &options()).expect("init");
     assert!(v.info().head.is_none(), "a new repository has no commit");
@@ -1108,11 +1108,11 @@ fn req_git_10_without_the_git_binary_local_features_still_work() {
     dir.write("n.md", b"edited\n").expect("write");
     assert!(
         snap(v.as_mut(), SnapshotTrigger::Idle).created,
-        "snapshots use libgit2"
+        "the local runner finds git on PATH (D185)"
     );
     assert!(
         v.checkpoint(Some("local commit"), None).is_ok(),
-        "checkpoints use libgit2"
+        "checkpoints use the hardened local CLI (D185)"
     );
     assert!(v.status().is_ok() && v.note_history(&vp("n.md")).is_ok());
     match v.sync(&sync_opts(SyncStrategy::Merge, true)) {

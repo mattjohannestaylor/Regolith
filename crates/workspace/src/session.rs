@@ -18,7 +18,7 @@ use regolith_markdown_vault_core::{
     VaultPath, daily_note_path, expand_template, merge_template_frontmatter, monthly_note_path,
     neighbour_daily_note, open_vault, path_is_ignored, weekly_note_path,
 };
-use regolith_markdown_vcs::{CommitId, SnapshotRequest, SnapshotTrigger, Vcs, detect};
+use regolith_markdown_vcs::{CommitId, SnapshotRequest, SnapshotTrigger, Vcs, VcsError, detect};
 
 use crate::contract::*;
 use crate::merge::merge;
@@ -227,12 +227,17 @@ impl SessionImpl {
         index
             .reconcile()
             .map_err(|e| WorkspaceError::Io(format!("{e:?}")))?;
-        let vcs = if options.use_git {
-            detect(&root, vcs_options).ok().flatten()
+        let (vcs, refusal) = if options.use_git {
+            match detect(&root, vcs_options) {
+                Ok(vcs) => (vcs, None),
+                Err(error @ VcsError::OfflinePolicyRefusal(_)) => (None, Some(error)),
+                // A missing binary or an unreadable repository must not make the vault uneditable.
+                Err(_) => (None, None),
+            }
         } else {
-            None
+            (None, None)
         };
-        Ok(SessionImpl {
+        let mut session = SessionImpl {
             id,
             root,
             options,
@@ -251,12 +256,42 @@ impl SessionImpl {
             blur_fired: false,
             changes_pending: false,
             idle_since: None,
-        })
+        };
+        if let Some(error) = refusal {
+            session.emit(SessionEvent::VcsRefused(error));
+        }
+        Ok(session)
     }
 
     fn emit(&mut self, event: SessionEvent) {
         self.events.push((EventSeq(self.next_seq), event));
         self.next_seq += 1;
+    }
+
+    /// One path for every VCS failure: an offline-policy refusal disables the unsafe service and is
+    /// published once, while the caller still receives the typed error. Note editing does not depend on
+    /// the Git service and continues (REQ-OFF-1 / D185).
+    fn vcs_error(&mut self, error: VcsError) -> WorkspaceError {
+        if matches!(error, VcsError::OfflinePolicyRefusal(_)) {
+            self.vcs = None;
+            self.emit(SessionEvent::VcsRefused(error.clone()));
+        }
+        WorkspaceError::Vcs(error)
+    }
+
+    fn snapshot_before_bulk(&mut self, operation: &str) -> Result<(), WorkspaceError> {
+        let Some(vcs) = self.vcs.as_mut() else {
+            return Ok(());
+        };
+        let result = vcs.snapshot(&SnapshotRequest {
+            trigger: SnapshotTrigger::BeforeBulk(operation.to_string()),
+            changed_paths: None,
+            time: None,
+        });
+        match result {
+            Ok(_) => Ok(()),
+            Err(error) => Err(self.vcs_error(error)),
+        }
     }
 
     pub(crate) fn add_window(&mut self, window: WindowId) {
@@ -352,11 +387,16 @@ impl SessionImpl {
 
     pub(crate) fn release(&mut self) {
         if let Some(v) = self.vcs.as_mut() {
-            let _ = v.snapshot(&SnapshotRequest {
+            let result = v.snapshot(&SnapshotRequest {
                 trigger: SnapshotTrigger::LastWindowClosed,
                 changed_paths: None,
                 time: None,
             });
+            if let Err(error) = result {
+                // Release cannot return an error, but a refusal still disables Git and is recorded for
+                // any observer of this session rather than being silently retried.
+                let _ = self.vcs_error(error);
+            }
         }
     }
 
@@ -733,14 +773,16 @@ impl Session for SessionImpl {
         let mut taken = Vec::new();
         for trigger in due {
             let result = match self.vcs.as_mut() {
-                Some(v) => v
-                    .snapshot(&SnapshotRequest {
-                        trigger: trigger.clone(),
-                        changed_paths: None,
-                        time: None,
-                    })
-                    .map_err(WorkspaceError::Vcs)?,
+                Some(v) => v.snapshot(&SnapshotRequest {
+                    trigger: trigger.clone(),
+                    changed_paths: None,
+                    time: None,
+                }),
                 None => break,
+            };
+            let result = match result {
+                Ok(result) => result,
+                Err(error) => return Err(self.vcs_error(error)),
             };
             if trigger == SnapshotTrigger::Idle {
                 self.changes_pending = false;
@@ -1083,14 +1125,7 @@ impl Session for SessionImpl {
         if !dirty.is_empty() {
             return Err(WorkspaceError::DirtyDocuments(dirty));
         }
-        if let Some(v) = self.vcs.as_mut() {
-            v.snapshot(&SnapshotRequest {
-                trigger: SnapshotTrigger::BeforeBulk("image batch".to_string()),
-                changed_paths: None,
-                time: None,
-            })
-            .map_err(WorkspaceError::Vcs)?;
-        }
+        self.snapshot_before_bulk("image batch")?;
         let vault = &self.vault;
         let run = run_batch(&plan, op, |p| {
             let path = VaultPath::new(p).ok()?;
@@ -1198,14 +1233,7 @@ impl Session for SessionImpl {
         if !dirty.is_empty() {
             return Err(WorkspaceError::DirtyDocuments(dirty));
         }
-        if let Some(v) = self.vcs.as_mut() {
-            v.snapshot(&SnapshotRequest {
-                trigger: SnapshotTrigger::BeforeBulk("rename".to_string()),
-                changed_paths: None,
-                time: None,
-            })
-            .map_err(WorkspaceError::Vcs)?;
-        }
+        self.snapshot_before_bulk("rename")?;
         let report = self
             .vault
             .apply_rename(&plan)
@@ -1273,16 +1301,15 @@ impl Session for SessionImpl {
             .get(&doc)
             .map(|d| d.path.clone())
             .ok_or_else(|| WorkspaceError::Unknown("no such document".to_string()))?;
-        let bytes = match self.vcs.as_mut() {
-            Some(v) => v
-                .restore_content(commit, &path)
-                .map_err(WorkspaceError::Vcs)?,
+        let result = match self.vcs.as_mut() {
+            Some(v) => v.restore_content(commit, &path),
             None => {
                 return Err(WorkspaceError::Unknown(
                     "the vault is not in a git repository".to_string(),
                 ));
             }
         };
+        let bytes = result.map_err(|error| self.vcs_error(error))?;
         let text = String::from_utf8_lossy(&bytes).into_owned();
         let applied = {
             let d = self

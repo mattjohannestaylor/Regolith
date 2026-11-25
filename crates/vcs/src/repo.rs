@@ -13,13 +13,19 @@ use regolith_markdown_vault_core::VaultPath;
 
 use crate::contract::*;
 use crate::git::{
-    Git, NET_ATTEMPTS, NET_RETRY_DELAY, Out, failure, find_on_path, is_transient_network_failure,
-    missing_hint,
+    Git, NET_ATTEMPTS, NET_RETRY_DELAY, Out, RemoteGit, clone_local, failure, find_on_path,
+    is_transient_network_failure, missing_hint, redact_git_diagnostics,
 };
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 const LARGE_FILE: u64 = 10 * 1024 * 1024;
 const NULL_OID: &str = "0000000000000000000000000000000000000000";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NetworkCommand {
+    Fetch,
+    Push,
+}
 
 pub(crate) struct Repo {
     info: RepoInfo,
@@ -59,6 +65,23 @@ fn trigger_from(text: &str) -> SnapshotTrigger {
 }
 
 const SNAPSHOT_SUBJECT: &str = "regolith snapshot: ";
+
+fn offline_refusal(setting: &str, reason: &str) -> VcsError {
+    VcsError::OfflinePolicyRefusal(format!("offline Git policy refuses {setting}: {reason}"))
+}
+
+fn remote_name(remote: &str) -> Result<&str, VcsError> {
+    if remote.is_empty()
+        || remote.starts_with('-')
+        || remote.chars().any(|character| character.is_control())
+    {
+        return Err(offline_refusal(
+            "remote name",
+            "a remote must be a name or URL, not a Git command-line option",
+        ));
+    }
+    Ok(remote)
+}
 
 fn sanitize_device(device: &str) -> String {
     let s: String = device
@@ -120,7 +143,7 @@ pub(crate) fn detect(
                 .join("/")
         })
         .unwrap_or_default();
-    let git_dir_out = Git::new(&local, &root).run(&["rev-parse", "--absolute-git-dir"])?;
+    let git_dir_out = Git::local(&local, &root).run(&["rev-parse", "--absolute-git-dir"])?;
     if !git_dir_out.ok {
         return Err(VcsError::NotARepo);
     }
@@ -137,6 +160,7 @@ pub(crate) fn detect(
         git_dir: PathBuf::from(git_dir_out.text()),
         log: Vec::new(),
     };
+    repo.ensure_offline_safe()?;
     repo.refresh_info()?;
     Ok(Some(Box::new(repo)))
 }
@@ -145,43 +169,220 @@ pub(crate) fn init(vault_root: &Path, options: &VcsOptions) -> Result<Box<dyn Vc
     let (_, local) = binaries(options);
     let local = local.ok_or_else(|| VcsError::GitBinaryMissing(missing_hint()))?;
     std::fs::create_dir_all(vault_root).map_err(|e| VcsError::Io(e.to_string()))?;
-    let out = Git::new(&local, vault_root).run(&["init", "-q"])?;
+    let out = Git::local(&local, vault_root).run(&["init", "-q"])?;
     if !out.ok {
         return Err(failure(&out, "init"));
     }
     detect(vault_root, options)?.ok_or(VcsError::NotARepo)
 }
 
+fn is_network_path(text: &str) -> bool {
+    // UNC, its device-namespace spelling, and the native NT object-manager spelling are all network
+    // or device addresses on Windows. Reject them on every platform before any filesystem call.
+    text.starts_with(r"\\") || text.starts_with("//") || text.starts_with(r"\??\")
+}
+
+fn local_clone_refusal() -> VcsError {
+    offline_refusal(
+        "local clone path",
+        "clone accepts only existing local paths; use explicit fetch or push for a remote",
+    )
+}
+
+fn discard_new_clone(destination: &Path, existed_before: bool) {
+    if !existed_before {
+        let _ = std::fs::remove_dir_all(destination);
+    }
+}
+
 pub(crate) fn clone_repo(
-    url: &str,
+    source: &str,
     destination: &Path,
     options: &VcsOptions,
 ) -> Result<Box<dyn Vcs>, VcsError> {
+    if is_network_path(source) || is_network_path(&destination.to_string_lossy()) {
+        return Err(local_clone_refusal());
+    }
     let (info_bin, _) = binaries(options);
     let bin = info_bin.ok_or_else(|| VcsError::GitBinaryMissing(missing_hint()))?;
     let parent = destination
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent).map_err(|e| VcsError::Io(e.to_string()))?;
-    let dest = destination.to_string_lossy().into_owned();
-    let out = Git::new(&bin, parent).run(&["clone", "-q", url, &dest])?;
-    if !out.ok {
-        return Err(failure(&out, "clone"));
+    let source = Path::new(source);
+    let source = if source.is_absolute() {
+        source.to_path_buf()
+    } else {
+        parent.join(source)
+    };
+    let source =
+        regolith_markdown_vault_core::canonical_path(&source).map_err(|_| local_clone_refusal())?;
+    if !source.exists() {
+        return Err(local_clone_refusal());
     }
-    detect(destination, options)?.ok_or(VcsError::NotARepo)
+    // A global smudge/process filter is configuration too. Inspect it before Git can check out even
+    // one file, then keep the clone without a checkout until the destination passes the same fence.
+    ensure_git_config_safe(&bin, &source)?;
+    let existed_before = destination.exists();
+    std::fs::create_dir_all(parent).map_err(|e| VcsError::Io(e.to_string()))?;
+    let out = clone_local(&bin, parent, &source, destination)?;
+    if !out.ok {
+        let error = failure(&out, "clone");
+        discard_new_clone(destination, existed_before);
+        return Err(error);
+    }
+    let validated = (|| -> Result<(), VcsError> {
+        ensure_git_config_safe(&bin, destination)?;
+        ensure_no_promisor_pack(&bin, destination)?;
+        let checkout = Git::local(&bin, destination).run(&["checkout", "-q"])?;
+        if !checkout.ok {
+            return Err(failure(&checkout, "checkout"));
+        }
+        Ok(())
+    })();
+    if let Err(error) = validated {
+        discard_new_clone(destination, existed_before);
+        return Err(error);
+    }
+    match detect(destination, options) {
+        Ok(vcs) => vcs.ok_or(VcsError::NotARepo),
+        Err(error) => {
+            discard_new_clone(destination, existed_before);
+            Err(error)
+        }
+    }
+}
+
+/// Inspect the configuration Git will actually use, including global config, includes and worktree
+/// config. This runs before clone checkout as well as before repository operations: a smudge/process
+/// filter runs during checkout, so checking only the newly created repository afterwards is too late.
+fn ensure_git_config_safe(binary: &Path, cwd: &Path) -> Result<(), VcsError> {
+    let out = Git::local(binary, cwd).run(&["config", "--null", "--list"])?;
+    if !out.ok {
+        return Err(failure(&out, "config --list"));
+    }
+    // Prefer the repository-wide extension over an individual remote's marker in the diagnostic;
+    // both mean the same thing, but the extension explains why every promisor remote is unsafe.
+    for record in out
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|r| !r.is_empty())
+    {
+        let Some(separator) = record.iter().position(|byte| *byte == b'\n') else {
+            continue;
+        };
+        let key = String::from_utf8_lossy(&record[..separator]).to_ascii_lowercase();
+        let value = String::from_utf8_lossy(&record[separator + 1..]);
+        if key == "extensions.partialclone" && !value.trim().is_empty() {
+            return Err(offline_refusal(
+                &key,
+                "partial/promisor clones can lazily fetch objects; hydrate with an explicit Git fetch before reopening",
+            ));
+        }
+    }
+    for record in out
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|r| !r.is_empty())
+    {
+        let Some(separator) = record.iter().position(|byte| *byte == b'\n') else {
+            continue;
+        };
+        let key = String::from_utf8_lossy(&record[..separator]).to_ascii_lowercase();
+        let value = String::from_utf8_lossy(&record[separator + 1..]);
+        let nonempty = !value.trim().is_empty();
+        if key.starts_with("filter.")
+            && (key.ends_with(".clean") || key.ends_with(".smudge") || key.ends_with(".process"))
+            && nonempty
+        {
+            return Err(offline_refusal(
+                &key,
+                "custom filter commands are not run; bypassing one could store the wrong bytes",
+            ));
+        }
+        if key.starts_with("merge.") && key.ends_with(".driver") && nonempty {
+            return Err(offline_refusal(
+                &key,
+                "custom merge drivers are not run by offline Regolith",
+            ));
+        }
+        if (key.starts_with("branch.") && key.ends_with(".mergeoptions")) || key == "pull.twohead" {
+            return Err(offline_refusal(
+                &key,
+                "configured merge/pull options can inject command options or select a program",
+            ));
+        }
+        if key.starts_with("remote.")
+            && key.ends_with(".promisor")
+            && !matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "" | "false" | "no" | "off" | "0"
+            )
+        {
+            return Err(offline_refusal(
+                &key,
+                "partial/promisor clones can lazily fetch objects; hydrate with an explicit Git fetch before reopening",
+            ));
+        }
+        if key.starts_with("remote.") && key.ends_with(".partialclonefilter") && nonempty {
+            return Err(offline_refusal(
+                &key,
+                "partial/promisor clones can lazily fetch objects; hydrate with an explicit Git fetch before reopening",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A promisor marker can remain after its remote configuration has been removed. Ask Git for the
+/// object path so linked worktrees and separate git directories use the right pack folder.
+fn ensure_no_promisor_pack(binary: &Path, root: &Path) -> Result<(), VcsError> {
+    let out = Git::local(binary, root).run(&["rev-parse", "--git-path", "objects/pack"])?;
+    if !out.ok {
+        return Err(failure(&out, "rev-parse --git-path objects/pack"));
+    }
+    let pack = PathBuf::from(out.text());
+    let pack = if pack.is_absolute() {
+        pack
+    } else {
+        root.join(pack)
+    };
+    match std::fs::read_dir(&pack) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry.map_err(|e| VcsError::Io(e.to_string()))?;
+                if entry.file_name().to_string_lossy().ends_with(".promisor") {
+                    return Err(offline_refusal(
+                        "objects/pack promisor marker",
+                        "partial/promisor clones can lazily fetch objects; hydrate with an explicit Git fetch before reopening",
+                    ));
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(VcsError::Io(e.to_string())),
+    }
+    Ok(())
 }
 
 impl Repo {
     fn git(&self) -> Git<'_> {
-        Git::new(&self.local, &self.info.root)
+        Git::local(&self.local, &self.info.root)
     }
 
-    fn net_git(&self) -> Result<Git<'_>, VcsError> {
+    fn net_git(&self) -> Result<RemoteGit<'_>, VcsError> {
         match &self.info.git_binary {
-            Some(b) => Ok(Git::new(b, &self.info.root)),
+            Some(b) => Ok(Git::remote(b, &self.info.root)),
             None => Err(VcsError::GitBinaryMissing(missing_hint())),
         }
+    }
+
+    /// Refuse repository features whose configured programs or lazy object fetches cannot be made
+    /// safe without changing the bytes Regolith would store (REQ-OFF-1, D185). Git resolves includes,
+    /// worktree config and boolean values for us; the error names keys, never configured values.
+    fn ensure_offline_safe(&self) -> Result<(), VcsError> {
+        ensure_git_config_safe(&self.local, &self.info.root)?;
+        ensure_no_promisor_pack(&self.local, &self.info.root)
     }
 
     fn hidden_ref(&self) -> String {
@@ -392,10 +593,11 @@ impl Repo {
     }
 
     fn record(&mut self, args: &str, out: &Out) {
-        self.log.push(format!("$ git {args}"));
+        self.log
+            .push(format!("$ git {}", redact_git_diagnostics(args)));
         for line in out.stderr.lines().chain(out.text().lines()) {
             if !line.trim().is_empty() {
-                self.log.push(line.to_string());
+                self.log.push(redact_git_diagnostics(line));
             }
         }
     }
@@ -454,12 +656,17 @@ impl Repo {
         Ok((ahead, behind))
     }
 
-    /// Run a git command that talks to a remote. A transient network failure is tried again, up to `NET_ATTEMPTS`
-    /// tries, with `NET_RETRY_DELAY` between two tries (D105). Other failures return at once.
-    fn net(&mut self, args: &[&str]) -> Result<Out, VcsError> {
+    /// Run one explicit remote operation. A transient network failure is tried again, up to
+    /// `NET_ATTEMPTS` tries, with `NET_RETRY_DELAY` between two tries (D105). Other failures return at
+    /// once. Merge and rebase are local operations and never use this helper (D185).
+    fn net(&mut self, operation: NetworkCommand, args: &[&str]) -> Result<Out, VcsError> {
         let mut attempt = 1;
         loop {
-            let out = self.net_git()?.env("LC_ALL", "C").run(args)?;
+            let remote = self.net_git()?;
+            let out = match operation {
+                NetworkCommand::Fetch => remote.fetch(args),
+                NetworkCommand::Push => remote.push(args),
+            }?;
             self.record(
                 &format!("{} (try {attempt} of {NET_ATTEMPTS})", args.join(" ")),
                 &out,
@@ -473,12 +680,13 @@ impl Repo {
     }
 
     fn push_branch(&mut self, remote: &str) -> Result<(), VcsError> {
+        let remote = remote_name(remote)?;
         let Some(branch) = self.info.branch.clone() else {
             return Err(VcsError::Git(
                 "HEAD is detached; there is no branch to push".to_string(),
             ));
         };
-        let out = self.net(&["push", "-q", remote, &branch])?;
+        let out = self.net(NetworkCommand::Push, &["push", "-q", "--", remote, &branch])?;
         if out.ok {
             Ok(())
         } else {
@@ -575,6 +783,7 @@ impl Vcs for Repo {
     }
 
     fn snapshot(&mut self, request: &SnapshotRequest) -> Result<SnapshotResult, VcsError> {
+        self.ensure_offline_safe()?;
         let reference = self.hidden_ref();
         let prev = self.rev(&format!("{reference}^{{commit}}"))?;
         let (tree, examined, full) =
@@ -885,6 +1094,7 @@ impl Vcs for Repo {
     }
 
     fn status(&self) -> Result<Vec<FileStatus>, VcsError> {
+        self.ensure_offline_safe()?;
         let out = self
             .git()
             .run(&["status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
@@ -1021,6 +1231,8 @@ impl Vcs for Repo {
     }
 
     fn sync(&mut self, options: &SyncOptions) -> Result<SyncReport, VcsError> {
+        let remote = remote_name(&options.remote)?;
+        self.ensure_offline_safe()?;
         let _ = self.net_git()?;
         if self.in_merge() || !self.conflict_paths()?.is_empty() {
             return Err(VcsError::Unresolved);
@@ -1038,17 +1250,17 @@ impl Vcs for Repo {
             diverged: false,
             conflicts: Vec::new(),
         };
-        let fetch = self.net(&["fetch", "-q", &options.remote])?;
+        let fetch = self.net(NetworkCommand::Fetch, &["fetch", "-q", "--", remote])?;
         if !fetch.ok {
             return Err(failure(&fetch, "fetch"));
         }
         report.fetched = true;
         self.refresh_info()?;
-        let upstream = self.upstream_ref(&options.remote)?;
+        let upstream = self.upstream_ref(remote)?;
         if let Some(up) = &upstream {
             let (ahead, behind) = self.counts(up)?;
             if behind > 0 && ahead == 0 {
-                let out = self.net(&["merge", "-q", "--ff-only", up])?;
+                let out = self.git().run(&["merge", "-q", "--ff-only", up])?;
                 if !out.ok {
                     return Err(failure(&out, "merge"));
                 }
@@ -1060,7 +1272,7 @@ impl Vcs for Repo {
                         return Ok(report);
                     }
                     SyncStrategy::Merge => {
-                        let out = self.net(&["merge", "-q", "--no-edit", up])?;
+                        let out = self.git().run(&["merge", "-q", "--no-edit", up])?;
                         if !out.ok {
                             let conflicts = self.conflict_paths()?;
                             if conflicts.is_empty() {
@@ -1079,10 +1291,10 @@ impl Vcs for Repo {
                         report.integration = Integration::Merge;
                     }
                     SyncStrategy::Rebase => {
-                        let out = self.net(&["rebase", "-q", up])?;
+                        let out = self.git().run(&["rebase", "-q", up])?;
                         if !out.ok {
                             let conflicts = self.conflict_paths()?;
-                            let _ = self.net(&["rebase", "--abort"])?;
+                            let _ = self.git().run(&["rebase", "--abort"])?;
                             report.diverged = true;
                             report.conflicts = conflicts;
                             self.refresh_info()?;
@@ -1100,7 +1312,7 @@ impl Vcs for Repo {
                 None => self.info.head.is_some(),
             };
             if needs_push {
-                self.push_branch(&options.remote)?;
+                self.push_branch(remote)?;
                 report.pushed = true;
             }
         }
@@ -1128,6 +1340,7 @@ impl Vcs for Repo {
     }
 
     fn resolve_conflict(&mut self, path: &VaultPath, resolved: &[u8]) -> Result<(), VcsError> {
+        self.ensure_offline_safe()?;
         let rp = self.repo_path(path);
         std::fs::write(self.info.root.join(&rp), resolved)
             .map_err(|e| VcsError::Io(e.to_string()))?;
@@ -1144,6 +1357,7 @@ impl Vcs for Repo {
         message: Option<&str>,
         push: bool,
     ) -> Result<SyncReport, VcsError> {
+        self.ensure_offline_safe()?;
         if !self.conflict_paths()?.is_empty() {
             return Err(VcsError::Unresolved);
         }
@@ -1185,9 +1399,10 @@ impl Vcs for Repo {
     }
 
     fn push_snapshots(&mut self, remote: &str) -> Result<(), VcsError> {
+        let remote = remote_name(remote)?;
         let r = self.hidden_ref();
         let spec = format!("{r}:{r}");
-        let out = self.net(&["push", "-q", remote, &spec])?;
+        let out = self.net(NetworkCommand::Push, &["push", "-q", "--", remote, &spec])?;
         if out.ok {
             Ok(())
         } else {

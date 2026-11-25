@@ -7,8 +7,8 @@
 //! `regolith [FOLDER] [--dark] [--new-window] [--log-dir DIR]` opens the window on a folder (the current folder by default).
 //! Every run writes its own log file (keys, actions, clicks, opens, saves, errors) to the `Logs` folder in
 //! the repository root (see `repo_logs`); the path is printed when the window opens. The
-//! window is an opt-in build: `cargo run -p regolith-markdown-app --features window`. Without that
-//! feature the binary is headless, so the test suite needs no graphics libraries (INV-ARCH-1).
+//! window is the default build (D183): `cargo run -p regolith-markdown-app`. An explicitly headless
+//! binary remains available with `--no-default-features` for library/test builds (INV-ARCH-1).
 
 #[cfg(feature = "window")]
 use std::path::Path;
@@ -119,7 +119,7 @@ fn main() {
 
     #[cfg(not(feature = "window"))]
     println!(
-        "Regolith {} was built without the window. Rebuild with `--features window` to open {}.",
+        "Regolith {} was built without the window. Run `cargo run -p regolith-markdown-app` to open {}.",
         env!("CARGO_PKG_VERSION"),
         root.display()
     );

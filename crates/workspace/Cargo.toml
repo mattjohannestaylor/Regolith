@@ -14,5 +14,10 @@ regolith-markdown-index = { path = "../index" }
 regolith-markdown-vcs = { path = "../vcs" }
 regolith-markdown-media = { path = "../media" }
 
+# D184: stable Windows AF_UNIX. Rust's std::os::windows::net socket API is still nightly-only;
+# uds_windows 1.2.1 is MIT-licensed and provides the same listener/stream surface used below.
+[target.'cfg(windows)'.dependencies]
+uds_windows = "1.2.1"
+
 [dev-dependencies]
 regolith-markdown-testkit = { path = "../testkit" }

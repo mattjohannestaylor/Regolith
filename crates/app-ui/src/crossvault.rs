@@ -37,6 +37,11 @@ pub fn resolve_file_link(from_note: &Path, target: &str) -> Option<PathBuf> {
     if text.is_empty() || text.starts_with("http:") || text.starts_with("mailto:") {
         return None;
     }
+    // D184 / REQ-OFF-1: UNC and device-namespace paths are network filesystem addresses on Windows.
+    // Reject both spellings on every platform before `is_file` can contact SMB or another provider.
+    if text.starts_with(r"\\") || text.starts_with("//") {
+        return None;
+    }
     let candidate = PathBuf::from(text);
     let mut path = if candidate.is_absolute() {
         candidate

@@ -13,6 +13,13 @@ app logs under `Logs/`. Work is still in progress: the remaining items of the fi
 `progress.md`. **Do not treat the GUI as accepted until the owner has reviewed the evidence and
 signed off.** Historical "there is no application yet" wording in older documents is stale.
 
+## Offline operation
+
+Normal local use makes **zero network connections**. Single-instance handoff uses a private local Unix-domain
+socket on Linux and Windows, not a TCP/loopback connection, so it does not trigger a network firewall prompt.
+Web and email links are shown but never opened in an external application. The only remote-network operations
+are Git `fetch` and `push` when you explicitly invoke them (D184, REQ-OFF-1).
+
 ## Platforms
 Linux is the first target (Wayland and X11), developed and tested on Fedora 44 KDE. Windows 11 is the
 second target and is not promised for the first release. **macOS is not supported at all**: it is not
@@ -33,6 +40,7 @@ CHANGELOG.md                 release notes with decisions attached to each chang
 progress.md                  live work log for the 31-item fix ticket
 AGENTS.md                    context file for people and coding tools
 crates/                      21 crates (short directory names; packages are regolith-markdown-<name>)
+third_party/                 pinned upstream dependencies with Regolith patches and provenance
 fixtures/                    test inputs; f6-roundtrip/ is the committed corpus
 docs/                        bakeoff/ evidence/ user/ contributor/
 scripts/                     check_arch.py, check-licenses.sh, x11_capture.py, gen_icons.py, gen_notices.py
@@ -42,9 +50,9 @@ packaging/linux/             desktop entry, deb/rpm/AppImage/Nix recipes and the
 ```
 
 ## Build
-Needs Rust 1.85 or newer (`rust-version` in `Cargo.toml`; developed with 1.91).
+Needs Rust 1.94 or newer (`rust-version` in `Cargo.toml`; developed with 1.100).
 ```
-cargo build --release -p regolith-markdown-app --features window
+cargo build --release -p regolith-markdown-app
 cargo check --workspace --all-features
 cargo test --workspace --lib
 python3 scripts/check_arch.py
@@ -60,6 +68,8 @@ the deliberately failing acceptance stubs from real failures and build errors.
 The window needs a vault directory and PDFium for PDF pages:
 ```
 export REGOLITH_PDFIUM=/path/to/libpdfium.so
+cargo run -p regolith-markdown-app -- /path/to/your/vault
+# Or run the built binary:
 target/release/regolith /path/to/your/vault
 ```
 See `docs/user/` for the editor, blocks, panels and keyboard shortcuts.

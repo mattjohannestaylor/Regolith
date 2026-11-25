@@ -35,7 +35,8 @@ copy** then writes the filled document to a real new PDF.
 
 PDF viewing and editing require the PDFium library. If it is not available the tab says plainly
 that the app is broken and why; it does not silently switch to a less capable renderer. Passwords
-and failed documents show an explanatory message rather than a blank page.
+and failed documents show an explanatory message rather than a blank page. Internal PDF links jump
+within the document; external web and email links are disabled in offline mode (D184).
 
 ## Attachments
 Clicking a non-markdown file in the file tree opens it in its own attachment tab. Images (PNG,
@@ -68,7 +69,8 @@ webview, and no bundled draw.io icon, stencil or template assets. Open them with
   and **Export PNG** are available.
 - **Excalidraw** opens the real `gpui-excalidraw` editor as a standalone tab (D161, D179): its own
   tools, selection, undo history and hand-drawn canvas, plus **Save .excalidraw**, **Export SVG** and
-  **Export PNG**. A saved `.excalidraw` file reopens from the vault as the same editable tab; saving writes
+  **Export PNG**. Its online Sign up action is removed from Regolith's offline build (D184). A saved
+  `.excalidraw` file reopens from the vault as the same editable tab; saving writes
   back to that file and exports use its stem, while a new scene gets a fresh, collision-free name. A
   `.excalidraw` fence inside a note is still drawn as a native SVG card (D165).
 - **draw.io** files open as standalone tabs drawn from their own vector data, with the same export

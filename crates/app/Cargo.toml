@@ -12,9 +12,9 @@ name = "regolith"
 path = "src/main.rs"
 
 [features]
-# `cargo run -p regolith-markdown-app --features window` opens the window; without it the binary
-# stays headless so `cargo test --workspace` needs no graphics libraries.
-default = []
+# D183: the shipped application is a GUI app, so its default build opens the window. Headless
+# library/test builds remain available explicitly with `--no-default-features`.
+default = ["window"]
 window = ["regolith-markdown-app-ui/window"]
 
 [dependencies]

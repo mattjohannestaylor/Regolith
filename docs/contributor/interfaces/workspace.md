@@ -1,9 +1,9 @@
 # workspace contract
 
-Requirements: REQ-WIN-1 to 10, REQ-DAILY-3, REQ-TPL-1 and 3, and the session-level parts of REQ-VLT-5
-(three-way merge for a dirty buffer) and REQ-VLT-7 (snapshot before a bulk rename). Invariants:
+Requirements: REQ-WIN-1 to 10, REQ-OFF-1, REQ-DAILY-3, REQ-TPL-1 and 3, and the session-level parts of
+REQ-VLT-5 (three-way merge for a dirty buffer) and REQ-VLT-7 (snapshot before a bulk rename). Invariants:
 INV-NOWRITE. Code: `crates/workspace/src/contract.rs`. Tests: `crates/workspace/tests/acceptance.rs`.
-Decision: D49.
+Decisions: D49, D184, D185.
 
 ## What it is
 
@@ -15,8 +15,12 @@ watcher, index, git service, documents. A window is only a presentation of a ses
 same events in the same order, and a rename is one `BulkApplied` event (REQ-WIN-8).
 
 Nothing here opens a window. `app-ui` attaches real windows to the handles. Time is a `Clock` trait
-so midnight rollover is testable. Single-instance handoff (REQ-WIN-4) uses a local endpoint in the
-runtime directory, never in a vault.
+so midnight rollover is testable. Single-instance handoff (REQ-WIN-4, D184) uses a private Unix-domain
+socket in the runtime directory, never in a vault and never a TCP/IP socket. Linux and Windows both use
+AF_UNIX (the stable MIT-licensed `uds_windows` crate on Windows); explicit Git `fetch`/`push` is the
+only remote-network feature. Acquisition and cleanup share an inter-process file lock, socket paths
+above the 107-byte AF_UNIX limit are refused, and an overlong system runtime path falls back to the
+shorter private per-user directory.
 
 ## Decisions `[A]`
 
@@ -36,6 +40,10 @@ runtime directory, never in a vault.
   the platform state directory. Unknown keys in `state.toml` are ignored.
 - **Contract change D49**: `editor-core` re-exports the buffer types and `Editor` gains `to_bytes`,
   `is_dirty`, `mark_saved`, `reload`; `vault-core::Vault::save` creates missing parent folders `[A]`.
+- **Unsafe Git after opening** (D185): every session-owned VCS failure uses one refusal path. An
+  `OfflinePolicyRefusal` disables the service, emits one `VcsRefused`, and returns the typed error;
+  editing and saving remain available. This covers due snapshots, release, image batches, rename and
+  restore.
 
 ## What the tests exercise
 

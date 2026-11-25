@@ -226,6 +226,41 @@ be checked against them.
   `cargo deny` needs no new entry; architecture and licence checks still pass. Final evidence is curated in
   `Logs/review/features/commitmono/`: 1411 passed, 6 pending stubs, 0 real failures, 0 build errors, and the complete
   serialized real-window suite passes **67 passed, 0 failed** with CommitMono.
+- Decision D182 (owner, 2026-11-25): use `debug = "line-tables-only"` for `[profile.dev]` and limit Cargo to two
+  concurrent compile jobs. These are build-configuration changes only: they keep useful line-table backtraces while
+  reducing debug information and local build pressure.
+- Decision D183 (owner, 2026-11-25): the default build of the GUI application must include the GUI. This supersedes
+  D55's default-off choice for the `app` package: `default = ["window"]`, so `cargo run --bin regolith` opens the
+  window. Direct library builds remain headless, and an explicitly headless app build is still available with
+  `--no-default-features`. A build-contract regression test guards the default.
+- Decision D184 (owner, 2026-11-25): normal operation of this offline Markdown editor must make **zero network
+  connections**. Remove TCP/loopback from the REQ-WIN-4 single-instance handoff and use a private local Unix-domain
+  socket on Linux and Windows instead. The lock file keeps its 128-bit token on line 2; line 1 becomes the local
+  transport marker, and the socket path is derived from the lock path. Acquisition and cleanup share a stable
+  inter-process file lock so simultaneous first launches or a replacement cannot publish over or unlink each other;
+  overlong AF_UNIX paths are refused and an overlong system runtime directory uses the shorter private fallback.
+  Explicitly invoked Git `fetch` and `push`
+  remain the only remote-network features. The guarantee also covers external note/PDF URL handlers, the embedded
+  Excalidraw sign-up action, and implicit network access from local Git commands (lazy fetches, hooks and filters).
+  `gpui-excalidraw` 0.1.9 is pinned to a local copy under `third_party/`; its only functional change removes the
+  welcome screen's `xdg-open https://excalidraw.com` Sign up row. The real editor required by D161/D179, its assets
+  and exporters are unchanged, its MIT licence is retained, and provenance is recorded beside the source. Windows adds
+  the MIT-licensed `uds_windows` 1.2.1 dependency because Rust's standard Windows AF_UNIX socket API is still
+  nightly-only; it supplies the same listener/stream surface without enabling a nightly feature. This supersedes D104's firewall-prompt rationale for the handoff;
+  the five-attempt, five-second-spacing policy remains for transient local IPC failures, but no handoff path creates
+  a TCP/IP socket or asks a firewall for network access. New requirement: **REQ-OFF-1**, normal operation creates no
+  network connection.
+- Decision D185 (agent, 2026-11-25, to enforce owner decision D184): keep local VCS operations on the Git CLI and
+  harden that runner instead of migrating them to libgit2. D6 described a libgit2/local-CLI split that was never
+  implemented: `crates/vcs` has no `git2` dependency and every operation already uses the binary. Local commands
+  disable lazy fetches, hooks, fsmonitor, automatic maintenance, submodule recursion, external diff/textconv and
+  signing. Inherited repository/config/helper/trace environment overrides are removed; custom filters, merge
+  drivers, `branch.*.mergeOptions`, `pull.twohead` and promisor repositories are refused rather than bypassed in a
+  way that could change a command or store the wrong bytes. Only explicit `fetch` and `push` use the remote runner.
+  `clone_repo` remains for local on-disk repositories only: it rejects UNC/device paths, checks source and destination
+  configuration before checkout, and uses `--no-checkout` until validation succeeds. URL credentials and sensitive
+  query values are redacted from errors and logs. `workspace` reports every session-owned refusal once and keeps
+  editing available. The owner should review this supersession of D6's implementation split.
 
 ## 0.4.0 - 2026-11-22
 

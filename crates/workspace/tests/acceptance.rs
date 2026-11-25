@@ -14,7 +14,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use regolith_markdown_editor_core::{Origin, Selection, Transaction};
@@ -23,7 +23,7 @@ use regolith_markdown_testkit::tempdir::{TempDir, tree_digest};
 use regolith_markdown_vault_core::{
     CivilDate, CivilDateTime, DailySettings, DayDirection, VaultError, VaultPath,
 };
-use regolith_markdown_vcs::{CommitId, SnapshotTrigger};
+use regolith_markdown_vcs::{CommitId, SnapshotTrigger, VcsError};
 use regolith_markdown_workspace::{
     BulkKind, CalloutFold, Clock, ConflictChoice, EventSeq, Geometry, Instance, InstanceOptions,
     LaunchRequest, Merge3, NoteFolds, OpenedWindow, PaneLayout, PaneNode, SaveResult, Session,
@@ -324,6 +324,32 @@ fn req_win_4_a_second_launch_is_handed_to_the_running_instance() {
         Instance::Primary(p) => p,
         Instance::Forwarded => panic!("nothing was running, so the first launch is the instance"),
     };
+    let lock = runtime
+        .path()
+        .join(format!("{}.lock", endpoint_name("alice")));
+    let lock_text = std::fs::read_to_string(&lock).expect("read the local endpoint marker");
+    assert_eq!(
+        lock_text.lines().next(),
+        Some("local"),
+        "single-instance handoff is local IPC, not TCP: {lock_text:?}"
+    );
+    assert_eq!(
+        lock_text.lines().nth(1).map(str::len),
+        Some(32),
+        "the secret stays on line 2: {lock_text:?}"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        let socket = lock.with_extension("sock");
+        assert!(
+            std::fs::metadata(&socket)
+                .expect("local socket exists")
+                .file_type()
+                .is_socket(),
+            "the handoff endpoint is a Unix-domain socket"
+        );
+    }
     let second = LaunchRequest {
         vault: Some(canonical),
         new_window: true,
@@ -345,6 +371,204 @@ fn req_win_4_a_second_launch_is_handed_to_the_running_instance() {
         tree_digest(vault.path()).expect("digest"),
         before,
         "no lock file in the vault (INV-NOWRITE)"
+    );
+}
+
+#[test]
+fn req_win_4_concurrent_first_launches_create_exactly_one_primary() {
+    let runtime = TempDir::new("runtime-race").expect("temp dir");
+    make_private(runtime.path());
+    let options = InstanceOptions {
+        runtime_dir: runtime.path().to_path_buf(),
+        user: "alice".to_string(),
+    };
+    let request = LaunchRequest {
+        vault: None,
+        new_window: false,
+    };
+    const LAUNCHES: usize = 6;
+    let start = Arc::new(Barrier::new(LAUNCHES + 1));
+    let release = Arc::new(Barrier::new(LAUNCHES + 1));
+    let (sender, receiver) = mpsc::channel();
+    std::thread::scope(|scope| {
+        for _ in 0..LAUNCHES {
+            let options = options.clone();
+            let request = request.clone();
+            let start = Arc::clone(&start);
+            let release = Arc::clone(&release);
+            let sender = sender.clone();
+            scope.spawn(move || {
+                start.wait();
+                let instance = acquire_instance(&options, &request);
+                let outcome = match &instance {
+                    Ok(Instance::Primary(_)) => "primary".to_string(),
+                    Ok(Instance::Forwarded) => "forwarded".to_string(),
+                    Err(error) => format!("error: {error:?}"),
+                };
+                sender.send(outcome).expect("report outcome");
+                // Keep every primary alive until all launches have made their decision.
+                release.wait();
+                drop(instance);
+            });
+        }
+        start.wait();
+        let outcomes: Vec<_> = (0..LAUNCHES)
+            .map(|_| {
+                receiver
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("every launch decides")
+            })
+            .collect();
+        release.wait();
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|outcome| *outcome == "primary")
+                .count(),
+            1,
+            "one and only one launch owns the listener: {outcomes:?}"
+        );
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|outcome| *outcome == "forwarded")
+                .count(),
+            LAUNCHES - 1,
+            "every other launch is handed to it: {outcomes:?}"
+        );
+    });
+    let endpoint = endpoint_name("alice");
+    assert!(!runtime.path().join(format!("{endpoint}.lock")).exists());
+    assert!(!runtime.path().join(format!("{endpoint}.sock")).exists());
+}
+
+#[test]
+fn req_win_4_cleanup_is_serialized_with_replacement() {
+    let runtime = TempDir::new("runtime-cleanup").expect("temp dir");
+    make_private(runtime.path());
+    let options = InstanceOptions {
+        runtime_dir: runtime.path().to_path_buf(),
+        user: "alice".to_string(),
+    };
+    let request = LaunchRequest {
+        vault: None,
+        new_window: false,
+    };
+    let endpoint = endpoint_name("alice");
+    let lock = runtime.path().join(format!("{endpoint}.lock"));
+    let socket = runtime.path().join(format!("{endpoint}.sock"));
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let (drop_tx, drop_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let instance = acquire_instance(&options, &request).expect("acquire");
+            assert!(matches!(instance, Instance::Primary(_)));
+            ready_tx.send(()).expect("primary ready");
+            drop_rx.recv().expect("drop the primary");
+            drop(instance);
+            done_tx.send(()).expect("cleanup done");
+        });
+        ready_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("ready");
+        // Hold the same inter-process lock that acquisition and cleanup use. The old primary must not
+        // remove its files while a replacement can be between its check and its unlink.
+        let acquisition = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(runtime.path().join(format!("{endpoint}.acquire")))
+            .expect("acquisition lock file");
+        acquisition.lock().expect("hold acquisition lock");
+        drop_tx.send(()).expect("request cleanup");
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(250)).is_err(),
+            "cleanup must wait for the acquisition lock"
+        );
+        assert!(
+            lock.exists() && socket.exists(),
+            "files remain while locked"
+        );
+        acquisition.unlock().expect("release acquisition lock");
+        done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("cleanup finishes after unlock");
+    });
+    assert!(
+        !lock.exists() && !socket.exists(),
+        "owned files are removed"
+    );
+}
+
+#[test]
+fn req_win_4_an_overlong_socket_path_is_refused_before_binding() {
+    let temp = TempDir::new("runtime-long").expect("temp dir");
+    let runtime = temp.path().join("r".repeat(120));
+    std::fs::create_dir_all(&runtime).expect("long runtime directory");
+    make_private(&runtime);
+    let options = InstanceOptions {
+        runtime_dir: runtime,
+        user: "alice".to_string(),
+    };
+    match acquire_instance(
+        &options,
+        &LaunchRequest {
+            vault: None,
+            new_window: false,
+        },
+    ) {
+        Err(WorkspaceError::Ipc(message)) => {
+            assert!(
+                message.contains("socket path"),
+                "clear diagnosis: {message}"
+            );
+        }
+        _ => panic!("an overlong AF_UNIX path must be refused before bind"),
+    }
+    let endpoint = endpoint_name("alice");
+    assert!(
+        !temp
+            .path()
+            .join("r".repeat(120))
+            .join(format!("{endpoint}.sock"))
+            .exists()
+    );
+}
+
+#[test]
+fn req_win_4d_single_instance_handoff_uses_no_tcp_socket_api() {
+    let source = include_str!("../src/instance.rs");
+    for forbidden in [
+        "std::net",
+        "TcpListener",
+        "TcpStream",
+        "UdpSocket",
+        "SocketAddr",
+    ] {
+        assert!(
+            !source.contains(forbidden),
+            "the offline single-instance handoff must not use {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn req_win_4d_windows_uses_a_stable_unix_socket_dependency() {
+    let source = include_str!("../src/instance.rs");
+    assert!(
+        !source.contains("std::os::windows::net"),
+        "the standard Windows AF_UNIX API is nightly-only; stable builds use uds_windows"
+    );
+    assert!(
+        !source.contains("windows_unix_domain_sockets"),
+        "Regolith does not require a nightly feature"
+    );
+    let manifest = include_str!("../Cargo.toml");
+    assert!(
+        manifest.contains("uds_windows = \"1.2.1\""),
+        "the Windows target declares the stable MIT-licensed AF_UNIX implementation"
     );
 }
 
@@ -1208,6 +1432,116 @@ fn req_win_8_restore_replaces_the_buffer_in_one_undoable_step_after_a_snapshot()
             .iter()
             .any(|ev| matches!(ev, SessionEvent::BulkApplied(BulkKind::Restore { .. })))
     );
+}
+
+// ---- REQ-OFF-1 / D185: unsafe Git configuration never blocks note editing -------------------------
+
+#[test]
+fn req_off_1_an_unsafe_git_repository_still_opens_for_editing_and_reports_the_refusal() {
+    let mut e = env();
+    let dir = git_vault(&[("a.md", "one\n")]);
+    git(
+        dir.path(),
+        &["config", "filter.marker.clean", "program-that-must-not-run"],
+    );
+    dir.write(".gitattributes", b"*.md filter=marker\n")
+        .expect("attributes");
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    assert!(s.vcs().is_none(), "the unsafe repository is not used");
+    assert!(events(&*s).into_iter().any(|event| {
+        matches!(
+            event,
+            SessionEvent::VcsRefused(VcsError::OfflinePolicyRefusal(message))
+                if message.contains("filter.marker.clean")
+        )
+    }));
+    let doc = s.open_document(&vp("a.md")).expect("open note");
+    let view = s.attach_view(w.window, doc).expect("view");
+    insert(s, view, 0, "edited ");
+    assert_eq!(s.save(doc), Ok(SaveResult::Saved));
+    assert_eq!(dir.read("a.md").expect("read"), b"edited one\n");
+}
+
+#[test]
+fn req_off_1_a_repository_that_becomes_unsafe_reports_once_and_keeps_editing() {
+    let mut e = env();
+    let dir = git_vault(&[("a.md", "one\n")]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open note");
+    let view = s.attach_view(w.window, doc).expect("view");
+    insert(s, view, 0, "draft ");
+    assert!(s.run_due_snapshots(0).expect("not due").is_empty());
+    git(
+        dir.path(),
+        &["config", "filter.marker.clean", "program-that-must-not-run"],
+    );
+    dir.write(".gitattributes", b"*.md filter=marker\n")
+        .expect("attributes");
+    assert!(matches!(
+        s.run_due_snapshots(20_001),
+        Err(WorkspaceError::Vcs(VcsError::OfflinePolicyRefusal(_)))
+    ));
+    assert!(s.vcs().is_none(), "the unsafe service is disabled");
+    assert_eq!(
+        events(&*s)
+            .into_iter()
+            .filter(|event| matches!(event, SessionEvent::VcsRefused(_)))
+            .count(),
+        1
+    );
+    assert!(s.run_due_snapshots(40_002).expect("no retry").is_empty());
+    insert(s, view, 0, "still editable ");
+    assert_eq!(s.save(doc), Ok(SaveResult::Saved));
+}
+
+#[test]
+fn req_off_1_bulk_operation_refusals_are_reported_once_and_keep_editing() {
+    for operation in ["rename", "restore", "image batch"] {
+        let mut e = env();
+        let dir = git_vault(&[("a.md", "one\n")]);
+        let commit = CommitId(git(dir.path(), &["rev-parse", "HEAD"]));
+        let w = open(&mut e, &dir);
+        let s = sess(&mut *e.ws, w.session);
+        let doc = s.open_document(&vp("a.md")).expect("open note");
+        let view = s.attach_view(w.window, doc).expect("view");
+        git(
+            dir.path(),
+            &["config", "filter.marker.clean", "program-that-must-not-run"],
+        );
+        dir.write(".gitattributes", b"*.md filter=marker\n")
+            .expect("attributes");
+        let refused = match operation {
+            "rename" => matches!(
+                s.rename(&vp("a.md"), &vp("b.md")),
+                Err(WorkspaceError::Vcs(VcsError::OfflinePolicyRefusal(_)))
+            ),
+            "restore" => matches!(
+                s.restore(view, &commit),
+                Err(WorkspaceError::Vcs(VcsError::OfflinePolicyRefusal(_)))
+            ),
+            "image batch" => matches!(
+                s.image_batch(&regolith_markdown_media::BatchOp::Convert(
+                    regolith_markdown_media::RasterFormat::Png
+                )),
+                Err(WorkspaceError::Vcs(VcsError::OfflinePolicyRefusal(_)))
+            ),
+            other => panic!("unknown operation {other}"),
+        };
+        assert!(refused, "{operation} reports the typed refusal");
+        assert!(s.vcs().is_none(), "{operation} disables the unsafe service");
+        assert_eq!(
+            events(&*s)
+                .into_iter()
+                .filter(|event| matches!(event, SessionEvent::VcsRefused(_)))
+                .count(),
+            1,
+            "{operation} emits one shared refusal"
+        );
+        insert(s, view, 0, "still editable ");
+        assert_eq!(s.save(doc), Ok(SaveResult::Saved));
+    }
 }
 
 // ---- REQ-WIN-9 and AC-WIN-4: git triggers are per vault -----------------------------------------

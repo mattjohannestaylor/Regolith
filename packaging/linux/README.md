@@ -35,10 +35,10 @@ Common (run all commands from the repository root):
 Per format: `dpkg`/`dpkg-deb` for deb; `rpm-build`, `librsvg2-tools` and `pkgconf-pkg-config` for rpm; `appimagetool`
 on `PATH` for AppImage; Nix with flakes enabled for the flake.
 
-The window binary needs the `window` feature (it is empty by default; see `crates/app/Cargo.toml`). Prepare it once:
+The application enables its `window` feature by default (D183; see `crates/app/Cargo.toml`). Prepare it once:
 
 ```
-cargo build --release -p regolith-markdown-app --features window
+cargo build --release -p regolith-markdown-app
 python3 scripts/gen_icons.py
 python3 scripts/gen_notices.py
 ```

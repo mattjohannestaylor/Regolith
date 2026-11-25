@@ -7,13 +7,20 @@ Read this file, then `AGENTS.md`.
 and the results are recorded in `CHANGELOG.md` under 0.4.0. Statements saying "written, not compiled (D54)" in the
 sections below are historical; they do not describe the current tree.
 
-## Current state (2026-11-24): start here
+## Current state (2026-11-25): start here
 
-Everything that can be done in this environment is done and verified. The sections below are a chronological record;
-their "What to do next" and "Open items" sections describe older states and are **superseded by this section**.
+The D184 network-removal change is implemented and its targeted checks pass; the final full verification block is
+next. The sections below are a chronological record; their "What to do next" and "Open items" sections describe
+older states and are **superseded by this section**.
 
-- All owner decisions through **D181** are implemented, tested and recorded inline in `CHANGELOG.md` under
-  "Unreleased". Print, PDF editing (1-based edit pages), the three note modes, colour control, grouped PDF toolbar,
+- All owner decisions through **D184** and enforcement decision **D185** are implemented and recorded inline in
+  `CHANGELOG.md` under "Unreleased". The app's default build now includes the GUI (D183); `--no-default-features` is
+  the explicit headless escape hatch. Normal operation now makes zero network connections (D184): REQ-WIN-4 uses a
+  private Unix-domain socket on Linux and Windows, and only explicitly invoked Git `fetch`/`push` can contact a
+  remote. D185 keeps local VCS work on the hardened Git CLI, refuses unsafe filters/merge options/promisor clones,
+  strips inherited Git redirects, limits clone to validated local paths, redacts remote URL secrets, and reports
+  refusals without disabling note editing. Print, PDF editing (1-based edit
+  pages), the three note modes, colour control, grouped PDF toolbar,
   Mermaid editor, the real `gpui-excalidraw` standalone tab, cross-vault links, JPEG XL for raster photographs,
   CommitMonoV143 across UI/prose/code/print, and the tinted Obsidian/TUI themes are all in the tree. D180 is the
   second QC/GUI audit order; D181 is the font and visual-language order. `progress.md` holds the plan, findings and
@@ -26,7 +33,9 @@ their "What to do next" and "Open items" sections describe older states and are 
   failed test passed on immediate targeted rerun, and the harness now separates press/release edges. Raw
   screenshots and app logs remain in `Logs/unlogged/x11-screenshots-*/`. OCR prints `NOT RUN` without the opt-in
   `ocrs` models — a skip, not a pass.
-- The working tree is clean; all D180/D181 code and evidence is committed. Nothing is pushed.
+- D180/D181 code and evidence is committed. The D182/D183/D184/D185 changes are in the working tree and not pushed;
+  final full verification and commit are still pending for them. Windows AF_UNIX/Git runtime behavior and the
+  independent Excalifont licence remain unverified offline; only the Linux Rust target is installed.
 - The six pending stubs need resources this container cannot supply: `req_ocr_2` (ocrs models), `req_draw_1` and
   `req_img_4` (golden images), `req_pdf_1` (reference PDF renderer corpus), `req_vlt_8` (a sanitized real vault),
   `req_win_11` (Windows 11). They are documented in `docs/contributor/feature_inventory.md`.
@@ -54,8 +63,9 @@ Left for the owner: create the golden images (`REGOLITH_UPDATE_GOLDENS=1 cargo t
 acceptance`, then look at them and commit). No test reads the specification any more; `check_traceability.py` skips
 itself when the specification is not beside the repository.
 
-**Resolved, not a bug:** `req_win_4_a_second_launch_is_handed_to_the_running_instance` fails on the owner's machine because a
-firewall utility asks for approval of each new connection; the timeouts described next are that prompt.
+**Historical diagnosis, superseded by D184:** `req_win_4_a_second_launch_is_handed_to_the_running_instance` failed
+on the owner's machine because a firewall utility asked for approval of each TCP connection. D184 removes that TCP
+path entirely; the handoff now uses a local Unix-domain socket and creates no network socket.
 
 `req_win_4_a_second_launch_is_handed_to_the_running_instance`: in the `-p regolith-markdown-workspace` run all five
 attempts to connect to the listening port timed out (500 ms each), so the handoff reported the instance as unreachable.

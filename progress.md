@@ -1,5 +1,42 @@
 # GUI review readiness — audit plan and findings (D137)
 
+## Owner order 2026-11-25: zero network access (READ FIRST — newest instructions)
+
+The owner rejected the loopback TCP single-instance handoff shown by the firewall and ordered all network access
+removed from the offline app. Recorded as **D184** in `CHANGELOG.md`.
+
+**Plan:**
+1. Strengthen `req_win_4_a_second_launch_is_handed_to_the_running_instance` to require the local transport marker and,
+   on Unix, an actual socket file. Keep the existing handoff, privacy and no-vault-write assertions unchanged.
+2. Replace `TcpListener`/`TcpStream` in `crates/workspace/src/instance.rs` with `UnixListener`/`UnixStream` on Linux
+   and Windows. Keep the private runtime directory, constant-time token check, token on lock-file line 2, retry
+   spacing, stale-endpoint cleanup and REQ-WIN-4 behavior. Windows uses the stable MIT-licensed `uds_windows` 1.2.1
+   because the standard AF_UNIX API is still nightly-only.
+3. Remove runtime TCP references and update the interface/handoff notes. Audit the crate sources for network-socket
+   APIs; explicit Git `fetch`/`push` remains the only intentional remote-network feature. The audit found three
+   additional gaps under new requirement **REQ-OFF-1**: note/PDF links and Excalidraw's Sign up control delegate to
+   external apps; local Git commands can lazy-fetch or execute configured hooks/filters; and `clone_repo` is another
+   network-capable API. Close these before the final run.
+4. Run the socket/privacy, offline-link, Git-hardening and REQ-WIN-4 tests, then the complete verification block on
+   the committed tree. Report real output and identify anything not verified (notably Windows execution).
+
+**Status:** local IPC implemented. `Logs/20261125-095916/` records 11/11 IPC unit tests, 7/7 REQ-WIN-4
+acceptance tests and workspace clippy passing, including the second-launch handoff that the firewall previously
+blocked. A syscall trace of that handoff contains only `AF_UNIX` socket calls and **0 `AF_INET` calls**
+(`Logs/review/features/offline-ipc/req-win-4.network.strace`). The real default GUI also mapped a window under headless
+Wayland; its startup trace has 263 network-syscall lines, 34 `AF_UNIX` lines and **0 IPv4/IPv6 lines**
+(`Logs/review/features/offline-ipc/real-window/`). The follow-up audit found additional explicit external-link
+launchers and implicit Git network paths; `req_off_1_the_window_never_hands_a_url_to_an_external_application`
+failed before the fix and now passes; the complete app-ui acceptance suite is **106 passed, 0 failed**
+(`Logs/20261125-101603/`). The pinned local `gpui-excalidraw` 0.1.9 copy now removes only the online Sign up row;
+its source regression fails before the patch and passes after it, and the real-editor D161/D179 test still passes
+(`Logs/20261125-102254/`). Architecture and licence checks pass with the pinned path dependency
+(`Logs/20261125-102429/`, `Logs/20261125-102444/`). The review then found and closed further Git bypasses:
+merge-option injection, clone-time global filters, inherited Git configuration/helper/trace overrides, UNC clone
+paths, URL secret disclosure and missing bulk-refusal events. The focused runs pass **17/17 REQ-OFF-1 VCS tests**,
+**63/63 workspace acceptance tests**, **3/3 app-ui offline tests**, targeted Clippy and the all-features app-ui check.
+The complete verification block and final committed-tree rerun are still pending.
+
 ## Owner order 2026-11-25 (READ FIRST — newest instructions)
 
 > "we're changing the font across the app to be CommitMonoV143 which is in /workspace/CommitMonoV143

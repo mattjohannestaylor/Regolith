@@ -1,5 +1,9 @@
-//! Running the `git` binary. Everything the crate does to a repository goes through here, with
-//! prompts off and optional locks off, so reading never rewrites the user's index.
+//! Running the `git` binary under Regolith's offline policy (REQ-OFF-1, D184, D185).
+//!
+//! Local work and explicit remote work have different runners. Every invocation disables configured
+//! hooks, fsmonitor, automatic maintenance, recursive submodules, external diff/textconv and signing.
+//! Local invocations also prohibit every transport and lazy object fetches. Only [`RemoteGit`] can run
+//! `fetch` or `push`, and those are the only production operations allowed to contact a remote.
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -73,7 +77,54 @@ pub(crate) fn is_transient_network_failure(stderr: &str) -> bool {
     TRANSIENT.iter().any(|p| text.contains(p))
 }
 
-/// A git invocation in progress.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RunMode {
+    Local,
+    LocalClone,
+    Fetch,
+    Push,
+}
+
+/// Process-wide Git settings that can redirect a command away from `cwd`, replace its configuration,
+/// choose helper programs, or copy remote credentials into trace files. They are removed before the
+/// small set of environment variables Regolith supplies itself is applied. `GIT_INDEX_FILE` is the one
+/// intentional exception: snapshots use a private temporary index.
+const INHERITED_GIT_ENV_TO_REMOVE: &[&str] = &[
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_QUARANTINE_PATH",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_GRAFT_FILE",
+    "GIT_EXEC_PATH",
+    "GIT_TEMPLATE_DIR",
+    "GIT_CEILING_DIRECTORIES",
+    "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+    "GIT_EXTERNAL_DIFF",
+    "GIT_TRACE",
+    "GIT_TRACE2",
+    "GIT_TRACE2_EVENT",
+    "GIT_TRACE2_PERF",
+    "GIT_TRACE_PACKET",
+    "GIT_TRACE_PERFORMANCE",
+    "GIT_TRACE_SETUP",
+    "GIT_TRACE_CURL",
+    "GIT_TRACE_CURL_NO_DATA",
+    "GIT_TRACE_SSH",
+    "GIT_TRACE_GIT",
+    "GIT_TRACE_REFS",
+];
+
+/// A git invocation in progress. This runner cannot contact a remote.
 pub(crate) struct Git<'a> {
     pub binary: &'a Path,
     pub cwd: &'a Path,
@@ -81,13 +132,24 @@ pub(crate) struct Git<'a> {
     stdin: Option<Vec<u8>>,
 }
 
+/// The only runner that may contact a remote, and only through `fetch` or `push`.
+pub(crate) struct RemoteGit<'a> {
+    git: Git<'a>,
+}
+
 impl<'a> Git<'a> {
-    pub(crate) fn new(binary: &'a Path, cwd: &'a Path) -> Git<'a> {
+    pub(crate) fn local(binary: &'a Path, cwd: &'a Path) -> Git<'a> {
         Git {
             binary,
             cwd,
             envs: Vec::new(),
             stdin: None,
+        }
+    }
+
+    pub(crate) fn remote(binary: &'a Path, cwd: &'a Path) -> RemoteGit<'a> {
+        RemoteGit {
+            git: Git::local(binary, cwd),
         }
     }
 
@@ -101,13 +163,9 @@ impl<'a> Git<'a> {
         self
     }
 
-    pub(crate) fn run(self, args: &[&str]) -> Result<Out, VcsError> {
+    fn command(&self, args: &[&str], mode: RunMode) -> Command {
         let mut cmd = Command::new(self.binary);
         cmd.current_dir(self.cwd)
-            .args(args)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .env("GIT_EDITOR", "true")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .stdin(if self.stdin.is_some() {
@@ -115,9 +173,77 @@ impl<'a> Git<'a> {
             } else {
                 Stdio::null()
             });
-        for (k, v) in &self.envs {
-            cmd.env(k, v);
+
+        // The parent process must not be able to redirect Git to another repository/configuration or
+        // select helper programs. Preserve `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM`: the safety
+        // fence must see the same global filters that a later checkout would see.
+        for key in INHERITED_GIT_ENV_TO_REMOVE {
+            cmd.env_remove(key);
         }
+        // Regolith's own settings come next. The policy below is applied afterwards so no internal
+        // caller can weaken it. The temporary snapshot index is deliberately preserved.
+        for (key, value) in &self.envs {
+            cmd.env(key, value);
+        }
+        for key in INHERITED_GIT_ENV_TO_REMOVE {
+            if *key != "GIT_INDEX_FILE" {
+                cmd.env_remove(key);
+            }
+        }
+        cmd.env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_EDITOR", "true")
+            .env("GIT_SEQUENCE_EDITOR", "true")
+            .env("GIT_PAGER", "")
+            .env("LC_ALL", "C");
+
+        // Command-scope configuration overrides repository, worktree and global configuration. `/dev/null`
+        // is Git's documented way to disable every hook; Windows' null device is `NUL`.
+        let hooks_path = if cfg!(windows) { "NUL" } else { "/dev/null" };
+        for setting in [
+            format!("core.hooksPath={hooks_path}"),
+            "core.fsmonitor=false".to_string(),
+            "commit.gpgSign=false".to_string(),
+            "push.gpgSign=false".to_string(),
+            "log.showSignature=false".to_string(),
+            "merge.verifySignatures=false".to_string(),
+            "maintenance.auto=false".to_string(),
+            "gc.auto=0".to_string(),
+            "submodule.recurse=false".to_string(),
+            "fetch.recurseSubmodules=false".to_string(),
+            "push.recurseSubmodules=false".to_string(),
+        ] {
+            cmd.arg("-c").arg(setting);
+        }
+        match mode {
+            RunMode::Local => {
+                cmd.arg("-c").arg("protocol.allow=never");
+                cmd.env("GIT_NO_LAZY_FETCH", "1")
+                    .env("GIT_ALLOW_PROTOCOL", "")
+                    .env("GIT_PROTOCOL_FROM_USER", "0");
+            }
+            RunMode::LocalClone => {
+                cmd.arg("-c").arg("protocol.allow=never");
+                cmd.arg("-c").arg("protocol.file.allow=always");
+                cmd.env("GIT_NO_LAZY_FETCH", "1")
+                    .env("GIT_ALLOW_PROTOCOL", "file")
+                    .env("GIT_PROTOCOL_FROM_USER", "0");
+            }
+            RunMode::Fetch => {
+                // An explicit fetch must be able to hydrate a partial clone. It contacts only the named
+                // remote because recursive submodule fetching is disabled above and on the command line.
+            }
+            RunMode::Push => {
+                // Pushing must not implicitly fetch missing objects from some other promisor remote.
+                cmd.env("GIT_NO_LAZY_FETCH", "1");
+            }
+        }
+        cmd.args(hardened_args(args));
+        cmd
+    }
+
+    fn execute(self, args: &[&str], mode: RunMode) -> Result<Out, VcsError> {
+        let mut cmd = self.command(args, mode);
         let mut child = cmd.spawn().map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 VcsError::GitBinaryMissing(missing_hint())
@@ -134,13 +260,85 @@ impl<'a> Git<'a> {
         let output = child
             .wait_with_output()
             .map_err(|e| VcsError::Io(e.to_string()))?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
         Ok(Out {
             ok: output.status.success(),
             code: output.status.code(),
             stdout: output.stdout,
-            stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            stderr: redact_git_diagnostics(stderr.trim()),
         })
     }
+
+    pub(crate) fn run(self, args: &[&str]) -> Result<Out, VcsError> {
+        self.execute(args, RunMode::Local)
+    }
+}
+
+impl<'a> RemoteGit<'a> {
+    pub(crate) fn fetch(self, args: &[&str]) -> Result<Out, VcsError> {
+        if args.first() != Some(&"fetch") {
+            return Err(remote_subcommand_refusal());
+        }
+        self.git.execute(args, RunMode::Fetch)
+    }
+
+    pub(crate) fn push(self, args: &[&str]) -> Result<Out, VcsError> {
+        if args.first() != Some(&"push") {
+            return Err(remote_subcommand_refusal());
+        }
+        self.git.execute(args, RunMode::Push)
+    }
+}
+
+fn remote_subcommand_refusal() -> VcsError {
+    VcsError::Git("the remote Git runner permits only explicit fetch and push".to_string())
+}
+
+/// Defenses that depend on the subcommand. Global policy is added by [`Git::command`].
+fn hardened_args<'a>(args: &'a [&'a str]) -> Vec<&'a str> {
+    let mut hardened = args.to_vec();
+    let Some(command) = args.first() else {
+        return hardened;
+    };
+    let mut flags: Vec<&str> = match *command {
+        "diff" | "diff-tree" | "log" | "show" => vec!["--no-ext-diff", "--no-textconv"],
+        "commit" | "merge" | "rebase" => vec!["--no-gpg-sign"],
+        "fetch" | "push" | "clone" | "checkout" | "reset" => vec!["--no-recurse-submodules"],
+        _ => Vec::new(),
+    };
+    if *command == "merge" {
+        flags.push("--no-stat");
+    }
+    hardened.splice(1..1, flags);
+    hardened
+}
+
+/// Clone one already-validated local path. The local-clone mode permits only the `file` transport,
+/// never HTTP, SSH, Git's own `ext` helper or an scp-style remote.
+pub(crate) fn clone_local(
+    binary: &Path,
+    cwd: &Path,
+    source: &Path,
+    destination: &Path,
+) -> Result<Out, VcsError> {
+    let source = source.to_str().ok_or_else(|| {
+        VcsError::OfflinePolicyRefusal("local clone paths must be UTF-8".to_string())
+    })?;
+    let destination = destination.to_str().ok_or_else(|| {
+        VcsError::OfflinePolicyRefusal("local clone paths must be UTF-8".to_string())
+    })?;
+    Git::local(binary, cwd).execute(
+        &[
+            "clone",
+            "-q",
+            "--local",
+            "--no-checkout",
+            "--",
+            source,
+            destination,
+        ],
+        RunMode::LocalClone,
+    )
 }
 
 /// What to tell a user whose machine has no `git`.
@@ -155,14 +353,302 @@ pub(crate) fn failure(out: &Out, what: &str) -> VcsError {
     let msg = if out.stderr.is_empty() {
         format!("git {what} failed")
     } else {
-        out.stderr.clone()
+        redact_git_diagnostics(&out.stderr)
     };
     VcsError::Git(msg)
+}
+
+/// Remove credentials before Git diagnostics reach an error or the in-app log. Git echoes the remote
+/// URL in failures, including its userinfo and query string; neither belongs in either surface.
+pub(crate) fn redact_git_diagnostics(text: &str) -> String {
+    redact_query_values(&redact_url_userinfo(text))
+}
+
+fn redact_url_userinfo(text: &str) -> String {
+    let mut out = text.to_string();
+    let mut from = 0;
+    while let Some(relative) = out[from..].find("://") {
+        let authority = from + relative + 3;
+        let end = out[authority..]
+            .find(['/', '?', '#'])
+            .map_or(out.len(), |offset| authority + offset);
+        if let Some(at) = out[authority..end].rfind('@') {
+            out.replace_range(authority..authority + at, "redacted");
+            from = authority + "redacted".len() + 1;
+        } else {
+            from = end.max(authority + 3);
+        }
+    }
+    out
+}
+
+fn redact_query_values(text: &str) -> String {
+    fn boundary(character: char) -> bool {
+        character.is_whitespace()
+            || matches!(
+                character,
+                '\'' | '"' | '<' | '>' | '(' | ')' | '[' | ']' | '{' | '}' | '#'
+            )
+    }
+
+    fn push_query(out: &mut String, query: &str) {
+        let mut start = 0;
+        for (at, character) in query.char_indices() {
+            if matches!(character, '&' | ';') {
+                push_query_part(out, &query[start..at]);
+                out.push(character);
+                start = at + character.len_utf8();
+            }
+        }
+        push_query_part(out, &query[start..]);
+    }
+
+    fn push_query_part(out: &mut String, part: &str) {
+        if let Some(equals) = part.find('=') {
+            out.push_str(&part[..=equals]);
+            out.push_str("redacted");
+        } else {
+            out.push_str(part);
+        }
+    }
+
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    while let Some(relative) = text[from..].find('?') {
+        let question = from + relative;
+        let end = text[question + 1..]
+            .find(boundary)
+            .map_or(text.len(), |offset| question + 1 + offset);
+        out.push_str(&text[from..=question]);
+        push_query(&mut out, &text[question + 1..end]);
+        from = end;
+    }
+    out.push_str(&text[from..]);
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn env<'a>(cmd: &'a Command, key: &str) -> Option<&'a std::ffi::OsStr> {
+        cmd.get_envs()
+            .find(|(name, _)| *name == std::ffi::OsStr::new(key))
+            .and_then(|(_, value)| value)
+    }
+
+    fn removed(cmd: &Command, key: &str) -> bool {
+        cmd.get_envs()
+            .any(|(name, value)| name == std::ffi::OsStr::new(key) && value.is_none())
+    }
+
+    fn has_arg(cmd: &Command, expected: &str) -> bool {
+        cmd.get_args()
+            .any(|arg| arg == std::ffi::OsStr::new(expected))
+    }
+
+    #[test]
+    fn req_off_1_the_local_runner_blocks_lazy_fetches_and_every_protocol() {
+        let git = Git::local(Path::new("git"), Path::new("."))
+            .env("GIT_NO_LAZY_FETCH", "0")
+            .env("GIT_ALLOW_PROTOCOL", "https")
+            .env("GIT_PROTOCOL_FROM_USER", "1");
+        let cmd = git.command(&["status"], RunMode::Local);
+        assert_eq!(
+            env(&cmd, "GIT_NO_LAZY_FETCH"),
+            Some(std::ffi::OsStr::new("1"))
+        );
+        assert_eq!(
+            env(&cmd, "GIT_ALLOW_PROTOCOL"),
+            Some(std::ffi::OsStr::new(""))
+        );
+        assert_eq!(
+            env(&cmd, "GIT_PROTOCOL_FROM_USER"),
+            Some(std::ffi::OsStr::new("0"))
+        );
+        assert!(
+            cmd.get_args()
+                .any(|arg| arg == std::ffi::OsStr::new("protocol.allow=never"))
+        );
+        assert_eq!(env(&cmd, "GIT_EXTERNAL_DIFF"), None);
+    }
+
+    #[test]
+    fn req_off_1_a_local_fetch_cannot_use_an_allowed_ext_transport() {
+        let dir =
+            regolith_markdown_testkit::tempdir::TempDir::new("git-protocol").expect("temp dir");
+        dir.write("empty.gitconfig", b"").expect("empty config");
+        for args in [
+            vec!["init", "-q"],
+            vec!["remote", "add", "origin", "ext::program-that-must-not-run"],
+            vec!["config", "protocol.ext.allow", "always"],
+        ] {
+            let status = Command::new("git")
+                .current_dir(dir.path())
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", dir.path().join("empty.gitconfig"))
+                .args(&args)
+                .status()
+                .expect("arrange the fixture");
+            assert!(status.success(), "git {args:?}");
+        }
+        let out = Git::local(Path::new("git"), dir.path())
+            .run(&["fetch", "origin"])
+            .expect("the local command runs");
+        assert!(!out.ok, "the local runner must refuse the transport");
+        assert!(
+            out.stderr.contains("transport 'ext' not allowed"),
+            "{}",
+            out.stderr
+        );
+    }
+
+    #[test]
+    fn req_off_1_only_explicit_fetch_and_push_have_a_remote_runner() {
+        let fetch = Git::remote(Path::new("git"), Path::new("."));
+        let cmd = fetch.git.command(&["fetch", "origin"], RunMode::Fetch);
+        assert_eq!(env(&cmd, "GIT_ALLOW_PROTOCOL"), None);
+        assert_eq!(env(&cmd, "GIT_NO_LAZY_FETCH"), None);
+        assert!(has_arg(&cmd, "--no-recurse-submodules"));
+
+        let push = Git::remote(Path::new("git"), Path::new("."));
+        let cmd = push.git.command(&["push", "origin", "main"], RunMode::Push);
+        assert_eq!(env(&cmd, "GIT_ALLOW_PROTOCOL"), None);
+        assert_eq!(
+            env(&cmd, "GIT_NO_LAZY_FETCH"),
+            Some(std::ffi::OsStr::new("1"))
+        );
+        assert!(has_arg(&cmd, "--no-recurse-submodules"));
+    }
+
+    #[test]
+    fn req_off_1_inherited_git_environment_cannot_redirect_or_trace_commands() {
+        let cmd = Git::local(Path::new("git"), Path::new(".")).command(&["status"], RunMode::Local);
+        for key in [
+            "GIT_CONFIG",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_CONFIG_COUNT",
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_NAMESPACE",
+            "GIT_PREFIX",
+            "GIT_SHALLOW_FILE",
+            "GIT_REPLACE_REF_BASE",
+            "GIT_EXEC_PATH",
+            "GIT_TEMPLATE_DIR",
+            "GIT_CEILING_DIRECTORIES",
+            "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+            "GIT_TRACE",
+            "GIT_TRACE2",
+            "GIT_TRACE_PACKET",
+            "GIT_TRACE_CURL",
+        ] {
+            assert!(removed(&cmd, key), "inherited {key} must be removed");
+        }
+        let intentional = Git::local(Path::new("git"), Path::new("."))
+            .env("GIT_INDEX_FILE", "snapshot.index")
+            .command(&["write-tree"], RunMode::Local);
+        assert_eq!(
+            env(&intentional, "GIT_INDEX_FILE"),
+            Some(std::ffi::OsStr::new("snapshot.index")),
+            "Regolith's own temporary index is applied after inherited variables are removed"
+        );
+    }
+
+    #[test]
+    fn req_off_1_configured_programs_are_disabled_on_every_command() {
+        let git = Git::local(Path::new("git"), Path::new("."));
+        let cmd = git.command(&["status"], RunMode::Local);
+        for setting in [
+            "core.fsmonitor=false",
+            "commit.gpgSign=false",
+            "push.gpgSign=false",
+            "log.showSignature=false",
+            "merge.verifySignatures=false",
+            "maintenance.auto=false",
+            "gc.auto=0",
+            "submodule.recurse=false",
+            "fetch.recurseSubmodules=false",
+            "push.recurseSubmodules=false",
+        ] {
+            assert!(
+                cmd.get_args()
+                    .any(|arg| arg == std::ffi::OsStr::new(setting))
+            );
+        }
+        assert!(cmd.get_args().any(|arg| {
+            arg == std::ffi::OsStr::new(if cfg!(windows) {
+                "core.hooksPath=NUL"
+            } else {
+                "core.hooksPath=/dev/null"
+            })
+        }));
+        assert_eq!(env(&cmd, "GIT_EDITOR"), Some(std::ffi::OsStr::new("true")));
+        assert_eq!(
+            env(&cmd, "GIT_SEQUENCE_EDITOR"),
+            Some(std::ffi::OsStr::new("true"))
+        );
+        assert_eq!(env(&cmd, "GIT_PAGER"), Some(std::ffi::OsStr::new("")));
+    }
+
+    #[test]
+    fn req_off_1_remote_methods_reject_every_other_subcommand() {
+        for error in [
+            Git::remote(Path::new("git"), Path::new("."))
+                .fetch(&["merge", "origin"])
+                .err()
+                .expect("fetch method must reject merge"),
+            Git::remote(Path::new("git"), Path::new("."))
+                .push(&["clone", "origin"])
+                .err()
+                .expect("push method must reject clone"),
+        ] {
+            assert!(
+                matches!(error, VcsError::Git(ref message) if message.contains("only explicit fetch and push")),
+                "unexpected error: {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn req_off_1_diff_signing_and_submodule_flags_are_added_per_command() {
+        let git = Git::local(Path::new("git"), Path::new("."));
+        for command in ["diff", "diff-tree", "log", "show"] {
+            let cmd = git.command(&[command], RunMode::Local);
+            assert!(has_arg(&cmd, "--no-ext-diff"), "{command}");
+            assert!(has_arg(&cmd, "--no-textconv"), "{command}");
+        }
+        for command in ["commit", "merge", "rebase"] {
+            let cmd = git.command(&[command], RunMode::Local);
+            assert!(has_arg(&cmd, "--no-gpg-sign"), "{command}");
+        }
+        for command in ["fetch", "push", "clone", "checkout", "reset"] {
+            let cmd = git.command(&[command], RunMode::Local);
+            assert!(has_arg(&cmd, "--no-recurse-submodules"), "{command}");
+        }
+    }
+
+    #[test]
+    fn req_off_1_local_clone_allows_only_the_file_transport() {
+        let cmd = Git::local(Path::new("git"), Path::new("."))
+            .command(&["clone", "source", "dest"], RunMode::LocalClone);
+        assert_eq!(
+            env(&cmd, "GIT_ALLOW_PROTOCOL"),
+            Some(std::ffi::OsStr::new("file"))
+        );
+        assert_eq!(
+            env(&cmd, "GIT_NO_LAZY_FETCH"),
+            Some(std::ffi::OsStr::new("1"))
+        );
+        assert!(
+            cmd.get_args()
+                .any(|arg| arg == std::ffi::OsStr::new("protocol.file.allow=always"))
+        );
+    }
 
     #[test]
     fn a_host_that_cannot_be_reached_or_a_timed_out_connection_is_retried() {
@@ -183,7 +669,7 @@ mod tests {
             "remote: Permission denied (publickey)."
         ));
         assert!(!is_transient_network_failure(
-            "fatal: Authentication failed for 'https://x/r.git/'"
+            "fatal: Authentication failed for https://x/r.git/"
         ));
         assert!(!is_transient_network_failure(
             " ! [rejected]        main -> main (non-fast-forward)"
@@ -207,5 +693,19 @@ mod tests {
             stderr: "fatal: nope".to_string(),
         };
         assert_eq!(failure(&out, "x"), VcsError::Git("fatal: nope".to_string()));
+    }
+
+    #[test]
+    fn req_off_1_remote_url_secrets_are_redacted_from_diagnostics() {
+        let input = "fatal: unable to access 'https://user:pass@example.invalid/repo.git?access_token=abc&sig=def': failed\n\
+                     ssh://git@example.invalid/repo.git?mode=private";
+        let redacted = redact_git_diagnostics(input);
+        for secret in ["user", "pass", "abc", "def", "private", "git@"] {
+            assert!(!redacted.contains(secret), "secret survived: {redacted}");
+        }
+        assert!(redacted.contains("redacted@example.invalid"));
+        assert!(redacted.contains("access_token=redacted"));
+        assert!(redacted.contains("sig=redacted"));
+        assert!(redacted.contains("mode=redacted"));
     }
 }

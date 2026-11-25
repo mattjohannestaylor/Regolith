@@ -53,4 +53,5 @@ formatting bar offers bold, italic, strikethrough, code, links, headings, lists,
 callout, code block and divider; each applies to the selection and can be undone. Autosave runs on
 the interval set in Settings (default 2 seconds). Renaming is available from the Note menu and from
 the Outline's right-click menu, and from `F2` (function keys are not captured reliably on every
-window system).
+window system). Local file links open normally; web and email links are disabled in offline mode
+and never launch a browser or mail client (D184).

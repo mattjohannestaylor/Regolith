@@ -21,7 +21,8 @@ Insert one from the slash menu (`/html`), or type it:
   `summary`.
 - **Attributes**: `title`, `lang`, `dir`, `id` and `style` on any element; `colspan`, `rowspan` and `scope` on cells;
   `href` on `a`; `src`, `alt`, `width` and `height` on `img`; `open` on `details`.
-- **Links** go to `#anchor`, a path in your vault, or `http`, `https` or `mailto`. Anything else loses its `href`.
+- **Links** may name `#anchor`, a path in your vault, or `http`, `https` or `mailto`. Anything else loses its
+  `href`. Regolith never opens or fetches a web/email address from an HTML block (D184).
 - **Images** are files of your vault or small inline images. A web address is never fetched.
 - **Styles** are a fixed list of properties, each with a fixed kind of value (colors, lengths, borders, font weight and
   so on). A color may be one of your theme's: `var(--rg-bg)`, `var(--rg-fg)`, `var(--rg-muted)`, `var(--rg-accent)` or

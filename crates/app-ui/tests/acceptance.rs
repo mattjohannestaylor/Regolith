@@ -3374,6 +3374,77 @@ fn window_source() -> String {
         .expect("window source")
 }
 
+#[test]
+fn req_off_1_the_window_never_hands_a_url_to_an_external_application() {
+    let source = window_source();
+    assert!(
+        !source.contains("cx.open_url"),
+        "D184 forbids delegating note or PDF links to a browser/mail client"
+    );
+    assert!(
+        !source.contains("xdg-open"),
+        "the offline window must not spawn a URL opener"
+    );
+}
+
+#[test]
+fn req_off_1_excalidraw_welcome_has_no_sign_up_or_url_opener() {
+    let source = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../third_party/gpui-excalidraw-0.1.9-regolith/src/ui/editor.rs"),
+    )
+    .expect("the pinned offline Excalidraw source");
+    for forbidden in ["wl-signup", "xdg-open", "std::process::Command"] {
+        assert!(
+            !source.contains(forbidden),
+            "the embedded editor must not contain {forbidden}"
+        );
+    }
+    for kept in ["wl-open", "wl-help", "wl-collab"] {
+        assert!(source.contains(kept), "the local welcome UI keeps {kept}");
+    }
+}
+
+#[test]
+fn req_off_1_unc_paths_are_not_followed_as_local_note_links() {
+    let dir = TempDir::new("offline-file-links").expect("temp dir");
+    let from = dir.path().join("current/Note.md");
+    let friend = dir.path().join("other/Friend.md");
+    std::fs::create_dir_all(from.parent().expect("current directory")).expect("current");
+    std::fs::create_dir_all(friend.parent().expect("other directory")).expect("other");
+    std::fs::write(&from, b"see [Friend](../other/Friend.md)\n").expect("from");
+    std::fs::write(&friend, b"# Friend\n").expect("friend");
+    assert_eq!(
+        regolith_markdown_app_ui::crossvault::resolve_file_link(&from, "../other/Friend.md"),
+        Some(friend.clone()),
+        "ordinary local cross-vault links still work"
+    );
+
+    // On Unix a leading `//` is still an absolute local path. Point it at the real fixture so this
+    // assertion proves the network-path check happens before filesystem access, rather than merely
+    // observing that a made-up server is unavailable.
+    let local = std::fs::canonicalize(&friend).expect("canonical friend");
+    let slash_path = local.to_string_lossy().replace('\\', "/");
+    let unc_like_local = format!("//{}", slash_path.trim_start_matches('/'));
+    assert_eq!(
+        regolith_markdown_app_ui::crossvault::resolve_file_link(&from, &unc_like_local),
+        None,
+        "a network-path spelling is refused even when it resembles a local absolute path"
+    );
+    for target in [
+        r"\\server\share\Note.md".to_string(),
+        "//server/share/Note.md".to_string(),
+        r"file:\\server\share\Note.md".to_string(),
+        "file:////server/share/Note.md".to_string(),
+    ] {
+        assert_eq!(
+            regolith_markdown_app_ui::crossvault::resolve_file_link(&from, &target),
+            None,
+            "offline Regolith must not access a UNC share: {target}"
+        );
+    }
+}
+
 fn fn_body(source: &str, name: &str) -> String {
     let at = source
         .find(&format!("fn {name}("))

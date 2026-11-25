@@ -34,14 +34,15 @@ image = { version = "0.25", default-features = false }   # D87: the window draws
 regolith-markdown-app-model = { path = "../app-model" }
 regolith-markdown-editor-ui = { path = "../editor-ui" }
 
-# The window toolkit (D1, D2), opt-in so every other build and test stays headless (D55).
+# The window toolkit (D1, D2), opt-in for direct library builds (D55). The app enables it by default (D183).
 # Owner approved the dependencies on 2026-10-22. gpui-pre-platform provides the platform backends.
 gpui = { version = "=0.3.9", package = "gpui-pre", optional = true }
 gpui_platform = { version = "=0.3.9", package = "gpui-pre-platform", optional = true, features = ["wayland", "x11", "font-kit", "runtime_shaders"] }
-# D161: the real Excalidraw editor for the standalone tab (MIT, checked against crates.io). It uses
-# gpui-kit ^0.7, whose 0.7.3 release pins gpui-pre =0.3.9 — the same GPUI snapshot as this crate.
+# D161/D179: the real Excalidraw editor for the standalone tab (MIT). D184 pins Regolith's local
+# copy, whose only source change removes the online Sign up row; the editor, assets and exporters stay upstream.
+# It uses gpui-kit ^0.7, whose 0.7.3 release pins gpui-pre =0.3.9 — the same GPUI snapshot as this crate.
 # Only needed by the window, so it stays behind that feature (D55).
-gpui-excalidraw = { version = "0.1.9", optional = true }
+gpui-excalidraw = { version = "=0.1.9", path = "../../third_party/gpui-excalidraw-0.1.9-regolith", optional = true }
 # D161: gpui-kit is the layer gpui-excalidraw is built on; its init call is needed before a window opens.
 gpui-kit = { version = "0.7", default-features = false, features = ["component", "assets"], optional = true }
 # The editor engine (D68, D77, D101), hard-forked into this workspace (D102).

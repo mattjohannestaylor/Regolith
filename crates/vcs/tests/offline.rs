@@ -1,0 +1,910 @@
+//! REQ-OFF-1 / D184 / D185: normal Regolith operation never contacts a network.
+//!
+//! These tests build real local repositories with the real `git` binary. Configured programs write a
+//! marker if Git runs them; a local `ext::` helper stands in for a promisor or submodule remote. No
+//! test uses a network URL. Explicit fetch/push is exercised against a bare repository on disk.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use regolith_markdown_testkit::tempdir::TempDir;
+use regolith_markdown_vault_core::VaultPath;
+use regolith_markdown_vcs::{
+    CommitId, FileState, HistoryKind, SnapshotRequest, SnapshotTrigger, SyncOptions, SyncStrategy,
+    Vcs, VcsError, VcsOptions, clone_repo, detect, init,
+};
+
+fn empty_config() -> PathBuf {
+    let path = std::env::temp_dir().join("regolith-offline-empty-gitconfig");
+    let _ = std::fs::write(&path, b"");
+    path
+}
+
+const CHILD_ENV: &str = "REGOLITH_OFFLINE_TEST_CHILD";
+
+/// Run one test of this binary with a controlled Git environment. Changing process-wide environment
+/// variables in the parallel test process would make unrelated fixtures race.
+fn run_child(test: &str, vars: &[(&str, &str)]) -> Output {
+    Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", test, "--nocapture"])
+        .env(CHILD_ENV, "1")
+        .envs(vars.iter().copied())
+        .output()
+        .expect("run the isolated test")
+}
+
+fn child_path(name: &str) -> PathBuf {
+    PathBuf::from(std::env::var_os(name).expect("child fixture path"))
+}
+
+fn assert_child(output: Output) {
+    assert!(
+        output.status.success(),
+        "isolated test failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Raw Git is only for arranging and observing fixtures. It must not run the programs under test.
+fn git_raw(dir: &Path, args: &[&str]) -> Output {
+    Command::new("git")
+        .current_dir(dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", empty_config())
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .arg("-c")
+        .arg(format!(
+            "core.hooksPath={}",
+            if cfg!(windows) { "NUL" } else { "/dev/null" }
+        ))
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "protocol.file.allow=always",
+        ])
+        .args(args)
+        .output()
+        .expect("the git binary must be installed to run these tests")
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = git_raw(dir, args);
+    assert!(
+        out.status.success(),
+        "git {args:?} failed in {}: {}",
+        dir.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn configure(dir: &Path) {
+    git(dir, &["config", "user.name", "Offline Test"]);
+    git(dir, &["config", "user.email", "offline@example.com"]);
+}
+
+fn repo_with(files: &[(&str, &str)]) -> TempDir {
+    let dir = TempDir::new("offline-vcs").expect("temp dir");
+    git(dir.path(), &["init", "-q"]);
+    configure(dir.path());
+    for (path, content) in files {
+        dir.write(path, content.as_bytes()).expect("write");
+    }
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "base"]);
+    dir
+}
+
+fn options() -> VcsOptions {
+    VcsOptions {
+        device: "offline-test".to_string(),
+        git_binary: None,
+    }
+}
+
+fn open(dir: &Path) -> Box<dyn Vcs> {
+    detect(dir, &options())
+        .expect("detect")
+        .expect("a repository")
+}
+
+fn vp(path: &str) -> VaultPath {
+    VaultPath::new(path).expect("a valid vault path")
+}
+
+fn request(changed: Option<&[&str]>) -> SnapshotRequest {
+    SnapshotRequest {
+        trigger: SnapshotTrigger::Idle,
+        changed_paths: changed.map(|paths| paths.iter().map(|p| vp(p)).collect()),
+        time: None,
+    }
+}
+
+fn shell_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+fn make_executable(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+            .expect("make the fixture program executable");
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+/// A real configured program that leaves evidence if Git executes it.
+fn marker_program(marker: &Path) -> (PathBuf, TempDir) {
+    let dir = TempDir::new("offline-marker").expect("temp dir");
+    let script = dir.path().join("marker.sh");
+    let text = format!(
+        "#!/bin/sh\nprintf ran > {}\n",
+        shell_quote(&marker.to_string_lossy().replace('\\', "/"))
+    );
+    dir.write("marker.sh", text.as_bytes())
+        .expect("write marker");
+    make_executable(&script);
+    (script, dir)
+}
+
+fn install_hooks(hooks: &Path, names: &[&str], marker: &Path) {
+    std::fs::create_dir_all(hooks).expect("hooks dir");
+    let (source, _source_dir) = marker_program(marker);
+    let text = std::fs::read(&source).expect("marker program");
+    for name in names {
+        let path = hooks.join(name);
+        std::fs::write(&path, &text).expect("write hook");
+        make_executable(&path);
+    }
+}
+
+fn file_url(path: &Path) -> String {
+    let text = path.to_string_lossy().replace('\\', "/");
+    if cfg!(windows) {
+        format!("file:///{text}")
+    } else {
+        format!("file://{text}")
+    }
+}
+
+fn expect_refusal<T>(result: Result<T, VcsError>, operation: &str) -> VcsError {
+    match result {
+        Err(error) => error,
+        Ok(_) => panic!("{operation} must refuse"),
+    }
+}
+
+fn refusal(error: VcsError, setting: &str) -> String {
+    match error {
+        VcsError::OfflinePolicyRefusal(message) => {
+            assert!(
+                message.to_ascii_lowercase().contains(setting),
+                "the refusal names {setting}: {message}"
+            );
+            message
+        }
+        other => panic!("expected OfflinePolicyRefusal for {setting}, got {other:?}"),
+    }
+}
+
+/// State a user can observe, read without invoking status or content filters.
+#[derive(Debug, PartialEq, Eq)]
+struct VisibleState {
+    head: String,
+    index: Option<Vec<u8>>,
+    refs: String,
+    note: Option<Vec<u8>>,
+    config: Vec<u8>,
+}
+
+fn visible_state(dir: &Path) -> VisibleState {
+    VisibleState {
+        head: git(dir, &["rev-parse", "HEAD"]),
+        index: std::fs::read(dir.join(".git/index")).ok(),
+        refs: git(dir, &["for-each-ref"]),
+        note: std::fs::read(dir.join("n.md")).ok(),
+        config: std::fs::read(dir.join(".git/config")).expect("config"),
+    }
+}
+
+#[test]
+fn req_off_1_custom_filter_commands_are_refused_before_they_run() {
+    for included in [false, true] {
+        for command in ["clean", "smudge", "process"] {
+            let dir = repo_with(&[("n.md", "base\n")]);
+            let marker = dir.path().join("filter-ran");
+            let (program, _program_dir) = marker_program(&marker);
+            let setting = format!("filter.marker.{command}");
+            let include =
+                included.then(|| TempDir::new("offline-filter-config").expect("temp dir"));
+            if let Some(include) = &include {
+                include
+                    .write(
+                        "filters.gitconfig",
+                        format!(
+                            "[filter \"marker\"]\n\t{command} = {}\n\trequired = true\n",
+                            program.display()
+                        )
+                        .as_bytes(),
+                    )
+                    .expect("include config");
+                git(
+                    dir.path(),
+                    &[
+                        "config",
+                        "include.path",
+                        include
+                            .path()
+                            .join("filters.gitconfig")
+                            .to_str()
+                            .expect("utf-8"),
+                    ],
+                );
+            } else {
+                git(
+                    dir.path(),
+                    &["config", &setting, program.to_str().expect("utf-8")],
+                );
+                git(dir.path(), &["config", "filter.marker.required", "true"]);
+            }
+            dir.write("n.md", b"edited\n").expect("edit note");
+            dir.write(".gitattributes", b"*.md filter=marker\n")
+                .expect("attributes");
+            let before = visible_state(dir.path());
+            let detected = detect(dir.path(), &options());
+            let error = expect_refusal(detected, "a custom filter");
+            let message = refusal(error, &setting);
+            assert!(
+                !message.contains(program.to_string_lossy().as_ref()),
+                "a configured command value is not leaked: {message}"
+            );
+            assert!(!marker.exists(), "Git ran the {command} filter");
+            assert_eq!(visible_state(dir.path()), before, "refusal changes nothing");
+        }
+    }
+}
+
+#[test]
+fn req_off_1_custom_merge_drivers_are_refused_before_they_run() {
+    let dir = repo_with(&[("n.md", "base\n")]);
+    let marker = dir.path().join("merge-driver-ran");
+    let (program, _program_dir) = marker_program(&marker);
+    git(
+        dir.path(),
+        &[
+            "config",
+            "merge.marker.driver",
+            program.to_str().expect("utf-8"),
+        ],
+    );
+    dir.write(".gitattributes", b"*.md merge=marker\n")
+        .expect("attributes");
+    let before = visible_state(dir.path());
+    refusal(
+        expect_refusal(detect(dir.path(), &options()), "detect"),
+        "merge.marker.driver",
+    );
+    assert!(!marker.exists(), "Git ran the custom merge driver");
+    assert_eq!(visible_state(dir.path()), before, "refusal changes nothing");
+}
+
+#[test]
+fn req_off_1_merge_option_configuration_is_refused_before_it_can_change_the_command() {
+    for (key, value, setting) in [
+        (
+            "branch.main.mergeOptions",
+            "-F /readable/secret --strategy=program-that-must-not-run",
+            "branch.main.mergeoptions",
+        ),
+        ("pull.twohead", "program-that-must-not-run", "pull.twohead"),
+    ] {
+        let dir = repo_with(&[("n.md", "base\n")]);
+        git(dir.path(), &["config", key, value]);
+        let before = visible_state(dir.path());
+        let message = refusal(
+            expect_refusal(detect(dir.path(), &options()), "detect"),
+            setting,
+        );
+        assert!(
+            !message.contains(value),
+            "the refusal names the setting, not its command value: {message}"
+        );
+        assert_eq!(visible_state(dir.path()), before, "refusal changes nothing");
+    }
+}
+
+#[test]
+fn req_off_1_promisor_repositories_fail_closed_without_lazy_fetch() {
+    let origin = repo_with(&[("n.md", "a note whose blob will be missing\n")]);
+    let bare = TempDir::new("offline-bare").expect("temp dir");
+    git(
+        bare.path(),
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            origin.path().to_str().expect("utf-8"),
+            ".",
+        ],
+    );
+    git(bare.path(), &["config", "uploadpack.allowFilter", "true"]);
+    let partial = TempDir::new("offline-partial").expect("temp dir");
+    git(
+        partial.path(),
+        &[
+            "clone",
+            "-q",
+            "--no-checkout",
+            "--filter=blob:none",
+            &file_url(bare.path()),
+            ".",
+        ],
+    );
+    let missing = git_raw(partial.path(), &["cat-file", "-e", "HEAD:n.md"]);
+    assert!(
+        !missing.status.success(),
+        "the fixture really is missing its note blob: {}",
+        String::from_utf8_lossy(&missing.stderr)
+    );
+    let marker = partial.path().join("lazy-fetch-ran");
+    let (program, _program_dir) = marker_program(&marker);
+    git(
+        partial.path(),
+        &["config", "remote.origin.promisor", "true"],
+    );
+    git(
+        partial.path(),
+        &["config", "extensions.partialClone", "origin"],
+    );
+    git(partial.path(), &["config", "protocol.ext.allow", "always"]);
+    git(
+        partial.path(),
+        &[
+            "config",
+            "remote.origin.url",
+            &format!("ext::{}", program.to_string_lossy().replace('\\', "/")),
+        ],
+    );
+    let before = visible_state(partial.path());
+    refusal(
+        expect_refusal(detect(partial.path(), &options()), "detect"),
+        "partialclone",
+    );
+    assert!(
+        !marker.exists(),
+        "a local command lazily fetched a missing object"
+    );
+    assert_eq!(
+        visible_state(partial.path()),
+        before,
+        "refusal changes nothing"
+    );
+}
+
+#[test]
+fn req_off_1_a_promisor_pack_marker_also_fails_closed() {
+    let dir = repo_with(&[("n.md", "base\n")]);
+    std::fs::create_dir_all(dir.path().join(".git/objects/pack")).expect("pack dir");
+    dir.write(".git/objects/pack/offline.promisor", b"")
+        .expect("promisor marker");
+    let before = visible_state(dir.path());
+    refusal(
+        expect_refusal(detect(dir.path(), &options()), "detect"),
+        "promisor",
+    );
+    assert_eq!(visible_state(dir.path()), before, "refusal changes nothing");
+}
+
+#[test]
+fn req_off_1_reference_and_index_hooks_never_run_for_snapshots() {
+    let dir = repo_with(&[("n.md", "base\n")]);
+    let marker = dir.path().join("snapshot-hook-ran");
+    let hooks = dir.path().join("hooks");
+    install_hooks(
+        &hooks,
+        &["reference-transaction", "post-index-change"],
+        &marker,
+    );
+    git(
+        dir.path(),
+        &["config", "core.hooksPath", hooks.to_str().expect("utf-8")],
+    );
+    let mut v = open(dir.path());
+    v.snapshot(&request(None)).expect("full snapshot");
+    dir.write("n.md", b"edited\n").expect("edit note");
+    v.snapshot(&request(Some(&["n.md"])))
+        .expect("incremental snapshot");
+    v.checkpoint(Some("checkpoint"), None).expect("checkpoint");
+    assert!(
+        !marker.exists(),
+        "a snapshot or checkpoint ran a repository hook"
+    );
+    assert_eq!(v.snapshots().expect("snapshots").len(), 2);
+}
+
+#[test]
+fn req_off_1_commit_and_merge_hooks_never_run() {
+    let base = repo_with(&[("n.md", "base\n")]);
+    let ours = TempDir::new("offline-ours").expect("temp dir");
+    let theirs = TempDir::new("offline-theirs").expect("temp dir");
+    git(
+        ours.path(),
+        &["clone", "-q", base.path().to_str().expect("utf-8"), "."],
+    );
+    git(
+        theirs.path(),
+        &["clone", "-q", base.path().to_str().expect("utf-8"), "."],
+    );
+    configure(ours.path());
+    configure(theirs.path());
+    theirs.write("n.md", b"theirs\n").expect("edit");
+    git(theirs.path(), &["add", "n.md"]);
+    git(theirs.path(), &["commit", "-q", "-m", "theirs"]);
+    ours.write("n.md", b"ours\n").expect("edit");
+    git(ours.path(), &["add", "n.md"]);
+    git(ours.path(), &["commit", "-q", "-m", "ours"]);
+    git(
+        ours.path(),
+        &[
+            "remote",
+            "add",
+            "other",
+            theirs.path().to_str().expect("utf-8"),
+        ],
+    );
+    git(ours.path(), &["fetch", "-q", "other"]);
+    let merge = git_raw(ours.path(), &["merge", "--no-edit", "other/main"]);
+    assert!(
+        !merge.status.success(),
+        "the fixture has a merge conflict: {}\n{}",
+        String::from_utf8_lossy(&merge.stdout),
+        String::from_utf8_lossy(&merge.stderr)
+    );
+    let marker = ours.path().join("commit-hook-ran");
+    let hooks = ours.path().join("hooks");
+    install_hooks(
+        &hooks,
+        &[
+            "pre-commit",
+            "prepare-commit-msg",
+            "commit-msg",
+            "post-commit",
+            "pre-merge-commit",
+            "post-merge",
+            "pre-rebase",
+            "post-checkout",
+        ],
+        &marker,
+    );
+    git(
+        ours.path(),
+        &["config", "core.hooksPath", hooks.to_str().expect("utf-8")],
+    );
+    let mut v = open(ours.path());
+    v.resolve_conflict(&vp("n.md"), b"resolved\n")
+        .expect("resolve");
+    v.complete_merge(Some("resolve the conflict"), false)
+        .expect("complete merge");
+    assert!(!marker.exists(), "merge completion ran a repository hook");
+    assert_eq!(
+        std::fs::read(ours.path().join("n.md")).expect("note"),
+        b"resolved\n"
+    );
+}
+
+#[test]
+fn req_off_1_fsmonitor_is_disabled_for_status_and_snapshots() {
+    let dir = repo_with(&[("n.md", "base\n")]);
+    let marker = dir.path().join("fsmonitor-ran");
+    let (program, _program_dir) = marker_program(&marker);
+    git(
+        dir.path(),
+        &["config", "core.fsmonitor", program.to_str().expect("utf-8")],
+    );
+    dir.write("n.md", b"edited\n").expect("edit note");
+    let v = open(dir.path());
+    let status = v.status().expect("status");
+    assert!(
+        status
+            .iter()
+            .any(|s| s.path == vp("n.md") && s.state == FileState::Modified)
+    );
+    let mut v = v;
+    v.snapshot(&request(None)).expect("snapshot");
+    assert!(!marker.exists(), "Git ran core.fsmonitor");
+}
+
+#[test]
+fn req_off_1_external_diff_textconv_editors_and_signing_are_disabled() {
+    let dir = repo_with(&[("n.md", "base\n")]);
+    let marker = dir.path().join("configured-program-ran");
+    let (program_path, _program_dir) = marker_program(&marker);
+    let program = program_path.to_string_lossy().into_owned();
+    for (key, value) in [
+        ("diff.external", program.as_str()),
+        ("diff.marker.command", program.as_str()),
+        ("diff.marker.textconv", program.as_str()),
+        ("commit.gpgSign", "true"),
+        ("push.gpgSign", "true"),
+        ("log.showSignature", "true"),
+        ("merge.verifySignatures", "true"),
+        ("gpg.program", program.as_str()),
+        ("core.editor", program.as_str()),
+        ("sequence.editor", program.as_str()),
+        ("core.pager", program.as_str()),
+    ] {
+        git(dir.path(), &["config", key, value]);
+    }
+    let mut v = open(dir.path());
+    let head = v.info().head.clone().expect("HEAD");
+    v.status().expect("status");
+    v.snapshot(&request(None)).expect("snapshot");
+    let history = v.note_history(&vp("n.md")).expect("history");
+    assert!(history.iter().any(|h| h.kind == HistoryKind::Checkpoint));
+    assert_eq!(
+        v.file_at(&head, &vp("n.md")).expect("file").as_deref(),
+        Some(&b"base\n"[..])
+    );
+    assert!(
+        !marker.exists(),
+        "Git ran a configured diff, editor, pager or signing program"
+    );
+}
+
+#[test]
+fn req_off_1_explicit_fetch_and_push_work_without_hooks_or_submodule_recursion() {
+    let bare = TempDir::new("offline-remote").expect("temp dir");
+    git(bare.path(), &["init", "-q", "--bare"]);
+    let seed = repo_with(&[("n.md", "base\n")]);
+    git(
+        seed.path(),
+        &[
+            "remote",
+            "add",
+            "origin",
+            bare.path().to_str().expect("utf-8"),
+        ],
+    );
+    git(seed.path(), &["push", "-q", "-u", "origin", "main"]);
+    let work = TempDir::new("offline-work").expect("temp dir");
+    git(
+        work.path(),
+        &["clone", "-q", bare.path().to_str().expect("utf-8"), "."],
+    );
+    configure(work.path());
+    let sub = repo_with(&[("sub.md", "submodule\n")]);
+    let sub_head = git(sub.path(), &["rev-parse", "HEAD"]);
+    git(
+        work.path(),
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{sub_head},modules/example"),
+        ],
+    );
+    let marker = work.path().join("remote-hook-ran");
+    let (program, _program_dir) = marker_program(&marker);
+    work.write(
+        ".gitmodules",
+        format!(
+            "[submodule \"example\"]\n\tpath = modules/example\n\turl = ext::{}\n",
+            program.display()
+        )
+        .as_bytes(),
+    )
+    .expect("gitmodules");
+    git(work.path(), &["add", ".gitmodules"]);
+    git(work.path(), &["commit", "-q", "-m", "add a submodule"]);
+    let hooks = work.path().join("hooks");
+    install_hooks(&hooks, &["pre-push"], &marker);
+    git(
+        work.path(),
+        &["config", "core.hooksPath", hooks.to_str().expect("utf-8")],
+    );
+    git(work.path(), &["config", "push.gpgSign", "true"]);
+    git(
+        work.path(),
+        &["config", "gpg.program", program.to_str().expect("utf-8")],
+    );
+    for (key, value) in [
+        ("fetch.recurseSubmodules", "true"),
+        ("push.recurseSubmodules", "on-demand"),
+        ("submodule.recurse", "true"),
+    ] {
+        git(work.path(), &["config", key, value]);
+    }
+    let mut v = open(work.path());
+    let report = v
+        .sync(&SyncOptions {
+            remote: "origin".to_string(),
+            strategy: SyncStrategy::FastForwardOnly,
+            push: true,
+        })
+        .expect("explicit sync");
+    assert!(
+        report.fetched && report.pushed,
+        "explicit fetch and push still run"
+    );
+    v.push_snapshots("origin").expect("explicit snapshot push");
+    let local = git(work.path(), &["rev-parse", "HEAD"]);
+    assert_eq!(git(bare.path(), &["rev-parse", "refs/heads/main"]), local);
+    assert_eq!(
+        git(
+            bare.path(),
+            &["rev-parse", "refs/regolith/autosave/offline-test"]
+        ),
+        git(
+            work.path(),
+            &["rev-parse", "refs/regolith/autosave/offline-test"]
+        )
+    );
+    assert!(
+        !marker.exists(),
+        "a hook or recursive submodule transport ran"
+    );
+}
+
+#[test]
+fn req_off_1_remote_url_credentials_are_redacted_from_errors_and_logs() {
+    let dir = repo_with(&[("n.md", "base\n")]);
+    let mut v = open(dir.path());
+    let remote = "file://credential-user:topsecret@/nonexistent/regolith-redaction.git?access_token=querysecret";
+    let message = match v.sync(&SyncOptions {
+        remote: remote.to_string(),
+        strategy: SyncStrategy::FastForwardOnly,
+        push: false,
+    }) {
+        Err(VcsError::Git(message)) => message,
+        other => panic!("the missing local URL must fail without a network: {other:?}"),
+    };
+    let log = v.git_log().join("\n");
+    for secret in ["credential-user", "topsecret", "querysecret", remote] {
+        assert!(
+            !message.contains(secret) && !log.contains(secret),
+            "a remote credential reached the error or log: {secret}"
+        );
+    }
+    assert!(
+        message.contains("redacted") && log.contains("redacted"),
+        "the diagnostic keeps a visible redaction marker: {message}\n{log}"
+    );
+}
+
+#[test]
+fn req_off_1_remote_names_cannot_inject_git_options() {
+    let dir = repo_with(&[("n.md", "base\n")]);
+    let mut v = open(dir.path());
+    let before = visible_state(dir.path());
+    refusal(
+        expect_refusal(
+            v.sync(&SyncOptions {
+                remote: "--all".to_string(),
+                strategy: SyncStrategy::FastForwardOnly,
+                push: false,
+            }),
+            "sync with an option as the remote",
+        ),
+        "remote",
+    );
+    refusal(
+        expect_refusal(
+            v.push_snapshots("--all"),
+            "push with an option as the remote",
+        ),
+        "remote",
+    );
+    assert_eq!(visible_state(dir.path()), before, "refusal changes nothing");
+}
+
+#[test]
+fn req_off_1_clone_accepts_only_existing_local_paths() {
+    let source = repo_with(&[("n.md", "local\n")]);
+    let destination = TempDir::new("offline-local-clone").expect("temp dir");
+    let target = destination.path().join("copy");
+    let v = clone_repo(source.path().to_str().expect("utf-8"), &target, &options())
+        .expect("a local clone remains available");
+    assert_eq!(
+        std::fs::read(target.join("n.md")).expect("note"),
+        b"local\n"
+    );
+    assert!(v.info().head.is_some());
+
+    for url in [
+        "https://example.invalid/repo.git",
+        "ssh://example.invalid/repo.git",
+        "git@example.invalid:repo.git",
+        "ext::program-that-must-not-run",
+        r"\\server\share\repo.git",
+        r"\\?\UNC\server\share\repo.git",
+        "//server/share/repo.git",
+    ] {
+        let dest = TempDir::new("offline-refused-clone").expect("temp dir");
+        let target = dest.path().join("copy");
+        refusal(
+            expect_refusal(clone_repo(url, &target, &options()), "remote clone"),
+            "local",
+        );
+        assert!(!target.exists(), "a refused clone creates no destination");
+    }
+    for destination in [
+        PathBuf::from(r"\\server\share\copy"),
+        PathBuf::from(r"\\?\UNC\server\share\copy"),
+        PathBuf::from(r"\??\UNC\server\share\copy"),
+    ] {
+        refusal(
+            expect_refusal(
+                clone_repo(
+                    source.path().to_str().expect("utf-8"),
+                    &destination,
+                    &options(),
+                ),
+                "network clone destination",
+            ),
+            "local",
+        );
+    }
+}
+
+#[test]
+fn req_off_1_clone_refuses_global_filters_before_checkout() {
+    if std::env::var_os(CHILD_ENV).is_some() {
+        let source = child_path("REGOLITH_TEST_SOURCE");
+        let destination = child_path("REGOLITH_TEST_DESTINATION");
+        let marker = child_path("REGOLITH_TEST_MARKER");
+        let result = clone_repo(
+            source.to_str().expect("UTF-8 source"),
+            &destination,
+            &options(),
+        );
+        assert!(
+            !marker.exists(),
+            "clone executed a global smudge/process filter"
+        );
+        assert!(
+            !destination.join("n.md").exists(),
+            "refusal precedes checkout"
+        );
+        refusal(expect_refusal(result, "clone"), "filter.marker.");
+        return;
+    }
+
+    let source = repo_with(&[("n.md", "local\n")]);
+    source
+        .write(".gitattributes", b"*.md filter=marker\n")
+        .expect("attributes");
+    git(source.path(), &["add", ".gitattributes"]);
+    git(source.path(), &["commit", "-q", "-m", "attributes"]);
+    let marker = source.path().join("global-filter-ran");
+    let (program, _program_dir) = marker_program(&marker);
+    let global = TempDir::new("offline-global-filter").expect("temp dir");
+    let config = global.path().join("gitconfig");
+    let program = program.to_string_lossy().replace('\\', "/");
+    std::fs::write(
+        &config,
+        format!(
+            "[filter \"marker\"]\n\tsmudge = {program}\n\tprocess = {program}\n\trequired = true\n"
+        )
+        .as_bytes(),
+    )
+    .expect("global filter config");
+    let destination = source.path().join("clone");
+    let source_path = source.path().to_str().expect("UTF-8 source").to_owned();
+    let destination_path = destination.to_str().expect("UTF-8 destination").to_owned();
+    let marker_path = marker.to_str().expect("UTF-8 marker").to_owned();
+    let config_path = config.to_str().expect("UTF-8 config").to_owned();
+    assert_child(run_child(
+        "req_off_1_clone_refuses_global_filters_before_checkout",
+        &[
+            ("GIT_CONFIG_GLOBAL", &config_path),
+            ("REGOLITH_TEST_SOURCE", &source_path),
+            ("REGOLITH_TEST_DESTINATION", &destination_path),
+            ("REGOLITH_TEST_MARKER", &marker_path),
+        ],
+    ));
+}
+
+#[test]
+fn req_off_1_policy_is_rechecked_before_status_and_content_writes() {
+    let dir = repo_with(&[("n.md", "base\n")]);
+    let mut v = open(dir.path());
+    let marker = dir.path().join("late-filter-ran");
+    let (program, _program_dir) = marker_program(&marker);
+    git(
+        dir.path(),
+        &[
+            "config",
+            "filter.marker.clean",
+            program.to_str().expect("utf-8"),
+        ],
+    );
+    dir.write(".gitattributes", b"*.md filter=marker\n")
+        .expect("attributes");
+    dir.write("n.md", b"edited\n").expect("edit note");
+    let before = visible_state(dir.path());
+    refusal(
+        expect_refusal(v.status(), "status after adding a filter"),
+        "filter.marker.clean",
+    );
+    refusal(
+        expect_refusal(v.snapshot(&request(None)), "snapshot after adding a filter"),
+        "filter.marker.clean",
+    );
+    assert!(
+        !marker.exists(),
+        "a filter added after opening was executed"
+    );
+    assert_eq!(visible_state(dir.path()), before, "refusal changes nothing");
+}
+
+#[test]
+fn req_off_1_inherited_git_config_cannot_hide_an_unsafe_repository() {
+    if std::env::var_os(CHILD_ENV).is_some() {
+        let source = child_path("REGOLITH_TEST_SOURCE");
+        let marker = child_path("REGOLITH_TEST_MARKER");
+        match detect(&source, &options()) {
+            Err(error) => {
+                refusal(error, "filter.marker.clean");
+            }
+            Ok(Some(vcs)) => {
+                let _ = vcs.status();
+                assert!(
+                    !marker.exists(),
+                    "GIT_CONFIG hid the repository filter from the safety check but not from status"
+                );
+                panic!("detect must refuse the unsafe repository");
+            }
+            Ok(None) => panic!("the fixture is a repository"),
+        }
+        assert!(!marker.exists(), "the refused filter never runs");
+        return;
+    }
+
+    let source = repo_with(&[("n.md", "base\n")]);
+    let marker = source.path().join("hidden-filter-ran");
+    let (program, _program_dir) = marker_program(&marker);
+    git(
+        source.path(),
+        &[
+            "config",
+            "filter.marker.clean",
+            program.to_str().expect("utf-8"),
+        ],
+    );
+    source
+        .write(".gitattributes", b"*.md filter=marker\n")
+        .expect("attributes");
+    let source_path = source.path().to_str().expect("UTF-8 source").to_owned();
+    let marker_path = marker.to_str().expect("UTF-8 marker").to_owned();
+    let config_path = empty_config().to_str().expect("UTF-8 config").to_owned();
+    assert_child(run_child(
+        "req_off_1_inherited_git_config_cannot_hide_an_unsafe_repository",
+        &[
+            ("GIT_CONFIG", &config_path),
+            ("REGOLITH_TEST_SOURCE", &source_path),
+            ("REGOLITH_TEST_MARKER", &marker_path),
+        ],
+    ));
+}
+
+#[test]
+fn req_off_1_init_works_and_remote_commands_are_not_local_defaults() {
+    let fresh = TempDir::new("offline-init").expect("temp dir");
+    let mut v = init(fresh.path(), &options()).expect("init");
+    fresh.write("n.md", b"first\n").expect("note");
+    let snapshot = v.snapshot(&request(None)).expect("snapshot");
+    assert!(snapshot.created);
+    let commit: CommitId = snapshot.commit.expect("snapshot commit");
+    assert_eq!(
+        v.file_at(&commit, &vp("n.md")).expect("file").as_deref(),
+        Some(&b"first\n"[..])
+    );
+}

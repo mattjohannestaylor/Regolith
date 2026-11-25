@@ -401,6 +401,9 @@ pub enum SessionEvent {
         /// A new commit was made.
         created: bool,
     },
+    /// Git refused a repository under the offline policy (REQ-OFF-1, D185). Note editing continues;
+    /// windows show the reason instead of presenting an empty history as if Git were absent.
+    VcsRefused(VcsError),
 }
 
 /// A bulk operation (REQ-WIN-8).
@@ -802,8 +805,8 @@ pub fn merge3(base: &str, mine: &str, theirs: &str) -> Merge3 {
 /// Where the single-instance endpoint lives (REQ-WIN-4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstanceOptions {
-    /// The runtime directory that holds the endpoint (on Linux a Unix socket there; `XDG_RUNTIME_DIR`
-    /// by default). Never a vault. Tests pass a temporary directory.
+    /// The private runtime directory that holds the lock file and its sibling Unix-domain socket on Linux
+    /// and Windows (`XDG_RUNTIME_DIR` by default on Linux). Never a vault. Tests pass a temporary directory.
     pub runtime_dir: PathBuf,
     /// The user the instance belongs to; one running instance per user.
     pub user: String,
@@ -840,8 +843,9 @@ pub fn default_runtime_dir(user: &str) -> std::path::PathBuf {
     crate::instance::default_runtime_dir(user)
 }
 
-/// Become the running instance, or send `request` to the one that is running. Writes only inside
-/// `options.runtime_dir`, never inside a vault (REQ-VLT-1, INV-NOWRITE).
+/// Become the running instance, or send `request` to the one that is running over a local Unix-domain
+/// socket (REQ-WIN-4, D184). Creates no TCP/IP socket. Writes only inside `options.runtime_dir`, never
+/// inside a vault (REQ-VLT-1, INV-NOWRITE).
 pub fn acquire_instance(
     options: &InstanceOptions,
     request: &LaunchRequest,

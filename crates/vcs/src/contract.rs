@@ -1,5 +1,5 @@
-//! The `vcs` interface contract (task G0-5; REQ-GIT-1 to REQ-GIT-12, INV-GIT-1, D6, D23, D43). A
-//! compiling sketch; prose and rationale are in `docs/contributor/interfaces/vcs.md`.
+//! The `vcs` interface contract (REQ-GIT-1 to REQ-GIT-12, REQ-OFF-1, INV-GIT-1, D6, D185). Prose and
+//! rationale are in `docs/contributor/interfaces/vcs.md`.
 //!
 //! `vcs` is the history layer: hidden **snapshots** (a linear chain on `refs/regolith/autosave/<device>`),
 //! user-visible **checkpoints** (real commits on the current branch), per-note history, restore, and
@@ -7,9 +7,8 @@
 //! working tree** (INV-GIT-1), so a user who ignores Regolith's history sees their repository exactly
 //! as git left it.
 //!
-//! D6 splits the work: libgit2 for local reads, status, diff, log and snapshots; the real `git` binary
-//! for fetch, push and merge, so authentication is git's (REQ-GIT-9). The trait hides the split, so
-//! gix can replace libgit2 later without touching a caller.
+//! D185 keeps local work on the Git CLI, superseding D6's never-implemented libgit2 split. The local
+//! runner cannot contact a remote; only explicit `fetch` and `push` use the remote runner (REQ-OFF-1).
 
 use std::path::{Path, PathBuf};
 
@@ -26,8 +25,11 @@ pub enum VcsError {
     NotARepo,
     /// The `git` binary is needed and is missing. Local features still work; the message says what to install.
     GitBinaryMissing(String),
-    /// Git reported an error (libgit2's message or the binary's standard error).
+    /// Git reported an error (the binary's standard error).
     Git(String),
+    /// The repository or request violates Regolith's offline Git policy (REQ-OFF-1, D185). The text
+    /// names the setting or rejected operation, never a configured command's value.
+    OfflinePolicyRefusal(String),
     /// A file operation failed.
     Io(String),
     /// The operation needs a clean state: a merge is in progress or conflicts are unresolved.
@@ -39,7 +41,8 @@ pub enum VcsError {
 pub struct VcsOptions {
     /// This device's name: the last part of the hidden ref (`refs/regolith/autosave/<device>`).
     pub device: String,
-    /// The `git` binary to use for fetch, push and merge; `None` looks it up on `PATH`.
+    /// The `git` binary to use for all work, including explicit fetch and push; `None` looks it up on
+    /// `PATH`. Local commands use the same binary under the offline policy (D185).
     pub git_binary: Option<PathBuf>,
 }
 
@@ -356,7 +359,8 @@ pub trait Vcs {
 }
 
 /// Find the repository at or above `vault_root`. `Ok(None)` means there is none: the caller offers
-/// init, clone or "no git" (REQ-GIT-1).
+/// init, a local clone or "no git" (REQ-GIT-1). Unsafe filter, merge-driver and promisor configurations
+/// return `OfflinePolicyRefusal` before any repository content is read (REQ-OFF-1).
 pub fn detect(vault_root: &Path, options: &VcsOptions) -> Result<Option<Box<dyn Vcs>>, VcsError> {
     crate::repo::detect(vault_root, options)
 }
@@ -366,7 +370,9 @@ pub fn init(vault_root: &Path, options: &VcsOptions) -> Result<Box<dyn Vcs>, Vcs
     crate::repo::init(vault_root, options)
 }
 
-/// Clone `url` into `destination` with the `git` binary.
+/// Clone an existing local repository path into `destination` with the `git` binary. URLs and
+/// scp-style remotes are refused; remote operations are limited to explicit `fetch` and `push`
+/// (REQ-OFF-1, D185).
 pub fn clone_repo(
     url: &str,
     destination: &Path,

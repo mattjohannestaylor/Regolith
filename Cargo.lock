@@ -2426,8 +2426,6 @@ dependencies = [
 [[package]]
 name = "gpui-excalidraw"
 version = "0.1.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f1263a9ed4ac326e959a5c8eb1b11de7116e8f618963e0b49d167cb5ce5d7f2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6213,6 +6211,7 @@ dependencies = [
  "regolith-markdown-testkit",
  "regolith-markdown-vault-core",
  "regolith-markdown-vcs",
+ "uds_windows",
 ]
 
 [[package]]
