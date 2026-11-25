@@ -108,7 +108,13 @@ def xwayland_display(run, xdotool: str) -> str | None:
     the host's KDE session and visible through the shared network namespace."""
     for number in range(10):
         display = f":{number}"
-        result = run([xdotool, "getdisplaygeometry"], env={"DISPLAY": display})
+        try:
+            # A display left over from another session can hang instead of answering;
+            # skip it rather than aborting the whole capture with TimeoutExpired.
+            result = run([xdotool, "getdisplaygeometry"], env={"DISPLAY": display})
+        except subprocess.TimeoutExpired:
+            print(f"display {display} did not answer geometry probe, skipping", flush=True)
+            continue
         if result.returncode == 0 and result.stdout.strip() == SIZE:
             return display
     return None

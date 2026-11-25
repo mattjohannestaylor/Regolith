@@ -47,6 +47,12 @@ I reported that no reason was recorded and that the published dependency version
   both checks, arch, licences, headless screenshots and both Python suites pass. The 3 real-PDFium edit tests also
   pass (`Logs/20261124-224007/`: 3 passed). The settings test confirms all four autosave/retention markers in the
   app log (`Logs/unlogged/x11-screenshots-settings-controls/app-log/regolith-2026-11-24_235001.log`).
+- 2026-11-25 00:15 UTC — **Transient XTEST flakes, not app defects:** the first rerun of the final suite gave
+  `65 passed, 2 failed` (`Logs/20261124-235718/`). `tree_folders_and_outline_rows_are_clickable` aborted when
+  `xdotool getdisplaygeometry` hung for 30 s on a stale display; the probe now skips a display that does not answer
+  instead of raising. `more_menu_rows_perform_their_commands` lost two XTEST clicks (the app never logged them); an
+  immediate targeted rerun of both tests passed **2 passed, 0 failed** in 76 s on the unchanged binary. No assertion
+  was changed; the full suite is rerun with the hardened harness.
 
 **D180 fix list and evidence (in the order the owner asked to plan):**
 1. PDF 1-based edits: `crates/pdf-core/src/pdfium_backend.rs::locate_edit`; window `page_size` stays 0-based;
