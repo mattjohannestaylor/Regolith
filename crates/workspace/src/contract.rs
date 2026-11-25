@@ -249,6 +249,11 @@ pub trait Workspace {
         choice: Option<UnsavedChoice>,
     ) -> Result<WindowClosed, WorkspaceError>;
 
+    /// The last non-fatal VCS error raised while releasing a session. A final snapshot can refuse
+    /// under the offline policy just before the session is dropped; closing still succeeds, but the
+    /// reason stays observable here (REQ-OFF-1 / D186).
+    fn last_vcs_error(&self) -> Option<&VcsError>;
+
     /// Move a tab to a new window of the same session (REQ-WIN-5). The document is not reloaded, so
     /// undo history and dirty state go with it. The view keeps its caret and scroll.
     fn move_tab_to_new_window(
@@ -407,6 +412,9 @@ pub enum SessionEvent {
     /// Git refused a repository under the offline policy (REQ-OFF-1, D185, D186). Note editing continues;
     /// windows show the reason instead of presenting an empty history as if Git were absent.
     VcsRefused(VcsError),
+    /// An ordinary Git failure (broken repository, missing object, failed read or write) that must not
+    /// be mistaken for "no history". The service stays enabled and note editing continues (D186).
+    VcsFailed(VcsError),
 }
 
 /// A bulk operation (REQ-WIN-8).
@@ -648,6 +656,10 @@ pub trait Session {
     /// Whether this session currently has an enabled Git service. A vault outside Git, a session with
     /// Git switched off, and a service disabled by an offline-policy refusal all return `false`.
     fn has_vcs(&self) -> bool;
+
+    /// The policy refusal that disabled Git, kept after its event has been consumed so later
+    /// operations can report the real reason (REQ-OFF-1 / D186).
+    fn vcs_unavailable_reason(&self) -> Option<&VcsError>;
 
     /// The snapshot chain, newest first. Without an enabled Git service this is empty.
     fn snapshots(&mut self) -> Result<Vec<Snapshot>, WorkspaceError>;

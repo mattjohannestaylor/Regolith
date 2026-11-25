@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use regolith_markdown_editor_core::{
-    Applied, Change, Editor, EditorMode, Origin, Selection, Transaction, new_editor, open_editor,
+    Applied, Change, Editor, EditorMode, OpenError, Origin, Selection, Transaction, new_editor,
+    open_editor,
 };
 use regolith_markdown_index::{
     Change as IndexChange, Index, IndexError, IndexOptions, IndexSource, SourceFile, open_index,
@@ -116,6 +117,8 @@ pub(crate) struct SessionImpl {
     vault: Box<dyn Vault>,
     index: Box<dyn Index>,
     vcs: Option<Box<dyn Vcs>>,
+    /// The policy refusal that disabled the service, retained after its event is consumed (D186).
+    vcs_disabled_reason: Option<VcsError>,
     clock: Arc<dyn Clock>,
     pub(crate) windows: Vec<WindowId>,
     docs: BTreeMap<DocumentId, DocEntry>,
@@ -227,12 +230,12 @@ impl SessionImpl {
         index
             .reconcile()
             .map_err(|e| WorkspaceError::Io(format!("{e:?}")))?;
-        let (vcs, refusal) = if options.use_git {
+        let (vcs, detection_error) = if options.use_git {
             match detect(&root, vcs_options) {
                 Ok(vcs) => (vcs, None),
-                Err(error @ VcsError::OfflinePolicyRefusal(_)) => (None, Some(error)),
-                // A missing binary or an unreadable repository must not make the vault uneditable.
-                Err(_) => (None, None),
+                // A missing binary or an unreadable repository must not make the vault uneditable,
+                // but it must be reported rather than looking like a vault without history (D186).
+                Err(error) => (None, Some(error)),
             }
         } else {
             (None, None)
@@ -244,6 +247,7 @@ impl SessionImpl {
             vault,
             index,
             vcs,
+            vcs_disabled_reason: None,
             clock,
             windows: Vec::new(),
             docs: BTreeMap::new(),
@@ -257,8 +261,8 @@ impl SessionImpl {
             changes_pending: false,
             idle_since: None,
         };
-        if let Some(error) = refusal {
-            session.emit(SessionEvent::VcsRefused(error));
+        if let Some(error) = detection_error {
+            let _ = session.vcs_error(error);
         }
         Ok(session)
     }
@@ -272,8 +276,17 @@ impl SessionImpl {
     /// published once, while the caller still receives the typed error. Note editing does not depend on
     /// the Git service and continues (REQ-OFF-1 / D185, D186).
     fn vcs_error(&mut self, error: VcsError) -> WorkspaceError {
-        if matches!(error, VcsError::OfflinePolicyRefusal(_)) && self.vcs.take().is_some() {
-            self.emit(SessionEvent::VcsRefused(error.clone()));
+        if let VcsError::OfflinePolicyRefusal(_) = &error {
+            // Retain the reason: after the one event is consumed, later operations must not claim
+            // the vault simply has no Git service (REQ-OFF-1 / D186).
+            if self.vcs_disabled_reason.is_none() {
+                self.emit(SessionEvent::VcsRefused(error.clone()));
+            }
+            self.vcs_disabled_reason = Some(error.clone());
+            self.vcs = None;
+        } else {
+            // Ordinary failures stay visible without disabling Git or blocking local work.
+            self.emit(SessionEvent::VcsFailed(error.clone()));
         }
         WorkspaceError::Vcs(error)
     }
@@ -384,19 +397,21 @@ impl SessionImpl {
         false
     }
 
-    pub(crate) fn release(&mut self) {
-        if let Some(v) = self.vcs.as_mut() {
-            let result = v.snapshot(&SnapshotRequest {
-                trigger: SnapshotTrigger::LastWindowClosed,
-                changed_paths: None,
-                time: None,
-            });
-            if let Err(error) = result {
-                // Release cannot return an error, but a refusal still disables Git and is recorded for
-                // any observer of this session rather than being silently retried.
-                let _ = self.vcs_error(error);
-            }
-        }
+    pub(crate) fn release(&mut self) -> Option<WorkspaceError> {
+        let error = match self.vcs.as_mut() {
+            Some(v) => v
+                .snapshot(&SnapshotRequest {
+                    trigger: SnapshotTrigger::LastWindowClosed,
+                    changed_paths: None,
+                    time: None,
+                })
+                .err(),
+            None => None,
+        };
+        let error = error?;
+        // Closing still succeeds; the typed error is carried to the workspace so the reason is not
+        // lost when the session is dropped (REQ-OFF-1 / D186).
+        Some(self.vcs_error(error))
     }
 
     pub(crate) fn move_view(
@@ -1303,13 +1318,22 @@ impl Session for SessionImpl {
         let result = match self.vcs.as_mut() {
             Some(v) => v.restore_content(commit, &path),
             None => {
-                return Err(WorkspaceError::Unknown(
-                    "the vault is not in a git repository".to_string(),
-                ));
+                return Err(self
+                    .vcs_disabled_reason
+                    .clone()
+                    .map(WorkspaceError::Vcs)
+                    .unwrap_or_else(|| {
+                        WorkspaceError::Unknown("the vault is not in a git repository".to_string())
+                    }));
             }
         };
         let bytes = result.map_err(|error| self.vcs_error(error))?;
-        let text = String::from_utf8_lossy(&bytes).into_owned();
+        // Never transcode historical bytes into a live document (REQ-BUF-3).
+        let text = String::from_utf8(bytes).map_err(|error| {
+            WorkspaceError::Open(OpenError::NotUtf8 {
+                valid_up_to: error.utf8_error().valid_up_to(),
+            })
+        })?;
         let applied = {
             let d = self
                 .docs
@@ -1530,6 +1554,10 @@ impl Session for SessionImpl {
 
     fn has_vcs(&self) -> bool {
         self.vcs.is_some()
+    }
+
+    fn vcs_unavailable_reason(&self) -> Option<&VcsError> {
+        self.vcs_disabled_reason.as_ref()
     }
 
     fn snapshots(&mut self) -> Result<Vec<regolith_markdown_vcs::Snapshot>, WorkspaceError> {

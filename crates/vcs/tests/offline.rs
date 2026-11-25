@@ -1565,6 +1565,66 @@ fn req_off_1_d186_git_reported_pack_and_exclude_paths_are_validated() {
 
 #[cfg(unix)]
 #[test]
+fn req_off_1_d186_failed_history_and_blob_reads_are_errors() {
+    if std::env::var_os(CHILD_ENV).is_some() {
+        let source = child_path("REGOLITH_TEST_SOURCE");
+        let wrapper = child_path("REGOLITH_TEST_GIT_WRAPPER");
+        let operation = std::env::var("REGOLITH_TEST_OPERATION").expect("operation");
+        let options = VcsOptions {
+            device: "offline-test".to_string(),
+            git_binary: Some(wrapper),
+        };
+        let v = detect(&source, &options)
+            .expect("detect")
+            .expect("repository");
+        let result = if operation == "history" {
+            v.note_history(&vp("n.md")).map(|_| ())
+        } else {
+            let commit = CommitId(git(&source, &["rev-parse", "HEAD"]));
+            v.file_at(&commit, &vp("n.md")).map(|_| ())
+        };
+        match result {
+            Err(VcsError::Git(message)) if message.contains("injected read failure") => {}
+            other => panic!("{operation} must return the Git failure: {other:?}"),
+        }
+        return;
+    }
+
+    let source = repo_with(&[("n.md", "base\n")]);
+    let fixtures = TempDir::new("offline-read-failures").expect("fixture dir");
+    let wrapper = fixtures.path().join("git-wrapper");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nwhile [ \"$1\" = \"-c\" ]; do shift 2; done\ncase \"$REGOLITH_TEST_OPERATION:$1\" in\n  history:log) printf 'injected read failure\\n' >&2; exit 1;;\n  blob:cat-file) printf 'injected read failure\\n' >&2; exit 1;;\nesac\nexec {} \"$@\"\n",
+            shell_quote(&real_git_path().to_string_lossy())
+        ),
+    )
+    .expect("write wrapper");
+    make_executable(&wrapper);
+    let source_path = source.path().to_str().expect("UTF-8 source").to_owned();
+    let wrapper_path = wrapper.to_str().expect("UTF-8 wrapper").to_owned();
+    for operation in ["history", "blob"] {
+        assert_child(run_child(
+            "req_off_1_d186_failed_history_and_blob_reads_are_errors",
+            &[
+                ("REGOLITH_TEST_SOURCE", &source_path),
+                ("REGOLITH_TEST_GIT_WRAPPER", &wrapper_path),
+                ("REGOLITH_TEST_OPERATION", operation),
+            ],
+        ));
+    }
+
+    // A genuinely absent path is still a successful `None`, not the same error as a failed read.
+    let commit = CommitId(git(source.path(), &["rev-parse", "HEAD"]));
+    assert_eq!(
+        open(source.path()).file_at(&commit, &vp("missing.md")),
+        Ok(None)
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn req_off_1_d186_temporary_index_directory_is_validated() {
     if std::env::var_os(CHILD_ENV).is_some() {
         let source = child_path("REGOLITH_TEST_SOURCE");

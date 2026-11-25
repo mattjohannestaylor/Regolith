@@ -1421,7 +1421,9 @@ impl Vcs for Repo {
                 .git()
                 .run(&["log", "--format=%H%x1f%ct%x1f%s", &rev, "--", &rp])?;
             if !out.ok {
-                continue;
+                // A failed read is not evidence of an empty history. Return Git's own diagnosis so
+                // the session can report it instead of presenting a partial list as authoritative.
+                return Err(failure(&out, "log"));
             }
             for line in out.text().lines() {
                 let mut f = line.split('\u{1f}');
@@ -1465,12 +1467,16 @@ impl Vcs for Repo {
         if self.rev(&format!("{}^{{commit}}", commit.0))?.is_none() {
             return Err(VcsError::Git(format!("unknown commit {}", commit.0)));
         }
-        let out = self.git().run(&[
-            "cat-file",
-            "blob",
-            &format!("{}:{}", commit.0, self.repo_path(path)),
-        ])?;
-        Ok(out.ok.then_some(out.stdout))
+        // Resolve the tree entry first: a missing path is a successful `None`, but a failed object
+        // read must not be reported as a version with no text (D186).
+        let Some(blob) = self.rev(&format!("{}:{}", commit.0, self.repo_path(path)))? else {
+            return Ok(None);
+        };
+        let out = self.git().run(&["cat-file", "blob", &blob])?;
+        if !out.ok {
+            return Err(failure(&out, "cat-file blob"));
+        }
+        Ok(Some(out.stdout))
     }
 
     fn restore_content(

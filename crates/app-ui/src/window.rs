@@ -2175,6 +2175,7 @@ impl RootView {
         let mut docs: BTreeSet<DocumentId> = BTreeSet::new();
         let mut conflicted: Option<DocumentId> = None;
         let mut vcs_refused: Option<VcsError> = None;
+        let mut vcs_failed: Option<VcsError> = None;
         for (_, event) in &events {
             match event {
                 SessionEvent::FileChanged(_) => files_changed = true,
@@ -2183,6 +2184,7 @@ impl RootView {
                 }
                 SessionEvent::DocumentConflict(d) => conflicted = Some(*d),
                 SessionEvent::VcsRefused(error) => vcs_refused = Some(error.clone()),
+                SessionEvent::VcsFailed(error) => vcs_failed = Some(error.clone()),
                 _ => {}
             }
         }
@@ -2216,6 +2218,10 @@ impl RootView {
         }
         if let Some(error) = vcs_refused {
             self.report_vcs_refusal(&error);
+        } else if let Some(error) = vcs_failed {
+            self.status = format!("Git is unavailable: {error:?}");
+            self.log
+                .event("error", &format!("Git operation failed: {error:?}"));
         }
         cx.notify();
     }
@@ -3884,8 +3890,13 @@ impl RootView {
                 Some((true, Ok(entries))) => (entries, None),
                 Some((false, _)) => {
                     // A disabled service returns an empty list, which is not evidence of an empty history.
-                    // The session's VcsRefused event reports a policy refusal and its reason.
-                    let message = "Git history is unavailable.".to_string();
+                    // Keep the stored policy reason visible after its event has been consumed (D186).
+                    let reason = self
+                        .with_session(|s| s.vcs_unavailable_reason().cloned())
+                        .flatten();
+                    let message = reason
+                        .map(|error| history_read_error("load", &WorkspaceError::Vcs(error)))
+                        .unwrap_or_else(|| "Git history is unavailable.".to_string());
                     self.status = message.clone();
                     (Vec::new(), Some(message))
                 }
@@ -3954,7 +3965,12 @@ impl RootView {
                 Some((true, Ok(None))) => (Some("(this version has no text)".to_string()), None),
                 Some((false, _)) => {
                     // `file_at` returns None without Git; do not present that as a successful empty preview.
-                    let message = "Git history is unavailable.".to_string();
+                    let reason = self
+                        .with_session(|s| s.vcs_unavailable_reason().cloned())
+                        .flatten();
+                    let message = reason
+                        .map(|error| history_read_error("preview", &WorkspaceError::Vcs(error)))
+                        .unwrap_or_else(|| "Git history is unavailable.".to_string());
                     self.status = message.clone();
                     (None, Some(message))
                 }
@@ -3971,7 +3987,9 @@ impl RootView {
             };
         let succeeded = preview_error.is_none();
         if let Some(history) = self.history.as_mut() {
-            history.selected = Some(index);
+            // A version whose bytes could not be read must not be restorable: restoring would either
+            // transcode invalid bytes or replace a note with an unknown value (REQ-BUF-3, D186).
+            history.selected = if succeeded { Some(index) } else { None };
             history.preview = preview;
             history.preview_error = preview_error;
         }
@@ -3992,6 +4010,11 @@ impl RootView {
             cx.notify();
             return;
         };
+        if history.load_error.is_some() || history.preview_error.is_some() {
+            self.status = "This version could not be read; it cannot be restored".to_string();
+            cx.notify();
+            return;
+        }
         let Some(entry) = history.entries.get(index) else {
             return;
         };
@@ -4091,7 +4114,9 @@ impl RootView {
             .unwrap_or_else(|| {
                 "Select a version to see what the note said at that point.".to_string()
             });
-        let selected = history.selected.is_some();
+        let selected = history.selected.is_some()
+            && history.preview_error.is_none()
+            && history.load_error.is_none();
         let detail = div()
             .id("history-detail")
             .flex_1()
@@ -11080,6 +11105,7 @@ impl RootView {
             .ws
             .borrow_mut()
             .close_window(id, Some(UnsavedChoice::Save));
+        let release_error = self.ws.borrow().last_vcs_error().cloned();
         self.log.event("vault", &format!("closed: {closed:?}"));
         self.windows.borrow_mut().remove(&id);
         self.layouts.borrow_mut().remove(&id);
@@ -11090,7 +11116,14 @@ impl RootView {
         self.tree = FileTreeState::default();
         self.tabs = TabList::new();
         self.add_tab(window, cx);
-        self.status = "No vault is open — choose Open vault to begin".to_string();
+        self.status = match &release_error {
+            Some(error) => format!("Git history disabled on close: {error:?}"),
+            None => "No vault is open — choose Open vault to begin".to_string(),
+        };
+        if let Some(error) = &release_error {
+            self.log
+                .event("error", &format!("Git release failed: {error:?}"));
+        }
         cx.notify();
     }
 

@@ -24,7 +24,7 @@ use std::os::unix::net::{UnixListener as TestListener, UnixStream as TestStream}
 #[cfg(windows)]
 use uds_windows::{UnixListener as TestListener, UnixStream as TestStream};
 
-use regolith_markdown_editor_core::{Origin, Selection, Transaction};
+use regolith_markdown_editor_core::{OpenError, Origin, Selection, Transaction};
 use regolith_markdown_index::{SearchOptions, parse_query};
 use regolith_markdown_testkit::tempdir::{TempDir, tree_digest};
 use regolith_markdown_vault_core::{
@@ -2048,6 +2048,175 @@ fn req_off_1_layout_and_recovery_exclusions_refuse_once_without_blocking_local_w
         }
         assert_local_editing_survives(s, view, doc, &dir);
         assert_eq!(refused_events(&*s), first, "local writes emit no VCS event");
+    }
+}
+
+/// REQ-GIT-6 / REQ-BUF-3: a historical blob that is not UTF-8 must never be transcoded into a note.
+#[test]
+fn req_off_1_restore_refuses_non_utf8_bytes_without_changing_the_note() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "clean\n")]);
+    git(dir.path(), &["init", "-q"]);
+    git(dir.path(), &["config", "user.name", "Test User"]);
+    git(dir.path(), &["config", "user.email", "test@example.com"]);
+    std::fs::write(dir.path().join("a.md"), b"bad \xff\n").expect("binary version");
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "binary"]);
+    std::fs::write(dir.path().join("a.md"), b"clean\n").expect("text version");
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "text"]);
+
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let history = s.note_history(&vp("a.md")).expect("history");
+    assert_eq!(history.len(), 2);
+    let binary = history.last().expect("older checkpoint").commit.clone();
+    assert_eq!(
+        s.file_at(&binary, &vp("a.md")),
+        Ok(Some(b"bad \xff\n".to_vec()))
+    );
+    let doc = s.open_document(&vp("a.md")).expect("open note");
+    let view = s.attach_view(w.window, doc).expect("view");
+
+    assert_eq!(
+        s.restore(view, &binary),
+        Err(WorkspaceError::Open(OpenError::NotUtf8 { valid_up_to: 4 }))
+    );
+    assert_eq!(text_of(&*s, view), "clean\n", "the buffer is untouched");
+    assert_eq!(
+        dir.read("a.md").expect("disk"),
+        b"clean\n",
+        "the file is untouched"
+    );
+}
+
+/// REQ-OFF-1 / D186: after Git is disabled, Restore reports the stored policy refusal instead of a
+/// misleading "not in a repository", and does not publish the same refusal again.
+#[test]
+fn req_off_1_restore_after_refusal_reports_the_real_reason() {
+    let mut e = env();
+    let dir = git_vault(&[("a.md", "one\n")]);
+    let commit = CommitId(git(dir.path(), &["rev-parse", "HEAD"]));
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open note");
+    let view = s.attach_view(w.window, doc).expect("view");
+    make_git_unsafe(&dir);
+
+    let first = s.file_at(&commit, &vp("a.md")).expect_err("refusal");
+    assert!(matches!(
+        first,
+        WorkspaceError::Vcs(VcsError::OfflinePolicyRefusal(_))
+    ));
+    let published = events(&*s)
+        .into_iter()
+        .filter(|event| matches!(event, SessionEvent::VcsRefused(_)))
+        .count();
+    assert_eq!(published, 1, "the refusal is published once");
+
+    let again = s.restore(view, &commit).expect_err("stored refusal");
+    match again {
+        WorkspaceError::Vcs(VcsError::OfflinePolicyRefusal(message)) => {
+            assert!(message.contains("filter.marker.clean"), "{message}")
+        }
+        other => panic!("the real reason must survive: {other:?}"),
+    }
+    assert_eq!(
+        events(&*s)
+            .into_iter()
+            .filter(|event| matches!(event, SessionEvent::VcsRefused(_)))
+            .count(),
+        published,
+        "a disabled service does not republish"
+    );
+    assert_eq!(text_of(&*s, view), "one\n", "nothing was restored");
+}
+
+/// REQ-OFF-1 / D186: ordinary Git failures are published as diagnostics instead of silently
+/// becoming no Git at all, while local editing and state writes still succeed.
+#[test]
+fn req_off_1_ordinary_vcs_failures_are_diagnosed_without_blocking_local_state() {
+    let mut e = env();
+    let dir = git_vault(&[("a.md", "one\n")]);
+    std::fs::write(dir.path().join(".git/config"), b"[broken\n").expect("invalid config");
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    assert!(!s.has_vcs());
+    assert!(
+        events(&*s)
+            .iter()
+            .any(|event| matches!(event, SessionEvent::VcsFailed(VcsError::Git(_)))),
+        "a broken repository must be diagnosed at open"
+    );
+
+    let mut e = env();
+    let dir = git_vault(&[("a.md", "one\n")]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open note");
+    let view = s.attach_view(w.window, doc).expect("view");
+    insert(s, view, 0, "draft ");
+    let _ = s.run_due_snapshots(30_000).expect("not due yet");
+    std::fs::write(dir.path().join(".git/config"), b"[broken\n").expect("invalid config");
+    assert!(
+        matches!(
+            s.run_due_snapshots(50_001),
+            Err(WorkspaceError::Vcs(VcsError::Git(_)))
+        ),
+        "a failed snapshot is an error"
+    );
+    assert!(
+        events(&*s)
+            .iter()
+            .any(|event| matches!(event, SessionEvent::VcsFailed(VcsError::Git(_))))
+    );
+    assert!(s.has_vcs(), "an ordinary failure does not disable Git");
+
+    let mut e2 = env();
+    let dir2 = git_vault(&[("a.md", "one\n")]);
+    let w2 = open(&mut e2, &dir2);
+    let s2 = sess(&mut *e2.ws, w2.session);
+    let doc2 = s2.open_document(&vp("a.md")).expect("open note");
+    let view2 = s2.attach_view(w2.window, doc2).expect("view");
+    insert(s2, view2, 0, "draft ");
+    std::fs::remove_file(dir2.path().join(".git/info/exclude")).expect("remove exclude file");
+    std::fs::create_dir(dir2.path().join(".git/info/exclude")).expect("exclude directory");
+    assert_eq!(
+        s2.save_layout(&sample_layout()),
+        Ok(()),
+        "layout still writes"
+    );
+    assert_eq!(
+        s2.flush_recovery().map(|_| ()),
+        Ok(()),
+        "recovery still writes"
+    );
+    assert!(
+        events(&*s2)
+            .iter()
+            .any(|event| matches!(event, SessionEvent::VcsFailed(VcsError::Io(_))))
+    );
+}
+
+/// REQ-OFF-1 / D186: a refusal raised by the final snapshot before a session is dropped remains
+/// observable at the workspace level, although closing the window still succeeds.
+#[test]
+fn req_off_1_last_window_release_keeps_the_policy_diagnostic() {
+    let mut e = env();
+    let dir = git_vault(&[("a.md", "one\n")]);
+    let w = open(&mut e, &dir);
+    make_git_unsafe(&dir);
+    assert_eq!(
+        e.ws.close_window(w.window, None),
+        Ok(WindowClosed::Closed {
+            session_released: true
+        })
+    );
+    match e.ws.last_vcs_error() {
+        Some(VcsError::OfflinePolicyRefusal(message)) => {
+            assert!(message.contains("filter.marker.clean"), "{message}")
+        }
+        other => panic!("the release refusal must be kept: {other:?}"),
     }
 }
 

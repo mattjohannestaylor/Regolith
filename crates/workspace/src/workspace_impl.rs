@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use regolith_markdown_vcs::VcsError;
+
 use crate::contract::*;
 use crate::session::SessionImpl;
 
@@ -13,6 +15,8 @@ pub(crate) struct WorkspaceImpl {
     sessions: BTreeMap<SessionId, SessionImpl>,
     windows: BTreeMap<WindowId, SessionId>,
     recent: Vec<PathBuf>,
+    /// Last non-fatal VCS failure raised while releasing a session (REQ-OFF-1 / D186).
+    last_vcs_error: Option<VcsError>,
     next_session: u64,
     next_window: u64,
 }
@@ -35,6 +39,7 @@ pub(crate) fn create(options: WorkspaceOptions) -> Result<Box<dyn Workspace>, Wo
         sessions: BTreeMap::new(),
         windows: BTreeMap::new(),
         recent,
+        last_vcs_error: None,
         next_session: 1,
         next_window: 1,
     }))
@@ -86,8 +91,11 @@ impl WorkspaceImpl {
             .sessions
             .get(&sid)
             .is_some_and(|s| s.windows.is_empty());
-        if empty && let Some(mut s) = self.sessions.remove(&sid) {
-            s.release();
+        if empty
+            && let Some(mut s) = self.sessions.remove(&sid)
+            && let Some(WorkspaceError::Vcs(error)) = s.release()
+        {
+            self.last_vcs_error = Some(error);
         }
         empty
     }
@@ -244,6 +252,10 @@ impl Workspace for WorkspaceImpl {
         Ok(WindowClosed::Closed {
             session_released: released,
         })
+    }
+
+    fn last_vcs_error(&self) -> Option<&VcsError> {
+        self.last_vcs_error.as_ref()
     }
 
     fn move_tab_to_new_window(

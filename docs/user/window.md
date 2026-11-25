@@ -60,3 +60,8 @@ Vault locations are local-only. Open/New Vault, command-line launch, recent-vaul
 second-launch handoff refuse UNC shares, mapped network drives and Windows reparse points before
 scanning or writing. Choosing a folder in the picker is not a network-access exception; only an
 explicit Git `fetch` or `push` may contact a remote.
+
+If Git configuration or repository layout violates the offline policy, Regolith disables Git for
+that session and shows why version history is unavailable. Note editing, undo, saving, layout and
+recovery continue; retrying a disabled history read does not emit repeated errors or pretend the
+history is empty (D186).

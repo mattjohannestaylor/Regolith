@@ -588,6 +588,12 @@ SCENARIOS: dict[str, list[str]] = {
         "click:700,240=history-restore",
         "wait:1=restored",
     ],
+    # D186: the same real repository with a configured filter must fail closed. The pane must show
+    # the refusal rather than an empty list, and no preview success may be logged.
+    "history-refused": [
+        "key:ctrl+alt+h=history-page",
+        "wait:1=settle",
+    ],
     # PDF editing (item 17): rotate the visible page and save an edited copy to the vault.
     "pdf-edit": [
         "wait:3=pdf-open",
@@ -1161,7 +1167,7 @@ def run_capture_locked(args) -> dict:
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
                 )
-            if args.scenario == "history":
+            if args.scenario in ("history", "history-refused"):
                 # A real git repo with two versions of the note, so the history list, preview and restore act on
                 # actual VCS data rather than an empty state (item 1).
                 def git(*git_args: str) -> None:
@@ -1178,6 +1184,11 @@ def run_capture_locked(args) -> dict:
                 (work_vault / "Welcome.md").write_text("# Welcome\n\nSecond version.\n", encoding="utf-8")
                 git("add", "Welcome.md")
                 git("commit", "-q", "-m", "second version")
+                if args.scenario == "history-refused":
+                    git("config", "filter.offline.clean", "program-that-must-not-run")
+                    (work_vault / ".gitattributes").write_text(
+                        "*.md filter=offline\n", encoding="utf-8"
+                    )
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(

@@ -1586,6 +1586,64 @@ fn note_history_lists_previews_and_restores_versions() {
     assert!(out.join("restored.png").is_file());
 }
 
+/// REQ-OFF-1 / D186: an offline-policy refusal is visible in the real history pane and is not
+/// presented as a successful empty history. The harness seeds a repository with a custom filter.
+#[test]
+fn req_off_1_history_refusal_is_visible_in_the_real_window() {
+    let _turn = take_turn();
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-history-refused");
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenario".as_ref(),
+        "history-refused".as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    let run = command
+        .current_dir(&root)
+        .output()
+        .expect("run the XTEST harness");
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the refused-history capture failed");
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    assert!(
+        logs.iter().any(|log| {
+            log.contains("Git history disabled:") && log.contains("filter.offline.clean")
+        }),
+        "the policy refusal and its setting must be reported: {logs:?}"
+    );
+    assert!(
+        !logs.iter().any(|log| log.contains("previewed version")),
+        "a refused history read must not log a successful preview"
+    );
+    assert!(out.join("history-page.png").is_file());
+    assert!(out.join("settle.png").is_file());
+}
+
 /// The dedicated Settings page opens as its own tab (item 6). The harness presses `ctrl-alt-s` and checks the
 /// page logged the open and drew its sections.
 #[test]

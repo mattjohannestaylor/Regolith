@@ -53,10 +53,14 @@ is not a network exception (D184).
   the platform state directory. Unknown keys in `state.toml` are ignored.
 - **Contract change D49**: `editor-core` re-exports the buffer types and `Editor` gains `to_bytes`,
   `is_dirty`, `mark_saved`, `reload`; `vault-core::Vault::save` creates missing parent folders `[A]`.
-- **Unsafe Git after opening** (D185): every session-owned VCS failure uses one refusal path. An
-  `OfflinePolicyRefusal` disables the service, emits one `VcsRefused`, and returns the typed error;
-  editing and saving remain available. This covers due snapshots, release, image batches, rename and
-  restore.
+- **Session-owned VCS access** (D185, D186): callers use `has_vcs`, `snapshots`, `note_history`,
+  `file_at` and `ensure_excluded`; the raw `dyn Vcs` service is no longer exposed by `Session`.
+  Without Git these reads return empty/`None` and exclusion returns `false`. Every failure goes through
+  `SessionImpl::vcs_error`: an `OfflinePolicyRefusal` disables the service, emits one `VcsRefused`,
+  and returns the typed error; ordinary Git errors stay typed without disabling Git. Editing, undo,
+  saving, layout and recovery remain available. This covers due snapshots, release, image batches,
+  rename, restore, history/preview and local state exclusion. The history pane shows failed reads as
+  errors rather than presenting them as an empty history or a successful empty preview.
 
 ## What the tests exercise
 

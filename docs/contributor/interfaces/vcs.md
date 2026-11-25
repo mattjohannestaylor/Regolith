@@ -1,6 +1,7 @@
 # vcs contract
 
-Requirements: REQ-GIT-1 to 12, REQ-OFF-1, INV-GIT-1, D6, D185. Code: `crates/vcs/src/contract.rs`.
+Requirements: REQ-GIT-1 to 12, REQ-OFF-1, INV-GIT-1, D6, D185, D186. Code:
+`crates/vcs/src/contract.rs`, `crates/vcs/src/git.rs` and `crates/vcs/src/repo.rs`.
 Tests: `crates/vcs/tests/acceptance.rs` and `crates/vcs/tests/offline.rs`, which build real repositories
 with the real `git` binary in temporary directories.
 
@@ -33,9 +34,18 @@ remote runner, so authentication remains git's own (REQ-GIT-9, REQ-OFF-1).
   setting but never its command value. `workspace` reports it through `SessionEvent::VcsRefused` and
   keeps note editing available.
 - **Inherited Git environment**: repository/index/object redirects, alternate `GIT_CONFIG`, helper
-  search paths and trace variables are removed before Regolith applies its own environment. Global
-  and system config remain visible to the safety fence. The private temporary snapshot index is the
-  intentional `GIT_INDEX_FILE` exception.
+  search paths and Trace2 selectors are removed before Regolith applies its own environment. Trace2
+  targets are then explicitly set to `0`: Git 2.56.1 still honors system/global `trace2.*Target` when
+  the corresponding variable is unset or empty. Global and system config remain visible to the safety
+  fence, including authentication, but their effective paths must be local. The private temporary
+  snapshot index is the intentional `GIT_INDEX_FILE` exception. The Git binary, PATH candidates,
+  repository root and temporary index directory are local-only too (D186).
+- **Repository shape and reported paths**: gitfiles and `commondir` must name one local target.
+  `objects/info/alternates` and `http-alternates` are refused rather than followed; hydrate a partial
+  repository before reopening it. Git-reported absolute Git, pack and exclude paths are validated
+  before Regolith opens them. `init.templatedir` is refused with the other path-valued settings that
+  could redirect filesystem access. Policy is rechecked immediately before each repository-owned
+  process, including explicit snapshot pushes (D186).
 - **Clone** accepts only an existing local path, rejects UNC/device-namespace paths before filesystem
   access, and forces Git's local clone mode. Source and destination configuration are checked before
   checkout; the clone uses `--no-checkout` until both pass, so a global smudge/process filter cannot
@@ -51,10 +61,15 @@ against a local bare remote; warnings; git's standard error is kept for the log 
 authentication stays git's own. The offline suite also exercises real promisor clones, marker-writing
 hooks/fsmonitor/filters, configured diff/signing programs, merge-option injection, inherited Git
 environment redirects, global clone-time filters, UNC clone refusal, credential redaction, local-only
-clone and explicit fetch/push with recursive submodules enabled.
+clone and explicit fetch/push with recursive submodules enabled. D186 regressions cover Trace2
+configuration, effective/duplicate configuration environment values, local binary/PATH checks,
+gitfile/commondir targets, alternates, unsafe Git-reported pack/exclude paths, temporary indexes,
+valueless promisor settings and per-command policy revalidation.
 
 ## Not covered
 
 Remote-host authentication flows (git's own), Windows Git runtime behavior and the large-repository
 performance budget (7.5). The Linux checks use the installed Git; a Windows `NUL` hooks path and Git
-older than 2.45 have not been runtime-verified here.
+older than 2.45 have not been runtime-verified here. Revalidation is not atomic against a concurrent
+external configuration writer, and path checks do not prevent a hostile process from replacing a
+parent directory (D186).

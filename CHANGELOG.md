@@ -281,8 +281,18 @@ be checked against them.
   and verifies the stored protected ACL before writing its lock or socket. The handoff adds an explicit
   `ok`/`reject` acknowledgement, fails closed on malformed locks and acquisition errors, gives each
   connect/write/ack attempt one five-second budget and each poll one overall 300 ms budget, preserves
-  raw Unix path bytes, and exits nonzero rather than starting a duplicate primary. Its direct `socket2` 0.6.5 dependency is MIT OR Apache-2.0 and is used only with
-  `Domain::UNIX` to put a deadline on AF_UNIX connects; `uds_windows` still supplies the Windows listener.
+  raw Unix path bytes, and exits nonzero rather than starting a duplicate primary. Its direct
+  `socket2` 0.6.5 dependency is MIT OR Apache-2.0 and is used only with `Domain::UNIX` to put a
+  deadline on AF_UNIX connects; `uds_windows` still supplies the Windows listener. Session VCS access
+  is narrowed to typed history/preview/exclusion methods, so every refusal follows one event path and
+  failed history reads cannot look like successful empty results. Git explicitly zeroes Trace2 targets
+  after filtering inherited/caller Trace2 selectors, validates the effective configuration and binary
+  paths, and checks gitfile/commondir, alternate stores, reported pack/exclude paths, temporary indexes
+  and template configuration before use (REQ-OFF-1, REQ-WIN-4, REQ-GIT-1 to 12). Restoring a version
+  whose historical bytes are not UTF-8 now returns a typed `NotUtf8` error instead of transcoding into
+  a live note. The policy refusal that disabled Git is retained after its event is consumed so later
+  reads report the real reason, and a refusal raised while releasing the last window is carried to the
+  workspace and shown rather than silently dropped (D186).
   Per-command revalidation does
   not make config reads atomic against a concurrent external writer, and path-based checks do not prevent
   parent-directory replacement by a hostile process; both limits are documented rather than described as

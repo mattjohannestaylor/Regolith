@@ -53,8 +53,21 @@ Focused baseline: VCS **20 unit + 29 acceptance + 21 offline**, workspace **64/6
 cross-vault **3/3**, Python **80/80**, architecture **26 crates**, and licence checks pass. The platform crate
 and its Windows-only acceptance tests cross-compile and pass Windows-target Clippy. The full workspace
 Windows check is blocked by the container's missing MinGW C/C++ compilers, not by a reported Regolith error;
-Windows runtime behavior remains unverified. Remaining audit follow-ups (Trace2 configuration, centralized
-history reads, IPC acknowledgement/liveness and non-UTF-8 requests) are being closed before the final block.
+Windows runtime behavior remains unverified.
+
+**D186 follow-up closed (2026-11-25):** the remaining audit items are done. Git explicitly zeroes Trace2
+targets (Git 2.56.1 otherwise honors system/global targets when the variable is unset/empty), filters all
+`GIT_TRACE2*` selectors, and validates effective config, duplicate config environment values, binary/PATH
+roots, gitfile/commondir, alternates, reported pack/exclude paths, temporary indexes and template config.
+`Session` exposes only typed VCS reads; a failed history/blob read is an error, never a successful empty
+history or empty preview. Restoring non-UTF-8 bytes returns typed `NotUtf8` with no buffer or disk change;
+the disabling refusal is retained after its event is consumed and a last-window release refusal is carried
+to the workspace and shown. Ordinary Git failures emit `VcsFailed` without disabling Git or blocking local
+editing/saves. The IPC handoff is acknowledged and fails closed, with bounded connect/request/poll budgets
+and raw Unix path bytes. Focused checks after these fixes: VCS 32, workspace 79, app-ui acceptance 109, and
+targeted Clippy clean. A real-window history-refusal XTEST (`history-refused`) shows the reason in the pane
+and status bar; the full block, default-binary network trace and serialized XTEST suite follow on the committed
+tree. Windows runtime behavior is still unverified without Windows 11.
 
 ## Owner order 2026-11-25 (READ FIRST — newest instructions)
 
