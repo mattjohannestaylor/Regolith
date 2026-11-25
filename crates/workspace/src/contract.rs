@@ -70,7 +70,8 @@ pub enum WorkspaceError {
     Unknown(String),
     /// The operation would overwrite unsaved changes in these documents; nothing was done `[A]`.
     DirtyDocuments(Vec<VaultPath>),
-    /// A setting is not allowed, such as a template folder inside `.obsidian/` (REQ-TPL-1).
+    /// A setting or real-disk vault root is not allowed, such as a template folder inside `.obsidian/`
+    /// (REQ-TPL-1) or a network/device/reparse vault root (REQ-OFF-1).
     InvalidSetting(String),
     /// `state.toml` could not be read or written, or is not valid.
     Layout(String),

@@ -12,7 +12,9 @@ here behind safe functions and RAII guards for descriptors and token handles.
 
 - `path_is_local` rejects UNC and NT device spellings on every platform. On Windows it also rejects
   mapped/unknown drives and every existing reparse-point component before a caller reads the target.
-  Missing descendants below an already-checked local directory are allowed.
+  Fixed local verbatim-drive paths (`\\?\C:\...`) are accepted; verbatim UNC, GLOBALROOT, volume GUIDs,
+  root-relative and drive-relative spellings are not treated as already anchored. Missing descendants
+  below an already-checked local directory are allowed.
 - `create_private_directory` creates only the final Windows IPC directory and associates
   `D:P(A;OICI;FA;;;OW)` with it atomically. Owner Rights inherits to child files and directories; the
   protected DACL does not merge permissive entries from `TEMP` or `LOCALAPPDATA`.

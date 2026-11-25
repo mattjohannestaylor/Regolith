@@ -268,17 +268,20 @@ be checked against them.
 - Decision D186 (agent, 2026-11-25, follow-up enforcement of D184/D185): close the remaining local-policy
   gaps found by the offline audit. Git refuses includes and path-valued configuration that could redirect
   worktree/attributes/excludes access, pins the validated worktree, revalidates policy before each process,
-  detects valueless promisor settings, stages local clones before publication, rechecks snapshot pushes,
-  and rejects canonical network/reparse paths. Cross-vault file links accept standard local `file:` URLs,
-  reject remote authorities and share the local-path check. A dedicated GPL `regolith-markdown-platform`
+  detects valueless promisor settings, stages local clones before publication, and rechecks snapshot
+  pushes. Vault roots from the CLI, folder picker, new-vault creation, workspace open/switch, recent
+  restore and second launch are validated before canonicalization or filesystem access: UNC, mapped
+  network, device and Windows reparse roots are refused, while fixed local verbatim-drive paths remain
+  valid. Cross-vault file links accept standard local `file:` URLs, reject remote authorities and share
+  the local-path check. A dedicated GPL `regolith-markdown-platform`
   crate isolates Windows drive/reparse checks and private IPC DACLs so existing crates retain
   `forbid(unsafe_code)`. Its Windows-only direct `windows-sys` 0.61.2 dependency is MIT OR Apache-2.0;
   it is needed for stable token-owner comparison, named security-descriptor read-back and protected DACL
   application. The IPC directory uses `D:P(A;OICI;FA;;;OW)`, refuses a foreign owner before modification,
   and verifies the stored protected ACL before writing its lock or socket. The handoff adds an explicit
-  `ok`/`reject` acknowledgement, fails closed on malformed locks and acquisition errors, bounds each
-  connect/request/poll operation, preserves raw Unix path bytes, and exits nonzero rather than starting a
-  duplicate primary. Its direct `socket2` 0.6.5 dependency is MIT OR Apache-2.0 and is used only with
+  `ok`/`reject` acknowledgement, fails closed on malformed locks and acquisition errors, gives each
+  connect/write/ack attempt one five-second budget and each poll one overall 300 ms budget, preserves
+  raw Unix path bytes, and exits nonzero rather than starting a duplicate primary. Its direct `socket2` 0.6.5 dependency is MIT OR Apache-2.0 and is used only with
   `Domain::UNIX` to put a deadline on AF_UNIX connects; `uds_windows` still supplies the Windows listener.
   Per-command revalidation does
   not make config reads atomic against a concurrent external writer, and path-based checks do not prevent

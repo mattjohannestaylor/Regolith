@@ -51,10 +51,12 @@ fn lexical_network_path(path: &Path) -> bool {
 fn windows_verbatim_disk(path: &Path) -> bool {
     use std::path::Prefix;
     path.has_root()
-        && path
-            .components()
-            .next()
-            .is_some_and(|part| matches!(part, Component::Prefix(Prefix::VerbatimDisk(_))))
+        && path.components().next().is_some_and(|part| {
+            matches!(
+                part,
+                Component::Prefix(prefix) if matches!(prefix.kind(), Prefix::VerbatimDisk(_))
+            )
+        })
 }
 
 #[cfg(any(windows, test))]

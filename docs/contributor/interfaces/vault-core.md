@@ -11,9 +11,12 @@ graph, rename. It writes a note only when asked to save that note. Operations th
 (rename) are **planned first** (`plan_rename` writes nothing) and applied afterwards, so the caller
 can show exactly what will change.
 
-`Vault` is the object-safe trait; `open_vault(root, options)` opens any directory and **creates
-nothing**, not even `.regolith/` (REQ-VLT-1). `VaultPath` is implemented in the contract (it is pure
-validation: relative, `/`-separated, no `..`) and has unit tests.
+`Vault` is the object-safe trait; `open_vault(root, options)` opens any local directory and **creates
+nothing**, not even `.regolith/` (REQ-VLT-1). Before real-disk I/O it calls `validate_vault_root`, which
+rejects UNC/device/mapped-network/reparse roots and anchors relative paths without canonicalizing or
+creating them (REQ-OFF-1, D184/D186). `open_vault_with` remains the explicit fault-injection/in-memory
+boundary. `VaultPath` is implemented in the contract (it is pure validation: relative, `/`-separated,
+no `..`) and has unit tests.
 
 Pure helpers for daily notes, templates and folder pages are here too (`daily_note_path`,
 `parse_daily_note_path`, `neighbour_daily_note`, `expand_template`, `merge_template_frontmatter`,
