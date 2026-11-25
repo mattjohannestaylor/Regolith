@@ -18,14 +18,14 @@ their "What to do next" and "Open items" sections describe older states and are 
   CommitMonoV143 across UI/prose/code/print, and the tinted Obsidian/TUI themes are all in the tree. D180 is the
   second QC/GUI audit order; D181 is the font and visual-language order. `progress.md` holds the plan, findings and
   fix list, and no test was weakened to make a run green.
-- Final D181 verification is in `Logs/20261125-012207/`: 1411 tests passed, 6 pending stubs, 0 real failures, 0 build
-  errors; both clippy runs, both checks, the architecture and licence checks, the headless screenshots and both Python
-  suites pass. Headless screenshots are in `Logs/20261125-011859/screenshots/`. The print XTEST passes and
-  `pdffonts` reports embedded `CommitMono-400Regular`. Pointer-heavy XTESTs pass 6/6 and the previously flaky menu,
-  save, tab and tree scenarios pass 4/4 after the harness separates press/release edges. The full 67-test real-window
-  suite is being rerun with the new font; two earlier full runs each lost two transient XTEST clicks and every failed
-  test passed on immediate targeted rerun. Screenshots and app logs are in `Logs/unlogged/x11-screenshots-*/`.
-  OCR prints `NOT RUN` without the opt-in `ocrs` models — a skip, not a pass.
+- Final D181 evidence is curated in `Logs/review/features/commitmono/`: 1411 tests passed, 6 pending stubs, 0 real
+  failures, 0 build errors; both clippy runs, both checks, the architecture and licence checks, the headless
+  screenshots and both Python suites pass. The complete real-window suite passes **67 passed, 0 failed** with
+  CommitMono and the hardened XTEST clicks. The print XTEST passes and `pdffonts` reports embedded
+  `CommitMono-400Regular`. Two earlier full runs each lost two transient XTEST clicks (different tests); every
+  failed test passed on immediate targeted rerun, and the harness now separates press/release edges. Raw
+  screenshots and app logs remain in `Logs/unlogged/x11-screenshots-*/`. OCR prints `NOT RUN` without the opt-in
+  `ocrs` models — a skip, not a pass.
 - The working tree is clean; all D180/D181 code and evidence is committed. Nothing is pushed.
 - The six pending stubs need resources this container cannot supply: `req_ocr_2` (ocrs models), `req_draw_1` and
   `req_img_4` (golden images), `req_pdf_1` (reference PDF renderer corpus), `req_vlt_8` (a sanitized real vault),

@@ -223,7 +223,9 @@ be checked against them.
   three font settings stay independent and any family can still be chosen. Print wrapping now counts CommitMono's
   0.56em fixed advance. The built-in light, dark and high-contrast themes gain tinted, layered surfaces and a violet
   terminal-style accent, with WCAG AA/AAA contrast preserved. No dependency was added (the fonts are assets), so
-  `cargo deny` needs no new entry; architecture and licence checks still pass.
+  `cargo deny` needs no new entry; architecture and licence checks still pass. Final evidence is curated in
+  `Logs/review/features/commitmono/`: 1411 passed, 6 pending stubs, 0 real failures, 0 build errors, and the complete
+  serialized real-window suite passes **67 passed, 0 failed** with CommitMono.
 
 ## 0.4.0 - 2026-11-22
 

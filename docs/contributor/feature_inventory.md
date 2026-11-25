@@ -56,7 +56,7 @@ These are not in the original 31-item ticket. They are tracked in `progress.md` 
 | D160 | Full PDFium editing | DONE, with exhaustive GUI evidence: a grouped toolbar with buttons and small dropdowns reaches all 14 commands; `every_pdf_edit_button_is_reachable_by_mouse` clicks them all. `pdf_editing_rotates_a_page_and_saves_a_real_copy` and `pdf_form_fields_are_edited_and_saved` write real PDF copies. The two file-picker buttons need a desktop for a full path-selection check. |
 | D164 | Full native visual Mermaid editor | Model DONE in `mermaid-editor` (22 tests) and the GPUI view is live: hit-testable nodes/edges, Add node, Add edge, Delete node, direction, source and property boxes with two-way sync, SVG/PNG export. XTEST `native_mermaid_editor_opens_and_edits_a_diagram` passes with screenshots and app logs. Flowchart has visual node/edge edits; the other 22 kinds parse/hit-test/export and are edited through source and property panels, as the owner chose in D175. Mermaid diagrams are never dragged: the renderer spaces them automatically. |
 | D152 | No fixed speed/memory budgets | Budget clauses withdrawn; all six failing stubs were replaced with real measurement tests that print numbers and assert no threshold (D176). |
-| D181 | CommitMonoV143 across the app + Obsidian/TUI visual language | DONE. The four static 400/700 regular/italic faces are bundled under the OFL; `CommitMono` is the default for UI, prose, code and PDF print. The dark/light/high-contrast themes use tinted layered surfaces and violet terminal accents; AA/AAA contrast is tested. Headless evidence is in `Logs/20261125-011859/screenshots/`; the print XTEST produces a PDF with embedded `CommitMono-400Regular` (`pdffonts`). |
+| D181 | CommitMonoV143 across the app + Obsidian/TUI visual language | DONE. The four static 400/700 regular/italic faces are bundled under the OFL; `CommitMono` is the default for UI, prose, code and PDF print. The dark/light/high-contrast themes use tinted layered surfaces and violet terminal accents; AA/AAA contrast is tested. Stable evidence is in `Logs/review/features/commitmono/`, including the complete 67/0 XTEST log and a printed PDF with embedded `CommitMono-400Regular`. |
 
 ## Summary
 
@@ -69,11 +69,12 @@ These are not in the original 31-item ticket. They are tracked in `progress.md` 
 
 The GUI is **not** review-ready (D155): the owner has not done the whole-app visual pass, the partial items
 need a real desktop or reference corpus. All nine queued owner decisions are closed and implemented. All locally
-possible code and GUI evidence is in place: `Logs/20261125-012207/` holds the passing main verification
-block for D181 (1411 passed, 6 pending stubs, 0 real failures, 0 build errors). The 67-test XTEST suite is run
-serially; two recent pre-D181 runs each lost two transient XTEST clicks (different tests), and every failed test
-passed on immediate targeted rerun. The harness now separates press/release edges, and the complete suite is being
-rerun with the new font. The OCR test prints `NOT RUN` because the opt-in `ocrs` models are not installed.
+possible code and GUI evidence is in place: `Logs/review/features/commitmono/` holds the passing main
+verification block for D181 (1411 passed, 6 pending stubs, 0 real failures, 0 build errors) and the complete
+serialized real-window suite (67 passed, 0 failed) with CommitMono. Two earlier full runs each lost two transient
+XTEST clicks (different tests); every failed test passed on immediate targeted rerun, and the harness now separates
+press/release edges. The final full suite is clean. OCR prints `NOT RUN` because the opt-in `ocrs` models are not
+installed.
 The D180 audit added
 tests for previously unclicked controls and found and fixed real defects: 1-based PDF edit pages, a PDF XTEST that
 read failures as successes, an inert graph Local button, inert overlay rows, duplicate/stale tabs, fixed-path

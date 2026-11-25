@@ -15,11 +15,11 @@
    existing ANSI terminal palette; keep contrast at AA/AAA.
 4. Verify with the full block and headless/real-window captures; attach evidence and report the real output.
 
-**Progress:** steps 1–3 implemented. Step 4: `Logs/20261125-012207/` passes 1411 tests, 6 pending stubs, 0 real
-failures, 0 build errors plus both clippy runs, both checks, arch, licences, headless screenshots and both Python
-suites. The real print XTEST passes and `pdffonts` reports `CommitMono-400Regular` embedded. Six pointer-heavy
-XTESTs pass under the new metrics; four formerly flaky scenarios pass after explicit press/release edges. The full
-67-test real-window suite is the remaining D181 check.
+**Progress:** steps 1–4 DONE. `Logs/review/features/commitmono/` holds the passing verification block (1411 passed,
+6 pending stubs, 0 real failures, 0 build errors; clippy/check/arch/licences/headless screenshots/Python all green)
+and the complete serialized real-window suite (**67 passed, 0 failed**). The print XTEST passes and `pdffonts`
+reports `CommitMono-400Regular` embedded. Six pointer-heavy XTESTs pass under the new metrics; four formerly flaky
+scenarios pass after explicit press/release edges.
 
 ## Owner orders 2026-11-24 evening (READ FIRST — newest instructions)
 
@@ -171,7 +171,8 @@ Scope decisions made now (so work does not stall):
   `Logs/20261125-011859/screenshots/`. Print XTEST passes; `pdffonts` on
   `Logs/unlogged/x11-screenshots-print/print-dest/Rich_blocks.pdf` shows embedded `CommitMono-400Regular`.
   The XTEST harness now separates press/release edges after repeated transient dropped-click failures; four formerly
-  flaky scenarios pass 4/4 and six pointer-heavy scenarios pass 6/6. Full 67-test suite rerun is next.
+  flaky scenarios pass 4/4, six pointer-heavy scenarios pass 6/6, and the full serialized suite passes **67 passed,
+  0 failed** in 2111 s. Evidence is curated in `Logs/review/features/commitmono/` so it survives log-folder pruning.
 - 2026-11-24 23:50 UTC — **D180 closeout:** every targeted XTEST passes with a freshly compiled binary. The settings
   scenario now clicks autosave 5000/15000 ms and retention 1 hour/30 days; the app log
   (`Logs/unlogged/x11-screenshots-settings-controls/app-log/regolith-2026-11-24_235001.log`) contains all four lines.
