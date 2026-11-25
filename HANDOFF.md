@@ -35,8 +35,9 @@ their "What to do next" and "Open items" sections describe older states and are 
 - D180/D181 code and evidence is committed. The D182–D185 implementation is `9d2f0db`, the owner's `AGENTS.md`
   update is `de44b84`, the D186 local-root/IPC/VCS hardening is `e1e62bc`, `c0d6abf`, `0f10952`, `f096852`,
   `d62de34`, `7efeddc`, the failed-read/UTF-8/diagnostic closeout is `1b01b9b`, and the handoff Clippy fix is
-  `620eae1`; nothing has been pushed. The committed tree's full block passes:
-  `Logs/review/features/offline-ipc/verification-block/` holds 14 logs that all exit 0 apart from the workspace
+  `620eae1`; D187's batched XTEST work is `05991ab`, `72b847b`, `c41255e`, `70bd5a4` and `11c60d2`.
+  Nothing has been pushed. The final clean tree `11c60d2` passes the full block:
+  `Logs/review/features/offline-ipc/verification-block/` holds 15 logs that all exit 0 apart from the workspace
   test's deliberate 101 (six pending stubs). The classifier reports **1524 passed, 6 pending stubs, 0 real failures,
   0 build errors**; both Clippy runs, both checks, architecture, licences, headless screenshots, the Windows
   platform check/Clippy and both Python suites pass. The default GUI binary was traced in a real headless sway

@@ -33,8 +33,9 @@ app startup, explicit UI transition waits and intentional pointer settling, not 
 7. **14-day daily-driver review.**
 8. **Large-repository performance budgets** — release-mode benchmarks on the reference machine.
 
-**Finished work:** D182–D186, the full verification block and the network trace are recorded in `CHANGELOG.md`
-under "Unreleased"; evidence is in `Logs/review/features/offline-ipc/`. Nothing was pushed.
+**Finished work:** D182–D187, the full verification block and the network trace are recorded in `CHANGELOG.md`
+under "Unreleased"; evidence is in `Logs/review/features/offline-ipc/`. The final rerun on clean tree `11c60d2`
+passes all gates: 1524 passed, 6 pending stubs, 0 real failures, 0 build errors. Nothing was pushed.
 
 
 ## Owner order 2026-11-25 (READ FIRST — newest instructions)

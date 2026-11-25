@@ -297,7 +297,7 @@ be checked against them.
   not make config reads atomic against a concurrent external writer, and path-based checks do not prevent
   parent-directory replacement by a hostile process; both limits are documented rather than described as
   solved. Windows runtime behavior remains unverified until a Windows 11 run.
-- Verification on the clean committed tree: `Logs/review/features/offline-ipc/verification-block/` holds the full
+- Verification on the final clean committed tree `11c60d2`: `Logs/review/features/offline-ipc/verification-block/` holds the full
   block — formatting, both workspace Clippy runs, both checks, architecture, licences, headless screenshots, the
   Windows platform check/Clippy, both Python suites and the summary self-test all exit 0. The workspace test exits
   101 only for the six deliberate stubs; the classifier reports **1524 passed, 6 pending stubs, 0 real failures,
