@@ -22,6 +22,7 @@ Usage:
 """
 
 import argparse
+import copy
 import fcntl
 import json
 import os
@@ -33,6 +34,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import nullcontext
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import wayland_capture as wayland
@@ -41,6 +43,25 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 TMP_ROOT = pathlib.Path(os.environ.get("REGOLITH_TMP", "/workspace/tmp"))
 OUTPUT = "HEADLESS-1"
 SIZE = "1280 720"
+
+# In --all mode one sway/Xwayland session is shared by every scenario; each scenario still gets its
+# own app process, vault copy and state directory, so no scenario can see another's changes.
+BATCH = None
+PACE = 1.0
+
+
+def pause(seconds: float) -> None:
+    """Scale only interaction waits; deadlines and process startup waits stay as they are."""
+    time.sleep(seconds * PACE)
+
+
+def out_for(scenario: str, base: str, many: bool) -> pathlib.Path:
+    """Where a scenario's PNGs and app log go. Keep the historical single-run layout, and the
+    `x11-screenshots-<scenario>` siblings the Rust assertions already read in batch mode."""
+    base = pathlib.Path(base)
+    if not many or scenario == "smoke":
+        return base
+    return base.with_name(f"x11-screenshots-{scenario}")
 
 
 def sway_config() -> str:
@@ -1039,7 +1060,10 @@ SCENARIOS: dict[str, list[str]] = {
 def run_capture(args) -> dict:
     """Only one Xwayland session at a time: cargo runs the two opt-in tests in parallel and two
     sway processes both ask for the first free display, so they would share one X server and click
-    each other's windows. A lock file in the shared scratch folder serialises them."""
+    each other's windows. A lock file in the shared scratch folder serialises them. A batch run
+    already holds one session in this process, so it is serialised by construction."""
+    if BATCH is not None:
+        return run_capture_locked(args)
     TMP_ROOT.mkdir(parents=True, exist_ok=True)
     with (TMP_ROOT / "x11_capture.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -1077,11 +1101,14 @@ def run_capture_locked(args) -> dict:
     original_config = wayland.sway_config
     wayland.sway_config = sway_config
     try:
-        with tempfile.TemporaryDirectory(prefix="regolith-x11-", dir=TMP_ROOT) as scratch:
+        scratch_cm = (nullcontext(BATCH["scratch"]) if BATCH is not None else
+                      tempfile.TemporaryDirectory(prefix="regolith-x11-", dir=TMP_ROOT))
+        with scratch_cm as scratch:
             scratch_dir = pathlib.Path(scratch)
-            work_vault = scratch_dir / "vault"
+            suffix = f"-{args.scenario}" if BATCH is not None else ""
+            work_vault = scratch_dir / f"vault{suffix}"
             shutil.copytree(vault, work_vault)
-            state_dir = scratch_dir / "state"
+            state_dir = scratch_dir / f"state{suffix}"
             settings = state_dir / "regolith" / "settings.toml"
             settings.parent.mkdir(parents=True)
             settings.write_text('[appearance]\ntheme = "light"\n', encoding="utf-8")
@@ -1248,11 +1275,19 @@ def run_capture_locked(args) -> dict:
                     if old.is_file():
                         old.unlink()
             app_log.mkdir(exist_ok=True)
-            with wayland.HeadlessSway(sway_bin, scratch_dir / "runtime", out) as sway:
-                display = xwayland_display(sway.run, xdotool)
-                if display is None:
-                    raise RuntimeError("sway started Xwayland but no display answered with the headless geometry")
-                print("Xwayland display:", display, flush=True)
+            sway_cm = (nullcontext(BATCH["sway"]) if BATCH is not None else
+                       wayland.HeadlessSway(sway_bin, scratch_dir / "runtime", out))
+            with sway_cm as sway:
+                if BATCH is not None:
+                    display = BATCH["display"]
+                    xdotool = BATCH["xdotool"]
+                    identify = BATCH["identify"]
+                    xclip = BATCH["xclip"]
+                else:
+                    display = xwayland_display(sway.run, xdotool)
+                    if display is None:
+                        raise RuntimeError("sway started Xwayland but no display answered with the headless geometry")
+                    print("Xwayland display:", display, flush=True)
                 env = app_environment(sway.env, display, state_dir, args.pdfium)
                 portal_processes: list[subprocess.Popen] = []
                 gtk_portal_pid = None
@@ -1300,7 +1335,7 @@ def run_capture_locked(args) -> dict:
 
                     def move(x, y):
                         run([xdotool, "mousemove", str(x), str(y)])
-                        time.sleep(0.4)
+                        pause(0.4)
                         location = run([xdotool, "getmouselocation"]).stdout.strip()
                         print("pointer:", location, flush=True)
 
@@ -1308,7 +1343,7 @@ def run_capture_locked(args) -> dict:
 
                     def shot(name):
                         path = out / f"{name}.png"
-                        time.sleep(args.settle)
+                        pause(args.settle)
                         sway.capture(path)
                         entry = {"name": name, "path": str(path),
                                  "colours": wayland.colour_count(path, identify),
@@ -1332,7 +1367,7 @@ def run_capture_locked(args) -> dict:
                             return bool(result.stdout.strip())
                         if not wayland.wait_for(has_window, 30, "the app window"):
                             raise RuntimeError(f"the app did not map an X11 window; see {out / 'app.log'}")
-                        time.sleep(2)
+                        pause(2)
                         # The first XTEST motion is swallowed while Xwayland sets up the seat; a warm-up
                         # pair makes every later click land where it was aimed.
                         move(640, 360)
@@ -1347,28 +1382,28 @@ def run_capture_locked(args) -> dict:
                                 # Xwayland; keep them separate and observable (D181 harness fix).
                                 button = "3" if verb == "clickright" else "1"
                                 run([xdotool, "mousedown", button])
-                                time.sleep(0.12)
+                                pause(0.12)
                                 run([xdotool, "mouseup", button])
-                                time.sleep(1.0)
+                                pause(1.0)
                             elif verb == "drag":
                                 _, name, x1, y1, x2, y2 = action
                                 move(x1, y1)
                                 run([xdotool, "mousedown", "1"])
-                                time.sleep(0.3)
+                                pause(0.3)
                                 move((x1 + x2) // 2, (y1 + y2) // 2)
                                 move(x2, y2)
-                                time.sleep(0.3)
+                                pause(0.3)
                                 run([xdotool, "mouseup", "1"])
-                                time.sleep(0.8)
+                                pause(0.8)
                             elif verb == "wheel":
                                 _, name, x, y, count = action
                                 move(x, y)
                                 run([xdotool, "click", "--repeat", str(count), "--delay", "120", "5"])
-                                time.sleep(1.0)
+                                pause(1.0)
                             elif verb == "key":
                                 _, name, chord = action
                                 run([xdotool, "key", chord])
-                                time.sleep(1.0)
+                                pause(1.0)
                                 if chord == "ctrl+alt+p" and gtk_portal_pid:
                                     # The GTK portal can miss the first FileChooser request right after it
                                     # registers. Check that it actually mapped a window before typing a path
@@ -1387,10 +1422,10 @@ def run_capture_locked(args) -> dict:
                             elif verb == "type":
                                 _, name, text = action
                                 run([xdotool, "type", "--delay", "60", text])
-                                time.sleep(1.0)
+                                pause(1.0)
                             elif verb == "wait":
                                 _, name, seconds = action
-                                time.sleep(float(seconds))
+                                pause(float(seconds))
                             shot(name)
                         if args.scenario in ("pdf-edit", "pdf-form"):
                             # Item 17 / D170: keep the file the app actually wrote, not just a screenshot.
@@ -1429,13 +1464,66 @@ def run_capture_locked(args) -> dict:
     return {"manifest": manifest, "display": display, "out": str(out), "dest": str(dest)}
 
 
+def run_all(args) -> int:
+    """One Python process, one sway/Xwayland session, one app process per scenario. Each scenario
+    gets a fresh vault and state directory, so the assertions see exactly what a single run would
+    produce without paying for a fresh compositor and display probe on every test."""
+    global BATCH, PACE
+    PACE = args.pace
+    TMP_ROOT.mkdir(parents=True, exist_ok=True)
+    names = args.scenarios.split(",") if args.scenarios else sorted(SCENARIOS)
+    with tempfile.TemporaryDirectory(prefix="regolith-x11-batch-", dir=TMP_ROOT) as scratch:
+        scratch_dir = pathlib.Path(scratch)
+        sway_bin = wayland.find_tool("SWAY_BIN", "sway", wayland.LOCAL_SWAY)
+        wayland.SWAYMSG = wayland.find_tool("SWAYMSG_BIN", "swaymsg", wayland.LOCAL_SWAY.with_name("swaymsg"))
+        wayland.GRIM = wayland.find_tool("GRIM_BIN", "grim")
+        xdotool = wayland.find_tool("XDOTOOL_BIN", "xdotool")
+        identify = wayland.find_tool("IDENTIFY_BIN", "identify")
+        xclip = wayland.find_tool("XCLIP_BIN", "xclip")
+        if not all((sway_bin, wayland.SWAYMSG, wayland.GRIM, xdotool)):
+            raise RuntimeError("missing sway, swaymsg, grim or xdotool; see --help")
+        base = pathlib.Path(args.out).resolve()
+        base.mkdir(parents=True, exist_ok=True)
+        original_config = wayland.sway_config
+        wayland.sway_config = sway_config
+        try:
+            with wayland.HeadlessSway(sway_bin, scratch_dir / "runtime", base) as sway:
+                display = xwayland_display(sway.run, xdotool)
+                if display is None:
+                    raise RuntimeError("sway started Xwayland but no display answered with the headless geometry")
+                print("Xwayland display:", display, flush=True)
+                BATCH = {"scratch": scratch_dir, "sway": sway, "display": display,
+                         "xdotool": xdotool, "identify": identify, "xclip": xclip}
+                try:
+                    for i, scenario in enumerate(names, 1):
+                        one = copy.copy(args)
+                        one.scenario = scenario
+                        one.out = str(out_for(scenario, str(base), len(names) > 1))
+                        one.portal = args.portal
+                        if scenario == "print":
+                            one.dest = str(pathlib.Path(one.out) / "print-dest")
+                        print(f"=== scenario {i}/{len(names)}: {scenario} ===", flush=True)
+                        run_capture(one)
+                finally:
+                    BATCH = None
+        finally:
+            wayland.sway_config = original_config
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True, help="directory for PNGs, logs and manifest.json")
     parser.add_argument("--vault", default=str(ROOT / "test-vault"))
     parser.add_argument("--app", default=str(ROOT / "target/debug/regolith"))
     parser.add_argument("--scenario", default="smoke", choices=sorted(SCENARIOS))
+    parser.add_argument("--all", action="store_true",
+                        help="run every scenario in one sway session instead of one process each")
+    parser.add_argument("--scenarios", default=None,
+                        help="comma-separated scenario names for --all (default: all scenarios)")
     parser.add_argument("--settle", type=float, default=1.0)
+    parser.add_argument("--pace", type=float, default=1.0,
+                        help="scale interaction sleeps; batch runs use 0.25")
     parser.add_argument("--pdfium", default=os.environ.get("REGOLITH_PDFIUM"),
                         help="path to libpdfium.so; also seeds the saved PDF tab")
     parser.add_argument("--portal", action="store_true",
@@ -1444,7 +1532,10 @@ def main() -> int:
                         help=f"folder for the print scenario's PDF (default: {TMP_ROOT}/print-dest)")
     args = parser.parse_args()
     try:
-        run_capture(args)
+        if args.all:
+            run_all(args)
+        else:
+            run_capture(args)
     except (RuntimeError, ValueError) as error:
         print(f"x11_capture: {error}", file=sys.stderr)
         return 1

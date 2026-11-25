@@ -1,81 +1,34 @@
 # GUI review readiness — audit plan and findings (D137)
 
-## Owner order 2026-11-25: zero network access (READ FIRST — newest instructions)
+## Owner order 2026-11-25 (READ FIRST — newest instructions)
 
-The owner rejected the loopback TCP single-instance handoff shown by the firewall and ordered all network access
-removed from the offline app. Recorded as **D184** in `CHANGELOG.md`.
+> "FIX YOUR FUCKING TEST SUITE SO IT DOESN'T TAKE HALF A FUCKING HOUR. update progress.md with this instruction,
+> remove finished work that goes in the changelog, and tell me here and now what work remains unfinished besides
+> the test suite." / "update progress.md with that and finish it all. if something takes 35 fucking minutes
+> something is very wrong... do not stop."
 
 **Plan:**
-1. Strengthen `req_win_4_a_second_launch_is_handed_to_the_running_instance` to require the local transport marker and,
-   on Unix, an actual socket file. Keep the existing handoff, privacy and no-vault-write assertions unchanged.
-2. Replace `TcpListener`/`TcpStream` in `crates/workspace/src/instance.rs` with `UnixListener`/`UnixStream` on Linux
-   and Windows. Keep the private runtime directory, constant-time token check, token on lock-file line 2, retry
-   spacing, stale-endpoint cleanup and REQ-WIN-4 behavior. Windows uses the stable MIT-licensed `uds_windows` 1.2.1
-   because the standard AF_UNIX API is still nightly-only.
-3. Remove runtime TCP references and update the interface/handoff notes. Audit the crate sources for network-socket
-   APIs; explicit Git `fetch`/`push` remains the only intentional remote-network feature. The audit found three
-   additional gaps under new requirement **REQ-OFF-1**: note/PDF links and Excalidraw's Sign up control delegate to
-   external apps; local Git commands can lazy-fetch or execute configured hooks/filters; and `clone_repo` is another
-   network-capable API. Close these before the final run.
-4. Run the socket/privacy, offline-link, Git-hardening and REQ-WIN-4 tests, then the complete verification block on
-   the committed tree. Report real output and identify anything not verified (notably Windows execution).
+1. Batch the 58 XTEST scenarios into one harness process and one sway/Xwayland session. Keep a fresh app process
+   and a fresh vault per scenario, and write to the exact per-scenario output directories the assertions read.
+2. Replace the 68 per-test harness spawns with one batch call; keep every existing per-scenario assertion.
+3. Run the fixed suite with a short bounded timeout, curate the evidence and report the real counts.
+4. Keep finished work in `CHANGELOG.md`; this file holds live instructions and remaining work only.
 
-**Status:** local IPC implemented. `Logs/20261125-095916/` records 11/11 IPC unit tests, 7/7 REQ-WIN-4
-acceptance tests and workspace clippy passing, including the second-launch handoff that the firewall previously
-blocked. A syscall trace of that handoff contains only `AF_UNIX` socket calls and **0 `AF_INET` calls**
-(`Logs/review/features/offline-ipc/req-win-4.network.strace`). The real default GUI also mapped a window under headless
-Wayland; its startup trace has 263 network-syscall lines, 34 `AF_UNIX` lines and **0 IPv4/IPv6 lines**
-(`Logs/review/features/offline-ipc/real-window/`). The follow-up audit found additional explicit external-link
-launchers and implicit Git network paths; `req_off_1_the_window_never_hands_a_url_to_an_external_application`
-failed before the fix and now passes; the complete app-ui acceptance suite is **106 passed, 0 failed**
-(`Logs/20261125-101603/`). The pinned local `gpui-excalidraw` 0.1.9 copy now removes only the online Sign up row;
-its source regression fails before the patch and passes after it, and the real-editor D161/D179 test still passes
-(`Logs/20261125-102254/`). Architecture and licence checks pass with the pinned path dependency
-(`Logs/20261125-102429/`, `Logs/20261125-102444/`). The review then found and closed further Git bypasses:
-merge-option injection, clone-time global filters, inherited Git configuration/helper/trace overrides, UNC clone
-paths, URL secret disclosure and missing bulk-refusal events. The focused runs pass **17/17 REQ-OFF-1 VCS tests**,
-**63/63 workspace acceptance tests**, **3/3 app-ui offline tests**, targeted Clippy and the all-features app-ui check.
-The complete verification block and final committed-tree rerun are still pending. The vendored Virgil font's
-SIL OFL 1.1 text is confirmed in its metadata. Excalifont's independent SIL OFL 1.1 licence is confirmed by
-the official Excalidraw source's generated `fonts/Excalifont/index.ts` metadata comment; its copyright,
-family, version and identifier match the bundled TTF, and the full notice is retained beside the font.
+**Remaining work (besides the test suite):**
+1. **D155 — whole-app visual review** at a real window; the only gate on review-readiness; needs the owner.
+2. **Windows 11 runtime verification** — AF_UNIX handoff, Git CLI, UNC/mapped/reparse vault roots. Not possible here.
+3. **Six pending stubs** needing external resources: `req_ocr_2` (ocrs models), `req_draw_1` and `req_img_4`
+   (golden images), `req_pdf_1` (reference PDF corpus), `req_vlt_8` (sanitized real vault), `req_win_11`
+   (Windows 11). OCR prints `NOT RUN` without the models — a skip, not a pass.
+4. **Hosted CI** — deferred by the owner under D146 until after release.
+5. **Real-desktop IME, scale and mixed-DPI** checks.
+6. **Package install/uninstall** verification.
+7. **14-day daily-driver review.**
+8. **Large-repository performance budgets** — release-mode benchmarks on the reference machine.
 
-**D186 follow-up (2026-11-25):** the second offline audit found path-valued Git configuration, valueless
-promisor markers, redaction and clone-publication gaps, file-URL/local-path issues, and missing Windows ACL
-enforcement. Regressions were added before the fixes. Local Git now refuses includes and redirecting path
-settings, pins the validated worktree, revalidates before each process, stages clones before publication and
-rechecks snapshot pushes. Cross-vault links accept standard local `file:` URLs and share the Windows
-network/reparse path check. The new GPL `regolith-markdown-platform` crate isolates the Windows FFI: the IPC
-directory gets an inheritable Owner Rights DACL, a foreign owner is refused before modification, and the
-stored protected ACL is read back before any lock or socket is written. Its direct Windows-only
-`windows-sys` 0.61.2 dependency is MIT OR Apache-2.0 and recorded in `CHANGELOG.md`.
-Focused baseline: VCS **20 unit + 29 acceptance + 21 offline**, workspace **64/64**, app-ui offline **3/3**,
-cross-vault **3/3**, Python **80/80**, architecture **26 crates**, and licence checks pass. The platform crate
-and its Windows-only acceptance tests cross-compile and pass Windows-target Clippy. The full workspace
-Windows check is blocked by the container's missing MinGW C/C++ compilers, not by a reported Regolith error;
-Windows runtime behavior remains unverified.
+**Finished work:** D182–D186, the full verification block and the network trace are recorded in `CHANGELOG.md`
+under "Unreleased"; evidence is in `Logs/review/features/offline-ipc/`. Nothing was pushed.
 
-**D186 follow-up closed (2026-11-25):** the remaining audit items are done. Git explicitly zeroes Trace2
-targets (Git 2.56.1 otherwise honors system/global targets when the variable is unset/empty), filters all
-`GIT_TRACE2*` selectors, and validates effective config, duplicate config environment values, binary/PATH
-roots, gitfile/commondir, alternates, reported pack/exclude paths, temporary indexes and template config.
-`Session` exposes only typed VCS reads; a failed history/blob read is an error, never a successful empty
-history or empty preview. Restoring non-UTF-8 bytes returns typed `NotUtf8` with no buffer or disk change;
-the disabling refusal is retained after its event is consumed and a last-window release refusal is carried
-to the workspace and shown. Ordinary Git failures emit `VcsFailed` without disabling Git or blocking local
-editing/saves. The IPC handoff is acknowledged and fails closed, with bounded connect/request/poll budgets
-and raw Unix path bytes. Focused checks after these fixes: VCS 32, workspace 79, app-ui acceptance 109, and
-targeted Clippy clean.
-
-**Final closeout (2026-11-25):** a full verification block on the clean committed tree `620eae1` passes; its logs
-and the real-window network trace are curated in `Logs/review/features/offline-ipc/`. The block is **1524 passed,
-6 pending stubs, 0 real failures, 0 build errors**; both Clippy runs, both checks, architecture, licences,
-headless screenshots, the Windows platform check/Clippy, both Python suites and the summary self-test all exit 0.
-The default GUI binary's strace in a real headless sway window has 36 AF_UNIX and **zero** AF_INET/AF_INET6 calls,
-and `startup.png` shows the window correctly. The two real-window history XTESTs passed earlier against the
-rebuilt binary. The full 68-test XTEST suite was started but stopped before any test completed, so it is
-**NOT RUN** here, not claimed as a pass; the earlier D181 67/0 full-suite evidence predates D186. Windows runtime
-behavior is still unverified without Windows 11. Nothing was pushed.
 
 ## Owner order 2026-11-25 (READ FIRST — newest instructions)
 
