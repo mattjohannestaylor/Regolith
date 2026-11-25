@@ -786,8 +786,25 @@ struct HistoryState {
     path: VaultPath,
     source_view: ViewId,
     entries: Vec<regolith_markdown_vcs::HistoryEntry>,
+    /// A failed list read is not an empty history.
+    load_error: Option<String>,
     selected: Option<usize>,
     preview: Option<String>,
+    /// A failed preview read is not a version with no text.
+    preview_error: Option<String>,
+}
+
+/// Policy refusals are reported by the session's `VcsRefused` event. The pane still makes a failed read
+/// visible without logging or presenting it as a successful empty result.
+fn history_read_error(action: &str, error: &WorkspaceError) -> String {
+    if matches!(
+        error,
+        WorkspaceError::Vcs(VcsError::OfflinePolicyRefusal(_))
+    ) {
+        "Git history is unavailable.".to_string()
+    } else {
+        format!("Could not {action} version history: {error:?}")
+    }
 }
 
 /// A top-level menu (A2). Menus are visible so the app's commands are discoverable, not only bound to keys.
@@ -1504,29 +1521,6 @@ pub fn create_vault_files(root: &std::path::Path) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     Ok(())
-}
-
-/// Adds `.regolith/state.toml` to the vault's git exclude list when the vault is a repository (decision 2). Folds and
-/// the window layout are per machine, so they should not show as changes to commit. The exclude list only stops new
-/// changes: a file git already tracks stays tracked. The device name passed here is not used by this call, so a
-/// fixed name is safe.
-fn exclude_layout_from_git(root: &std::path::Path, log: &AppLog) {
-    let options = regolith_markdown_vcs::VcsOptions {
-        device: "window".to_string(),
-        git_binary: None,
-    };
-    match regolith_markdown_vcs::detect(root, &options) {
-        Ok(Some(mut repo)) => {
-            if let Err(e) = repo.ensure_excluded(&["**/.regolith/state.toml"]) {
-                log.event(
-                    "error",
-                    &format!("could not exclude state.toml from git: {e:?}"),
-                );
-            }
-        }
-        Ok(None) => {}
-        Err(e) => log.event("error", &format!("git detection failed: {e:?}")),
-    }
 }
 
 /// One page's picture as the window drew it, at the zoom it was made for (REQ-PDF-1).
@@ -3437,9 +3431,6 @@ impl RootView {
             }
         })
         .detach();
-        if shared.opened.is_ok() {
-            exclude_layout_from_git(&view.vault_root, &view.log);
-        }
         // Folds made just before the window closes are saved (REQ-ED-13, decision 1). The hook runs before the
         // window closes and returns true, so the close is never blocked.
         let weak = cx.weak_entity();
@@ -3888,10 +3879,27 @@ impl RootView {
         {
             return;
         }
-        let entries = self
-            .with_session(|s| s.vcs().and_then(|v| v.note_history(&path).ok()))
-            .flatten()
-            .unwrap_or_default();
+        let (entries, load_error) =
+            match self.with_session(|s| (s.has_vcs(), s.note_history(&path))) {
+                Some((true, Ok(entries))) => (entries, None),
+                Some((false, _)) => {
+                    // A disabled service returns an empty list, which is not evidence of an empty history.
+                    // The session's VcsRefused event reports a policy refusal and its reason.
+                    let message = "Git history is unavailable.".to_string();
+                    self.status = message.clone();
+                    (Vec::new(), Some(message))
+                }
+                Some((true, Err(error))) => {
+                    let message = history_read_error("load", &error);
+                    self.status = message.clone();
+                    (Vec::new(), Some(message))
+                }
+                None => {
+                    let message = "The note is no longer open; history is unavailable".to_string();
+                    self.status = message.clone();
+                    (Vec::new(), Some(message))
+                }
+            };
         self.stash_active_tab();
         let editor = self.new_tab_editor(window, cx);
         self.tabs.open(NoteTab {
@@ -3913,8 +3921,10 @@ impl RootView {
             path,
             source_view,
             entries,
+            load_error,
             selected: None,
             preview: None,
+            preview_error: None,
         });
         self.log.event("history", "opened the version history");
         self.focus.focus(window, cx);
@@ -3931,21 +3941,44 @@ impl RootView {
         }
         let commit = history.entries[index].commit.clone();
         let path = history.path.clone();
-        let preview = self
-            .with_session(|s| {
-                s.vcs()
-                    .and_then(|v| v.file_at(&commit, &path).ok())
-                    .flatten()
-                    .and_then(|bytes| String::from_utf8(bytes).ok())
-            })
-            .flatten();
+        let (preview, preview_error) =
+            match self.with_session(|s| (s.has_vcs(), s.file_at(&commit, &path))) {
+                Some((true, Ok(Some(bytes)))) => match String::from_utf8(bytes) {
+                    Ok(text) => (Some(text), None),
+                    Err(_) => {
+                        let message = "This version is not valid UTF-8 text".to_string();
+                        self.status = message.clone();
+                        (None, Some(message))
+                    }
+                },
+                Some((true, Ok(None))) => (Some("(this version has no text)".to_string()), None),
+                Some((false, _)) => {
+                    // `file_at` returns None without Git; do not present that as a successful empty preview.
+                    let message = "Git history is unavailable.".to_string();
+                    self.status = message.clone();
+                    (None, Some(message))
+                }
+                Some((true, Err(error))) => {
+                    let message = history_read_error("preview", &error);
+                    self.status = message.clone();
+                    (None, Some(message))
+                }
+                None => {
+                    let message = "The note is no longer open; preview is unavailable".to_string();
+                    self.status = message.clone();
+                    (None, Some(message))
+                }
+            };
+        let succeeded = preview_error.is_none();
         if let Some(history) = self.history.as_mut() {
             history.selected = Some(index);
-            history.preview =
-                Some(preview.unwrap_or_else(|| "(this version has no text)".to_string()));
+            history.preview = preview;
+            history.preview_error = preview_error;
         }
-        self.log
-            .event("history", &format!("previewed version {index}"));
+        if succeeded {
+            self.log
+                .event("history", &format!("previewed version {index}"));
+        }
         cx.notify();
     }
 
@@ -3971,9 +4004,15 @@ impl RootView {
                 self.log
                     .event("history", "restored a version in one undoable step");
             }
-            Some(Err(e)) => {
-                self.status = format!("Could not restore: {e:?}");
-                self.log.event("error", &format!("restore failed: {e:?}"));
+            Some(Err(error)) => {
+                self.status = history_read_error("restore", &error);
+                if !matches!(
+                    error,
+                    WorkspaceError::Vcs(VcsError::OfflinePolicyRefusal(_))
+                ) {
+                    self.log
+                        .event("error", &format!("restore failed: {error:?}"));
+                }
             }
             None => {
                 self.status = "The note is no longer open; restore is unavailable".to_string();
@@ -4004,7 +4043,15 @@ impl RootView {
             .gap_1()
             .border_r_1()
             .border_color(rgb(p.border));
-        if history.entries.is_empty() {
+        if let Some(error) = &history.load_error {
+            list = list.child(
+                div()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .text_color(rgb(p.error))
+                    .child(error.clone()),
+            );
+        } else if history.entries.is_empty() {
             list = list.child(
                 div()
                     .px(px(10.))
@@ -4036,9 +4083,14 @@ impl RootView {
                     .child(div().text_color(rgb(p.muted)).child(summary)),
             );
         }
-        let preview = history.preview.clone().unwrap_or_else(|| {
-            "Select a version to see what the note said at that point.".to_string()
-        });
+        let preview_failed = history.preview_error.is_some();
+        let preview = history
+            .preview_error
+            .clone()
+            .or_else(|| history.preview.clone())
+            .unwrap_or_else(|| {
+                "Select a version to see what the note said at that point.".to_string()
+            });
         let selected = history.selected.is_some();
         let detail = div()
             .id("history-detail")
@@ -4066,7 +4118,8 @@ impl RootView {
                 div()
                     .p_3()
                     .border_1()
-                    .border_color(rgb(p.border))
+                    .border_color(rgb(if preview_failed { p.error } else { p.border }))
+                    .text_color(rgb(if preview_failed { p.error } else { p.text }))
                     .child(preview),
             );
         div()

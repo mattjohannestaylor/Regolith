@@ -270,10 +270,9 @@ impl SessionImpl {
 
     /// One path for every VCS failure: an offline-policy refusal disables the unsafe service and is
     /// published once, while the caller still receives the typed error. Note editing does not depend on
-    /// the Git service and continues (REQ-OFF-1 / D185).
+    /// the Git service and continues (REQ-OFF-1 / D185, D186).
     fn vcs_error(&mut self, error: VcsError) -> WorkspaceError {
-        if matches!(error, VcsError::OfflinePolicyRefusal(_)) {
-            self.vcs = None;
+        if matches!(error, VcsError::OfflinePolicyRefusal(_)) && self.vcs.take().is_some() {
             self.emit(SessionEvent::VcsRefused(error.clone()));
         }
         WorkspaceError::Vcs(error)
@@ -1071,13 +1070,13 @@ impl Session for SessionImpl {
         if dirty.is_empty() {
             return Ok(0);
         }
-        if let Some(v) = self.vcs.as_mut() {
-            let _ = v.ensure_excluded(&[
-                "**/.regolith/cache/",
-                "**/.regolith/recovery/",
-                "**/.regolith/state.toml",
-            ]);
-        }
+        // Exclusion is best-effort: a refusal disables Git and is published by the session, but it must
+        // never prevent the local state from being written.
+        let _ = self.ensure_excluded(&[
+            "**/.regolith/cache/",
+            "**/.regolith/recovery/",
+            "**/.regolith/state.toml",
+        ]);
         let n = dirty.len();
         for (path, bytes, base) in dirty {
             self.vault
@@ -1529,10 +1528,54 @@ impl Session for SessionImpl {
         regolith_markdown_vault_core::resolve_wikilink(&*self.vault, from, target)
     }
 
-    fn vcs(&mut self) -> Option<&mut dyn Vcs> {
-        match self.vcs.as_mut() {
-            Some(v) => Some(v.as_mut()),
-            None => None,
+    fn has_vcs(&self) -> bool {
+        self.vcs.is_some()
+    }
+
+    fn snapshots(&mut self) -> Result<Vec<regolith_markdown_vcs::Snapshot>, WorkspaceError> {
+        let Some(vcs) = self.vcs.as_mut() else {
+            return Ok(Vec::new());
+        };
+        match vcs.snapshots() {
+            Ok(snapshots) => Ok(snapshots),
+            Err(error) => Err(self.vcs_error(error)),
+        }
+    }
+
+    fn note_history(
+        &mut self,
+        path: &VaultPath,
+    ) -> Result<Vec<regolith_markdown_vcs::HistoryEntry>, WorkspaceError> {
+        let Some(vcs) = self.vcs.as_mut() else {
+            return Ok(Vec::new());
+        };
+        match vcs.note_history(path) {
+            Ok(history) => Ok(history),
+            Err(error) => Err(self.vcs_error(error)),
+        }
+    }
+
+    fn file_at(
+        &mut self,
+        commit: &CommitId,
+        path: &VaultPath,
+    ) -> Result<Option<Vec<u8>>, WorkspaceError> {
+        let Some(vcs) = self.vcs.as_mut() else {
+            return Ok(None);
+        };
+        match vcs.file_at(commit, path) {
+            Ok(file) => Ok(file),
+            Err(error) => Err(self.vcs_error(error)),
+        }
+    }
+
+    fn ensure_excluded(&mut self, patterns: &[&str]) -> Result<bool, WorkspaceError> {
+        let Some(vcs) = self.vcs.as_mut() else {
+            return Ok(false);
+        };
+        match vcs.ensure_excluded(patterns) {
+            Ok(changed) => Ok(changed),
+            Err(error) => Err(self.vcs_error(error)),
         }
     }
 
@@ -1540,13 +1583,13 @@ impl Session for SessionImpl {
         let path = VaultPath::new(".regolith/state.toml").map_err(WorkspaceError::Vault)?;
         let text = crate::layout::to_toml(layout);
         let expected = self.vault.read(&path).ok().map(|n| n.fingerprint);
-        if let Some(v) = self.vcs.as_mut() {
-            let _ = v.ensure_excluded(&[
-                "**/.regolith/cache/",
-                "**/.regolith/recovery/",
-                "**/.regolith/state.toml",
-            ]);
-        }
+        // Exclusion is best-effort: a refusal disables Git and is published by the session, but it must
+        // never prevent the local state from being written.
+        let _ = self.ensure_excluded(&[
+            "**/.regolith/cache/",
+            "**/.regolith/recovery/",
+            "**/.regolith/state.toml",
+        ]);
         match self
             .vault
             .save(&path, text.as_bytes(), expected.as_ref())

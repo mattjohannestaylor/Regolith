@@ -32,11 +32,12 @@ use regolith_markdown_vault_core::{
 };
 use regolith_markdown_vcs::{CommitId, SnapshotTrigger, VcsError};
 use regolith_markdown_workspace::{
-    BulkKind, CalloutFold, Clock, ConflictChoice, EventSeq, Geometry, Instance, InstanceOptions,
-    LaunchRequest, Merge3, NoteFolds, OpenedWindow, PaneLayout, PaneNode, SaveResult, Session,
-    SessionEvent, SessionId, SessionOptions, SplitDirection, TabLayout, UnsavedChoice, VaultLayout,
-    ViewClosed, ViewId, WindowClosed, WindowLayout, Workspace, WorkspaceError, WorkspaceOptions,
-    acquire_instance, endpoint_name, layout_from_toml, layout_to_toml, merge3, new_workspace,
+    BulkKind, CalloutFold, Clock, ConflictChoice, DocumentId, EventSeq, Geometry, Instance,
+    InstanceOptions, LaunchRequest, Merge3, NoteFolds, OpenedWindow, PaneLayout, PaneNode,
+    SaveResult, Session, SessionEvent, SessionId, SessionOptions, SplitDirection, TabLayout,
+    UnsavedChoice, VaultLayout, ViewClosed, ViewId, WindowClosed, WindowLayout, Workspace,
+    WorkspaceError, WorkspaceOptions, acquire_instance, endpoint_name, layout_from_toml,
+    layout_to_toml, merge3, new_workspace,
 };
 
 // ---- helpers ---------------------------------------------------------------------------------------
@@ -115,6 +116,27 @@ fn text_of(s: &dyn Session, view: ViewId) -> String {
     s.editor(doc).expect("the document is open").text()
 }
 
+/// A VCS refusal must not change ordinary editing, undo/redo or saving.
+fn assert_local_editing_survives(
+    s: &mut dyn Session,
+    view: ViewId,
+    doc: DocumentId,
+    dir: &TempDir,
+) {
+    insert(s, view, 0, "still editable ");
+    assert_eq!(text_of(&*s, view), "still editable draft one\n");
+    assert!(s.undo(view).expect("undo").is_some());
+    assert_eq!(text_of(&*s, view), "draft one\n");
+    assert!(s.redo(view).expect("redo").is_some());
+    assert_eq!(text_of(&*s, view), "still editable draft one\n");
+    assert_eq!(s.save(doc), Ok(SaveResult::Saved));
+    assert_eq!(
+        dir.read("a.md").expect("read"),
+        b"still editable draft one\n"
+    );
+    assert!(events(&*s).contains(&SessionEvent::DocumentSaved(doc)));
+}
+
 fn events(s: &dyn Session) -> Vec<SessionEvent> {
     s.events_after(EventSeq(0))
         .into_iter()
@@ -173,6 +195,16 @@ fn git_vault(files: &[(&str, &str)]) -> TempDir {
     git(dir.path(), &["add", "-A"]);
     git(dir.path(), &["commit", "-q", "-m", "base"]);
     dir
+}
+
+/// Make an already-open repository violate the offline policy before its next VCS command.
+fn make_git_unsafe(dir: &TempDir) {
+    git(
+        dir.path(),
+        &["config", "filter.marker.clean", "program-that-must-not-run"],
+    );
+    dir.write(".gitattributes", b"*.md filter=marker\n")
+        .expect("attributes");
 }
 
 // ---- REQ-WIN-1, REQ-WIN-10, REQ-WIN-4: one session per vault -----------------------------------
@@ -528,12 +560,10 @@ fn req_win_4_a_rejected_token_is_not_reported_as_forwarded() {
 #[test]
 fn req_win_4_malformed_and_unreadable_locks_fail_closed_without_unlinking_the_listener() {
     for unreadable in [false, true] {
-        let runtime = TempDir::new(if unreadable {
-            "runtime-lock-directory"
-        } else {
-            "runtime-lock-malformed"
-        })
-        .expect("temp dir");
+        // REQ-WIN-4 / D186: leave room for the endpoint name under AF_UNIX's 107-byte limit even
+        // when the shared temporary directory has a long path.
+        let runtime =
+            TempDir::new(if unreadable { "rt-lock" } else { "rt-bad" }).expect("temp dir");
         make_private(runtime.path());
         let options = InstanceOptions {
             runtime_dir: runtime.path().to_path_buf(),
@@ -1668,14 +1698,13 @@ fn req_vlt_7_a_rename_takes_a_snapshot_first_and_applies_as_one_operation() {
     let w = open(&mut e, &dir);
     let s = sess(&mut *e.ws, w.session);
     s.rename(&vp("old.md"), &vp("new.md")).expect("rename");
-    let vcs = s.vcs().expect("the vault is in a repository");
-    let snapshots = vcs.snapshots().expect("snapshots");
+    let snapshots = s.snapshots().expect("snapshots");
     assert_eq!(snapshots.len(), 1, "one snapshot, taken before the rename");
     assert_eq!(
         snapshots[0].trigger,
         SnapshotTrigger::BeforeBulk("rename".to_string())
     );
-    let before = vcs
+    let before = s
         .file_at(&snapshots[0].commit, &vp("ref.md"))
         .expect("file_at")
         .expect("the file was in the snapshot");
@@ -1752,7 +1781,7 @@ fn req_win_8_restore_replaces_the_buffer_in_one_undoable_step_after_a_snapshot()
         b"three\n",
         "the file is untouched until then"
     );
-    let snapshots = s.vcs().expect("repository").snapshots().expect("snapshots");
+    let snapshots = s.snapshots().expect("snapshots");
     assert_eq!(
         snapshots.len(),
         1,
@@ -1775,7 +1804,7 @@ fn req_win_8_restore_replaces_the_buffer_in_one_undoable_step_after_a_snapshot()
     );
 }
 
-// ---- REQ-OFF-1 / D185: unsafe Git configuration never blocks note editing -------------------------
+// ---- REQ-OFF-1 / D185, D186: unsafe Git configuration never blocks note editing ------------------
 
 #[test]
 fn req_off_1_an_unsafe_git_repository_still_opens_for_editing_and_reports_the_refusal() {
@@ -1789,7 +1818,7 @@ fn req_off_1_an_unsafe_git_repository_still_opens_for_editing_and_reports_the_re
         .expect("attributes");
     let w = open(&mut e, &dir);
     let s = sess(&mut *e.ws, w.session);
-    assert!(s.vcs().is_none(), "the unsafe repository is not used");
+    assert!(!s.has_vcs(), "the unsafe repository is not used");
     assert!(events(&*s).into_iter().any(|event| {
         matches!(
             event,
@@ -1824,7 +1853,7 @@ fn req_off_1_a_repository_that_becomes_unsafe_reports_once_and_keeps_editing() {
         s.run_due_snapshots(20_001),
         Err(WorkspaceError::Vcs(VcsError::OfflinePolicyRefusal(_)))
     ));
-    assert!(s.vcs().is_none(), "the unsafe service is disabled");
+    assert!(!s.has_vcs(), "the unsafe service is disabled");
     assert_eq!(
         events(&*s)
             .into_iter()
@@ -1871,7 +1900,7 @@ fn req_off_1_bulk_operation_refusals_are_reported_once_and_keep_editing() {
             other => panic!("unknown operation {other}"),
         };
         assert!(refused, "{operation} reports the typed refusal");
-        assert!(s.vcs().is_none(), "{operation} disables the unsafe service");
+        assert!(!s.has_vcs(), "{operation} disables the unsafe service");
         assert_eq!(
             events(&*s)
                 .into_iter()
@@ -1882,6 +1911,143 @@ fn req_off_1_bulk_operation_refusals_are_reported_once_and_keep_editing() {
         );
         insert(s, view, 0, "still editable ");
         assert_eq!(s.save(doc), Ok(SaveResult::Saved));
+    }
+}
+
+#[test]
+fn req_off_1_history_and_preview_refusals_are_reported_once_and_keep_editing() {
+    for operation in ["history", "preview"] {
+        let mut e = env();
+        let dir = git_vault(&[("a.md", "one\n")]);
+        let commit = CommitId(git(dir.path(), &["rev-parse", "HEAD"]));
+        let w = open(&mut e, &dir);
+        let s = sess(&mut *e.ws, w.session);
+        let doc = s.open_document(&vp("a.md")).expect("open note");
+        let view = s.attach_view(w.window, doc).expect("view");
+        insert(s, view, 0, "draft ");
+        assert!(s.has_vcs(), "the repository starts safe");
+        make_git_unsafe(&dir);
+
+        let refused = match operation {
+            "history" => matches!(
+                s.note_history(&vp("a.md")),
+                Err(WorkspaceError::Vcs(VcsError::OfflinePolicyRefusal(_)))
+            ),
+            "preview" => matches!(
+                s.file_at(&commit, &vp("a.md")),
+                Err(WorkspaceError::Vcs(VcsError::OfflinePolicyRefusal(_)))
+            ),
+            other => panic!("unknown operation {other}"),
+        };
+        assert!(refused, "{operation} returns the typed policy refusal");
+        assert!(!s.has_vcs(), "{operation} disables Git");
+        let refused_events = |s: &dyn Session| {
+            events(s)
+                .into_iter()
+                .filter(|event| matches!(event, SessionEvent::VcsRefused(_)))
+                .collect::<Vec<_>>()
+        };
+        let first = refused_events(&*s);
+        assert_eq!(first.len(), 1, "{operation} emits exactly one VcsRefused");
+        assert!(matches!(
+            &first[0],
+            SessionEvent::VcsRefused(VcsError::OfflinePolicyRefusal(message))
+                if message.contains("filter.marker.clean")
+        ));
+
+        // A disabled service has the same empty/false behavior as a vault without Git. Retrying neither
+        // returns another refusal nor publishes another event.
+        match operation {
+            "history" => assert_eq!(s.note_history(&vp("a.md")), Ok(vec![])),
+            "preview" => assert_eq!(s.file_at(&commit, &vp("a.md")), Ok(None)),
+            other => panic!("unknown operation {other}"),
+        }
+        assert_eq!(s.snapshots(), Ok(vec![]));
+        assert_eq!(refused_events(&*s), first, "a retry emits nothing");
+        assert_local_editing_survives(s, view, doc, &dir);
+        assert_eq!(refused_events(&*s), first, "local writes emit no VCS event");
+    }
+}
+
+#[test]
+fn req_off_1_non_policy_history_errors_are_typed_and_do_not_disable_git() {
+    let mut e = env();
+    let dir = git_vault(&[("a.md", "one\n")]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    assert!(s.has_vcs());
+    let error = s
+        .file_at(&CommitId("0".repeat(40)), &vp("a.md"))
+        .expect_err("an unknown commit is an error");
+    assert!(matches!(error, WorkspaceError::Vcs(_)), "{error:?}");
+    assert!(
+        s.has_vcs(),
+        "an ordinary Git error does not disable the service"
+    );
+    assert!(
+        !events(&*s)
+            .iter()
+            .any(|event| matches!(event, SessionEvent::VcsRefused(_)))
+    );
+    assert!(s.snapshots().expect("Git still works").is_empty());
+}
+
+#[test]
+fn req_off_1_layout_and_recovery_exclusions_refuse_once_without_blocking_local_writes() {
+    for operation in ["layout", "recovery"] {
+        let mut e = env();
+        let dir = git_vault(&[("a.md", "one\n")]);
+        let w = open(&mut e, &dir);
+        let s = sess(&mut *e.ws, w.session);
+        let doc = s.open_document(&vp("a.md")).expect("open note");
+        let view = s.attach_view(w.window, doc).expect("view");
+        insert(s, view, 0, "draft ");
+        let layout = sample_layout();
+        make_git_unsafe(&dir);
+
+        let result = match operation {
+            "layout" => s.save_layout(&layout),
+            "recovery" => s.flush_recovery().map(|_| ()),
+            other => panic!("unknown operation {other}"),
+        };
+        assert_eq!(result, Ok(()), "{operation} still writes local state");
+        assert!(!s.has_vcs(), "{operation} disables Git after the refusal");
+        let refused_events = |s: &dyn Session| {
+            events(s)
+                .into_iter()
+                .filter(|event| matches!(event, SessionEvent::VcsRefused(_)))
+                .collect::<Vec<_>>()
+        };
+        let first = refused_events(&*s);
+        assert_eq!(first.len(), 1, "{operation} emits exactly one VcsRefused");
+        assert!(matches!(
+            &first[0],
+            SessionEvent::VcsRefused(VcsError::OfflinePolicyRefusal(message))
+                if message.contains("filter.marker.clean")
+        ));
+
+        let retried = match operation {
+            "layout" => s.save_layout(&layout),
+            "recovery" => s.flush_recovery().map(|_| ()),
+            other => panic!("unknown operation {other}"),
+        };
+        assert_eq!(retried, Ok(()), "{operation} can be retried locally");
+        assert_eq!(refused_events(&*s), first, "a retry emits nothing");
+        match operation {
+            "layout" => {
+                assert_eq!(s.load_layout(), Ok(Some(layout)));
+                assert!(dir.read(".regolith/state.toml").is_ok());
+            }
+            "recovery" => {
+                let pending = s.pending_recovery().expect("pending recovery");
+                assert_eq!(pending.len(), 1);
+                assert_eq!(pending[0].path, vp("a.md"));
+                assert_eq!(pending[0].bytes, b"draft one\n");
+            }
+            other => panic!("unknown operation {other}"),
+        }
+        assert_local_editing_survives(s, view, doc, &dir);
+        assert_eq!(refused_events(&*s), first, "local writes emit no VCS event");
     }
 }
 
@@ -1917,11 +2083,7 @@ fn req_win_9_moving_between_windows_takes_no_snapshot_until_all_lose_focus() {
         );
     }
     assert!(
-        s.vcs()
-            .expect("repository")
-            .snapshots()
-            .expect("snapshots")
-            .is_empty(),
+        s.snapshots().expect("snapshots").is_empty(),
         "AC-WIN-4: no snapshot yet"
     );
     s.window_focus_changed(w1.window, false, 10_000);
@@ -1937,14 +2099,7 @@ fn req_win_9_moving_between_windows_takes_no_snapshot_until_all_lose_focus() {
         s.run_due_snapshots(11_000).expect("run").is_empty(),
         "it fires once per occasion"
     );
-    assert_eq!(
-        s.vcs()
-            .expect("repository")
-            .snapshots()
-            .expect("snapshots")
-            .len(),
-        1
-    );
+    assert_eq!(s.snapshots().expect("snapshots").len(), 1);
 }
 
 #[test]
@@ -1953,7 +2108,11 @@ fn req_win_9_a_vault_outside_git_takes_no_snapshots_and_says_nothing() {
     let dir = vault_with(&[("a.md", "one\n")]);
     let w = open(&mut e, &dir);
     let s = sess(&mut *e.ws, w.session);
-    assert!(s.vcs().is_none());
+    assert!(!s.has_vcs());
+    assert_eq!(s.snapshots(), Ok(vec![]));
+    assert_eq!(s.note_history(&vp("a.md")), Ok(vec![]));
+    assert_eq!(s.file_at(&CommitId("0".repeat(40)), &vp("a.md")), Ok(None));
+    assert_eq!(s.ensure_excluded(&["**/.regolith/state.toml"]), Ok(false));
     s.window_focus_changed(w.window, true, 0);
     s.window_focus_changed(w.window, false, 100);
     assert_eq!(s.run_due_snapshots(10_000), Ok(vec![]));
@@ -2517,14 +2676,13 @@ fn req_img_2_a_batch_run_equals_its_dry_run_and_links_follow_extension_changes()
         b"see ![[pic.webp]] here\n",
         "the link follows the extension change"
     );
-    let vcs = s.vcs().expect("the vault is in a repository");
-    let snapshots = vcs.snapshots().expect("snapshots");
+    let snapshots = s.snapshots().expect("snapshots");
     assert_eq!(snapshots.len(), 1, "one snapshot, taken before the batch");
     assert_eq!(
         snapshots[0].trigger,
         SnapshotTrigger::BeforeBulk("image batch".to_string())
     );
-    let before = vcs
+    let before = s
         .file_at(&snapshots[0].commit, &vp("pic.png"))
         .expect("file_at")
         .expect("the PNG was in the snapshot");

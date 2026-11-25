@@ -28,7 +28,9 @@ use regolith_markdown_vault_core::{
     CivilDate, CivilDateTime, DailySettings, DayDirection, FileEntry, Fingerprint, NoteFile,
     RecoveryEntry, RenamePlan, RenameReport, Resolution, VaultError, VaultOptions, VaultPath,
 };
-use regolith_markdown_vcs::{CommitId, SnapshotTrigger, Vcs, VcsError, VcsOptions};
+use regolith_markdown_vcs::{
+    CommitId, HistoryEntry, Snapshot, SnapshotTrigger, VcsError, VcsOptions,
+};
 
 // ---- identifiers ----------------------------------------------------------------------------------
 
@@ -402,7 +404,7 @@ pub enum SessionEvent {
         /// A new commit was made.
         created: bool,
     },
-    /// Git refused a repository under the offline policy (REQ-OFF-1, D185). Note editing continues;
+    /// Git refused a repository under the offline policy (REQ-OFF-1, D185, D186). Note editing continues;
     /// windows show the reason instead of presenting an empty history as if Git were absent.
     VcsRefused(VcsError),
 }
@@ -643,8 +645,28 @@ pub trait Session {
     /// file, by the vault's rules (REQ-LNK-1). Never guesses between matches.
     fn resolve_link(&self, from: &VaultPath, target: &str) -> Resolution;
 
-    /// The session's git service, `None` if the vault is not in a repository or git is off.
-    fn vcs(&mut self) -> Option<&mut dyn Vcs>;
+    /// Whether this session currently has an enabled Git service. A vault outside Git, a session with
+    /// Git switched off, and a service disabled by an offline-policy refusal all return `false`.
+    fn has_vcs(&self) -> bool;
+
+    /// The snapshot chain, newest first. Without an enabled Git service this is empty.
+    fn snapshots(&mut self) -> Result<Vec<Snapshot>, WorkspaceError>;
+
+    /// A note's checkpoints and snapshots, newest first. Without an enabled Git service this is empty.
+    fn note_history(&mut self, path: &VaultPath) -> Result<Vec<HistoryEntry>, WorkspaceError>;
+
+    /// A file as it was at `commit`, or `None` if it did not exist. Without an enabled Git service this
+    /// is `None`. Every failure is returned as a typed [`WorkspaceError::Vcs`].
+    fn file_at(
+        &mut self,
+        commit: &CommitId,
+        path: &VaultPath,
+    ) -> Result<Option<Vec<u8>>, WorkspaceError>;
+
+    /// Keep the application's untracked paths out of Git. Returns whether the exclude file changed;
+    /// without an enabled Git service this is `false`. Policy refusals disable Git and publish one
+    /// [`SessionEvent::VcsRefused`] while the typed error is still returned (REQ-OFF-1 / D185, D186).
+    fn ensure_excluded(&mut self, patterns: &[&str]) -> Result<bool, WorkspaceError>;
 
     // -- layout (REQ-WIN-6) --
 
