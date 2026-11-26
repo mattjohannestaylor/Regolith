@@ -16,8 +16,9 @@ use std::path::Path;
 use regolith_markdown_app_model::{Context, Keymap, PaletteItem, Registry, Rgba, Theme};
 use regolith_markdown_editor_core::EditorMode;
 use regolith_markdown_graph::{GraphData, NodeKind, Point, Positions};
+use regolith_markdown_syntax::Alignment;
 use regolith_markdown_transforms::{
-    Command as TransformCommand, InlineFormat, ListKind, TableCommand,
+    Command as TransformCommand, InlineFormat, ListKind, Move as TableMove, TableCommand,
 };
 
 // ---- toolbar, bubble and slash menu (REQ-CMD-2) ----------------------------------------------------------
@@ -273,6 +274,72 @@ pub const FORMAT_BUTTONS: &[FormatButton] = &[
         group: "table",
     },
     FormatButton {
+        id: "format.table_move_row_up",
+        icon: "move-row-up",
+        label_key: "format.table_move_row_up",
+        group: "table",
+    },
+    FormatButton {
+        id: "format.table_move_row_down",
+        icon: "move-row-down",
+        label_key: "format.table_move_row_down",
+        group: "table",
+    },
+    FormatButton {
+        id: "format.table_move_col_left",
+        icon: "move-col-left",
+        label_key: "format.table_move_col_left",
+        group: "table",
+    },
+    FormatButton {
+        id: "format.table_move_col_right",
+        icon: "move-col-right",
+        label_key: "format.table_move_col_right",
+        group: "table",
+    },
+    FormatButton {
+        id: "format.table_align_none",
+        icon: "align-none",
+        label_key: "format.table_align_none",
+        group: "table",
+    },
+    FormatButton {
+        id: "format.table_align_left",
+        icon: "align-left",
+        label_key: "format.table_align_left",
+        group: "table",
+    },
+    FormatButton {
+        id: "format.table_align_center",
+        icon: "align-center",
+        label_key: "format.table_align_center",
+        group: "table",
+    },
+    FormatButton {
+        id: "format.table_align_right",
+        icon: "align-right",
+        label_key: "format.table_align_right",
+        group: "table",
+    },
+    FormatButton {
+        id: "format.table_sort_asc",
+        icon: "sort-asc",
+        label_key: "format.table_sort_asc",
+        group: "table",
+    },
+    FormatButton {
+        id: "format.table_sort_desc",
+        icon: "sort-desc",
+        label_key: "format.table_sort_desc",
+        group: "table",
+    },
+    FormatButton {
+        id: "format.table_format",
+        icon: "table-format",
+        label_key: "format.table_format",
+        group: "table",
+    },
+    FormatButton {
         id: "block.chart",
         icon: "chart",
         label_key: "block.chart",
@@ -362,6 +429,33 @@ pub fn format_button_command(id: &str) -> Option<TransformCommand> {
         "format.table_delete_row" => TransformCommand::Table(TableCommand::DeleteRow),
         "format.table_delete_col" => TransformCommand::Table(TableCommand::DeleteColumn),
         "format.convert_table" => TransformCommand::ConvertToTable,
+        "format.table_move_row_up" => {
+            TransformCommand::Table(TableCommand::MoveRow(TableMove::Backward))
+        }
+        "format.table_move_row_down" => {
+            TransformCommand::Table(TableCommand::MoveRow(TableMove::Forward))
+        }
+        "format.table_move_col_left" => {
+            TransformCommand::Table(TableCommand::MoveColumn(TableMove::Backward))
+        }
+        "format.table_move_col_right" => {
+            TransformCommand::Table(TableCommand::MoveColumn(TableMove::Forward))
+        }
+        "format.table_align_none" => TransformCommand::Table(TableCommand::Align(Alignment::None)),
+        "format.table_align_left" => TransformCommand::Table(TableCommand::Align(Alignment::Left)),
+        "format.table_align_center" => {
+            TransformCommand::Table(TableCommand::Align(Alignment::Center))
+        }
+        "format.table_align_right" => {
+            TransformCommand::Table(TableCommand::Align(Alignment::Right))
+        }
+        "format.table_sort_asc" => {
+            TransformCommand::Table(TableCommand::SortByColumn { descending: false })
+        }
+        "format.table_sort_desc" => {
+            TransformCommand::Table(TableCommand::SortByColumn { descending: true })
+        }
+        "format.table_format" => TransformCommand::Table(TableCommand::Format),
         _ => return None,
     })
 }

@@ -387,24 +387,31 @@ be checked against them.
 
 - Decision D192 (agent, 2026-11-26, owner: "We want a ROW OF DOZENS OF SMALL ICON BUTTONS ACROSS THAT SINGLE ROW for
   all the functionality markdown can do ... many more closer buttons with mouseover labels not full text only
-  symbols"): the formatting toolbar is now one non-wrapping row of **44 direct icon buttons**, with no submenus.
-  `contract.rs` owns a pure `FORMAT_BUTTONS` catalog (id, vector icon, catalog label key, group) and maps 36 of the
+  symbols"): the formatting toolbar is now one non-wrapping row of **55 direct icon buttons**, with no submenus.
+  `contract.rs` owns a pure `FORMAT_BUTTONS` catalog (id, vector icon, catalog label key, group) and maps 47 of the
   buttons to real `md-transforms` commands through `format_button_command`; undo/redo, underline, the date and the
   four rich-block inserts are handled locally. Every button applies one ordinary, undoable edit to the active note;
   the palette lists every button under the same hover label. `icons.rs` holds the hand-drawn 16x16 vector paths and
   short text stand-ins; the window tints each SVG with the theme's text colour (without that, GPUI's
   `paint_svg` skips the icon entirely — confirmed in a real capture) and shows the full name only in a GPUI tooltip.
-  No new dependency. Acceptance tests written first: `req_cmd_2_a_single_row_of_icon_buttons_covers_markdown_formatting`,
+  Asked whether buttons were still missing, I found 11 `md-transforms` operations with no button — move row up/down,
+  move column left/right, clear/left/center/right column alignment, sort ascending/descending and format table — and
+  added them to the same row (55 buttons at 18px with a 4px gap still fit 1280px). Tab/Shift-Tab cell navigation stays
+  a keyboard operation. The XTEST centres were re-measured for the new geometry. No new dependency.
+  Acceptance tests written first: `req_cmd_2_a_single_row_of_icon_buttons_covers_markdown_formatting`,
   `req_cmd_2_every_format_button_runs_a_real_markdown_operation` and
   `req_vis_4_the_formatting_row_is_one_compact_row_with_hover_labels`. The XTEST formatting scenario now clicks all
-  44 buttons at centres measured from a real 1280x720 capture, and the click test asserts the whole model. Three
+  55 buttons at centres measured from a real 1280x720 capture, and the click test asserts the whole model. Three
   harness faults were fixed in `scripts/x11_capture.py` rather than by weakening tests: the batch startup wait was
   scaled down by `PACE` (early clicks hit an unpainted window), the existing `focus_app` helper was never called,
   and silent right-clicks were retried, toggling context menus shut. The context-menu row coordinates were
-  re-derived from a capture of the current test vault. Final run: 1530 passed, 6 pending stubs, 0 real failures,
-  0 build errors; both clippy runs, both checks, architecture, licences, headless screenshots and both Python suites
-  pass; real-window XTEST **68 passed, 0 failed** in 1025 s, including 44 clicked formatting buttons and a captured
-  "Insert today's date" tooltip. Evidence is in `Logs/review/features/offline-ipc/d192-verification/`.
+  re-derived from a capture of the current test vault. Headless verification on this tree: **1530 passed,
+  6 pending stubs, 0 real failures, 0 build errors**; both clippy runs, both checks, architecture, licences,
+  headless screenshots and both Python suites pass. A real 1280x720 window logged all 55 formatting clicks and
+  captured the tooltip. The full serialized XTEST suite passed **68 passed, 0 failed** on the earlier 44-button
+  tree (`Logs/review/features/offline-ipc/d192-verification/`), but **did not pass on the 55-button tree**: two runs
+  lost clicks in unrelated mouse scenarios (9 then 7 failures), and the final rerun was stopped at the owner's
+  request to free the VM. That suite must be re-run before the whole app can be called verified.
 
 ## 0.4.0 - 2026-11-22
 

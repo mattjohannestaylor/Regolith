@@ -194,54 +194,65 @@ def app_environment(sway_env: dict, display: str, state_dir: pathlib.Path, pdfiu
 
 SCENARIOS: dict[str, list[str]] = {
     # D192: every button on the single icon row, clicked by mouse. Each logs `click formatting <id>`.
-    # The centres below were measured from a real 1280x720 capture of the row (the box spans
-    # y=111..132), not guessed from button labels. They stay correct only while the row is the
-    # compact 22px, 4px-gap layout in `formatting_bar`.
+    # The centres were measured from a real 1280x720 capture of the 55-button row: the box
+    # spans y=114..131, so y=122 lands inside every button. They stay correct only while the
+    # compact 18px, 4px-gap layout in `formatting_bar` is unchanged.
     "formatting": [
-        "click:20,122=format-undo",
-        "click:46,122=format-redo",
-        "click:72,122=format-clear",
-        "click:103,122=format-bold",
-        "click:129,122=format-italic",
-        "click:155,122=format-strike",
-        "click:181,122=format-underline",
-        "click:207,122=format-highlight",
-        "click:233,122=format-code",
-        "click:259,122=format-fence",
-        "click:285,122=format-math",
-        "click:311,122=format-math-block",
-        "click:337,122=format-link",
-        "click:363,122=format-wikilink",
-        "click:389,122=format-image",
-        "click:415,122=format-footnote",
-        "click:446,122=format-h1",
-        "click:472,122=format-h2",
-        "click:498,122=format-h3",
-        "click:524,122=format-h4",
-        "click:550,122=format-h5",
-        "click:576,122=format-h6",
-        "click:602,122=format-paragraph",
-        "click:633,122=format-bullet",
-        "click:659,122=format-numbered",
-        "click:685,122=format-task",
-        "click:711,122=format-quote",
-        "click:737,122=format-callout",
-        "click:763,122=format-divider",
-        "click:789,122=format-indent",
-        "click:815,122=format-outdent",
-        "click:846,122=format-table",
-        "click:872,122=format-table-row-above",
-        "click:898,122=format-table-row-below",
-        "click:924,122=format-table-col-left",
-        "click:950,122=format-table-col-right",
-        "click:976,122=format-table-delete-row",
-        "click:1002,122=format-table-delete-col",
-        "click:1028,122=format-convert-table",
-        "click:1059,122=block-chart",
-        "click:1085,122=block-query",
-        "click:1111,122=block-svg",
-        "click:1137,122=block-html",
-        "click:1163,122=format-date",
+        "click:18,122=format-undo",
+        "click:40,122=format-redo",
+        "click:62,122=format-clear",
+        "click:89,122=format-bold",
+        "click:111,122=format-italic",
+        "click:133,122=format-strike",
+        "click:155,122=format-underline",
+        "click:177,122=format-highlight",
+        "click:199,122=format-code",
+        "click:221,122=format-fence",
+        "click:243,122=format-math",
+        "click:265,122=format-math-block",
+        "click:287,122=format-link",
+        "click:309,122=format-wikilink",
+        "click:331,122=format-image",
+        "click:353,122=format-footnote",
+        "click:380,122=format-h1",
+        "click:402,122=format-h2",
+        "click:424,122=format-h3",
+        "click:446,122=format-h4",
+        "click:468,122=format-h5",
+        "click:490,122=format-h6",
+        "click:512,122=format-paragraph",
+        "click:539,122=format-bullet",
+        "click:561,122=format-numbered",
+        "click:583,122=format-task",
+        "click:605,122=format-quote",
+        "click:627,122=format-callout",
+        "click:649,122=format-divider",
+        "click:671,122=format-indent",
+        "click:693,122=format-outdent",
+        "click:720,122=format-table",
+        "click:742,122=format-table-row-above",
+        "click:764,122=format-table-row-below",
+        "click:786,122=format-table-col-left",
+        "click:808,122=format-table-col-right",
+        "click:830,122=format-table-delete-row",
+        "click:852,122=format-table-delete-col",
+        "click:874,122=format-convert-table",
+        "click:896,122=format-table-move-row-up",
+        "click:918,122=format-table-move-row-down",
+        "click:940,122=format-table-move-col-left",
+        "click:962,122=format-table-move-col-right",
+        "click:984,122=format-table-align-none",
+        "click:1006,122=format-table-align-left",
+        "click:1028,122=format-table-align-center",
+        "click:1050,122=format-table-align-right",
+        "click:1072,122=format-table-sort-asc",
+        "click:1094,122=format-table-sort-desc",
+        "click:1116,122=format-table-format",
+        "click:1143,122=format-chart",
+        "click:1165,122=format-query",
+        "click:1187,122=format-svg",
+        "click:1209,122=format-html",
+        "click:1231,122=format-date",
         # The pointer stays on the last button; give GPUI time to show its hover label.
         "wait:8=format-tooltip",
         "wait:1=format-last",
@@ -1447,10 +1458,6 @@ def run_capture_locked(args) -> dict:
                             return bool(result.stdout.strip())
                         if not wayland.wait_for(has_window, 30, "the app window"):
                             raise RuntimeError(f"the app did not map an X11 window; see {out / 'app.log'}")
-                        # D192: the previous scenario's window can still own the X focus. The
-                        # helper existed but was never called, so the first clicks of a batch
-                        # scenario went to a window that no longer had focus.
-                        focus_app(run, xdotool, process.pid)
                         # D192: readiness is real time, not an interaction pause. Scaling this with
                         # PACE left only 0.5s in a batch, and the first clicks of `formatting`,
                         # `editing` and `context-actions-more` were swallowed before GPUI painted
@@ -1461,6 +1468,10 @@ def run_capture_locked(args) -> dict:
                         # pair makes every later click land where it was aimed.
                         move(640, 360)
                         move(1000, 300)
+                        # D192: focus only after the window has painted and the seat is warm. Doing it
+                        # immediately after `has_window` sometimes left the previous scenario's window
+                        # holding the X focus, and a whole scenario's clicks reached no app at all.
+                        focus_app(run, xdotool, process.pid)
                         shot("00-before")
                         for action in actions:
                             verb = action[0]
@@ -1478,9 +1489,12 @@ def run_capture_locked(args) -> dict:
                                 # A right-click opens a menu but logs nothing, so "silent" is its
                                 # normal state: retrying it toggles the menu shut (D192). Only left
                                 # clicks, which do log, are retried when swallowed.
-                                if verb == "click" and log_size(app_log) == before:
-                                    # A swallowed XTEST click logs nothing. Try the same point once
-                                    # more before recording a screenshot (D187).
+                                for attempt in range(2):
+                                    # A swallowed XTEST click logs nothing. Left clicks get two
+                                    # retries under load; a right-click is silent by design, so it
+                                    # is never retried (retrying would toggle the menu shut).
+                                    if verb != "click" or log_size(app_log) != before:
+                                        break
                                     print("retrying silent click:", name, flush=True)
                                     move(x, y)
                                     run([xdotool, "mousedown", button])

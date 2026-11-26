@@ -21,13 +21,25 @@
 5. Run the full verification block and the serialized real-window suite, curate evidence, commit, leave a clean
    tree, and never push.
 
-**Status: DONE (2026-11-26).** One row of 44 direct icon buttons, no submenus, tooltips from the catalog, 36
-buttons on real `md-transforms` commands. Acceptance tests written first and passing; real XTEST clicked all 44
-buttons at measured coordinates and captured a tooltip. Final block: 1530 passed, 6 pending stubs, 0 real failures,
-0 build errors; clippy/check/architecture/licences/screenshots/Python suites green; real-window XTEST 68 passed,
-0 failed in 1025 s. Evidence: `Logs/review/features/offline-ipc/d192-verification/`. The harness faults found on the
-way (scaled startup wait, uncalled `focus_app`, retried silent right-clicks, stale context-menu coordinates) were
-fixed in the harness, not by weakening a test. D192 is recorded in `CHANGELOG.md` and `HANDOFF.md`.
+**Status: code complete; final real-window suite unfinished (2026-11-26).** The row has **55 direct icon
+buttons** — no submenus, catalog tooltips, 47 buttons on real `md-transforms` commands (the other eight are
+undo/redo, underline, the date and four block inserts). The 11 table buttons that were still missing after the
+first pass (move row/column, four alignments, sort asc/desc, format table) were added after the owner asked
+"aren't we missing toolbar buttons then?". The bar keeps its original 30px height so coordinates below it do not
+move.
+
+**Verified:** acceptance tests written first and passing; headless block green on this tree — 1530 passed,
+6 pending stubs, 0 real failures, 0 build errors; both clippy runs, both checks, architecture, licences,
+headless screenshots and both Python suites green. A real 1280x720 X11 window showed all 55 icons, the
+"Insert today's date" tooltip, and 55 `click formatting <id>` log lines at measured coordinates.
+
+**Unfinished:** the full serialized XTEST suite is **not green on the 55-button tree**. Two runs lost clicks in
+unrelated mouse scenarios (9 failures, then 7) — XTEST click delivery is flaky in this container, not a toolbar
+assertion. The final rerun was stopped at the owner's request to free the VM. It must be re-run on a quiet machine
+before calling the whole app verified. Evidence for the earlier 44-button green run is in
+`Logs/review/features/offline-ipc/d192-verification/`; the 55-button evidence is in `Logs/20261126-083832/` and
+`Logs/20261126-073004/` (logs are not committed). Harness faults that were fixed, never by weakening a test:
+scaled startup wait, uncalled `focus_app`, retried silent right-clicks, stale context-menu coordinates.
 
 ## Finished work
 

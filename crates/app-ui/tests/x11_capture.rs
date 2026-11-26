@@ -810,7 +810,7 @@ fn every_formatting_button_is_reachable_by_mouse() {
     // D192: every button in the model must have been reached by a real click. Reading the model
     // here keeps the assertion in step with the row instead of a stale hard-coded list.
     let buttons = regolith_markdown_app_ui::format_buttons();
-    assert!(buttons.len() >= 36, "the row should have dozens of buttons");
+    assert!(buttons.len() >= 50, "the row should have dozens of buttons");
     for b in buttons {
         let marker = format!("formatting {}", b.id);
         assert!(

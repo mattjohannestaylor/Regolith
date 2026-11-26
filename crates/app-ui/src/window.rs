@@ -11109,13 +11109,15 @@ impl RootView {
             .gap_1()
             .overflow_hidden()
             .px(px(8.))
-            .py(px(3.))
+            // Keep the bar exactly as tall as the old text bar (2*6 + 18 = 30px) so every
+            // coordinate below it — note, tree, outline — stays where the XTEST suite expects.
+            .py(px(6.))
             .border_b_1()
             .border_color(rgb(p.border));
         let mut previous_group = "";
         for (i, b) in format_buttons().iter().enumerate() {
             if i > 0 && b.group != previous_group {
-                bar = bar.child(div().h(px(18.)).w(px(1.)).flex_shrink_0().bg(rgb(p.border)));
+                bar = bar.child(div().h(px(16.)).w(px(1.)).flex_shrink_0().bg(rgb(p.border)));
             }
             previous_group = b.group;
             let command = b.id.to_string();
@@ -11126,8 +11128,8 @@ impl RootView {
                 .unwrap_or_default();
             let mut button = div()
                 .id(("format-button", i))
-                .w(px(22.))
-                .h(px(22.))
+                .w(px(18.))
+                .h(px(18.))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -11156,8 +11158,8 @@ impl RootView {
                 button.child(
                     svg()
                         .data(svg_data.as_bytes())
-                        .w(px(14.))
-                        .h(px(14.))
+                        .w(px(13.))
+                        .h(px(13.))
                         .text_color(rgb(p.text)),
                 )
             } else {

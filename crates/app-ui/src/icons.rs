@@ -275,6 +275,62 @@ pub const ICONS: &[Icon] = &[
         path: "M 2 4 H 14 V 14 H 2 Z M 2 7 H 14 M 5 2 V 5 M 11 2 V 5",
         glyph: "\u{1f4c5}",
     },
+    // D192 follow-up: the table operations that existed in md-transforms but had no button.
+    Icon {
+        name: "move-row-up",
+        path: "M 3 6 L 8 2 L 13 6 M 2 9 H 14 M 2 13 H 14",
+        glyph: "\u{2191}",
+    },
+    Icon {
+        name: "move-row-down",
+        path: "M 3 10 L 8 14 L 13 10 M 2 3 H 14 M 2 7 H 14",
+        glyph: "\u{2193}",
+    },
+    Icon {
+        name: "move-col-left",
+        path: "M 6 3 L 2 8 L 6 13 M 9 2 V 14 M 13 2 V 14",
+        glyph: "\u{2190}",
+    },
+    Icon {
+        name: "move-col-right",
+        path: "M 10 3 L 14 8 L 10 13 M 3 2 V 14 M 7 2 V 14",
+        glyph: "\u{2192}",
+    },
+    Icon {
+        name: "align-none",
+        path: "M 3 4 H 13 M 3 8 H 13 M 3 12 H 13",
+        glyph: "\u{2261}",
+    },
+    Icon {
+        name: "align-left",
+        path: "M 2 4 H 13 M 2 8 H 9 M 2 12 H 13",
+        glyph: "\u{2261}",
+    },
+    Icon {
+        name: "align-center",
+        path: "M 2 4 H 14 M 5 8 H 11 M 2 12 H 14",
+        glyph: "\u{2261}",
+    },
+    Icon {
+        name: "align-right",
+        path: "M 3 4 H 14 M 7 8 H 14 M 3 12 H 14",
+        glyph: "\u{2261}",
+    },
+    Icon {
+        name: "sort-asc",
+        path: "M 4 3 V 13 M 2 11 L 4 13 L 6 11 M 9 4 H 14 M 9 8 H 13 M 9 12 H 12",
+        glyph: "A\u{2193}",
+    },
+    Icon {
+        name: "sort-desc",
+        path: "M 4 13 V 3 M 2 5 L 4 3 L 6 5 M 9 4 H 12 M 9 8 H 13 M 9 12 H 14",
+        glyph: "A\u{2191}",
+    },
+    Icon {
+        name: "table-format",
+        path: "M 10 2 L 14 6 L 12 8 L 9 5 M 9 5 L 3 11 L 2 14 L 5 13 L 11 7",
+        glyph: "\u{2699}",
+    },
 ];
 
 /// Icons whose letter reads better on the row than a stroked picture.

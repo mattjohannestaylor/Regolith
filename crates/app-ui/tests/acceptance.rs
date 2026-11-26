@@ -112,7 +112,7 @@ fn req_cmd_2_the_toolbar_lists_configured_commands_with_state_and_shortcuts() {
 fn req_cmd_2_a_single_row_of_icon_buttons_covers_markdown_formatting() {
     let buttons = regolith_markdown_app_ui::format_buttons();
     assert!(
-        buttons.len() >= 36,
+        buttons.len() >= 50,
         "a row of dozens of buttons, not a small toolbar"
     );
     let ids: BTreeSet<_> = buttons.iter().map(|b| b.id).collect();
@@ -143,6 +143,17 @@ fn req_cmd_2_a_single_row_of_icon_buttons_covers_markdown_formatting() {
         "format.table_row_above",
         "format.table_col_right",
         "format.convert_table",
+        "format.table_move_row_up",
+        "format.table_move_row_down",
+        "format.table_move_col_left",
+        "format.table_move_col_right",
+        "format.table_align_none",
+        "format.table_align_left",
+        "format.table_align_center",
+        "format.table_align_right",
+        "format.table_sort_asc",
+        "format.table_sort_desc",
+        "format.table_format",
         "format.h1",
         "format.h6",
         "format.paragraph",
