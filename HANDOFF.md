@@ -36,18 +36,18 @@ their "What to do next" and "Open items" sections describe older states and are 
   update is `de44b84`, the D186 local-root/IPC/VCS hardening is `e1e62bc`, `c0d6abf`, `0f10952`, `f096852`,
   `d62de34`, `7efeddc`, the failed-read/UTF-8/diagnostic closeout is `1b01b9b`, and the handoff Clippy fix is
   `620eae1`; D187's batched XTEST work is `05991ab`, `72b847b`, `c41255e`, `70bd5a4` and `11c60d2`.
-  D188 (uncommitted at the time of writing) fixes the multi-second maximize stall on a 66,686-file vault by
-  indexing the tree once, caching its rows, virtualizing the sidebar and coalescing layout saves; the new chrome
-  follows the owner's guidance image without moving any control. Nothing has been pushed. Tree `11c60d2` passed the full block:
+  D188 (`6630ebf`, `c0f047f`, `81c043d`) fixes the multi-second maximize stall on a 66,686-file vault by indexing
+  the tree once, caching its rows, virtualizing the sidebar and coalescing layout saves; the new chrome follows the
+  owner's guidance image without moving any control. Nothing has been pushed. The final tree `81c043d` passes the full block:
   `Logs/review/features/offline-ipc/verification-block/` holds 15 logs that all exit 0 apart from the workspace
-  test's deliberate 101 (six pending stubs). The classifier reports **1524 passed, 6 pending stubs, 0 real failures,
+  test's deliberate 101 (six pending stubs). The classifier reports **1525 passed, 6 pending stubs, 0 real failures,
   0 build errors**; both Clippy runs, both checks, architecture, licences, headless screenshots, the Windows
   platform check/Clippy and both Python suites pass. The default GUI binary was traced in a real headless sway
   window (`Logs/review/features/offline-ipc/real-window/`): 249 network syscalls, 36 AF_UNIX and **zero**
   AF_INET/AF_INET6 calls, with a visually inspected `startup.png`. PDFium tests need
   `REGOLITH_PDFIUM=/workspace/tmp/lib/libpdfium.so` in this container. Windows AF_UNIX/Git runtime behavior remains
   unverified offline. Excalifont's independent SIL OFL 1.1 licence is confirmed from the official Excalidraw font
-  metadata and retained beside the bundled TTF. The full real-window suite passed **68 passed, 0 failed** in 973 s
+  metadata and retained beside the bundled TTF. The full real-window suite passed **68 passed, 0 failed** in 1003 s
   after D187 batched it into one compositor session (`Logs/review/features/offline-ipc/xtest/`, 694 PNGs).
 - The six pending stubs need resources this container cannot supply: `req_ocr_2` (ocrs models), `req_draw_1` and
   `req_img_4` (golden images), `req_pdf_1` (reference PDF renderer corpus), `req_vlt_8` (a sanitized real vault),

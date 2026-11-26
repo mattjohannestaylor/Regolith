@@ -42,9 +42,9 @@ is now indexed once, cached and virtualized; layout saves are coalesced. Maximiz
 sway (`Logs/review/features/offline-ipc/maximize/`). Chrome styling follows the guidance without moving any control.
 The clean XTEST rerun passes **68 passed, 0 failed in 1003 s**. Evidence and limits are in `CHANGELOG.md` under D188.
 
-**Finished work:** D182–D187, the full verification block and the network trace are recorded in `CHANGELOG.md`
-under "Unreleased"; evidence is in `Logs/review/features/offline-ipc/`. The final rerun on clean tree `11c60d2`
-passes all gates: 1524 passed, 6 pending stubs, 0 real failures, 0 build errors. Nothing was pushed.
+**Finished work:** D182–D188, the full verification block and the network trace are recorded in `CHANGELOG.md`
+under "Unreleased"; evidence is in `Logs/review/features/offline-ipc/`. The final rerun on clean tree `81c043d`
+passes all gates: 1525 passed, 6 pending stubs, 0 real failures, 0 build errors. Nothing was pushed.
 
 
 ## Owner order 2026-11-25 (READ FIRST — newest instructions)

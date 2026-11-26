@@ -320,6 +320,7 @@ be checked against them.
   save-button and `tabs-panes` expectations were corrected to the controls and notes now on screen. Result:
   **68 passed, 0 failed in 973 s**, with 694 captured PNGs curated in `Logs/review/features/offline-ipc/xtest/`.
   `progress.md` holds the owner's instruction and the remaining work; finished work is recorded here.
+
 - Decision D188 (agent, 2026-11-25, owner order: "how could you have possibly tested the app if you didn't maximize
   the window"): the real window is now opened, maximized and timed against a synthetic 66,001-file vault, the size in
   the owner's own app log (`Logs/regolith-2026-11-25_154804.log`: `vault opened, 66686 files`). Three causes of the
@@ -336,12 +337,18 @@ be checked against them.
   second had five click assertions miss because the styling pass removed 1 px borders and changed the tree row
   height from 30 px to 22 px. Both are fixed — borders are restored with transparent colour and the row height is
   pinned to the original 30 px — and the clean rerun passes **68 passed, 0 failed in 1003 s** (694 PNGs curated in
-  `Logs/review/features/offline-ipc/xtest/`; 29 silent clicks retried). A geometry-preserving
-  visual pass follows the owner's design guidance: flat
-  rounded controls with hover and purple accents, an active-tab underline, a `▲ Regolith` identity, and a status bar
+  `Logs/review/features/offline-ipc/xtest/`; 29 silent clicks retried). A geometry-preserving visual pass follows
+  the owner's design guidance: flat rounded controls with hover and purple accents, an active-tab underline, a
+  `▲ Regolith` identity, and a status bar
   with a green Ready dot, cursor position and byte count instead of a raw absolute log path (the path stays in the
   app log). Control positions are unchanged so the XTEST coordinates still apply. The whole-app redesign in the
   guidance (search field, sidebar sections, backlinks/metadata tabs) is **not** implemented and remains owner work.
+
+- Verification on the final clean tree `81c043d`: `Logs/review/features/offline-ipc/verification-block/` holds the
+  full block (15 logs). All gates exit 0 apart from the workspace test's deliberate 101; the classifier reports
+  **1525 passed, 6 pending stubs, 0 real failures, 0 build errors**. The two intermediate D188 blocks that failed
+  were fixed in code: a `map_or` Clippy error (`is_none_or` now) and two brand strings bypassing the message catalog
+  (now `brand.mark` and `brand.name`), not by weakening any test.
 
 ## 0.4.0 - 2026-11-22
 
