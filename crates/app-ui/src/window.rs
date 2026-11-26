@@ -2189,7 +2189,12 @@ impl RootView {
         let now = Instant::now();
         let batch: Vec<(String, bool)> = {
             let mut queue = self.watch_changes.lock().expect("the file-watch queue");
-            queue.drain(..).collect()
+            let mut seen = HashSet::new();
+            // Several events can name the same path in one tick; one index update is enough.
+            queue
+                .drain(..)
+                .filter(|path| seen.insert(path.clone()))
+                .collect()
         };
         if !batch.is_empty() {
             self.with_session(|s| {
@@ -3479,7 +3484,19 @@ impl RootView {
                 let watch_root = view.vault_root.clone();
                 match notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
                     if let Ok(event) = result {
-                        let removed = matches!(event.kind, notify::EventKind::Remove(_));
+                        // inotify also reports opens, closes and reads. Treating those as changes
+                        // made the index read the file again, which produced another access event —
+                        // a feedback loop of thousands of events a second. Only real writes matter.
+                        let (removed, relevant) = match event.kind {
+                            notify::EventKind::Remove(_) => (true, true),
+                            notify::EventKind::Create(_) | notify::EventKind::Modify(_) => {
+                                (false, true)
+                            }
+                            _ => (false, false),
+                        };
+                        if !relevant {
+                            return;
+                        }
                         let mut queue = sink.lock().expect("the file-watch queue");
                         for path in event.paths {
                             let Ok(relative) = path.strip_prefix(&watch_root) else {

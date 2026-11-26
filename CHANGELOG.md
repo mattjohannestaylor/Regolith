@@ -369,9 +369,14 @@ be checked against them.
   trash purge is hourly, and block/diagram threads are spawned per request. `crates/app-ui/Cargo.toml` records
   the new dependency and its CC0 licence. `IndexSource::stat` lets `Index::update` ask only about the changed
   paths: without it, each notification still walked the whole vault; `reconcile` remains the full safety net.
-  Ignored paths are filtered in `pump_paths`. Acceptance tests: `req_srch_7_update_stats_only_the_changed_paths`
-  and `req_vlt_10_pump_paths_applies_external_changes_without_a_full_scan`. The two stale XTEST expectations are
-  corrected (the seeded note is `blocks/Rich blocks.md`, and `+` in the split tab strip is at x≈441, not 464).
+  Ignored paths are filtered in `pump_paths`. A real-window XTEST run then exposed a feedback loop: inotify also
+  reports opens and reads, so the watcher fed every index read back as a change (thousands of events a second),
+  stalling click dispatch and failing 35 scenarios. The callback now accepts only Create/Modify/Remove and the
+  tick deduplicates queued paths; retries in the same probe fell from 8 to 1 (the D189 baseline was 1), and a
+  file created while the window was open was confirmed to reach `pump_paths`. Acceptance tests:
+  `req_srch_7_update_stats_only_the_changed_paths` and
+  `req_vlt_10_pump_paths_applies_external_changes_without_a_full_scan`. The stale save-button marker is corrected
+  to the seeded `blocks/Rich blocks.md`.
 
 - Decision D190 (agent, 2026-11-26, owner: "did my xtask log not show the issue?"): it did not. The xtask log
   recorded only the build, launch and exit, and the app log showed `vault opened, 66686 files` but nothing about
