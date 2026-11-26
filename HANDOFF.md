@@ -74,7 +74,8 @@ their "What to do next" and "Open items" sections describe older states and are 
   fixing the XTEST harness's unpainted-startup race (not an assertion), the full serialized real-window suite passed
   **68 passed, 0 failed** in 1059 s with zero black startup captures, and the final headless block recorded 1530
   passed, 6 pending stubs, 0 real failures, 0 build errors with every other check green. Evidence is in
-  `Logs/review/features/offline-ipc/d192-final/`. Nothing has been pushed.
+  `Logs/review/features/offline-ipc/d192-final/`. D194 then made the startup note deterministic in every captured
+  vault (the source vault's mutable layout file had opened the wrong note in four scenarios). Nothing has been pushed.
 - The six pending stubs need resources this container cannot supply: `req_ocr_2` (ocrs models), `req_draw_1` and
   `req_img_4` (golden images), `req_pdf_1` (reference PDF renderer corpus), `req_vlt_8` (a sanitized real vault),
   `req_win_11` (Windows 11). They are documented in `docs/contributor/feature_inventory.md`.

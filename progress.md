@@ -41,8 +41,10 @@ log by write time rather than path. No assertion was weakened. The six scenarios
 full suite passed **68 passed, 0 failed** in 1059 s with zero black starts. Final block: 1530 passed, 6 pending stubs,
 0 real failures, 0 build errors; all other checks green. Evidence: `Logs/review/features/offline-ipc/d192-final/`;
 the earlier failed runs are copied to `Logs/review/features/offline-ipc/d192-prior-runs/` (logs are not committed).
-Earlier harness faults fixed, never by weakening a test: scaled startup wait, uncalled `focus_app`, retried silent
-right-clicks, stale context-menu coordinates.
+D194 made the captured vault's startup note deterministic: the source vault's mutable `state.toml` had opened the
+wrong note in four scenarios of a clean-tree rerun; each copy now gets a fixed layout before its scenario runs. A
+targeted rerun of those four passed in 53 s. Earlier harness faults fixed, never by weakening a test: scaled startup
+wait, uncalled `focus_app`, retried silent right-clicks, stale context-menu coordinates.
 
 ## Finished work
 

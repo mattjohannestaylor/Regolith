@@ -58,6 +58,11 @@ class X11CaptureTests(unittest.TestCase):
             self.assertEqual(env["XDG_STATE_HOME"], tmp)
             self.assertEqual(env["REGOLITH_PDFIUM"], "/path/to/libpdfium.so")
 
+    def test_every_capture_starts_on_the_same_note(self):
+        self.assertIn('path = "blocks/Rich blocks.md"', x.STARTUP_LAYOUT)
+        self.assertIn("[[tab]]", x.STARTUP_LAYOUT)
+        self.assertIn("[[node]]", x.STARTUP_LAYOUT)
+
     def test_app_ready_waits_for_the_note_mode_marker(self):
         with tempfile.TemporaryDirectory(dir=x.TMP_ROOT) as tmp:
             log_dir = pathlib.Path(tmp)

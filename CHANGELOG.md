@@ -428,6 +428,14 @@ be checked against them.
   architecture, licences, screenshots and both Python suites green. Evidence is in
   `Logs/review/features/offline-ipc/d192-final/`. Nothing was pushed.
 
+- Decision D194 (agent, 2026-11-26): a clean-tree rerun of the real-window suite then failed four unrelated tests,
+  still with no black starts. Their logs showed the app opened `日本語のノート.md` instead of `blocks/Rich blocks.md`
+  at startup: `test-vault/.regolith/state.toml` is written by the application and the last test to use the source
+  vault had left its own note there, and the harness copied that file into every scenario. `scripts/x11_capture.py`
+  now writes a fixed `STARTUP_LAYOUT` into each work vault immediately after the copy; a scenario's explicit layout is
+  written later and still wins. The assumption has a unit test. The four scenarios pass on targeted rerun (53.08 s).
+  No assertion was weakened.
+
 ## 0.4.0 - 2026-11-22
 
 D54 is revoked: cargo, the tests, formatting, clippy, the licence and architecture checks and the screenshot tests run

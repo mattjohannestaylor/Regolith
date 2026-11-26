@@ -43,6 +43,15 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 TMP_ROOT = pathlib.Path(os.environ.get("REGOLITH_TMP", "/workspace/tmp"))
 OUTPUT = "HEADLESS-1"
 SIZE = "1280 720"
+# Every scenario starts on the same note. The source vault's layout file is mutable test state,
+# so it must not decide what the capture opens (D193).
+STARTUP_LAYOUT = (
+    "# Regolith window layout. Written by the application.\n\n"
+    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n'
+    '[[node]]\nkind = "leaf"\nactive = 0\n\n'
+    '[[tab]]\npath = "blocks/Rich blocks.md"\nmode = "live"\n'
+    'selections = "0:0"\nscroll = 0.0\nfolds = ""\n'
+)
 
 # In --all mode one sway/Xwayland session is shared by every scenario; each scenario still gets its
 # own app process, vault copy and state directory, so no scenario can see another's changes.
@@ -1206,6 +1215,13 @@ def run_capture_locked(args) -> dict:
             suffix = f"-{args.scenario}" if BATCH is not None else ""
             work_vault = scratch_dir / f"vault{suffix}"
             shutil.copytree(vault, work_vault)
+            # The source vault's .regolith/state.toml is written by whichever test last opened it,
+            # so copying it made a scenario's first note depend on unrelated earlier runs (D193).
+            # Pin the same starting note for every scenario; explicit per-scenario layouts below
+            # are written after this and still win.
+            startup_layout = work_vault / ".regolith" / "state.toml"
+            startup_layout.parent.mkdir(parents=True, exist_ok=True)
+            startup_layout.write_text(STARTUP_LAYOUT, encoding="utf-8")
             state_dir = scratch_dir / f"state{suffix}"
             settings = state_dir / "regolith" / "settings.toml"
             settings.parent.mkdir(parents=True)
