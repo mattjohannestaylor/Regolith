@@ -179,7 +179,7 @@ def newest_test_log():
     """The newest log in Logs/ whose header records a `cargo test` command."""
     if not LOG_DIR.is_dir():
         return None
-    for path in sorted(LOG_DIR.rglob("*.log"), reverse=True):
+    for path in sorted(LOG_DIR.rglob("*.log"), key=lambda p: p.stat().st_mtime, reverse=True):
         head = path.read_text(encoding="utf-8", errors="replace")[:2000]
         if re.search(r"^# command:.*cargo test", head, re.M):
             return path

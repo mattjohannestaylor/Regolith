@@ -74,6 +74,20 @@ def log_size(app_log: pathlib.Path) -> int:
     return sum(entry.stat().st_size for entry in app_log.glob("*.log")) if app_log.is_dir() else 0
 
 
+def app_ready(app_log: pathlib.Path) -> bool:
+    """The app has opened a note and can answer clicks. Xwayland maps a window before GPUI paints
+    its first frame; clicks and captures in that gap are swallowed and leave a black PNG (D193)."""
+    if not app_log.is_dir():
+        return False
+    for entry in app_log.glob("*.log"):
+        try:
+            if "mode     " in entry.read_text(encoding="utf-8", errors="replace"):
+                return True
+        except OSError:
+            pass
+    return False
+
+
 def focus_app(run, xdotool: str, pid: int) -> None:
     """A previous scenario's window can still own the X focus when the next app maps. Give the
     fresh app's window focus explicitly before sending any clicks or keys (D187)."""
@@ -1472,6 +1486,25 @@ def run_capture_locked(args) -> dict:
                         # immediately after `has_window` sometimes left the previous scenario's window
                         # holding the X focus, and a whole scenario's clicks reached no app at all.
                         focus_app(run, xdotool, process.pid)
+                        # A fixed sleep is not readiness: under a loaded batch the note can open
+                        # seconds after the window maps, and the first clicks/captures are then
+                        # swallowed against a black frame. Wait for both the log marker and a real
+                        # painted frame before touching the window (D193).
+                        probe = out / "_ready.png"
+                        deadline = time.monotonic() + 20
+                        while time.monotonic() < deadline:
+                            if app_ready(app_log):
+                                sway.capture(probe)
+                                colours = wayland.colour_count(probe, identify)
+                                if colours > 1 or colours == -1:
+                                    break
+                            time.sleep(0.2 * PACE)
+                        else:
+                            probe.unlink(missing_ok=True)
+                            raise RuntimeError(
+                                f"the app never painted a frame in {out}; see {app_log}"
+                            )
+                        probe.unlink(missing_ok=True)
                         shot("00-before")
                         for action in actions:
                             verb = action[0]

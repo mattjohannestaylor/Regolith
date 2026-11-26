@@ -21,25 +21,28 @@
 5. Run the full verification block and the serialized real-window suite, curate evidence, commit, leave a clean
    tree, and never push.
 
-**Status: code complete; final real-window suite unfinished (2026-11-26).** The row has **55 direct icon
-buttons** — no submenus, catalog tooltips, 47 buttons on real `md-transforms` commands (the other eight are
-undo/redo, underline, the date and four block inserts). The 11 table buttons that were still missing after the
-first pass (move row/column, four alignments, sort asc/desc, format table) were added after the owner asked
-"aren't we missing toolbar buttons then?". The bar keeps its original 30px height so coordinates below it do not
-move.
+**Status: complete and verified (2026-11-26).** The row has **55 direct icon buttons** — no submenus, catalog
+tooltips, 47 buttons on real `md-transforms` commands (the other eight are undo/redo, underline, the date and four
+block inserts). The 11 table buttons that were still missing after the first pass (move row/column, four alignments,
+sort asc/desc, format table) were added after the owner asked "aren't we missing toolbar buttons then?". The bar keeps
+its original 30px height so coordinates below it do not move. D193 closed out verification: the full serialized real-
+window suite passes **68 passed, 0 failed** and the final headless block is green on the same tree.
 
 **Verified:** acceptance tests written first and passing; headless block green on this tree — 1530 passed,
 6 pending stubs, 0 real failures, 0 build errors; both clippy runs, both checks, architecture, licences,
 headless screenshots and both Python suites green. A real 1280x720 X11 window showed all 55 icons, the
 "Insert today's date" tooltip, and 55 `click formatting <id>` log lines at measured coordinates.
 
-**Unfinished:** the full serialized XTEST suite is **not green on the 55-button tree**. Two runs lost clicks in
-unrelated mouse scenarios (9 failures, then 7) — XTEST click delivery is flaky in this container, not a toolbar
-assertion. The final rerun was stopped at the owner's request to free the VM. It must be re-run on a quiet machine
-before calling the whole app verified. Evidence for the earlier 44-button green run is in
-`Logs/review/features/offline-ipc/d192-verification/`; the 55-button evidence is in `Logs/20261126-083832/` and
-`Logs/20261126-073004/` (logs are not committed). Harness faults that were fixed, never by weakening a test:
-scaled startup wait, uncalled `focus_app`, retried silent right-clicks, stale context-menu coordinates.
+**Closed out by D193:** the first full rerun on the 55-button tree was 62 passed / 6 failed; all six began with a
+black first capture, and the earlier green run had none. Xwayland maps the window before GPUI's first frame, so a
+fixed startup sleep is not readiness. The harness now waits for the note-mode log marker and a painted frame before
+the first capture or click, and `REGOLITH_X11_SCENARIOS` can re-run a subset. `test_summary.py` now picks the newest
+log by write time rather than path. No assertion was weakened. The six scenarios passed on targeted rerun, then the
+full suite passed **68 passed, 0 failed** in 1059 s with zero black starts. Final block: 1530 passed, 6 pending stubs,
+0 real failures, 0 build errors; all other checks green. Evidence: `Logs/review/features/offline-ipc/d192-final/`;
+the earlier failed runs are copied to `Logs/review/features/offline-ipc/d192-prior-runs/` (logs are not committed).
+Earlier harness faults fixed, never by weakening a test: scaled startup wait, uncalled `focus_app`, retried silent
+right-clicks, stale context-menu coordinates.
 
 ## Finished work
 

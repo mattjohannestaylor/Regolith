@@ -58,6 +58,17 @@ class X11CaptureTests(unittest.TestCase):
             self.assertEqual(env["XDG_STATE_HOME"], tmp)
             self.assertEqual(env["REGOLITH_PDFIUM"], "/path/to/libpdfium.so")
 
+    def test_app_ready_waits_for_the_note_mode_marker(self):
+        with tempfile.TemporaryDirectory(dir=x.TMP_ROOT) as tmp:
+            log_dir = pathlib.Path(tmp)
+            self.assertFalse(x.app_ready(log_dir))
+            (log_dir / "regolith.log").write_text(
+                "start    vault /tmp/vault theme light\n", encoding="utf-8")
+            self.assertFalse(x.app_ready(log_dir), "a mapped window is not yet a clickable app")
+            (log_dir / "regolith.log").write_text(
+                "start    vault /tmp/vault theme light\nmode     LivePreview\n", encoding="utf-8")
+            self.assertTrue(x.app_ready(log_dir))
+
     def test_every_scenario_action_parses(self):
         for name, actions in x.SCENARIOS.items():
             for action in actions:

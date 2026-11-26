@@ -7,6 +7,7 @@ import os
 import pathlib
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -236,6 +237,27 @@ class NewestLog(unittest.TestCase):
             ts.LOG_DIR = logs
             try:
                 self.assertEqual(ts.newest_test_log().name, "20261109-110000_cargo_test.log")
+            finally:
+                ts.LOG_DIR = saved
+
+    def test_newest_uses_the_write_time_not_the_path_order(self):
+        with tempfile.TemporaryDirectory() as d:
+            logs = pathlib.Path(d)
+            # Curated evidence under Logs/review sorts after a run folder by name, but the
+            # command that just ran wrote its log last and is the one to summarize.
+            curated = logs / "review" / "old_cargo_test.log"
+            curated.parent.mkdir()
+            curated.write_text("# command:  cargo test --workspace\n")
+            latest = logs / "20261126-091146" / "new_cargo_test.log"
+            latest.parent.mkdir()
+            latest.write_text("# command:  cargo test --workspace\n")
+            now = time.time()
+            os.utime(curated, (now - 3600, now - 3600))
+            os.utime(latest, (now, now))
+            saved = ts.LOG_DIR
+            ts.LOG_DIR = logs
+            try:
+                self.assertEqual(ts.newest_test_log(), latest)
             finally:
                 ts.LOG_DIR = saved
 

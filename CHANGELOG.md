@@ -413,6 +413,21 @@ be checked against them.
   lost clicks in unrelated mouse scenarios (9 then 7 failures), and the final rerun was stopped at the owner's
   request to free the VM. That suite must be re-run before the whole app can be called verified.
 
+- Decision D193 (agent, 2026-11-26): closed D192's verification out. The first full rerun on the 55-button tree was
+  **62 passed, 6 failed**; the logs showed all six failures began with a black `00-before.png` and swallowed clicks,
+  while the earlier green run had no black starts. Xwayland maps a window before GPUI paints its first frame, and the
+  fixed two-second sleep was not enough under a loaded batch. `scripts/x11_capture.py` now waits for the app's note-mode
+  log marker *and* a painted (more-than-one-colour) frame before the first capture or click; `app_ready` has a unit
+  test. `REGOLITH_X11_SCENARIOS` lets a failed subset be re-run without changing an assertion.
+  `scripts/test_summary.py` chose the newest log by path, so curated evidence under `Logs/review/` outranked the run
+  that had just finished; it now sorts by write time, with a test. No assertion was weakened and no dependency was
+  added. The container had lost its sway install and its `cargo-deny`; both were restored with the project's own
+  install script and `cargo install`. Result: the six scenarios passed on targeted rerun (100.93 s), then the full
+  serialized suite passed **68 passed, 0 failed** in 1059.25 s with zero black starts. The final headless block on the
+  same tree recorded **1530 passed, 6 pending stubs, 0 real failures, 0 build errors**, both clippy runs, both checks,
+  architecture, licences, screenshots and both Python suites green. Evidence is in
+  `Logs/review/features/offline-ipc/d192-final/`. Nothing was pushed.
+
 ## 0.4.0 - 2026-11-22
 
 D54 is revoked: cargo, the tests, formatting, clippy, the licence and architecture checks and the screenshot tests run

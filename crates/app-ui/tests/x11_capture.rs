@@ -108,7 +108,10 @@ fn ensure_batch() {
                 "build the window binary first: cargo build -p regolith-markdown-app --features window"
             );
             let out = out_dir();
-            let scenarios = SCENARIOS.join(",");
+            // A named subset lets a failed scenario be re-run alone without weakening any
+            // assertion; the full suite still uses every scenario when this is unset.
+            let scenarios = std::env::var("REGOLITH_X11_SCENARIOS")
+                .unwrap_or_else(|_| SCENARIOS.join(","));
             let mut command = Command::new("python3");
             command.args([
                 root.join("scripts/x11_capture.py").as_os_str(),
