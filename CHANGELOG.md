@@ -350,6 +350,15 @@ be checked against them.
   were fixed in code: a `map_or` Clippy error (`is_none_or` now) and two brand strings bypassing the message catalog
   (now `brand.mark` and `brand.name`), not by weakening any test.
 
+- Decision D189 (agent, 2026-11-26, owner: "it's a tiny rust app ... should be running at a hundred FPS minimum not
+  1fps"): the 50 ms UI tick called `Session::pump`, which calls `Vault::poll_events` → `walk()` and stats every file
+  in the vault — 20 full scans a second. Measured in a real headless-sway window, the app used **86.6% of a core at
+  rest** on the 66,001-file vault (0.8% on the small test vault). The disk poll is now adaptive: 250 ms while
+  changes are seen, doubling to 2 s while the vault is quiet, and back to 250 ms on the next change; snapshots and
+  event delivery stay on the 50 ms tick. Idle CPU on the same vault is now **13.8%**. The probe is
+  `/workspace/tmp/cpu_probe.py`; a full scan still costs about 300 ms on this debug build, so eliminating that
+  periodic hitch needs a background scanner or OS file watches — recorded as remaining work in `progress.md`.
+
 ## 0.4.0 - 2026-11-22
 
 D54 is revoked: cargo, the tests, formatting, clippy, the licence and architecture checks and the screenshot tests run

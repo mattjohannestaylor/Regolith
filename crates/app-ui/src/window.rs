@@ -1759,6 +1759,12 @@ struct RootView {
     tree_scroll: ScrollHandle,
     /// Coalesces the burst of bounds events a maximize produces into one layout save (D188).
     layout_save_seq: u64,
+    /// `pump_session` runs on the 50 ms UI tick, but `Vault::poll_events` walks the whole vault and
+    /// stats every file. On a 66k-file vault that made the UI thread scan 20 times a second (D189).
+    /// Snapshots still run every tick; only the expensive disk poll is throttled.
+    last_vault_poll: Instant,
+    /// Adaptive delay: 250 ms while files are changing, doubling to 2 s while the vault is quiet.
+    vault_poll_ms: u64,
     /// The open tabs, each with its own note, editor (undo history and caret), dirty flag and scroll position
     /// (REQ-WIN-5, BV-2, D99). The window always has at least one.
     tabs: TabList<NoteTab>,
@@ -2172,15 +2178,33 @@ impl RootView {
     /// document reloaded, a dirty one merged or put in conflict (REQ-VLT-5, REQ-WIN-8). Runs on the UI tick.
     fn pump_session(&mut self, cx: &mut Context<Self>) {
         let cursor = self.event_cursor;
-        let Some(events) = self.with_session(|s| {
+        // D189: the session pump stats every file in the vault. On a 66,686-file vault doing that on
+        // every 50 ms tick used 87% of a core at rest. Snapshots stay on the tick; the disk poll backs
+        // off while nothing changes and returns to 250 ms as soon as it sees one. Events already in
+        // the session are still delivered on every tick.
+        let now = Instant::now();
+        let poll_due =
+            now.duration_since(self.last_vault_poll) >= Duration::from_millis(self.vault_poll_ms);
+        let polled = self.with_session(|s| {
             // Snapshots whose time has come (REQ-WIN-9: per vault, not per window). The session emits
             // a shared VcsRefused event if a repository becomes unsafe; editing continues.
             let _ = s.run_due_snapshots(now_ms());
-            s.pump();
-            s.events_after(cursor)
-        }) else {
+            if poll_due { Some(s.pump()) } else { None }
+        });
+        if poll_due {
+            self.last_vault_poll = now;
+        }
+        let Some(events) = self.with_session(|s| s.events_after(cursor)) else {
             return;
         };
+        if poll_due {
+            let changed = polled.flatten().unwrap_or(0) > 0 || !events.is_empty();
+            self.vault_poll_ms = if changed {
+                250
+            } else {
+                (self.vault_poll_ms * 2).min(2000)
+            };
+        }
         let Some((last, _)) = events.last() else {
             return;
         };
@@ -3359,6 +3383,8 @@ impl RootView {
             tree_rows_cache: None,
             tree_scroll: ScrollHandle::new(),
             layout_save_seq: 0,
+            last_vault_poll: Instant::now(),
+            vault_poll_ms: 250,
             tabs: TabList::new(),
             placeholder,
             collapsed: BTreeSet::new(),

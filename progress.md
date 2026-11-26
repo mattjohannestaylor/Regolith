@@ -36,11 +36,18 @@ app startup, explicit UI transition waits and intentional pointer settling, not 
    search field, sidebar navigation sections (Notes / Graph / Search / Tags / Templates / Trash), backlinks and
    metadata tabs, and metadata chips are still absent. D188 only restyled the existing chrome in place because the
    XTEST suite asserts fixed control coordinates; adding those surfaces needs the assertions re-derived first.
+10. **Move the vault scan off the UI thread** (D189): `poll_events` still walks and stats all 66k files once every
+    2 s when idle, costing ~300 ms on this debug build. Adaptive polling cut idle CPU from 86.6% to 13.8%, but a
+    background scanner or OS file watches (inotify / ReadDirectoryChangesW) is needed to remove the hitch entirely.
 
 **D188 status:** the owner's 66,686-file vault and the ~5 s maximize stall were traced in the real window. The tree
 is now indexed once, cached and virtualized; layout saves are coalesced. Maximize redraws in 0.12–0.30 s in headless
 sway (`Logs/review/features/offline-ipc/maximize/`). Chrome styling follows the guidance without moving any control.
 The clean XTEST rerun passes **68 passed, 0 failed in 1003 s**. Evidence and limits are in `CHANGELOG.md` under D188.
+
+**D189 status:** the per-tick full-vault scan was the reason a 66k-file vault used 86.6% of a core at rest. Polling
+is now adaptive (250 ms while changing, 2 s while quiet); idle CPU is 13.8% on the same vault. The remaining
+periodic scan hitch is item 10 above.
 
 **Finished work:** D182–D188, the full verification block and the network trace are recorded in `CHANGELOG.md`
 under "Unreleased"; evidence is in `Logs/review/features/offline-ipc/`. The final rerun on clean tree `81c043d`
