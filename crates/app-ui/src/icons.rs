@@ -78,7 +78,234 @@ pub const ICONS: &[Icon] = &[
         path: "M 3 8 H 3.5 M 8 8 H 8.5 M 12.5 8 H 13",
         glyph: "\u{2026}",
     },
+    // D192: the compact formatting row. Every icon is hand-drawn vector data on the same grid,
+    // with a text stand-in where a letter reads better than a picture (H1, B, $, ...).
+    Icon {
+        name: "undo",
+        path: "M 6 4 L 2 8 L 6 12 M 2 8 H 10 C 13 8 14 10 14 13",
+        glyph: "\u{21b6}",
+    },
+    Icon {
+        name: "redo",
+        path: "M 10 4 L 14 8 L 10 12 M 14 8 H 6 C 3 8 2 10 2 13",
+        glyph: "\u{21b7}",
+    },
+    Icon {
+        name: "clear",
+        path: "M 3 11 L 10 4 L 14 8 L 8 14 H 4 Z M 7 14 H 14",
+        glyph: "\u{d7}",
+    },
+    Icon {
+        name: "bold",
+        path: "M 4 3 H 9 C 12 3 13 5 12 7 C 13 9 12 12 9 12 H 4 Z M 7 3 V 12",
+        glyph: "B",
+    },
+    Icon {
+        name: "italic",
+        path: "M 6 3 H 12 M 4 13 H 10 M 9 3 L 7 13",
+        glyph: "I",
+    },
+    Icon {
+        name: "strike",
+        path: "M 4 4 H 12 M 4 12 H 12 M 8 2 V 14",
+        glyph: "S",
+    },
+    Icon {
+        name: "underline",
+        path: "M 4 3 V 9 C 4 12 12 12 12 9 V 3 M 3 14 H 13",
+        glyph: "U",
+    },
+    Icon {
+        name: "highlight",
+        path: "M 3 11 L 11 3 L 14 6 L 6 14 Z M 2 15 H 14",
+        glyph: "==",
+    },
+    Icon {
+        name: "code",
+        path: "M 6 4 L 2 8 L 6 12 M 10 4 L 14 8 L 10 12",
+        glyph: "`",
+    },
+    Icon {
+        name: "fence",
+        path: "M 3 3 H 13 V 13 H 3 Z M 6 6 L 4 8 L 6 10 M 10 6 L 12 8 L 10 10",
+        glyph: "{}",
+    },
+    Icon {
+        name: "link",
+        path: "M 7 9 L 9 7 M 5 7 L 3 9 C 2 10 2 12 3 13 C 4 14 6 14 7 13 L 9 11 M 11 9 L 13 7 C 14 6 14 4 13 3 C 12 2 10 2 9 3 L 7 5",
+        glyph: "\u{1f517}",
+    },
+    Icon {
+        name: "wikilink",
+        path: "M 2 4 H 6 V 12 H 2 Z M 10 4 H 14 V 12 H 10 Z M 7 8 H 9",
+        glyph: "[[]]",
+    },
+    Icon {
+        name: "image",
+        path: "M 2 3 H 14 V 13 H 2 Z M 2 10 L 6 6 L 9 9 L 11 7 L 14 10",
+        glyph: "\u{25a0}",
+    },
+    Icon {
+        name: "footnote",
+        path: "M 3 4 H 5 V 12 H 3 Z M 8 4 L 10 8 L 12 4 M 10 8 V 12",
+        glyph: "[^]",
+    },
+    Icon {
+        name: "heading",
+        path: "M 2 3 V 13 M 8 3 V 13 M 2 8 H 8",
+        glyph: "H",
+    },
+    Icon {
+        name: "paragraph",
+        path: "M 5 13 C 8 11 8 5 10 3 M 10 3 C 12 5 12 9 10 11 C 9 12 7 12 6 11",
+        glyph: "\u{b6}",
+    },
+    Icon {
+        name: "bullet",
+        path: "M 3 4 H 3.5 M 3 8 H 3.5 M 3 12 H 3.5 M 6 4 H 14 M 6 8 H 14 M 6 12 H 14",
+        glyph: "\u{2022}",
+    },
+    Icon {
+        name: "numbered",
+        path: "M 2 3 H 3 V 6 M 2 7 H 4 M 2 11 H 4 L 2 13 H 4 M 6 4 H 14 M 6 8 H 14 M 6 12 H 14",
+        glyph: "1.",
+    },
+    Icon {
+        name: "task",
+        path: "M 2 4 H 6 V 8 H 2 Z M 9 5 H 14 M 9 9 H 14 M 3 11 L 5 13 L 8 9",
+        glyph: "\u{2611}",
+    },
+    Icon {
+        name: "quote",
+        path: "M 4 4 H 8 V 8 H 4 Z M 9 4 H 13 V 8 H 9 Z M 4 12 H 13",
+        glyph: "\u{201c}",
+    },
+    Icon {
+        name: "callout",
+        path: "M 2 3 H 14 V 13 H 2 Z M 8 6 V 9 M 8 11 H 8.5",
+        glyph: "!",
+    },
+    Icon {
+        name: "divider",
+        path: "M 2 8 H 14 M 2 5 H 5 M 11 11 H 14",
+        glyph: "\u{2014}",
+    },
+    Icon {
+        name: "indent",
+        path: "M 6 4 H 14 M 6 8 H 14 M 6 12 H 14 M 2 6 L 5 8 L 2 10 Z",
+        glyph: "\u{2192}",
+    },
+    Icon {
+        name: "outdent",
+        path: "M 6 4 H 14 M 6 8 H 14 M 6 12 H 14 M 5 6 L 2 8 L 5 10 Z",
+        glyph: "\u{2190}",
+    },
+    Icon {
+        name: "math",
+        path: "M 5 3 H 8 V 6 C 6 7 6 9 8 10 V 13 H 5 M 10 5 H 12 M 11 4 V 6 M 11 10 H 13 M 12 9 V 11",
+        glyph: "$",
+    },
+    Icon {
+        name: "math-block",
+        path: "M 3 3 H 6 V 5 C 4 6 4 10 6 11 V 13 H 3 M 10 3 H 13 V 5 C 11 6 11 10 13 11 V 13 H 10",
+        glyph: "$$",
+    },
+    Icon {
+        name: "table",
+        path: "M 2 3 H 14 V 13 H 2 Z M 2 7 H 14 M 2 10 H 14 M 6 3 V 13 M 10 3 V 13",
+        glyph: "\u{25a6}",
+    },
+    Icon {
+        name: "row-above",
+        path: "M 2 6 H 14 V 13 H 2 Z M 2 9 H 14 M 8 2 V 5 M 6 4 L 8 2 L 10 4",
+        glyph: "\u{2191}",
+    },
+    Icon {
+        name: "row-below",
+        path: "M 2 3 H 14 V 10 H 2 Z M 2 6 H 14 M 8 11 V 14 M 6 12 L 8 14 L 10 12",
+        glyph: "\u{2193}",
+    },
+    Icon {
+        name: "col-left",
+        path: "M 6 3 H 14 V 13 H 6 Z M 10 3 V 13 M 5 6 L 3 8 L 5 10",
+        glyph: "\u{2190}",
+    },
+    Icon {
+        name: "col-right",
+        path: "M 2 3 H 10 V 13 H 2 Z M 6 3 V 13 M 11 6 L 13 8 L 11 10",
+        glyph: "\u{2192}",
+    },
+    Icon {
+        name: "delete-row",
+        path: "M 2 4 H 14 V 9 H 2 Z M 2 6 H 14 M 11 12 L 13 14 M 13 12 L 11 14",
+        glyph: "\u{2715}",
+    },
+    Icon {
+        name: "delete-col",
+        path: "M 4 2 H 9 V 14 H 4 Z M 6 2 V 14 M 11 11 L 14 14 M 14 11 L 11 14",
+        glyph: "\u{2715}",
+    },
+    Icon {
+        name: "convert-table",
+        path: "M 2 4 H 8 V 10 H 2 Z M 9 7 H 14 M 12 4 L 15 7 L 12 10",
+        glyph: "\u{21c4}",
+    },
+    Icon {
+        name: "chart",
+        path: "M 2 13 V 9 H 5 V 13 M 7 13 V 5 H 10 V 13 M 12 13 V 7 H 15 V 13",
+        glyph: "\u{1f4ca}",
+    },
+    Icon {
+        name: "query",
+        path: "M 3 4 H 13 V 12 H 3 Z M 6 7 H 10 M 6 9 H 9",
+        glyph: "?",
+    },
+    Icon {
+        name: "shape",
+        path: "M 8 2 L 14 8 L 8 14 L 2 8 Z",
+        glyph: "\u{25c7}",
+    },
+    Icon {
+        name: "html",
+        path: "M 5 5 L 2 8 L 5 11 M 11 5 L 14 8 L 11 11 M 9 3 L 7 13",
+        glyph: "<>",
+    },
+    Icon {
+        name: "date",
+        path: "M 2 4 H 14 V 14 H 2 Z M 2 7 H 14 M 5 2 V 5 M 11 2 V 5",
+        glyph: "\u{1f4c5}",
+    },
 ];
+
+/// Icons whose letter reads better on the row than a stroked picture.
+pub const GLYPH_ONLY_ICONS: &[&str] = &[
+    "bold",
+    "italic",
+    "strike",
+    "underline",
+    "numbered",
+    "math",
+    "math-block",
+    "footnote",
+    "heading",
+    "paragraph",
+    "divider",
+    "highlight",
+];
+
+/// Whether the button draws its text stand-in rather than a stroked icon.
+pub fn is_glyph_only(name: &str) -> bool {
+    GLYPH_ONLY_ICONS.contains(&name)
+}
+
+/// An SVG data document for the icon, tinted with `color` (`0xRRGGBB`). Vector only (HC-8).
+pub fn icon_svg(name: &str, color: u32) -> Option<String> {
+    let icon = icon(name)?;
+    Some(format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"#{color:06x}\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"{}\"/></svg>",
+        icon.path
+    ))
+}
 
 /// The icon called `name`.
 pub fn icon(name: &str) -> Option<&'static Icon> {

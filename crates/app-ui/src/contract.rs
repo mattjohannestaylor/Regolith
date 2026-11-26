@@ -16,8 +16,355 @@ use std::path::Path;
 use regolith_markdown_app_model::{Context, Keymap, PaletteItem, Registry, Rgba, Theme};
 use regolith_markdown_editor_core::EditorMode;
 use regolith_markdown_graph::{GraphData, NodeKind, Point, Positions};
+use regolith_markdown_transforms::{
+    Command as TransformCommand, InlineFormat, ListKind, TableCommand,
+};
 
 // ---- toolbar, bubble and slash menu (REQ-CMD-2) ----------------------------------------------------------
+
+/// One direct button in the single-row formatting toolbar (D192). There are no submenus: every
+/// button is one click away and names a real markdown operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FormatButton {
+    /// The command id, also what the window logs when the button is clicked.
+    pub id: &'static str,
+    /// The vector icon name from `icons.rs`.
+    pub icon: &'static str,
+    /// The catalog key of the mouseover label.
+    pub label_key: &'static str,
+    /// Which group the button belongs to; only used to draw separators.
+    pub group: &'static str,
+}
+
+/// The compact formatting row: dozens of icon buttons in a fixed order, never a nested menu.
+pub const FORMAT_BUTTONS: &[FormatButton] = &[
+    FormatButton {
+        id: "format.undo",
+        icon: "undo",
+        label_key: "format.undo",
+        group: "history",
+    },
+    FormatButton {
+        id: "format.redo",
+        icon: "redo",
+        label_key: "format.redo",
+        group: "history",
+    },
+    FormatButton {
+        id: "format.clear",
+        icon: "clear",
+        label_key: "format.clear",
+        group: "history",
+    },
+    FormatButton {
+        id: "format.bold",
+        icon: "bold",
+        label_key: "format.bold",
+        group: "text",
+    },
+    FormatButton {
+        id: "format.italic",
+        icon: "italic",
+        label_key: "format.italic",
+        group: "text",
+    },
+    FormatButton {
+        id: "format.strike",
+        icon: "strike",
+        label_key: "format.strike",
+        group: "text",
+    },
+    FormatButton {
+        id: "format.underline",
+        icon: "underline",
+        label_key: "format.underline",
+        group: "text",
+    },
+    FormatButton {
+        id: "format.highlight",
+        icon: "highlight",
+        label_key: "format.highlight",
+        group: "text",
+    },
+    FormatButton {
+        id: "format.code",
+        icon: "code",
+        label_key: "format.code",
+        group: "text",
+    },
+    FormatButton {
+        id: "format.fence",
+        icon: "fence",
+        label_key: "format.fence",
+        group: "text",
+    },
+    FormatButton {
+        id: "format.math",
+        icon: "math",
+        label_key: "format.math",
+        group: "text",
+    },
+    FormatButton {
+        id: "format.math_block",
+        icon: "math-block",
+        label_key: "format.math_block",
+        group: "text",
+    },
+    FormatButton {
+        id: "format.link",
+        icon: "link",
+        label_key: "format.link",
+        group: "text",
+    },
+    FormatButton {
+        id: "format.wikilink",
+        icon: "wikilink",
+        label_key: "format.wikilink",
+        group: "text",
+    },
+    FormatButton {
+        id: "format.image",
+        icon: "image",
+        label_key: "format.image",
+        group: "text",
+    },
+    FormatButton {
+        id: "format.footnote",
+        icon: "footnote",
+        label_key: "format.footnote",
+        group: "text",
+    },
+    FormatButton {
+        id: "format.h1",
+        icon: "heading",
+        label_key: "format.h1",
+        group: "headings",
+    },
+    FormatButton {
+        id: "format.h2",
+        icon: "heading",
+        label_key: "format.h2",
+        group: "headings",
+    },
+    FormatButton {
+        id: "format.h3",
+        icon: "heading",
+        label_key: "format.h3",
+        group: "headings",
+    },
+    FormatButton {
+        id: "format.h4",
+        icon: "heading",
+        label_key: "format.h4",
+        group: "headings",
+    },
+    FormatButton {
+        id: "format.h5",
+        icon: "heading",
+        label_key: "format.h5",
+        group: "headings",
+    },
+    FormatButton {
+        id: "format.h6",
+        icon: "heading",
+        label_key: "format.h6",
+        group: "headings",
+    },
+    FormatButton {
+        id: "format.paragraph",
+        icon: "paragraph",
+        label_key: "format.paragraph",
+        group: "headings",
+    },
+    FormatButton {
+        id: "format.bullet",
+        icon: "bullet",
+        label_key: "format.bullet",
+        group: "lists",
+    },
+    FormatButton {
+        id: "format.numbered",
+        icon: "numbered",
+        label_key: "format.numbered",
+        group: "lists",
+    },
+    FormatButton {
+        id: "format.task",
+        icon: "task",
+        label_key: "format.task",
+        group: "lists",
+    },
+    FormatButton {
+        id: "format.quote",
+        icon: "quote",
+        label_key: "format.quote",
+        group: "lists",
+    },
+    FormatButton {
+        id: "format.callout",
+        icon: "callout",
+        label_key: "format.callout",
+        group: "lists",
+    },
+    FormatButton {
+        id: "format.divider",
+        icon: "divider",
+        label_key: "format.divider",
+        group: "lists",
+    },
+    FormatButton {
+        id: "format.indent",
+        icon: "indent",
+        label_key: "format.indent",
+        group: "lists",
+    },
+    FormatButton {
+        id: "format.outdent",
+        icon: "outdent",
+        label_key: "format.outdent",
+        group: "lists",
+    },
+    FormatButton {
+        id: "format.table",
+        icon: "table",
+        label_key: "format.table",
+        group: "table",
+    },
+    FormatButton {
+        id: "format.table_row_above",
+        icon: "row-above",
+        label_key: "format.table_row_above",
+        group: "table",
+    },
+    FormatButton {
+        id: "format.table_row_below",
+        icon: "row-below",
+        label_key: "format.table_row_below",
+        group: "table",
+    },
+    FormatButton {
+        id: "format.table_col_left",
+        icon: "col-left",
+        label_key: "format.table_col_left",
+        group: "table",
+    },
+    FormatButton {
+        id: "format.table_col_right",
+        icon: "col-right",
+        label_key: "format.table_col_right",
+        group: "table",
+    },
+    FormatButton {
+        id: "format.table_delete_row",
+        icon: "delete-row",
+        label_key: "format.table_delete_row",
+        group: "table",
+    },
+    FormatButton {
+        id: "format.table_delete_col",
+        icon: "delete-col",
+        label_key: "format.table_delete_col",
+        group: "table",
+    },
+    FormatButton {
+        id: "format.convert_table",
+        icon: "convert-table",
+        label_key: "format.convert_table",
+        group: "table",
+    },
+    FormatButton {
+        id: "block.chart",
+        icon: "chart",
+        label_key: "block.chart",
+        group: "blocks",
+    },
+    FormatButton {
+        id: "block.query",
+        icon: "query",
+        label_key: "block.query",
+        group: "blocks",
+    },
+    FormatButton {
+        id: "block.svg",
+        icon: "shape",
+        label_key: "block.svg",
+        group: "blocks",
+    },
+    FormatButton {
+        id: "block.html",
+        icon: "html",
+        label_key: "block.html",
+        group: "blocks",
+    },
+    FormatButton {
+        id: "format.date",
+        icon: "date",
+        label_key: "format.date",
+        group: "blocks",
+    },
+];
+
+/// The buttons in the order they are drawn.
+pub fn format_buttons() -> &'static [FormatButton] {
+    FORMAT_BUTTONS
+}
+
+/// The pure markdown operation behind a button. `None` means the window handles it locally (undo,
+/// redo, underline, an inserted block or the current date).
+pub fn format_button_command(id: &str) -> Option<TransformCommand> {
+    Some(match id {
+        "format.clear" => TransformCommand::ClearFormatting,
+        "format.bold" => TransformCommand::Format(InlineFormat::Bold),
+        "format.italic" => TransformCommand::Format(InlineFormat::Italic),
+        "format.strike" => TransformCommand::Format(InlineFormat::Strikethrough),
+        "format.highlight" => TransformCommand::Format(InlineFormat::Highlight),
+        "format.code" => TransformCommand::Format(InlineFormat::InlineCode),
+        "format.fence" => TransformCommand::CodeBlock { language: None },
+        "format.math" => TransformCommand::Math { block: false },
+        "format.math_block" => TransformCommand::Math { block: true },
+        "format.link" => TransformCommand::Link,
+        "format.wikilink" => TransformCommand::Wikilink,
+        "format.image" => TransformCommand::Image,
+        "format.footnote" => TransformCommand::Footnote,
+        "format.h1" => TransformCommand::Heading(Some(1)),
+        "format.h2" => TransformCommand::Heading(Some(2)),
+        "format.h3" => TransformCommand::Heading(Some(3)),
+        "format.h4" => TransformCommand::Heading(Some(4)),
+        "format.h5" => TransformCommand::Heading(Some(5)),
+        "format.h6" => TransformCommand::Heading(Some(6)),
+        "format.paragraph" => TransformCommand::Heading(None),
+        "format.bullet" => TransformCommand::List(ListKind::Bullet),
+        "format.numbered" => TransformCommand::List(ListKind::Numbered),
+        "format.task" => TransformCommand::List(ListKind::Task),
+        "format.quote" => TransformCommand::Quote,
+        "format.callout" => TransformCommand::Callout {
+            callout_type: "NOTE".to_string(),
+        },
+        "format.divider" => TransformCommand::HorizontalRule,
+        "format.indent" => TransformCommand::Indent,
+        "format.outdent" => TransformCommand::Outdent,
+        "format.table" => TransformCommand::InsertTable {
+            rows: 2,
+            columns: 3,
+        },
+        "format.table_row_above" => {
+            TransformCommand::Table(TableCommand::InsertRow { below: false })
+        }
+        "format.table_row_below" => {
+            TransformCommand::Table(TableCommand::InsertRow { below: true })
+        }
+        "format.table_col_left" => {
+            TransformCommand::Table(TableCommand::InsertColumn { right: false })
+        }
+        "format.table_col_right" => {
+            TransformCommand::Table(TableCommand::InsertColumn { right: true })
+        }
+        "format.table_delete_row" => TransformCommand::Table(TableCommand::DeleteRow),
+        "format.table_delete_col" => TransformCommand::Table(TableCommand::DeleteColumn),
+        "format.convert_table" => TransformCommand::ConvertToTable,
+        _ => return None,
+    })
+}
 
 /// The configurable fixed toolbar: command ids in order, and `"|"` for a separator.
 #[derive(Clone, Debug, PartialEq, Eq)]

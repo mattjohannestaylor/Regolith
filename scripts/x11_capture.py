@@ -193,24 +193,57 @@ def app_environment(sway_env: dict, display: str, state_dir: pathlib.Path, pdfiu
 
 
 SCENARIOS: dict[str, list[str]] = {
-    # Item 10: every formatting control, clicked by mouse. Each button logs `click formatting <id>`.
-    # Link opens a text box, so it is last; the harness copies the vault, so the note can change.
+    # D192: every button on the single icon row, clicked by mouse. Each logs `click formatting <id>`.
+    # The centres below were measured from a real 1280x720 capture of the row (the box spans
+    # y=111..132), not guessed from button labels. They stay correct only while the row is the
+    # compact 22px, 4px-gap layout in `formatting_bar`.
     "formatting": [
-        "click:40,125=format-bold",
-        "click:90,125=format-italic",
-        "click:168,125=format-strike",
-        "click:268,125=format-code",
-        "click:400,125=format-h1",
-        "click:490,125=format-h2",
-        "click:582,125=format-h3",
-        "click:678,125=format-bullet",
-        "click:790,125=format-numbered",
-        "click:875,125=format-task",
-        "click:937,125=format-quote",
-        "click:1023,125=format-callout",
-        "click:1092,125=format-fence",
-        "click:1172,125=format-divider",
-        "click:322,125=format-link",
+        "click:20,122=format-undo",
+        "click:46,122=format-redo",
+        "click:72,122=format-clear",
+        "click:103,122=format-bold",
+        "click:129,122=format-italic",
+        "click:155,122=format-strike",
+        "click:181,122=format-underline",
+        "click:207,122=format-highlight",
+        "click:233,122=format-code",
+        "click:259,122=format-fence",
+        "click:285,122=format-math",
+        "click:311,122=format-math-block",
+        "click:337,122=format-link",
+        "click:363,122=format-wikilink",
+        "click:389,122=format-image",
+        "click:415,122=format-footnote",
+        "click:446,122=format-h1",
+        "click:472,122=format-h2",
+        "click:498,122=format-h3",
+        "click:524,122=format-h4",
+        "click:550,122=format-h5",
+        "click:576,122=format-h6",
+        "click:602,122=format-paragraph",
+        "click:633,122=format-bullet",
+        "click:659,122=format-numbered",
+        "click:685,122=format-task",
+        "click:711,122=format-quote",
+        "click:737,122=format-callout",
+        "click:763,122=format-divider",
+        "click:789,122=format-indent",
+        "click:815,122=format-outdent",
+        "click:846,122=format-table",
+        "click:872,122=format-table-row-above",
+        "click:898,122=format-table-row-below",
+        "click:924,122=format-table-col-left",
+        "click:950,122=format-table-col-right",
+        "click:976,122=format-table-delete-row",
+        "click:1002,122=format-table-delete-col",
+        "click:1028,122=format-convert-table",
+        "click:1059,122=block-chart",
+        "click:1085,122=block-query",
+        "click:1111,122=block-svg",
+        "click:1137,122=block-html",
+        "click:1163,122=format-date",
+        # The pointer stays on the last button; give GPUI time to show its hover label.
+        "wait:8=format-tooltip",
         "wait:1=format-last",
     ],
     "coords": [
@@ -304,21 +337,23 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=history-open",
     ],
     # GUI audit: the context-menu rows that were still unclicked. Each needs a fresh right-click.
+    # The outline row in the current test vault spans y=179..208; right-click its centre at 194.
+    # The menu rows then start at 194, so each row click is 19px above the old capture's values.
     "context-actions-more": [
-        "clickright:1100,213=menu-jump",
-        "click:930,230=context-jump",
+        "clickright:1100,194=menu-jump",
+        "click:930,211=context-jump",
         "wait:1=jumped",
-        "clickright:1100,213=menu-split-right",
-        "click:930,296=context-split-right",
+        "clickright:1100,194=menu-split-right",
+        "click:930,277=context-split-right",
         "wait:1=split-right-opened",
-        "clickright:1100,213=menu-split-below",
-        "click:930,329=context-split-below",
+        "clickright:1100,194=menu-split-below",
+        "click:930,310=context-split-below",
         "wait:1=split-below-opened",
-        "clickright:1100,213=menu-rename",
-        "click:930,527=context-rename",
+        "clickright:1100,194=menu-rename",
+        "click:930,508=context-rename",
         "wait:1=rename-box",
-        "clickright:1100,213=menu-trash-note",
-        "click:930,659=context-trash-note",
+        "clickright:1100,194=menu-trash-note",
+        "click:930,640=context-trash-note",
         "wait:1=note-trashed",
     ],
     # GUI audit: menu rows not covered by menu-rows/menu-rows-more.
@@ -1412,7 +1447,16 @@ def run_capture_locked(args) -> dict:
                             return bool(result.stdout.strip())
                         if not wayland.wait_for(has_window, 30, "the app window"):
                             raise RuntimeError(f"the app did not map an X11 window; see {out / 'app.log'}")
-                        pause(2)
+                        # D192: the previous scenario's window can still own the X focus. The
+                        # helper existed but was never called, so the first clicks of a batch
+                        # scenario went to a window that no longer had focus.
+                        focus_app(run, xdotool, process.pid)
+                        # D192: readiness is real time, not an interaction pause. Scaling this with
+                        # PACE left only 0.5s in a batch, and the first clicks of `formatting`,
+                        # `editing` and `context-actions-more` were swallowed before GPUI painted
+                        # its first frame (their first captures were black). The single-scenario
+                        # runs with the full 2s never had this problem.
+                        time.sleep(2)
                         # The first XTEST motion is swallowed while Xwayland sets up the seat; a warm-up
                         # pair makes every later click land where it was aimed.
                         move(640, 360)
@@ -1431,7 +1475,10 @@ def run_capture_locked(args) -> dict:
                                 time.sleep(0.1)
                                 run([xdotool, "mouseup", button])
                                 settle_app(app_log)
-                                if log_size(app_log) == before:
+                                # A right-click opens a menu but logs nothing, so "silent" is its
+                                # normal state: retrying it toggles the menu shut (D192). Only left
+                                # clicks, which do log, are retried when swallowed.
+                                if verb == "click" and log_size(app_log) == before:
                                     # A swallowed XTEST click logs nothing. Try the same point once
                                     # more before recording a screenshot (D187).
                                     print("retrying silent click:", name, flush=True)

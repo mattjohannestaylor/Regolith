@@ -385,6 +385,27 @@ be checked against them.
   50 ms (at most once every 10 s). Under D191 the latter line reads `perf safety vault scan N ms for N files`,
   because ordinary scans are gone. The stall is now visible in the same log the owner already reads.
 
+- Decision D192 (agent, 2026-11-26, owner: "We want a ROW OF DOZENS OF SMALL ICON BUTTONS ACROSS THAT SINGLE ROW for
+  all the functionality markdown can do ... many more closer buttons with mouseover labels not full text only
+  symbols"): the formatting toolbar is now one non-wrapping row of **44 direct icon buttons**, with no submenus.
+  `contract.rs` owns a pure `FORMAT_BUTTONS` catalog (id, vector icon, catalog label key, group) and maps 36 of the
+  buttons to real `md-transforms` commands through `format_button_command`; undo/redo, underline, the date and the
+  four rich-block inserts are handled locally. Every button applies one ordinary, undoable edit to the active note;
+  the palette lists every button under the same hover label. `icons.rs` holds the hand-drawn 16x16 vector paths and
+  short text stand-ins; the window tints each SVG with the theme's text colour (without that, GPUI's
+  `paint_svg` skips the icon entirely — confirmed in a real capture) and shows the full name only in a GPUI tooltip.
+  No new dependency. Acceptance tests written first: `req_cmd_2_a_single_row_of_icon_buttons_covers_markdown_formatting`,
+  `req_cmd_2_every_format_button_runs_a_real_markdown_operation` and
+  `req_vis_4_the_formatting_row_is_one_compact_row_with_hover_labels`. The XTEST formatting scenario now clicks all
+  44 buttons at centres measured from a real 1280x720 capture, and the click test asserts the whole model. Three
+  harness faults were fixed in `scripts/x11_capture.py` rather than by weakening tests: the batch startup wait was
+  scaled down by `PACE` (early clicks hit an unpainted window), the existing `focus_app` helper was never called,
+  and silent right-clicks were retried, toggling context menus shut. The context-menu row coordinates were
+  re-derived from a capture of the current test vault. Final run: 1530 passed, 6 pending stubs, 0 real failures,
+  0 build errors; both clippy runs, both checks, architecture, licences, headless screenshots and both Python suites
+  pass; real-window XTEST **68 passed, 0 failed** in 1025 s, including 44 clicked formatting buttons and a captured
+  "Insert today's date" tooltip. Evidence is in `Logs/review/features/offline-ipc/d192-verification/`.
+
 ## 0.4.0 - 2026-11-22
 
 D54 is revoked: cargo, the tests, formatting, clippy, the licence and architecture checks and the screenshot tests run

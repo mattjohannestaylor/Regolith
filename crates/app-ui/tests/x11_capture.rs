@@ -807,24 +807,12 @@ fn every_formatting_button_is_reachable_by_mouse() {
         .flatten()
         .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
         .collect();
-    for id in [
-        "format.bold",
-        "format.italic",
-        "format.strike",
-        "format.code",
-        "format.h1",
-        "format.h2",
-        "format.h3",
-        "format.bullet",
-        "format.numbered",
-        "format.task",
-        "format.quote",
-        "format.callout",
-        "format.fence",
-        "format.divider",
-        "format.link",
-    ] {
-        let marker = format!("formatting {id}");
+    // D192: every button in the model must have been reached by a real click. Reading the model
+    // here keeps the assertion in step with the row instead of a stale hard-coded list.
+    let buttons = regolith_markdown_app_ui::format_buttons();
+    assert!(buttons.len() >= 36, "the row should have dozens of buttons");
+    for b in buttons {
+        let marker = format!("formatting {}", b.id);
         assert!(
             logs.iter().any(|log| log.contains(&marker)),
             "missing {marker}: {logs:?}"

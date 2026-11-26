@@ -109,6 +109,99 @@ fn req_cmd_2_the_toolbar_lists_configured_commands_with_state_and_shortcuts() {
 }
 
 #[test]
+fn req_cmd_2_a_single_row_of_icon_buttons_covers_markdown_formatting() {
+    let buttons = regolith_markdown_app_ui::format_buttons();
+    assert!(
+        buttons.len() >= 36,
+        "a row of dozens of buttons, not a small toolbar"
+    );
+    let ids: BTreeSet<_> = buttons.iter().map(|b| b.id).collect();
+    assert_eq!(ids.len(), buttons.len(), "no duplicate commands in the row");
+    let catalog = regolith_markdown_app_ui::english_catalog();
+    let icon_names: BTreeSet<_> = regolith_markdown_app_ui::ICONS
+        .iter()
+        .map(|i| i.name)
+        .collect();
+    for b in buttons {
+        assert!(
+            icon_names.contains(b.icon),
+            "missing vector icon {}",
+            b.icon
+        );
+        assert!(
+            catalog.messages.iter().any(|(id, _)| id == b.label_key),
+            "button {} needs a hover label in the catalog",
+            b.id
+        );
+        assert!(
+            b.group != "submenu",
+            "every button is direct: no nested menus"
+        );
+    }
+    for required in [
+        "format.table",
+        "format.table_row_above",
+        "format.table_col_right",
+        "format.convert_table",
+        "format.h1",
+        "format.h6",
+        "format.paragraph",
+        "format.link",
+        "format.wikilink",
+        "format.image",
+        "format.footnote",
+        "format.math",
+        "format.math_block",
+        "format.highlight",
+        "format.underline",
+        "format.clear",
+        "format.undo",
+        "format.redo",
+        "block.chart",
+    ] {
+        assert!(ids.contains(required), "the row is missing {required}");
+    }
+}
+
+#[test]
+fn req_cmd_2_every_format_button_runs_a_real_markdown_operation() {
+    use regolith_markdown_text_buffer::Selection;
+    use regolith_markdown_transforms::apply_to_str;
+
+    const TABLE: &str = "| A | B |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n";
+    let buttons = regolith_markdown_app_ui::format_buttons();
+    let mut transformed = 0;
+    for b in buttons {
+        if let Some(command) = regolith_markdown_app_ui::format_button_command(b.id) {
+            // Table commands need a table; the conversion button needs a delimited block. Everything
+            // else acts on ordinary prose. Each is a real command, run on a context it applies to.
+            let (source, selection) = if b.id == "format.convert_table" {
+                ("a\tb\n1\t2", Selection { anchor: 0, head: 7 })
+            } else if b.id.starts_with("format.table_") {
+                (TABLE, Selection::caret(20)) // the `1` in the first body row
+            } else {
+                ("alpha\n", Selection::caret(5))
+            };
+            let (text, _) = apply_to_str(&command, source, selection)
+                .unwrap_or_else(|e| panic!("{} failed: {e:?}", b.id));
+            assert!(!text.is_empty(), "{} produced an empty note", b.id);
+            transformed += 1;
+        }
+    }
+    assert!(
+        transformed >= 34,
+        "most buttons run an md-transforms command"
+    );
+    // A table button really writes a table, rather than a literal snippet of text.
+    let command = regolith_markdown_app_ui::format_button_command("format.table").expect("table");
+    let (text, _) = apply_to_str(&command, "", Selection::caret(0)).expect("table insert");
+    assert!(
+        text.contains("| ---"),
+        "an inserted table has a delimiter row: {text:?}"
+    );
+}
+
+#[test]
 fn req_cmd_2_the_bubble_shows_for_a_finished_selection_where_formatting_is_possible() {
     assert!(bubble_visible(false, EditorMode::LivePreview, false));
     assert!(bubble_visible(false, EditorMode::Source, false));
@@ -3610,6 +3703,30 @@ fn req_cmd_2_the_formatting_key_toggles_a_bar_the_window_actually_draws() {
     assert!(
         source.contains("&ToggleFormatting, _window, cx|"),
         "the ToggleFormatting action is handled"
+    );
+}
+
+#[test]
+fn req_vis_4_the_formatting_row_is_one_compact_row_with_hover_labels() {
+    let render = fn_body(&window_source(), "formatting_bar");
+    assert!(
+        render.contains("format_buttons()"),
+        "the drawn row is driven by the tested button model"
+    );
+    assert!(!render.contains("flex_wrap"), "the buttons stay on one row");
+    assert!(
+        render.contains(".tooltip("),
+        "every icon has a mouseover label"
+    );
+    // rustfmt may split the chained call across lines, so compare without whitespace.
+    let compact: String = render.chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(
+        compact.contains("svg().data("),
+        "buttons draw vector icons, not raster images"
+    );
+    assert!(
+        !render.contains("self.msg(id)") && !render.contains(".child(label)"),
+        "buttons show symbols, not full text labels"
     );
 }
 

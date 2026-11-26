@@ -20,7 +20,7 @@ use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, IntoElement,
     KeyBinding, KeyDownEvent, MouseMoveEvent, ParentElement, PathBuilder, PathPromptOptions,
     Render, Role, ScrollHandle, SharedString, Styled, WeakEntity, Window, WindowAppearance,
-    WindowBounds, WindowOptions, actions, canvas, div, point, prelude::*, px, rgb, rgba, size,
+    WindowBounds, WindowOptions, actions, canvas, div, point, prelude::*, px, rgb, rgba, size, svg,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -51,10 +51,11 @@ use crate::clock::SystemClock;
 use crate::crossvault;
 use crate::filetree::{FileTreeState, RowKind, TreeAction};
 use crate::foldstore;
+use crate::format_buttons;
 use crate::graphfilter;
 use crate::graphnav::{self, ClickAction, Viewport};
 use crate::graphview::{self, LinkTo, NoteEntry};
-use crate::icons::icon;
+use crate::icons::{icon, icon_svg, is_glyph_only};
 use crate::outline::{build_outline, outline_rows, toggle_collapsed};
 use crate::overlays::{OverlayRow, command_rows, move_selection, search_rows, switch_rows};
 use crate::panes::{self, Panes};
@@ -227,6 +228,27 @@ struct Palette {
     border: u32,
     link: u32,
     error: u32,
+}
+
+/// The label a formatting icon shows on hover (D192). Symbols live on the row; the full name is
+/// only drawn by this tooltip, so the row stays compact.
+struct FormatTooltip {
+    text: String,
+    palette: Palette,
+}
+
+impl Render for FormatTooltip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(6.))
+            .py(px(3.))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(rgb(self.palette.border))
+            .bg(rgb(self.palette.surface))
+            .text_color(rgb(self.palette.text))
+            .child(self.text.clone())
+    }
 }
 
 /// A theme colour with an alpha byte: the GPUI `rgba` helper takes one packed hex value.
@@ -931,24 +953,15 @@ fn graph_registry() -> (Box<dyn Registry>, Arc<AtomicUsize>) {
         crate::print::print_command_spec(),
     ];
     specs.extend(crate::contract::block_insert_commands());
-    for id in [
-        "format.bold",
-        "format.italic",
-        "format.strike",
-        "format.code",
-        "format.link",
-        "format.h1",
-        "format.h2",
-        "format.h3",
-        "format.bullet",
-        "format.numbered",
-        "format.task",
-        "format.quote",
-        "format.callout",
-        "format.fence",
-        "format.divider",
-    ] {
-        specs.push(command(id, id.trim_start_matches("format."), None));
+    // D192: the palette offers every button on the row, under the same hover label. The block
+    // insert commands above already register their own ids.
+    let catalog = english_catalog();
+    for b in format_buttons() {
+        if b.id.starts_with("block.") {
+            continue;
+        }
+        let label = lookup(&catalog, b.label_key).unwrap_or(b.id).to_string();
+        specs.push(command(b.id, &label, None));
     }
     for spec in specs {
         let _ = registry.register(spec, Box::new(|_surface| {}));
@@ -10931,27 +10944,57 @@ impl RootView {
             }
             "file.print" => self.print_note(window, cx),
             "graph.local" => self.run_graph_command(window, cx),
-            "format.bold" => self.format_selection("**", cx),
-            "format.italic" => self.format_selection("*", cx),
-            "format.strike" => self.format_selection("~~", cx),
-            "format.code" => self.format_selection("`", cx),
-            "format.link" => self.format_selection_pair("[", "](url)", cx),
-            "format.h1" => self.prefix_line("# ", cx),
-            "format.h2" => self.prefix_line("## ", cx),
-            "format.h3" => self.prefix_line("### ", cx),
-            "format.bullet" => self.prefix_line("- ", cx),
-            "format.numbered" => self.prefix_line("1. ", cx),
-            "format.task" => self.prefix_line("- [ ] ", cx),
-            "format.quote" => self.prefix_line("> ", cx),
-            "format.callout" => self.prefix_line("> [!NOTE]+ ", cx),
-            "format.fence" => self.format_selection_pair("```\n", "\n```", cx),
-            "format.divider" => self.insert_editor_text("\n---\n", cx),
+            "format.undo" => {
+                let editor = self.editor();
+                self.host_undo_redo(&editor, false, cx);
+            }
+            "format.redo" => {
+                let editor = self.editor();
+                self.host_undo_redo(&editor, true, cx);
+            }
+            "format.underline" => self.format_selection_pair("<u>", "</u>", cx),
+            "format.date" => {
+                let now = jiff::Zoned::now().datetime();
+                let text = format!("{:04}-{:02}-{:02}", now.year(), now.month(), now.day());
+                self.insert_editor_text(&text, cx);
+            }
             other => {
-                if let Some(text) = crate::contract::block_insert_text(other) {
+                if let Some(command) = crate::contract::format_button_command(other) {
+                    self.apply_transform_command(&command, cx);
+                } else if let Some(text) = crate::contract::block_insert_text(other) {
                     self.insert_editor_text(&text, cx);
                 }
             }
         }
+    }
+
+    /// Run a pure `md-transforms` command on the active note's selection (D192). The result goes
+    /// back through `set_text`, so the session records one ordinary, undoable edit (REQ-WIN-1).
+    fn apply_transform_command(
+        &mut self,
+        command: &regolith_markdown_transforms::Command,
+        cx: &mut Context<Self>,
+    ) {
+        let editor = self.editor();
+        editor.update(cx, |editor, cx| {
+            let (a, b) = editor.selection();
+            let len = editor.text().len();
+            let selection = Selection {
+                anchor: a.min(len),
+                head: b.min(len),
+            };
+            let text = editor.text().to_string();
+            match regolith_markdown_transforms::apply_to_str(command, &text, selection) {
+                Ok((next_text, next_selection)) => {
+                    editor.set_text(next_text, cx);
+                    editor.set_selection(next_selection.anchor, next_selection.head, cx);
+                }
+                Err(error) => {
+                    // A table command outside a table is simply not applicable; leave the note alone.
+                    let _ = error;
+                }
+            }
+        });
     }
 
     /// Replaces the current selection with `text` and puts the caret after it. This is the same
@@ -10971,24 +11014,7 @@ impl RootView {
         });
     }
 
-    /// Wraps the selected text in a marker, or inserts an empty pair with the caret inside it.
-    fn format_selection(&mut self, marker: &str, cx: &mut Context<Self>) {
-        let editor = self.editor();
-        editor.update(cx, |editor, cx| {
-            let (a, b) = editor.selection();
-            let len = editor.text().len();
-            let start = a.min(b).min(len);
-            let end = a.max(b).min(len);
-            let selected = editor.text()[start..end].to_string();
-            let mut content = editor.text().to_string();
-            content.replace_range(start..end, &format!("{marker}{selected}{marker}"));
-            editor.set_text(content, cx);
-            let caret = start + marker.len() + selected.len();
-            editor.set_selection(caret, caret, cx);
-        });
-    }
-
-    /// Wraps the selection with different opening and closing text (links, code fences, item 2).
+    /// Wraps the selection with different opening and closing text (underline, item 2).
     fn format_selection_pair(&mut self, before: &str, after: &str, cx: &mut Context<Self>) {
         let editor = self.editor();
         editor.update(cx, |editor, cx| {
@@ -11001,22 +11027,6 @@ impl RootView {
             content.replace_range(start..end, &format!("{before}{selected}{after}"));
             editor.set_text(content, cx);
             let caret = start + before.len() + selected.len();
-            editor.set_selection(caret, caret, cx);
-        });
-    }
-
-    /// Prefixes the caret's line with a Markdown marker (heading, list, quote, task, item 2).
-    fn prefix_line(&mut self, prefix: &str, cx: &mut Context<Self>) {
-        let editor = self.editor();
-        editor.update(cx, |editor, cx| {
-            let (a, _) = editor.selection();
-            let text = editor.text().to_string();
-            let at = a.min(text.len());
-            let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
-            let mut content = text;
-            content.insert_str(start, prefix);
-            editor.set_text(content, cx);
-            let caret = at + prefix.len();
             editor.set_selection(caret, caret, cx);
         });
     }
@@ -11091,53 +11101,69 @@ impl RootView {
             return None;
         }
         let p = self.palette;
+        // D192: one non-wrapping row of dozens of compact icon buttons. A tooltip carries the full
+        // name; the button itself only shows a symbol (vector path or a short text stand-in).
         let mut bar = div()
             .flex()
             .flex_row()
-            .flex_wrap()
             .gap_1()
-            .px(px(12.))
-            .py(px(4.))
+            .overflow_hidden()
+            .px(px(8.))
+            .py(px(3.))
             .border_b_1()
             .border_color(rgb(p.border));
-        for (i, id) in [
-            "format.bold",
-            "format.italic",
-            "format.strike",
-            "format.code",
-            "format.link",
-            "format.h1",
-            "format.h2",
-            "format.h3",
-            "format.bullet",
-            "format.numbered",
-            "format.task",
-            "format.quote",
-            "format.callout",
-            "format.fence",
-            "format.divider",
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let command = id.to_string();
-            bar = bar.child(
-                div()
-                    .id(("format-button", i))
-                    .px(px(6.))
-                    .py(px(2.))
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_color(alpha(p.border, 0))
-                    .bg(alpha(p.border, 77))
-                    .hover(|h| h.bg(alpha(p.accent, 71)).text_color(rgb(p.accent)))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.log.event("click", &format!("formatting {command}"));
-                        this.run_palette_command(&command, window, cx);
-                    }))
-                    .child(self.msg(id)),
-            );
+        let mut previous_group = "";
+        for (i, b) in format_buttons().iter().enumerate() {
+            if i > 0 && b.group != previous_group {
+                bar = bar.child(div().h(px(18.)).w(px(1.)).flex_shrink_0().bg(rgb(p.border)));
+            }
+            previous_group = b.group;
+            let command = b.id.to_string();
+            let label = self.msg(b.label_key);
+            let name = b.icon.to_string();
+            let glyph = icon(b.icon)
+                .map(|i| i.glyph.to_string())
+                .unwrap_or_default();
+            let mut button = div()
+                .id(("format-button", i))
+                .w(px(22.))
+                .h(px(22.))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .rounded(px(3.))
+                .border_1()
+                .border_color(alpha(p.border, 0))
+                .text_color(rgb(p.text))
+                .bg(alpha(p.border, 77))
+                .hover(|h| h.bg(alpha(p.accent, 71)).text_color(rgb(p.accent)))
+                .cursor_pointer()
+                .tooltip(move |_window, cx| {
+                    cx.new(|_| FormatTooltip {
+                        text: label.clone(),
+                        palette: p,
+                    })
+                    .into()
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.log.event("click", &format!("formatting {command}"));
+                    this.run_palette_command(&command, window, cx);
+                }));
+            button = if is_glyph_only(&name) {
+                button.child(glyph)
+            } else if let Some(svg_data) = icon_svg(&name, p.text) {
+                button.child(
+                    svg()
+                        .data(svg_data.as_bytes())
+                        .w(px(14.))
+                        .h(px(14.))
+                        .text_color(rgb(p.text)),
+                )
+            } else {
+                button.child(glyph)
+            };
+            bar = bar.child(button);
         }
         Some(bar)
     }

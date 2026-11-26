@@ -61,6 +61,17 @@ their "What to do next" and "Open items" sections describe older states and are 
   failed** in 976 s (27 swallowed-click retries, the same order as the D188 passing run), idle CPU **0.6%** on
   66,001 files, startup `perf vault ready in 253 ms with 66001 files`, and a file created while the window was open
   observed reaching `pump_paths`. Nothing has been pushed.
+- D192 (2026-11-26) replaced the text formatting bar with **one row of 44 compact, direct icon buttons**: tables
+  (insert, row/column add and delete, convert), H1–H6, paragraph, links, wikilinks, images, footnotes, inline and
+  block math, code, callouts, quotes, lists, underline, highlight, strike, clear, indent/outdent, chart/query/SVG/HTML
+  inserts, today's date, undo and redo. Every button performs a real operation (36 through `md-transforms`) and shows
+  only a symbol; the full name appears on hover. The row is driven by the pure `FORMAT_BUTTONS` model in
+  `contract.rs`, drawn from vector paths in `icons.rs`, and wired through `run_palette_command`. No submenus and no
+  new dependency. The XTEST harness was made deterministic (real-time startup wait, `focus_app` called, right-clicks
+  not retried, outline-row coordinates re-derived), without weakening any test. Final verification on the same tree:
+  **1530 passed, 6 pending stubs, 0 real failures, 0 build errors**; both clippy runs, both checks, architecture,
+  licences, headless screenshots and both Python suites exit 0; real-window XTEST **68 passed, 0 failed** in 1025 s.
+  Evidence (logs and three PNGs) is in `Logs/review/features/offline-ipc/d192-verification/`. Nothing has been pushed.
 - The six pending stubs need resources this container cannot supply: `req_ocr_2` (ocrs models), `req_draw_1` and
   `req_img_4` (golden images), `req_pdf_1` (reference PDF renderer corpus), `req_vlt_8` (a sanitized real vault),
   `req_win_11` (Windows 11). They are documented in `docs/contributor/feature_inventory.md`.
