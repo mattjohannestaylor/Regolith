@@ -7,7 +7,7 @@ Read this file, then `AGENTS.md`.
 and the results are recorded in `CHANGELOG.md` under 0.4.0. Statements saying "written, not compiled (D54)" in the
 sections below are historical; they do not describe the current tree.
 
-## Current state (2026-11-25): start here
+## Current state (2026-11-26): start here
 
 D182–D186 are implemented, committed and verified on the clean tree. The sections below are a chronological record;
 their "What to do next" and "Open items" sections describe older states and are **superseded by this section**.
@@ -49,6 +49,18 @@ their "What to do next" and "Open items" sections describe older states and are 
   unverified offline. Excalifont's independent SIL OFL 1.1 licence is confirmed from the official Excalidraw font
   metadata and retained beside the bundled TTF. The full real-window suite passed **68 passed, 0 failed** in 1003 s
   after D187 batched it into one compositor session (`Logs/review/features/offline-ipc/xtest/`, 694 PNGs).
+- D189 (`ff973f8`), D190/D191 (`526f598`) and the watcher feedback fix (`59e5121`) are committed and verified on the
+  clean tree `59e5121`. Adaptive polling first cut idle CPU on a 66,001-file vault from 86.6% to 13.8%; D191 then
+  replaced polling with `notify` OS notifications (inotify/ReadDirectoryChangesW), with a 30 s full-scan safety net,
+  removed the second scan in `poll_graph_index`, and made `Index::update` stat only changed paths through the new
+  `IndexSource::stat`. A real-window run exposed a feedback loop (inotify access events from the index's own reads
+  flooded the queue and stalled click dispatch: 35 XTEST failures); the callback now admits only Create/Modify/Remove
+  and the tick deduplicates paths. Final evidence in `Logs/review/features/offline-ipc/d191-*`: full block green on
+  `59e5121` (1527 passed, 6 stubs, 0 real failures, 0 build errors; both clippy runs, checks, architecture, licences,
+  headless screenshots, Windows platform check and both Python suites exit 0), real-window XTEST **68 passed, 0
+  failed** in 976 s (27 swallowed-click retries, the same order as the D188 passing run), idle CPU **0.6%** on
+  66,001 files, startup `perf vault ready in 253 ms with 66001 files`, and a file created while the window was open
+  observed reaching `pump_paths`. Nothing has been pushed.
 - The six pending stubs need resources this container cannot supply: `req_ocr_2` (ocrs models), `req_draw_1` and
   `req_img_4` (golden images), `req_pdf_1` (reference PDF renderer corpus), `req_vlt_8` (a sanitized real vault),
   `req_win_11` (Windows 11). They are documented in `docs/contributor/feature_inventory.md`.
