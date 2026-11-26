@@ -47,6 +47,9 @@ gpui-excalidraw = { version = "=0.1.9", path = "../../third_party/gpui-excalidra
 gpui-kit = { version = "0.7", default-features = false, features = ["component", "assets"], optional = true }
 # The editor engine (D68, D77, D101), hard-forked into this workspace (D102).
 regolith-markdown-editor-engine = { path = "../editor-engine", optional = true }
+# D191: OS file notifications replace re-statting every file on the UI tick. notify 8.2.2 is CC0-1.0
+# (public-domain dedication) and was already in Cargo.lock as a transitive dependency.
+notify = { version = "8.2", optional = true }
 
 # Local time zone for templates (REQ-TPL-5): jiff is MIT OR Unlicense (owner approved 2026-10-22).
 jiff = "0.2"
@@ -54,7 +57,7 @@ jiff = "0.2"
 [features]
 print-portal = ["dep:ashpd", "dep:futures-lite"]
 default = []
-window = ["dep:gpui", "dep:gpui_platform", "dep:gpui-excalidraw", "dep:gpui-kit", "dep:regolith-markdown-editor-engine", "regolith-markdown-editor-ui/window", "regolith-markdown-render-diagrams/mermaid", "regolith-markdown-pdf-core/pdfium", "regolith-markdown-pdf-core/krilla"]
+window = ["dep:gpui", "dep:gpui_platform", "dep:gpui-excalidraw", "dep:gpui-kit", "dep:regolith-markdown-editor-engine", "dep:notify", "regolith-markdown-editor-ui/window", "regolith-markdown-render-diagrams/mermaid", "regolith-markdown-pdf-core/pdfium", "regolith-markdown-pdf-core/krilla"]
 # Screenshots of the vault pages, drawn headless (the test is crates/app-ui/tests/screenshots.rs). Needs gpui's test support.
 screenshots = ["window", "gpui/test-support", "gpui_platform/test-support"]
 # Drive the real window in a headless sway compositor and capture it with grim (tests/wayland_capture.rs).

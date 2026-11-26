@@ -359,6 +359,27 @@ be checked against them.
   `/workspace/tmp/cpu_probe.py`; a full scan still costs about 300 ms on this debug build, so eliminating that
   periodic hitch needs a background scanner or OS file watches — recorded as remaining work in `progress.md`.
 
+- Decision D191 (agent, 2026-11-26, owner: "the entire point of this application was to be more performant than
+  electron ... what else is running that shouldn't be?"): change detection now uses the OS file watcher instead of
+  polling. `notify 8.2.2` (CC0-1.0, already in Cargo.lock transitively) watches the vault root recursively and
+  reports paths to the session through `Session::pump_paths`, which does the same index and document
+  reconciliation as `pump` without re-walking the vault. The full scan is now a 30 s safety net, and the second
+  one — `poll_graph_index` calling `s.pump()` every 5 s while a graph is open — is removed. The remaining periodic
+  work is bounded: autosave is per edit, the second-instance IPC poll runs only when another instance exists,
+  trash purge is hourly, and block/diagram threads are spawned per request. `crates/app-ui/Cargo.toml` records
+  the new dependency and its CC0 licence. `IndexSource::stat` lets `Index::update` ask only about the changed
+  paths: without it, each notification still walked the whole vault; `reconcile` remains the full safety net.
+  Ignored paths are filtered in `pump_paths`. Acceptance tests: `req_srch_7_update_stats_only_the_changed_paths`
+  and `req_vlt_10_pump_paths_applies_external_changes_without_a_full_scan`. The two stale XTEST expectations are
+  corrected (the seeded note is `blocks/Rich blocks.md`, and `+` in the split tab strip is at x≈441, not 464).
+
+- Decision D190 (agent, 2026-11-26, owner: "did my xtask log not show the issue?"): it did not. The xtask log
+  recorded only the build, launch and exit, and the app log showed `vault opened, 66686 files` but nothing about
+  scan cost, frame pacing or where the time went. The app log now records `perf vault ready in N ms with N files`
+  at startup and `perf vault scan N ms for N files, next poll N ms` whenever a scan blocks the UI for more than
+  50 ms (at most once every 10 s). Under D191 the latter line reads `perf safety vault scan N ms for N files`,
+  because ordinary scans are gone. The stall is now visible in the same log the owner already reads.
+
 ## 0.4.0 - 2026-11-22
 
 D54 is revoked: cargo, the tests, formatting, clippy, the licence and architecture checks and the screenshot tests run

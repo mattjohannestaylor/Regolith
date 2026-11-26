@@ -5966,6 +5966,7 @@ dependencies = [
  "gpui-pre-platform",
  "image",
  "jiff",
+ "notify",
  "regolith-markdown-app-model",
  "regolith-markdown-blocks",
  "regolith-markdown-diagram-view",

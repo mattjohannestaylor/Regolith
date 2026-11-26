@@ -11,6 +11,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::Mutex as StdMutex;
 use std::time::{Duration, Instant};
 
 use gpui::AnyView;
@@ -1760,11 +1761,16 @@ struct RootView {
     /// Coalesces the burst of bounds events a maximize produces into one layout save (D188).
     layout_save_seq: u64,
     /// `pump_session` runs on the 50 ms UI tick, but `Vault::poll_events` walks the whole vault and
-    /// stats every file. On a 66k-file vault that made the UI thread scan 20 times a second (D189).
-    /// Snapshots still run every tick; only the expensive disk poll is throttled.
+    /// The next 30 s safety scan (D191); OS notifications handle ordinary change detection.
     last_vault_poll: Instant,
-    /// Adaptive delay: 250 ms while files are changing, doubling to 2 s while the vault is quiet.
-    vault_poll_ms: u64,
+
+    /// Startup and slow-path timings go to the app log, so a lag is visible without a profiler (D190).
+    session_started: Instant,
+    last_perf_log: Instant,
+    /// Changes reported by the OS watcher, drained on the UI tick (D191).
+    watch_changes: Arc<StdMutex<Vec<(String, bool)>>>,
+    /// Kept alive for as long as the window is open; if watches fail, the safety poll covers it.
+    vault_watcher: Option<notify::RecommendedWatcher>,
     /// The open tabs, each with its own note, editor (undo history and caret), dirty flag and scroll position
     /// (REQ-WIN-5, BV-2, D99). The window always has at least one.
     tabs: TabList<NoteTab>,
@@ -2178,33 +2184,51 @@ impl RootView {
     /// document reloaded, a dirty one merged or put in conflict (REQ-VLT-5, REQ-WIN-8). Runs on the UI tick.
     fn pump_session(&mut self, cx: &mut Context<Self>) {
         let cursor = self.event_cursor;
-        // D189: the session pump stats every file in the vault. On a 66,686-file vault doing that on
-        // every 50 ms tick used 87% of a core at rest. Snapshots stay on the tick; the disk poll backs
-        // off while nothing changes and returns to 250 ms as soon as it sees one. Events already in
-        // the session are still delivered on every tick.
+        // D191: the OS watcher reports changes as they happen. A full walk of a 66k-file vault is
+        // now only a 30 s safety net for the rare watcher miss, never the change-detection path.
         let now = Instant::now();
-        let poll_due =
-            now.duration_since(self.last_vault_poll) >= Duration::from_millis(self.vault_poll_ms);
-        let polled = self.with_session(|s| {
-            // Snapshots whose time has come (REQ-WIN-9: per vault, not per window). The session emits
-            // a shared VcsRefused event if a repository becomes unsafe; editing continues.
-            let _ = s.run_due_snapshots(now_ms());
-            if poll_due { Some(s.pump()) } else { None }
-        });
+        let batch: Vec<(String, bool)> = {
+            let mut queue = self.watch_changes.lock().expect("the file-watch queue");
+            queue.drain(..).collect()
+        };
+        if !batch.is_empty() {
+            self.with_session(|s| {
+                s.pump_paths(&batch);
+            });
+        }
+        let poll_due = now.duration_since(self.last_vault_poll) >= Duration::from_secs(30);
         if poll_due {
             self.last_vault_poll = now;
+            let scan_started = Instant::now();
+            self.with_session(|s| {
+                // Snapshots whose time has come (REQ-WIN-9: per vault, not per window).
+                let _ = s.run_due_snapshots(now_ms());
+                s.pump();
+            });
+            let scan_ms = scan_started.elapsed();
+            // D190: a scan that blocked the UI long enough to be felt is recorded, at most once
+            // every 10 s so a quiet vault does not fill the log.
+            if scan_ms > Duration::from_millis(50)
+                && self.last_perf_log.elapsed() >= Duration::from_secs(10)
+            {
+                self.last_perf_log = Instant::now();
+                self.log.event(
+                    "perf",
+                    &format!(
+                        "safety vault scan {} ms for {} files",
+                        scan_ms.as_millis(),
+                        self.files.len()
+                    ),
+                );
+            }
+        } else {
+            self.with_session(|s| {
+                let _ = s.run_due_snapshots(now_ms());
+            });
         }
         let Some(events) = self.with_session(|s| s.events_after(cursor)) else {
             return;
         };
-        if poll_due {
-            let changed = polled.flatten().unwrap_or(0) > 0 || !events.is_empty();
-            self.vault_poll_ms = if changed {
-                250
-            } else {
-                (self.vault_poll_ms * 2).min(2000)
-            };
-        }
         let Some((last, _)) = events.last() else {
             return;
         };
@@ -3384,7 +3408,10 @@ impl RootView {
             tree_scroll: ScrollHandle::new(),
             layout_save_seq: 0,
             last_vault_poll: Instant::now(),
-            vault_poll_ms: 250,
+            session_started: Instant::now(),
+            last_perf_log: Instant::now(),
+            watch_changes: Arc::new(StdMutex::new(Vec::new())),
+            vault_watcher: None,
             tabs: TabList::new(),
             placeholder,
             collapsed: BTreeSet::new(),
@@ -3435,6 +3462,56 @@ impl RootView {
                     .unwrap_or_default();
                 view.log
                     .event("vault", &format!("opened, {} files", view.files.len()));
+                // D190: a slow launch is visible in the same log as the file count, instead of
+                // needing a profiler to explain what the user felt.
+                view.log.event(
+                    "perf",
+                    &format!(
+                        "vault ready in {} ms with {} files",
+                        view.session_started.elapsed().as_millis(),
+                        view.files.len()
+                    ),
+                );
+                // D191: watch the vault with the OS instead of re-statting 66k files on a timer.
+                // The queue is shared with the watcher callback; the watcher itself lives in the view.
+                let changes = Arc::new(StdMutex::new(Vec::new()));
+                let sink = Arc::clone(&changes);
+                let watch_root = view.vault_root.clone();
+                match notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
+                    if let Ok(event) = result {
+                        let removed = matches!(event.kind, notify::EventKind::Remove(_));
+                        let mut queue = sink.lock().expect("the file-watch queue");
+                        for path in event.paths {
+                            let Ok(relative) = path.strip_prefix(&watch_root) else {
+                                continue;
+                            };
+                            let relative = relative.to_string_lossy().replace('\\', "/");
+                            if relative.is_empty() || relative.starts_with(".regolith/") {
+                                continue;
+                            }
+                            queue.push((relative, removed));
+                        }
+                    }
+                })
+                .and_then(|mut watcher| {
+                    notify::Watcher::watch(
+                        &mut watcher,
+                        &view.vault_root,
+                        notify::RecursiveMode::Recursive,
+                    )
+                    .map(|()| watcher)
+                }) {
+                    Ok(watcher) => {
+                        view.watch_changes = changes;
+                        view.vault_watcher = Some(watcher);
+                        view.log
+                            .event("vault", "watching files with OS notifications");
+                    }
+                    Err(error) => view.log.event(
+                        "error",
+                        &format!("file watch unavailable: {error}; using the safety poll"),
+                    ),
+                }
                 view.report_initial_vcs_refusal();
                 // The block settings (REQ-BLK-3, REQ-QRY-7): the vault's settings file and the user's, over the defaults.
                 let (timeout, query_limit) = load_block_settings(&options.vault_root, &view.log);
@@ -8419,13 +8496,10 @@ impl RootView {
             return;
         }
         self.index_checked = Instant::now();
-        // The session reads the folder's events and keeps its index current (REQ-WIN-1); the window only asks.
-        let version = self
-            .with_session(|s| {
-                s.pump();
-                s.index().version()
-            })
-            .unwrap_or(0);
+        // D191: the session index is kept current by OS file notifications (and a slow safety
+        // poll), never by calling `pump()` from here — that was a second full-vault scan every 5 s
+        // whenever a graph tab was open.
+        let version = self.with_session(|s| s.index().version()).unwrap_or(0);
         let stale = self
             .graph
             .as_ref()

@@ -981,8 +981,8 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=switched",
         "click:400,300=other-pane-back",
         "wait:1=switched-back",
-        # The left strip is "…x + Close split": 441 is the tab's close button, 464 is "+".
-        "click:464,169=tab-new",
+        # The left strip is "tab x | + | Close split": 441 is "+", 464 is "Close split".
+        "click:441,169=tab-new",
         "wait:1=new-tab",
         "click:620,169=close-split",
         "wait:1=split-closed",

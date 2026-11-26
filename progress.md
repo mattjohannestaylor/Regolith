@@ -36,9 +36,9 @@ app startup, explicit UI transition waits and intentional pointer settling, not 
    search field, sidebar navigation sections (Notes / Graph / Search / Tags / Templates / Trash), backlinks and
    metadata tabs, and metadata chips are still absent. D188 only restyled the existing chrome in place because the
    XTEST suite asserts fixed control coordinates; adding those surfaces needs the assertions re-derived first.
-10. **Move the vault scan off the UI thread** (D189): `poll_events` still walks and stats all 66k files once every
-    2 s when idle, costing ~300 ms on this debug build. Adaptive polling cut idle CPU from 86.6% to 13.8%, but a
-    background scanner or OS file watches (inotify / ReadDirectoryChangesW) is needed to remove the hitch entirely.
+10. **Move the vault scan off the UI thread** — DONE in D191: OS file notifications (inotify/ReadDirectoryChangesW
+    through `notify`) now deliver changes; the full walk is only a 30 s safety net. The second scan in
+    `poll_graph_index` is removed.
 
 **D188 status:** the owner's 66,686-file vault and the ~5 s maximize stall were traced in the real window. The tree
 is now indexed once, cached and virtualized; layout saves are coalesced. Maximize redraws in 0.12–0.30 s in headless

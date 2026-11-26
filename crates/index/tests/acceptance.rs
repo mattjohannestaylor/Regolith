@@ -29,6 +29,7 @@ struct State {
 struct MemorySource {
     state: Arc<Mutex<State>>,
     reads: Arc<AtomicUsize>,
+    walks: Arc<AtomicUsize>,
 }
 
 impl MemorySource {
@@ -59,10 +60,14 @@ impl MemorySource {
     fn reads(&self) -> usize {
         self.reads.load(Ordering::SeqCst)
     }
+    fn walks(&self) -> usize {
+        self.walks.load(Ordering::SeqCst)
+    }
 }
 
 impl IndexSource for MemorySource {
     fn files(&self) -> Result<Vec<SourceFile>, IndexError> {
+        self.walks.fetch_add(1, Ordering::SeqCst);
         let st = self.state.lock().expect("lock");
         Ok(st
             .files
@@ -73,6 +78,14 @@ impl IndexSource for MemorySource {
                 mtime_ns: *m,
             })
             .collect())
+    }
+    fn stat(&self, path: &str) -> Result<Option<SourceFile>, IndexError> {
+        let st = self.state.lock().expect("lock");
+        Ok(st.files.get(path).map(|(b, m)| SourceFile {
+            path: path.to_string(),
+            size: b.len() as u64,
+            mtime_ns: *m,
+        }))
     }
     fn read(&self, path: &str) -> Result<Vec<u8>, IndexError> {
         self.reads.fetch_add(1, Ordering::SeqCst);
@@ -674,6 +687,28 @@ fn req_srch_7_watcher_changes_update_the_index_in_place() {
     assert_eq!(report.files_removed, 1);
     assert!(find(index.as_ref(), "dirigible").is_empty());
     assert_eq!(index.file_count(), NOTES.len());
+}
+
+#[test]
+fn req_srch_7_update_stats_only_the_changed_paths() {
+    let (source, mut index) = standard();
+    let walks = source.walks();
+    source.set("New.md", "# New\n\nA zeppelin note.\n");
+    let report = index
+        .update(&[Change::Upsert("New.md".to_string())])
+        .expect("update");
+    assert_eq!((report.files_indexed, report.files_read), (1, 1));
+    assert_eq!(paths(&find(index.as_ref(), "zeppelin")), ["New.md"]);
+    assert_eq!(
+        source.walks(),
+        walks,
+        "D191: one changed path must not re-walk the whole source"
+    );
+    index.reconcile().expect("the safety reconcile");
+    assert!(
+        source.walks() > walks,
+        "D191: reconcile is still the full safety net"
+    );
 }
 
 #[test]

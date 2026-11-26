@@ -29,6 +29,13 @@ pub trait IndexSource: Send + Sync {
     /// Every file that should be indexed (ignored paths are already left out), with fingerprints.
     fn files(&self) -> Result<Vec<SourceFile>, IndexError>;
 
+    /// One file's fingerprint, or `None` if it is gone, ignored or not a file. Sources backed by a
+    /// folder can answer with a single stat instead of walking the whole vault (D191); the default
+    /// keeps in-memory sources working.
+    fn stat(&self, path: &str) -> Result<Option<SourceFile>, IndexError> {
+        Ok(self.files()?.into_iter().find(|f| f.path == path))
+    }
+
     /// The exact bytes of a file.
     fn read(&self, path: &str) -> Result<Vec<u8>, IndexError>;
 

@@ -87,6 +87,29 @@ impl IndexSource for FsSource {
         Ok(out)
     }
 
+    fn stat(&self, path: &str) -> Result<Option<SourceFile>, IndexError> {
+        if path_is_ignored(path, &self.globs) {
+            return Ok(None);
+        }
+        let abs = self.root.join(path);
+        let Ok(meta) = std::fs::metadata(&abs) else {
+            return Ok(None);
+        };
+        if !meta.is_file() {
+            return Ok(None);
+        }
+        let mtime_ns = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos() as i128);
+        Ok(Some(SourceFile {
+            path: path.to_string(),
+            size: meta.len(),
+            mtime_ns,
+        }))
+    }
+
     fn read(&self, path: &str) -> Result<Vec<u8>, IndexError> {
         std::fs::read(self.root.join(path)).map_err(|e| IndexError::Source(e.to_string()))
     }
@@ -954,20 +977,36 @@ impl Session for SessionImpl {
 
     fn pump(&mut self) -> usize {
         let events = self.vault.poll_events();
+        let mut paths = Vec::new();
+        let mut reconcile = false;
+        for event in events {
+            match event {
+                VaultEvent::Created(p) | VaultEvent::Changed(p) => {
+                    paths.push((p.as_str().to_string(), false));
+                }
+                VaultEvent::Removed(p) => paths.push((p.as_str().to_string(), true)),
+                VaultEvent::NeedsReconcile => reconcile = true,
+            }
+        }
+        if reconcile {
+            let _ = self.index.reconcile();
+        }
+        self.pump_paths(&paths)
+    }
+
+    fn pump_paths(&mut self, paths: &[(String, bool)]) -> usize {
         let mut changes: Vec<IndexChange> = Vec::new();
         let mut reload: Vec<DocumentId> = Vec::new();
-        let mut reconcile = false;
-        let count = events.len();
-        for event in events {
-            let (path, removed) = match event {
-                VaultEvent::Created(p) | VaultEvent::Changed(p) => (p, false),
-                VaultEvent::Removed(p) => (p, true),
-                VaultEvent::NeedsReconcile => {
-                    reconcile = true;
-                    continue;
-                }
+        let mut applied = 0;
+        for (path_text, removed) in paths {
+            let Ok(path) = VaultPath::new(path_text) else {
+                continue;
             };
-            changes.push(if removed {
+            // The OS sees every file, including the ones the vault deliberately excludes.
+            if self.vault.is_ignored(&path) {
+                continue;
+            }
+            changes.push(if *removed {
                 IndexChange::Remove(path.as_str().to_string())
             } else {
                 IndexChange::Upsert(path.as_str().to_string())
@@ -990,16 +1029,15 @@ impl Session for SessionImpl {
                 }
             }
             self.emit(SessionEvent::FileChanged(path));
+            applied += 1;
         }
-        if reconcile {
-            let _ = self.index.reconcile();
-        } else if !changes.is_empty() {
+        if !changes.is_empty() {
             let _ = self.index.update(&changes);
         }
         for id in reload {
             let _ = self.reload_doc(id);
         }
-        count
+        applied
     }
 
     fn events_after(&self, cursor: EventSeq) -> Vec<(EventSeq, SessionEvent)> {

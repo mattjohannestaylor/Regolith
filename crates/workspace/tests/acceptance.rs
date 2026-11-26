@@ -157,6 +157,53 @@ fn pump_until(s: &mut dyn Session, what: &str, done: impl Fn(&dyn Session) -> bo
     panic!("timed out waiting for: {what}");
 }
 
+#[test]
+fn req_vlt_10_pump_paths_applies_external_changes_without_a_full_scan() {
+    let mut e = env();
+    let dir = vault_with(&[("one.md", "alpha\n")]);
+    let opened = open(&mut e, &dir);
+    let sid = opened.session;
+    let before = sess(&mut *e.ws, sid).index().file_count();
+    let cursor = sess(&mut *e.ws, sid)
+        .events_after(EventSeq::default())
+        .last()
+        .map(|(seq, _)| *seq)
+        .unwrap_or_default();
+
+    dir.write("two.md", b"# Two\n\nA zeppelin appears here.\n")
+        .expect("a file created outside the app");
+    // D191: no `pump()` call — an OS notification hands the path straight to the session.
+    let count = sess(&mut *e.ws, sid).pump_paths(&[
+        ("two.md".to_string(), false),
+        (".git/config".to_string(), false),
+    ]);
+    assert_eq!(count, 1, "ignored paths are not published");
+    let session = sess(&mut *e.ws, sid);
+    assert_eq!(session.index().file_count(), before + 1);
+    let hits = session
+        .index()
+        .search(&parse_query("zeppelin"), &SearchOptions::default())
+        .expect("search");
+    assert_eq!(hits.len(), 1, "the new note is indexed from its path");
+    let events = session.events_after(cursor);
+    assert!(
+        events
+            .iter()
+            .any(|(_, ev)| *ev == SessionEvent::FileChanged(vp("two.md"))),
+        "the window is told about the change"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|(_, ev)| *ev == SessionEvent::FileChanged(vp(".git/config"))),
+        "the vault's ignored paths stay out of the event stream"
+    );
+    // The 30 s safety poll may repeat the event (the vault's own snapshot is older), but it must
+    // not change the index or duplicate a note.
+    let _ = sess(&mut *e.ws, sid).pump();
+    assert_eq!(sess(&mut *e.ws, sid).index().file_count(), before + 1);
+}
+
 fn empty_config() -> PathBuf {
     let path = std::env::temp_dir().join("regolith-empty-gitconfig");
     let _ = std::fs::write(&path, b"");

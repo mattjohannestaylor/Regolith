@@ -529,6 +529,10 @@ pub trait Session {
     /// published. Does not block; callers poll (the tests poll with a bound).
     fn pump(&mut self) -> usize;
 
+    /// Apply changes already reported by an OS file watcher: `(vault path, removed)`. Same document
+    /// reconciliation and index update as `pump`, without the full-vault scan (D191).
+    fn pump_paths(&mut self, changes: &[(String, bool)]) -> usize;
+
     /// The events after `cursor`, oldest first, each with its position. A window keeps the position
     /// of the last event it saw. Every window sees the same events in the same order (REQ-WIN-8).
     fn events_after(&self, cursor: EventSeq) -> Vec<(EventSeq, SessionEvent)>;

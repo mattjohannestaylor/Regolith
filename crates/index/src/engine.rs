@@ -577,17 +577,13 @@ impl Index for IndexImpl {
     fn update(&mut self, changes: &[Change]) -> Result<UpdateReport, IndexError> {
         self.version += 1;
         let mut report = UpdateReport::default();
-        let listing: HashMap<String, (u64, i128)> = self
-            .source
-            .files()?
-            .into_iter()
-            .map(|f| (f.path, (f.size, f.mtime_ns)))
-            .collect();
+        // D191: ask only about the paths that changed. Walking the whole vault here made every
+        // file notification cost a full scan even with an OS watcher.
         for change in changes {
             match change {
-                Change::Upsert(path) => match listing.get(path) {
-                    Some(&(size, mtime)) => {
-                        report.files_read += self.index_file(path, size, mtime)?;
+                Change::Upsert(path) => match self.source.stat(path)? {
+                    Some(file) => {
+                        report.files_read += self.index_file(path, file.size, file.mtime_ns)?;
                         report.files_indexed += 1;
                     }
                     None => {

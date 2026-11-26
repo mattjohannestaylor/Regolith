@@ -1952,7 +1952,7 @@ fn save_button_writes_the_open_note() {
     let _turn = take_turn();
     run_scenario(
         "save-button",
-        &["save button", "saved 日本語のノート.md"],
+        &["save button", "saved Rich blocks.md"],
         &["saved.png"],
     );
 }
