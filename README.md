@@ -54,7 +54,7 @@ packaging/linux/             desktop entry, deb/rpm/AppImage/Nix recipes and the
 ## Build
 Needs Rust 1.94 or newer (`rust-version` in `Cargo.toml`; developed with 1.100).
 ```
-cargo build --release -p regolith-markdown-app
+cargo build --release --bin regolith
 cargo check --workspace --all-features
 cargo test --workspace --lib
 python3 scripts/check_arch.py
@@ -70,7 +70,7 @@ the deliberately failing acceptance stubs from real failures and build errors.
 The window needs a vault directory and PDFium for PDF pages:
 ```
 export REGOLITH_PDFIUM=/path/to/libpdfium.so
-cargo run -p regolith-markdown-app -- /path/to/your/vault
+cargo run --bin regolith -- /path/to/your/vault
 # Or run the built binary:
 target/release/regolith /path/to/your/vault
 ```

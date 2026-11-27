@@ -436,6 +436,15 @@ be checked against them.
   written later and still wins. The assumption has a unit test. The four scenarios pass on targeted rerun (53.08 s).
   No assertion was weakened.
 
+- Decision D195 (agent, 2026-11-27): the run command is now written with the binary name everywhere in the live docs
+  (`cargo run/build --bin regolith` in README, AGENTS.md, the test-vault README and the Linux packaging instructions);
+  the historical records and the `-p regolith-markdown-app-ui` test targets are unchanged. The owner's copy of the
+  repo still panicked in `xtask` at `repo_root()`: `env!("CARGO_MANIFEST_DIR")` is baked into the binary at compile
+  time, so a repo copied out of the container keeps a task that looks for the container's path. `repo_root()` now
+  walks up from the current directory to the nearest workspace `Cargo.toml` at run time. A unit test covers discovery
+  from a nested directory, and a binary compiled at `/workspace/Regolith_Repo` was run from a copy at another path: it
+  wrote its log into the copy's `Logs/`, confirming the fix. `cargo test -p regolith-markdown-xtask` passes 11/11.
+
 ## 0.4.0 - 2026-11-22
 
 D54 is revoked: cargo, the tests, formatting, clippy, the licence and architecture checks and the screenshot tests run

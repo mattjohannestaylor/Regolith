@@ -53,7 +53,7 @@ The normal suite uses GPUI's headless harness. To *see* and *drive* the real win
 
 ```
 bash scripts/install_headless_sway.sh          # once, no root: unpacks sway into ~/.local/share
-cargo build -p regolith-markdown-app --features window
+cargo build --bin regolith --features window
 cargo xtask logged cargo test -p regolith-markdown-app-ui --features wayland-capture --test wayland_capture -- --nocapture
 ```
 

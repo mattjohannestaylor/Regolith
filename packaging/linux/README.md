@@ -38,7 +38,7 @@ on `PATH` for AppImage; Nix with flakes enabled for the flake.
 The application enables its `window` feature by default (D183; see `crates/app/Cargo.toml`). Prepare it once:
 
 ```
-cargo build --release -p regolith-markdown-app
+cargo build --release --bin regolith
 python3 scripts/gen_icons.py
 python3 scripts/gen_notices.py
 ```
@@ -77,7 +77,7 @@ sudo rpm -i "$HOME/rpmbuild/RPMS/$(uname -m)/regolith-0.4.0-1."*.rpm
 sudo rpm -e regolith
 ```
 
-The spec builds with `cargo build --release -p regolith-markdown-app --features window`, runs `gen_icons.py` during
+The spec builds with `cargo build --release --bin regolith --features window`, runs `gen_icons.py` during
 `%build`, and installs the same layout as the deb (using `%{_libdir}`-independent literal `/usr/lib/regolith` so the
 loader symlink path matches). `THIRD_PARTY_NOTICES.md` must be in the source tarball; the spec fails in `%build` if it
 is not. `ExclusiveArch` is `x86_64` and `aarch64`: supply a PDFium library for the matching architecture. `%post` and

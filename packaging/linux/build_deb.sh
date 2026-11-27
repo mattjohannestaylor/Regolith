@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Blended Sigmoid
 #
-# Usage (from the repository root, after `cargo build --release -p regolith-markdown-app --features window`):
+# Usage (from the repository root, after `cargo build --release --bin regolith --features window`):
 #
 #     python3 scripts/gen_icons.py
 #     python3 scripts/gen_notices.py                     # generates THIRD_PARTY_NOTICES.md

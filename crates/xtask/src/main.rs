@@ -40,13 +40,26 @@ fn main() -> ExitCode {
     }
 }
 
-/// The repository root: this crate lives in `crates/xtask`.
+/// Walk up to the nearest workspace manifest. Kept pure so it can be tested without touching the tree.
+fn find_workspace_root(start: &Path) -> Option<PathBuf> {
+    for dir in start.ancestors() {
+        let manifest = dir.join("Cargo.toml");
+        if let Ok(text) = fs::read_to_string(&manifest)
+            && text.lines().any(|line| line.trim() == "[workspace]")
+        {
+            return Some(dir.to_path_buf());
+        }
+    }
+    None
+}
+
+/// The repository root: discover it at run time. `env!("CARGO_MANIFEST_DIR")` is baked in when the
+/// task is compiled, so a repository copied out of the container keeps a binary that looks for the
+/// container's path and panics on the owner's machine (2026-11-27).
 fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .canonicalize()
-        .expect("the repository root exists")
+    let cwd = std::env::current_dir().expect("the current directory exists");
+    find_workspace_root(&cwd)
+        .unwrap_or_else(|| panic!("no workspace root found above {}", cwd.display()))
 }
 
 fn run_logged(cmd: &[String]) -> ExitCode {
@@ -415,6 +428,17 @@ fn stamp(secs: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_workspace_root_is_found_from_a_nested_directory() {
+        let xtask_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = xtask_dir
+            .join("../..")
+            .canonicalize()
+            .expect("the repository root exists");
+        assert_eq!(find_workspace_root(xtask_dir), Some(root.clone()));
+        assert_eq!(find_workspace_root(&xtask_dir.join("src")), Some(root));
+    }
 
     #[test]
     fn civil_dates_match_known_days() {
