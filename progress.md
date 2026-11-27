@@ -1,6 +1,88 @@
 # GUI review readiness — live plan and remaining work
 
-## Owner order 2026-11-26 (READ FIRST — current task)
+## Owner order 2026-11-27 (READ FIRST — QC plan for a working, fully exercised app)
+
+> "YOU HAVE TO ACTUALLY TEST EVERYTHING. STOP FUCKING THIS BASIC QC TASK UP. UPDATE PROGRESS.MD WITH A
+> COMPREHENSIVE PLAN TO MAKE SURE YOUR SHIT ACTUALLY WORKS INCLUDING EXERCISING EVERY SINGLE BUTTON IN
+> THE APPLICATION."
+
+Nothing below this line counts as evidence until the command was run in this session and its real output was read.
+No test may be skipped, ignored or weakened to make a run green. A `NOT RUN` result stays `NOT RUN`.
+
+### Stop-the-line facts right now
+
+- The `xtask` panic on the owner's machine (`repo_root()` looking for the container's path) is fixed in
+  `crates/xtask/src/main.rs`: workspace discovery is now at run time. Verified with a unit test and by running a
+  binary compiled at `/workspace/Regolith_Repo` from a copy at another path.
+- The next failure is CONFIRMED from the owner's build output: `gpui-excalidraw` generated
+  `target/debug/build/*/out/icons_generated.rs` with 140 literal `include_str!("/workspace/Regolith_Repo/...")`
+  paths, so a copy on another machine cannot compile. `third_party/gpui-excalidraw-0.1.9-regolith/build.rs` now emits
+  `concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icons/", <file>)`, resolved on the machine that compiles the crate.
+  **CONFIRMED fixed**: `cargo check -p gpui-excalidraw` exits 0 and the regenerated source uses `env!`. The whole
+  source tree was copied to `/workspace/tmp/portable-repo` (a different path, no `target/`) and, with a fresh target
+  dir, both `cargo check -p gpui-excalidraw` (exit 0) and `cargo check --bin regolith` (exit 0) succeeded from that
+  copy. The container's `/usr/bin/ld` is a dangling symlink; a shim to `/usr/bin/ld.bfd` in `/workspace/tmp/bin`
+  was needed for the vendored JPEG XL build, so the block below runs with that shim on PATH.
+- Historical: the D192 toolbar work ended green (68/0 real-window tests, 1530 passed headless, clean tree
+  `4549be1`), and D195 (`6d1c666`) changed the docs to `--bin regolith`. A green run before these portability fixes
+  is not evidence that the current tree builds on the owner's machine.
+
+### Phase 0 — no absolute path may survive a copy (blocking)
+
+1. `rg -n 'CARGO_MANIFEST_DIR|/workspace/Regolith_Repo' --glob '!target/**' --glob '!Logs/**'` over the whole
+   repository. Every remaining compile-time path in a build script or generated source must be justified in writing
+   or changed to a runtime/compile-time-on-the-target lookup.
+2. Scan generated files after a build: `rg -l '/workspace/Regolith_Repo' target/debug/build/**/out/*`. Any hit is a
+   bug, not a caching nuisance.
+3. Read the regenerated `icons_generated.rs` and confirm every line uses `env!("CARGO_MANIFEST_DIR")`.
+4. Copy the repo (source only, no `target/`, no `Logs/`) into `/workspace/tmp/portable-repo`, build there with its
+   own target dir, and run `cargo xtask logged cargo run --bin regolith -- <test-vault>` from that copy. The app
+   must start, draw a real window and write its log under that copy. Attach the log and a screenshot.
+5. Repeat step 4 with the owner's exact command from the repo root. Only then is the build path called fixed.
+
+### Phase 1 — verification block on a clean, committed tree
+
+Run the full block in `AGENTS.md` through `cargo xtask logged` with one `REGOLITH_RUN`, after `cargo fmt --all` and a
+commit, so every log records the same commit and `dirty: 0`. The gate is: both clippy runs, both checks,
+`check_arch.py`, `check-licenses.sh`, headless screenshots, both Python suites exit 0; `test_summary.py` reports
+0 real failures and 0 build errors; the six external-resource stubs stay pending. Report the real numbers, not
+expected ones.
+
+### Phase 2 — inventory every button before claiming coverage
+
+1. Add `scripts/inventory_buttons.py` (pure, unit-tested) that derives a button inventory from the code, not from
+   memory: the 55 entries of `FORMAT_BUTTONS`, every `command(...)`/menu row, the grouped PDF toolbar and its
+   dropdowns, the diagram and image-editor toolbars, the canvas controls, the settings controls, tabs/panes/split
+   controls, the side panels, overlays, status bar, context-menu rows and the save button. Each entry gets a stable
+   id and the app-log marker its click should produce.
+2. Write the acceptance test **first**: `req_vis_5_every_declared_button_is_exercised_by_a_real_click` in
+   `crates/app-ui/tests/`. It reads the inventory and the XTEST scenario definitions and fails for any button with
+   no click action and no log assertion. Never weaken it; when a button cannot be clicked, add the click.
+3. Print the uncovered list and turn it into work items. Do not call the UI "fully exercised" while the list is
+   non-empty.
+
+### Phase 3 — exercise every button in the real window
+
+1. Extend `scripts/x11_capture.py` scenarios until every inventoried button has a real `xdotool` click and the Rust
+   XTEST test asserts its marker. Coordinates come from an actual 1280x720 capture, never from guessing; re-measure
+   after any layout change. Use `REGOLITH_X11_SCENARIOS` for fast targeted reruns (added in D193), then run the full
+   serialized suite.
+2. Keep the two harness guarantees already earned: wait for a painted frame before the first click/capture, and pin
+   the startup note in every copied vault. A scenario that starts on a black frame or the wrong note is a harness
+   failure, not a test result.
+3. Gate: zero black `00-before` captures, zero silent-click retries left unresolved, full suite green with every
+   button click logged. Curate the log, the manifest and at least one screenshot per surface under
+   `Logs/review/features/offline-ipc/`, and record a `status.txt` with the commands and real results.
+
+### Phase 4 — record and hand over
+
+1. Add a decision to `CHANGELOG.md` naming the requirement IDs each fix advances; update `HANDOFF.md` and this file
+   with what is verified, what is NOT RUN, and what needs the owner.
+2. Commit the explicit paths, leave a clean tree, never push. External-only work (Windows 11, hosted CI, real
+   corpora, OCR models, golden images, the 14-day driver review, whole-app visual review D155) stays listed as the
+   owner's, not silently marked done.
+
+## Owner order 2026-11-26 (historical — superseded by the plan above)
 
 > "next thing to fix is the editing toolbar... it's missing SO MANY FUNCTIONS... tables... most of markdown
 > formatting... insert options etc etc. We don't want massive text buttons that's not how editors work. We want to

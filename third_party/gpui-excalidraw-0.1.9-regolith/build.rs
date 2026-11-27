@@ -29,11 +29,13 @@ fn main() {
          pub(crate) static ICON_FILES: &[(&str, &str)] = &[\n",
     );
     for file in &files {
+        // Resolve the manifest when the generated code is compiled, not when this script runs:
+        // the OUT_DIR cache can be copied to another machine, where the old absolute path is gone.
         writeln!(
             out,
-            "    ({file:?}, include_str!({manifest:?})),",
+            "    ({file:?}, include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \
+             \"/assets/icons/\", {file:?}))),",
             file = file,
-            manifest = icons_dir.join(file).to_string_lossy(),
         )
         .expect("write generated icon table");
     }

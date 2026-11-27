@@ -445,6 +445,16 @@ be checked against them.
   from a nested directory, and a binary compiled at `/workspace/Regolith_Repo` was run from a copy at another path: it
   wrote its log into the copy's `Logs/`, confirming the fix. `cargo test -p regolith-markdown-xtask` passes 11/11.
 
+- Decision D196 (agent, 2026-11-27): the owner's first compile then failed with 140 `couldn't read
+  /workspace/Regolith_Repo/third_party/gpui-excalidraw-.../assets/icons/*.svg` errors: that crate's `build.rs` wrote
+  absolute `include_str!` paths into `OUT_DIR`'s `icons_generated.rs`, and a copied `target/` cache reused them.
+  The generator now emits `concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icons/", <file>)`, resolved when the crate is
+  compiled on the target machine. CONFIRMED: `cargo check -p gpui-excalidraw` exits 0, the regenerated source uses
+  `env!`, and a source-only copy at another path passes both `cargo check -p gpui-excalidraw` and
+  `cargo check --bin regolith` with a fresh target dir. The container's `/usr/bin/ld` is a dangling symlink, so the
+  checks use a shim to `/usr/bin/ld.bfd` on PATH for vendored JPEG XL. `progress.md` now carries the full QC plan,
+  including the requirement to inventory and click every button in the app.
+
 ## 0.4.0 - 2026-11-22
 
 D54 is revoked: cargo, the tests, formatting, clippy, the licence and architecture checks and the screenshot tests run
