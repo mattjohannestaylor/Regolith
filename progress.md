@@ -62,9 +62,21 @@
 - 2026-12-03 owner decisions: D159 stands (no fallback PDF backend; package PDFium instead, D200),
   and the distribution formats are AppImage plus a tarball with PDFium bundled (D201; corrected from
   Flatpak in the same exchange).
-- OPEN: the full window run (`cargo xtask verify` without `--headless`), the extension of the
-  structural inventory beyond the formatting row, the tarball, and the audit recommendations below.
-  Anything not marked CONFIRMED above is still NOT RUN.
+- 2026-12-03 CONFIRMED: the full gate passed on a clean tree. `cargo xtask verify` on commit `273a3c2`
+  (0 changed paths) reported `overall: PASS`, `complete: true`, and **1534 passed, 6 pending stubs,
+  0 real failures, 0 build errors**. Every layer passed: fmt, both clippy runs, both checks, workspace
+  tests, test classification, architecture, licences, headless screenshots, UI coverage, packaging,
+  Python tests, window build, XTEST (**68/68**) and Wayland (1/1). Report:
+  `Logs/20261203-075437/verification.md` and `verification.json`. The six pending stubs are the
+  external-resource clauses listed below; they are NOT RUN, not passing.
+- 2026-12-03 CONFIRMED: a debug-binary AppImage and tarball were assembled with the real 7.5 MB
+  notices and `libpdfium.so`, and each packaged tree opened `pages.pdf` through XTEST with no external
+  `REGOLITH_PDFIUM`. These are packaging smoke tests, **not release candidates**: a release build and
+  a run on the owner's desktop have not been done, and the owner asked that exporting release
+  candidates wait until development/QC is finished.
+- OPEN: the extension of the structural inventory beyond the formatting row, visual-regression
+  goldens, release-mode gating of the stubs, the six external resources, and the architecture
+  recommendations below. Anything not marked CONFIRMED above is still NOT RUN.
 
 ### Revised automation plan (2026-12-03, replaces the manual phases below)
 
@@ -96,11 +108,15 @@ hand. That is replaced by layers that a single command runs. The old phases stay
    into `menu-rows-more`, the oldest test reading filenames from a deleted scenario, and a harness
    retry that toggled an open menu shut. All three are fixed; the click retry now requires both the
    log and the pixels around the pointer to be unchanged.
+6. The third full window run passed on the clean tree: `cargo xtask verify` on `273a3c2` reported
+   `overall: PASS`, complete, 1534 passed / 6 pending stubs / 0 real failures / 0 build errors,
+   XTEST 68/68 and Wayland 1/1 (`Logs/20261203-075437/`). The gate is now the release gate.
 
 **Still open, in order**
 
-1. Run the full gate on a clean tree and fix every real failure it reports. A headless pass is
-   INCOMPLETE, not a validated app.
+1. ~~Run the full gate on a clean tree and fix every real failure it reports.~~ Done 2026-12-03:
+   `cargo xtask verify` passed on `273a3c2` (1534 passed, 6 stubs, 0 real failures, 0 build errors;
+   XTEST 68/68, Wayland 1/1). The six stubs stay NOT RUN because their resources are external.
 2. Extend the structural inventory beyond the formatting row: menu rows, PDF toolbar and dropdowns,
    diagram/image/canvas/settings controls, tabs/panes, side panels, overlays and the status bar. The
    current gate covers the row that already had a model; the rest are still asserted per scenario.
@@ -109,7 +125,8 @@ hand. That is replaced by layers that a single command runs. The old phases stay
 4. Finish the packages on the owner's machine: build release, run `gen_icons.py` and
    `gen_notices.py`, then `appimage.sh` and `tarball.sh`. Both formats are assembled and smoke-tested
    here with a debug binary; `appimagetool` is not installed in the container, so the AppImage was
-   built with the downloaded continuous tool and `APPIMAGE_EXTRACT_AND_RUN=1`.
+   built with the downloaded continuous tool and `APPIMAGE_EXTRACT_AND_RUN=1`. **Do not export
+   release candidates until the owner says development/QC is finished.**
 5. Add visual regression on the captures that matter (a curated golden per surface with a tolerance;
    the current tests check that a PNG is not blank, which is weaker).
 

@@ -536,6 +536,16 @@ be checked against them.
   external `REGOLITH_PDFIUM`, and each opened `pages.pdf`, so the bundled library is found in both layouts. A
   release build and a run on the owner's desktop are still required before release.
 
+**Verification result 2026-12-03 (agent).** `cargo xtask verify` — the single release gate built for D198 — passed on
+the clean tree at `273a3c2` (0 changed paths): `overall: PASS`, complete, **1534 passed, 6 pending stubs, 0 real
+failures, 0 build errors**. Every layer passed: fmt, both clippy runs, both checks, workspace tests, test
+classification, architecture, licences, headless screenshots, UI coverage, packaging, the Python suites, the window
+build, XTEST (**68/68**) and Wayland (1/1). The report is `Logs/20261203-075437/verification.md` plus
+`verification.json`. The six pending stubs (`req_ocr_2`, `req_draw_1`, `req_img_4`, `req_pdf_1`, `req_vlt_8`,
+`req_win_11`) are external-resource clauses and remain **NOT RUN**; they are not passing. The debug-binary AppImage
+and tarball built here are packaging smoke tests, not release candidates; no release candidate is to be exported
+until the owner says development and QC are finished (D198, D201).
+
 ## 0.4.0 - 2026-11-22
 
 D54 is revoked: cargo, the tests, formatting, clippy, the licence and architecture checks and the screenshot tests run
