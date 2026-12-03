@@ -85,6 +85,14 @@
   fails on a new row with no click; the Python coverage tests cover the new checks. All 69
   scenarios were exercised in isolation while building this (edit 11.7 s, views 29.7 s, note
   14.9 s, vault portal 37.2 s, PDF menu find 15.4 s, menu print 22.1 s, all passed).
+- 2026-12-03 CONFIRMED: the full gate passed again on the clean tree at `d09ee13` (0 changed paths)
+  after the menu-row work: `overall: PASS`, complete, **1534 passed, 6 pending stubs, 0 real failures,
+  0 build errors**, XTEST **72/72** and Wayland 1/1; every other layer passed. Report:
+  `Logs/20261203-085907/verification.md`. The first attempt failed two XTEST tests for real: a click
+  was judged silent before the app had painted (the retry toggled the menu shut) and `ctrl-c` was
+  read from the clipboard before the app owned the selection. Both were harness faults, fixed in
+  `scripts/x11_capture.py` by re-reading the log and pixels on every attempt and by retrying the
+  clipboard read; the assertions were not weakened.
 - OPEN: the extension of the structural inventory beyond the formatting row and the top menus
   (PDF toolbar, graph, settings, side panels, image editor are asserted per scenario but have no
   generated inventory), visual-regression goldens, release-mode gating of the stubs, the six

@@ -21,9 +21,11 @@ entry `appimagetool` requires at the AppDir root. Both formats now assemble with
 `REGOLITH_PDFIUM`. A release build and a run on the owner's desktop remain. The old section's "what is
 left for the owner" and its green numbers describe an earlier tree, not this one.
 
-**2026-12-03 final gate:** `cargo xtask verify` passed on the clean tree at `273a3c2`: `overall: PASS`,
-complete, 1534 passed, 6 pending stubs, 0 real failures, 0 build errors; XTEST 68/68 and Wayland 1/1;
-every other layer passed. Report: `Logs/20261203-075437/verification.md`. The six stubs are external
+**2026-12-03 final gate:** `cargo xtask verify` passed on the clean tree at `d09ee13`: `overall: PASS`,
+complete, 1534 passed, 6 pending stubs, 0 real failures, 0 build errors; XTEST 72/72 and Wayland 1/1;
+every other layer passed. Report: `Logs/20261203-085907/verification.md`. This run followed the
+change that made all 34 top-menu rows measured mouse clicks and gave menu rows stable catalog-id log
+lines. An earlier identical pass on `273a3c2` is `Logs/20261203-075437/`. The six stubs are external
 resources (`req_ocr_2`, `req_draw_1`, `req_img_4`, `req_pdf_1`, `req_vlt_8`, `req_win_11`) and are
 NOT RUN. The debug-binary AppImage and tarball are packaging smoke tests only; do not export release
 candidates until the owner says development/QC is finished.

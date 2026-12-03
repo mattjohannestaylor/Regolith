@@ -550,6 +550,14 @@ be checked against them.
   surfaces; the PDF toolbar, graph, settings, side panels and image editor remain asserted per
   scenario and are listed as open work in `progress.md`.
 
+**Verification result 2026-12-03, second run (agent).** After every top-menu row became a measured click, `cargo
+xtask verify` passed again on the clean tree at `d09ee13` (0 changed paths): `overall: PASS`, complete, **1534 passed,
+6 pending stubs, 0 real failures, 0 build errors**, XTEST **72/72** and Wayland 1/1; every other layer passed. Report:
+`Logs/20261203-085907/verification.md`. The first attempt failed two XTEST tests for real: a mouse click was judged
+silent before the app had painted, so the retry toggled the menu shut, and `ctrl-c` was read from the clipboard before
+the app owned the selection. Both were harness faults in `scripts/x11_capture.py`, fixed by re-reading the log and the
+pixels on every attempt and by retrying the clipboard read; the test assertions were left as they were.
+
 **Verification result 2026-12-03 (agent).** `cargo xtask verify` — the single release gate built for D198 — passed on
 the clean tree at `273a3c2` (0 changed paths): `overall: PASS`, complete, **1534 passed, 6 pending stubs, 0 real
 failures, 0 build errors**. Every layer passed: fmt, both clippy runs, both checks, workspace tests, test
