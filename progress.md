@@ -368,9 +368,11 @@ Unreleased. Verification evidence is curated under `Logs/review/features/offline
 1. **D155 — whole-app visual review** at a real window; the only gate on review-readiness; needs the owner.
 2. **Windows 11 runtime verification** — AF_UNIX handoff, Git CLI, UNC/mapped/reparse vault roots. Not possible
    in this container.
-3. **Six pending stubs** needing external resources: `req_ocr_2` (ocrs multilingual models), `req_draw_1` and
-   `req_img_4` (golden images), `req_pdf_1` (reference PDF corpus), `req_vlt_8` (sanitized real vault),
-   `req_win_11` (Windows 11). OCR prints `NOT RUN` without the models — a skip, not a pass.
+3. **Five pending stubs**: `req_ocr_2` (accented French/German; needs a multilingual model), `req_img_4` (a text
+   annotation tool and Replace taking a snapshot; the other tools have goldens), `req_pdf_1` (math-heavy, CJK and
+   large PDFs; the PDFium corpus and the Poppler comparison are real tests), `req_vlt_8` (a sanitized real vault),
+   `req_win_11` (Windows 11 and mixed-scale monitors). The OCR and golden tests print `NOT RUN` only when the
+   optional resource is absent — a skip, never a pass.
 4. **Hosted CI** — deferred by the owner under D146 until after release.
 5. **Real-desktop IME, scale and mixed-DPI** checks.
 6. **Package install/uninstall** verification.
