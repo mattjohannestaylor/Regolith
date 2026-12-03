@@ -1596,25 +1596,31 @@ def run_capture_locked(args) -> dict:
                                 run([xdotool, "mousedown", button])
                                 time.sleep(0.1)
                                 run([xdotool, "mouseup", button])
+                                # Give the event loop a beat to dispatch and paint before deciding a
+                                # click was lost; reading the log and pixels too early made a
+                                # delivered menu click look silent, and the retry toggled it shut.
+                                time.sleep(0.15 * PACE)
                                 settle_app(app_log)
                                 # A right-click opens a menu but logs nothing, so "silent" is its
                                 # normal state: it is never retried because a second click would
                                 # toggle the menu shut. A left click is retried only when neither
                                 # the log nor the pixels around the pointer changed (D192, D198).
                                 for attempt in range(2):
-                                    if not click_is_silent(
-                                        verb,
-                                        log_size(app_log) != before,
-                                        probe(probe_after) and pixels_differ(probe_before, probe_after),
-                                    ):
-                                        probe_after.unlink(missing_ok=True)
-                                        break
+                                    # Re-read both signals on every attempt: the first probe can be
+                                    # taken before the app has painted, and reusing that stale
+                                    # picture is what caused a false retry.
+                                    grew = log_size(app_log) != before
+                                    changed = probe(probe_after) and pixels_differ(
+                                        probe_before, probe_after
+                                    )
                                     probe_after.unlink(missing_ok=True)
+                                    if not click_is_silent(verb, grew, changed):
+                                        break
                                     if attempt == 0:
                                         # The UI thread can still be busy with the previous
                                         # action; retrying a click that is merely late toggles a
                                         # menu shut (seen in menu-rows-final on 2026-12-03).
-                                        time.sleep(0.5)
+                                        time.sleep(0.5 * PACE)
                                         settle_app(app_log)
                                         continue
                                     print("retrying silent click:", name, flush=True)
@@ -1656,7 +1662,24 @@ def run_capture_locked(args) -> dict:
                                         run([xdotool, "key", chord])
                                         wayland.wait_for(dialog_up, 10, "the portal dialog after retry")
                                 if chord == "ctrl+c" and xclip:
-                                    contents = run([xclip, "-o", "-selection", "clipboard"]).stdout
+                                    def read_clipboard() -> str:
+                                        deadline = time.monotonic() + 1.0
+                                        while True:
+                                            contents = run(
+                                                [xclip, "-o", "-selection", "clipboard"]
+                                            ).stdout
+                                            if contents or time.monotonic() >= deadline:
+                                                return contents
+                                            time.sleep(0.1)
+
+                                    contents = read_clipboard()
+                                    if not contents:
+                                        # Under a busy batch the key can arrive before the editor
+                                        # owns the selection; press it once more, then read again.
+                                        run([xdotool, "key", chord])
+                                        settle_app(app_log)
+                                        time.sleep(0.2 * PACE)
+                                        contents = read_clipboard()
                                     clipboard.append(contents)
                                     print("clipboard:", repr(contents), flush=True)
                             elif verb == "type":
