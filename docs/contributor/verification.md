@@ -69,6 +69,9 @@ The full gate needs:
 
 - `sway`, `swaymsg` (or `SWAY_BIN` / `SWAYMSG_BIN`), `grim`, `xdotool` (or `XDOTOOL_BIN`)
 - `wtype` for the Wayland layer
+- `xdg-desktop-portal` and `xdg-desktop-portal-gtk` for the portal scenarios (`print`, `theme-portal`,
+  `vault-portal`): the harness starts a private D-Bus session and the system portal. A missing portal
+  fails those scenarios rather than reporting BLOCKED, so it belongs in the prerequisites.
 - `libpdfium.so`: `--pdfium`, `REGOLITH_PDFIUM`, the repository root, `target/debug/`, or
   `../tmp/lib/` (the container scratch convention)
 
