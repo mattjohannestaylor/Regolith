@@ -3090,7 +3090,7 @@ impl RootView {
             .shadow_lg();
         for (key, (label_id, action)) in items.iter().enumerate() {
             let text = self.msg(label_id);
-            let log_text = text.clone();
+            let label_id = *label_id;
             let a = *action;
             column = column.child(
                 div()
@@ -3100,7 +3100,8 @@ impl RootView {
                     .cursor_pointer()
                     .hover(|h| h.bg(rgb(p.border)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.log.event("click", &format!("menu item {log_text}"));
+                        // The catalog id is stable across wording changes; tests assert it.
+                        this.log.event("click", &format!("menu item {label_id}"));
                         this.open_menu = None;
                         a(this, window, cx);
                     }))
@@ -8815,6 +8816,7 @@ impl RootView {
                 pane.find_open = false;
                 pane.view.clear_search();
             }
+            self.log.event("pdf", "find toggled");
             cx.notify();
             return;
         }
@@ -8839,6 +8841,7 @@ impl RootView {
         if let Some(find) = find {
             find.update(cx, |find, cx| find.focus(window, cx));
         }
+        self.log.event("pdf", "find toggled");
         cx.notify();
     }
 
@@ -9813,7 +9816,6 @@ impl RootView {
                     .border_color(rgb(p.border))
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.log.event("pdf", "find toggled");
                         this.pdf_toggle_find(window, cx);
                     }))
                     .aria_label(find_label.clone())
@@ -10542,6 +10544,7 @@ impl RootView {
         let Some(from) = self.open_ref().map(|o| o.path.clone()) else {
             return;
         };
+        self.log.event("rename", "started the rename bar");
         self.rename = Some(RenameState {
             text: from.as_str().to_string(),
             from,

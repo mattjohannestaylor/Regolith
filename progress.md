@@ -74,9 +74,22 @@
   `REGOLITH_PDFIUM`. These are packaging smoke tests, **not release candidates**: a release build and
   a run on the owner's desktop have not been done, and the owner asked that exporting release
   candidates wait until development/QC is finished.
-- OPEN: the extension of the structural inventory beyond the formatting row, visual-regression
-  goldens, release-mode gating of the stubs, the six external resources, and the architecture
-  recommendations below. Anything not marked CONFIRMED above is still NOT RUN.
+- 2026-12-03 CONFIRMED: every one of the 34 rows in the six top-level menus is now clicked by a
+  real mouse in the XTEST suite: the four missing groups got `menu-edit-rest` (Rename, Insert
+  block), `menu-views-rest` (Backlinks, Tags, Tasks, Canvas, Mermaid, Excalidraw, draw.io),
+  `menu-note-rest` (Move note to trash, Trash, this week's note), `vault-portal` (Open vault and
+  New vault drive the real portal folder chooser), and the print scenario now uses File → Print
+  instead of the key. Menu rows log their stable catalog id (`menu item menu.new_tab`) rather than
+  English text, so tests no longer break on wording. `scripts/inventory_buttons.py` reads the 34
+  rows from `menu_definitions()`, requires each in a named scenario and in a Rust assertion, and
+  fails on a new row with no click; the Python coverage tests cover the new checks. All 69
+  scenarios were exercised in isolation while building this (edit 11.7 s, views 29.7 s, note
+  14.9 s, vault portal 37.2 s, PDF menu find 15.4 s, menu print 22.1 s, all passed).
+- OPEN: the extension of the structural inventory beyond the formatting row and the top menus
+  (PDF toolbar, graph, settings, side panels, image editor are asserted per scenario but have no
+  generated inventory), visual-regression goldens, release-mode gating of the stubs, the six
+  external resources, and the architecture recommendations below. Anything not marked CONFIRMED
+  above is still NOT RUN.
 
 ### Revised automation plan (2026-12-03, replaces the manual phases below)
 
@@ -111,15 +124,21 @@ hand. That is replaced by layers that a single command runs. The old phases stay
 6. The third full window run passed on the clean tree: `cargo xtask verify` on `273a3c2` reported
    `overall: PASS`, complete, 1534 passed / 6 pending stubs / 0 real failures / 0 build errors,
    XTEST 68/68 and Wayland 1/1 (`Logs/20261203-075437/`). The gate is now the release gate.
+7. Every top-menu row is now a measured click, not a per-scenario note: 34 rows, including the two
+   Vault rows through the real portal folder chooser and File → Print through the same portal. A
+   static inventory reads the rows from `menu_definitions()` and fails the build if a new row has
+   no click or no Rust assertion. Menu rows log their catalog ids, so wording changes no longer
+   break tests.
 
 **Still open, in order**
 
 1. ~~Run the full gate on a clean tree and fix every real failure it reports.~~ Done 2026-12-03:
    `cargo xtask verify` passed on `273a3c2` (1534 passed, 6 stubs, 0 real failures, 0 build errors;
    XTEST 68/68, Wayland 1/1). The six stubs stay NOT RUN because their resources are external.
-2. Extend the structural inventory beyond the formatting row: menu rows, PDF toolbar and dropdowns,
-   diagram/image/canvas/settings controls, tabs/panes, side panels, overlays and the status bar. The
-   current gate covers the row that already had a model; the rest are still asserted per scenario.
+2. Extend the structural inventory beyond the formatting row and the six top-level menus: the PDF
+   toolbar and dropdowns, diagram/image/canvas/settings controls, tabs/panes, side panels,
+   overlays and the status bar. The current gate covers the rows that have a model; the rest are
+   still asserted per scenario, not inventoried.
 3. Make the six external stubs executable where the owner can supply the resources, and keep them
    BLOCKED (not passing) everywhere else.
 4. Finish the packages on the owner's machine: build release, run `gen_icons.py` and

@@ -536,6 +536,20 @@ be checked against them.
   external `REGOLITH_PDFIUM`, and each opened `pages.pdf`, so the bundled library is found in both layouts. A
   release build and a run on the owner's desktop are still required before release.
 
+- Decision D202 (agent, 2026-12-03): every row of the six top-level menus is now exercised by a real
+  mouse click. Menu rows log their stable catalog id (`menu item menu.new_tab`) instead of the English
+  label, so a wording change can no longer break the assertions. Four scenarios were added:
+  `menu-edit-rest` (Rename, Insert block), `menu-views-rest` (Backlinks, Tags, Tasks, Canvas, Mermaid,
+  Excalidraw, draw.io), `menu-note-rest` (Move note to trash, Trash, this week's note) and
+  `vault-portal` (Open vault and New vault through the real portal folder chooser); the print scenario
+  now reaches Print through the File menu instead of the key, and the PDF scenario reaches Find through
+  the Edit menu. `scripts/inventory_buttons.py` (REQ-QC-1) reads all 34 rows from
+  `menu_definitions()`, requires each to have a click in a named scenario and an assertion in the
+  XTEST suite, and fails on a new row with no click; `scripts/check_ui_coverage.py` (REQ-QC-2)
+  reports it. The 55 formatting buttons and the menu rows are now the two structurally inventoried
+  surfaces; the PDF toolbar, graph, settings, side panels and image editor remain asserted per
+  scenario and are listed as open work in `progress.md`.
+
 **Verification result 2026-12-03 (agent).** `cargo xtask verify` — the single release gate built for D198 — passed on
 the clean tree at `273a3c2` (0 changed paths): `overall: PASS`, complete, **1534 passed, 6 pending stubs, 0 real
 failures, 0 build errors**. Every layer passed: fmt, both clippy runs, both checks, workspace tests, test

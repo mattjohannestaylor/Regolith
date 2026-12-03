@@ -53,6 +53,9 @@ const SCENARIOS: &[&str] = &[
     "menu-rows",
     "menu-rows-final",
     "menu-rows-more",
+    "menu-edit-rest",
+    "menu-note-rest",
+    "menu-views-rest",
     "mermaid-controls",
     "mermaid-export-rename",
     "monthly",
@@ -80,6 +83,7 @@ const SCENARIOS: &[&str] = &[
     "trash",
     "tree-outline-clicks",
     "vault",
+    "vault-portal",
     "daily",
     "drawio",
     "excalidraw",
@@ -314,9 +318,9 @@ fn view_menu_splits_switches_and_closes_a_pane() {
         .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
         .collect();
     for marker in [
-        "click    menu item Split right",
+        "click    menu item menu.split_right",
         "pane     split",
-        "click    menu item Close split",
+        "click    menu item menu.close_split",
         "pane     split closed",
     ] {
         assert!(
@@ -1034,8 +1038,8 @@ fn query_rows_open_notes_and_toggle_tasks() {
     }
 }
 
-/// Closing a vault releases the session and shows an empty state (item 9). Opening and creating use the same
-/// portal folder picker as Print (D140); `create_vault_files` is covered by a unit test in `window.rs`.
+/// Closing a vault releases the session and shows an empty state (item 9). Opening and creating the
+/// vault are exercised by `vault_menu_rows_open_and_create_a_vault_through_the_portal` below.
 #[test]
 fn closing_a_vault_shows_the_empty_state() {
     // One compositor and one X seat: parallel captures click into each other's windows.
@@ -1061,6 +1065,27 @@ fn closing_a_vault_shows_the_empty_state() {
         "the session was not released: {logs:?}"
     );
     assert!(out.join("empty-state.png").is_file());
+}
+
+/// The Vault menu's Open and New rows drive the real system folder chooser through the portal
+/// (item 9, D140). The harness types a folder under the scenario's destination and confirms it.
+#[test]
+fn vault_menu_rows_open_and_create_a_vault_through_the_portal() {
+    let _turn = take_turn();
+    run_scenario(
+        "vault-portal",
+        &[
+            "menu item menu.open_vault",
+            "this window shows another vault",
+            "menu item menu.new_vault",
+        ],
+        &[
+            "vault-open-dialog.png",
+            "opened-another-vault.png",
+            "vault-new-dialog.png",
+            "created-another-vault.png",
+        ],
+    );
 }
 
 /// The recycle bin trashes a note, lists it and restores it (item 8). The harness seeds an open note, trashes it,
@@ -1345,6 +1370,10 @@ fn a_print_dialog_writes_a_pdf_through_the_xdg_portal() {
         logs.iter().any(|log| log.contains("print    wrote ")),
         "the app did not log that it wrote a PDF. Log: {logs:?}"
     );
+    assert!(
+        logs.iter().any(|log| log.contains("menu item menu.print")),
+        "the Print menu row did not log its click. Log: {logs:?}"
+    );
     let pdfs: Vec<_> = std::fs::read_dir(&dest)
         .expect("read the print destination")
         .flatten()
@@ -1533,15 +1562,15 @@ fn menus_drive_file_edit_note_and_settings_rows() {
         "menu-rows",
         &[
             "menu File",
-            "menu item New tab",
-            "menu item Version history",
+            "menu item menu.new_tab",
+            "menu item menu.history",
             "opened the version history",
-            "menu item Properties",
+            "menu item menu.properties",
             "properties opened the properties panel",
-            "menu item Settings",
+            "menu item menu.settings_page",
             "settings opened the settings page",
             "menu Edit",
-            "menu item Formatting bar",
+            "menu item menu.formatting",
         ],
         &[
             "file-new-tab.png",
@@ -1616,12 +1645,12 @@ fn remaining_menu_rows_and_keys_are_driven() {
     run_scenario(
         "menu-rows-final",
         &[
-            "menu item Search in vault",
-            "menu item Graph",
-            "menu item Split down",
-            "menu item Open today's note",
+            "menu item menu.search",
+            "menu item menu.graph",
+            "menu item menu.split_down",
+            "menu item menu.daily_note",
             "menu Vault",
-            "menu item Close vault",
+            "menu item menu.close_vault",
         ],
         &[
             "edit-search.png",
@@ -1768,8 +1797,12 @@ fn pdf_outline_items_jump_to_their_page() {
     let _turn = take_turn();
     run_scenario(
         "pdf-outline-click",
-        &["jumped to page "],
-        &["outline-panel.png", "outline-jumped.png"],
+        &["jumped to page ", "menu item menu.find_pdf", "find toggled"],
+        &[
+            "outline-panel.png",
+            "outline-jumped.png",
+            "find-toggled.png",
+        ],
     );
 }
 
@@ -1817,12 +1850,12 @@ fn more_menu_rows_perform_their_commands() {
     run_scenario(
         "menu-rows-more",
         &[
-            "menu item Toggle theme",
-            "menu item Bases",
-            "menu item Insert template",
-            "menu item Open this month's note",
-            "menu item Save",
-            "menu item Close tab",
+            "menu item menu.theme",
+            "menu item menu.bases",
+            "menu item menu.templates",
+            "menu item menu.monthly_note",
+            "menu item menu.save",
+            "menu item menu.close_tab",
             "closed",
         ],
         &["bases-open.png", "monthly-open.png", "tab-closed.png"],
@@ -1838,6 +1871,77 @@ fn more_menu_rows_perform_their_commands() {
     assert!(
         logs.contains(&format!("saved {opened}")),
         "Save did not write the monthly note the row opened ({opened}): {logs:?}"
+    );
+}
+
+/// GUI audit: the Edit rows that act on a note. Rename opens the rename bar; Insert block opens the
+/// slash menu. Both are real rows, not only key bindings.
+#[test]
+fn edit_menu_rest_rows_open_the_rename_bar_and_slash_menu() {
+    let _turn = take_turn();
+    run_scenario(
+        "menu-edit-rest",
+        &[
+            "menu item menu.rename",
+            "started the rename bar",
+            "menu item menu.insert_block",
+            "opened Slash",
+        ],
+        &["rename-box.png", "slash-menu.png"],
+    );
+}
+
+/// GUI audit: every View row that opens a panel or a tab. Each row logs its own click id and its
+/// surface's own log line, so a row that opens nothing fails here.
+#[test]
+fn view_menu_rest_rows_open_every_surface() {
+    let _turn = take_turn();
+    run_scenario(
+        "menu-views-rest",
+        &[
+            "menu item menu.backlinks",
+            "opened a Backlinks tab",
+            "menu item menu.tags",
+            "opened a Tags tab",
+            "menu item menu.tasks",
+            "opened a Tasks tab",
+            "menu item menu.canvas",
+            "opened the canvas",
+            "menu item diagram.menu_mermaid",
+            "opened the Mermaid editor",
+            "menu item diagram.menu_excalidraw",
+            "opened the Excalidraw editor",
+            "menu item diagram.menu_drawio",
+            "opened the draw.io editor",
+        ],
+        &[
+            "view-backlinks.png",
+            "view-tags.png",
+            "view-tasks.png",
+            "view-canvas.png",
+            "view-mermaid.png",
+            "view-excalidraw.png",
+            "view-drawio.png",
+        ],
+    );
+}
+
+/// GUI audit: the Note rows that change the vault. Moving the open note to the trash must log the
+/// trashed path, Trash must open the bin, and the weekly row must open this week's dated note.
+#[test]
+fn note_menu_rest_rows_trash_and_open_the_week() {
+    let _turn = take_turn();
+    run_scenario(
+        "menu-note-rest",
+        &[
+            "menu item menu.move_to_trash",
+            "trashed blocks/Rich blocks.md",
+            "menu item menu.trash",
+            "opened the recycle bin",
+            "menu item menu.weekly_note",
+            "weekly",
+        ],
+        &["note-trashed.png", "trash-open.png", "weekly-open.png"],
     );
 }
 

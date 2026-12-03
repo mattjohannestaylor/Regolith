@@ -9,7 +9,9 @@ Checks, from the sources only:
 3. Every scenario name is referenced outside the Rust scenario list, i.e. some test asserts its
    screenshots or app-log markers. The Rust test file is the only assertion side; a scenario that no
    test reads would run without anyone checking it.
-4. The 55-button formatting row is fully clicked (delegated to `inventory_buttons.py`).
+4. Every row of the six top-level menus (including the diagram rows) is mouse-clicked by a named
+   scenario, or listed with a reason in `inventory_buttons.MENU_NOT_RUN` (currently empty). The 55
+   formatting buttons are fully clicked too (delegated to `inventory_buttons.py`).
 
 This is the cheap static half of "run once and validate everything": it cannot prove a click landed,
 but it fails when a scenario or button can silently escape the automated run. The runtime half is
@@ -82,6 +84,8 @@ def report(root: pathlib.Path = ROOT) -> list[str]:
             problems.append(f"NO_ASSERTION {name}")
     for button in uncovered_buttons(root):
         problems.append(f"UNCOVERED_BUTTON {button}")
+    for problem in inventory_buttons.menu_problems(root):
+        problems.append(f"UNCOVERED_MENU {problem}")
     return problems
 
 
@@ -90,6 +94,7 @@ def main() -> int:
     problems = report()
     print(f"SCENARIOS {len(py)}")
     print(f"FORMATTING_BUTTONS {len(inventory_buttons.formatting_button_ids())}")
+    print(f"MENU_ROWS {len(inventory_buttons.menu_row_ids())}")
     for problem in problems:
         print(problem)
     if problems:

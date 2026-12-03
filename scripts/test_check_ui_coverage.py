@@ -5,6 +5,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import check_ui_coverage as cov  # noqa: E402
@@ -25,8 +26,24 @@ SCENARIOS: dict[str, list[str]] = {
     ],
     "smoke": [
         "click:10,20=appearance-open",
+        "click:10,30=menu-new-tab",
     ],
 }
+"""
+
+WINDOW = """\
+fn menu_definitions() -> [MenuDef; 1] {
+    [
+        (
+            MenuId::File,
+            "menu.file",
+            &[("menu.new_tab", |t, w, c| t.new_tab(w, c))],
+        ),
+    ]
+}
+
+/// The visible menu bar (A2).
+fn menu_bar() {}
 """
 
 RUST = """\
@@ -41,6 +58,7 @@ fn every_formatting_button_is_reachable_by_mouse() {
     let _other = out_dir().with_file_name("x11-screenshots-formatting");
     let buttons = regolith_markdown_app_ui::format_buttons();
     let marker = format!("formatting {}", b.id);
+    let menu = "menu item menu.new_tab";
 }
 """
 
@@ -55,6 +73,7 @@ class CoverageTests(unittest.TestCase):
         self.write(inv.CONTRACT, CONTRACT)
         self.write(inv.SCENARIOS, HARNESS)
         self.write(inv.RUST_SUITE, RUST)
+        self.write(inv.WINDOW, WINDOW)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -62,32 +81,46 @@ class CoverageTests(unittest.TestCase):
     def write(self, relative, text):
         (self.root / relative).write_text(text, encoding="utf-8")
 
+    def report(self):
+        # The fixture has one menu row; keep the real 34-row mapping out of it.
+        with mock.patch.dict(
+            inv.MENU_CLICKS, {"menu.new_tab": ("smoke", "menu-new-tab")}, clear=True
+        ), mock.patch.dict(inv.MENU_NOT_RUN, {}, clear=True):
+            return cov.report(self.root)
+
     def test_a_complete_fixture_has_no_problems(self):
-        self.assertEqual(cov.report(self.root), [])
+        self.assertEqual(self.report(), [])
 
     def test_a_scenario_only_in_python_is_drift(self):
         self.write(inv.SCENARIOS, HARNESS.replace('    "smoke": [', '    "extra": [\n        "click:1,1=x",\n    ],\n    "smoke": ['))
-        self.assertIn("MISSING_FROM_RUST extra", cov.report(self.root))
+        self.assertIn("MISSING_FROM_RUST extra", self.report())
 
     def test_a_scenario_only_in_rust_is_drift(self):
         self.write(inv.RUST_SUITE, RUST.replace('"smoke",', '"smoke",\n    "ghost",'))
-        self.assertIn("EXTRA_IN_RUST ghost", cov.report(self.root))
+        self.assertIn("EXTRA_IN_RUST ghost", self.report())
 
     def test_a_scenario_with_no_assertion_is_reported(self):
         self.write(inv.RUST_SUITE, RUST.replace("x11-screenshots-smoke", "x11-screenshots-other"))
-        self.assertIn("NO_ASSERTION smoke", cov.report(self.root))
+        self.assertIn("NO_ASSERTION smoke", self.report())
 
     def test_a_name_only_in_a_comment_is_not_an_assertion(self):
         self.write(inv.RUST_SUITE, RUST.replace("x11-screenshots-smoke", "x11-screenshots-other") + "\n// smoke\n")
-        self.assertIn("NO_ASSERTION smoke", cov.report(self.root))
+        self.assertIn("NO_ASSERTION smoke", self.report())
 
     def test_an_empty_scenario_is_reported(self):
-        self.write(inv.SCENARIOS, HARNESS.replace('        "click:10,20=appearance-open",\n', ""))
-        self.assertIn("EMPTY_SCENARIO smoke", cov.report(self.root))
+        self.write(
+            inv.SCENARIOS,
+            HARNESS.replace(
+                '        "click:10,20=appearance-open",\n'
+                '        "click:10,30=menu-new-tab",\n',
+                "",
+            ),
+        )
+        self.assertIn("EMPTY_SCENARIO smoke", self.report())
 
     def test_a_formatting_button_without_a_click_is_reported(self):
         self.write(inv.CONTRACT, CONTRACT.replace('"format.bold"', '"format.italic"'))
-        self.assertIn("UNCOVERED_BUTTON format.italic", cov.report(self.root))
+        self.assertIn("UNCOVERED_BUTTON format.italic", self.report())
 
 
 if __name__ == "__main__":

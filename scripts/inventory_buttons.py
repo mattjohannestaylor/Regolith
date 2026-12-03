@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""REQ-QC-1: every button in `FORMAT_BUTTONS` has a real XTEST click.
+"""REQ-QC-1: the formatting row and every top-menu row have a real XTEST click.
 
-This covers the 55-button formatting row built for D192. The button list is read from the model in
-`crates/app-ui/src/contract.rs` and the clicks from the `formatting` scenario in
-`scripts/x11_capture.py`; nothing is copied by hand. The real-window assertion side lives in
-`crates/app-ui/tests/x11_capture.rs::every_formatting_button_is_reachable_by_mouse`, which reads the
-same model and requires each click's `formatting <id>` app-log line. This script checks that the
-scenario still clicks every button, so a missing click fails before a 17-minute window run.
+This covers the 55-button formatting row built for D192 and the 34 rows of the six top-level
+menus (including the Mermaid, Excalidraw and draw.io rows). The lists are read from the sources:
+the formatting ids from `FORMAT_BUTTONS` in `crates/app-ui/src/contract.rs`, the menu ids from
+`menu_definitions()` in `crates/app-ui/src/window.rs`, and the clicks from the scenarios in
+`scripts/x11_capture.py`; nothing is copied from a capture by hand except the scenario/label map
+below, which the gate checks against the scenario table. The real-window assertion side lives in
+`crates/app-ui/tests/x11_capture.rs`, which asserts each click's `menu item <id>` app-log line.
 
-The remaining app surfaces (menus, PDF toolbar, graph, settings, side panels) are NOT covered yet;
-progress.md carries that as open Phase 2 work. Do not describe this script as a whole-app inventory.
+The remaining app surfaces (PDF toolbar, graph, settings, side panels, image editor) are asserted
+per scenario; their structural inventory is still open Phase 2 work in `progress.md`. Do not
+describe this script as a whole-app inventory.
 
     python3 scripts/inventory_buttons.py
     python3 scripts/test_inventory_buttons.py
@@ -26,8 +28,51 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 CONTRACT = "crates/app-ui/src/contract.rs"
+WINDOW = "crates/app-ui/src/window.rs"
 SCENARIOS = "scripts/x11_capture.py"
 RUST_SUITE = "crates/app-ui/tests/x11_capture.rs"
+
+# Which scenario clicks which menu row, by the click action's label. The gate verifies both sides
+# exist, so a renamed scenario or a deleted click fails the build instead of silently escaping.
+MENU_CLICKS = {
+    "menu.new_tab": ("menu-rows", "file-new-tab"),
+    "menu.save": ("menu-rows-more", "file-save"),
+    "menu.print": ("print", "file-print"),
+    "menu.close_tab": ("menu-rows-more", "file-close-tab"),
+    "menu.rename": ("menu-edit-rest", "rename-row"),
+    "menu.search": ("menu-rows-final", "edit-search"),
+    "menu.find_pdf": ("pdf-outline-click", "find-pdf-row"),
+    "menu.formatting": ("menu-rows", "edit-formatting"),
+    "menu.insert_block": ("menu-edit-rest", "insert-block-row"),
+    "menu.graph": ("menu-rows-final", "view-graph"),
+    "menu.split_right": ("split", "split-right"),
+    "menu.split_down": ("menu-rows-final", "view-split-down"),
+    "menu.close_split": ("split", "close-split"),
+    "menu.theme": ("menu-rows-more", "view-theme"),
+    "menu.backlinks": ("menu-views-rest", "view-backlinks"),
+    "menu.tags": ("menu-views-rest", "view-tags"),
+    "menu.tasks": ("menu-views-rest", "view-tasks"),
+    "menu.bases": ("menu-rows-more", "view-bases"),
+    "menu.canvas": ("menu-views-rest", "view-canvas"),
+    "diagram.menu_mermaid": ("menu-views-rest", "view-mermaid"),
+    "diagram.menu_excalidraw": ("menu-views-rest", "view-excalidraw"),
+    "diagram.menu_drawio": ("menu-views-rest", "view-drawio"),
+    "menu.history": ("menu-rows", "note-history"),
+    "menu.trash": ("menu-note-rest", "note-trash"),
+    "menu.move_to_trash": ("menu-note-rest", "note-trash-move"),
+    "menu.templates": ("menu-rows-more", "note-templates"),
+    "menu.properties": ("menu-rows", "note-properties"),
+    "menu.daily_note": ("menu-rows-final", "note-today"),
+    "menu.weekly_note": ("menu-note-rest", "note-weekly"),
+    "menu.monthly_note": ("menu-rows-more", "note-monthly"),
+    "menu.open_vault": ("vault-portal", "vault-open-row-click"),
+    "menu.new_vault": ("vault-portal", "vault-new-row-click"),
+    "menu.close_vault": ("menu-rows-final", "vault-close-row"),
+    "menu.settings_page": ("menu-rows", "settings-page"),
+}
+
+# Rows that cannot be clicked in this harness, and why. An empty reason is a failure.
+MENU_NOT_RUN: dict[str, str] = {}
 
 
 def normalized(name: str) -> str:
@@ -44,6 +89,29 @@ def formatting_button_ids(root: pathlib.Path = ROOT) -> list[str]:
     assert ids, f"no buttons found in FORMAT_BUTTONS of {CONTRACT}"
     assert len(ids) == len(set(ids)), f"duplicate button id in {CONTRACT}: {ids}"
     return ids
+
+
+def menu_row_ids(root: pathlib.Path = ROOT) -> list[str]:
+    """Every row id of `menu_definitions()`, including the diagram rows. Labels are not rows."""
+    text = (root / WINDOW).read_text(encoding="utf-8")
+    start = text.index("fn menu_definitions()")
+    end = text.index("/// The visible menu bar", start)
+    ids = re.findall(r'\("((?:menu\.|diagram\.menu_)[a-z_]+)",\s*\|', text[start:end])
+    assert ids, f"no menu rows found in {WINDOW}"
+    assert len(ids) == len(set(ids)), f"duplicate menu row id in {WINDOW}: {ids}"
+    return ids
+
+
+def scenario_actions(root: pathlib.Path = ROOT) -> dict[str, list[str]]:
+    """The action strings of every XTEST scenario, keyed by scenario name."""
+    text = (root / SCENARIOS).read_text(encoding="utf-8")
+    body = re.search(r"SCENARIOS: dict\[str, list\[str\]\] = \{(.*)\n\}", text, re.S)
+    assert body, f"no SCENARIOS table in {SCENARIOS}"
+    scenarios: dict[str, list[str]] = {}
+    for match in re.finditer(r'^    "([a-z0-9-]+)": \[(.*?)^    \],', body.group(1), re.S | re.M):
+        scenarios[match.group(1)] = re.findall(r'"([^"]+)"', match.group(2))
+    assert scenarios, f"no scenarios parsed from {SCENARIOS}"
+    return scenarios
 
 
 def clicked_names(root: pathlib.Path = ROOT) -> list[str]:
@@ -64,6 +132,17 @@ def rust_assertion_present(root: pathlib.Path = ROOT) -> bool:
     )
 
 
+def menu_assertion_present(root: pathlib.Path = ROOT) -> bool:
+    """Every clicked menu row id must be asserted in the real-window suite."""
+    text = (root / RUST_SUITE).read_text(encoding="utf-8")
+    for row in menu_row_ids(root):
+        if row in MENU_NOT_RUN:
+            continue
+        if f"menu item {row}" not in text:
+            return False
+    return True
+
+
 def uncovered(root: pathlib.Path = ROOT) -> list[str]:
     """Buttons with no click in the scenario, or every button when the log assertion was lost."""
     buttons = formatting_button_ids(root)
@@ -73,6 +152,36 @@ def uncovered(root: pathlib.Path = ROOT) -> list[str]:
     return [button for button in buttons if normalized(button) not in clicked]
 
 
+def menu_problems(root: pathlib.Path = ROOT) -> list[str]:
+    """Each menu row must be clicked by a named scenario, or justified in MENU_NOT_RUN."""
+    rows = menu_row_ids(root)
+    scenarios = scenario_actions(root)
+    problems: list[str] = []
+    for row in rows:
+        reason = MENU_NOT_RUN.get(row)
+        if reason is not None:
+            if not reason.strip():
+                problems.append(f"EMPTY_REASON {row}")
+            continue
+        entry = MENU_CLICKS.get(row)
+        if entry is None:
+            problems.append(f"UNMAPPED_MENU {row}")
+            continue
+        scenario, label = entry
+        actions = scenarios.get(scenario)
+        if actions is None:
+            problems.append(f"MISSING_SCENARIO {row} -> {scenario}")
+            continue
+        if not any(action.split("=", 1)[-1] == label for action in actions):
+            problems.append(f"MISSING_CLICK {row} -> {scenario} / {label}")
+    for row in MENU_CLICKS:
+        if row not in rows:
+            problems.append(f"STALE_MENU_MAP {row}")
+    if not menu_assertion_present(root):
+        problems.append("MISSING_MENU_ASSERTION")
+    return problems
+
+
 def main() -> int:
     buttons = formatting_button_ids()
     missing = set(uncovered())
@@ -80,6 +189,14 @@ def main() -> int:
     print(f"ASSERTION {'present' if rust_assertion_present() else 'missing'}")
     for button in buttons:
         print(("UNCOVERED " if button in missing else "COVERED ") + button)
+    rows = menu_row_ids()
+    print(f"MENU_TOTAL {len(rows)}")
+    print(f"MENU_ASSERTION {'present' if menu_assertion_present() else 'missing'}")
+    for row in rows:
+        state = "NOT_RUN" if row in MENU_NOT_RUN else "COVERED"
+        print(f"MENU {state} {row}")
+    for problem in menu_problems():
+        print(problem)
     return 0
 
 

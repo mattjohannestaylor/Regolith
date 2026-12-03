@@ -303,8 +303,8 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:8=format-tooltip",
         "wait:1=format-last",
     ],
-    # GUI audit: the remaining visible menu rows, all driven by real mouse clicks. Vault menu rows
-    # open portal folder dialogs and are covered separately by the print/portal harness.
+    # GUI audit: the remaining visible menu rows, all driven by real mouse clicks. The Vault rows
+    # raise portal folder dialogs; they are driven by the `vault-portal` scenario below.
     "menu-rows": [
         # History first: it needs the note that is open at launch, before New tab creates an empty one.
         "click:225,41=menu-note",
@@ -323,8 +323,8 @@ SCENARIOS: dict[str, list[str]] = {
         "click:78,69=file-new-tab",
         "wait:1=new-tab",
     ],
-    # GUI audit: the remaining safe File/View/Note dropdown rows. Vault rows need a portal dialog and
-    # Rename needs a function key; both are covered elsewhere or blocked by the harness.
+    # GUI audit: more File/View/Note dropdown rows. The Vault rows (vault-portal) and Rename
+    # (menu-edit-rest) have their own scenarios.
     "menu-rows-more": [
         "click:154,41=menu-view",
         "click:214,217=view-theme",
@@ -407,6 +407,56 @@ SCENARIOS: dict[str, list[str]] = {
         "click:289,41=menu-vault",
         "click:362,143=vault-close-row",
         "wait:1=vault-closed",
+    ],
+    # GUI audit: the Edit rows that need a note and no file chooser. Rename opens the rename bar and
+    # Escape closes it; Insert block opens the slash menu and Escape closes it.
+    "menu-edit-rest": [
+        "click:91,41=edit-menu-rest",
+        "click:130,72=rename-row",
+        "wait:1=rename-box",
+        "key:Escape=rename-cancelled",
+        "click:91,41=edit-menu-rest-again",
+        "click:130,215=insert-block-row",
+        "wait:1=slash-menu",
+        "key:Escape=slash-closed",
+    ],
+    # GUI audit: the View rows that open a panel or a tab. The menu bar stays at the top, so each
+    # row can be clicked in turn; the diagram tabs need the extra second to initialise.
+    "menu-views-rest": [
+        "click:154,41=view-menu-backlinks",
+        "click:222,251=view-backlinks",
+        "wait:1=backlinks-menu-open",
+        "click:154,41=view-menu-tags",
+        "click:222,286=view-tags",
+        "wait:1=tags-menu-open",
+        "click:154,41=view-menu-tasks",
+        "click:222,321=view-tasks",
+        "wait:1=tasks-menu-open",
+        "click:154,41=view-menu-canvas",
+        "click:222,391=view-canvas",
+        "wait:1=canvas-menu-open",
+        "click:154,41=view-menu-mermaid",
+        "click:222,430=view-mermaid",
+        "wait:2=mermaid-menu-open",
+        "click:154,41=view-menu-excalidraw",
+        "click:222,465=view-excalidraw",
+        "wait:2=excalidraw-menu-open",
+        "click:154,41=view-menu-drawio",
+        "click:222,500=view-drawio",
+        "wait:2=drawio-menu-open",
+    ],
+    # GUI audit: the Note rows that change the vault. The copied vault is throwaway: move the open
+    # note to the trash, open the bin, then open this week's dated note.
+    "menu-note-rest": [
+        "click:225,41=note-menu-rest",
+        "click:288,140=note-trash-move",
+        "wait:1=note-trashed",
+        "click:225,41=note-menu-rest-again",
+        "click:288,105=note-trash",
+        "wait:1=trash-open",
+        "click:225,41=note-menu-rest-final",
+        "click:288,280=note-weekly",
+        "wait:1=weekly-open",
     ],
     # GUI audit: a repeated open command focuses the existing surface instead of stacking a duplicate.
     "tabs-dedupe": [
@@ -533,6 +583,10 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=outline-panel",
         "click:950,319=outline-item",
         "wait:1=outline-jumped",
+        # GUI audit: the Edit menu's Find in PDF row toggles the same bar the toolbar button does.
+        "click:91,41=edit-menu-pdf",
+        "click:130,145=find-pdf-row",
+        "wait:1=find-toggled",
     ],
     # GUI audit: graph header controls. Each click now emits a `graph ...` app-log line (REQ-GRPH-8).
     "graph-controls": [
@@ -656,13 +710,36 @@ SCENARIOS: dict[str, list[str]] = {
         "click:460,204=pdf-close",
         "wait:1=pdf-closed",
     ],
+    # The Vault rows. Both raise the system folder chooser; the portal harness types a folder
+    # under {dest} and confirms it, so the row is exercised by a real mouse click, not a key.
+    "vault-portal": [
+        "click:289,41=vault-menu-open-row",
+        "click:362,69=vault-open-row-click",
+        "wait:2=vault-open-dialog",
+        "click:100,58=open-home",
+        "key:ctrl+l=open-location",
+        "type:{dest}/open-vault=open-typed",
+        "key:Return=open-navigate",
+        "click:1143,694=open-select",
+        "wait:2=opened-another-vault",
+        "click:289,41=vault-menu-new-row",
+        "click:362,105=vault-new-row-click",
+        "wait:2=vault-new-dialog",
+        "click:100,58=new-home",
+        "key:ctrl+l=new-location",
+        "type:{dest}/new-vault=new-typed",
+        "key:Return=new-navigate",
+        "click:1143,694=new-select",
+        "wait:2=created-another-vault",
+    ],
     # Requires --portal: a private D-Bus session and the system's xdg-desktop-portal(-gtk).
     # Ctrl+L in the GTK folder dialog accepts an absolute destination; Return navigates into it
     # and the bottom-right Select button confirms the folder (the coordinates are from a 1280x720
     # capture of the real dialog). The PDF lands in {dest}/<note title>.pdf.
     "print": [
-        "key:ctrl+alt+p=portal-dialog",
-        "wait:2=settle",
+        "click:38,41=file-menu-print",
+        "click:78,142=file-print",
+        "wait:2=portal-dialog",
         "click:100,58=home",
         "key:ctrl+l=location",
         "type:{dest}/=destination-typed",
@@ -1169,10 +1246,13 @@ def run_capture_locked(args) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     TMP_ROOT.mkdir(parents=True, exist_ok=True)
     dest = pathlib.Path(args.dest).resolve() if args.dest else TMP_ROOT / "print-dest"
-    if args.scenario == "print":
-        # Printing opens a folder chooser; only the D-Bus portals can show it headlessly.
+    if args.scenario in ("print", "vault-portal"):
+        # Printing and the Vault rows open a folder chooser; only the D-Bus portals can show it headlessly.
         args.portal = True
         dest.mkdir(parents=True, exist_ok=True)
+    if args.scenario == "vault-portal":
+        (dest / "open-vault").mkdir(exist_ok=True)
+        (dest / "new-vault").mkdir(exist_ok=True)
     actions = scenario_actions(args.scenario, dest)
     manifest: list[dict] = []
 
@@ -1667,6 +1747,8 @@ def run_all(args) -> int:
                         one.portal = args.portal
                         if scenario == "print":
                             one.dest = str(pathlib.Path(one.out) / "print-dest")
+                        elif scenario == "vault-portal":
+                            one.dest = str(pathlib.Path(one.out) / "vault-portal-dest")
                         print(f"=== scenario {i}/{len(names)}: {scenario} ===", flush=True)
                         run_capture(one)
                 finally:

@@ -5,6 +5,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import inventory_buttons as inv  # noqa: E402
@@ -39,6 +40,24 @@ fn every_formatting_button_is_reachable_by_mouse() {
 }
 """
 
+WINDOW = """\
+fn menu_definitions() -> [MenuDef; 1] {
+    [
+        (
+            MenuId::File,
+            "menu.file",
+            &[
+                ("menu.new_tab", |t, w, c| t.new_tab(w, c)),
+                ("menu.save", |t, _, c| t.save(c)),
+            ],
+        ),
+    ]
+}
+
+/// The visible menu bar (A2).
+fn menu_bar() {}
+"""
+
 
 class InventoryTests(unittest.TestCase):
     def setUp(self):
@@ -50,6 +69,7 @@ class InventoryTests(unittest.TestCase):
         self.write(inv.CONTRACT, CONTRACT)
         self.write(inv.SCENARIOS, SCENARIOS)
         self.write(inv.RUST_SUITE, RUST_SUITE)
+        self.write(inv.WINDOW, WINDOW)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -77,11 +97,91 @@ class InventoryTests(unittest.TestCase):
 
     def test_duplicate_ids_are_rejected(self):
         self.write(
-            inv.CONTRACT,
+            self.root / inv.CONTRACT,
             CONTRACT.replace('"format.math_block"', '"format.bold"'),
         )
         with self.assertRaises(AssertionError):
             inv.formatting_button_ids(self.root)
+
+
+MENU_SCENARIOS = """\
+SCENARIOS: dict[str, list[str]] = {
+    "menu-rows": [
+        "click:10,20=file-new-tab",
+        "click:10,30=file-save",
+    ],
+}
+"""
+
+MENU_RUST = """\
+#[test]
+fn menus() {
+    let markers = ["menu item menu.new_tab", "menu item menu.save"];
+}
+"""
+
+
+class MenuInventoryTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(dir=inv.ROOT.parent / "tmp")
+        self.root = pathlib.Path(self._tmp.name)
+        (self.root / "crates/app-ui/src").mkdir(parents=True)
+        (self.root / "crates/app-ui/tests").mkdir(parents=True)
+        (self.root / "scripts").mkdir()
+        (self.root / inv.WINDOW).write_text(WINDOW, encoding="utf-8")
+        (self.root / inv.SCENARIOS).write_text(MENU_SCENARIOS, encoding="utf-8")
+        (self.root / inv.RUST_SUITE).write_text(MENU_RUST, encoding="utf-8")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    @staticmethod
+    def mappings():
+        return {
+            "menu.new_tab": ("menu-rows", "file-new-tab"),
+            "menu.save": ("menu-rows", "file-save"),
+        }
+
+    def test_rows_come_from_the_menu_definitions(self):
+        self.assertEqual(inv.menu_row_ids(self.root), ["menu.new_tab", "menu.save"])
+
+    def test_all_mapped_rows_pass(self):
+        with mock.patch.dict(inv.MENU_CLICKS, self.mappings(), clear=True), \
+                mock.patch.dict(inv.MENU_NOT_RUN, {}, clear=True):
+            self.assertEqual(inv.menu_problems(self.root), [])
+
+    def test_a_new_row_without_a_click_is_reported(self):
+        mapping = {"menu.new_tab": ("menu-rows", "file-new-tab")}
+        with mock.patch.dict(inv.MENU_CLICKS, mapping, clear=True), \
+                mock.patch.dict(inv.MENU_NOT_RUN, {}, clear=True):
+            self.assertEqual(inv.menu_problems(self.root), ["UNMAPPED_MENU menu.save"])
+
+    def test_a_deleted_click_is_reported(self):
+        (self.root / inv.SCENARIOS).write_text(
+            MENU_SCENARIOS.replace('        "click:10,30=file-save",\n', ""),
+            encoding="utf-8",
+        )
+        with mock.patch.dict(inv.MENU_CLICKS, self.mappings(), clear=True), \
+                mock.patch.dict(inv.MENU_NOT_RUN, {}, clear=True):
+            self.assertEqual(
+                inv.menu_problems(self.root),
+                ["MISSING_CLICK menu.save -> menu-rows / file-save"],
+            )
+
+    def test_an_assertion_is_required(self):
+        (self.root / inv.RUST_SUITE).write_text("fn nothing() {}\n", encoding="utf-8")
+        with mock.patch.dict(inv.MENU_CLICKS, self.mappings(), clear=True), \
+                mock.patch.dict(inv.MENU_NOT_RUN, {}, clear=True):
+            self.assertIn("MISSING_MENU_ASSERTION", inv.menu_problems(self.root))
+
+    def test_a_not_run_row_needs_a_reason(self):
+        with mock.patch.dict(inv.MENU_CLICKS, {}, clear=True), \
+                mock.patch.dict(
+                    inv.MENU_NOT_RUN,
+                    {"menu.new_tab": "", "menu.save": "needs a system dialog"},
+                    clear=True,
+                ):
+            self.assertEqual(inv.menu_problems(self.root), ["EMPTY_REASON menu.new_tab"])
 
 
 if __name__ == "__main__":
