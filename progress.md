@@ -143,6 +143,11 @@
   errors**, XTEST **74/74**, Wayland 1/1, PDFium corpus 245 files. Report and screenshots:
   `Logs/20261203-155953/verification.md`. This run carried D214–D216: the 110-control inventory, the
   OCR result wait, and the three PDF content fixtures with the retired stub.
+- 2026-12-03 CONFIRMED: the eighth full gate, and the final record for this tree, passed on the clean
+  tree at `2671548` (0 changed paths): `overall: PASS`, complete, all 18 steps, **1540 passed, 4
+  pending stubs, 0 real failures, 0 build errors**, XTEST **74/74**, Wayland 1/1, PDFium corpus 245
+  files. Report and screenshots: `Logs/20261203-163223/verification.md`. It carries the labelled graph
+  list and map-only preview band on top of D214–D216.
 - 2026-12-03 CONFIRMED: reviewing the seventh run's captures found an eighteenth defect: the graph
   list still reserved the map's 88 px hover-preview band (a blank gap above the first row), printed the
   degree and linked-note columns without headings, and the rows container reused the List button's
@@ -150,6 +155,14 @@
   notes` header in muted text, the container id is `graph-list-rows`, and the first row moved from
   y 298 to 240 with the scenario's click. The targeted scenario passed
   (`Logs/20261203-163028/`).
+- 2026-12-03 CONFIRMED: the eighth gate's `graph-list-row` captures were stale. The app logged
+  `graph list view` and answered the row click, but `list-view.png`, `list-shown.png` and
+  `graph-row.png` were byte-identical to the map frame; only the next capture showed the opened note.
+  The log assertions passed, so the test did not fail, but the pictures were not evidence of the
+  state they named. The harness now re-captures while the log has grown and the picture has not
+  changed (5 s ceiling, warning), and `graph_list_rows_are_clickable` requires the list frame to
+  differ from the map and the row-click frame from the list. The targeted graph scenarios pass and
+  show the labelled list (`Logs/20261203-170633/`). (REQ-QC-4, REQ-GRPH-5.)
 - 2026-12-03 CONFIRMED: the control inventory had a structural hole. It only saw an `.id()` when the
   `.on_click()` was the next property, so ten real controls were outside REQ-QC-4: the top menu labels,
   overlay rows, all 55 formatting buttons, sidebar file rows, graph nodes, tab titles, canvas cards, the
@@ -314,9 +327,11 @@ must move together.
   calls stay. A seventh finding, the graph list view clipping its header and squeezing the outline, is logged for D155
   because fixing it moves every measured graph coordinate. `docs/contributor/visual-review.md` now carries the first
   pass and the resolution list; it is not the final matrix (B.5).
-- [ ] B.4 `docs/contributor/visual-review.md`: one verdict per surface, the defect list and its resolution, and what is
+- [x] B.4 `docs/contributor/visual-review.md`: one verdict per surface, the defect list and its resolution, and what is
   left for D155. Goldens are added only after a surface passes, so the current defects are not frozen in.
-- [ ] B.5 Re-run the matrix after the fixes and attach the final contact sheets.
+  Nineteen findings are recorded with captures and fixes; the D155 items are listed at the end.
+- [x] B.5 Re-run the matrix after the fixes and attach the final contact sheets. The eighth gate re-ran the
+  headless and XTEST captures on `2671548` (`Logs/20261203-163223/`).
 
 ### Workstream C — the remaining code and fixture gaps
 
@@ -351,13 +366,17 @@ must move together.
 
 ### Workstream D — verification and records
 
-- [ ] D.1 `cargo xtask verify` green on a clean tree, complete (window + Wayland), with the durable folder from 0.3.
-- [ ] D.2 Update `HANDOFF.md`, `README.md`, `docs/contributor/feature_inventory.md` and
+- [x] D.1 `cargo xtask verify` green on a clean tree, complete (window + Wayland), with the durable folder from 0.3.
+  Final run on `2671548`: `overall: PASS`, 1540 passed, 4 pending stubs, XTEST 74/74, Wayland 1/1
+  (`Logs/20261203-163223/verification.md`).
+- [x] D.2 Update `HANDOFF.md`, `README.md`, `docs/contributor/feature_inventory.md` and
   `docs/contributor/verification.md` with the real numbers, the five-to-four stub count, and the layer's state.
-- [ ] D.3 Decisions recorded: D209 (layer, owner-approved), D210 (durable gate record and `--release` gate), D211
-  (P2 duplicate check), D212 (0.7.3 layer, no GPUI bump), D214 (press-surface inventory), D215 (PDF content
-  fixtures, `req_pdf_1` retired) and D216 (OCR result wait) are in `CHANGELOG.md`; D213 (visual review method) and the
-  image-annotation change remain to be recorded with their work.
+  Done on 2026-12-03; the live sections now say four stubs and name `req_pdf_1` as retired.
+- [x] D.3 Decisions recorded: D209 (layer, owner-approved), D210 (durable gate record and `--release` gate), D211
+  (P2 duplicate check), D212 (0.7.3 layer, no GPUI bump), D213 (dark-only visual contract), D214 (press-surface
+  inventory), D215 (PDF content fixtures, `req_pdf_1` retired), D216 (OCR result wait) and D217 (XTEST
+  capture retry) are in `CHANGELOG.md`.
+  The image-annotation change (C.1, `req_img_4`) has not landed, so nothing is recorded for it yet.
 
 ### Workstream E — owner-only, cannot be done here
 
@@ -392,7 +411,7 @@ hand. That is replaced by layers that a single command runs. The old phases stay
 **Done in this session**
 
 1. `cargo xtask verify` (REQ-QC-3) runs L1–L4 in one `Logs/<run>/`, writes `verification.md` and
-   `verification.json`, and gates on `test_summary.py` for the five deliberate stubs.
+   `verification.json`, and gates on `test_summary.py` for the deliberate stubs (four today).
 2. `scripts/check_ui_coverage.py` (REQ-QC-2) makes scenario drift and unclicked formatting buttons a
    build failure, not a review note.
 3. The formatting row's 55 buttons are tied to measured clicks and log assertions (REQ-QC-1).

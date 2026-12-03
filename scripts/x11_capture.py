@@ -1590,11 +1590,34 @@ def run_capture_locked(args) -> dict:
                         print("pointer:", location, flush=True)
 
                     clipboard: list[str] = []
+                    # The compositor can present an older frame than the app's state: the eighth
+                    # gate's graph-list capture was byte-identical to the map although the app had
+                    # logged the list view and answered a row click in it. Capturing straight after
+                    # the log line wrote that stale frame into the evidence. Retry while the log has
+                    # grown but the picture has not changed; a warning names the step if it never
+                    # does, and the scenario's Rust test can then fail on the identical bytes.
+                    last_shot = {"data": None, "log": 0}
 
                     def shot(name):
                         path = out / f"{name}.png"
-                        time.sleep(0.05 * PACE)
-                        sway.capture(path)
+                        deadline = time.monotonic() + 5.0
+                        while True:
+                            time.sleep(0.05 * PACE)
+                            sway.capture(path)
+                            data = path.read_bytes()
+                            changed = last_shot["data"] is None or data != last_shot["data"]
+                            grew = log_size(app_log) != last_shot["log"]
+                            if changed or not grew or time.monotonic() >= deadline:
+                                if not changed and grew:
+                                    print(
+                                        f"warning: {name} kept the previous frame after a logged "
+                                        "action; see the app log",
+                                        flush=True,
+                                    )
+                                break
+                            time.sleep(0.4 * PACE)
+                        last_shot["data"] = data
+                        last_shot["log"] = log_size(app_log)
                         entry = {"name": name, "path": str(path),
                                  "colours": wayland.colour_count(path, identify),
                                  "bytes": path.stat().st_size}

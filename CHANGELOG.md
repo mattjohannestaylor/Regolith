@@ -699,6 +699,24 @@ be checked against them.
   with a muted `Note · Links · Linked notes` header, so the degree number and neighbour list have
   names; and its rows container no longer reuses the List button's `graph-list` element id. The first
   row moved from y 298 to 240 and the measured XTEST click moved with it. (REQ-GRPH-5, REQ-WIN-5.)
+- Decision D217 (agent, 2026-12-03): an XTEST capture is not accepted while the frame is stale. In
+  the eighth gate's `graph-list-row` scenario the app logged `graph list view` and answered a row
+  click at y 240, but `grim` wrote the map frame into every capture until the note opened: the log
+  assertions passed while `list-shown.png` and `graph-row.png` showed the wrong state. `shot` now
+  re-captures while the app log has grown but the picture is byte-identical, up to 5 s, and prints a
+  warning instead of pretending the evidence is current. `graph_list_rows_are_clickable` also
+  requires the list frame to differ from the map frame and the row-click frame from the list. The
+  targeted graph scenarios pass and show the labelled list (`Logs/20261203-170633/`). (REQ-QC-4,
+  REQ-GRPH-5.)
+
+**Verification result 2026-12-03, final run (agent).** `cargo xtask verify` passed on the clean tree at
+`2671548` (0 changed paths): `overall: PASS`, complete, all 18 steps, **1540 passed, 4 pending stubs, 0
+real failures, 0 build errors**; XTEST **74/74** and Wayland 1/1. Report and screenshots:
+`Logs/20261203-163223/`. This is the record for the tree carrying D214–D216, the three generated PDF
+content fixtures with the retired `req_pdf_1` stub, the OCR result wait and the labelled graph list.
+The fourth-run block below remains the record for the palette/menu/OCR-marker tree; the fifth and
+sixth runs each failed one XTEST test for the timing reasons described under D213 and D216, and their
+fixes are in this final run.
 
 **Verification result 2026-12-03, fourth run (agent).** `cargo xtask verify` passed on the clean tree at `2927ce8`
 (0 changed paths): `overall: PASS`, complete, **1537 passed, 5 pending stubs, 0 real failures, 0 build errors**;

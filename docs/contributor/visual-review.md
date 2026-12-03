@@ -138,6 +138,15 @@ text stayed on non-editor surfaces, and a refused history still offered its rest
     the preview belongs to the map only, the list starts with `Note · Links · Linked notes` in muted
     text, and the rows container is `graph-list-rows`. The first row moved from y 298 to 240 and the
     scenario's measured click moved with it.
+19. **One capture recorded a frame the app had already left.** The eighth gate's `graph-list-row`
+    screenshots `list-view.png`, `list-shown.png` and `graph-row.png` were byte-identical to the map
+    although the app log recorded the list view and the row click, which opened `Welcome.md`; only
+    the next capture showed that note. The functional assertions passed, so nothing failed, but the
+    pictures did not show the state they claimed (`Logs/20261203-163223/x11-screenshots-graph-list-row/`).
+    Fixed in the harness: `shot` re-captures while the log has grown and the image has not changed,
+    with a 5 s ceiling and a warning; the graph-list test now fails if the list and row-click frames
+    equal the preceding state. The targeted rerun shows the labelled list and the opened note
+    (`Logs/20261203-170633/`).
 
 ## What is still open for D155
 

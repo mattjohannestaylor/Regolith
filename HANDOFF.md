@@ -41,8 +41,9 @@ on non-editor tabs, dark-on-dark PDF page edges and a ~2:1 editor placeholder. T
 passed **74/74** on this palette (`Logs/20261203-125419/`). Two full gates then failed one XTEST test
 each, both fixed rather than explained away: the fifth run's conflict choice clicked before the bar
 appeared (fixed by saving explicitly in the scenario), and the sixth run's OCR result arrived after a
-fixed 12 s sleep (fixed by a new `waitlog` action). The seventh full gate is the record for the tree
-that contains those fixes plus D214–D216.
+fixed 12 s sleep (fixed by a new `waitlog` action). The eighth full gate, on `2671548`, is the final
+record: `overall: PASS`, **1540 passed, 4 pending stubs, 0 real failures, 0 build errors**, XTEST
+**74/74**, Wayland 1/1 (`Logs/20261203-163223/verification.md`).
 
 **2026-12-03 D214–D216 (agent):** the control inventory now follows the element chain, so the menu
 bar, overlay rows, all 55 formatting buttons, sidebar file rows, graph nodes, tab titles, canvas
@@ -128,11 +129,11 @@ their "What to do next" and "Open items" sections describe older states and are 
   passed, 6 pending stubs, 0 real failures, 0 build errors with every other check green. Evidence is in
   `Logs/review/features/offline-ipc/d192-final/`. D194 then made the startup note deterministic in every captured
   vault (the source vault's mutable layout file had opened the wrong note in four scenarios). Nothing has been pushed.
-- The five pending stubs need resources this container cannot supply: `req_ocr_2` (accented French and German; the
+- The four pending stubs need resources this container cannot supply: `req_ocr_2` (accented French and German; the
   English fixture and the `ocrs` models are real here), `req_img_4` (a text annotation and Replace snapshot; the
-  other annotation tools have goldens), `req_pdf_1` (math-heavy, CJK and large PDFs; the PDFium corpus and the
-  Poppler comparison are real), `req_vlt_8` (a sanitized real vault), `req_win_11` (Windows 11). They are documented
-  in `docs/contributor/feature_inventory.md`.
+  other annotation tools have goldens), `req_vlt_8` (case-insensitive and long-path behaviour on real Windows and
+  macOS), `req_win_11` (Windows 11). `req_pdf_1` was retired in D215 once generated math, CJK and 400-page
+  fixtures ran in the gate. They are documented in `docs/contributor/feature_inventory.md`.
 
 **What is left for the owner, in order:**
 

@@ -1897,6 +1897,26 @@ fn graph_list_rows_are_clickable() {
         &["row clicked ", "Graph tab became a note"],
         &["list-shown.png", "graph-row.png"],
     );
+    // The eighth gate's XTEST passed on the log markers while its captures were byte-identical to
+    // the map: grim had recorded a frame the app had already left. The log proves the action, but
+    // the picture is the visual evidence, so require the two state changes to be visible.
+    let dir = out_dir().with_file_name("x11-screenshots-graph-list-row");
+    let read = |name: &str| {
+        let path = dir.join(name);
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        assert!(bytes.len() > 2000, "{} is nearly blank", path.display());
+        bytes
+    };
+    assert_ne!(
+        read("graph-canvas.png"),
+        read("list-shown.png"),
+        "the List click logged its action but the captured frame is still the map"
+    );
+    assert_ne!(
+        read("list-shown.png"),
+        read("graph-row.png"),
+        "the row click logged its action but the captured frame is still the list"
+    );
 }
 
 #[test]

@@ -9,7 +9,7 @@ its surfaces include a live-preview note editor, the graph, PDF and attachment t
 settings, trash, backlinks/tags/tasks, templates, properties and query cards. The window and its
 toolbar/menus are checked with an XTEST harness that drives the real app and keeps screenshots and
 app logs under `Logs/`. Work is still in progress: the remaining items of the fix ticket
-(`/workspace/UNFINISHED_WORK.md`) and five deliberately failing acceptance stubs are tracked in
+(`/workspace/UNFINISHED_WORK.md`) and four deliberately failing acceptance stubs are tracked in
 `progress.md`. **Do not treat the GUI as accepted until the owner has reviewed the evidence and
 signed off.** Historical "there is no application yet" wording in older documents is stale.
 

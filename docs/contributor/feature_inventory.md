@@ -37,7 +37,7 @@ is a test in `crates/app-ui/tests/x11_capture.rs` that drives the real window.
 | 28 | Settings completeness | PARTIAL | Autosave interval and trash retention are exposed and persist. D152 withdrew the fixed speed/memory budgets, so they are no longer a promised setting. D213 removed the individual-colour and light/high-contrast controls: the app is dark only, and a token file can replace the built-in theme. The read-only editor view is the remaining scope (D149). |
 | 29 | Multi-window behaviour | STUB | Shared watcher/index logic is unit-tested; memory budgets, mixed-scale monitors, layout round-trip on a real desktop and `REQ-WIN-10`/`11` remain stubs. |
 | 30 | Release readiness | PARTIAL | Truthful `README.md`, `.github/workflows/ci.yml`, user/contributor docs and a passing Linux packaging checker are in place. Package installation on real package managers and a green hosted CI run are not done here. |
-| 31 | Performance/corpora/platform | PARTIAL | The six withdrawn-budget stubs became real measurement tests with no thresholds (D176). `REQ-PDF-1`, `REQ-VLT-8` and the reference corpora plus macOS/Windows CI still need resources this container cannot supply. |
+| 31 | Performance/corpora/platform | PARTIAL | The six withdrawn-budget stubs became real measurement tests with no thresholds (D176). `REQ-PDF-1` is now done with generated math, CJK and 400-page fixtures (D215); `REQ-VLT-8` and the reference corpora plus macOS/Windows CI still need resources this container cannot supply. |
 
 ## Scope added by the owner's 2026-11-24 decisions (D145–D167)
 
