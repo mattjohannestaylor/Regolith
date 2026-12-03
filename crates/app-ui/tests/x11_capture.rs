@@ -99,6 +99,29 @@ const SCENARIOS: &[&str] = &[
 
 static BATCH: OnceLock<Result<(), String>> = OnceLock::new();
 
+/// The two OCR model files: the `REGOLITH_OCR_*` paths, or the folder
+/// `scripts/fetch_ocr_models.py` installs them into when those variables are unset. The app looks in
+/// both places; the XTEST harness clears `XDG_STATE_HOME` for its scratch vault, so it passes the
+/// paths explicitly instead.
+fn ocr_models() -> Option<(PathBuf, PathBuf)> {
+    if let (Some(det), Some(rec)) = (
+        std::env::var_os("REGOLITH_OCR_DET"),
+        std::env::var_os("REGOLITH_OCR_REC"),
+    ) {
+        return Some((PathBuf::from(det), PathBuf::from(rec)));
+    }
+    let state = match std::env::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => PathBuf::from(std::env::var_os("HOME")?)
+            .join(".local")
+            .join("state"),
+    };
+    let models = state.join("regolith").join("models");
+    let det = models.join("text-detection.onnx");
+    let rec = models.join("text-recognition.onnx");
+    (det.is_file() && rec.is_file()).then_some((det, rec))
+}
+
 /// Run every scenario once, on the first call. Each `#[test]` still checks its own screenshots and
 /// app-log markers, but they share the single harness run instead of spawning 58 processes.
 fn ensure_batch() {
@@ -132,6 +155,10 @@ fn ensure_batch() {
             ]);
             if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
                 command.env("XDOTOOL_BIN", xdotool);
+            }
+            if let Some((det, rec)) = ocr_models() {
+                command.env("REGOLITH_OCR_DET", det);
+                command.env("REGOLITH_OCR_REC", rec);
             }
             if let Ok(pdfium) = std::env::var("REGOLITH_PDFIUM") {
                 command.env("REGOLITH_PDFIUM", pdfium);
@@ -542,14 +569,13 @@ fn ocr_reads_a_text_fixture_into_a_visible_tab() {
         app.is_file(),
         "build the window binary first (see the test above)"
     );
-    // This is an opt-in test: the real `ocrs` models are not part of the repository and are not
-    // installed in this container. Without them print NOT RUN and leave; with them, every assertion
-    // below still runs unchanged. A missing model is never reported as a pass.
-    if std::env::var_os("REGOLITH_OCR_DET").is_none()
-        || std::env::var_os("REGOLITH_OCR_REC").is_none()
-    {
+    // This is an opt-in test only in the sense that the real `ocrs` models are 12 MB of CC-BY-SA data
+    // and are not in the repository. `scripts/fetch_ocr_models.py` installs them; with them present
+    // every assertion below runs, and without them the test says NOT RUN instead of passing.
+    if ocr_models().is_none() {
         println!(
-            "NOT RUN: set REGOLITH_OCR_DET and REGOLITH_OCR_REC to the ocrs .rten model paths"
+            "NOT RUN: install the ocrs models with `python3 scripts/fetch_ocr_models.py`, or set \
+             REGOLITH_OCR_DET and REGOLITH_OCR_REC to their paths"
         );
         return;
     }
@@ -2177,9 +2203,10 @@ fn conflict_bar_choices_resolve_the_note() {
     run_scenario(
         "conflict",
         &[
-            "conflict    resolved with Overwrite",
-            "conflict    resolved with Reload",
-            "conflict    resolved with SaveCopy",
+            // The log pads a short category name with nothing, so `conflict` is followed by one space.
+            "conflict resolved with Overwrite",
+            "conflict resolved with Reload",
+            "conflict resolved with SaveCopy",
         ],
         &[
             "conflict-bar.png",

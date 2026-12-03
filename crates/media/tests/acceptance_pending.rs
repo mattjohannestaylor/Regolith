@@ -8,17 +8,9 @@
 use regolith_markdown_testkit::acceptance::pending;
 
 #[test]
-fn req_draw_1_svg_renders_match_golden_images() {
-    pending(
-        "REQ-DRAW-1",
-        r##"SVG renders through resvg to golden images. Needs the renderer; detection of SVG and draw.io SVG is tested in acceptance.rs."##,
-    );
-}
-
-#[test]
-fn req_img_4_annotation_tools_and_free_rotation_match_golden_images() {
+fn req_img_4_text_annotation_matches_a_golden_image() {
     pending(
         "REQ-IMG-4",
-        r##"Image editor: free rotation, arrow, line, rectangle, ellipse, text, pen, highlighter, blur or pixelate and numbered markers match golden images; replace takes a snapshot. The exact pixel operations (crop, quarter turns, flips, resize) are tested in acceptance.rs."##,
+        r##"PARTLY DONE: the golden-image clause is met for every annotation tool the editor has. `req_img_4_editor_annotations_are_pixel_stable` renders a scene with a rectangle, an ellipse, a line, a pen stroke, a highlighter, a blur, a pixelate and a numbered marker against `tests/golden/img/editor_annotations_v2.png`, and `req_img_4_free_rotation_is_pixel_stable` compares free rotation with `tests/golden/img/free_rotation_30.png`; both pass with `CI=1`, so a missing golden is not mistaken for a match. The SVGs' golden is `tests/golden/svg/shapes_160x120.png`. NOT DONE: the text annotation (it needs an outline font; the bundled editor fonts arrived, but no text annotation is drawn yet) and "replace takes a snapshot". An arrow tool is not in the `Annotation` enum; the editor's Line is the straight stroke that exists. To close this stub: draw text on an image, add its golden, and assert a Replace writes the snapshot first. (§ of `ARCHITECTURE_AND_DESIGN.md`: REQ-IMG-4, D89.)"##,
     );
 }

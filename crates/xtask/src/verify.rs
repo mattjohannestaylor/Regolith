@@ -173,8 +173,7 @@ impl Harness {
             Status::Fail
         };
         let note = if informational && code == 101 {
-            "exit 101 is expected for the six pending stubs; test_summary.py is the gate"
-                .to_string()
+            "exit 101 is expected for the pending stubs; test_summary.py is the gate".to_string()
         } else {
             String::new()
         };
@@ -477,6 +476,30 @@ pub fn run(args: &[String]) -> ExitCode {
         &[],
         false,
     );
+    if pdfium.is_some() {
+        // The shipped backend over PDFium's own 242-file corpus, plus a pixel comparison with Poppler
+        // where Poppler is installed. The workspace tests run it only with --all-features, and the
+        // release gate must exercise the backend the release actually ships.
+        harness.run_step(
+            "PDFium corpus",
+            cmd(&[
+                "cargo",
+                "test",
+                "-p",
+                "regolith-markdown-pdf-core",
+                "--features",
+                "pdfium",
+                "--test",
+                "pdfium_corpus",
+                "--",
+                "--nocapture",
+            ]),
+            &[],
+            false,
+        );
+    } else {
+        harness.skip("PDFium corpus", "blocked by the PDFium preflight");
+    }
     if let Ok(text) = fs::read_to_string(&summary_log) {
         harness.summary_line = text
             .lines()

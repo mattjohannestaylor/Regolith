@@ -55,12 +55,22 @@ cargo xtask logged cargo check --workspace --all-features
 cargo xtask logged python3 scripts/check_arch.py
 cargo xtask logged scripts/check-licenses.sh
 cargo xtask logged cargo test -p regolith-markdown-app-ui --all-features --test screenshots -- --nocapture
+cargo xtask logged cargo test -p regolith-markdown-pdf-core --features pdfium --test pdfium_corpus -- --nocapture
 cargo xtask logged python3 scripts/check_ui_coverage.py
 cargo xtask logged python3 packaging/linux/check_packages.py
 cargo xtask logged python3 scripts/test_summary.py
 python3 scripts/test_test_summary.py
 python3 -m unittest discover -s scripts -p 'test_*.py'
 ```
+
+The PDFium corpus step (`crates/pdf-core/tests/pdfium_corpus.rs`) opens and draws every file in
+`fixtures/pdf-corpus` with the shipped backend and compares a representative set with Poppler's
+`pdftoppm` (that half prints NOT RUN when `pdftoppm` is absent). It needs `libpdfium.so` like the
+window does; `verify` skips it only when the PDFium preflight failed.
+
+The OCR tests run for real when the `ocrs` models are installed: `python3 scripts/fetch_ocr_models.py`
+puts them in the app's model folder (about 12 MB, CC-BY-SA-4.0, not in the repository). Without them
+those tests print NOT RUN and the OCR stub stays; they never report a pass.
 
 `scripts/check_ui_coverage.py` is the completeness gate for the real-window suite: the Python and
 Rust scenario lists must match, every scenario must be referenced by a test assertion, and every

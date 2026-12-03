@@ -24,8 +24,8 @@ is a test in `crates/app-ui/tests/x11_capture.rs` that drives the real window.
 | 15 | Daily + weekly notes | DONE | ISO-week pure helper, `open_weekly_note`, Note menu and keys; XTEST `daily_and_weekly_notes_open_dated_documents` |
 | 16 | Cross-vault links | DONE (D172) | The `alias:Note` registry and browser are removed. An ordinary Markdown link to a file on disk opens a read-only linked-note tab; XTEST `cross_vault_links_open_a_note_from_another_vault` clicks a real link. `scripts/migrate_cross_vault_links.py` converts old alias links on request, with a dry run and backups. |
 | 17 | PDF editing | DONE | Full edit contract in `pdf-core`, with **1-based edit pages** throughout (D180); a grouped toolbar (direct buttons, sub-buttons and small dropdowns, D171) reaches all 14 commands; a form-field panel writes real values (D170). Edits invalidate every cached bitmap. XTESTs `every_pdf_edit_button_is_reachable_by_mouse` and `pdf_form_fields_are_edited_and_saved` pass with screenshots and logs; the XTEST now fails on any unexpected edit failure and the real-PDFium tests check the page convention and the single-annotation case. |
-| 18 | Image editor tools | DONE (basic) | `TabView::ImageEditor` drives the real `media::EditSession` (rotate free ±15°, flip, resize, line/rect/ellipse/pen/highlighter/blur/pixelate/marker, undo/redo, save a copy) from a visible tab reached by **Edit image** on a PNG attachment. XTEST `image_editor_applies_real_pixel_operations`; `line-drawn.png` shows a green annotation on the rotated swatch. The golden-image clause (`req_img_4`) still needs the owner's reference images. |
-| 19 | OCR of images/PDFs | DONE (basic) | The real `ocrs` engine (with `.rten` model paths in `settings.toml`, with `REGOLITH_OCR_DET`/`REC` as fallbacks — there is no file picker on the Settings page) is wired into an **Extract text (OCR)** button and a result tab. Verified: a known fixture reads back as `REGOLITH OCR TEST` (`Logs/ocrcap2-061551/x11-screenshots/ocr-result.png`); XTEST `ocr_reads_a_text_fixture_into_a_visible_tab`. The `req_ocr_2` recall corpus (accented French/German) still needs multilingual models; `req_ocr_3` is now a real queue-throughput measurement with no budget (D176). |
+| 18 | Image editor tools | DONE (basic) | `TabView::ImageEditor` drives the real `media::EditSession` (rotate free ±15°, flip, resize, line/rect/ellipse/pen/highlighter/blur/pixelate/marker, undo/redo, save a copy) from a visible tab reached by **Edit image** on a PNG attachment. XTEST `image_editor_applies_real_pixel_operations`; `line-drawn.png` shows a green annotation on the rotated swatch. The golden-image clause (`req_img_4`) is met for every tool that exists, by goldens the tests generate and commit themselves (`crates/media/tests/golden/`), checked with `CI=1`. A text annotation and "replace takes a snapshot" are still missing. |
+| 19 | OCR of images/PDFs | DONE (basic) | The real `ocrs` engine is wired into an **Extract text (OCR)** button and a result tab. The models are installed with `scripts/fetch_ocr_models.py`, which puts them in the app's default model folder (`.rten`/`.onnx` paths in `settings.toml` or `REGOLITH_OCR_DET`/`REC` still override it; there is no file picker on the Settings page). Verified in this container: `fixtures/ocr/hello.gray` reads back exactly as `REGOLITH OCR TEST` (extract acceptance test and the XTEST `ocr_reads_a_text_fixture_into_a_visible_tab`, both real tests with the models installed). The `req_ocr_2` recall corpus (accented French/German) still needs multilingual models; `req_ocr_3` is now a real queue-throughput measurement with no budget (D176). |
 | 20 | Mermaid/SVG display | DONE | Mermaid fences rendered to sanitized SVG cards; XTEST `mermaid_fences_are_drawn_as_vector_cards`, acceptance `req_dgm_1_a_mermaid_fence_is_drawn_as_a_vector_card` |
 | 21 | Backlinks panel | DONE | `ctrl-alt-k`; XTEST `navigation_panels_show_real_vault_data` |
 | 22 | Tags pane | DONE | `ctrl-alt-l`; same XTEST |
@@ -61,10 +61,13 @@ These are not in the original 31-item ticket. They are tracked in `progress.md` 
 ## Summary
 
 - **Visible, tested in the window:** 1–14, 15, 16, 18, 19, 20–26 (26 items), plus D148 output, D149–D151, D159, D160, D163 and the D164 native editor.
-- **Partially delivered:** 27, 28, 30 and the reference-corpus clauses of 31 — they need a real desktop, hosted CI or reference corpora. All nine queued owner decisions are closed (D170–D178).
+- **Partially delivered:** 27, 28, 30 and the reference-corpus clauses of 31 — they need a real desktop or hosted CI. Reference renders of the PDF corpus are now in the gate (PDFium vs Poppler); math, CJK and large PDF fixtures are still missing. All nine queued owner decisions are closed (D170–D178).
 - **Not implemented:** none of 12–19 remain wholly unimplemented.
-- **Deliberately failing stubs still kept (six, not weakened):** `req_ocr_2`, `req_draw_1`, `req_img_4`,
-  `req_pdf_1`, `req_vlt_8`, `req_win_11`. The six budget stubs were replaced by real measurement tests
+- **Deliberately failing stubs still kept (five, not weakened):** `req_ocr_2` (accented languages only;
+  English reads exactly), `req_img_4` (text annotation and Replace snapshot only), `req_pdf_1`
+  (math-heavy, CJK and large corpus files only; the PDFium corpus sweep and the Poppler comparison
+  are real tests in the gate), `req_vlt_8`, `req_win_11`. `req_draw_1` was retired 2026-12-03: its SVG golden exists, matches with
+  `CI=1`, and the eye check agrees with the README. The six budget stubs were replaced by real measurement tests
   (D176); `req_pdf_2` and `req_dgm_1` were retired earlier when their clauses were implemented.
 
 The GUI is **not** review-ready (D155): the owner has not done the whole-app visual pass, the partial items
@@ -73,8 +76,8 @@ possible code and GUI evidence is in place: `Logs/review/features/commitmono/` h
 verification block for D181 (1411 passed, 6 pending stubs, 0 real failures, 0 build errors) and the complete
 serialized real-window suite (67 passed, 0 failed) with CommitMono. Two earlier full runs each lost two transient
 XTEST clicks (different tests); every failed test passed on immediate targeted rerun, and the harness now separates
-press/release edges. The final full suite is clean. OCR prints `NOT RUN` because the opt-in `ocrs` models are not
-installed.
+press/release edges. The final full suite is clean. The OCR tests run for real when `scripts/fetch_ocr_models.py` has installed the models (they print
+`NOT RUN` only when the models are absent, never a pass).
 The D180 audit added
 tests for previously unclicked controls and found and fixed real defects: 1-based PDF edit pages, a PDF XTEST that
 read failures as successes, an inert graph Local button, inert overlay rows, duplicate/stale tabs, fixed-path

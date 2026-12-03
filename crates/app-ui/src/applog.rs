@@ -98,6 +98,12 @@ pub fn user_settings_path() -> Option<PathBuf> {
     state_dir().map(|d| d.join("settings.toml"))
 }
 
+/// The folder for optional data files the app looks for by itself, currently the OCR models. It is separate
+/// from the settings file so that `scripts/fetch_ocr_models.py` can fill it without editing settings.
+pub fn models_dir() -> Option<PathBuf> {
+    state_dir().map(|d| d.join("models"))
+}
+
 /// The folder the logs go to when nothing else is said.
 pub fn default_log_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("REGOLITH_LOG_DIR").filter(|d| !d.is_empty()) {

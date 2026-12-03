@@ -45,12 +45,25 @@ pub struct OcrSettings {
     pub recognition: Option<std::path::PathBuf>,
 }
 
-/// Read the OCR settings; a missing or unparsable file is an empty configuration.
+/// A model in the state folder's `models/` directory, when that file exists. `None` otherwise, so the
+/// caller can report the path the person configured rather than a path that is not there.
+fn installed_model(name: &str) -> Option<std::path::PathBuf> {
+    let path = crate::applog::models_dir()?.join(name);
+    path.is_file().then_some(path)
+}
+
+/// Read the OCR settings; a missing or unparsable file is an empty configuration. The lookup order for a
+/// model is `REGOLITH_OCR_*`, then `settings.toml`, then the file `scripts/fetch_ocr_models.py` installs in
+/// the state folder's `models/` directory, so OCR works after the fetch without any settings edit.
 pub fn ocr_settings() -> OcrSettings {
     let mut out = OcrSettings {
         enabled: false,
-        detection: std::env::var_os("REGOLITH_OCR_DET").map(std::path::PathBuf::from),
-        recognition: std::env::var_os("REGOLITH_OCR_REC").map(std::path::PathBuf::from),
+        detection: std::env::var_os("REGOLITH_OCR_DET")
+            .map(std::path::PathBuf::from)
+            .or_else(|| installed_model("text-detection.onnx")),
+        recognition: std::env::var_os("REGOLITH_OCR_REC")
+            .map(std::path::PathBuf::from)
+            .or_else(|| installed_model("text-recognition.onnx")),
     };
     let Some(path) = user_settings_path() else {
         return out;

@@ -490,17 +490,36 @@ fn req_ocr_2_missing_models_are_named_before_any_text_is_read() {
     }
 }
 
-#[test]
-fn req_ocr_2_harness_reads_fixture_text_when_models_are_given() {
-    // Harness: set REGOLITH_OCR_DET and REGOLITH_OCR_REC to the .rten files to run it. Without them it reports
-    // that it was skipped, and the owner's run with the models is the evidence. The stub for REQ-OCR-2 stays
-    // pending until that run has been done and recorded in CHANGELOG.md.
-    let (Some(det), Some(rec)) = (
+/// The two OCR models: `REGOLITH_OCR_*` when set, otherwise the folder
+/// `scripts/fetch_ocr_models.py` installs them into (`$XDG_STATE_HOME/regolith/models` or
+/// `~/.local/state/regolith/models`). The app reads the same two places.
+fn ocr_models() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    if let (Some(det), Some(rec)) = (
         std::env::var_os("REGOLITH_OCR_DET"),
         std::env::var_os("REGOLITH_OCR_REC"),
-    ) else {
+    ) {
+        return Some((det.into(), rec.into()));
+    }
+    let state = match std::env::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()) {
+        Some(dir) => std::path::PathBuf::from(dir),
+        None => std::path::PathBuf::from(std::env::var_os("HOME")?)
+            .join(".local")
+            .join("state"),
+    };
+    let models = state.join("regolith").join("models");
+    let det = models.join("text-detection.onnx");
+    let rec = models.join("text-recognition.onnx");
+    (det.is_file() && rec.is_file()).then_some((det, rec))
+}
+
+#[test]
+fn req_ocr_2_harness_reads_fixture_text_when_models_are_given() {
+    // The models are 12 MB of CC-BY-SA data, so they are not in the repository:
+    // `python3 scripts/fetch_ocr_models.py` installs them. Without them this test reports that it was
+    // skipped, never that it passed.
+    let Some((det, rec)) = ocr_models() else {
         println!(
-            "REQ-OCR-2 harness skipped: set REGOLITH_OCR_DET and REGOLITH_OCR_REC to the .rten models"
+            "REQ-OCR-2 harness skipped: install the models with `python3 scripts/fetch_ocr_models.py`"
         );
         return;
     };
