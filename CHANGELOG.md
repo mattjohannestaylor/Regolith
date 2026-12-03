@@ -663,6 +663,12 @@ be checked against them.
   note opened behind the pane and the centre went blank. The headless page captures are always
   `<note>.dark.png` (D213 removed the light frame) and the screenshot test now looks for that name.
   (REQ-WIN-5, REQ-GRPH-5, REQ-VIS-5.)
+- Capture-review follow-ups (agent, 2026-12-03): closing a vault now bumps the file-list version, so
+  the sidebar cannot keep drawing the closed vault's tree; an editor-mode label is shown only on a
+  note tab, not on Settings, History, Canvas and the other single-surface tabs; the version-history
+  restore button is drawn only once a version is selected; and the conflict scenario saves
+  explicitly, so the warning bar is in its capture and its three choices are clicked against the
+  visible bar instead of racing autosave. (REQ-WIN-1, REQ-WIN-5, REQ-VIS-5.)
 
 **Verification result 2026-12-03, fourth run (agent).** `cargo xtask verify` passed on the clean tree at `2927ce8`
 (0 changed paths): `overall: PASS`, complete, **1537 passed, 5 pending stubs, 0 real failures, 0 build errors**;

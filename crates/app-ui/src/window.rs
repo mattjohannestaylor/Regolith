@@ -4135,7 +4135,7 @@ impl RootView {
             .flex_col()
             .gap_3()
             .child(div().text_size(px(18.)).child(title))
-            .child(
+            .children(selected.then(|| {
                 div()
                     .id("history-restore")
                     .px(px(12.))
@@ -4143,11 +4143,11 @@ impl RootView {
                     // Wide enough that "Restore this version" stays on one line.
                     .w(px(180.))
                     .border_1()
-                    .border_color(rgb(if selected { p.accent } else { p.border }))
+                    .border_color(rgb(p.accent))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _window, cx| this.restore_history(cx)))
-                    .child(self.msg("history.restore")),
-            )
+                    .child(self.msg("history.restore"))
+            }))
             .child(
                 div()
                     .p_3()
@@ -11192,6 +11192,9 @@ impl RootView {
         self.session_id = None;
         self.vault_root = PathBuf::new();
         self.files.clear();
+        // The tree rows are cached by file-list version. Clearing the list without a bump left the
+        // empty window drawing the closed vault's files (found by the empty-state capture).
+        self.files_version = self.files_version.wrapping_add(1);
         self.tree = FileTreeState::default();
         self.tabs = TabList::new();
         self.add_tab(window, cx);
@@ -12268,6 +12271,14 @@ impl RootView {
             });
         if stale {
             let rows = Arc::new(self.tree.rows(&self.files));
+            // A rebuilt empty tree is the observable proof that a closed vault's rows are gone; the
+            // version bump in close_vault is what makes this branch run.
+            if self.files.is_empty() && self.tree_rows_cache.is_some() {
+                self.log.event(
+                    "tree",
+                    &format!("{} rows: the file list is empty", rows.len()),
+                );
+            }
             self.tree_rows_cache = Some((self.files_version, self.tree.clone(), rows));
         }
         self.tree_rows_cache
@@ -12275,6 +12286,23 @@ impl RootView {
             .expect("the tree rows were just built")
             .2
             .clone()
+    }
+
+    /// The left side of the status bar: the last action. An editor mode belongs to a note tab, so it
+    /// is not carried onto a graph, panel or other single-surface tab (found by the dark captures:
+    /// Settings, History and Canvas all still said "Live preview").
+    fn status_line(&self) -> String {
+        if self.tab().view != TabView::Note {
+            let modes = [
+                self.msg("status.mode_live_preview"),
+                self.msg("status.mode_source"),
+                self.msg("status.mode_reading"),
+            ];
+            if modes.iter().any(|mode| mode == &self.status) {
+                return String::new();
+            }
+        }
+        self.status.clone()
     }
 
     /// The status bar's right side: the line and column of the active note, or the name of a view
@@ -13019,7 +13047,7 @@ impl Render for RootView {
                             .bg(rgb(p.success))
                             .flex_none(),
                     )
-                    .child(div().flex_1().child(self.status.clone()))
+                    .child(div().flex_1().child(self.status_line()))
                     .child(match self.surface_label() {
                         Some(label) => label,
                         None => format!("Ln {line_no}, Col {col_no} · {} bytes", text.len()),

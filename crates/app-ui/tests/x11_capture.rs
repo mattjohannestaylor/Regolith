@@ -1106,6 +1106,11 @@ fn closing_a_vault_shows_the_empty_state() {
             .any(|log| log.contains("vault    closed: Ok(Closed { session_released: true })")),
         "the session was not released: {logs:?}"
     );
+    assert!(
+        logs.iter()
+            .any(|log| log.contains("tree     0 rows: the file list is empty")),
+        "the closed vault's file tree was still drawn: {logs:?}"
+    );
     assert!(out.join("empty-state.png").is_file());
 }
 

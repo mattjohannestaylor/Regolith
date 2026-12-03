@@ -766,6 +766,11 @@ SCENARIOS: dict[str, list[str]] = {
         "click:640,300=conflict-editor",
         "type:local change=conflict-typed",
         "write:Welcome.md|# Welcome\\n\\nChanged on disk.\\n=conflict-disk",
+        # The bar appears when a save meets the disk change, not when the file is written. Waiting for
+        # the autosave made the capture and the click race it (the second round's click missed the bar
+        # and the gate failed). Save explicitly after the watcher settles.
+        "wait:1=conflict-watch",
+        "key:ctrl+s=conflict-save",
         "wait:2=conflict-bar",
         # The bar wraps the message onto its own lines, so all three buttons stay on screen:
         # Keep my text, Use the file on disk, Save mine as a copy.
@@ -774,12 +779,16 @@ SCENARIOS: dict[str, list[str]] = {
         "click:640,300=conflict-editor-2",
         "type:second local change=conflict-typed-2",
         "write:Welcome.md|# Welcome\\n\\nChanged again on disk.\\n=conflict-disk-2",
+        "wait:1=conflict-watch-2",
+        "key:ctrl+s=conflict-save-2",
         "wait:2=conflict-bar-2",
         "click:768,221=take-theirs",
         "wait:1=theirs-taken",
         "click:640,300=conflict-editor-3",
         "type:third local change=conflict-typed-3",
         "write:Welcome.md|# Welcome\\n\\nChanged a third time.\\n=conflict-disk-3",
+        "wait:1=conflict-watch-3",
+        "key:ctrl+s=conflict-save-3",
         "wait:2=conflict-bar-3",
         "click:942,221=save-copy",
         "wait:1=copy-saved",
