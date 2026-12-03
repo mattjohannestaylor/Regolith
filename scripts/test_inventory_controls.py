@@ -16,6 +16,15 @@ pub fn bar() {
         .id("alpha")
         .on_click(cx.listener(|this, _, _, cx| this.alpha(cx)));
     div()
+        .id("long")
+        .on_mouse_move(cx.listener(|this, ev, _, cx| {
+            this.move_it(ev, cx);
+        }))
+        .on_click(cx.listener(|this, _, _, cx| this.long(cx)));
+    div()
+        .id("drag")
+        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.drag(cx)));
+    div()
         .id(format!("property-row-{i}"))
         .on_click(cx.listener(|this, _, _, cx| this.row(i, cx)));
     div()
@@ -60,7 +69,14 @@ SCENARIOS: dict[str, list[str]] = {
 RUST = """\
 #[test]
 fn clicks() {
-    for marker in ["alpha happened", "row happened", "pair happened", "pdf-edit happened"] {
+    for marker in [
+        "alpha happened",
+        "long happened",
+        "drag happened",
+        "row happened",
+        "pair happened",
+        "pdf-edit happened",
+    ] {
         assert!(logs.contains(marker));
     }
     let _ = ("img-one happened", "pdf toolbar Page");
@@ -86,6 +102,8 @@ class ControlInventoryTests(unittest.TestCase):
     def mappings():
         return {
             "alpha": ("alpha", "alpha happened"),
+            "long": ("rows", "long happened"),
+            "drag": ("rows", "drag happened"),
             "property-row": ("rows", "row happened"),
             "pair": ("rows", "pair happened"),
             "img-one": ("alpha", "img-one happened"),
@@ -93,10 +111,19 @@ class ControlInventoryTests(unittest.TestCase):
             "pdf-tool": ("alpha", "pdf toolbar Page"),
         }
 
-    def test_ids_come_from_click_handlers_and_helper_call_sites(self):
+    def test_ids_come_from_mouse_handlers_and_helper_call_sites(self):
         self.assertEqual(
             inv.control_ids(self.root),
-            ["alpha", "img-one", "pair", "pdf-edit", "pdf-tool", "property-row"],
+            [
+                "alpha",
+                "drag",
+                "img-one",
+                "long",
+                "pair",
+                "pdf-edit",
+                "pdf-tool",
+                "property-row",
+            ],
         )
 
     def test_a_complete_map_passes(self):
@@ -110,6 +137,13 @@ class ControlInventoryTests(unittest.TestCase):
         with mock.patch.dict(inv.CONTROL_CLICKS, mapping, clear=True), \
                 mock.patch.dict(inv.CONTROL_NOT_RUN, {}, clear=True):
             self.assertEqual(inv.control_problems(self.root), ["UNMAPPED_CONTROL pair"])
+
+    def test_a_press_only_control_is_inventoried(self):
+        mapping = self.mappings()
+        del mapping["drag"]
+        with mock.patch.dict(inv.CONTROL_CLICKS, mapping, clear=True), \
+                mock.patch.dict(inv.CONTROL_NOT_RUN, {}, clear=True):
+            self.assertEqual(inv.control_problems(self.root), ["UNMAPPED_CONTROL drag"])
 
     def test_a_deleted_click_is_reported(self):
         (self.root / inv.SCENARIOS).write_text(

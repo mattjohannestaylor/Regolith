@@ -493,6 +493,11 @@ fn an_attachment_opens_in_its_own_tab() {
         .collect();
     assert!(
         logs.iter()
+            .any(|log| log.contains("click    file attachments/diagram.svg")),
+        "the sidebar row did not log its click: {logs:?}"
+    );
+    assert!(
+        logs.iter()
             .any(|log| log.contains("attachment opened attachments/diagram.svg")),
         "the attachment did not open in its own tab: {logs:?}"
     );

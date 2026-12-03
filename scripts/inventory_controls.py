@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""REQ-QC-4: every control in the window that has a click handler is tied to a real mouse click.
+"""REQ-QC-4: every control in the window that takes a mouse press is tied to a real mouse action.
 
 `window.rs` builds the window from elements whose `.id(...)` names the control. This script reads
 those ids out of the source (plus the ids the image toolbar passes to its `button` helper), and
@@ -11,6 +11,13 @@ requires every one of them to be either
 The marker is what makes the claim real: the scenario's log must contain it (check it against a run
 with `--logs <run dir>`), and `crates/app-ui/tests/x11_capture.rs` must assert it, so a click that
 stops reaching the control fails the gate instead of passing silently.
+
+A drag-only surface starts its gesture with `.on_mouse_down(...)` instead of `.on_click(...)`, but it
+is still a control and is inventoried the same way (C.6): the tab title that tears a tab into a
+window, a canvas card, the split divider, the unfocused pane and the Outline row whose right-click
+menu this suite drives. The handler may sit after a multi-line handler in the same element chain
+(`.on_mouse_move(...)` then `.on_click(...)`), so the scan follows the chain, not just the line above
+the handler.
 """
 
 from __future__ import annotations
@@ -37,13 +44,25 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "appearance-open-settings": ("appearance-all", "opened the settings page"),
     "save-button": ("save-button", "click    save button"),
     # --- menus and the quick actions ---------------------------------------------------------
+    "menu": ("menu-rows", "menu Edit"),
     "menu-item": ("menu-rows", "menu item menu.new_tab"),
     "context-item": ("context-actions", "click    context "),
+    # --- overlay result rows and the formatting row ------------------------------------------
+    "overlay-row": ("overlay-click", "clicked notes/Meeting notes.md"),
+    "format-button": ("formatting", "formatting "),
     # --- files, outline and tree rows --------------------------------------------------------
     "tree-chevron": ("tree-outline-clicks", "click    chevron "),
     "tree-folder": ("tree-outline-clicks", "click    folder "),
+    "tree-file": ("attachment", "click    file attachments/diagram.svg"),
     "outline-chevron": ("tree-outline-clicks", "outline fold "),
     "outline-text": ("tree-outline-clicks", "outline jump to "),
+    # Press-only surfaces (C.6). Each starts a gesture with `.on_mouse_down`; the scenario drags or
+    # presses it and the marker proves the press reached the control.
+    "outline-row": ("context-menu", "outline right-click"),
+    "tab-title": ("tabs-controls", "tear-off drag started"),
+    "pane-other": ("tabs-panes", "clicked the other pane"),
+    "split-divider": ("divider-drag", "started a divider drag"),
+    "canvas-card": ("canvas", "canvas   card moved"),
     # --- settings ---------------------------------------------------------------------------
     "settings-load-theme": ("theme-portal", "theme    loaded "),
     "settings-reset-theme": ("appearance-all", "reset to the built-in theme"),
@@ -95,6 +114,7 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "graph-filter-attachments": ("graph-controls", "attachments filter"),
     "graph-filter-unresolved": ("graph-controls", "unresolved filter"),
     "graph-filter-folder": ("graph-controls", "folder filter"),
+    "graph-node": ("graph-controls", "node pressed"),
     "graph-row": ("graph-list-row", "graph    row clicked "),
     # --- PDF viewer and toolbar -------------------------------------------------------------
     "pdf-rotate-page": ("pdf-edit", "rotated page 1 by 90"),
@@ -185,52 +205,65 @@ def _family(name: str) -> str:
     return name
 
 
+def _control_name(ident: str) -> str | None:
+    """The control family an `.id(...)` argument names, or None for a helper's parameter."""
+    literal = re.fullmatch(r'"([^"]+)"', ident)
+    if literal:
+        return literal.group(1)
+    formatted = re.search(r'format!\("([^"{]+)', ident)
+    if formatted:
+        return _family(formatted.group(1))
+    tuple_id = re.search(r'\(\s*"([^"]+)"', ident)
+    if tuple_id:
+        return _family(tuple_id.group(1))
+    return None
+
+
+def _has_mouse_handler(lines: list[str], start: int, indent: int) -> bool:
+    """True when the element chain opened at `start` takes a mouse press or click.
+
+    Handler bodies are indented deeper than the chain, and an inline `if`/closure keeps some lines
+    at the chain's indent, so only a line dedented below the chain ends it. A same-indent property
+    line keeps it going: `.on_mouse_move(...)` before `.on_click(...)` must not hide the click,
+    which the old line-above-the-handler scan did.
+    """
+    j = start
+    while j < len(lines):
+        raw = lines[j]
+        body = raw.strip()
+        if not body or body.startswith("//"):
+            j += 1
+            continue
+        depth = len(raw) - len(raw.lstrip())
+        if depth < indent:
+            return False
+        if depth == indent:
+            if body.startswith(".on_click(") or body.startswith(".on_mouse_down("):
+                return True
+            if body.startswith(".id("):
+                return False
+        j += 1
+    return False
+
+
 def control_ids(root: pathlib.Path = ROOT) -> list[str]:
-    """Every clickable control id in the window source, as sorted unique names."""
+    """Every clickable or pressable control id in the window source, as sorted unique names."""
     text = (root / WINDOW).read_text(encoding="utf-8")
     lines = text.splitlines()
     found: set[str] = set()
     for i, line in enumerate(lines):
-        match = re.match(r"^(\s*)\.on_click\(", line)
+        match = re.match(r"^(\s*)\.id\((.+)$", line)
         if not match:
             continue
-        indent = match.group(1)
-        ident = None
-        j = i - 1
-        while j >= 0:
-            prev = lines[j]
-            if not prev.strip() or prev.strip().startswith("//"):
-                j -= 1
-                continue
-            parts = re.match(r"^(\s*)(.*)$", prev)
-            if parts.group(1) != indent or not parts.group(2).startswith("."):
-                break
-            if ident is None and ".id(" in prev:
-                ident = prev.strip()
-                start = ident.index(".id(") + len(".id(")
-                ident = ident[start:]
-                if ident.endswith(")"):
-                    ident = ident[:-1]
-                ident = ident.strip()
-            j -= 1
-        if not ident:
+        indent = len(match.group(1))
+        ident = match.group(2).strip()
+        while ident.endswith(")") or ident.endswith(","):
+            ident = ident[:-1].rstrip()
+        name = _control_name(ident)
+        if name is None:
             continue  # a helper whose id is a parameter; its call sites are read below
-        literal = re.fullmatch(r'"([^"]+)"', ident)
-        if literal:
-            found.add(literal.group(1))
-            continue
-        formatted = re.search(r'format!\("([^"{]+)', ident)
-        if formatted:
-            found.add(_family(formatted.group(1)))
-            continue
-        tuple_id = re.search(r'\(\s*"([^"]+)"', ident)
-        if tuple_id:
-            found.add(_family(tuple_id.group(1)))
-            continue
-        # `id(id)` and `SharedString::from(format!(..))` helpers: the call site names the control.
-        shared = re.search(r'format!\("([^"{]+)', ident)
-        if shared:
-            found.add(_family(shared.group(1)))
+        if _has_mouse_handler(lines, i + 1, indent):
+            found.add(name)
     # The image toolbar builds its buttons with `button("img-...", ..)`; read those call sites.
     for match in re.finditer(r'button\(\s*\n?\s*"([^"]+)"', text):
         found.add(match.group(1))
