@@ -8251,33 +8251,62 @@ impl RootView {
         let Some(view) = self.graph.as_ref() else {
             return div().into_any_element();
         };
+        let p = self.palette;
         let rows: Vec<AnyElement> = list_view(&view.data)
             .into_iter()
             .enumerate()
             .map(|(i, row)| {
                 let id = row.id.clone();
+                let neighbors = row.neighbors.join(", ");
                 div()
                     .id(("graph-row", i))
                     .flex()
                     .flex_row()
+                    .items_center()
                     .gap_2()
                     .px(px(12.))
                     .py(px(3.))
+                    .w_full()
+                    .min_w(px(0.))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.log.event("graph", &format!("row clicked {}", id));
                         this.open_graph_node(&id, window, cx);
                     }))
-                    .child(div().flex_1().child(row.label.clone()))
-                    .child(div().child(row.degree.to_string()))
-                    .children(row.neighbors.iter().map(|n| div().child(n.clone())))
+                    // Each cell has a real width and elides: a row with many long linked paths
+                    // must not widen the pane past the window (D213 dark pass).
+                    .child(
+                        div()
+                            .w(px(200.))
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .text_ellipsis_middle()
+                            .child(row.label.clone()),
+                    )
+                    .child(
+                        div()
+                            .w(px(44.))
+                            .flex_none()
+                            .text_color(rgb(p.muted))
+                            .child(row.degree.to_string()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .whitespace_nowrap()
+                            .text_ellipsis_middle()
+                            .child(neighbors),
+                    )
                     .into_any_element()
             })
             .collect();
         div()
             .id("graph-list")
             .flex_1()
+            .min_w(px(0.))
             .overflow_y_scroll()
+            .overflow_x_hidden()
             .flex()
             .flex_col()
             .children(rows)
@@ -12584,6 +12613,7 @@ impl Render for RootView {
         };
         let focused = div()
             .flex_1()
+            .min_w(px(0.))
             .h_full()
             .flex()
             .flex_col()
