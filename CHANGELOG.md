@@ -669,6 +669,31 @@ be checked against them.
   restore button is drawn only once a version is selected; and the conflict scenario saves
   explicitly, so the warning bar is in its capture and its three choices are clicked against the
   visible bar instead of racing autosave. (REQ-WIN-1, REQ-WIN-5, REQ-VIS-5.)
+- Decision D214 (agent, 2026-12-03): the control inventory now follows the whole element chain, not
+  only the line above a handler. Ten real controls were outside REQ-QC-4: the top menu-bar labels,
+  overlay result rows, all 55 formatting buttons, sidebar file rows, graph nodes, tab titles, canvas
+  cards, the unfocused pane, the split divider and the Outline row whose right-click menu the suite
+  drives. A press-only surface (`.on_mouse_down` with no `.on_click`) is a control too, so C.6 is
+  closed by enumeration rather than an exception. The inventory now reports **110 controls**, each
+  with a named scenario and an app-log marker the Rust suite asserts; the only new assertion needed
+  was that the attachment scenario's sidebar row logs its own click. Checked against a real run:
+  every marker is present except the conflict line the fifth gate already exposed and that commit
+  fixed. (REQ-QC-4, C.6.)
+- Decision D215 (agent, 2026-12-03): the PDF corpus gains the three kinds REQ-PDF-1 still lacked, as
+  generated files rather than third-party documents: `math-formulae.pdf` (nine equations through
+  matplotlib mathtext), `cjk.pdf` (Chinese and Japanese paragraphs, Droid Sans Fallback embedded as
+  a subset, Apache-2.0) and `large-400-pages.pdf` (400 A4 pages of text and vector figures). They are
+  produced by `fixtures/pdf-corpus/generate-content-fixtures.py`, which is documentation and not a
+  build dependency; DejaVu's Bitstream Vera and Droid's Apache-2.0 notices are in
+  `FONT-NOTICES.txt`. PDFium opens and draws all three and the Poppler comparison passes on page 1
+  at 0.85, 0.68 and 0.93 mean channel difference (limit 5). The sweep is now 245 files, 214 draw and
+  31 fail with a stated reason; the hayro baseline is 215 and 30. With the last clause covered the
+  `req_pdf_1` pending stub is retired, bringing the stubs from five to four. (REQ-PDF-1.)
+- Decision D216 (agent, 2026-12-03): the OCR scenario waits for its result instead of sleeping. Loading
+  the two ONNX models and reading the fixture measured 11.2 s, against a 12 s sleep, so the sixth gate
+  missed the result and failed a test with no code change behind it. A new `waitlog:MARKER|TIMEOUT`
+  harness action polls the app log for the line the Rust test already asserts, with a 90 s ceiling and
+  a clear timeout; the targeted OCR test then passed in 19.6 s. (REQ-QC-4, REQ-OCR-1.)
 
 **Verification result 2026-12-03, fourth run (agent).** `cargo xtask verify` passed on the clean tree at `2927ce8`
 (0 changed paths): `overall: PASS`, complete, **1537 passed, 5 pending stubs, 0 real failures, 0 build errors**;

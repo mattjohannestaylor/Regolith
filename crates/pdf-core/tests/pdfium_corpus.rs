@@ -4,9 +4,9 @@
 //!
 //! * every corpus file opens and draws page 1, or fails with a stated reason, never a panic;
 //!   `pdfium-baseline.txt` records what each did, so a file that drew before and stops drawing fails;
-//! * a representative set (text, forms, annotations, a big table, a scanned photo, a linearised file)
-//!   is rendered at 72 dpi and compared with Poppler's `pdftoppm`, a reference renderer that is not
-//!   ours, with a pixel threshold.
+//! * a representative set (text, forms, annotations, a big table, a scanned photo, a linearised file,
+//!   generated math, generated CJK and a 400-page document) is rendered at 144 dpi and compared with
+//!   Poppler's `pdftoppm`, a reference renderer that is not ours, with a pixel threshold.
 //!
 //! Both need the PDFium library (`REGOLITH_PDFIUM` or the usual candidates) and the second needs
 //! `pdftoppm`; without them the test prints NOT RUN and returns, never that it passed. Run with
@@ -137,6 +137,10 @@ const REFERENCE_SET: &[&str] = &[
     "black.pdf",
     "click_form.pdf",
     "feature_linearized_loading.pdf",
+    // The generated content fixtures (SOURCES.md): math, CJK and a many-page document.
+    "math-formulae.pdf",
+    "cjk.pdf",
+    "large-400-pages.pdf",
 ];
 
 /// A binary PPM (P6) image: `width * height * 3` bytes after the header.

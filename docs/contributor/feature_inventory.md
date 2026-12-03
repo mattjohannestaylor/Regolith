@@ -61,14 +61,15 @@ These are not in the original 31-item ticket. They are tracked in `progress.md` 
 ## Summary
 
 - **Visible, tested in the window:** 1–14, 15, 16, 18, 19, 20–26 (26 items), plus D148 output, D149–D151, D159, D160, D163 and the D164 native editor.
-- **Partially delivered:** 27, 28, 30 and the reference-corpus clauses of 31 — they need a real desktop or hosted CI. Reference renders of the PDF corpus are now in the gate (PDFium vs Poppler); math, CJK and large PDF fixtures are still missing. All nine queued owner decisions are closed (D170–D178).
+- **Partially delivered:** 27, 28, 30 and the reference-corpus clauses of 31 — they need a real desktop or hosted CI. Reference renders of the PDF corpus are now in the gate (PDFium vs Poppler), and the math, CJK and large PDF fixtures are present (D215). All nine queued owner decisions are closed (D170–D178).
 - **Not implemented:** none of 12–19 remain wholly unimplemented.
-- **Deliberately failing stubs still kept (five, not weakened):** `req_ocr_2` (accented languages only;
-  English reads exactly), `req_img_4` (text annotation and Replace snapshot only), `req_pdf_1`
-  (math-heavy, CJK and large corpus files only; the PDFium corpus sweep and the Poppler comparison
-  are real tests in the gate), `req_vlt_8`, `req_win_11`. `req_draw_1` was retired 2026-12-03: its SVG golden exists, matches with
-  `CI=1`, and the eye check agrees with the README. The six budget stubs were replaced by real measurement tests
-  (D176); `req_pdf_2` and `req_dgm_1` were retired earlier when their clauses were implemented.
+- **Deliberately failing stubs still kept (four, not weakened):** `req_ocr_2` (accented languages only;
+  English reads exactly), `req_img_4` (text annotation and Replace snapshot only), `req_vlt_8`,
+  `req_win_11`. `req_draw_1` was retired 2026-12-03: its SVG golden exists, matches with
+  `CI=1`, and the eye check agrees with the README. `req_pdf_1` was retired the same day when the
+  math, CJK and 400-page fixtures landed with PDFium and Poppler evidence (D215). The six budget stubs
+  were replaced by real measurement tests (D176); `req_pdf_2` and `req_dgm_1` were retired earlier when
+  their clauses were implemented.
 
 The GUI is **not** review-ready (D155): the owner has not done the whole-app visual pass, the partial items
 need a real desktop or reference corpus. All nine queued owner decisions are closed and implemented. All locally

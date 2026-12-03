@@ -130,6 +130,27 @@
   `overall: PASS`, complete, all 17 steps, **1537 passed, 5 pending stubs, 0 real failures, 0 build
   errors**, XTEST **76/76**, Wayland 1/1. Report and screenshots: `Logs/20261203-112005/` (the durable
   retention rule in D210 now protects it from later development logging).
+- 2026-12-03 CONFIRMED: the sixth full gate on the clean tree at `d945b44` (0 changed paths) had
+  **1540 passed, 5 pending stubs, 0 real failures, 0 build errors**; 16 of 17 steps passed and XTEST
+  ran 73 passed / 1 failed. The failure was `ocr_reads_a_text_fixture_into_a_visible_tab`: the app
+  logged `ocr run attachments/hello.png` and the scenario's fixed `wait:12` expired before the result.
+  Measured directly, loading the two ONNX models and reading the fixture took 11.2 s, so the test had
+  under a second of margin and no code was involved. Fixed with a new `waitlog:MARKER|TIMEOUT` harness
+  action that polls the app log for the asserted line (90 s ceiling); the targeted OCR test then passed
+  in 19.6 s. Report: `Logs/20261203-151448/verification.md`. (REQ-QC-4, REQ-OCR-1.)
+- 2026-12-03 CONFIRMED: the control inventory had a structural hole. It only saw an `.id()` when the
+  `.on_click()` was the next property, so ten real controls were outside REQ-QC-4: the top menu labels,
+  overlay rows, all 55 formatting buttons, sidebar file rows, graph nodes, tab titles, canvas cards, the
+  unfocused pane, the split divider and the Outline right-click row. The scan now follows the element
+  chain to its first `.on_click`/`.on_mouse_down` at the same indentation, which also enumerates C.6's
+  press-only surfaces. Inventory: **110 controls, 110 clicked, 0 not run**; checked against a real run,
+  every marker is present except the conflict line already fixed at `d945b44`. (REQ-QC-4, C.6.)
+- 2026-12-03 CONFIRMED: REQ-PDF-1's missing fixtures are now generated and tested. `math-formulae.pdf`
+  (nine equations, mathtext), `cjk.pdf` (Chinese and Japanese; Droid Sans Fallback embedded under
+  Apache-2.0) and `large-400-pages.pdf` (400 A4 pages) join the corpus with their generator and font
+  notices. PDFium: **245 files, 214 draw, 31 fail with a reason**; the Poppler comparison passes on the
+  three at 0.85, 0.68 and 0.93 mean channel difference (limit 5). Hayro's baseline is 215 draw / 30
+  fail. The `req_pdf_1` stub is retired, so the pending stubs are **four**. (REQ-PDF-1.)
 - 2026-12-03 CONFIRMED: A.2's first surface was tried and reverted, not shipped. Replacing the status
   bar's `div` with `gpui_kit::component::status_bar::StatusBar` (plus `sync_kit_theme`, which maps
   `Palette` into the kit theme) compiles and passes the `appearance-all` XTEST scenario, but the kit
@@ -174,11 +195,11 @@
   SVG attachments, the debug tool name in the image editor, the status bar naming every non-editor
   surface, destructive menu rows in the error colour, PDF page edges, readable placeholders and the
   one-line restore label. The full gate is running; this bullet is not yet a gate result.
-- OPEN: visual-regression goldens, release-mode gating of the stubs, the six external resources, a
+- OPEN: visual-regression goldens, release-mode gating of the stubs, the four external resources, a
   real window run on the owner's desktop, and the architecture recommendations below. Anything not
-  marked CONFIRMED above is still NOT RUN. (The structural inventory now covers every clickable
-  control in `window.rs`; it does not yet cover drag-only surfaces such as the split divider, which
-  the divider-drag scenario asserts by screenshot.)
+  marked CONFIRMED above is still NOT RUN. (The structural inventory now covers every clickable and
+  press-only control in `window.rs`, including the split divider, tab title, canvas card, unfocused
+  pane and Outline right-click row; see D214.)
 
 ## Approved plan 2026-12-03 (D209): finish the GUI
 
@@ -293,17 +314,21 @@ must move together.
   order: (a) keep the stub and say so in the release notes until upstream ships a model (no code risk), (b) train a
   model with `ocrs-models` (dataset and training time, needs a decision), (c) add a second OCR engine for accented
   languages (new dependency and licence). The plan is (a) today, with (b)/(c) put to the owner. English stays exact.
-- [ ] C.3 `req_pdf_1`: add one math-heavy, one CJK and one large PDF to `fixtures/pdf-corpus`, with reference renders
-  from Poppler; extend `pdfium-baseline.txt`; assert them in the existing comparison. Use files whose fonts are
-  embedded (the PDF.js corpus is Apache-2.0) — this tree bundles Inter, CommitMono and the Excalidraw faces only, so
-  there is **no CJK font to rely on**; app-wide CJK input/print would need a separately licensed bundled font.
+- [x] C.3 `req_pdf_1`: three generated fixtures now cover math, CJK and a large document:
+  `math-formulae.pdf`, `cjk.pdf` (Droid Sans Fallback embedded under Apache-2.0) and
+  `large-400-pages.pdf`, with `fixtures/pdf-corpus/generate-content-fixtures.py` and `FONT-NOTICES.txt`
+  as provenance. PDFium draws all three (245 files, 214 draw, 31 fail with a reason) and the Poppler
+  comparison passes at 0.85, 0.68 and 0.93 mean channel difference; the hayro baseline is 215/30. The
+  `req_pdf_1` stub is deleted. (D215.)
 - [x] C.4 `scripts/check_duplicates.py` reports legal `const _: () = assert!(...)` as duplicates (3 false positives:
   `crates/vcs/src/git.rs:66-67`, `crates/workspace/src/instance.rs:465-473`). Fix it to skip `_` names, add tests, and
   make it a gate step so P2 is enforced.
 - [x] C.5 `cargo xtask verify --release`: treats every stub as a failure and runs `scripts/check_tree_clean.py`, so a
   release cannot be cut from a dirty tree or with unverified clauses. Use it for packaging, not for development.
-- [ ] C.6 Drag-only surfaces (split divider, resize handles) are outside the 105-control inventory. Either enumerate
-  them with a drag scenario and a marker, or record the exception in the inventory with a reason.
+- [x] C.6 Press-only surfaces are inventoried. The scan follows the element chain to its first
+  `.on_click`/`.on_mouse_down`, so the split divider, tab title, canvas card, unfocused pane and Outline
+  right-click row are enumerated with their scenarios and asserted markers; the count went from 100 to
+  **110 controls**. (D214.)
 - [ ] C.7 The guidance-image redesign's remaining surfaces (search field, sidebar navigation sections,
   backlinks/metadata tabs): determine what is actually missing against the current UI before planning any work; if it
   is a design choice rather than a defect, put it to the owner with screenshots instead of guessing.
@@ -314,7 +339,8 @@ must move together.
 - [ ] D.2 Update `HANDOFF.md`, `README.md`, `docs/contributor/feature_inventory.md` and
   `docs/contributor/verification.md` with the real numbers, the five-to-four stub count, and the layer's state.
 - [ ] D.3 Decisions recorded: D209 (layer, owner-approved), D210 (durable gate record and `--release` gate), D211
-  (P2 duplicate check), D212 (0.7.3 layer, no GPUI bump) are in `CHANGELOG.md`; D213 (visual review method) and the
+  (P2 duplicate check), D212 (0.7.3 layer, no GPUI bump), D214 (press-surface inventory), D215 (PDF content
+  fixtures, `req_pdf_1` retired) and D216 (OCR result wait) are in `CHANGELOG.md`; D213 (visual review method) and the
   image-annotation change remain to be recorded with their work.
 
 ### Workstream E — owner-only, cannot be done here
@@ -345,7 +371,7 @@ hand. That is replaced by layers that a single command runs. The old phases stay
 | L2 headless acceptance | contracts, files on disk, window-independent wiring | `crates/*/tests/acceptance*.rs`, `scripts/` | failures fail |
 | L3 headless rendering | the app draws the real surfaces, no compositor | `tests/screenshots.rs` | failures fail |
 | L4 real window | actual mouse/keyboard hit-testing and app-log effects | `tests/x11_capture.rs`, `tests/wayland_capture.rs` | failures fail |
-| L5 external | accented OCR, text annotation and Replace snapshot, math/CJK/large PDFs, Windows filesystems and mixed DPI | five pending stubs | BLOCKED, never silently skipped |
+| L5 external | accented OCR, text annotation and Replace snapshot, Windows filesystems and mixed DPI | four pending stubs | BLOCKED, never silently skipped |
 
 **Done in this session**
 
@@ -571,11 +597,11 @@ Unreleased. Verification evidence is curated under `Logs/review/features/offline
 1. **D155 — whole-app visual review** at a real window; the only gate on review-readiness; needs the owner.
 2. **Windows 11 runtime verification** — AF_UNIX handoff, Git CLI, UNC/mapped/reparse vault roots. Not possible
    in this container.
-3. **Five pending stubs**: `req_ocr_2` (accented French/German; needs a multilingual model), `req_img_4` (a text
-   annotation tool and Replace taking a snapshot; the other tools have goldens), `req_pdf_1` (math-heavy, CJK and
-   large PDFs; the PDFium corpus and the Poppler comparison are real tests), `req_vlt_8` (a sanitized real vault),
+3. **Four pending stubs**: `req_ocr_2` (accented French/German; needs a multilingual model), `req_img_4` (a text
+   annotation tool and Replace taking a snapshot; the other tools have goldens), `req_vlt_8` (a sanitized real vault),
    `req_win_11` (Windows 11 and mixed-scale monitors). The OCR and golden tests print `NOT RUN` only when the
-   optional resource is absent — a skip, never a pass.
+   optional resource is absent — a skip, never a pass. `req_pdf_1` was retired on 2026-12-03 with the generated math,
+   CJK and 400-page fixtures (D215).
 4. **Hosted CI** — deferred by the owner under D146 until after release.
 5. **Real-desktop IME, scale and mixed-DPI** checks.
 6. **Package install/uninstall** verification.

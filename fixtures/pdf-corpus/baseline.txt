@@ -122,6 +122,7 @@ bug_972518.pdf	ok
 bug_xrefv4_loop.pdf	ok
 calculate.pdf	ok
 circular_viewer_ref.pdf	error:open:Damaged
+cjk.pdf	ok
 click_form.pdf	ok
 clip_path.pdf	ok
 combobox_form.pdf	ok
@@ -165,6 +166,7 @@ hello_world_split_streams.pdf	ok
 ink_annot.pdf	ok
 jpx_lzw.pdf	ok
 js.pdf	ok
+large-400-pages.pdf	ok
 latin_extended.pdf	ok
 launch_action.pdf	ok
 line_annot.pdf	ok
@@ -173,6 +175,7 @@ linearized_bug_1055.pdf	ok
 links_highlights_annots.pdf	ok
 listbox_form.pdf	ok
 marked_content_id.pdf	ok
+math-formulae.pdf	ok
 matte.pdf	ok
 multiple_form_types.pdf	ok
 multiple_graphics_states.pdf	ok

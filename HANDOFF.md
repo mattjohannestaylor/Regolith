@@ -38,8 +38,20 @@ summary with a Settings shortcut, and Settings keeps theme-file load/reset, auto
 The visual review (`docs/contributor/visual-review.md`) records twelve findings and their fixes,
 including the clipped graph outline, invisible SVG attachments, meaningless status-bar coordinates
 on non-editor tabs, dark-on-dark PDF page edges and a ~2:1 editor placeholder. The real-window suite
-passed **74/74** on this palette (`Logs/20261203-125419/`); the fifth full gate is recorded in
-`CHANGELOG.md` and `progress.md` when it finishes.
+passed **74/74** on this palette (`Logs/20261203-125419/`). Two full gates then failed one XTEST test
+each, both fixed rather than explained away: the fifth run's conflict choice clicked before the bar
+appeared (fixed by saving explicitly in the scenario), and the sixth run's OCR result arrived after a
+fixed 12 s sleep (fixed by a new `waitlog` action). The seventh full gate is the record for the tree
+that contains those fixes plus D214–D216.
+
+**2026-12-03 D214–D216 (agent):** the control inventory now follows the element chain, so the menu
+bar, overlay rows, all 55 formatting buttons, sidebar file rows, graph nodes, tab titles, canvas
+cards, the unfocused pane, the split divider and the Outline right-click row are counted: **110
+controls**, each with a scenario and an asserted marker (D214, C.6). The PDF corpus gained generated
+math, CJK and 400-page fixtures with embedded fonts and a Poppler reference for each; PDFium draws
+them, and `req_pdf_1` is retired, leaving **four** pending stubs (`req_ocr_2`, `req_img_4`,
+`req_vlt_8`, `req_win_11`) (D215). The XTEST harness waits for the OCR result line instead of a fixed
+sleep that the 11.2 s engine run could beat (D216).
 
 **2026-11-22:** the owner revoked D54. Cargo, the tests, formatting, clippy and the checks now run in this environment
 and the results are recorded in `CHANGELOG.md` under 0.4.0. Statements saying "written, not compiled (D54)" in the
