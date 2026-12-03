@@ -51,7 +51,9 @@ controls**, each with a scenario and an asserted marker (D214, C.6). The PDF cor
 math, CJK and 400-page fixtures with embedded fonts and a Poppler reference for each; PDFium draws
 them, and `req_pdf_1` is retired, leaving **four** pending stubs (`req_ocr_2`, `req_img_4`,
 `req_vlt_8`, `req_win_11`) (D215). The XTEST harness waits for the OCR result line instead of a fixed
-sleep that the 11.2 s engine run could beat (D216).
+sleep that the 11.2 s engine run could beat (D216). Reviewing the seventh gate's captures then found
+and fixed the graph list's blank preview band, missing column headings and duplicate `graph-list`
+element id; its first row and the measured click moved from y 298 to 240.
 
 **2026-11-22:** the owner revoked D54. Cargo, the tests, formatting, clippy and the checks now run in this environment
 and the results are recorded in `CHANGELOG.md` under 0.4.0. Statements saying "written, not compiled (D54)" in the

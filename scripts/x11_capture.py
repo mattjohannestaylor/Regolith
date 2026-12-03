@@ -573,7 +573,9 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:2=graph-canvas",
         "click:1095,170=list-view",
         "wait:1=list-shown",
-        "click:300,297=graph-row",
+        # D213 follow-up: the list now starts with a labelled header row, and the map's empty
+        # hover-preview band is gone in list view, so the first row is at y 240.
+        "click:300,242=graph-row",
         "wait:1=graph-row-opened",
     ],
     # GUI audit: Mermaid export buttons and the diagram rename control.

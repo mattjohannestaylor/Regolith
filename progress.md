@@ -138,6 +138,18 @@
   under a second of margin and no code was involved. Fixed with a new `waitlog:MARKER|TIMEOUT` harness
   action that polls the app log for the asserted line (90 s ceiling); the targeted OCR test then passed
   in 19.6 s. Report: `Logs/20261203-151448/verification.md`. (REQ-QC-4, REQ-OCR-1.)
+- 2026-12-03 CONFIRMED: the seventh full gate passed on the clean tree at `485f2dc` (0 changed paths):
+  `overall: PASS`, complete, all 18 steps, **1540 passed, 4 pending stubs, 0 real failures, 0 build
+  errors**, XTEST **74/74**, Wayland 1/1, PDFium corpus 245 files. Report and screenshots:
+  `Logs/20261203-155953/verification.md`. This run carried D214–D216: the 110-control inventory, the
+  OCR result wait, and the three PDF content fixtures with the retired stub.
+- 2026-12-03 CONFIRMED: reviewing the seventh run's captures found an eighteenth defect: the graph
+  list still reserved the map's 88 px hover-preview band (a blank gap above the first row), printed the
+  degree and linked-note columns without headings, and the rows container reused the List button's
+  `graph-list` element id. Fixed: the preview is map-only, the list has a `Note · Links · Linked
+  notes` header in muted text, the container id is `graph-list-rows`, and the first row moved from
+  y 298 to 240 with the scenario's click. The targeted scenario passed
+  (`Logs/20261203-163028/`).
 - 2026-12-03 CONFIRMED: the control inventory had a structural hole. It only saw an `.id()` when the
   `.on_click()` was the next property, so ten real controls were outside REQ-QC-4: the top menu labels,
   overlay rows, all 55 formatting buttons, sidebar file rows, graph nodes, tab titles, canvas cards, the
@@ -330,8 +342,12 @@ must move together.
   right-click row are enumerated with their scenarios and asserted markers; the count went from 100 to
   **110 controls**. (D214.)
 - [ ] C.7 The guidance-image redesign's remaining surfaces (search field, sidebar navigation sections,
-  backlinks/metadata tabs): determine what is actually missing against the current UI before planning any work; if it
-  is a design choice rather than a defect, put it to the owner with screenshots instead of guessing.
+  backlinks/metadata tabs): **investigated 2026-12-03.** The current state is written up in
+  `docs/contributor/visual-review.md` under D155, with one capture per surface: the search field is a
+  plain input with no icon/scope/hint, the sidebar has no section headings, Backlinks keeps raw
+  `[[wikilink]]` text in its snippet, and frontmatter is a text block rather than metadata chips. Each
+  is a design choice, not a clear defect, so they are put to the owner with the screenshots instead of
+  guessed.
 
 ### Workstream D — verification and records
 

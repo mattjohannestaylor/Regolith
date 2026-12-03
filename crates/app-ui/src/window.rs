@@ -7927,13 +7927,16 @@ impl RootView {
             .map(|(_, text)| text.clone())
             .unwrap_or_default();
         // The preview must not move the canvas when hover sets it: otherwise the node slides out from
-        // under the pointer and the click lands on empty space (found by the graph XTEST).
-        let preview_row = div()
-            .h(px(88.))
-            .overflow_hidden()
-            .px(px(12.))
-            .py(px(4.))
-            .child(preview_text);
+        // under the pointer and the click lands on empty space (found by the graph XTEST). It belongs
+        // to the map only; in list view it was an empty 88 px band above the first row.
+        let preview_row = (!list).then(|| {
+            div()
+                .h(px(88.))
+                .overflow_hidden()
+                .px(px(12.))
+                .py(px(4.))
+                .child(preview_text)
+        });
         div()
             .flex_1()
             .min_w(px(0.))
@@ -7944,7 +7947,7 @@ impl RootView {
             .text_color(rgb(p.text))
             .child(header)
             .children(filter_row)
-            .child(preview_row)
+            .children(preview_row)
             .child(body)
             .into_any_element()
     }
@@ -8302,14 +8305,45 @@ impl RootView {
                     .into_any_element()
             })
             .collect();
+        // The degree column and the linked-note list are meaningless without a label; the map's
+        // hover preview band is not drawn in list view, so the first row belongs at the top.
+        let header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px(px(12.))
+            .py(px(3.))
+            .border_b_1()
+            .border_color(rgb(p.border))
+            .text_color(rgb(p.muted))
+            .child(
+                div()
+                    .w(px(200.))
+                    .flex_none()
+                    .child(self.msg("graph.column_note")),
+            )
+            .child(
+                div()
+                    .w(px(44.))
+                    .flex_none()
+                    .child(self.msg("graph.column_links")),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(self.msg("graph.column_linked")),
+            );
         div()
-            .id("graph-list")
+            .id("graph-list-rows")
             .flex_1()
             .min_w(px(0.))
             .overflow_y_scroll()
             .overflow_x_hidden()
             .flex()
             .flex_col()
+            .child(header)
             .children(rows)
             .into_any_element()
     }

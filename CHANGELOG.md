@@ -694,6 +694,11 @@ be checked against them.
   missed the result and failed a test with no code change behind it. A new `waitlog:MARKER|TIMEOUT`
   harness action polls the app log for the line the Rust test already asserts, with a 90 s ceiling and
   a clear timeout; the targeted OCR test then passed in 19.6 s. (REQ-QC-4, REQ-OCR-1.)
+- Graph-list follow-up (agent, 2026-12-03): the list view no longer reserves the map's 88 px
+  hover-preview band, so its first row sits under the toolbar instead of below a blank gap; it starts
+  with a muted `Note · Links · Linked notes` header, so the degree number and neighbour list have
+  names; and its rows container no longer reuses the List button's `graph-list` element id. The first
+  row moved from y 298 to 240 and the measured XTEST click moved with it. (REQ-GRPH-5, REQ-WIN-5.)
 
 **Verification result 2026-12-03, fourth run (agent).** `cargo xtask verify` passed on the clean tree at `2927ce8`
 (0 changed paths): `overall: PASS`, complete, **1537 passed, 5 pending stubs, 0 real failures, 0 build errors**;
