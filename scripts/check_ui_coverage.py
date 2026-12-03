@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Structural completeness gate for the real-window (XTEST) suite (REQ-QC-2).
+
+Checks, from the sources only:
+
+1. `scripts/x11_capture.py` and `crates/app-ui/tests/x11_capture.rs` declare the same scenarios.
+2. Every scenario has at least one step. A wait-only scenario is allowed only as a capture of a
+   rendered surface (the diagram scenarios); it must still be asserted below.
+3. Every scenario name is referenced outside the Rust scenario list, i.e. some test asserts its
+   screenshots or app-log markers. The Rust test file is the only assertion side; a scenario that no
+   test reads would run without anyone checking it.
+4. The 55-button formatting row is fully clicked (delegated to `inventory_buttons.py`).
+
+This is the cheap static half of "run once and validate everything": it cannot prove a click landed,
+but it fails when a scenario or button can silently escape the automated run. The runtime half is
+`cargo test -p regolith-markdown-app-ui --features x11-capture --test x11_capture`.
+
+    python3 scripts/check_ui_coverage.py
+"""
+
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import inventory_buttons  # noqa: E402
+
+HARNESS = "scripts/x11_capture.py"
+RUST_SUITE = "crates/app-ui/tests/x11_capture.rs"
+
+
+def python_scenarios(root: pathlib.Path = ROOT) -> dict[str, list[str]]:
+    text = (root / HARNESS).read_text(encoding="utf-8")
+    body = re.search(r"SCENARIOS: dict\[str, list\[str\]\] = \{(.*)\n\}", text, re.S)
+    assert body, f"no SCENARIOS table in {HARNESS}"
+    scenarios: dict[str, list[str]] = {}
+    block = body.group(1)
+    matches = list(re.finditer(r'^    "([a-z0-9-]+)": \[(.*?)^    \],', block, re.S | re.M))
+    for match in matches:
+        scenarios[match.group(1)] = re.findall(r'"([^"]+)"', match.group(2))
+    assert scenarios, f"no scenarios parsed from {HARNESS}"
+    return scenarios
+
+
+def rust_scenarios(root: pathlib.Path = ROOT) -> list[str]:
+    text = (root / RUST_SUITE).read_text(encoding="utf-8")
+    body = re.search(r"const SCENARIOS: &\[&str\] = &\[(.*?)\];", text, re.S)
+    assert body, f"no SCENARIOS list in {RUST_SUITE}"
+    return re.findall(r'"([a-z0-9-]+)"', body.group(1))
+
+
+def assertion_references(root: pathlib.Path = ROOT) -> set[str]:
+    """Scenario names used outside the Rust scenario list, where the assertions live."""
+    text = (root / RUST_SUITE).read_text(encoding="utf-8")
+    text = re.sub(r"const SCENARIOS: &\[&str\] = &\[.*?\];", "", text, flags=re.S)
+    # Comments do not assert anything; a name that only appears in prose is not coverage.
+    text = re.sub(r"//[^\n]*", "", text)
+    names = set(re.findall(r'"([a-z0-9-]+)"', text))
+    names |= set(re.findall(r"x11-screenshots-([a-z0-9-]+)", text))
+    return names
+
+
+def uncovered_buttons(root: pathlib.Path = ROOT) -> list[str]:
+    return inventory_buttons.uncovered(root)
+
+
+def report(root: pathlib.Path = ROOT) -> list[str]:
+    py = python_scenarios(root)
+    rust = rust_scenarios(root)
+    refs = assertion_references(root)
+    problems: list[str] = []
+    for name in sorted(set(py) - set(rust)):
+        problems.append(f"MISSING_FROM_RUST {name}")
+    for name in sorted(set(rust) - set(py)):
+        problems.append(f"EXTRA_IN_RUST {name}")
+    for name, actions in py.items():
+        if not actions:
+            problems.append(f"EMPTY_SCENARIO {name}")
+        if name not in refs and name in rust:
+            problems.append(f"NO_ASSERTION {name}")
+    for button in uncovered_buttons(root):
+        problems.append(f"UNCOVERED_BUTTON {button}")
+    return problems
+
+
+def main() -> int:
+    py = python_scenarios()
+    problems = report()
+    print(f"SCENARIOS {len(py)}")
+    print(f"FORMATTING_BUTTONS {len(inventory_buttons.formatting_button_ids())}")
+    for problem in problems:
+        print(problem)
+    if problems:
+        print(f"UI COVERAGE FAILED: {len(problems)} problem(s)")
+        return 1
+    print("UI COVERAGE OK")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

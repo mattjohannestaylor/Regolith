@@ -19,7 +19,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 LINUX = ROOT / "packaging" / "linux"
 
-SCRIPTS = ("build_deb.sh", "appimage.sh", "flake.nix", "regolith.spec")
+SCRIPTS = ("build_deb.sh", "appimage.sh", "tarball.sh", "flake.nix", "regolith.spec")
 ALL_FILES = SCRIPTS + ("check_packages.py", "regolith.desktop", "README.md")
 
 # SIZES=(...), sizes = [ ... ], `for size in ...` and iconSizes = [ ... ] in the deliverables.
@@ -132,14 +132,22 @@ def main() -> int:
         "build_deb.sh": ("set -euo pipefail", "DEBIAN/control", "Architecture:", "dpkg-deb", "/usr/bin/regolith"),
         "regolith.spec": ("%build", "%install", "%files", "License:", "libpdfium.so"),
         "appimage.sh": ("set -euo pipefail", "AppRun", "appimagetool", "usr/share/icons/hicolor"),
+        "tarball.sh": ("set -euo pipefail", "tar ", "libpdfium.so", "share/icons/hicolor"),
         "flake.nix": ("devShells", "packages", "buildRustPackage", "cargoLock", "--features", "window"),
     }.items():
         text = read(LINUX / name)
         for needle in needles:
             check(needle in text, f"{name} contains {needle!r}")
 
+    tarball = read(LINUX / "tarball.sh")
+    check(
+        '"$STAGE/$PKG/regolith"' in tarball and '"$STAGE/$PKG/libpdfium.so"' in tarball,
+        "tarball.sh puts libpdfium.so beside the binary",
+    )
+
     check(os.access(LINUX / "build_deb.sh", os.X_OK), "build_deb.sh is executable")
     check(os.access(LINUX / "appimage.sh", os.X_OK), "appimage.sh is executable")
+    check(os.access(LINUX / "tarball.sh", os.X_OK), "tarball.sh is executable")
 
     # Licences and the PDFium library have to be named by the packaging files, not assumed.
     all_text = "\n".join(read(LINUX / name) for name in ALL_FILES)

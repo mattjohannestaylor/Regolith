@@ -24,7 +24,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "usage: cargo xtask logged COMMAND [ARGS...]\n  e.g.  cargo xtask logged cargo test --workspace --no-fail-fast";
+mod verify;
+
+const USAGE: &str = "usage: cargo xtask logged COMMAND [ARGS...]\n       cargo xtask verify [--headless] [--no-wayland] [--pdfium PATH]\n  e.g.  cargo xtask logged cargo test --workspace --no-fail-fast\n        cargo xtask verify";
 
 /// How many runs are kept, counted in run folders. When a new run starts, the oldest runs beyond this number are deleted.
 const KEEP_RUNS: usize = 5;
@@ -33,6 +35,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.split_first() {
         Some((task, rest)) if task == "logged" && !rest.is_empty() => run_logged(rest),
+        Some((task, rest)) if task == "verify" => verify::run(rest),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -74,6 +77,9 @@ fn run_logged(cmd: &[String]) -> ExitCode {
         eprintln!("xtask: cannot create {}: {e}", log_dir.display());
         return ExitCode::from(1);
     }
+    // Keep a concurrent `prune_old_runs` (from another `cargo xtask logged`, or from a gate) from
+    // deleting this folder while the command is still writing to it.
+    let _active = ActiveRun::mark(&log_dir);
     let log_path = log_dir.join(format!("{}_{}.log", stamp(now), name_of(cmd)));
     let mut file = match File::create(&log_path) {
         Ok(f) => f,
@@ -126,6 +132,15 @@ fn run_logged(cmd: &[String]) -> ExitCode {
 /// operating system then keeps the order of the writes, which two pipes read by two threads did not: cargo's stderr lines
 /// were spliced into a test binary's output in a different place in every run. Returns the child and the read end.
 fn spawn(cmd: &[String]) -> io::Result<(Child, io::PipeReader)> {
+    spawn_with_env(cmd, &[])
+}
+
+/// [`spawn`] with extra environment variables, used by `cargo xtask verify` to keep every child in
+/// the same run folder and to pass an explicitly chosen PDFium library.
+fn spawn_with_env(
+    cmd: &[String],
+    envs: &[(String, String)],
+) -> io::Result<(Child, io::PipeReader)> {
     let backtrace = std::env::var("RUST_BACKTRACE").unwrap_or_else(|_| "1".to_string());
     let (reader, writer) = io::pipe()?;
     let mut command = Command::new(&cmd[0]);
@@ -133,6 +148,7 @@ fn spawn(cmd: &[String]) -> io::Result<(Child, io::PipeReader)> {
         .args(&cmd[1..])
         .env("CARGO_TERM_COLOR", "never")
         .env("RUST_BACKTRACE", backtrace)
+        .envs(envs.iter().map(|(key, value)| (key, value)))
         .stdin(Stdio::null())
         .stdout(writer.try_clone()?)
         .stderr(writer);
@@ -339,6 +355,28 @@ fn run_of_entry(name: &str, is_dir: bool) -> Option<&str> {
 
 /// Keep the newest `keep` runs in `base` and delete the rest, whole: the run folder and any loose logs of that run.
 /// Other entries, such as the application's own logs, are not touched. Returns the runs deleted, oldest first.
+/// A run folder that is still being written. `prune_old_runs` never deletes a folder carrying this
+/// marker, so a long `cargo xtask verify` and a concurrent `cargo xtask logged` cannot erase each
+/// other's logs (observed 2026-12-03: a parallel logged run deleted the gate's folder mid-XTEST and
+/// turned 67 passing window assertions into missing-file failures).
+struct ActiveRun {
+    marker: PathBuf,
+}
+
+impl ActiveRun {
+    fn mark(dir: &Path) -> io::Result<Self> {
+        let marker = dir.join(".active");
+        fs::write(&marker, std::process::id().to_string())?;
+        Ok(Self { marker })
+    }
+}
+
+impl Drop for ActiveRun {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.marker);
+    }
+}
+
 fn prune_old_runs(base: &Path, keep: usize) -> io::Result<Vec<String>> {
     let mut runs: Vec<String> = Vec::new();
     for entry in fs::read_dir(base)?.filter_map(Result::ok) {
@@ -355,6 +393,9 @@ fn prune_old_runs(base: &Path, keep: usize) -> io::Result<Vec<String>> {
     for run in runs.drain(..excess) {
         let folder = base.join(&run);
         if folder.is_dir() {
+            if folder.join(".active").is_file() {
+                continue;
+            }
             fs::remove_dir_all(&folder)?;
         }
         for entry in fs::read_dir(base)?.filter_map(Result::ok) {
@@ -438,6 +479,37 @@ mod tests {
             .expect("the repository root exists");
         assert_eq!(find_workspace_root(xtask_dir), Some(root.clone()));
         assert_eq!(find_workspace_root(&xtask_dir.join("src")), Some(root));
+    }
+
+    #[test]
+    fn pruning_keeps_an_active_run_and_deletes_an_idle_one() {
+        let base = std::env::temp_dir().join(format!(
+            "regolith-xtask-prune-{}-{}",
+            std::process::id(),
+            unix_now()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        for name in ["20260101-000001", "20260101-000002", "20260101-000003"] {
+            fs::create_dir_all(base.join(name)).unwrap();
+            fs::write(base.join(name).join("log"), name).unwrap();
+        }
+        fs::write(base.join("20260101-000001/.active"), "test").unwrap();
+        let deleted = prune_old_runs(&base, 1).unwrap();
+        assert!(
+            base.join("20260101-000001").is_dir(),
+            "a run still being written must survive pruning"
+        );
+        assert!(
+            !base.join("20260101-000002").is_dir(),
+            "an idle old run is deleted"
+        );
+        assert!(
+            base.join("20260101-000003").is_dir(),
+            "the newest run survives"
+        );
+        assert_eq!(deleted, vec!["20260101-000002".to_string()]);
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

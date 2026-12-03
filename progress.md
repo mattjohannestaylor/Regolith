@@ -1,6 +1,138 @@
 # GUI review readiness — live plan and remaining work
 
-## Owner order 2026-11-27 (READ FIRST — QC plan for a working, fully exercised app)
+## Owner order 2026-12-03 (CURRENT — read this first)
+
+> "basically check their work"; "we want a test suite we don't have to rely on you manually exercising.
+> We should have it run ONCE and check every bit of functionality to validate the app"; "feel free to
+> recommend architectural changes"; "the entire codebase is within your scope today including the gpu
+> access and run authority"; "if something is clearly wrong i dont need to decide on it"; "only ask me
+> for major architectural input or decisions without a clear correct choice"; and: do not assume the
+> previous agent attributed decisions correctly — they were caught both marking their own decisions as
+> the owner's and not marking the owner's instructions as the owner's.
+
+**The task for this session is therefore:**
+
+1. Audit the previous agent's work (the 2026-11-27 plan, its claims, and the tree it left) rather than
+   trusting it. Record every claim as CONFIRMED / INFERRED / NOT RUN and never upgrade a label.
+2. Replace "the agent manually clicks around and says it works" with a **single command** that runs the
+   whole verification matrix and produces one machine-readable pass/fail report. The command must fail
+   on any real failure; deliberate external-resource stubs stay reported as NOT RUN.
+3. Enforce completeness structurally: every declared UI control and every real-window scenario must be
+   tied to a click and an assertion by a checked script, so a new control cannot silently escape.
+4. Fix anything that is clearly wrong without asking. Ask only about major architecture choices with
+   no obviously correct answer.
+5. Treat all decision attribution as suspect until checked. Owner decisions need a quote and date;
+   agent decisions must say "(agent)". A quote in `progress.md` is not proof that a later `CHANGELOG.md`
+   decision was the owner's, and vice versa.
+
+**Session audit status (updated as work lands; this list is the live truth, not the sections below):**
+
+- 2026-12-03 CONFIRMED: the previous session left three untracked, non-working files from Phase 2:
+  `scripts/inventory_buttons.py`, `scripts/test_inventory_buttons.py` and an acceptance test misnamed
+  `req_vis_5_*`. The inventory read a `fixtures/button_inventory.json` that does not exist, its Python
+  test errored (`KeyError: 'action'`), and the Rust test failed because the script did not exist when it
+  ran. `REQ-VIS-5` is the palette requirement, not button coverage. All three were replaced: the
+  inventory now derives the 55 formatting buttons and their clicks from the sources, its 5 Python tests
+  pass, and `req_qc_1_every_formatting_button_has_a_click` passes as a cargo test.
+- 2026-12-03 CONFIRMED: D196's Excalidraw path fix was not exercised in this tree's `target/` cache: the
+  cached `icons_generated.rs` still held the owner's `/home/matt/...` paths and cargo considered the
+  crate fresh. After `cargo clean -p gpui-excalidraw`, the regenerated file uses
+  `concat!(env!("CARGO_MANIFEST_DIR"), ...)` and `cargo check -p regolith-markdown-app-ui --features
+  window` exits 0. The fix is real; the "verified on the current tree" claim was not.
+- 2026-12-03 CONFIRMED: the documented full block in `AGENTS.md` does **not** include the real-window
+  XTEST suite or the Wayland suite, so a green block says nothing about the window. The current HEAD
+  (`039b561`) has never had a clean-tree block at all: the last one ran on `6d1c666` with two dirty
+  paths, before D196 was committed.
+- 2026-12-03 CONFIRMED: the XTEST suite drifted. `scripts/x11_capture.py` declares 72 scenarios; the Rust
+  runner passed only 67 to the harness, and five Python-only scenarios (`coords`, `appearance`, `tree`,
+  `graph`, `query`) never ran. Two of the 67 (`smoke`, `pdf`) had no assertion. All seven were removed
+  or replaced; the Python and Rust lists now match and a coverage script enforces it.
+- 2026-12-03 CONFIRMED: decision attribution in the recent entries is not uniformly wrong: D185–D196 are
+  marked `(agent)`, and D180–D184 carry direct owner quotes. D145–D184 cite question numbers or item
+  numbers whose transcript is not in the repository, so their provenance is **UNVERIFIED**, not proven
+  wrong. The rule above now applies to every new entry.
+- 2026-12-03 CONFIRMED: `cargo xtask verify --headless` now runs the whole headless matrix and writes
+  `verification.md` plus `verification.json`. Result on the working tree: **1533 passed, 6 pending
+  stubs, 0 real failures, 0 build errors**; both clippy runs, both checks, architecture, the headless
+  screenshots, UI coverage and the Python suites pass. This is explicitly INCOMPLETE without the
+  window. The first run through the gate found three real `pdfium_edit` failures (the library was
+  present at `/workspace/tmp/lib` but neither the environment nor the test fallback pointed at it) and
+  a yanked `pin-project-lite 0.2.17`; the test discovery is now centralized and the crate is updated
+  to 0.2.19, after which `cargo deny` reports advisories, bans, licences and sources ok.
+- 2026-12-03 owner decisions: D159 stands (no fallback PDF backend; package PDFium instead, D200),
+  and the distribution formats are AppImage plus a tarball with PDFium bundled (D201; corrected from
+  Flatpak in the same exchange).
+- OPEN: the full window run (`cargo xtask verify` without `--headless`), the extension of the
+  structural inventory beyond the formatting row, the tarball, and the audit recommendations below.
+  Anything not marked CONFIRMED above is still NOT RUN.
+
+### Revised automation plan (2026-12-03, replaces the manual phases below)
+
+The 2026-11-27 phases assumed an agent would measure coordinates, click around and curate evidence by
+hand. That is replaced by layers that a single command runs. The old phases stay below as history.
+
+| Layer | What it proves | Where | Gate |
+|---|---|---|---|
+| L1 unit / pure | logic, parsers, state machines | `cargo test --workspace` | failures fail |
+| L2 headless acceptance | contracts, files on disk, window-independent wiring | `crates/*/tests/acceptance*.rs`, `scripts/` | failures fail |
+| L3 headless rendering | the app draws the real surfaces, no compositor | `tests/screenshots.rs` | failures fail |
+| L4 real window | actual mouse/keyboard hit-testing and app-log effects | `tests/x11_capture.rs`, `tests/wayland_capture.rs` | failures fail |
+| L5 external | PDFium corpus render, OCR recall, golden images, Windows | six pending stubs | BLOCKED, never silently skipped |
+
+**Done in this session**
+
+1. `cargo xtask verify` (REQ-QC-3) runs L1–L4 in one `Logs/<run>/`, writes `verification.md` and
+   `verification.json`, and gates on `test_summary.py` for the six deliberate stubs.
+2. `scripts/check_ui_coverage.py` (REQ-QC-2) makes scenario drift and unclicked formatting buttons a
+   build failure, not a review note.
+3. The formatting row's 55 buttons are tied to measured clicks and log assertions (REQ-QC-1).
+
+**Still open, in order**
+
+1. Run the full gate on a clean tree and fix every real failure it reports. A headless pass is
+   INCOMPLETE, not a validated app.
+2. Extend the structural inventory beyond the formatting row: menu rows, PDF toolbar and dropdowns,
+   diagram/image/canvas/settings controls, tabs/panes, side panels, overlays and the status bar. The
+   current gate covers the row that already had a model; the rest are still asserted per scenario.
+3. Make the six external stubs executable where the owner can supply the resources, and keep them
+   BLOCKED (not passing) everywhere else.
+4. Package for the owner's chosen formats: AppImage (`packaging/linux/appimage.sh`, bundles
+   `libpdfium.so`) and a tarball (`packaging/linux/tarball.sh`, written 2026-12-03). Both are
+   implemented; neither has been run end to end with the release binary on the owner's machine.
+   D201 records the correction from Flatpak to AppImage.
+5. Add visual regression on the captures that matter (a curated golden per surface with a tolerance;
+   the current tests check that a PNG is not blank, which is weaker).
+
+**Recommended architecture changes (for stability and maintainability)**
+
+- **One command registry.** Today `FORMAT_BUTTONS`, the menus, the palette, the PDF toolbar and the
+  shortcuts each carry their own id/handler table. Make one registry own id, label, icon, key binding,
+  enabled predicate and handler; render all surfaces from it. The static inventory then derives from
+  the registry instead of a hand-kept list, and a command cannot be reachable in one surface and
+  missing in another.
+- **Runtime control manifest instead of measured coordinates.** Have each render register
+  `(control id, rectangle, enabled)` in a test-only map, exposed over the existing private Unix socket
+  when a test mode is on. The harness reads the rectangle and clicks its centre with XTEST. Layout
+  changes can no longer silently move a click onto another control, and every visible control can be
+  enumerated at run time. This is the single largest maintainability win for the GUI suite.
+- **Split `crates/app-ui/src/window.rs`.** It is over 13,000 lines and mixes menu, toolbar, panels,
+  PDF, graph, tabs and dispatch. Extract feature modules with their own tests; do it after the registry
+  and manifest, so the move is mechanical.
+- **Fixed test clock.** Daily/weekly/monthly/date tests currently parse today's date. A test-only clock
+  makes exact filenames and labels assertable and removes midnight flakiness.
+- **Release mode for the gate.** `cargo xtask verify --release` should treat the six pending stubs as a
+  failure, so a release cannot be cut while externally unverified clauses remain.
+
+**Decision provenance rule (2026-12-03)**
+
+Every `CHANGELOG.md` decision says `(owner, date)` only with an exact quote or a source the owner can
+re-read; everything else says `(agent, date)`. Record owner orders in `progress.md` with the quote, and
+never infer that a decision was the owner's from the fact that it was implemented. D145–D184 are
+**UNVERIFIED provenance** because the transcript is not in the repository; D185–D196 are agent
+decisions and are labelled correctly. If the owner says a labelled decision is wrong, change the label
+and say why in the same entry.
+
+## Owner order 2026-11-27 (historical — retained for the record)
 
 > "YOU HAVE TO ACTUALLY TEST EVERYTHING. STOP FUCKING THIS BASIC QC TASK UP. UPDATE PROGRESS.MD WITH A
 > COMPREHENSIVE PLAN TO MAKE SURE YOUR SHIT ACTUALLY WORKS INCLUDING EXERCISING EVERY SINGLE BUTTON IN

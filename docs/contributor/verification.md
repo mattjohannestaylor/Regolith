@@ -1,0 +1,97 @@
+# Verification: one command, one verdict
+
+`cargo xtask verify` is the release gate. It runs every locally possible layer, in one
+`Logs/<run>/` folder, and writes `verification.md` and `verification.json` there.
+
+```
+cargo xtask verify                 # full: headless + window build + XTEST + Wayland
+cargo xtask verify --headless      # headless only; report says INCOMPLETE
+cargo xtask verify --no-wayland    # skip the Wayland layer only
+cargo xtask verify --pdfium PATH   # choose libpdfium.so
+```
+
+Exit code 0 means **every step passed and no layer was blocked**. `--headless` cannot produce a
+complete pass; a headless green run says nothing about the window.
+
+A run folder carries a `.active` marker while the command that owns it is still writing. The log
+pruner skips marked folders, so running `cargo xtask logged` in another terminal cannot delete the
+screenshots and report of a gate that is still running.
+
+## Layers
+
+| Layer | Covers | Command inside the gate |
+|---|---|---|
+| L1 unit/pure | parsers, models, state machines | `cargo test --workspace` |
+| L2 headless acceptance | contracts, files, command wiring | same test run |
+| L3 headless rendering | real surfaces drawn without a compositor | `tests/screenshots.rs` |
+| L4 real window | mouse and keyboard hit-testing, app-log effects | `tests/x11_capture.rs`, `tests/wayland_capture.rs` |
+| L5 external | PDF render corpus, OCR recall, golden images, Windows | six pending stubs; reported NOT RUN |
+
+The six deliberate stubs in `acceptance_pending.rs` are the only allowed failures. Their gate is
+`scripts/test_summary.py`, which separates them from real failures and build errors. Adding a new
+stub does not make the gate green; it changes the pending count and still fails when the stub is a
+real test failure.
+
+## What a scenario must satisfy
+
+`scripts/check_ui_coverage.py` (and `req_qc_2_every_xtest_scenario_has_an_assertion`) requires:
+
+- the scenario tables in `scripts/x11_capture.py` and `crates/app-ui/tests/x11_capture.rs` match;
+- every scenario has at least one action (a wait-only capture scenario is allowed, but it must still
+  have an assertion);
+- every scenario name is read by a test outside the scenario list (an assertion on its screenshot or
+  app-log markers);
+- every formatting button in `FORMAT_BUTTONS` has a named click in the `formatting` scenario and its
+  `formatting <id>` log line is asserted (`req_qc_1_every_formatting_button_has_a_click`).
+
+A scenario added without a test fails `cargo xtask verify` at the `ui coverage` step. A formatting
+button added without a click fails it too. This is the structural answer to "exercise every button":
+no control can silently escape the automated run.
+
+The `packaging` step runs `packaging/linux/check_packages.py`, which checks every packaging script
+against the icon generator and the licence files. It caught that `build_deb.sh` and `appimage.sh`
+were committed without their executable bit even though the script itself claimed they had it; both
+now carry mode 100755, and the step is part of the gate so the mode cannot silently regress.
+
+## Hard prerequisites
+
+The full gate needs:
+
+- `sway`, `swaymsg` (or `SWAY_BIN` / `SWAYMSG_BIN`), `grim`, `xdotool` (or `XDOTOOL_BIN`)
+- `wtype` for the Wayland layer
+- `libpdfium.so`: `--pdfium`, `REGOLITH_PDFIUM`, the repository root, `target/debug/`, or
+  `../tmp/lib/` (the container scratch convention)
+
+Missing tools are a BLOCKED layer with a message, not a skipped pass. PDFium is a native shared
+library loaded at run time; the `pdfium-render` crate is only the binding and does not ship it. The
+loader is `crates/pdf-core/src/pdfium_backend.rs`.
+
+## Known limits (not claims)
+
+- Most XTEST clicks use coordinates measured from a real 1280x720 capture. They are automated and
+  asserted, but a layout change requires re-measuring. The formatting row is the exception: its 55
+  buttons are model-driven.
+- Screenshot assertions check that a capture exists and is not nearly blank, not that it looks right.
+  Visual regression is not yet automated.
+- Six external-resource clauses stay NOT RUN in this container: `req_ocr_2`, `req_draw_1`,
+  `req_img_4`, `req_pdf_1`, `req_vlt_8`, `req_win_11`.
+- The gate runs on this container's Linux/X11 path. Windows 11 and mixed-DPI/IME checks are owner
+  work.
+
+## Roadmap for the GUI suite
+
+1. **Runtime control manifest.** Register `(id, rectangle, enabled)` per visible control in a
+   test-only map, exposed over the existing private socket. The XTEST harness then reads rectangles
+   and clicks centres by id instead of using measured constants. This removes the largest maintenance
+   cost and makes runtime enumeration exact.
+2. **One command registry.** Own id, label, icon, key binding, enabled predicate and handler once;
+   render menus, palette, toolbar and context rows from it. Today the same command exists in several
+   tables.
+3. **Split `crates/app-ui/src/window.rs`** (13,000+ lines) into menu, toolbar, panels, PDF, graph,
+   tabs and dispatch modules after the registry lands.
+4. **Fixed test clock** so dated notes and the date button assert exact names instead of parsing
+   today's date.
+5. **Golden visual regression** with a tolerance and an update mode, replacing the non-blank checks
+   for the surfaces the owner reviews.
+6. **`cargo xtask verify --release`** that treats the six pending stubs as a failure, so a release
+   cannot be cut while externally unverified clauses remain.

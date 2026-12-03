@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# Assemble the Regolith tarball (D201): a relocatable directory containing the binary, the bundled
+# PDFium library beside it, the licences and the desktop entry.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Blended Sigmoid
+#
+# Usage (from the repository root):
+#
+#     python3 scripts/gen_icons.py
+#     python3 scripts/gen_notices.py
+#     REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
+#         packaging/linux/tarball.sh target/release 0.4.0 [output.tar.gz]
+#
+# Nothing is downloaded. Put libpdfium.so in the binary directory or set REGOLITH_PDFIUM_LIB;
+# REGOLITH_PDFIUM_LICENSE overrides the licence file copied from fixtures/pdf-corpus.
+# The archive is reproducible: sorted names, no owner, a fixed timestamp. A `.sha256` file is
+# written next to it. Set TARBALL_KEEP=1 to keep the staging directory for inspection.
+set -euo pipefail
+
+HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd -- "$HERE/../.." && pwd)"
+ICONS="$HERE/icons"
+
+# Keep in sync with SIZES in scripts/gen_icons.py; packaging/linux/check_packages.py enforces that.
+SIZES=(16 24 32 48 64 128 256 512)
+
+die() { printf 'tarball.sh: %s\n' "$*" >&2; exit 1; }
+usage() {
+    cat >&2 <<'USAGE'
+Usage: tarball.sh BIN_DIR VERSION [OUTPUT.tar.gz]
+  BIN_DIR   directory holding the built `regolith` binary (and optionally libpdfium.so)
+  VERSION   version used in the archive name
+  OUTPUT    output archive (default ./Regolith-VERSION-ARCH.tar.gz)
+Environment: REGOLITH_PDFIUM_LIB, REGOLITH_PDFIUM_LICENSE, TARBALL_KEEP
+USAGE
+}
+
+if (( $# < 2 || $# > 3 )); then
+    usage
+    exit 2
+fi
+BIN_DIR="$1"
+VERSION="$2"
+
+case "$(uname -m)" in
+    x86_64|aarch64) ARCH="$(uname -m)" ;;
+    *) die "unsupported machine architecture '$(uname -m)' for a tarball" ;;
+esac
+
+PKG="Regolith-${VERSION}-${ARCH}"
+OUT="${3:-$PWD/${PKG}.tar.gz}"
+case "$OUT" in
+    /*) ;;
+    *) OUT="$PWD/$OUT" ;;
+esac
+
+PDFIUM_LIB="${REGOLITH_PDFIUM_LIB:-$BIN_DIR/libpdfium.so}"
+PDFIUM_LICENSE="${REGOLITH_PDFIUM_LICENSE:-$ROOT/fixtures/pdf-corpus/PDFIUM-LICENSE.txt}"
+
+[[ -d "$BIN_DIR" ]] || die "binary directory '$BIN_DIR' does not exist"
+[[ -x "$BIN_DIR/regolith" ]] || die "expected an executable '$BIN_DIR/regolith'"
+[[ -f "$PDFIUM_LIB" ]] || die "PDFium library '$PDFIUM_LIB' is missing; put libpdfium.so in BIN_DIR or set REGOLITH_PDFIUM_LIB (see README.md)"
+[[ "$(basename -- "$PDFIUM_LIB")" == "libpdfium.so" ]] || die "the library must be named libpdfium.so"
+
+for required in \
+    "$HERE/regolith.desktop" \
+    "$ROOT/LICENSE-GPL-3.0-or-later" \
+    "$ROOT/crates/app-ui/assets/fonts/LICENSE-Inter.txt" \
+    "$ROOT/THIRD_PARTY_NOTICES.md" \
+    "$PDFIUM_LICENSE"
+do
+    [[ -f "$required" ]] || die "required file '$required' is missing; see packaging/linux/README.md"
+done
+for size in "${SIZES[@]}"; do
+    [[ -f "$ICONS/hicolor/${size}x${size}/apps/regolith.png" ]] || die "missing ${size}x${size} icon; run: python3 scripts/gen_icons.py"
+done
+[[ -f "$ICONS/hicolor/scalable/apps/regolith.svg" ]] || die "missing scalable icon; run: python3 scripts/gen_icons.py"
+
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/regolith-tarball.XXXXXX")"
+cleanup() {
+    if [[ "${TARBALL_KEEP:-0}" == "1" ]]; then
+        printf 'kept staging directory at %s\n' "$STAGE/$PKG"
+    else
+        rm -rf -- "$STAGE"
+    fi
+}
+trap cleanup EXIT
+
+# The binary and libpdfium.so are siblings: the loader checks the executable's directory before
+# the system library path, so extracting anywhere and running ./regolith works.
+install -Dm 0755 "$BIN_DIR/regolith" "$STAGE/$PKG/regolith"
+install -Dm 0755 "$PDFIUM_LIB" "$STAGE/$PKG/libpdfium.so"
+
+install -Dm 0644 "$PDFIUM_LICENSE" "$STAGE/$PKG/PDFIUM-LICENSE.txt"
+install -Dm 0644 "$ROOT/LICENSE-GPL-3.0-or-later" "$STAGE/$PKG/LICENSE-GPL-3.0-or-later"
+install -Dm 0644 "$ROOT/crates/app-ui/assets/fonts/LICENSE-Inter.txt" "$STAGE/$PKG/LICENSE-Inter.txt"
+install -Dm 0644 "$ROOT/THIRD_PARTY_NOTICES.md" "$STAGE/$PKG/THIRD_PARTY_NOTICES.md"
+
+install -Dm 0644 "$HERE/regolith.desktop" "$STAGE/$PKG/share/applications/regolith.desktop"
+for size in "${SIZES[@]}"; do
+    install -Dm 0644 \
+        "$ICONS/hicolor/${size}x${size}/apps/regolith.png" \
+        "$STAGE/$PKG/share/icons/hicolor/${size}x${size}/apps/regolith.png"
+done
+install -Dm 0644 \
+    "$ICONS/hicolor/scalable/apps/regolith.svg" \
+    "$STAGE/$PKG/share/icons/hicolor/scalable/apps/regolith.svg"
+
+cat > "$STAGE/$PKG/README.txt" <<'README'
+Regolith
+========
+
+Run it:
+
+    ./regolith [FILE]
+
+`libpdfium.so` must stay in this directory; it is the PDF engine and is found next to the
+executable. If it is moved or deleted the app opens PDFs with a clear "PDF engine missing" message
+instead of half-working.
+
+Optional desktop integration: copy share/applications/regolith.desktop to
+~/.local/share/applications/ and share/icons/hicolor to ~/.local/share/icons/, then edit Exec= in
+the desktop file to the absolute path of this directory's regolith binary.
+
+Licences: GPL-3.0-or-later (the app), PDFIUM-LICENSE.txt (the bundled PDF engine), and
+LICENSE-Inter.txt; THIRD_PARTY_NOTICES.md lists the rest.
+README
+
+# Reproducible archive: sorted member names, zero owner, fixed timestamp. `gzip -n` keeps the
+# gzip header free of the build time and file name (GNU tar passes -n through GZIP).
+mkdir -p -- "$(dirname -- "$OUT")"
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+    -C "$STAGE" -czf "$OUT" "$PKG"
+
+# The archive is only useful if the loader will find the library, so prove the layout.
+members="$(tar -tzf "$OUT")"
+for member in "$PKG/regolith" "$PKG/libpdfium.so" "$PKG/PDFIUM-LICENSE.txt"; do
+    grep -qxF -- "$member" <<<"$members" || die "the archive is missing $member"
+done
+
+sha256sum "$OUT" > "$OUT.sha256"
+printf 'wrote %s\n' "$OUT"
+printf 'wrote %s\n' "$OUT.sha256"

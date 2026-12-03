@@ -18,7 +18,7 @@ GRIM_BIN, XDOTOOL_BIN and IDENTIFY_BIN.
 
 Usage:
     python3 scripts/x11_capture.py --out Logs/<run>/x11-screenshots [--scenario NAME]
-    XDOTOOL_BIN=/path/to/xdotool python3 scripts/x11_capture.py --out DIR --scenario appearance
+    XDOTOOL_BIN=/path/to/xdotool python3 scripts/x11_capture.py --out DIR --scenario appearance-all
 """
 
 import argparse
@@ -119,7 +119,7 @@ def out_for(scenario: str, base: str, many: bool) -> pathlib.Path:
     """Where a scenario's PNGs and app log go. Keep the historical single-run layout, and the
     `x11-screenshots-<scenario>` siblings the Rust assertions already read in batch mode."""
     base = pathlib.Path(base)
-    if not many or scenario == "smoke":
+    if not many:
         return base
     return base.with_name(f"x11-screenshots-{scenario}")
 
@@ -271,38 +271,14 @@ SCENARIOS: dict[str, list[str]] = {
         "click:1072,122=format-table-sort-asc",
         "click:1094,122=format-table-sort-desc",
         "click:1116,122=format-table-format",
-        "click:1143,122=format-chart",
-        "click:1165,122=format-query",
-        "click:1187,122=format-svg",
-        "click:1209,122=format-html",
+        "click:1143,122=block-chart",
+        "click:1165,122=block-query",
+        "click:1187,122=block-svg",
+        "click:1209,122=block-html",
         "click:1231,122=format-date",
         # The pointer stays on the last button; give GPUI time to show its hover label.
         "wait:8=format-tooltip",
         "wait:1=format-last",
-    ],
-    "coords": [
-        "click:1070,84=appearance-open",
-        "wait:1=appearance-options",
-        "click:1162,84=graph-open",
-        "wait:1=graph-opened",
-    ],
-    # The same geometry as the reviewed 1280x720 window: title band at y<30, header buttons at
-    # y=44, Appearance bar at y=89. Coordinates were taken from zoomed captures of the window.
-    "smoke": [
-        "click:1070,84=appearance-open",
-        "click:218,129=dark",
-        "click:149,129=light",
-        "click:1162,84=graph-open",
-        "click:909,169=graph-filters",
-        "wait:1=settle",
-    ],
-    "appearance": [
-        "click:1070,84=appearance-open",
-        "click:218,129=dark",
-        "click:283,129=auto",
-        "click:462,129=yellow-accent",
-        "click:541,129=high-contrast",
-        "click:345,129=default-accent",
     ],
     # GUI audit: the remaining visible menu rows, all driven by real mouse clicks. Vault menu rows
     # open portal folder dialogs and are covered separately by the print/portal harness.
@@ -539,7 +515,7 @@ SCENARIOS: dict[str, list[str]] = {
     "graph-controls": [
         "click:1162,84=graph-open",
         "wait:2=graph-canvas",
-        # The graph header is at y=170 here (no Appearance bar above it as in the smoke capture).
+        # The graph header is at y=170 here (no Appearance bar above it as in the appearance capture).
         "click:466,170=orphans",
         "click:577,170=attachments",
         "click:694,170=unresolved",
@@ -630,31 +606,6 @@ SCENARIOS: dict[str, list[str]] = {
     "save-button": [
         "click:1231,84=save-clicked",
         "wait:1=saved",
-    ],
-    "tree": [
-        "click:14,166=expand-attachments",
-        "click:70,398=open-note",
-        "click:1162,44=graph-open",
-        "click:869,89=graph-filters",
-        "click:350,168=focus-name-filter",
-        "type:Rich=filter-typed",
-        "wait:1=filtered",
-    ],
-    "graph": [
-        "click:1162,84=graph-open",
-        "drag:500,400,800,300=pan",
-        "click:650,350=zoom-in",
-        "click:1039,169=list-view",
-        "click:1103,169=local-scope",
-    ],
-    # The PDF opens from the seeded saved tab when --pdfium is given; the page text sits at y=167
-    # in the 1280x720 window, so a short drag selects "Regolith test PDF".
-    "pdf": [
-        "drag:568,167,715,167=select-text",
-        "key:ctrl+c=copy-selection",
-        "click:740,100=find",
-        "type:sample=find-typed",
-        "click:910,100=outline",
     ],
     # Item 5: every PDF-view tool logged. The toolbar is in the PDF tab, not an overlay.
     "pdf-tools": [
@@ -976,9 +927,6 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=drawio-exported",
     ],
     # Query rows and task checkboxes (item 26): open a note with rg-query blocks, capture the rows, then click.
-    "query": [
-        "wait:1=rows-rendered",
-    ],
     "query-open": [
         "wait:1=rows-rendered",
         "click:320,571=open-note-row",
@@ -1263,7 +1211,7 @@ def run_capture_locked(args) -> dict:
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
                 )
-            if args.scenario in ("query", "query-open", "query-toggle"):
+            if args.scenario in ("query-open", "query-toggle"):
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
@@ -1346,7 +1294,7 @@ def run_capture_locked(args) -> dict:
                     "# Callout demo\n",
                     encoding="utf-8",
                 )
-            if args.scenario in ("pdf", "pdf-form", "pdf-tools", "pdf-edit", "pdf-edit-all",
+            if args.scenario in ("pdf-form", "pdf-tools", "pdf-edit", "pdf-edit-all",
                                  "pdf-outline-click", "callouts", "image-editor", "ocr"):
                 # Seed a saved tab so the PDF/note opens without a pointer; selections = "0:0" puts the
                 # caret on the first line. Only the PDF scenarios open a PDF: REGOLITH_PDFIUM may be set for
@@ -1365,8 +1313,6 @@ def run_capture_locked(args) -> dict:
                     (work_vault / "attachments").mkdir(exist_ok=True)
                     shutil.copyfile(source, work_vault / "attachments" / "bookmarks.pdf")
                     path = "attachments/bookmarks.pdf"
-                elif args.scenario == "pdf":
-                    path = "attachments/sample.pdf"
                 elif args.scenario == "image-editor":
                     path = "attachments/swatch.png"
                 elif args.scenario == "ocr":
@@ -1683,7 +1629,7 @@ def main() -> int:
     parser.add_argument("--out", required=True, help="directory for PNGs, logs and manifest.json")
     parser.add_argument("--vault", default=str(ROOT / "test-vault"))
     parser.add_argument("--app", default=str(ROOT / "target/debug/regolith"))
-    parser.add_argument("--scenario", default="smoke", choices=sorted(SCENARIOS))
+    parser.add_argument("--scenario", default="appearance-all", choices=sorted(SCENARIOS))
     parser.add_argument("--all", action="store_true",
                         help="run every scenario in one sway session instead of one process each")
     parser.add_argument("--scenarios", default=None,

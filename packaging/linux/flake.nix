@@ -4,9 +4,10 @@
 # Regolith 0.4.0 for Nix. The PDFium shared library is deliberately NOT fetched or bundled here: it is
 # a third-party binary and this repository does not redistribute it. At run time set
 #   REGOLITH_PDFIUM=/path/to/libpdfium.so regolith ...
-# (crates/pdf-core/src/pdfium_backend.rs reads that variable first). Without it the app uses hayro and
-# logs why. `mkRegolith` also accepts `pdfiumLib = /path/to/dir/containing/lib/libpdfium.so;` to wrap the
-# binary with that variable when building a private derivative.
+# (crates/pdf-core/src/pdfium_backend.rs reads that variable first). Without it the app is
+# broken for PDFs and shows why (D159); there is no hayro fallback. `mkRegolith` also accepts
+# `pdfiumLib = /path/to/dir/containing/lib/libpdfium.so;` to wrap the binary with that variable when
+# building a private derivative.
 
 {
   description = "Regolith, a local-first Markdown notebook with live blocks";

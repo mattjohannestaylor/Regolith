@@ -1,0 +1,709 @@
+//! `cargo xtask verify`: one command, one verdict (REQ-QC-3, owner QC order 2026-12-03).
+//!
+//! Runs the complete verification matrix in one `Logs/<run>/` folder and writes
+//! `verification.md` plus `verification.json`. Every step is a logged command, the same ones the
+//! hand-written block in `AGENTS.md` lists, plus the real-window XTEST and Wayland suites that the
+//! block used to omit.
+//!
+//! The headless workspace test is allowed to exit 101: the deliberately failing stubs in
+//! `acceptance_pending.rs` make that the expected result. Its gate is `scripts/test_summary.py`,
+//! which separates the stubs from real failures and build errors. Every other step must exit 0.
+//!
+//! `--headless` skips the window layers and reports the run as incomplete; it is for iterating on
+//! the headless crates, not for calling the app validated.
+
+use std::fs::{self, File};
+use std::io::{BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Instant;
+
+use super::{
+    KEEP_RUNS, capture, copy_lines, iso, prune_old_runs, repo_root, run_name, spawn_with_env,
+    stamp, unix_now, wait_code, write_header,
+};
+
+const USAGE: &str = "usage: cargo xtask verify [--headless] [--no-wayland] [--pdfium PATH]
+
+  --headless        run only the headless matrix (the window is NOT validated)
+  --no-wayland      skip the Wayland capture layer
+  --pdfium PATH     libpdfium.so for the PDF tests (or set REGOLITH_PDFIUM)";
+
+#[derive(Clone, Copy, PartialEq)]
+enum Status {
+    Pass,
+    Fail,
+    Info,
+    Skip,
+    Blocked,
+}
+
+impl Status {
+    fn word(self) -> &'static str {
+        match self {
+            Status::Pass => "PASS",
+            Status::Fail => "FAIL",
+            Status::Info => "INFO",
+            Status::Skip => "SKIP",
+            Status::Blocked => "BLOCKED",
+        }
+    }
+
+    fn json(self) -> &'static str {
+        match self {
+            Status::Pass => "pass",
+            Status::Fail => "fail",
+            Status::Info => "info",
+            Status::Skip => "skip",
+            Status::Blocked => "blocked",
+        }
+    }
+}
+
+struct Step {
+    name: String,
+    status: Status,
+    code: Option<i32>,
+    seconds: f64,
+    log: Option<PathBuf>,
+    note: String,
+}
+
+struct Options {
+    headless: bool,
+    wayland: bool,
+    pdfium: Option<PathBuf>,
+}
+
+impl Options {
+    fn parse(args: &[String]) -> Result<Self, String> {
+        let mut options = Options {
+            headless: false,
+            wayland: true,
+            pdfium: None,
+        };
+        let mut rest = args.iter();
+        while let Some(arg) = rest.next() {
+            match arg.as_str() {
+                "--headless" => options.headless = true,
+                "--no-wayland" => options.wayland = false,
+                "--pdfium" => {
+                    let value = rest.next().ok_or("--pdfium needs a path")?;
+                    options.pdfium = Some(PathBuf::from(value));
+                }
+                "--help" | "-h" => return Err(String::new()),
+                other if other.starts_with("--pdfium=") => {
+                    options.pdfium = Some(PathBuf::from(other.trim_start_matches("--pdfium=")));
+                }
+                other => return Err(format!("unknown option {other}")),
+            }
+        }
+        Ok(options)
+    }
+}
+
+struct Harness {
+    root: PathBuf,
+    dir: PathBuf,
+    shared_env: Vec<(String, String)>,
+    index: usize,
+    steps: Vec<Step>,
+    summary_line: Option<String>,
+}
+
+impl Harness {
+    fn run_step(
+        &mut self,
+        name: &str,
+        cmd: Vec<String>,
+        env: &[(String, String)],
+        informational: bool,
+    ) -> PathBuf {
+        self.index += 1;
+        let now = unix_now();
+        let log_path = self.dir.join(format!(
+            "{:02}_{}_{}",
+            self.index,
+            stamp(now),
+            sanitize(name)
+        ));
+        let mut file = match File::create(&log_path) {
+            Ok(file) => file,
+            Err(error) => {
+                self.steps.push(Step {
+                    name: name.to_string(),
+                    status: Status::Fail,
+                    code: None,
+                    seconds: 0.0,
+                    log: None,
+                    note: format!("cannot create {}: {error}", log_path.display()),
+                });
+                return log_path;
+            }
+        };
+        if let Err(error) = write_header(&mut file, &self.root, &cmd, &log_path, now) {
+            eprintln!("xtask: cannot write {}: {error}", log_path.display());
+        }
+        let combined: Vec<(String, String)> =
+            self.shared_env.iter().chain(env.iter()).cloned().collect();
+        let start = Instant::now();
+        let code = match spawn_with_env(&cmd, &combined) {
+            Ok((mut child, output)) => {
+                copy_lines(BufReader::new(output), &mut file, &mut std::io::stdout());
+                wait_code(&mut child)
+            }
+            Err(error) => {
+                let _ = writeln!(file, "# spawn failed: {error}");
+                -1
+            }
+        };
+        let seconds = start.elapsed().as_secs_f64();
+        let _ = writeln!(file, "{}", "-".repeat(70));
+        let _ = writeln!(file, "# exit:     {code}");
+        let _ = writeln!(file, "# finished: {}", iso(unix_now()));
+        let status = if informational {
+            if code == 0 || code == 101 {
+                Status::Info
+            } else {
+                Status::Fail
+            }
+        } else if code == 0 {
+            Status::Pass
+        } else {
+            Status::Fail
+        };
+        let note = if informational && code == 101 {
+            "exit 101 is expected for the six pending stubs; test_summary.py is the gate"
+                .to_string()
+        } else {
+            String::new()
+        };
+        self.steps.push(Step {
+            name: name.to_string(),
+            status,
+            code: Some(code),
+            seconds,
+            log: Some(log_path.clone()),
+            note: note.clone(),
+        });
+        let detail = if note.is_empty() {
+            String::new()
+        } else {
+            format!(" — {note}")
+        };
+        println!(
+            "[{}] {name} ({seconds:.1}s){detail} log: {}",
+            status.word().to_lowercase(),
+            log_path.display()
+        );
+        log_path
+    }
+
+    fn skip(&mut self, name: &str, note: &str) {
+        self.steps.push(Step {
+            name: name.to_string(),
+            status: Status::Skip,
+            code: None,
+            seconds: 0.0,
+            log: None,
+            note: note.to_string(),
+        });
+        println!("[skip] {name} — {note}");
+    }
+
+    fn blocked(&mut self, name: &str, note: &str) {
+        self.steps.push(Step {
+            name: name.to_string(),
+            status: Status::Blocked,
+            code: None,
+            seconds: 0.0,
+            log: None,
+            note: note.to_string(),
+        });
+        println!("[blocked] {name} — {note}");
+    }
+}
+
+fn sanitize(name: &str) -> String {
+    name.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
+}
+
+fn cmd(parts: &[&str]) -> Vec<String> {
+    parts.iter().map(|part| part.to_string()).collect()
+}
+
+fn py(script: &str) -> Vec<String> {
+    vec!["python3".to_string(), script.to_string()]
+}
+
+fn find_tool(name: &str, env_key: &str) -> Option<PathBuf> {
+    if let Some(value) = std::env::var_os(env_key).filter(|value| !value.is_empty()) {
+        let path = PathBuf::from(value);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    if let Some(search) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&search) {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    if name == "sway" || name == "swaymsg" {
+        let home = std::env::var_os("HOME")?;
+        let candidate = PathBuf::from(home)
+            .join(".local/share/regolith-sway/usr/bin")
+            .join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// The PDFium library the PDF tests load. Explicit choices win; `../tmp/lib/libpdfium.so` is the
+/// scratch convention from AGENTS.md rule 12, so a container run needs no extra flag. A machine
+/// without it reports BLOCKED instead of three unexplained failures.
+fn find_pdfium(root: &Path, options: &Options) -> Option<PathBuf> {
+    let candidates = [
+        options.pdfium.clone(),
+        std::env::var_os("REGOLITH_PDFIUM").map(PathBuf::from),
+        Some(root.join("libpdfium.so")),
+        Some(root.join("target/debug/libpdfium.so")),
+        Some(root.join("../tmp/lib/libpdfium.so")),
+        Some(root.join("../tmp/libpdfium.so")),
+    ];
+    candidates.into_iter().flatten().find(|path| path.is_file())
+}
+
+fn window_blockers(options: &Options) -> Vec<String> {
+    let mut missing = Vec::new();
+    for (tool, env_key) in [
+        ("sway", "SWAY_BIN"),
+        ("swaymsg", "SWAYMSG_BIN"),
+        ("xdotool", "XDOTOOL_BIN"),
+        ("grim", "GRIM_BIN"),
+        ("xclip", "XCLIP_BIN"),
+    ] {
+        if find_tool(tool, env_key).is_none() {
+            missing.push(format!(
+                "{tool} is not installed or {env_key} is unset (scripts/install_headless_sway.sh; dnf install grim xdotool)"
+            ));
+        }
+    }
+    if options.wayland && find_tool("wtype", "WTYPE_BIN").is_none() {
+        missing.push("wtype is not installed (dnf install wtype)".to_string());
+    }
+    missing
+}
+
+fn git_state(root: &Path) -> (String, usize) {
+    let commit = capture(
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["rev-parse", "HEAD"]),
+    )
+    .unwrap_or_else(|| "unknown".to_string());
+    let dirty = capture(
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["status", "--porcelain"]),
+    )
+    .map_or(0, |text| text.lines().count());
+    (commit.trim().to_string(), dirty)
+}
+
+fn json_escape(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+pub fn run(args: &[String]) -> ExitCode {
+    let options = match Options::parse(args) {
+        Ok(options) => options,
+        Err(message) => {
+            if message.is_empty() {
+                println!("{USAGE}");
+                return ExitCode::from(0);
+            }
+            eprintln!("xtask verify: {message}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+
+    let root = repo_root();
+    let log_base = std::env::var_os("REGOLITH_LOG_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("Logs"));
+    let now = unix_now();
+    let run = run_name(now);
+    let dir = log_base.join(&run);
+    if let Err(error) = fs::create_dir_all(&dir) {
+        eprintln!("xtask verify: cannot create {}: {error}", dir.display());
+        return ExitCode::from(1);
+    }
+    // A parallel `cargo xtask logged` prunes old runs; this marker keeps it away from the gate while
+    // it is still writing screenshots and reports into this folder.
+    let _active = match super::ActiveRun::mark(&dir) {
+        Ok(active) => Some(active),
+        Err(error) => {
+            eprintln!(
+                "xtask verify: cannot mark {} active: {error}",
+                dir.display()
+            );
+            None
+        }
+    };
+    if let Ok(deleted) = prune_old_runs(&log_base, KEEP_RUNS) {
+        for old in deleted {
+            eprintln!("xtask: deleted old run {old} (keeping the newest {KEEP_RUNS})");
+        }
+    }
+    let (commit, dirty) = git_state(&root);
+    println!("cargo xtask verify — run {run}");
+    println!("git {commit}, {dirty} changed path(s)");
+    println!("logs: {}", dir.display());
+
+    let pdfium = find_pdfium(&root, &options);
+    let mut shared_env = vec![
+        ("REGOLITH_RUN".to_string(), run.clone()),
+        (
+            "REGOLITH_LOG_DIR".to_string(),
+            dir.to_string_lossy().into_owned(),
+        ),
+    ];
+    if let Some(path) = &pdfium {
+        shared_env.push((
+            "REGOLITH_PDFIUM".to_string(),
+            path.to_string_lossy().into_owned(),
+        ));
+        // The gate found the library, so the compile-time check must pass too; a build that cannot
+        // see it is a real failure here, not a warning that the release can ignore.
+        shared_env.push(("REGOLITH_REQUIRE_PDFIUM".to_string(), "1".to_string()));
+    }
+    let mut harness = Harness {
+        root: root.clone(),
+        dir: dir.clone(),
+        shared_env,
+        index: 0,
+        steps: Vec::new(),
+        summary_line: None,
+    };
+
+    if pdfium.is_none() {
+        harness.blocked(
+            "PDFium preflight",
+            "no libpdfium.so: pass --pdfium PATH, set REGOLITH_PDFIUM, or put it in ../tmp/lib; the PDF tests cannot run",
+        );
+    }
+    harness.run_step(
+        "fmt check",
+        cmd(&["cargo", "fmt", "--all", "--", "--check"]),
+        &[],
+        false,
+    );
+    harness.run_step(
+        "clippy default",
+        cmd(&[
+            "cargo",
+            "clippy",
+            "--workspace",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ]),
+        &[],
+        false,
+    );
+    harness.run_step(
+        "clippy all features",
+        cmd(&[
+            "cargo",
+            "clippy",
+            "--workspace",
+            "--all-targets",
+            "--all-features",
+            "--",
+            "-D",
+            "warnings",
+        ]),
+        &[],
+        false,
+    );
+    harness.run_step(
+        "check default",
+        cmd(&["cargo", "check", "--workspace"]),
+        &[],
+        false,
+    );
+    harness.run_step(
+        "check all features",
+        cmd(&["cargo", "check", "--workspace", "--all-features"]),
+        &[],
+        false,
+    );
+    let test_log = harness.run_step(
+        "workspace tests",
+        cmd(&["cargo", "test", "--workspace", "--no-fail-fast"]),
+        &[],
+        true,
+    );
+    let summary_log = harness.run_step(
+        "test classification",
+        vec![
+            "python3".to_string(),
+            "scripts/test_summary.py".to_string(),
+            test_log.to_string_lossy().into_owned(),
+        ],
+        &[],
+        false,
+    );
+    if let Ok(text) = fs::read_to_string(&summary_log) {
+        harness.summary_line = text
+            .lines()
+            .find(|line| line.starts_with("passed:"))
+            .map(str::to_string);
+    }
+    harness.run_step("architecture", py("scripts/check_arch.py"), &[], false);
+    harness.run_step("licences", cmd(&["scripts/check-licenses.sh"]), &[], false);
+    harness.run_step(
+        "headless screenshots",
+        cmd(&[
+            "cargo",
+            "test",
+            "-p",
+            "regolith-markdown-app-ui",
+            "--all-features",
+            "--test",
+            "screenshots",
+            "--",
+            "--nocapture",
+        ]),
+        &[],
+        false,
+    );
+    harness.run_step(
+        "ui coverage",
+        py("scripts/check_ui_coverage.py"),
+        &[],
+        false,
+    );
+    harness.run_step(
+        "packaging",
+        py("packaging/linux/check_packages.py"),
+        &[],
+        false,
+    );
+    harness.run_step(
+        "python tests",
+        cmd(&[
+            "python3",
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            "scripts",
+            "-p",
+            "test_*.py",
+        ]),
+        &[],
+        false,
+    );
+
+    if options.headless {
+        harness.skip(
+            "window build + XTEST",
+            "--headless was given; the window is NOT validated",
+        );
+        harness.skip(
+            "Wayland capture",
+            "--headless was given; the window is NOT validated",
+        );
+    } else {
+        let blockers = window_blockers(&options);
+        if blockers.is_empty() {
+            harness.run_step(
+                "window build",
+                cmd(&["cargo", "build", "--bin", "regolith"]),
+                &[],
+                false,
+            );
+            harness.run_step(
+                "XTEST real window",
+                cmd(&[
+                    "cargo",
+                    "test",
+                    "-p",
+                    "regolith-markdown-app-ui",
+                    "--features",
+                    "x11-capture",
+                    "--test",
+                    "x11_capture",
+                    "--",
+                    "--nocapture",
+                ]),
+                &[],
+                false,
+            );
+            if options.wayland {
+                harness.run_step(
+                    "Wayland capture",
+                    cmd(&[
+                        "cargo",
+                        "test",
+                        "-p",
+                        "regolith-markdown-app-ui",
+                        "--features",
+                        "wayland-capture",
+                        "--test",
+                        "wayland_capture",
+                        "--",
+                        "--nocapture",
+                    ]),
+                    &[],
+                    false,
+                );
+            } else {
+                harness.skip("Wayland capture", "--no-wayland was given");
+            }
+        } else {
+            harness.blocked("window preflight", &blockers.join("; "));
+            harness.skip("window build + XTEST", "blocked by the window preflight");
+            harness.skip("Wayland capture", "blocked by the window preflight");
+        }
+    }
+
+    let failed = harness
+        .steps
+        .iter()
+        .any(|step| matches!(step.status, Status::Fail | Status::Blocked));
+    let skipped = harness
+        .steps
+        .iter()
+        .filter(|step| step.status == Status::Skip)
+        .count();
+    let overall = if failed { "FAIL" } else { "PASS" };
+    let complete = !options.headless && skipped == 0;
+    println!();
+    println!(
+        "{:<26} {:<8} {:>4} {:>7}  log",
+        "step", "status", "exit", "seconds"
+    );
+    for step in &harness.steps {
+        println!(
+            "{:<26} {:<8} {:>4} {:>7.1}  {}",
+            step.name,
+            step.status.word(),
+            step.code.map_or("-".to_string(), |code| code.to_string()),
+            step.seconds,
+            step.log
+                .as_ref()
+                .map_or(String::new(), |path| path.display().to_string())
+        );
+        if !step.note.is_empty() {
+            println!("  note: {}", step.note);
+        }
+    }
+    println!();
+    if let Some(line) = &harness.summary_line {
+        println!("{line}");
+    }
+    println!(
+        "OVERALL: {overall}{}",
+        if complete { "" } else { " (INCOMPLETE)" }
+    );
+
+    let report_path = dir.join("verification.md");
+    let json_path = dir.join("verification.json");
+    let mut report = String::new();
+    report.push_str(&format!("# Regolith verification — {run}\n\n"));
+    report.push_str(&format!("- git: `{commit}` ({dirty} changed path(s))\n"));
+    report.push_str(&format!(
+        "- headless: {}\n",
+        if options.headless { "yes" } else { "no" }
+    ));
+    report.push_str(&format!("- overall: **{overall}**\n"));
+    if !complete {
+        report.push_str("- **INCOMPLETE**: at least one layer was skipped or blocked.\n");
+    }
+    if let Some(line) = &harness.summary_line {
+        report.push_str(&format!("- tests: `{line}`\n"));
+    }
+    report.push_str("\n| step | status | exit | seconds | log |\n|---|---|---:|---:|---|\n");
+    for step in &harness.steps {
+        report.push_str(&format!(
+            "| {} | {} | {} | {:.1} | {} |\n",
+            step.name,
+            step.status.word(),
+            step.code.map_or("-".to_string(), |code| code.to_string()),
+            step.seconds,
+            step.log
+                .as_ref()
+                .map_or(String::new(), |path| path.display().to_string())
+        ));
+        if !step.note.is_empty() {
+            report.push_str(&format!("| | note | | | {} |\n", step.note));
+        }
+    }
+    let _ = fs::write(&report_path, report);
+
+    let mut json = String::from("{\n");
+    json.push_str(&format!("  \"run\": \"{}\",\n", json_escape(&run)));
+    json.push_str(&format!("  \"commit\": \"{}\",\n", json_escape(&commit)));
+    json.push_str(&format!("  \"dirty\": {dirty},\n"));
+    json.push_str(&format!("  \"headless\": {},\n", options.headless));
+    json.push_str(&format!("  \"complete\": {complete},\n"));
+    json.push_str(&format!("  \"overall\": \"{}\",\n", overall.to_lowercase()));
+    if let Some(line) = &harness.summary_line {
+        json.push_str(&format!("  \"tests\": \"{}\",\n", json_escape(line)));
+    }
+    json.push_str("  \"steps\": [\n");
+    for (index, step) in harness.steps.iter().enumerate() {
+        json.push_str("    {");
+        json.push_str(&format!(
+            "\"name\": \"{}\", \"status\": \"{}\", \"exit\": {}, \"seconds\": {:.3}, \"log\": \"{}\", \"note\": \"{}\"",
+            json_escape(&step.name),
+            step.status.json(),
+            step.code.map_or("null".to_string(), |code| code.to_string()),
+            step.seconds,
+            step.log
+                .as_ref()
+                .map_or(String::new(), |path| json_escape(&path.display().to_string())),
+            json_escape(&step.note)
+        ));
+        json.push('}');
+        if index + 1 != harness.steps.len() {
+            json.push(',');
+        }
+        json.push('\n');
+    }
+    json.push_str("  ]\n}\n");
+    let _ = fs::write(&json_path, json);
+    println!("report: {}", report_path.display());
+    println!("json:   {}", json_path.display());
+
+    if failed {
+        ExitCode::from(1)
+    } else {
+        ExitCode::from(0)
+    }
+}

@@ -455,6 +455,68 @@ be checked against them.
   checks use a shim to `/usr/bin/ld.bfd` on PATH for vendored JPEG XL. `progress.md` now carries the full QC plan,
   including the requirement to inventory and click every button in the app.
 
+- Decision D197 (owner, 2026-11-27): "YOU HAVE TO ACTUALLY TEST EVERYTHING. STOP FUCKING THIS BASIC QC TASK UP.
+  UPDATE PROGRESS.MD WITH A COMPREHENSIVE PLAN TO MAKE SURE YOUR SHIT ACTUALLY WORKS INCLUDING EXERCISING EVERY
+  SINGLE BUTTON IN THE APPLICATION." The four-phase plan in `progress.md` was written for this order. The order
+  itself was recorded only in `progress.md` at the time and was missing from this log; it is recorded here so it is
+  not mistaken for an agent decision.
+
+- Decision D198 (owner, 2026-12-03): "basically check their work"; the owner wants a test suite that does not rely
+  on the agent manually exercising the app: "We should have it run ONCE and check every bit of functionality to
+  validate the app." Further: architectural changes may be recommended; "the entire codebase is within your scope
+  today including the gpu access and run authority"; obvious wrong things need no owner decision; ask only about
+  major architecture with no clear correct choice. The owner also warned that the previous agent was caught both
+  marking its own decisions as the owner's and not marking the owner's instructions as the owner's. That warning
+  is why D197 is now a separate owner entry rather than an unlabelled premise, and why every new entry states its
+  source.
+
+- Decision D199 (agent, 2026-12-03, implementing D198): the previous agent's work was audited and the one-run gate
+  was built. Four things were wrong and are fixed.
+  (1) The Phase 2 scaffolding left untracked was non-working: `scripts/inventory_buttons.py` read
+  `fixtures/button_inventory.json`, which never existed; its Python test raised `KeyError: 'action'`; and the
+  acceptance test was named for `REQ-VIS-5`, which is the terminal-palette requirement, not button coverage.
+  The inventory now derives the 55 ids from `FORMAT_BUTTONS` and the clicks from the `formatting` scenario, and
+  `req_qc_1_every_formatting_button_has_a_click` (REQ-QC-1) runs it. (2) The XTEST scenario tables had drifted:
+  Python declared 72, the Rust runner passed 67, five scenarios never ran, and two of the 67 had no assertion.
+  The seven dead or duplicate scenarios and their special-case setup were removed. `scripts/check_ui_coverage.py`
+  (REQ-QC-2, `req_qc_2_every_xtest_scenario_has_an_assertion`) now fails when the two lists differ, when a
+  scenario has no assertion, or when a formatting button has no measured click. (3) D196's Excalidraw fix was not
+  exercised in this tree: the cached `icons_generated.rs` still held the owner's `/home/matt/...` paths and cargo
+  treated the crate as fresh. `cargo clean -p gpui-excalidraw` regenerates it with
+  `concat!(env!("CARGO_MANIFEST_DIR"), ...)` and the window check exits 0. (4) The documented block never ran the
+  real window, so its green result did not validate the GUI. `cargo xtask verify` (REQ-QC-3) now runs the whole
+  matrix in one `Logs/<run>/` folder, including the window build, XTEST and Wayland suites, and writes
+  `verification.md` and `verification.json`. It exits 0 only when no step failed and no layer was blocked;
+  `--headless` reports the run INCOMPLETE instead of claiming a validated app. PDFium is found from
+  `--pdfium`, `REGOLITH_PDFIUM`, the repository root, `target/debug/` or the `../tmp/lib/` scratch convention, and
+  its absence is a BLOCKED layer rather than three unexplained test failures. The first run through the gate
+  found exactly that (three real `pdfium_edit` failures with the library unset), a clippy error in the new task,
+  and a missing `cargo-deny`; the failures were fixed, not classified away. (5) The first full window run had its
+  `Logs/<run>/` folder deleted **while it was running** by a concurrent `cargo xtask logged`, because pruning kept
+  only the newest five folders and did not know one was active; the XTEST screenshots disappeared and 67 tests
+  reported missing files. Every run folder now carries a `.active` marker and `prune_old_runs` skips it, with a unit
+  test covering the case. Decision attribution is treated as
+  unverified where the transcript is not in the repository (D145–D184); D185–D196 are agent decisions and are
+  labelled as such.
+
+- Decision D200 (owner, 2026-12-03): D159 stands — there is no fallback PDF backend. When `libpdfium.so` is absent
+  the app keeps the clear broken-PDF message instead of silently switching to hayro, which has no text layer,
+  search, links, outline or editing. The answer to "didn't we build a graceful fallback?" is that the graceful path
+  is the error, and PDFium is to be packaged with the binary so users normally never hit it. `crates/pdf-core/build.rs`
+  now warns at compile time when the `pdfium` feature cannot see the library and hard-fails when
+  `REGOLITH_REQUIRE_PDFIUM=1` (the verification gate sets it after finding the library). The test-side discovery is
+  centralized in `crates/pdf-core/tests/common/mod.rs`; the old per-test fallback pointed at `repo/tmp/lib` instead
+  of `../tmp/lib`, which is why a library that existed still produced three failures.
+
+- Decision D201 (owner, 2026-12-03): the distribution formats being prepared are **AppImage and a tarball**, both with
+  PDFium bundled. The owner first said "Flatpak" in the same exchange and corrected it to AppImage; the correction is
+  recorded here so the earlier word is not treated as a decision. `packaging/linux/appimage.sh` already requires and
+  bundles `libpdfium.so` and points `REGOLITH_PDFIUM` at it. Implemented in the same session: `packaging/linux/tarball.sh`
+  writes a reproducible `Regolith-<version>-<arch>.tar.gz` and `.sha256`, with the binary and `libpdfium.so` side by side
+  plus the licences, notices, desktop entry and icons; it checks the archive members before reporting success, and
+  `check_packages.py` now covers it. The loader also accepts a library in the executable's `../lib` directory for
+  packagers that use it.
+
 ## 0.4.0 - 2026-11-22
 
 D54 is revoked: cargo, the tests, formatting, clippy, the licence and architecture checks and the screenshot tests run

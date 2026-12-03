@@ -83,7 +83,9 @@ class X11CaptureTests(unittest.TestCase):
 
     def test_batch_output_directories_match_the_single_run_layout(self):
         base = "/workspace/tmp/Logs/run/x11-screenshots"
-        self.assertEqual(x.out_for("smoke", base, True), pathlib.Path(base))
+        self.assertEqual(x.out_for("appearance-all", base, False), pathlib.Path(base))
+        self.assertEqual(x.out_for("appearance-all", base, True),
+                         pathlib.Path("/workspace/tmp/Logs/run/x11-screenshots-appearance-all"))
         self.assertEqual(x.out_for("print", base, True),
                          pathlib.Path("/workspace/tmp/Logs/run/x11-screenshots-print"))
         self.assertEqual(x.out_for("history-refused", base, True),

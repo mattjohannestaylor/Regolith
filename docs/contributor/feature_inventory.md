@@ -8,7 +8,7 @@ is a test in `crates/app-ui/tests/x11_capture.rs` that drives the real window.
 | # | Item | State | Evidence / where |
 |---|---|---|---|
 | 1 | Per-note version history | DONE | History tab, Note menu, Outline menu, `ctrl-alt-h`; XTEST `note_history_lists_previews_and_restores_versions` |
-| 2 | Formatting bar (all functions) | DONE | 15-function bar + palette commands; capture in `Logs/` (smoke/appearance) |
+| 2 | Formatting bar (all functions) | DONE | D192: one row of 55 direct icon buttons, each on a real command; XTEST `every_formatting_button_is_reachable_by_mouse` clicks all 55 and asserts each `formatting <id>` log line. `scripts/check_ui_coverage.py` fails if a button has no measured click. |
 | 3 | Graph legibility | IMPROVED, needs owner sign-off | `graphview.rs` separation/labels helpers, 13 unit tests; `Logs/graph-fix6-040811/x11-screenshots/pan.png` |
 | 4 | Attachments in their own tab | DONE | `TabView::Attachment`; XTEST `an_attachment_opens_in_its_own_tab` |
 | 5 | PDF first-class view + toolset | DONE | PDF tab with zoom, prev/next page, find, outline, highlight, print; XTEST `pdf_view_has_navigation_zoom_find_outline_and_highlight`, `a_print_dialog_writes_a_pdf_through_the_xdg_portal` |

@@ -2,7 +2,10 @@
 
 # Project context
 
-Read ARCHITECTURE_AND_DESIGN.md first. It is the specification.
+The specification is kept outside this repository (see `docs/contributor/invariants-and-acceptance.md`); the repository
+holds the wording of only some IDs, in code comments. Work from the IDs that are named here, in
+`docs/contributor/feature_inventory.md` and in the tests; do not invent wording for an ID nobody can read. Section
+numbers such as 8.3 and 11.2 refer to that external document.
 
 ## Rules
 1. Work from requirement IDs. Every change names the IDs it advances.
@@ -26,8 +29,22 @@ Read ARCHITECTURE_AND_DESIGN.md first. It is the specification.
 - Reference machine: Fedora 44 KDE, NVIDIA RTX 3060 Mobile plus Intel iGPU, 32 GB RAM. Windows 11 runs in a GPU-passthrough VM. Platforms: Linux first, Windows second; macOS is not supported at all (D107, D46).
 
 ## Commands
-Run every cargo and script command through `cargo xtask logged`, so its output is kept in `Logs/` (see Logging below).
-The full block (default and all features; the window, PDFium and engine code is only built with `--all-features`):
+The release gate is **one command**:
+
+```
+cargo xtask verify
+```
+
+It runs the whole block below, then builds the window binary and runs the real-window XTEST and
+Wayland suites, in one `Logs/<run>/` folder, and writes `verification.md` and `verification.json`.
+It exits 0 only when there are no real failures and no blocked layer. `--headless` skips the window
+and reports the run INCOMPLETE; `--no-wayland` skips only that layer; `--pdfium PATH` names
+`libpdfium.so` (otherwise `REGOLITH_PDFIUM`, the repository root, `target/debug/` or `../tmp/lib/`
+is used). Never treat a headless pass as a validated app.
+
+Run every individual cargo and script command through `cargo xtask logged` during development, so its
+output is kept in `Logs/` (see Logging below). The full block that `verify` runs (default and all
+features; the window, PDFium and engine code is only built with `--all-features`):
 ```
 cargo xtask logged cargo fmt --all
 cargo xtask logged cargo clippy --workspace --all-targets -- -D warnings
@@ -38,10 +55,17 @@ cargo xtask logged cargo check --workspace --all-features
 cargo xtask logged python3 scripts/check_arch.py
 cargo xtask logged scripts/check-licenses.sh
 cargo xtask logged cargo test -p regolith-markdown-app-ui --all-features --test screenshots -- --nocapture
+cargo xtask logged python3 scripts/check_ui_coverage.py
+cargo xtask logged python3 packaging/linux/check_packages.py
 cargo xtask logged python3 scripts/test_summary.py
 python3 scripts/test_test_summary.py
 python3 -m unittest discover -s scripts -p 'test_*.py'
 ```
+
+`scripts/check_ui_coverage.py` is the completeness gate for the real-window suite: the Python and
+Rust scenario lists must match, every scenario must be referenced by a test assertion, and every
+formatting button must have a measured click. Add a control or scenario without its test and the
+gate fails.
 `scripts/test_summary.py` separates the pending stubs from real failures and build errors, and exits 0 only when there
 are no real failures and no build errors. With no path it reads the newest cargo-test log in `Logs/`; pass a path to
 choose another. Expected: "REAL failures: 0" and "build errors: 0"; the pending count is the number of stubs.

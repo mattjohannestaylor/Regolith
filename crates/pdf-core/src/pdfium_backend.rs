@@ -6,8 +6,9 @@
 //!
 //! 1. the file named by the environment variable `REGOLITH_PDFIUM`;
 //! 2. the folder the program is in;
-//! 3. the current folder;
-//! 4. the system's library folders.
+//! 3. the `../lib` folder beside the program (a package that keeps libraries there);
+//! 4. the current folder;
+//! 5. the system's library folders.
 //!
 //! When none of them works, [`PdfiumBackend::new`] says why. PDFium is required (D159): the program tells the
 //! person that it is broken for PDFs and does not silently use a backend with fewer features.
@@ -45,6 +46,11 @@ fn library_candidates() -> Vec<PathBuf> {
         && let Some(dir) = exe.parent()
     {
         out.push(Pdfium::pdfium_platform_library_name_at_path(dir));
+        // A package may keep the library one level up in `lib` (for example /usr/bin with
+        // /usr/lib); the AppImage and tarball put it next to the binary instead.
+        out.push(Pdfium::pdfium_platform_library_name_at_path(
+            &dir.join("../lib"),
+        ));
     }
     out.push(Pdfium::pdfium_platform_library_name_at_path("./"));
     out
