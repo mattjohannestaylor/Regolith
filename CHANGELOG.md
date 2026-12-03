@@ -737,10 +737,13 @@ be checked against them.
   `Logs/20261203-175320/`, `Logs/20261203-175342/`). (REQ-QC-4, REQ-PDF-1, D140.)
 
 **Verification result 2026-12-03, final run (agent).** `cargo xtask verify` passed on the clean tree at
-`2671548` (0 changed paths): `overall: PASS`, complete, all 18 steps, **1540 passed, 4 pending stubs, 0
+`09b36fb` (0 changed paths): `overall: PASS`, complete, all 18 steps, **1540 passed, 4 pending stubs, 0
 real failures, 0 build errors**; XTEST **74/74** and Wayland 1/1. Report and screenshots:
-`Logs/20261203-163223/`. This is the record for the tree carrying D214–D216, the three generated PDF
-content fixtures with the retired `req_pdf_1` stub, the OCR result wait and the labelled graph list.
+`Logs/20261203-182534/`. This is the record for the tree carrying D214–D219: the labelled graph list,
+the capture retry, the PDF outline-jump layout fix, the effect assertions for the local-graph key, and
+the portal start order. The eighth run (`Logs/20261203-163223/`) had passed the same matrix but its
+graph-list captures were stale and two scenarios only asserted command markers; the ninth and tenth
+runs each failed one harness step (portal race, Python verb list), both fixed in this run.
 The fourth-run block below remains the record for the palette/menu/OCR-marker tree; the fifth and
 sixth runs each failed one XTEST test for the timing reasons described under D213 and D216, and their
 fixes are in this final run.

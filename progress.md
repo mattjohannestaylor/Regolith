@@ -143,11 +143,17 @@
   errors**, XTEST **74/74**, Wayland 1/1, PDFium corpus 245 files. Report and screenshots:
   `Logs/20261203-155953/verification.md`. This run carried D214–D216: the 110-control inventory, the
   OCR result wait, and the three PDF content fixtures with the retired stub.
-- 2026-12-03 CONFIRMED: the eighth full gate, and the final record for this tree, passed on the clean
-  tree at `2671548` (0 changed paths): `overall: PASS`, complete, all 18 steps, **1540 passed, 4
-  pending stubs, 0 real failures, 0 build errors**, XTEST **74/74**, Wayland 1/1, PDFium corpus 245
-  files. Report and screenshots: `Logs/20261203-163223/verification.md`. It carries the labelled graph
-  list and map-only preview band on top of D214–D216.
+- 2026-12-03 CONFIRMED: the final full gate passed on the clean tree at `09b36fb` (0 changed
+  paths): `overall: PASS`, complete, all 18 steps, **1540 passed, 4 pending stubs, 0 real
+  failures, 0 build errors**, XTEST **74/74**, Wayland 1/1. Report and screenshots:
+  `Logs/20261203-182534/verification.md`. This run carries D217 (capture retry), D218 (outline-jump
+  layout fix and effect assertions) and D219 (portal start order); the ninth and tenth runs each
+  failed one harness step before those fixes.
+- 2026-12-03 CONFIRMED: the eighth full gate passed on the clean tree at `2671548` (0 changed
+  paths): `overall: PASS`, complete, all 18 steps, **1540 passed, 4 pending stubs, 0 real failures,
+  0 build errors**, XTEST **74/74**, Wayland 1/1, PDFium corpus 245 files. Report and screenshots:
+  `Logs/20261203-163223/verification.md`. It carries the labelled graph list and map-only preview
+  band on top of D214–D216.
 - 2026-12-03 CONFIRMED: reviewing the seventh run's captures found an eighteenth defect: the graph
   list still reserved the map's 88 px hover-preview band (a blank gap above the first row), printed the
   degree and linked-note columns without headings, and the rows container reused the List button's
@@ -349,8 +355,8 @@ must move together.
 - [x] B.4 `docs/contributor/visual-review.md`: one verdict per surface, the defect list and its resolution, and what is
   left for D155. Goldens are added only after a surface passes, so the current defects are not frozen in.
   Twenty-one findings are recorded with captures and fixes; the D155 items are listed at the end.
-- [x] B.5 Re-run the matrix after the fixes and attach the final contact sheets. The eighth gate re-ran the
-  headless and XTEST captures on `2671548` (`Logs/20261203-163223/`).
+- [x] B.5 Re-run the matrix after the fixes and attach the final contact sheets. The final gate re-ran the
+  headless and XTEST captures on `09b36fb` (`Logs/20261203-182534/`).
 
 ### Workstream C — the remaining code and fixture gaps
 
@@ -386,8 +392,8 @@ must move together.
 ### Workstream D — verification and records
 
 - [x] D.1 `cargo xtask verify` green on a clean tree, complete (window + Wayland), with the durable folder from 0.3.
-  Final run on `2671548`: `overall: PASS`, 1540 passed, 4 pending stubs, XTEST 74/74, Wayland 1/1
-  (`Logs/20261203-163223/verification.md`).
+  Final run on `09b36fb`: `overall: PASS`, 1540 passed, 4 pending stubs, XTEST 74/74, Wayland 1/1
+  (`Logs/20261203-182534/verification.md`).
 - [x] D.2 Update `HANDOFF.md`, `README.md`, `docs/contributor/feature_inventory.md` and
   `docs/contributor/verification.md` with the real numbers, the five-to-four stub count, and the layer's state.
   Done on 2026-12-03; the live sections now say four stubs and name `req_pdf_1` as retired.

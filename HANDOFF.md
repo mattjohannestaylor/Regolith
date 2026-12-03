@@ -35,15 +35,17 @@ finished.
 `HighContrast` ships with the crimson palette; light mode, the high-contrast switch, the per-colour
 controls and `ToggleTheme` are gone; a light token file is refused. The Appearance bar is a read-only
 summary with a Settings shortcut, and Settings keeps theme-file load/reset, autosave and retention.
-The visual review (`docs/contributor/visual-review.md`) records twelve findings and their fixes,
+The visual review (`docs/contributor/visual-review.md`) records twenty-one findings and their fixes,
 including the clipped graph outline, invisible SVG attachments, meaningless status-bar coordinates
 on non-editor tabs, dark-on-dark PDF page edges and a ~2:1 editor placeholder. The real-window suite
 passed **74/74** on this palette (`Logs/20261203-125419/`). Two full gates then failed one XTEST test
 each, both fixed rather than explained away: the fifth run's conflict choice clicked before the bar
 appeared (fixed by saving explicitly in the scenario), and the sixth run's OCR result arrived after a
-fixed 12 s sleep (fixed by a new `waitlog` action). The eighth full gate, on `2671548`, is the final
-record: `overall: PASS`, **1540 passed, 4 pending stubs, 0 real failures, 0 build errors**, XTEST
-**74/74**, Wayland 1/1 (`Logs/20261203-163223/verification.md`).
+fixed 12 s sleep (fixed by a new `waitlog` action). The eighth gate then exposed a stale graph-list
+capture and two scenarios that asserted command markers rather than effects; fixing those found a
+real PDF outline-jump layout bug. The final gate, on `09b36fb`, is the record: `overall: PASS`,
+**1540 passed, 4 pending stubs, 0 real failures, 0 build errors**, XTEST **74/74**, Wayland 1/1
+(`Logs/20261203-182534/verification.md`).
 
 **2026-12-03 D214–D216 (agent):** the control inventory now follows the element chain, so the menu
 bar, overlay rows, all 55 formatting buttons, sidebar file rows, graph nodes, tab titles, canvas
@@ -55,6 +57,19 @@ them, and `req_pdf_1` is retired, leaving **four** pending stubs (`req_ocr_2`, `
 sleep that the 11.2 s engine run could beat (D216). Reviewing the seventh gate's captures then found
 and fixed the graph list's blank preview band, missing column headings and duplicate `graph-list`
 element id; its first row and the measured click moved from y 298 to 240.
+
+**2026-12-03 D217–D219 (agent):** reviewing the eighth gate's captures found that an XTEST frame can
+be stale: the graph list logged its view change and answered a row click while every capture still
+showed the map. The harness now re-captures while the log has grown and the picture has not changed,
+and the graph-list test requires the list and row-click frames to differ from the preceding state
+(D217). Two scenarios that asserted only a command marker were repaired: the outline test clicked a
+bookmark for the page already on screen, and the local-graph key ran on a reopened Untitled tab and
+was refused. The honest outline click exposed a real layout bug — the overscan page above the
+viewport was drawn at the top, so the status bar said `Page 2 of 2` while page 1 filled the screen;
+the page stack is now shifted by the scroll offset inside the container (D218). The print portal
+raced its own backend: `xdg-desktop-portal` activated a GTK backend without `DISPLAY`, so the
+chooser never mapped; the harness starts the backend first and waits for both bus names, and a new
+`waitwin` action waits for the chooser (D219).
 
 **2026-11-22:** the owner revoked D54. Cargo, the tests, formatting, clippy and the checks now run in this environment
 and the results are recorded in `CHANGELOG.md` under 0.4.0. Statements saying "written, not compiled (D54)" in the
