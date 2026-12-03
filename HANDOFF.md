@@ -6,7 +6,8 @@ Read this file, then `AGENTS.md`.
 **2026-12-03: the live state is `progress.md`, not the "Current state (2026-11-26)" section below.**
 The owner's current order is to audit the previous agent's work and replace manual GUI checking with
 one automated run. The gate is now `cargo xtask verify` (full, including the real window) or
-`cargo xtask verify --headless` (headless only, explicitly INCOMPLETE). It writes
+`cargo xtask verify --headless` (headless only, explicitly INCOMPLETE); `cargo xtask verify --list` prints the
+steps it would run and runs nothing, and it is the only copy of that list (`AGENTS.md` points at it, D207). It writes
 `Logs/<run>/verification.md` and `verification.json`. This session found and fixed: three broken
 untracked files from the previous Phase 2 (`scripts/inventory_buttons.py` read a fixture that did not
 exist, its Python test errored, and the acceptance test used the wrong requirement `REQ-VIS-5`); XTEST
