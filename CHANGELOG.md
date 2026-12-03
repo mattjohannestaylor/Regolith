@@ -609,6 +609,25 @@ be checked against them.
   drifted once (the block omitted the XTEST and Wayland suites while the gate ran them), so a green reading of it
   proved nothing about the window. One authority now exists, `crates/xtask/src/verify.rs`, and it is the one that
   executes. (REQ-QC-3.)
+- Decision D208 (agent, 2026-12-03): a control's click marker is logged before any configuration-dependent
+  work, and the outcome is asserted separately. The full gate caught the reason: the `ocr` scenario asserted the
+  handler's "no models configured" line, which only appears when the models are absent, so the test passed in a
+  container without them and failed on the same tree once `scripts/fetch_ocr_models.py` had installed them — the
+  click had worked and logged the successful read instead. `run_ocr` now logs `ocr run <path>` as its first
+  statement, the inventory and the XTEST suite assert that line, and the successful read stays asserted by
+  `ocr_reads_a_text_fixture_into_a_visible_tab`. A green suite must not depend on which optional resources happen
+  to be installed. (REQ-QC-4.)
+
+**Verification result 2026-12-03, third run (agent).** `cargo xtask verify` on the clean tree at `6ede3a4` reported
+`overall: FAIL` with one real failure out of 17 steps: the XTEST suite ran **75 passed, 1 failed**, and the rest
+passed — fmt, both clippy runs, both checks, workspace tests (**1537 passed, 5 pending stubs, 0 real failures, 0
+build errors**), test classification, the PDFium corpus (8.7 s), architecture, licences, headless screenshots, UI
+coverage, packaging, the Python suite, the window build and Wayland (1/1, 8 captures). The failure was
+`every_inventoried_control_is_reached_in_its_scenario`: it looked for `no models configured` in the `ocr` scenario,
+but the models are now installed, so the click had worked and logged `ocr read 17 characters` instead. That is a test
+that depended on an optional resource being absent, fixed under D208 by asserting the click's own first log line.
+Report: `Logs/20261203-105149/verification.md`. The run also exercised the new "PDFium corpus" gate step for the
+first time, and it passed.
 
 **Verification result 2026-12-03, second run (agent).** After every top-menu row became a measured click, `cargo
 xtask verify` passed again on the clean tree at `d09ee13` (0 changed paths): `overall: PASS`, complete, **1534 passed,

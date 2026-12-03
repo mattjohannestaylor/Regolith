@@ -117,6 +117,14 @@
   file changed in four of nine commits today and it had already drifted (the old block omitted the
   XTEST and Wayland suites while the gate ran them). `scripts/test_agents_commands.py` fails if the
   block is copied back or the pointer is dropped (D207).
+- 2026-12-03 CONFIRMED: the third full gate (clean `6ede3a4`) failed for a real reason and only one: XTEST
+  `every_inventoried_control_is_reached_in_its_scenario` looked for `no models configured` in the `ocr`
+  scenario. The models are installed here now, so the click worked and logged `ocr read 17 characters`
+  instead — the assertion depended on an optional resource being absent. Everything else passed: 16 of 17
+  steps, workspace **1537 passed, 5 pending stubs, 0 real failures, 0 build errors**, Wayland 1/1, and the
+  new PDFium corpus step on its first gate run. Fixed under D208: `run_ocr` logs `ocr run <path>` before any
+  configuration-dependent work and the suite asserts that line; the successful read keeps its own test.
+  Report: `Logs/20261203-105149/verification.md`.
 - OPEN: visual-regression goldens, release-mode gating of the stubs, the six external resources, a
   real window run on the owner's desktop, and the architecture recommendations below. Anything not
   marked CONFIRMED above is still NOT RUN. (The structural inventory now covers every clickable

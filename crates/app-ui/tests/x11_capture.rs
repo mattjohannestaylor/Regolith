@@ -1604,7 +1604,7 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
             ],
         ),
         ("appearance-accents", &["click    appearance button"]),
-        ("ocr", &["no models configured"]),
+        ("ocr", &["ocr      run attachments/hello.png"]),
         ("canvas", &["canvas   deleted card "]),
         ("context-actions", &["click    context "]),
         (

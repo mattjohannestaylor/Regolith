@@ -6306,6 +6306,9 @@ impl RootView {
     /// The queue in `extract` handles batch jobs; this is the single opened file, run in place so the result can
     /// be shown immediately.
     fn run_ocr(&mut self, path: &VaultPath, window: &mut Window, cx: &mut Context<Self>) {
+        // Logged before anything can fail, so the click itself is observable whether or not the models
+        // are installed: the XTEST suite asserts this line, then asserts the result separately.
+        self.log.event("ocr", &format!("run {}", path.as_str()));
         if self.tab().view != TabView::Ocr {
             self.stash_active_tab();
             let editor = self.new_tab_editor(window, cx);

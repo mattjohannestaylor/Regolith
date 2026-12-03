@@ -62,7 +62,7 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "trash-restore": ("trash", "trash    restored Welcome.md"),
     "trash-purge": ("trash", "permanently deleted a note"),
     "attachment-edit-image": ("attachment-edit", "editor opened attachments/hello.png"),
-    "attachment-extract-text": ("ocr", "no models configured"),
+    "attachment-extract-text": ("ocr", "ocr      run attachments/hello.png"),
     "panel-open": ("panel-controls", "opened a Backlinks tab"),
     "panel-row": ("panel-controls", "panel    opened Welcome.md from a row"),
     "panel-task-toggle": ("panel-controls", "toggled a task in Daily/"),
