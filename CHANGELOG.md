@@ -724,6 +724,17 @@ be checked against them.
     refused with "needs an open note", and the test passed on the action marker alone. The scenario
     now selects the note tab first and requires "local scope around the open note", no refusal, and
     a changed frame (`Logs/20261203-171149/`). (REQ-PDF-1, REQ-GRPH-2, REQ-QC-4.)
+- Decision D219 (agent, 2026-12-03): the portal chooser scenarios start the GTK backend before
+  the front-end and wait for both bus names. The ninth gate's print test failed because
+  `xdg-desktop-portal` activated the GTK backend through the session bus before the harness's own
+  backend (which carries `DISPLAY`) registered; the activated copy had no X display, so the chooser
+  never mapped and the scenario typed the path into the app. The harness now starts
+  `xdg-desktop-portal-gtk`, polls `org.freedesktop.impl.portal.desktop.gtk` with `gdbus`, then
+  starts `xdg-desktop-portal` and polls `org.freedesktop.portal.Desktop`; a new
+  `waitwin:NAME|TIMEOUT` action waits for the chooser window instead of sleeping (the Python
+  harness test knows the new verb), and the print, vault and theme portal tests fail with a clear
+  message if it does not map. Targeted runs pass (`Logs/20261203-175254/`,
+  `Logs/20261203-175320/`, `Logs/20261203-175342/`). (REQ-QC-4, REQ-PDF-1, D140.)
 
 **Verification result 2026-12-03, final run (agent).** `cargo xtask verify` passed on the clean tree at
 `2671548` (0 changed paths): `overall: PASS`, complete, all 18 steps, **1540 passed, 4 pending stubs, 0

@@ -163,6 +163,15 @@
   changed (5 s ceiling, warning), and `graph_list_rows_are_clickable` requires the list frame to
   differ from the map and the row-click frame from the list. The targeted graph scenarios pass and
   show the labelled list (`Logs/20261203-170633/`). (REQ-QC-4, REQ-GRPH-5.)
+- 2026-12-03 CONFIRMED: the ninth gate failed its print test because the private portals raced.
+  `xdg-desktop-portal` activated the GTK backend through the session bus before the harness's own
+  backend (with `DISPLAY`) had registered; the activated copy logged `Failed to open X11 display`,
+  the chooser never mapped, and the scenario typed the path into the app. The harness now starts
+  the GTK backend first, waits for `org.freedesktop.impl.portal.desktop.gtk` with `gdbus`, starts
+  the front-end and waits for `org.freedesktop.portal.Desktop`; `waitwin:NAME|TIMEOUT` waits for
+  the chooser window instead of sleeping. Print, theme and vault portal tests pass when targeted
+  (`Logs/20261203-175254/`, `Logs/20261203-175320/`, `Logs/20261203-175342/`); the Python harness
+  test lists the new verb so the check does not fail on it. (D219, REQ-QC-4.)
 - 2026-12-03 CONFIRMED: two XTEST scenarios asserted the command marker, not the effect.
   `pdf-outline-click` clicked a bookmark for the page already on screen (its descendant now points
   at page 2), and that honest click exposed a real rendering bug: the overscan page above the
@@ -385,7 +394,8 @@ must move together.
 - [x] D.3 Decisions recorded: D209 (layer, owner-approved), D210 (durable gate record and `--release` gate), D211
   (P2 duplicate check), D212 (0.7.3 layer, no GPUI bump), D213 (dark-only visual contract), D214 (press-surface
   inventory), D215 (PDF content fixtures, `req_pdf_1` retired), D216 (OCR result wait), D217 (XTEST
-  capture retry) and D218 (outline jump and local-graph effect assertions) are in `CHANGELOG.md`.
+  capture retry) and D218 (outline jump and local-graph effect assertions) and D219 (portal start
+  order and chooser wait) are in `CHANGELOG.md`.
   The image-annotation change (C.1, `req_img_4`) has not landed, so nothing is recorded for it yet.
 
 ### Workstream E — owner-only, cannot be done here

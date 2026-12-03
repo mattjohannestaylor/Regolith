@@ -155,13 +155,26 @@ def sway_config() -> str:
 
 def parse_action(action: str) -> tuple:
     """Parse `click:X,Y`, `clickright:X,Y`, `drag:X1,Y1,X2,Y2`, `wheel:X,Y,N`, `key:CHORD`,
-    `type:TEXT`, `wait:SECONDS`, `waitlog:MARKER|TIMEOUT`, `write:PATH|TEXT`.
+    `type:TEXT`, `wait:SECONDS`, `waitlog:MARKER|TIMEOUT`, `waitwin:NAME|TIMEOUT`,
+    `write:PATH|TEXT`.
 
     The part after the first colon is the name of the capture, so a scenario can give a
     screenshot a readable name: `click:1070,44=appearance-open`. `waitlog` waits for a marker to
     appear in the app log instead of guessing a sleep: `waitlog:read 17 characters|90=ocr-result`.
+    `waitwin` waits for the portal chooser's own window.
     """
     verb, _, rest = action.partition(":")
+    if verb == "waitwin":
+        # `waitwin:NAME|TIMEOUT=CAPTURE`: NAME is the portal window's readable name; the capture
+        # name defaults to it.
+        payload, sep, capture = rest.rpartition("=")
+        if not sep:
+            payload, capture = rest, ""
+        if "|" in payload:
+            label, _, seconds = payload.rpartition("|")
+        else:
+            label, seconds = payload, "15"
+        return ("waitwin", capture or label, float(seconds))
     if verb == "write":
         # `write:PATH|TEXT=NAME`: the text may contain `=` and newlines written as `\n`; the capture
         # name is after the last `=`. The harness writes the file into the running scenario's vault.
@@ -740,7 +753,7 @@ SCENARIOS: dict[str, list[str]] = {
     "vault-portal": [
         "click:289,41=vault-menu-open-row",
         "click:362,69=vault-open-row-click",
-        "wait:2=vault-open-dialog",
+        "waitwin:vault-open-dialog|15",
         "click:100,58=open-home",
         "key:ctrl+l=open-location",
         "type:{dest}/open-vault=open-typed",
@@ -749,7 +762,7 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:2=opened-another-vault",
         "click:289,41=vault-menu-new-row",
         "click:362,105=vault-new-row-click",
-        "wait:2=vault-new-dialog",
+        "waitwin:vault-new-dialog|15",
         "click:100,58=new-home",
         "key:ctrl+l=new-location",
         "type:{dest}/new-vault=new-typed",
@@ -770,7 +783,7 @@ SCENARIOS: dict[str, list[str]] = {
         "key:ctrl+alt+s=settings-page",
         "wait:1=settings-open",
         "click:362,311=load-theme",
-        "wait:2=theme-dialog",
+        "waitwin:theme-dialog|15",
         "click:100,58=theme-home",
         "key:ctrl+l=theme-location",
         "type:{dest}/paper.toml=theme-typed",
@@ -819,7 +832,7 @@ SCENARIOS: dict[str, list[str]] = {
     "print": [
         "click:38,41=file-menu-print",
         "click:78,142=file-print",
-        "wait:2=portal-dialog",
+        "waitwin:portal-dialog|15",
         "click:100,58=home",
         "key:ctrl+l=location",
         "type:{dest}/=destination-typed",
@@ -1571,20 +1584,55 @@ def run_capture_locked(args) -> dict:
                         address = bus.stdout.readline().strip()
                         env.update(DBUS_SESSION_BUS_ADDRESS=address, XDG_CURRENT_DESKTOP="GNOME",
                                    XDG_SESSION_DESKTOP="GNOME", XDG_DATA_DIRS="/usr/share:/usr/local/share")
-                        gtk_portal_pid = None
-                        for executable in ("/usr/libexec/xdg-desktop-portal",
-                                           "/usr/libexec/xdg-desktop-portal-gtk"):
-                            if pathlib.Path(executable).is_file():
-                                log_name = pathlib.Path(executable).name + ".log"
-                                portal = subprocess.Popen(
-                                    [executable], env=dict(env, DISPLAY=display),
-                                    stdout=(out / log_name).open("w", encoding="utf-8"),
-                                    stderr=subprocess.STDOUT, start_new_session=True,
+
+                        def bus_name(name: str, timeout: float = 10.0) -> bool:
+                            """Wait until a service owns its well-known name on the private bus."""
+                            gdbus = wayland.find_tool("GDBUS_BIN", "gdbus")
+                            if not gdbus:
+                                time.sleep(2)
+                                return True
+                            deadline = time.monotonic() + timeout
+                            while time.monotonic() < deadline:
+                                result = subprocess.run(
+                                    [gdbus, "call", "--address", address,
+                                     "--dest", "org.freedesktop.DBus",
+                                     "--object-path", "/org/freedesktop/DBus",
+                                     "--method", "org.freedesktop.DBus.GetNameOwner", name],
+                                    capture_output=True, text=True,
                                 )
-                                portal_processes.append(portal)
-                                if executable.endswith("-gtk"):
-                                    gtk_portal_pid = portal.pid
-                        time.sleep(2)
+                                if result.returncode == 0:
+                                    return True
+                                time.sleep(0.2)
+                            return False
+
+                        # The backend must own its name before the front-end starts. Otherwise the
+                        # front-end activates the backend through the bus, whose activation
+                        # environment has no DISPLAY: the chooser then cannot map a window and the
+                        # print scenario types the path into the app instead (failed eighth/ninth
+                        # gate print test, "Failed to open X11 display" in dbus.log).
+                        gtk_portal_pid = None
+                        backend = "/usr/libexec/xdg-desktop-portal-gtk"
+                        if pathlib.Path(backend).is_file():
+                            portal = subprocess.Popen(
+                                [backend], env=dict(env, DISPLAY=display),
+                                stdout=(out / "xdg-desktop-portal-gtk.log").open("w", encoding="utf-8"),
+                                stderr=subprocess.STDOUT, start_new_session=True,
+                            )
+                            portal_processes.append(portal)
+                            gtk_portal_pid = portal.pid
+                            if not bus_name("org.freedesktop.impl.portal.desktop.gtk"):
+                                raise RuntimeError("the GTK portal backend did not register")
+                        frontend = "/usr/libexec/xdg-desktop-portal"
+                        if pathlib.Path(frontend).is_file():
+                            portal = subprocess.Popen(
+                                [frontend], env=dict(env, DISPLAY=display),
+                                stdout=(out / "xdg-desktop-portal.log").open("w", encoding="utf-8"),
+                                stderr=subprocess.STDOUT, start_new_session=True,
+                            )
+                            portal_processes.append(portal)
+                            if not bus_name("org.freedesktop.portal.Desktop"):
+                                raise RuntimeError("the desktop portal front-end did not register")
+                        time.sleep(0.5)
                         print("XDG portal started on", address, flush=True)
 
                     def run(args_, extra_env=None):
@@ -1804,6 +1852,21 @@ def run_capture_locked(args) -> dict:
                                 target.parent.mkdir(parents=True, exist_ok=True)
                                 target.write_text(text, encoding="utf-8")
                                 settle_app(app_log)
+                            elif verb == "waitwin":
+                                # A portal chooser is another process's window: a fixed sleep typed
+                                # the path into the app when it had not mapped (ninth gate). Wait for
+                                # the GTK portal to own a window, then take the capture.
+                                _, name, seconds = action
+                                if gtk_portal_pid:
+                                    def dialog_up():
+                                        found = run([xdotool, "search", "--pid", str(gtk_portal_pid)])
+                                        return bool(found.stdout.strip())
+                                    if not wayland.wait_for(dialog_up, float(seconds),
+                                                            "the portal dialog"):
+                                        raise RuntimeError(
+                                            f"the portal dialog for {name} did not map; see {out}"
+                                        )
+                                    settle_app(app_log)
                             elif verb == "wait":
                                 _, name, seconds = action
                                 pause(float(seconds))

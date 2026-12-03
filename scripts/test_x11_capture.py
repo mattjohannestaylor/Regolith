@@ -40,6 +40,10 @@ class X11CaptureTests(unittest.TestCase):
             x.parse_action("waitlog:loaded=ready"),
             ("waitlog", "ready", "loaded", 60.0),
         )
+        self.assertEqual(
+            x.parse_action("waitwin:portal-dialog|15"),
+            ("waitwin", "portal-dialog", 15.0),
+        )
         with self.assertRaises(ValueError):
             x.parse_action("bogus:1")
 
@@ -98,6 +102,7 @@ class X11CaptureTests(unittest.TestCase):
                             "type",
                             "wait",
                             "waitlog",
+                            "waitwin",
                             "write",
                         },
                     )
