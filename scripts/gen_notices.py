@@ -32,6 +32,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -132,9 +133,18 @@ class Fetcher:
         if data is None:
             path.with_suffix(".404").write_bytes(b"")
             return
-        tmp = path.with_suffix(".tmp")
-        tmp.write_bytes(data)
-        os.replace(tmp, path)
+        # Crates from the same repository share a URL, and `resolve` runs in a thread pool, so two
+        # threads can save the same answer at once. A shared `<hash>.tmp` let the second
+        # `os.replace` lose the file the first had already moved (seen 2026-12-03).
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=path.name + ".", suffix=".tmp", dir=self.cache_dir
+        )
+        try:
+            with os.fdopen(fd, "wb") as tmp:
+                tmp.write(data)
+            os.replace(tmp_name, path)
+        finally:
+            pathlib.Path(tmp_name).unlink(missing_ok=True)
 
     def __call__(self, url: str):
         with self.lock:

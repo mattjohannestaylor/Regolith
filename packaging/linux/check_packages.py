@@ -144,6 +144,11 @@ def main() -> int:
         '"$STAGE/$PKG/regolith"' in tarball and '"$STAGE/$PKG/libpdfium.so"' in tarball,
         "tarball.sh puts libpdfium.so beside the binary",
     )
+    appimage = read(LINUX / "appimage.sh")
+    check(
+        '"$APPDIR/regolith.desktop"' in appimage,
+        "appimage.sh puts the desktop entry at the AppDir root for appimagetool",
+    )
 
     check(os.access(LINUX / "build_deb.sh", os.X_OK), "build_deb.sh is executable")
     check(os.access(LINUX / "appimage.sh", os.X_OK), "appimage.sh is executable")

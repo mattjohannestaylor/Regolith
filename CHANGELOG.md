@@ -527,7 +527,14 @@ be checked against them.
   writes a reproducible `Regolith-<version>-<arch>.tar.gz` and `.sha256`, with the binary and `libpdfium.so` side by side
   plus the licences, notices, desktop entry and icons; it checks the archive members before reporting success, and
   `check_packages.py` now covers it. The loader also accepts a library in the executable's `../lib` directory for
-  packagers that use it.
+  packagers that use it. Two packaging bugs were found only by actually running the scripts: `gen_notices.py` had
+  concurrent workers write the same `<hash>.tmp` cache file, so the loser's `os.replace` failed on a missing file
+  (the 7.5 MB notices failed twice before this); and `appimage.sh` staged the desktop entry only under
+  `usr/share/applications`, so `appimagetool` aborted with "Desktop file not found" even though the AppDir was
+  complete. Both are fixed and have regression checks. A debug-binary AppImage and tarball were then built with the
+  real notices and `libpdfium.so`; each packaged tree was driven through the `pdf-tools` XTEST scenario with no
+  external `REGOLITH_PDFIUM`, and each opened `pages.pdf`, so the bundled library is found in both layouts. A
+  release build and a run on the owner's desktop are still required before release.
 
 ## 0.4.0 - 2026-11-22
 

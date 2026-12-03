@@ -1,10 +1,12 @@
 """Tests for gen_notices.py. Run with `python3 -m unittest scripts/test_gen_notices.py` (no cargo and no network needed)."""
 
+import concurrent.futures
 import json
 import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import gen_notices as g  # noqa: E402
@@ -195,6 +197,24 @@ class FetcherTests(unittest.TestCase):
             self.assertEqual(second("https://x/a"), b"text")
             self.assertIsNone(second("https://x/missing"))
             self.assertEqual((second.requests, second.hits), (0, 2))
+
+    def test_concurrent_saves_of_one_url_use_distinct_temporary_files(self):
+        """Crates from the same repository share a URL; the pool resolves them at once."""
+        with tempfile.TemporaryDirectory() as d:
+            f = g.Fetcher(pathlib.Path(d) / "cache", network=never)
+            seen = []
+            real_replace = g.os.replace
+
+            def record(source, target):
+                seen.append(source)
+                return real_replace(source, target)
+
+            with mock.patch.object(g.os, "replace", record):
+                with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                    list(pool.map(lambda _: f._remember("https://x/a", b"text"), range(16)))
+            self.assertEqual(len(seen), 16)
+            self.assertEqual(len(set(seen)), 16, "each writer needs its own temporary file")
+            self.assertEqual(f("https://x/a"), b"text")
 
     def test_an_error_is_not_kept_so_the_next_run_tries_again(self):
         calls = []

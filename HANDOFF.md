@@ -12,7 +12,13 @@ untracked files from the previous Phase 2 (`scripts/inventory_buttons.py` read a
 exist, its Python test errored, and the acceptance test used the wrong requirement `REQ-VIS-5`); XTEST
 scenario drift (72 declared, 67 run, 5 never run, 2 run with no assertion); and D196's Excalidraw path
 fix was never exercised in this tree's `target/` cache (the cached generated file still held the
-owner's `/home/matt/...` paths until `cargo clean -p gpui-excalidraw`). The old section's "what is
+owner's `/home/matt/...` paths until `cargo clean -p gpui-excalidraw`). The second full window run then
+exposed three more real failures, all fixed: a hardcoded November filename, the oldest test consuming
+the deleted `smoke` scenario, and a click retry that toggled an open menu shut. Packaging was run, not
+just written: `gen_notices.py` lost a concurrent cache write, and `appimage.sh` omitted the desktop
+entry `appimagetool` requires at the AppDir root. Both formats now assemble with the real notices and
+`libpdfium.so`, and their packaged trees opened a PDF through XTEST with no external
+`REGOLITH_PDFIUM`. A release build and a run on the owner's desktop remain. The old section's "what is
 left for the owner" and its green numbers describe an earlier tree, not this one.
 
 **2026-11-22:** the owner revoked D54. Cargo, the tests, formatting, clippy and the checks now run in this environment

@@ -86,6 +86,16 @@ hand. That is replaced by layers that a single command runs. The old phases stay
 2. `scripts/check_ui_coverage.py` (REQ-QC-2) makes scenario drift and unclicked formatting buttons a
    build failure, not a review note.
 3. The formatting row's 55 buttons are tied to measured clicks and log assertions (REQ-QC-1).
+4. Packaging is executable, not just written: `gen_notices.py` now survives concurrent lookups of
+   one URL (unique temp files), and `appimage.sh` puts the desktop entry at the AppDir root, which
+   `appimagetool` requires. A debug-binary AppImage and tarball were built with the real 7.5 MB
+   notices; both packaged trees opened `pages.pdf` through XTEST with no external
+   `REGOLITH_PDFIUM`, proving the bundled library is found. A release build and the owner's desktop
+   are still untested.
+5. The second full window run exposed three assertions that were not reliable: a month name baked
+   into `menu-rows-more`, the oldest test reading filenames from a deleted scenario, and a harness
+   retry that toggled an open menu shut. All three are fixed; the click retry now requires both the
+   log and the pixels around the pointer to be unchanged.
 
 **Still open, in order**
 
@@ -96,10 +106,10 @@ hand. That is replaced by layers that a single command runs. The old phases stay
    current gate covers the row that already had a model; the rest are still asserted per scenario.
 3. Make the six external stubs executable where the owner can supply the resources, and keep them
    BLOCKED (not passing) everywhere else.
-4. Package for the owner's chosen formats: AppImage (`packaging/linux/appimage.sh`, bundles
-   `libpdfium.so`) and a tarball (`packaging/linux/tarball.sh`, written 2026-12-03). Both are
-   implemented; neither has been run end to end with the release binary on the owner's machine.
-   D201 records the correction from Flatpak to AppImage.
+4. Finish the packages on the owner's machine: build release, run `gen_icons.py` and
+   `gen_notices.py`, then `appimage.sh` and `tarball.sh`. Both formats are assembled and smoke-tested
+   here with a debug binary; `appimagetool` is not installed in the container, so the AppImage was
+   built with the downloaded continuous tool and `APPIMAGE_EXTRACT_AND_RUN=1`.
 5. Add visual regression on the captures that matter (a curated golden per surface with a tolerance;
    the current tests check that a PNG is not blank, which is weaker).
 

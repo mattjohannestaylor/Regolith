@@ -98,6 +98,9 @@ install -Dm 0755 "$PDFIUM_LIB" "$APPDIR/usr/lib/regolith/libpdfium.so"
 install -Dm 0644 "$PDFIUM_LICENSE" "$APPDIR/usr/lib/regolith/PDFIUM-LICENSE.txt"
 
 install -Dm 0644 "$HERE/regolith.desktop" "$APPDIR/usr/share/applications/regolith.desktop"
+# appimagetool looks for the entry at the AppDir root; without this copy it aborts with
+# "Desktop file not found" even though the staged tree is complete (found 2026-12-03).
+install -Dm 0644 "$HERE/regolith.desktop" "$APPDIR/regolith.desktop"
 for size in "${SIZES[@]}"; do
     install -Dm 0644 \
         "$ICONS/hicolor/${size}x${size}/apps/regolith.png" \
