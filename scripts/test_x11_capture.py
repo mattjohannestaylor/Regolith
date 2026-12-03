@@ -32,6 +32,14 @@ class X11CaptureTests(unittest.TestCase):
         self.assertEqual(x.parse_action("wheel:700,500,12=settings-scrolled"),
                          ("wheel", "settings-scrolled", 700, 500, 12))
         self.assertEqual(x.parse_action("type:Rich=filtered"), ("type", "filtered", "Rich"))
+        self.assertEqual(
+            x.parse_action("waitlog:read 17 characters|90=ocr-result"),
+            ("waitlog", "ocr-result", "read 17 characters", 90.0),
+        )
+        self.assertEqual(
+            x.parse_action("waitlog:loaded=ready"),
+            ("waitlog", "ready", "loaded", 60.0),
+        )
         with self.assertRaises(ValueError):
             x.parse_action("bogus:1")
 
@@ -81,7 +89,17 @@ class X11CaptureTests(unittest.TestCase):
                     verb = x.parse_action(action)[0]
                     self.assertIn(
                         verb,
-                        {"click", "clickright", "drag", "wheel", "key", "type", "wait", "write"},
+                        {
+                            "click",
+                            "clickright",
+                            "drag",
+                            "wheel",
+                            "key",
+                            "type",
+                            "wait",
+                            "waitlog",
+                            "write",
+                        },
                     )
 
     def test_batch_output_directories_match_the_single_run_layout(self):

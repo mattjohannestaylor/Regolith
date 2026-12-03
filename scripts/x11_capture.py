@@ -155,10 +155,11 @@ def sway_config() -> str:
 
 def parse_action(action: str) -> tuple:
     """Parse `click:X,Y`, `clickright:X,Y`, `drag:X1,Y1,X2,Y2`, `wheel:X,Y,N`, `key:CHORD`,
-    `type:TEXT`, `wait:SECONDS`, `write:PATH|TEXT`.
+    `type:TEXT`, `wait:SECONDS`, `waitlog:MARKER|TIMEOUT`, `write:PATH|TEXT`.
 
     The part after the first colon is the name of the capture, so a scenario can give a
-    screenshot a readable name: `click:1070,44=appearance-open`.
+    screenshot a readable name: `click:1070,44=appearance-open`. `waitlog` waits for a marker to
+    appear in the app log instead of guessing a sleep: `waitlog:read 17 characters|90=ocr-result`.
     """
     verb, _, rest = action.partition(":")
     if verb == "write":
@@ -167,6 +168,15 @@ def parse_action(action: str) -> tuple:
         payload, _, name = rest.rpartition("=")
         path, _, text = payload.partition("|")
         return ("write", name, path, text.replace("\\n", "\n"))
+    if verb == "waitlog":
+        # `waitlog:MARKER|TIMEOUT=NAME`: the marker is literal text the app logged; the timeout in
+        # seconds is optional and defaults to a minute.
+        payload, _, name = rest.rpartition("=")
+        if "|" in payload:
+            marker, _, seconds = payload.rpartition("|")
+        else:
+            marker, seconds = payload, "60"
+        return ("waitlog", name, marker, float(seconds))
     payload, sep, name = rest.partition("=")
     if not sep:
         name = action.replace(":", "-").replace(",", "-")
@@ -912,7 +922,10 @@ SCENARIOS: dict[str, list[str]] = {
     "ocr": [
         "wait:2=ocr-attachment",
         "click:736,572=extract-text",
-        "wait:12=ocr-result",
+        # The engine loads two ONNX models and runs detection and recognition. That took 11.2 s on
+        # this machine, against a 12 s sleep, so the old wait raced it and failed under load. Wait
+        # for the result line itself (the Rust test asserts the same line).
+        "waitlog:read 17 characters from attachments/hello.png|90=ocr-result",
     ],
     # Image editor (item 18): open a PNG attachment in the editor and apply real pixel operations.
     "image-editor": [
@@ -1762,6 +1775,26 @@ def run_capture_locked(args) -> dict:
                             elif verb == "wait":
                                 _, name, seconds = action
                                 pause(float(seconds))
+                            elif verb == "waitlog":
+                                # A work whose duration depends on the machine (OCR loads two model
+                                # files and runs) must not be raced by a fixed sleep: poll the app
+                                # log for the marker the Rust suite asserts anyway.
+                                _, name, marker, timeout = action
+                                deadline = time.monotonic() + timeout
+                                while True:
+                                    text = "".join(
+                                        entry.read_text(encoding="utf-8", errors="replace")
+                                        for entry in app_log.glob("*.log")
+                                    )
+                                    if marker in text:
+                                        break
+                                    if time.monotonic() >= deadline:
+                                        raise RuntimeError(
+                                            f"{marker!r} did not appear in the app log within "
+                                            f"{timeout:.0f}s"
+                                        )
+                                    time.sleep(0.2)
+                                settle_app(app_log)
                             shot(name)
                         if args.scenario in ("pdf-edit", "pdf-form"):
                             # Item 17 / D170: keep the file the app actually wrote, not just a screenshot.
