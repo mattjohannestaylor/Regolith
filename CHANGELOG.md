@@ -600,7 +600,9 @@ be checked against them.
   one-pixel alignment search, then 4x4 block means, limit 5 for a vector page and 9 for the photographed one. Measured
   worst is 7.50 on `scanned-phototest.pdf` and 3.72 on the next worst, `cropped_text.pdf`. `verify` runs it as the
   "PDFium corpus" step and skips it only when the PDFium preflight failed; without `pdftoppm` the comparison half
-  prints NOT RUN. (REQ-PDF-1.)
+  prints NOT RUN. The hayro backend's own sweep keeps `fixtures/pdf-corpus/baseline.txt` (242 files, 212 draw, 30
+  fail with a reason); it is committed too, so a `--all-features` test run leaves the tree clean instead of writing it.
+  (REQ-PDF-1.)
 - Decision D207 (agent, 2026-12-03): `cargo xtask verify --list` prints the exact steps this checkout would run, with
   the same flags and preflights, and runs nothing; `AGENTS.md` now points at it and no longer carries a copy of the
   command block. The copy was the churn: every gate change forced a hand edit of `AGENTS.md`, and it had already
