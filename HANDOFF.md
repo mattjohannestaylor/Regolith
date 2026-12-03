@@ -103,9 +103,11 @@ their "What to do next" and "Open items" sections describe older states and are 
   passed, 6 pending stubs, 0 real failures, 0 build errors with every other check green. Evidence is in
   `Logs/review/features/offline-ipc/d192-final/`. D194 then made the startup note deterministic in every captured
   vault (the source vault's mutable layout file had opened the wrong note in four scenarios). Nothing has been pushed.
-- The six pending stubs need resources this container cannot supply: `req_ocr_2` (ocrs models), `req_draw_1` and
-  `req_img_4` (golden images), `req_pdf_1` (reference PDF renderer corpus), `req_vlt_8` (a sanitized real vault),
-  `req_win_11` (Windows 11). They are documented in `docs/contributor/feature_inventory.md`.
+- The five pending stubs need resources this container cannot supply: `req_ocr_2` (accented French and German; the
+  English fixture and the `ocrs` models are real here), `req_img_4` (a text annotation and Replace snapshot; the
+  other annotation tools have goldens), `req_pdf_1` (math-heavy, CJK and large PDFs; the PDFium corpus and the
+  Poppler comparison are real), `req_vlt_8` (a sanitized real vault), `req_win_11` (Windows 11). They are documented
+  in `docs/contributor/feature_inventory.md`.
 
 **What is left for the owner, in order:**
 

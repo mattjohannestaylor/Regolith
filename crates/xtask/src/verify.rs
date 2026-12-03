@@ -1,9 +1,9 @@
 //! `cargo xtask verify`: one command, one verdict (REQ-QC-3, owner QC order 2026-12-03).
 //!
 //! Runs the complete verification matrix in one `Logs/<run>/` folder and writes
-//! `verification.md` plus `verification.json`. Every step is a logged command, the same ones the
-//! hand-written block in `AGENTS.md` lists, plus the real-window XTEST and Wayland suites that the
-//! block used to omit.
+//! `verification.md` plus `verification.json`. This file is the one authority for the step list:
+//! `AGENTS.md` points at `--list` instead of copying it, because the copy drifted (it omitted the
+//! real-window suites while this ran them).
 //!
 //! The headless workspace test is allowed to exit 101: the deliberately failing stubs in
 //! `acceptance_pending.rs` make that the expected result. Its gate is `scripts/test_summary.py`,
@@ -11,6 +11,9 @@
 //!
 //! `--headless` skips the window layers and reports the run as incomplete; it is for iterating on
 //! the headless crates, not for calling the app validated.
+//!
+//! `--list` prints the steps this checkout would run, with the same flags and preflights, and runs
+//! nothing. `AGENTS.md` points at it instead of copying the list, so the two cannot drift.
 
 use std::fs::{self, File};
 use std::io::{BufReader, Write};
@@ -23,10 +26,11 @@ use super::{
     stamp, unix_now, wait_code, write_header,
 };
 
-const USAGE: &str = "usage: cargo xtask verify [--headless] [--no-wayland] [--pdfium PATH]
+const USAGE: &str = "usage: cargo xtask verify [--headless] [--no-wayland] [--list] [--pdfium PATH]
 
   --headless        run only the headless matrix (the window is NOT validated)
   --no-wayland      skip the Wayland capture layer
+  --list            print the steps this checkout would run and exit (nothing is run)
   --pdfium PATH     libpdfium.so for the PDF tests (or set REGOLITH_PDFIUM)";
 
 #[derive(Clone, Copy, PartialEq)]
@@ -72,6 +76,7 @@ struct Step {
 struct Options {
     headless: bool,
     wayland: bool,
+    list: bool,
     pdfium: Option<PathBuf>,
 }
 
@@ -80,6 +85,7 @@ impl Options {
         let mut options = Options {
             headless: false,
             wayland: true,
+            list: false,
             pdfium: None,
         };
         let mut rest = args.iter();
@@ -87,6 +93,7 @@ impl Options {
             match arg.as_str() {
                 "--headless" => options.headless = true,
                 "--no-wayland" => options.wayland = false,
+                "--list" => options.list = true,
                 "--pdfium" => {
                     let value = rest.next().ok_or("--pdfium needs a path")?;
                     options.pdfium = Some(PathBuf::from(value));
@@ -109,6 +116,8 @@ struct Harness {
     index: usize,
     steps: Vec<Step>,
     summary_line: Option<String>,
+    /// Print the step instead of running it (`--list`).
+    dry: bool,
 }
 
 impl Harness {
@@ -127,6 +136,29 @@ impl Harness {
             stamp(now),
             sanitize(name)
         ));
+        if self.dry {
+            let env_note = if env.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " (env {})",
+                    env.iter()
+                        .map(|(key, value)| format!("{key}={value}"))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                )
+            };
+            println!("{:02}. {name}: {}{env_note}", self.index, cmd.join(" "));
+            self.steps.push(Step {
+                name: name.to_string(),
+                status: Status::Info,
+                code: None,
+                seconds: 0.0,
+                log: None,
+                note: "planned, not run".to_string(),
+            });
+            return PathBuf::from("<log of this step>");
+        }
         let mut file = match File::create(&log_path) {
             Ok(file) => file,
             Err(error) => {
@@ -355,31 +387,44 @@ pub fn run(args: &[String]) -> ExitCode {
     let now = unix_now();
     let run = run_name(now);
     let dir = log_base.join(&run);
-    if let Err(error) = fs::create_dir_all(&dir) {
-        eprintln!("xtask verify: cannot create {}: {error}", dir.display());
-        return ExitCode::from(1);
-    }
-    // A parallel `cargo xtask logged` prunes old runs; this marker keeps it away from the gate while
-    // it is still writing screenshots and reports into this folder.
-    let _active = match super::ActiveRun::mark(&dir) {
-        Ok(active) => Some(active),
-        Err(error) => {
-            eprintln!(
-                "xtask verify: cannot mark {} active: {error}",
-                dir.display()
-            );
-            None
+    // `--list` is read-only: no run folder, no pruning, no report. It builds the same plan as a real
+    // run, with the same flags and preflights, so the printed steps are what would actually run.
+    let _active = if options.list {
+        None
+    } else {
+        if let Err(error) = fs::create_dir_all(&dir) {
+            eprintln!("xtask verify: cannot create {}: {error}", dir.display());
+            return ExitCode::from(1);
         }
+        // A parallel `cargo xtask logged` prunes old runs; this marker keeps it away from the gate
+        // while it is still writing screenshots and reports into this folder.
+        let active = match super::ActiveRun::mark(&dir) {
+            Ok(active) => Some(active),
+            Err(error) => {
+                eprintln!(
+                    "xtask verify: cannot mark {} active: {error}",
+                    dir.display()
+                );
+                None
+            }
+        };
+        if let Ok(deleted) = prune_old_runs(&log_base, KEEP_RUNS) {
+            for old in deleted {
+                eprintln!("xtask: deleted old run {old} (keeping the newest {KEEP_RUNS})");
+            }
+        }
+        active
     };
-    if let Ok(deleted) = prune_old_runs(&log_base, KEEP_RUNS) {
-        for old in deleted {
-            eprintln!("xtask: deleted old run {old} (keeping the newest {KEEP_RUNS})");
-        }
-    }
     let (commit, dirty) = git_state(&root);
-    println!("cargo xtask verify — run {run}");
-    println!("git {commit}, {dirty} changed path(s)");
-    println!("logs: {}", dir.display());
+    if options.list {
+        println!(
+            "cargo xtask verify — plan at {commit} ({dirty} changed path(s)); nothing is run:"
+        );
+    } else {
+        println!("cargo xtask verify — run {run}");
+        println!("git {commit}, {dirty} changed path(s)");
+        println!("logs: {}", dir.display());
+    }
 
     let pdfium = find_pdfium(&root, &options);
     let mut shared_env = vec![
@@ -405,6 +450,7 @@ pub fn run(args: &[String]) -> ExitCode {
         index: 0,
         steps: Vec::new(),
         summary_line: None,
+        dry: options.list,
     };
 
     if pdfium.is_none() {
@@ -613,6 +659,10 @@ pub fn run(args: &[String]) -> ExitCode {
             harness.skip("window build + XTEST", "blocked by the window preflight");
             harness.skip("Wayland capture", "blocked by the window preflight");
         }
+    }
+
+    if options.list {
+        return ExitCode::from(0);
     }
 
     let failed = harness

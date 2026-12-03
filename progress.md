@@ -111,6 +111,12 @@
   - settings colour token/apply, Load theme file (through the real portal file chooser), the
     attachment pane's Edit image, the diagram source editor and property-row selection were previously
     unobservable (no success log) or unclicked; they now log and are asserted.
+- 2026-12-03 CONFIRMED: `cargo xtask verify --list` now prints the steps the gate would run in this
+  checkout, with the same flags and preflights, and runs nothing (`crates/xtask/src/verify.rs`,
+  `dry`). `AGENTS.md` no longer carries a hand-kept copy of the command block; that copy is why the
+  file changed in four of nine commits today and it had already drifted (the old block omitted the
+  XTEST and Wayland suites while the gate ran them). `scripts/test_agents_commands.py` fails if the
+  block is copied back or the pointer is dropped (D207).
 - OPEN: visual-regression goldens, release-mode gating of the stubs, the six external resources, a
   real window run on the owner's desktop, and the architecture recommendations below. Anything not
   marked CONFIRMED above is still NOT RUN. (The structural inventory now covers every clickable
@@ -128,12 +134,12 @@ hand. That is replaced by layers that a single command runs. The old phases stay
 | L2 headless acceptance | contracts, files on disk, window-independent wiring | `crates/*/tests/acceptance*.rs`, `scripts/` | failures fail |
 | L3 headless rendering | the app draws the real surfaces, no compositor | `tests/screenshots.rs` | failures fail |
 | L4 real window | actual mouse/keyboard hit-testing and app-log effects | `tests/x11_capture.rs`, `tests/wayland_capture.rs` | failures fail |
-| L5 external | PDFium corpus render, OCR recall, golden images, Windows | six pending stubs | BLOCKED, never silently skipped |
+| L5 external | accented OCR, text annotation and Replace snapshot, math/CJK/large PDFs, Windows filesystems and mixed DPI | five pending stubs | BLOCKED, never silently skipped |
 
 **Done in this session**
 
 1. `cargo xtask verify` (REQ-QC-3) runs L1–L4 in one `Logs/<run>/`, writes `verification.md` and
-   `verification.json`, and gates on `test_summary.py` for the six deliberate stubs.
+   `verification.json`, and gates on `test_summary.py` for the five deliberate stubs.
 2. `scripts/check_ui_coverage.py` (REQ-QC-2) makes scenario drift and unclicked formatting buttons a
    build failure, not a review note.
 3. The formatting row's 55 buttons are tied to measured clicks and log assertions (REQ-QC-1).
@@ -254,8 +260,9 @@ No test may be skipped, ignored or weakened to make a run green. A `NOT RUN` res
 
 ### Phase 1 — verification block on a clean, committed tree
 
-Run the full block in `AGENTS.md` through `cargo xtask logged` with one `REGOLITH_RUN`, after `cargo fmt --all` and a
-commit, so every log records the same commit and `dirty: 0`. The gate is: both clippy runs, both checks,
+Run the full block through `cargo xtask logged` with one `REGOLITH_RUN`, after `cargo fmt --all` and a
+commit, so every log records the same commit and `dirty: 0`. (Superseded 2026-12-03: `cargo xtask verify` is the
+gate and `cargo xtask verify --list` prints its steps, D207.) The gate is: both clippy runs, both checks,
 `check_arch.py`, `check-licenses.sh`, headless screenshots, both Python suites exit 0; `test_summary.py` reports
 0 real failures and 0 build errors; the six external-resource stubs stay pending. Report the real numbers, not
 expected ones.

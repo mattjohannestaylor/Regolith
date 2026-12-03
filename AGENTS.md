@@ -35,33 +35,22 @@ The release gate is **one command**:
 cargo xtask verify
 ```
 
-It runs the whole block below, then builds the window binary and runs the real-window XTEST and
-Wayland suites, in one `Logs/<run>/` folder, and writes `verification.md` and `verification.json`.
+It runs the whole matrix in one `Logs/<run>/` folder — the headless checks plus a window build and the
+real-window XTEST and Wayland suites — and writes `verification.md` and `verification.json`.
 It exits 0 only when there are no real failures and no blocked layer. `--headless` skips the window
 and reports the run INCOMPLETE; `--no-wayland` skips only that layer; `--pdfium PATH` names
 `libpdfium.so` (otherwise `REGOLITH_PDFIUM`, the repository root, `target/debug/` or `../tmp/lib/`
 is used). Never treat a headless pass as a validated app.
 
-Run every individual cargo and script command through `cargo xtask logged` during development, so its
-output is kept in `Logs/` (see Logging below). The full block that `verify` runs (default and all
-features; the window, PDFium and engine code is only built with `--all-features`):
-```
-cargo xtask logged cargo fmt --all
-cargo xtask logged cargo clippy --workspace --all-targets -- -D warnings
-cargo xtask logged cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo xtask logged cargo test --workspace --no-fail-fast
-cargo xtask logged cargo check --workspace
-cargo xtask logged cargo check --workspace --all-features
-cargo xtask logged python3 scripts/check_arch.py
-cargo xtask logged scripts/check-licenses.sh
-cargo xtask logged cargo test -p regolith-markdown-app-ui --all-features --test screenshots -- --nocapture
-cargo xtask logged cargo test -p regolith-markdown-pdf-core --features pdfium --test pdfium_corpus -- --nocapture
-cargo xtask logged python3 scripts/check_ui_coverage.py
-cargo xtask logged python3 packaging/linux/check_packages.py
-cargo xtask logged python3 scripts/test_summary.py
-python3 scripts/test_test_summary.py
-python3 -m unittest discover -s scripts -p 'test_*.py'
-```
+`cargo xtask verify --list` prints the exact steps this checkout would run, in order, with the same
+flags and preflights (`--headless`, `--no-wayland`, `--pdfium`, the window tools and PDFium); it runs
+nothing. **That list is the authority — do not copy it into this file.** A copy drifts: the block that
+used to sit here omitted the real-window suites while `verify` ran them, so a green read of it proved
+nothing about the window. It also runs every step with default and all features, since the window,
+PDFium and engine code is only built with `--all-features`.
+
+To run one step on its own during development, prefix it with `cargo xtask logged` so its output is
+kept in `Logs/` (see Logging below); `verify` already logs every step it runs.
 
 The PDFium corpus step (`crates/pdf-core/tests/pdfium_corpus.rs`) opens and draws every file in
 `fixtures/pdf-corpus` with the shipped backend and compares a representative set with Poppler's
