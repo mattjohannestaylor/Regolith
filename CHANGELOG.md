@@ -656,6 +656,13 @@ be checked against them.
   primary actions use a deep tint of the accent (`#6a1219`) with cream text (11.16:1); menus are
   square and flat, without drop shadows; charts use a crimson ramp. (REQ-VIS-5, REQ-SET-2, D150,
   D181.)
+- Dark-pass follow-ups (agent, 2026-12-03): the graph list's linked-notes cell now has a fixed width
+  and middle elision, and only a graph tab may shrink the centre column (`min_w(0)`), so a
+  well-connected note cannot widen the pane past the window and cut the toolbar. Opening a note from
+  the graph list or a Backlinks/Tasks row turns that single-surface tab into a note tab; before, the
+  note opened behind the pane and the centre went blank. The headless page captures are always
+  `<note>.dark.png` (D213 removed the light frame) and the screenshot test now looks for that name.
+  (REQ-WIN-5, REQ-GRPH-5, REQ-VIS-5.)
 
 **Verification result 2026-12-03, fourth run (agent).** `cargo xtask verify` passed on the clean tree at `2927ce8`
 (0 changed paths): `overall: PASS`, complete, **1537 passed, 5 pending stubs, 0 real failures, 0 build errors**;

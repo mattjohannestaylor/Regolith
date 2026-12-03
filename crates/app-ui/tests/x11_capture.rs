@@ -1641,12 +1641,16 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
             ],
         ),
         ("graph-controls", &["graph    map view"]),
-        ("graph-list-row", &["graph    row clicked "]),
+        (
+            "graph-list-row",
+            &["graph    row clicked ", "Graph tab became a note"],
+        ),
         ("image-editor", &["saved a copy swatch-edited.png"]),
         (
             "panel-controls",
             &[
                 "panel    opened Welcome.md from a row",
+                "Backlinks tab became a note",
                 "toggled a task in Daily/",
             ],
         ),
@@ -1841,8 +1845,10 @@ fn panel_rows_open_and_task_toggle_are_clickable() {
         &[
             "selected row 0 in Backlinks",
             "opened ",
+            "Backlinks tab became a note",
             "selected row 0 in Tasks",
             "toggled a task in ",
+            "Tasks tab became a note",
         ],
         &[
             "backlinks-row.png",
@@ -1878,7 +1884,7 @@ fn graph_list_rows_are_clickable() {
     let _turn = take_turn();
     run_scenario(
         "graph-list-row",
-        &["row clicked "],
+        &["row clicked ", "Graph tab became a note"],
         &["list-shown.png", "graph-row.png"],
     );
 }

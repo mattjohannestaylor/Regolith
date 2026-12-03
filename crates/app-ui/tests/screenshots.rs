@@ -82,23 +82,23 @@ fn every_test_vault_page_is_drawn_and_saved() {
             .map(|s| s.cards)
     };
     assert!(
-        cards_of("blocks__Queries.md.png") >= Some(3),
+        cards_of("blocks__Queries.md.dark.png") >= Some(3),
         "the Queries page holds three query blocks"
     );
     assert!(
-        cards_of("blocks__Rich blocks.md.png") >= Some(3),
+        cards_of("blocks__Rich blocks.md.dark.png") >= Some(3),
         "the Rich blocks page holds a chart, an html block and an svg block"
     );
     assert!(
-        cards_of("blocks__Diagrams.md.png") >= Some(1),
+        cards_of("blocks__Diagrams.md.dark.png") >= Some(1),
         "the Diagrams page holds a Mermaid fence drawn as a vector card"
     );
     assert!(
-        cards_of("blocks__Embedded.md.png") >= Some(2),
+        cards_of("blocks__Embedded.md.dark.png") >= Some(2),
         "the Embedded page holds an Excalidraw and a draw.io card (D151, D163, D165)"
     );
     assert!(
-        cards_of("Welcome.md.png") >= Some(1),
+        cards_of("Welcome.md.dark.png") >= Some(1),
         "the Welcome page holds a [TOC]"
     );
     for shot in &shots {
@@ -114,12 +114,12 @@ fn every_test_vault_page_is_drawn_and_saved() {
     for shot in &shots {
         let name = shot.path.file_name().and_then(|f| f.to_str()).unwrap_or("");
         let has_blocks = [
-            "blocks__Queries.md.png",
-            "blocks__Rich blocks.md.png",
-            "blocks__Diagrams.md.png",
-            "blocks__Embedded.md.png",
-            "notes__Code and math.md.png",
-            "Welcome.md.png",
+            "blocks__Queries.md.dark.png",
+            "blocks__Rich blocks.md.dark.png",
+            "blocks__Diagrams.md.dark.png",
+            "blocks__Embedded.md.dark.png",
+            "notes__Code and math.md.dark.png",
+            "Welcome.md.dark.png",
         ]
         .contains(&name);
         assert!(

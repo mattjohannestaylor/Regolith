@@ -1373,7 +1373,7 @@ impl RootView {
         let theme_id = theme.id.clone();
         self.dark = true;
         self.palette = palette;
-        sync_kit_theme(&mut **cx, palette);
+        sync_kit_theme(cx, palette);
         self.markdown_style = style.clone();
         self.blocks.borrow_mut().set_theme(
             &theme_id,
@@ -7936,6 +7936,7 @@ impl RootView {
             .child(preview_text);
         div()
             .flex_1()
+            .min_w(px(0.))
             .h_full()
             .flex()
             .flex_col()
@@ -10165,6 +10166,24 @@ impl RootView {
         if path.as_str().to_ascii_lowercase().ends_with(".pdf") {
             self.open_pdf(path, cx);
             return;
+        }
+        // Opening a note shows it. A graph, panel, history or other single-surface tab becomes a note
+        // tab; without this the note opened into the tab's hidden document and the pane stayed on
+        // screen, which read as a blank window (found by the graph and Backlinks captures).
+        if self.tab().view != TabView::Note {
+            let was = self.tab().view;
+            self.close_graph();
+            // Drop the single-surface state: the tab was created without any of its own.
+            self.take_panel(was);
+            self.pdf = None;
+            self.history = None;
+            self.trash_state = None;
+            self.attachment = None;
+            self.diagram = None;
+            self.foreign_note = None;
+            self.collapsed.clear();
+            self.tab_mut().view = TabView::Note;
+            self.log.event("tab", &format!("{was:?} tab became a note"));
         }
         self.pdf = None;
         let (Some(window_id), Some(_)) = (self.window_id, self.session_id) else {
@@ -12611,17 +12630,26 @@ impl Render for RootView {
             }
             TabView::Note => center.into_any_element(),
         };
-        let focused = div()
-            .flex_1()
-            .min_w(px(0.))
-            .h_full()
-            .flex()
-            .flex_col()
-            .child(tab_bar)
-            .children(self.conflict_bar(cx))
-            .children(self.rename_bar())
-            .child(page)
-            .into_any_element();
+        let focused = {
+            let d = div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .flex_col()
+                .child(tab_bar)
+                .children(self.conflict_bar(cx))
+                .children(self.rename_bar())
+                .child(page);
+            // A graph list row can be wider than the pane; without a real minimum the centre column
+            // grows past the window and the header controls slide off the right edge. Only the graph
+            // gets this, so every other pane keeps the geometry its measured clicks were taken on.
+            if view == TabView::Graph {
+                d.min_w(px(0.))
+            } else {
+                d
+            }
+            .into_any_element()
+        };
         let middle = self.note_columns(window, focused, cx);
         div()
             .key_context("Root")
@@ -13549,7 +13577,7 @@ pub fn capture_vault_pages_with(
             .iter()
             .collect::<std::collections::HashSet<_>>()
             .len();
-        let suffix = if dark { ".dark" } else { "" };
+        let suffix = ".dark";
         let path = out_dir.join(format!("{}{suffix}.png", note.replace('/', "__")));
         let average_luma = {
             let pixels = raster.rgba.as_chunks::<4>().0;
