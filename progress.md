@@ -130,6 +130,50 @@
   `overall: PASS`, complete, all 17 steps, **1537 passed, 5 pending stubs, 0 real failures, 0 build
   errors**, XTEST **76/76**, Wayland 1/1. Report and screenshots: `Logs/20261203-112005/` (the durable
   retention rule in D210 now protects it from later development logging).
+- 2026-12-03 CONFIRMED: A.2's first surface was tried and reverted, not shipped. Replacing the status
+  bar's `div` with `gpui_kit::component::status_bar::StatusBar` (plus `sync_kit_theme`, which maps
+  `Palette` into the kit theme) compiles and passes the `appearance-all` XTEST scenario, but the kit
+  bar's line box is taller than the hand-built one. The shift moves the note viewport enough to reveal
+  the top 8 px of the note's diagram (the black circle + line in `blocks/Rich blocks.md`) at the bottom
+  edge, which reads as a stray dark dome (`Logs/20261203-115054/x11-screenshots-appearance-all/00-before.png`,
+  x 589–614, y 683–690). The circle is real note content, confirmed against
+  `Logs/20261203-112005/20261203-112005/screenshots/blocks__Rich blocks.md.png`; it is not a kit
+  rendering bug and not a regression. The status bar is back to its original markup. `sync_kit_theme`
+  stays as A.3 groundwork, but no kit component consumes it yet, so it is unvalidated. No control id
+  and no XTEST coordinate changed. Next A.2 surface: the Settings page's theme/autosave rows, heights
+  pinned to the current measurements.
+- 2026-12-03 CONFIRMED (visual baseline, B.3 in progress): the fourth gate's captures show these
+  findings; all pre-date the D209 code. Numbered, with evidence:
+  1. The Settings tab still shows `Ln 1, Col 1 · 0 bytes` in the status bar; there is no editor open.
+     `x11-screenshots-settings-controls/settings-open.png`.
+  2. The primary action is a rounded violet pill (fill `#d8c0fd` sampled at 1280×720) while every
+     other surface is square, and its violet label on that fill is visibly low contrast; the exact
+     ratio is measured in B.2. `x11-screenshots-appearance-all/00-before.png`, x≈1218–1275 y≈72–102.
+  3. Judgement call for the owner: the open note's name appears twice — in the app header
+     (`Regolith  Rich blocks.md`) and again in the tab. `screenshots/blocks__Rich blocks.md.png`. A
+     single-window app may want the header to carry the name, so this is not changed unilaterally.
+  4. Block chrome is inconsistent: the chart and diagram cards use rounded corners and drop shadows,
+     the HTML block uses a square 1px border. That breaks the flat terminal language. Same screenshot.
+  5. The Settings page's vault/log paths wrap across 3–4 full-width lines and dominate the page; the
+     page overflows at 720p with no visible scrollbar or continuation cue.
+     `x11-screenshots-settings-controls/settings-open.png` and `settings-scrolled.png`.
+  6. Judgement call for the owner: the appearance bar and the 55-icon formatting row are extremely
+     dense; swatches and labels are small targets. Functionally clicked, visually hard to scan.
+     `x11-screenshots-appearance-all/appearance-open.png`.
+- 2026-12-03 CONFIRMED at the crate level, real-window pass in flight (D213 implementation): the app is
+  dark only. `crates/app-model/src/theme.rs` ships one `dark` theme of kind `HighContrast` with the
+  crimson palette and refuses a `light` token file; `validate` holds text/muted/link/error to 7:1 and
+  accent/border/focus to 3:1. The mode, contrast and per-colour controls and the `ToggleTheme` action
+  are gone; the Appearance bar is a read-only summary with a Settings shortcut, and Settings keeps
+  theme-file load/reset, autosave and retention. Save is a square deep-red fill with cream text
+  (11.16:1); menus are square without shadows; charts use a crimson ramp; long paths are elided on one
+  line; an empty search no longer prints each path twice. Passing here: app-model 12 + 29,
+  app-ui lib **150**, app-ui acceptance **115**, blocks 108 + 46. The full real-window suite passed
+  **74/74** on the dark build (`Logs/20261203-125419/`). The visual pass then fixed more: the graph's
+  clipped outline (hidden on a graph tab; header clicks re-measured +56 px), invisible `currentColor`
+  SVG attachments, the debug tool name in the image editor, the status bar naming every non-editor
+  surface, destructive menu rows in the error colour, PDF page edges, readable placeholders and the
+  one-line restore label. The full gate is running; this bullet is not yet a gate result.
 - OPEN: visual-regression goldens, release-mode gating of the stubs, the six external resources, a
   real window run on the owner's desktop, and the architecture recommendations below. Anything not
   marked CONFIRMED above is still NOT RUN. (The structural inventory now covers every clickable
@@ -194,9 +238,17 @@ must move together.
   start with the status bar and one settings group, not a wholesale replacement — and capture it in the real window.
   Acceptance: the XTEST settings tests still pass, the screenshot shows the Regolith look (not the library's default),
   and no control id changed without `scripts/inventory_controls.py` being updated.
+  **Status-bar trial 2026-12-03: reverted.** The kit bar is one line box taller and exposes the clipped note diagram at
+  the viewport edge; the audit entry above has the evidence. Continue with the Settings theme/autosave rows, pinning
+  every height to the values the current XTEST coordinates were measured against, then re-derive those coordinates if
+  the row height must change.
 - [ ] A.2b Only after A.2: move the rest of the Settings page and the appearance bar onto the layer.
 - [ ] A.3 Token layer: one `Theme` value (colour tokens, spacing, radius, type scale, motion) mapped into gpui-kit's
   theme; CommitMono applied; AA/AAA contrast tests kept; no hard-coded colours in `window.rs`.
+  **Started 2026-12-03:** `sync_kit_theme` in `window.rs` maps the `Palette` fields the app has (background, surface,
+  text, muted, accent, border, link, error, status/title/tab) into kit `ThemeColor` and sets CommitMono. It runs at
+  startup and on every theme change, but no kit component renders on it yet, so it is unvalidated. Extend it to the
+  spacing/radius/type scale only when A.2's first component consumes them.
 - [ ] A.4 Migrate the remaining surfaces in descending risk, each behind its existing XTEST scenario: shell/menu bar,
   toolbars, settings rows, panels and lists, dialogs/overlays, PDF/image/graph toolbars, status bar.
 - [ ] A.5 Accessibility: every control's label and role through the layer; `text!` for every visible string that must
@@ -222,7 +274,13 @@ must move together.
   and the D181 terminal visual language.
 - [ ] B.3 Review every surface and log numbered defects with the screenshot path and, where a click is involved, the
   control id. Fix the clearly wrong ones in the same pass (the owner's standing order); list the judgement calls for the
-  owner instead of deciding them.
+  owner instead of deciding them. **First pass 2026-12-03:** six numbered findings — four clear defects
+  (status-bar context on Settings, the Save pill, inconsistent block chrome, wrapped Settings paths) and two judgement
+  calls (the duplicated filename, the dense bar/toolbar) — are in the session audit list at the top of this file. Four
+  are fixed under D213 (status-bar context, Save pill, block chrome/no menu shadows, wrapped paths); the two judgement
+  calls stay. A seventh finding, the graph list view clipping its header and squeezing the outline, is logged for D155
+  because fixing it moves every measured graph coordinate. `docs/contributor/visual-review.md` now carries the first
+  pass and the resolution list; it is not the final matrix (B.5).
 - [ ] B.4 `docs/contributor/visual-review.md`: one verdict per surface, the defect list and its resolution, and what is
   left for D155. Goldens are added only after a surface passes, so the current defects are not frozen in.
 - [ ] B.5 Re-run the matrix after the fixes and attach the final contact sheets.

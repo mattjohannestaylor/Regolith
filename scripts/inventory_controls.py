@@ -33,7 +33,8 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "pane-other-tab": ("tabs-panes", "clicked the other pane"),
     "close-split": ("tabs-panes", "clicked close split"),
     "graph-button": ("graph-views", "click    graph button"),
-    "appearance-button": ("appearance-accents", "click    appearance button"),
+    "appearance-button": ("appearance-all", "click    appearance button"),
+    "appearance-open-settings": ("appearance-all", "opened the settings page"),
     "save-button": ("save-button", "click    save button"),
     # --- menus and the quick actions ---------------------------------------------------------
     "menu-item": ("menu-rows", "menu item menu.new_tab"),
@@ -44,17 +45,10 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "outline-chevron": ("tree-outline-clicks", "outline fold "),
     "outline-text": ("tree-outline-clicks", "outline jump to "),
     # --- settings ---------------------------------------------------------------------------
-    "settings-theme": ("appearance-all", "settings theme mode"),
-    "settings-high-contrast": ("appearance-all", "settings high contrast"),
-    "settings-colour-token": ("appearance-all", "selected token accent"),
-    "settings-apply-colour": ("appearance-all", "colour accent = #ff8800"),
     "settings-load-theme": ("theme-portal", "theme    loaded "),
     "settings-reset-theme": ("appearance-all", "reset to the built-in theme"),
     "settings-autosave": ("settings-controls", "settings autosave"),
     "settings-trash-ttl": ("settings-controls", "settings trash retention"),
-    # --- appearance bar ---------------------------------------------------------------------
-    "appearance-accent-default": ("appearance-all", "settings accent reset"),
-    "appearance-high-contrast": ("appearance-all", "high contrast on"),
     # --- history, trash, attachments, panels ------------------------------------------------
     "history-entry": ("history", "previewed version 0"),
     "history-restore": ("history", "restored a version"),
@@ -178,8 +172,6 @@ def _family(name: str) -> str:
         "tree-folder",
         "outline-chevron",
         "outline-text",
-        "settings-theme",
-        "settings-colour-token",
         "settings-autosave",
         "settings-trash-ttl",
         "panel-open",

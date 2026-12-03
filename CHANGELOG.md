@@ -642,6 +642,20 @@ be checked against them.
   was required; checking the registry showed 0.7.3 is a drop-in and already documents the AccessKit, test-snapshot
   and theme APIs the layer needs, so no GPUI upgrade is made now. Moving to 0.12/0.3.15 is recorded as optional work
   (A.8) and would also require the vendored Excalidraw editor to move. (D209.)
+- Decision D213 (owner, 2026-12-03): the application is **dark only**. The owner rejected light themes
+  as barbaric and asked for one high-contrast dark appearance with the crimson/red palette as the
+  main colour; easy reading is the priority and other colours are reserved for meaning (green = yes or
+  success, amber = warning, blue = information). Implemented as a single `dark` theme of kind
+  `HighContrast`: ground `#070203`, surface `#17070b`, text `#e9edf1`, muted `#c9bdc1`, accent
+  `#ff2b3b`, border `#8a5a62`, selection `#7a0f1f`, link `#ffb3b3`, error `#ff8a8a`, focus ring
+  `#ffe0d6`. Text, muted text, link and error clear 7:1; accent, border and focus ring clear 3:1.
+  The mode, high-contrast and per-colour controls were removed, along with the `ToggleTheme` action,
+  its key binding and the View-menu row; old `light`/`auto` settings migrate to dark and a light token
+  file is refused with a reason. The Appearance bar is now a read-only summary with a Settings
+  shortcut, and the Settings page keeps theme-file load/reset plus autosave and retention. Filled
+  primary actions use a deep tint of the accent (`#6a1219`) with cream text (11.16:1); menus are
+  square and flat, without drop shadows; charts use a crimson ramp. (REQ-VIS-5, REQ-SET-2, D150,
+  D181.)
 
 **Verification result 2026-12-03, fourth run (agent).** `cargo xtask verify` passed on the clean tree at `2927ce8`
 (0 changed paths): `overall: PASS`, complete, **1537 passed, 5 pending stubs, 0 real failures, 0 build errors**;

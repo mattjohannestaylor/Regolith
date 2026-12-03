@@ -19,17 +19,17 @@ use gpui::RenderImage;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, IntoElement,
     KeyBinding, KeyDownEvent, MouseMoveEvent, ParentElement, PathBuilder, PathPromptOptions,
-    Render, Role, ScrollHandle, SharedString, Styled, WeakEntity, Window, WindowAppearance,
-    WindowBounds, WindowOptions, actions, canvas, div, point, prelude::*, px, rgb, rgba, size, svg,
+    Render, Role, ScrollHandle, SharedString, Styled, WeakEntity, Window, WindowBounds,
+    WindowOptions, actions, canvas, div, point, prelude::*, px, rgb, rgba, size, svg,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::diagramtab::{DiagramDoc, DiagramState};
 
 use regolith_markdown_app_model::{
-    Catalog, CommandSpec, Context as AppContext, REQUIRED_COLOR_TOKENS, Registry, Rgba, Surface,
-    Theme, ThemeKind, ThemeMode, builtin_themes, format_message, lookup, new_keymap, new_registry,
-    select_theme, theme_from_toml, theme_to_toml, theme_with_color, validate_theme,
+    Catalog, CommandSpec, Context as AppContext, Registry, Surface, Theme, ThemeMode,
+    builtin_themes, format_message, lookup, new_keymap, new_registry, theme_from_toml,
+    theme_to_toml, validate_theme,
 };
 use regolith_markdown_blocks::DEFAULT_BLOCK_TIMEOUT;
 use regolith_markdown_editor_engine::{EditorEvent, EditorState};
@@ -44,7 +44,7 @@ use crate::applog::{
 };
 use crate::blockviews::{
     BlockColors, BlockViews, CardAction, CardState, column_widths, drawn_blocks_in, header_cells,
-    join_cells, picture_box, saved_views_from, toggle_task_bytes,
+    join_cells, picture_box, saved_views_from, toggle_task_bytes, with_default_fill, with_ink,
 };
 use crate::catalog::english_catalog;
 use crate::clock::SystemClock;
@@ -104,7 +104,6 @@ actions!(
         SaveNote,
         ShowLocalGraph,
         CycleEditorMode,
-        ToggleTheme,
         FindInPdf,
         CopyPdfSelection,
         CalloutCollapsed,
@@ -201,12 +200,12 @@ pub struct LaunchOptions {
     pub log_dir: Option<PathBuf>,
     /// The folder that is the vault.
     pub vault_root: PathBuf,
-    /// Use the dark theme for this run: the effective choice after the saved mode and the system have been read.
+    /// Kept for the launch flags: D213 makes every run dark, so this is always true in practice.
     pub dark: bool,
-    /// `--dark` was given on the command line: force dark for this run without changing the saved mode (REQ-SET-2).
+    /// `--dark` was given on the command line: accepted as a no-op now that D213 makes the app dark only.
     pub force_dark: bool,
-    /// A fixed appearance for a capture: ignore the user's saved theme, accent and high-contrast request so a
-    /// screenshot is the same on every machine. `None` for the real window.
+    /// A fixed appearance for a capture: ignore the user's saved theme file so a screenshot is the
+    /// same on every machine. `None` for the real window.
     pub theme_override: Option<ThemeMode>,
 }
 
@@ -228,6 +227,20 @@ struct Palette {
     border: u32,
     link: u32,
     error: u32,
+    /// A deep red made from the accent, for filled primary buttons (D213). Text on it is `on_accent`.
+    accent_fill: u32,
+    /// The text colour that reads on `accent_fill`: cream on the crimson, near-black on a light accent.
+    on_accent: u32,
+    /// Text selection and selected-row fill.
+    selection: u32,
+    /// Yes/confirmed. Green is reserved for this and for nothing else.
+    success: u32,
+    /// Caution. Amber is reserved for this.
+    warning: u32,
+    /// Information. Blue is reserved for this.
+    info: u32,
+    /// The focus ring: cream, so it is never confused with the red accent.
+    focus: u32,
 }
 
 /// The label a formatting icon shows on hover (D192). Symbols live on the row; the full name is
@@ -242,7 +255,6 @@ impl Render for FormatTooltip {
         div()
             .px(px(6.))
             .py(px(3.))
-            .rounded(px(4.))
             .border_1()
             .border_color(rgb(self.palette.border))
             .bg(rgb(self.palette.surface))
@@ -256,6 +268,39 @@ fn alpha(hex: u32, a: u8) -> gpui::Rgba {
     gpui::rgba((hex << 8) | u32::from(a))
 }
 
+/// Mix `b` into `a`: `t = 0` is all `a`, `t = 1` is all `b`.
+fn mix(a: u32, b: u32, t: f32) -> u32 {
+    let channel = |shift: u32| {
+        let a = ((a >> shift) & 0xff) as f32;
+        let b = ((b >> shift) & 0xff) as f32;
+        (a + (b - a) * t).round() as u32
+    };
+    (channel(16) << 16) | (channel(8) << 8) | channel(0)
+}
+
+/// WCAG relative luminance of an `0xRRGGBB` colour.
+fn luma(hex: u32) -> f64 {
+    let channel = |c: u32| {
+        let c = c as f64 / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let r = channel((hex >> 16) & 0xff);
+    let g = channel((hex >> 8) & 0xff);
+    let b = channel(hex & 0xff);
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// The WCAG contrast ratio of two `0xRRGGBB` colours.
+fn contrast(a: u32, b: u32) -> f64 {
+    let (la, lb) = (luma(a), luma(b));
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
 fn token(theme: &Theme, name: &str) -> u32 {
     theme
         .colors
@@ -265,21 +310,91 @@ fn token(theme: &Theme, name: &str) -> u32 {
         .unwrap_or(0x80_80_80)
 }
 
+/// D209/A.3: map Regolith's palette into GPUI Kit's semantic theme, so every kit component draws in the
+/// application's colours instead of the library's defaults. Only the tokens the app actually has are set;
+/// the rest keep the kit defaults.
+fn sync_kit_theme(cx: &mut App, p: Palette) {
+    use gpui_kit::component::Theme as KitTheme;
+    // The headless screenshot harness does not run the application's startup, so the kit global may
+    // not exist. The app's colours are still applied by the window itself; a kit component simply
+    // has no theme to inherit there.
+    if !cx.has_global::<KitTheme>() {
+        return;
+    }
+    let c = |hex: u32| -> gpui::Hsla { rgb(hex).into() };
+    KitTheme::update(cx, |theme| {
+        theme.background = c(p.background);
+        theme.foreground = c(p.text);
+        theme.muted = c(p.surface);
+        theme.muted_foreground = c(p.muted);
+        theme.border = c(p.border);
+        theme.input = c(p.surface);
+        theme.accent = c(p.accent);
+        // The bright accent is a background for dark text, not cream (5.55:1 against 3.38:1).
+        theme.accent_foreground = c(0x07_02_03);
+        theme.primary = c(p.accent_fill);
+        theme.primary_hover = c(mix(p.accent, p.background, 0.5));
+        theme.primary_active = c(p.accent_fill);
+        theme.primary_foreground = c(p.on_accent);
+        theme.button_primary = c(p.accent_fill);
+        theme.button_primary_hover = c(mix(p.accent, p.background, 0.5));
+        theme.button_primary_active = c(p.accent_fill);
+        theme.button_primary_foreground = c(p.on_accent);
+        theme.selection = c(p.selection);
+        theme.success = c(p.success);
+        theme.warning = c(p.warning);
+        theme.info = c(p.info);
+        theme.ring = c(p.focus);
+        theme.link = c(p.link);
+        theme.danger = c(p.error);
+        theme.status_bar = c(p.surface);
+        theme.status_bar_border = c(p.border);
+        theme.title_bar = c(p.surface);
+        theme.title_bar_border = c(p.border);
+        theme.tab_bar = c(p.background);
+        theme.tab = c(p.surface);
+        theme.tab_active = c(p.accent_fill);
+        theme.tab_foreground = c(p.muted);
+        theme.tab_active_foreground = c(p.on_accent);
+        // The app's one font, registered before the first window (D125, D181).
+        theme.font_family = "CommitMono".into();
+        theme.mono_font_family = "CommitMono".into();
+    });
+}
+
 fn palette_of(theme: &Theme) -> Palette {
+    let background = token(theme, "background");
+    let accent = token(theme, "accent");
+    // D213: filled actions use a deep tint of the brand, not the bright red at full strength. The
+    // foreground is whichever of the SVG cream and the near-black ground reads better on it, so a
+    // custom accent cannot produce unreadable button text.
+    let accent_fill = mix(accent, background, 0.6);
+    let on_accent = if contrast(0xff_f2_e8, accent_fill) >= contrast(0x07_02_03, accent_fill) {
+        0xff_f2_e8
+    } else {
+        0x07_02_03
+    };
     Palette {
-        background: token(theme, "background"),
+        background,
         surface: token(theme, "surface"),
         text: token(theme, "text"),
         muted: token(theme, "text-muted"),
-        accent: token(theme, "accent"),
+        accent,
         border: token(theme, "border"),
         link: token(theme, "link"),
         error: token(theme, "error"),
+        accent_fill,
+        on_accent,
+        selection: token(theme, "selection"),
+        success: token(theme, "ansi-2"),
+        warning: token(theme, "ansi-3"),
+        info: token(theme, "ansi-4"),
+        focus: token(theme, "focus-ring"),
     }
 }
 
-/// The themes the window can pick from. A custom theme replaces the built-in of its own kind, so changing
-/// the mode still gives a valid light/dark/high-contrast theme (D150).
+/// The themes the window can pick from. D213: the built-in is the one dark theme; a custom token file,
+/// when present and valid, is placed first and wins.
 fn available_themes(custom: Option<&Theme>) -> Vec<Theme> {
     match custom {
         Some(theme) => {
@@ -293,16 +408,6 @@ fn available_themes(custom: Option<&Theme>) -> Vec<Theme> {
         }
         None => builtin_themes(),
     }
-}
-
-/// Applies a user's accent colour to a built-in theme, leaving every other token alone (D136).
-fn theme_with_accent(mut theme: Theme, accent: Option<Rgba>) -> Theme {
-    if let Some(color) = accent
-        && let Some((_, value)) = theme.colors.iter_mut().find(|(name, _)| name == "accent")
-    {
-        *value = color;
-    }
-    theme
 }
 
 /// A block's card in the note (6.18.12 WP 8, REQ-BLK-13, REQ-BLK-8): its text alternative, its
@@ -1161,68 +1266,6 @@ impl RootView {
         cx.notify();
     }
 
-    /// Moves to the next editing mode: live preview, source, reading, live preview (REQ-ED-1, D91).
-    /// Switches between the light and the dark theme while the window is open (REQ-SET-2, `ctrl-alt-t`). The window's
-    /// chrome, the editor styling of every open tab, the colors blocks are drawn in and the inversion of PDF pages
-    /// change together. The note's text is not touched.
-    fn toggle_theme(&mut self, cx: &mut Context<Self>) {
-        // The key switches light and dark; `auto` is chosen in the colour selector (REQ-SET-2).
-        let next = if self.dark {
-            ThemeMode::Light
-        } else {
-            ThemeMode::Dark
-        };
-        self.set_theme_mode(next, cx);
-    }
-
-    /// Chooses the appearance mode and redraws everything that takes its colours from the theme.
-    fn set_theme_mode(&mut self, mode: ThemeMode, cx: &mut Context<Self>) {
-        self.theme_mode = mode;
-        self.log.event("settings", &format!("theme mode {mode:?}"));
-        self.apply_current_theme(cx);
-        // A `--dark` run or a fixed-appearance capture does not change the saved choice (D112).
-        if !self.launch.force_dark
-            && self.launch.theme_override.is_none()
-            && let Err(reason) = crate::themepref::save_theme_mode(mode)
-        {
-            self.log
-                .event("settings", &format!("the theme was not saved: {reason}"));
-        }
-    }
-
-    /// Asks for the high-contrast theme (or turns the request off) and redraws (REQ-VIS-5, D136).
-    fn set_high_contrast(&mut self, high: bool, cx: &mut Context<Self>) {
-        self.high_contrast = high;
-        self.log.event(
-            "settings",
-            &format!("high contrast {}", if high { "on" } else { "off" }),
-        );
-        self.apply_current_theme(cx);
-        if let Err(reason) = crate::themepref::save_high_contrast(high) {
-            self.log.event(
-                "settings",
-                &format!("high contrast was not saved: {reason}"),
-            );
-        }
-    }
-
-    /// Chooses an accent colour, or clears it when `None`, and redraws with the new theme (D136).
-    fn set_accent(&mut self, color: Option<Rgba>, cx: &mut Context<Self>) {
-        self.accent = color;
-        self.log.event(
-            "settings",
-            &format!(
-                "accent {}",
-                color.map_or_else(|| "reset".to_string(), crate::themepref::hex_color)
-            ),
-        );
-        self.apply_current_theme(cx);
-        if let Err(reason) = crate::themepref::save_accent(color) {
-            self.log
-                .event("settings", &format!("the accent was not saved: {reason}"));
-        }
-    }
-
     /// Save a custom theme as its private token file and remember where it came from (D150). A failure is
     /// reported in the status bar; the appearance on screen still changes, so the person can retry.
     fn store_custom_theme(&mut self, theme: &Theme) {
@@ -1236,77 +1279,6 @@ impl RootView {
             }
             Err(reason) => self.status = format!("Could not save the theme: {reason}"),
         }
-    }
-
-    /// Change one colour token of the active theme. Individual colours are ordinary theme tokens: every
-    /// token can be edited, including the terminal palette (D150).
-    fn set_theme_color(&mut self, token: &str, hex: &str, cx: &mut Context<Self>) {
-        let Some(color) = crate::themepref::parse_hex_color(hex) else {
-            self.status = format!("{hex:?} is not a colour like #rrggbb");
-            cx.notify();
-            return;
-        };
-        let Some(theme) = self
-            .current_theme()
-            .and_then(|t| theme_with_color(&t, token, color).ok())
-        else {
-            self.status = format!("There is no colour token named {token}");
-            cx.notify();
-            return;
-        };
-        self.store_custom_theme(&theme);
-        self.custom_theme = Some(theme);
-        self.apply_current_theme(cx);
-        self.status = format!("Changed {token} to {hex}");
-        self.log.event("theme", &format!("colour {token} = {hex}"));
-    }
-
-    /// Apply the text in the colour field to the selected token.
-    fn apply_color_input(&mut self, cx: &mut Context<Self>) {
-        let Some(hex) = self
-            .color_input
-            .as_ref()
-            .map(|input| input.read(cx).text(cx))
-        else {
-            return;
-        };
-        let token = self.color_token.clone();
-        self.set_theme_color(&token, &hex, cx);
-    }
-
-    /// Choose which token the colour field edits, and show its current value.
-    fn select_color_token(&mut self, token: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.color_token = token.to_string();
-        self.log.event("theme", &format!("selected token {token}"));
-        self.ensure_color_input(window, cx);
-        let hex = self
-            .current_theme()
-            .and_then(|t| {
-                t.colors
-                    .iter()
-                    .find(|(name, _)| name == token)
-                    .map(|(_, c)| crate::themepref::hex_color(*c))
-            })
-            .unwrap_or_default();
-        if let Some(input) = self.color_input.as_ref() {
-            input.update(cx, |box_, cx| box_.set_text(&hex, cx));
-        }
-        cx.notify();
-    }
-
-    /// Create the shared colour field once, when the Settings page first needs it.
-    fn ensure_color_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.color_input.is_some() {
-            return;
-        }
-        let input = cx.new(|cx| TextBox::new("#rrggbb", window, cx));
-        cx.subscribe(&input, |this, _, event: &TextBoxEvent, cx| {
-            if matches!(event, TextBoxEvent::Submit) {
-                this.apply_color_input(cx);
-            }
-        })
-        .detach();
-        self.color_input = Some(input);
     }
 
     /// Load a theme token file from disk. The file is copied into the app's state folder, so moving or deleting
@@ -1338,11 +1310,6 @@ impl RootView {
             })();
             this.update_in(cx, move |this, _window, cx| match loaded {
                 Ok(theme) => {
-                    this.high_contrast = theme.kind == ThemeKind::HighContrast;
-                    this.theme_mode = match theme.kind {
-                        ThemeKind::Dark => ThemeMode::Dark,
-                        _ => ThemeMode::Light,
-                    };
                     this.store_custom_theme(&theme);
                     this.custom_theme = Some(theme);
                     this.apply_current_theme(cx);
@@ -1360,7 +1327,7 @@ impl RootView {
         .detach();
     }
 
-    /// Go back to the built-in themes (D150).
+    /// Go back to the one built-in dark theme (D150, D213).
     fn reset_theme(&mut self, cx: &mut Context<Self>) {
         match crate::themepref::clear_custom_theme() {
             Ok(()) => {
@@ -1377,27 +1344,18 @@ impl RootView {
         cx.notify();
     }
 
-    /// The theme the mode, system and custom token file currently select.
+    /// The theme the custom token file selects, or the built-in (D213: always dark).
     fn current_theme(&self) -> Option<Theme> {
-        let themes = available_themes(self.custom_theme.as_ref());
-        select_theme(
-            self.theme_mode,
-            self.system_dark,
-            self.high_contrast,
-            &themes,
-        )
-        .cloned()
+        available_themes(self.custom_theme.as_ref())
+            .into_iter()
+            .next()
     }
 
     fn apply_current_theme(&mut self, cx: &mut Context<Self>) {
         use regolith_markdown_editor_core::EditorMode;
-        let Some(theme) = self
-            .current_theme()
-            .map(|t| theme_with_accent(t, self.accent))
-        else {
+        let Some(theme) = self.current_theme() else {
             return;
         };
-        let dark = matches!(theme.kind, ThemeKind::Dark);
         let palette = palette_of(&theme);
         let style = syntax_style(
             &EditorPalette {
@@ -1413,8 +1371,9 @@ impl RootView {
             "monospace",
         );
         let theme_id = theme.id.clone();
-        self.dark = dark;
+        self.dark = true;
         self.palette = palette;
+        sync_kit_theme(&mut **cx, palette);
         self.markdown_style = style.clone();
         self.blocks.borrow_mut().set_theme(
             &theme_id,
@@ -1439,13 +1398,8 @@ impl RootView {
                 }
             });
         }
-        self.log.event(
-            "theme",
-            &format!(
-                "{theme_id} (mode {})",
-                crate::themepref::mode_text(self.theme_mode)
-            ),
-        );
+        self.log
+            .event("theme", &format!("{theme_id} (dark, high contrast)"));
         cx.notify();
     }
 
@@ -1703,23 +1657,11 @@ struct RootView {
     vault_root: PathBuf,
     /// The PDF in the pane, when one is open (REQ-PDF-1).
     pdf: Option<PdfPane>,
-    /// The window is dark: PDF pages are inverted (REQ-PDF-1).
+    /// The window is dark: PDF pages are inverted (REQ-PDF-1). D213 makes this always true.
     dark: bool,
-    /// The saved appearance choice: light, dark or follow the system (REQ-SET-2).
-    theme_mode: ThemeMode,
-    /// The system's current light or dark setting, observed while the window is open.
-    system_dark: bool,
-    /// The system asks for high contrast, which wins over the mode (REQ-VIS-5).
-    high_contrast: bool,
-    /// The accent colour chosen in the appearance bar, if any (D136).
-    accent: Option<Rgba>,
-    /// A loaded or edited theme, used instead of the built-in of the same kind (D150).
+    /// A loaded theme, used instead of the built-in (D150). It must be dark; a light file is refused.
     custom_theme: Option<Theme>,
-    /// The token the Settings colour editor is changing.
-    color_token: String,
-    /// The one-line field holding the new colour for `color_token`.
-    color_input: Option<Entity<TextBox>>,
-    /// Whether the appearance bar is showing.
+    /// Whether the appearance summary is showing.
     appearance_open: bool,
     /// The open text-box overlay: search panel, quick switcher, command palette or slash menu.
     overlay: Option<OverlayState>,
@@ -2722,19 +2664,20 @@ impl RootView {
             .flex_col()
             .border_1()
             .border_color(rgb(p.border))
-            .bg(rgb(p.surface))
-            .shadow_lg();
+            .bg(rgb(p.surface));
         for (i, (label, action)) in items.iter().enumerate() {
             let text = self.msg(label);
             let log_text = text.clone();
             let a = *action;
+            let danger = matches!(action, ContextAction::TrashNote);
             column = column.child(
                 div()
                     .id(format!("context-item-{i}"))
                     .px(px(10.))
                     .py(px(4.))
                     .cursor_pointer()
-                    .hover(|h| h.bg(rgb(p.border)))
+                    .text_color(rgb(if danger { p.error } else { p.text }))
+                    .hover(move |h| h.bg(rgb(if danger { p.selection } else { p.border })))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.log.event("click", &format!("context {log_text}"));
                         this.run_context_action(a, window, cx);
@@ -2864,7 +2807,6 @@ impl RootView {
                         t.split_active(SplitDirection::Vertical, None, w, c)
                     }),
                     ("menu.close_split", |t, w, c| t.close_split(w, c)),
-                    ("menu.theme", |t, _, c| t.toggle_theme(c)),
                     ("menu.backlinks", |t, w, c| {
                         t.open_panel_tab(TabView::Backlinks, w, c)
                     }),
@@ -2960,7 +2902,6 @@ impl RootView {
                     .id(("menu", i))
                     .px(px(8.))
                     .py(px(2.))
-                    .rounded(px(6.))
                     .border_1()
                     .border_color(alpha(p.border, 0))
                     .cursor_pointer()
@@ -3067,8 +3008,7 @@ impl RootView {
             .flex_col()
             .border_1()
             .border_color(rgb(p.border))
-            .bg(rgb(p.surface))
-            .shadow_lg();
+            .bg(rgb(p.surface));
         for (op, label, id) in rows {
             column = column.child(self.pdf_dropdown_row(op, label, SharedString::from(id), cx));
         }
@@ -3095,19 +3035,21 @@ impl RootView {
             .flex_col()
             .border_1()
             .border_color(rgb(p.border))
-            .bg(rgb(p.surface))
-            .shadow_lg();
+            .bg(rgb(p.surface));
         for (key, (label_id, action)) in items.iter().enumerate() {
             let text = self.msg(label_id);
             let label_id = *label_id;
             let a = *action;
+            // Destructive rows are the error colour, so a menu is readable at a glance.
+            let danger = label_id == "menu.move_to_trash";
             column = column.child(
                 div()
                     .id(format!("menu-item-{index}-{key}"))
                     .px(px(10.))
                     .py(px(5.))
                     .cursor_pointer()
-                    .hover(|h| h.bg(rgb(p.border)))
+                    .text_color(rgb(if danger { p.error } else { p.text }))
+                    .hover(move |h| h.bg(rgb(if danger { p.selection } else { p.border })))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         // The catalog id is stable across wording changes; tests assert it.
                         this.log.event("click", &format!("menu item {label_id}"));
@@ -3140,7 +3082,7 @@ impl RootView {
                 let is_active = active_id == Some(id);
                 let name = match tab.payload.view {
                     TabView::Graph => graph_title.clone(),
-                    TabView::Settings => self.msg("menu.settings_page"),
+                    TabView::Settings => self.msg("settings.title"),
                     TabView::History => {
                         let state = if is_active {
                             self.history.as_ref()
@@ -3288,8 +3230,8 @@ impl RootView {
         cx: &mut Context<Self>,
     ) -> Self {
         let catalog = english_catalog();
-        // A saved custom theme is the light/dark/high-contrast theme of its kind until it is replaced.
-        // A fixed-appearance capture ignores it, like the saved mode and accent (D112, D150).
+        // A saved custom theme replaces the built-in until it is cleared. A fixed-appearance capture
+        // ignores it (D112, D213).
         let custom_theme = if options.theme_override.is_none() {
             match crate::themepref::load_custom_theme() {
                 Ok(theme) => theme,
@@ -3305,29 +3247,11 @@ impl RootView {
             None
         };
         let themes = available_themes(custom_theme.as_ref());
-        let appearance = window.appearance();
-        let system_dark = matches!(
-            appearance,
-            WindowAppearance::Dark | WindowAppearance::VibrantDark
-        );
-        // A capture fixes its appearance so the picture does not depend on the developer's settings.
-        // The real window reads the saved mode; `--dark` forces dark for one run (D112, REQ-SET-2).
-        let fixed = options.theme_override;
-        let high_contrast = fixed.map_or_else(crate::themepref::saved_high_contrast, |_| false);
-        let theme_mode = if let Some(mode) = fixed {
-            mode
-        } else if options.force_dark {
-            ThemeMode::Dark
-        } else {
-            crate::themepref::theme_mode(crate::themepref::saved_theme().as_deref())
-        };
-        let theme = select_theme(theme_mode, system_dark, high_contrast, &themes)
-            .or_else(|| themes.first())
-            .cloned()
-            .expect("at least one theme ships");
-        let accent = fixed.map_or_else(crate::themepref::saved_accent, |_| None);
-        let theme = theme_with_accent(theme, accent);
+        // D213: dark only. Nothing in the saved settings can select another appearance; a custom
+        // dark theme is placed first by `available_themes` and wins.
+        let theme = themes.first().cloned().expect("the theme ships");
         let palette = palette_of(&theme);
+        sync_kit_theme(cx, palette);
         let placeholder = lookup(&catalog, "editor.placeholder")
             .unwrap_or("")
             .to_string();
@@ -3371,14 +3295,8 @@ impl RootView {
         let mut view = RootView {
             vault_root: options.vault_root.clone(),
             pdf: None,
-            dark: matches!(theme.kind, ThemeKind::Dark),
-            theme_mode,
-            system_dark,
-            high_contrast,
-            accent,
+            dark: true,
             custom_theme,
-            color_token: REQUIRED_COLOR_TOKENS[0].to_string(),
-            color_input: None,
             appearance_open: false,
             overlay: None,
             formatting_open: true,
@@ -3467,7 +3385,7 @@ impl RootView {
             &format!(
                 "vault {} theme {}",
                 options.vault_root.display(),
-                if options.dark { "dark" } else { "light" }
+                if view.dark { "dark" } else { "light" }
             ),
         );
         // Keep the log location in the app log, not in the visible status bar: a raw absolute
@@ -3593,18 +3511,6 @@ impl RootView {
             let (active, id) = (window.is_window_active(), this.window_id);
             if let Some(id) = id {
                 this.with_session(|s| s.window_focus_changed(id, active, now_ms()));
-            }
-        })
-        .detach();
-        // `auto` follows the system's light or dark setting while the window is open (REQ-SET-2).
-        cx.observe_window_appearance(window, |this, window, cx| {
-            let appearance = window.appearance();
-            this.system_dark = matches!(
-                appearance,
-                WindowAppearance::Dark | WindowAppearance::VibrantDark
-            );
-            if this.theme_mode == ThemeMode::Auto {
-                this.apply_current_theme(cx);
             }
         })
         .detach();
@@ -3785,7 +3691,7 @@ impl RootView {
     }
 
     /// The settings page: appearance, editor and vault sections with controls that write through to settings.toml.
-    fn settings_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn settings_pane(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let mut page = div()
             .id("settings-page")
@@ -3796,150 +3702,50 @@ impl RootView {
             .flex()
             .flex_col()
             .gap_4()
-            .child(
-                div()
-                    .text_size(px(22.))
-                    .child(self.msg("menu.settings_page")),
-            );
+            .child(div().text_size(px(22.)).child(self.msg("settings.title")));
 
-        let mut appearance = div()
+        // D213: dark only. The theme is fixed; a token file can replace it, and reset brings the
+        // built-in crimson back. There are no mode, contrast or per-token controls to drift.
+        let summary = self.appearance_summary();
+        let appearance = div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().text_size(px(16.)).child(self.msg("appearance.title")));
-        for (i, (mode, label)) in [
-            (ThemeMode::Light, "appearance.light"),
-            (ThemeMode::Dark, "appearance.dark"),
-            (ThemeMode::Auto, "appearance.auto"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let text = self.msg(label);
-            let chosen = self.theme_mode == mode;
-            appearance = appearance.child(
+            .child(div().text_size(px(16.)).child(self.msg("appearance.title")))
+            .child(div().text_color(rgb(p.text)).child(summary))
+            .child(
                 div()
-                    .id(("settings-theme", i))
-                    .px(px(10.))
-                    .py(px(4.))
-                    .w(px(120.))
-                    .border_1()
-                    .border_color(rgb(if chosen { p.accent } else { p.border }))
-                    .cursor_pointer()
-                    .on_click(
-                        cx.listener(move |this, _, _window, cx| this.set_theme_mode(mode, cx)),
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("settings-load-theme")
+                            .px(px(10.))
+                            .py(px(4.))
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .cursor_pointer()
+                            .hover(|h| h.bg(rgb(p.accent_fill)).text_color(rgb(p.on_accent)))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.load_theme_file(window, cx);
+                            }))
+                            .child(self.msg("settings.load_theme")),
                     )
-                    .child(text),
+                    .child(
+                        div()
+                            .id("settings-reset-theme")
+                            .px(px(10.))
+                            .py(px(4.))
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .cursor_pointer()
+                            .hover(|h| h.bg(rgb(p.accent_fill)).text_color(rgb(p.on_accent)))
+                            .on_click(cx.listener(|this, _, _window, cx| this.reset_theme(cx)))
+                            .child(self.msg("settings.reset_theme")),
+                    ),
             );
-        }
-        let high = self.high_contrast;
-        appearance = appearance.child(
-            div()
-                .id("settings-high-contrast")
-                .px(px(10.))
-                .py(px(4.))
-                .w(px(190.))
-                .border_1()
-                .border_color(rgb(if high { p.accent } else { p.border }))
-                .cursor_pointer()
-                .on_click(
-                    cx.listener(move |this, _, _window, cx| this.set_high_contrast(!high, cx)),
-                )
-                .child(self.msg("appearance.high_contrast")),
-        );
         page = page.child(appearance);
-
-        // D150: every colour token, not just a preset, can be edited; a token file can be loaded from disk.
-        let mut colors = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(div().text_size(px(16.)).child(self.msg("settings.colours")));
-        let tokens: Vec<String> = self
-            .current_theme()
-            .map(|t| {
-                t.colors
-                    .into_iter()
-                    .map(|(name, _)| name)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_else(|| {
-                REQUIRED_COLOR_TOKENS
-                    .iter()
-                    .map(|s| s.to_string())
-                    .collect()
-            });
-        let mut token_row = div().flex().flex_row().flex_wrap().gap_1();
-        for (i, token) in tokens.iter().enumerate() {
-            let name = token.clone();
-            let chosen = name == self.color_token;
-            token_row = token_row.child(
-                div()
-                    .id(("settings-colour-token", i))
-                    .px(px(6.))
-                    .py(px(2.))
-                    .border_1()
-                    .border_color(rgb(if chosen { p.accent } else { p.border }))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.select_color_token(&name, window, cx);
-                    }))
-                    .child(token.clone()),
-            );
-        }
-        colors = colors.child(token_row);
-        self.ensure_color_input(window, cx);
-        let input = self
-            .color_input
-            .clone()
-            .expect("the colour field was created");
-        colors = colors.child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap_1()
-                .items_center()
-                .child(div().w(px(150.)).h(px(26.)).child(input))
-                .child(
-                    div()
-                        .id("settings-apply-colour")
-                        .px(px(10.))
-                        .py(px(4.))
-                        .border_1()
-                        .border_color(rgb(p.border))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.apply_color_input(cx);
-                        }))
-                        .child(self.msg("settings.apply_colour")),
-                )
-                .child(
-                    div()
-                        .id("settings-load-theme")
-                        .px(px(10.))
-                        .py(px(4.))
-                        .border_1()
-                        .border_color(rgb(p.border))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.load_theme_file(window, cx);
-                        }))
-                        .child(self.msg("settings.load_theme")),
-                )
-                .child(
-                    div()
-                        .id("settings-reset-theme")
-                        .px(px(10.))
-                        .py(px(4.))
-                        .border_1()
-                        .border_color(rgb(p.border))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _window, cx| this.reset_theme(cx)))
-                        .child(self.msg("settings.reset_theme")),
-                ),
-        );
-        page = page.child(colors);
 
         let mut editor_section = div().flex().flex_col().gap_2().child(
             div()
@@ -3954,7 +3760,8 @@ impl RootView {
                     .id(("settings-autosave", i))
                     .px(px(10.))
                     .py(px(4.))
-                    .w(px(190.))
+                    .w(px(240.))
+                    .whitespace_nowrap()
                     .border_1()
                     .border_color(rgb(if chosen { p.accent } else { p.border }))
                     .cursor_pointer()
@@ -3992,8 +3799,22 @@ impl RootView {
                     .text_size(px(16.))
                     .child(self.msg("settings.vault_section")),
             )
-            .child(format!("Vault: {vault}"))
-            .child(format!("Log: {log}"))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(rgb(p.muted))
+                    .whitespace_nowrap()
+                    .text_ellipsis_middle()
+                    .child(format!("Vault: {vault}")),
+            )
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(rgb(p.muted))
+                    .whitespace_nowrap()
+                    .text_ellipsis_middle()
+                    .child(format!("Log: {log}")),
+            )
             .child(
                 div()
                     .text_size(px(14.))
@@ -4016,7 +3837,8 @@ impl RootView {
                     .id(("settings-trash-ttl", i))
                     .px(px(10.))
                     .py(px(4.))
-                    .w(px(220.))
+                    .w(px(240.))
+                    .whitespace_nowrap()
                     .border_1()
                     .border_color(rgb(if chosen { p.accent } else { p.border }))
                     .cursor_pointer()
@@ -4318,7 +4140,8 @@ impl RootView {
                     .id("history-restore")
                     .px(px(12.))
                     .py(px(6.))
-                    .w(px(140.))
+                    // Wide enough that "Restore this version" stays on one line.
+                    .w(px(180.))
                     .border_1()
                     .border_color(rgb(if selected { p.accent } else { p.border }))
                     .cursor_pointer()
@@ -4731,12 +4554,33 @@ impl RootView {
         if let Some(error) = error {
             view = view.child(div().text_color(rgb(p.error)).child(error));
         } else if let Some(format) = format {
-            view = view.child(
-                img(Arc::new(Image::from_bytes(format, bytes)))
-                    .max_w(px(900.))
-                    .max_h(px(600.))
-                    .object_fit(ObjectFit::Contain),
-            );
+            // A vault SVG that asks for `currentColor` draws as nothing in the decoder, and a shape
+            // with no fill would be black on the dark page. Use the same ink and default fill as a
+            // block SVG (sanitized first: a vault file is untrusted).
+            let mut svg_error = None;
+            let bytes = if format == ImageFormat::Svg {
+                let ink = format!("#{:06x}", p.text & 0x00ff_ffff);
+                let source = String::from_utf8_lossy(&bytes).to_string();
+                match regolith_markdown_blocks::sanitize::sanitize_svg(&source) {
+                    Ok(clean) => with_default_fill(&with_ink(&clean.svg, &ink), &ink).into_bytes(),
+                    Err(e) => {
+                        svg_error = Some(e.to_string());
+                        Vec::new()
+                    }
+                }
+            } else {
+                bytes
+            };
+            if let Some(error) = svg_error {
+                view = view.child(div().text_color(rgb(p.error)).child(error));
+            } else {
+                view = view.child(
+                    img(Arc::new(Image::from_bytes(format, bytes)))
+                        .max_w(px(900.))
+                        .max_h(px(600.))
+                        .object_fit(ObjectFit::Contain),
+                );
+            }
             // Item 18: an image attachment can be opened in the editor. Only PNG is editable for now: the
             // decoder in `media` handles it losslessly; other formats stay viewable in the attachment tab.
             if lower.ends_with(".png") {
@@ -6697,6 +6541,18 @@ impl RootView {
         let origin = ed.origin.clone();
         let bytes = std::sync::Arc::new(Image::from_bytes(ImageFormat::Png, encode_png(raster)));
         let tool = ed.tool;
+        // A debug name is not a label: show the tool the user picked, and nothing when none is picked.
+        let tool_label = match tool {
+            ImageTool::None => None,
+            ImageTool::Line => Some(self.msg("image.line")),
+            ImageTool::Rectangle => Some(self.msg("image.rectangle")),
+            ImageTool::Ellipse => Some(self.msg("image.ellipse")),
+            ImageTool::Pen => Some(self.msg("image.pen")),
+            ImageTool::Highlighter => Some(self.msg("image.highlighter")),
+            ImageTool::Soften => Some(self.msg("image.soften")),
+            ImageTool::Pixelate => Some(self.msg("image.pixelate")),
+            ImageTool::Marker => Some(self.msg("image.marker")),
+        };
         let name = ed.path.file_name().to_string();
         let mut bar = div()
             .flex()
@@ -6868,12 +6724,10 @@ impl RootView {
             .flex_col()
             .size_full()
             .child(bar)
-            .child(
-                div()
-                    .px(px(12.))
-                    .py(px(4.))
-                    .child(format!("{name}  {rw}x{rh}  {:?}", tool)),
-            )
+            .child(div().px(px(12.)).py(px(4.)).child(match tool_label {
+                Some(tool) => format!("{name}  {rw}x{rh}  {tool}"),
+                None => format!("{name}  {rw}x{rh}"),
+            }))
             .child(board)
             .into_any_element()
     }
@@ -10126,6 +9980,10 @@ impl RootView {
                             .relative()
                             .w(px(page_width))
                             .h(px(page_height))
+                            // The inverted page is black on a near-black ground; a 1px edge keeps
+                            // one page from bleeding into the next (D213).
+                            .border_1()
+                            .border_color(rgb(p.border))
                             .child(
                                 img(drawn.image.clone())
                                     .w(px(page_width))
@@ -10710,107 +10568,63 @@ impl RootView {
         )
     }
 
-    /// The appearance bar: the three theme modes and a few accent colours (REQ-SET-2, D136).
-    /// The colours are the accents of the built-in themes, so every choice is a theme the app already
-    /// knows; "Default" uses the theme's own accent again.
+    /// What the appearance bar and the Settings summary say. The built-in is one fixed dark theme;
+    /// a loaded token file is named instead of pretending the built-in is still active.
+    fn appearance_summary(&self) -> String {
+        match self.custom_theme.as_ref() {
+            Some(theme) => format!(
+                "{} · {} · {}",
+                self.msg("brand.name"),
+                self.msg("appearance.custom"),
+                theme.id
+            ),
+            None => format!(
+                "{} · {} · {}",
+                self.msg("brand.name"),
+                self.msg("appearance.dark"),
+                self.msg("appearance.high_contrast")
+            ),
+        }
+    }
+
+    /// The appearance summary. D213 makes the app dark only, so there is no mode or accent to
+    /// choose here; theme files and the reset live on the Settings page, with the other preferences.
     fn appearance_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
         if !self.appearance_open {
             return None;
         }
         let p = self.palette;
-        let mut bar = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_3()
-            .px(px(12.))
-            .py(px(5.))
-            .border_b_1()
-            .border_color(rgb(p.border))
-            .child(self.msg("appearance.title"));
-        for (i, (mode, label)) in [
-            (ThemeMode::Light, "appearance.light"),
-            (ThemeMode::Dark, "appearance.dark"),
-            (ThemeMode::Auto, "appearance.auto"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let text = self.msg(label);
-            bar = bar.child(
-                div()
-                    .id(("appearance-mode", i))
-                    .px(px(8.))
-                    .py(px(2.))
-                    .border_1()
-                    .border_color(rgb(if mode == self.theme_mode {
-                        p.accent
-                    } else {
-                        p.border
-                    }))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.set_theme_mode(mode, cx);
-                    }))
-                    .child(text),
-            );
-        }
-        let mut accents: Vec<Rgba> = Vec::new();
-        for theme in builtin_themes() {
-            if let Some((_, color)) = theme.colors.iter().find(|(name, _)| name == "accent")
-                && !accents.contains(color)
-            {
-                accents.push(*color);
-            }
-        }
-        bar = bar.child(
+        let summary = self.appearance_summary();
+        Some(
             div()
-                .id("appearance-accent-default")
-                .cursor_pointer()
-                .on_click(
-                    cx.listener(|this, _: &ClickEvent, _window, cx| this.set_accent(None, cx)),
-                )
-                .child(self.msg("appearance.default_accent")),
-        );
-        for (i, color) in accents.into_iter().enumerate() {
-            let hex = crate::themepref::hex_color(color);
-            bar = bar.child(
-                div()
-                    .id(("appearance-accent", i))
-                    .w(px(20.))
-                    .h(px(20.))
-                    .border_1()
-                    .border_color(rgb(if self.accent == Some(color) {
-                        p.text
-                    } else {
-                        p.border
-                    }))
-                    .cursor_pointer()
-                    .bg(rgb((u32::from(color.r) << 16)
-                        | (u32::from(color.g) << 8)
-                        | u32::from(color.b)))
-                    .aria_label(hex)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.set_accent(Some(color), cx);
-                    })),
-            );
-        }
-        // The system does not report high contrast on Linux, so offer it as an explicit request (REQ-VIS-5).
-        let high = self.high_contrast;
-        bar = bar.child(
-            div()
-                .id("appearance-high-contrast")
-                .px(px(8.))
-                .py(px(2.))
-                .border_1()
-                .border_color(rgb(if high { p.accent } else { p.border }))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    this.set_high_contrast(!high, cx);
-                }))
-                .child(self.msg("appearance.high_contrast")),
-        );
-        Some(bar)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .px(px(12.))
+                .py(px(5.))
+                .border_b_1()
+                .border_color(rgb(p.border))
+                .bg(rgb(p.surface))
+                .child(self.msg("appearance.title"))
+                .child(div().text_color(rgb(p.text)).child(summary))
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .id("appearance-open-settings")
+                        .px(px(8.))
+                        .py(px(2.))
+                        .border_1()
+                        .border_color(rgb(p.border))
+                        .cursor_pointer()
+                        .hover(|h| h.bg(rgb(p.accent_fill)).text_color(rgb(p.on_accent)))
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.appearance_open = false;
+                            this.open_settings_tab(window, cx);
+                        }))
+                        .child(self.msg("menu.settings_page")),
+                ),
+        )
     }
 
     // ---- text-box overlays: search, quick switcher, palette, slash menu (D121, REQ-SRCH, REQ-CMD) ----
@@ -11066,6 +10880,9 @@ impl RootView {
         for (i, row) in state.rows.iter().enumerate() {
             let label = row.label().to_string();
             let detail = row.detail().unwrap_or("").to_string();
+            // An empty search query has no snippet, and the fallback snippet is the path. Do not
+            // draw the same path twice on one row: the detail line is only a second fact.
+            let show_detail = !detail.is_empty() && detail != label;
             // D121: a result row is a real control; keyboard and mouse take the same path.
             let chosen = row.clone();
             list = list.child(
@@ -11075,7 +10892,7 @@ impl RootView {
                     .py(px(2.))
                     .cursor_pointer()
                     .bg(rgb(if i == state.selected {
-                        p.surface
+                        p.selection
                     } else {
                         p.background
                     }))
@@ -11086,7 +10903,7 @@ impl RootView {
                         cx.notify();
                     }))
                     .child(label)
-                    .child(div().text_color(rgb(p.muted)).child(detail)),
+                    .children(show_detail.then(|| div().text_color(rgb(p.muted)).child(detail))),
             );
         }
         let mut bar = div()
@@ -11158,7 +10975,6 @@ impl RootView {
                 .flex_row()
                 .items_center()
                 .justify_center()
-                .rounded(px(3.))
                 .border_1()
                 .border_color(alpha(p.border, 0))
                 .text_color(rgb(p.text))
@@ -12412,6 +12228,34 @@ impl RootView {
             .2
             .clone()
     }
+
+    /// The status bar's right side: the line and column of the active note, or the name of a view
+    /// that has no editor. D213: a graph or an image editor has no caret, so `Ln 1, Col 1 · 0 bytes`
+    /// there was noise; the Settings tab already named itself and the rest now do too.
+    fn surface_label(&self) -> Option<String> {
+        match self.tab().view {
+            TabView::Note => None,
+            TabView::CrossVault => Some(self.msg("crossvault.title")),
+            TabView::Graph => Some(self.msg("graph.title")),
+            TabView::Pdf => Some(self.msg("pdf.title")),
+            TabView::Settings => Some(self.msg("settings.title")),
+            TabView::History => Some(self.msg("menu.history")),
+            TabView::Trash => Some(self.msg("menu.trash")),
+            TabView::Attachment => Some(self.msg("attachment.title")),
+            TabView::Backlinks => Some(self.msg("menu.backlinks")),
+            TabView::Tags => Some(self.msg("menu.tags")),
+            TabView::Tasks => Some(self.msg("menu.tasks")),
+            TabView::Templates => Some(self.msg("menu.templates")),
+            TabView::Properties => Some(self.msg("menu.properties")),
+            TabView::Bases => Some(self.msg("menu.bases")),
+            TabView::Canvas => Some(self.msg("menu.canvas")),
+            TabView::ImageEditor => Some(self.msg("image.editor")),
+            TabView::Ocr => Some(self.msg("ocr.title")),
+            TabView::MermaidEditor => Some(self.msg("diagram.menu_mermaid")),
+            TabView::Excalidraw => Some(self.msg("diagram.menu_excalidraw")),
+            TabView::Drawio => Some(self.msg("diagram.menu_drawio")),
+        }
+    }
 }
 
 impl Render for RootView {
@@ -12578,112 +12422,120 @@ impl Render for RootView {
                     .child(self.editor()),
             );
 
-        let outline_panel = div()
-            .id("outline")
-            .w(px(240.))
-            .h_full()
-            .flex_none()
-            .overflow_y_scroll()
-            .border_l_1()
-            .border_color(rgb(p.border))
-            .bg(rgb(p.surface))
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .px(px(10.))
-                    .py(px(8.))
-                    .text_color(rgb(p.muted))
-                    .child(self.msg("outline.title")),
-            )
-            .children(if outline_rows.is_empty() {
-                vec![
+        // The outline belongs to a note. A graph gets the full column: the map is 960 px wide and
+        // the 240 px outline would otherwise be clipped by the 1280 px window (and the list header
+        // pushed off screen). Hiding it does not move the map, which keeps its own width.
+        let show_outline = self.tab().view != TabView::Graph;
+        let outline_panel = show_outline.then(|| {
+            div()
+                .id("outline")
+                .w(px(240.))
+                .h_full()
+                .flex_none()
+                .overflow_y_scroll()
+                .border_l_1()
+                .border_color(rgb(p.border))
+                .bg(rgb(p.surface))
+                .flex()
+                .flex_col()
+                .child(
                     div()
                         .px(px(10.))
+                        .py(px(8.))
                         .text_color(rgb(p.muted))
-                        .child(self.msg("outline.empty"))
-                        .into_any_element(),
-                ]
-            } else {
-                outline_rows
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, row)| {
-                        let path = row.path.clone();
-                        let fold_path = path.clone();
-                        let offset = row.jump_to;
-                        let heading = row.text.clone();
-                        let note_path = self
-                            .open_ref()
-                            .map(|o| o.path.as_str().to_string())
-                            .unwrap_or_default();
-                        let marker = if !row.has_children {
-                            ""
-                        } else if row.collapsed {
-                            chevron_right
-                        } else {
-                            chevron_down
-                        };
+                        .child(self.msg("outline.title")),
+                )
+                .children(if outline_rows.is_empty() {
+                    vec![
                         div()
-                            .id(("outline-row", i))
-                            .flex()
-                            .flex_row()
-                            .pl(px(8. + 12. * row.depth as f32))
-                            .py(px(2.))
-                            .bg(rgb(if row.current { p.border } else { p.surface }))
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
-                                    this.log.event("menu", "outline right-click");
-                                    this.open_menu = None;
-                                    this.context_menu = Some(ContextMenuState {
-                                        x: ev.position.x.into(),
-                                        y: ev.position.y.into(),
-                                        target: ContextTarget {
-                                            path: note_path.clone(),
-                                            heading: heading.clone(),
-                                            offset,
-                                            row: fold_path.clone(),
-                                        },
-                                    });
-                                    cx.notify();
-                                }),
-                            )
-                            .child(
-                                div()
-                                    .id(("outline-chevron", i))
-                                    .w(px(16.))
-                                    .cursor_pointer()
-                                    .text_color(rgb(p.muted))
-                                    .on_click(cx.listener(
-                                        move |this, _: &ClickEvent, _window, cx| {
-                                            this.log
-                                                .event("click", &format!("outline fold {path:?}"));
-                                            toggle_collapsed(&mut this.collapsed, &path);
-                                            cx.notify();
-                                        },
-                                    ))
-                                    .child(marker),
-                            )
-                            .child(
-                                div()
-                                    .id(("outline-text", i))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(
-                                        move |this, _: &ClickEvent, window, cx| {
-                                            this.log.event(
-                                                "click",
-                                                &format!("outline jump to {offset}"),
-                                            );
-                                            this.jump_to(offset, window, cx);
-                                        },
-                                    ))
-                                    .child(row.text),
-                            )
-                            .into_any_element()
-                    })
-                    .collect()
-            });
+                            .px(px(10.))
+                            .text_color(rgb(p.muted))
+                            .child(self.msg("outline.empty"))
+                            .into_any_element(),
+                    ]
+                } else {
+                    outline_rows
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, row)| {
+                            let path = row.path.clone();
+                            let fold_path = path.clone();
+                            let offset = row.jump_to;
+                            let heading = row.text.clone();
+                            let note_path = self
+                                .open_ref()
+                                .map(|o| o.path.as_str().to_string())
+                                .unwrap_or_default();
+                            let marker = if !row.has_children {
+                                ""
+                            } else if row.collapsed {
+                                chevron_right
+                            } else {
+                                chevron_down
+                            };
+                            div()
+                                .id(("outline-row", i))
+                                .flex()
+                                .flex_row()
+                                .pl(px(8. + 12. * row.depth as f32))
+                                .py(px(2.))
+                                .bg(rgb(if row.current { p.border } else { p.surface }))
+                                .on_mouse_down(
+                                    MouseButton::Right,
+                                    cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                                        this.log.event("menu", "outline right-click");
+                                        this.open_menu = None;
+                                        this.context_menu = Some(ContextMenuState {
+                                            x: ev.position.x.into(),
+                                            y: ev.position.y.into(),
+                                            target: ContextTarget {
+                                                path: note_path.clone(),
+                                                heading: heading.clone(),
+                                                offset,
+                                                row: fold_path.clone(),
+                                            },
+                                        });
+                                        cx.notify();
+                                    }),
+                                )
+                                .child(
+                                    div()
+                                        .id(("outline-chevron", i))
+                                        .w(px(16.))
+                                        .cursor_pointer()
+                                        .text_color(rgb(p.muted))
+                                        .on_click(cx.listener(
+                                            move |this, _: &ClickEvent, _window, cx| {
+                                                this.log.event(
+                                                    "click",
+                                                    &format!("outline fold {path:?}"),
+                                                );
+                                                toggle_collapsed(&mut this.collapsed, &path);
+                                                cx.notify();
+                                            },
+                                        ))
+                                        .child(marker),
+                                )
+                                .child(
+                                    div()
+                                        .id(("outline-text", i))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(
+                                            move |this, _: &ClickEvent, window, cx| {
+                                                this.log.event(
+                                                    "click",
+                                                    &format!("outline jump to {offset}"),
+                                                );
+                                                this.jump_to(offset, window, cx);
+                                            },
+                                        ))
+                                        .child(row.text),
+                                )
+                                .into_any_element()
+                        })
+                        .collect()
+                })
+        });
 
         let view = self.tab().view;
         let graph_open = view == TabView::Graph;
@@ -12692,11 +12544,11 @@ impl Render for RootView {
             .px(px(10.))
             .py(px(2.))
             .mr(px(8.))
-            .rounded(px(4.))
             .border_1()
-            .border_color(alpha(p.border, 0))
-            .bg(alpha(if graph_open { p.accent } else { p.border }, 77))
-            .hover(|h| h.bg(alpha(p.accent, 71)))
+            .border_color(rgb(if graph_open { p.accent } else { p.border }))
+            .bg(rgb(if graph_open { p.accent_fill } else { p.surface }))
+            .text_color(rgb(if graph_open { p.on_accent } else { p.text }))
+            .hover(|h| h.bg(rgb(p.accent_fill)).text_color(rgb(p.on_accent)))
             .cursor_pointer()
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.log.event("click", "graph button");
@@ -12896,9 +12748,6 @@ impl Render for RootView {
             .on_action(cx.listener(|this, _: &CycleEditorMode, _window, cx| {
                 this.cycle_editor_mode(cx);
             }))
-            .on_action(cx.listener(|this, _: &ToggleTheme, _window, cx| {
-                this.toggle_theme(cx);
-            }))
             .on_action(cx.listener(|this, _: &FindInPdf, window, cx| {
                 this.pdf_toggle_find(window, cx);
             }))
@@ -13030,15 +12879,27 @@ impl Render for RootView {
                     )
                     .child(
                         div()
-                            .id("appearance-button")
                             .px(px(10.))
                             .py(px(2.))
-                            .rounded(px(4.))
                             .border_1()
-                            .border_color(alpha(p.border, 0))
-                            .bg(alpha(p.border, 77))
-                            .hover(|h| h.bg(alpha(p.accent, 71)))
+                            .border_color(rgb(if self.appearance_open {
+                                p.accent
+                            } else {
+                                p.border
+                            }))
+                            .bg(rgb(if self.appearance_open {
+                                p.accent_fill
+                            } else {
+                                p.surface
+                            }))
+                            .text_color(rgb(if self.appearance_open {
+                                p.on_accent
+                            } else {
+                                p.text
+                            }))
+                            .hover(|h| h.bg(rgb(p.accent_fill)).text_color(rgb(p.on_accent)))
                             .cursor_pointer()
+                            .id("appearance-button")
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                 this.log.event("click", "appearance button");
                                 this.appearance_open = !this.appearance_open;
@@ -13052,12 +12913,13 @@ impl Render for RootView {
                             .id("save-button")
                             .px(px(10.))
                             .py(px(2.))
-                            .rounded(px(4.))
                             .border_1()
-                            .border_color(alpha(p.border, 0))
-                            .bg(alpha(p.accent, 56))
-                            .hover(|h| h.bg(alpha(p.accent, 97)))
-                            .text_color(rgb(p.accent))
+                            .border_color(rgb(p.accent))
+                            .bg(rgb(p.accent_fill))
+                            // A darker accent, not the bright one, so the cream label stays
+                            // above 7:1 on hover (D213).
+                            .hover(|h| h.bg(rgb(mix(p.accent, p.background, 0.5))))
+                            .text_color(rgb(p.on_accent))
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                 this.log.event("click", "save button");
@@ -13077,7 +12939,7 @@ impl Render for RootView {
                     .overflow_hidden()
                     .child(sidebar)
                     .child(middle)
-                    .child(outline_panel),
+                    .children(outline_panel),
             )
             .child(
                 div()
@@ -13096,11 +12958,14 @@ impl Render for RootView {
                             .w(px(7.))
                             .h(px(7.))
                             .rounded_full()
-                            .bg(rgb(0x3f_bf_7f))
+                            .bg(rgb(p.success))
                             .flex_none(),
                     )
                     .child(div().flex_1().child(self.status.clone()))
-                    .child(format!("Ln {line_no}, Col {col_no} · {} bytes", text.len())),
+                    .child(match self.surface_label() {
+                        Some(label) => label,
+                        None => format!("Ln {line_no}, Col {col_no} · {} bytes", text.len()),
+                    }),
             )
             // Last, so they paint above the panes (A2 menus, A3 context menu).
             .children(self.menu_dropdown(cx))
@@ -13251,7 +13116,6 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
             })
             .detach();
             cx.bind_keys([KeyBinding::new("ctrl-alt-m", CycleEditorMode, None)]);
-            cx.bind_keys([KeyBinding::new("ctrl-alt-t", ToggleTheme, None)]);
             // REQ-CMD-6: printing, with a binding that does not clash with the palette (print.rs).
             cx.bind_keys([
                 KeyBinding::new("ctrl-alt-p", PrintNote, None),
@@ -13486,16 +13350,16 @@ pub fn capture_vault_pages(
     vault_root: &std::path::Path,
     out_dir: &std::path::Path,
 ) -> Result<Vec<PageShot>, String> {
-    capture_vault_pages_with(vault_root, out_dir, false, &[])
+    capture_vault_pages_with(vault_root, out_dir, &[])
 }
 
-/// [`capture_vault_pages`] in a light or a dark window, and of only the notes named in `only` (their paths in the vault,
-/// such as `blocks/Queries.md`) unless it is empty. A dark capture writes `<note>.dark.png`.
+/// [`capture_vault_pages`] of only the notes named in `only` (their paths in the vault, such as
+/// `blocks/Queries.md`) unless it is empty. D213 makes every frame dark, written as
+/// `<note>.dark.png`.
 #[cfg(feature = "screenshots")]
 pub fn capture_vault_pages_with(
     vault_root: &std::path::Path,
     out_dir: &std::path::Path,
-    dark: bool,
     only: &[&str],
 ) -> Result<Vec<PageShot>, String> {
     let vault_root = regolith_markdown_vault_core::validate_vault_root(vault_root)
@@ -13523,14 +13387,11 @@ pub fn capture_vault_pages_with(
     let options = LaunchOptions {
         log_dir: Some(scratch.clone()),
         vault_root: vault_root.clone(),
-        dark,
-        force_dark: dark,
-        // The developer's saved theme must not decide whether a "light" frame is light (D137).
-        theme_override: Some(if dark {
-            ThemeMode::Dark
-        } else {
-            ThemeMode::Light
-        }),
+        // D213: captures are always dark; the launch flag has no other appearance to choose.
+        dark: true,
+        force_dark: true,
+        // The developer's saved theme file must not decide what a capture looks like (D137).
+        theme_override: Some(ThemeMode::Dark),
     };
     let workspace = new_workspace(WorkspaceOptions {
         state_dir: scratch.join("state"),

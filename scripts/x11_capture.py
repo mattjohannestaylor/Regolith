@@ -247,13 +247,13 @@ def app_environment(sway_env: dict, display: str, state_dir: pathlib.Path, pdfiu
 # A valid theme token file for the theme-portal scenario (the same values app-model's acceptance
 # test calls PAPER; every required token is present, opaque and above the contrast minimums).
 THEME_FILE = (
-    'id = "paper"\nkind = "light"\ncode_theme = "github"\n'
+    'id = "paper"\nkind = "dark"\ncode_theme = "github"\n'
     "type_scale = [11.0, 13.0, 15.0, 18.0, 24.0]\n"
     "spacing_scale = [2.0, 4.0, 8.0, 16.0, 32.0]\n\n[colors]\n"
-    'background = "#ffffff"\nsurface = "#f5f5f5"\ntext = "#111111"\n'
-    '"text-muted" = "#555555"\naccent = "#0b5fff"\nborder = "#d0d0d0"\n'
-    'selection = "#b3d4ff80"\nlink = "#0b5fff"\nerror = "#b00020"\n'
-    '"focus-ring" = "#0b5fff"\n'
+    'background = "#101010"\nsurface = "#181818"\ntext = "#f5f5f5"\n'
+    '"text-muted" = "#c8c8c8"\naccent = "#ff2b3b"\nborder = "#8a5a62"\n'
+    'selection = "#7a0f1f80"\nlink = "#ffb3b3"\nerror = "#ff8a8a"\n'
+    '"focus-ring" = "#ffe0d6"\n'
 )
 
 SCENARIOS: dict[str, list[str]] = {
@@ -345,10 +345,7 @@ SCENARIOS: dict[str, list[str]] = {
     # (menu-edit-rest) have their own scenarios.
     "menu-rows-more": [
         "click:154,41=menu-view",
-        "click:214,217=view-theme",
-        "wait:1=theme-toggled",
-        "click:154,41=menu-view-again",
-        "click:214,365=view-bases",
+        "click:214,325=view-bases",
         "wait:1=bases-open",
         "click:225,41=menu-note",
         "click:288,180=note-templates",
@@ -442,25 +439,25 @@ SCENARIOS: dict[str, list[str]] = {
     # row can be clicked in turn; the diagram tabs need the extra second to initialise.
     "menu-views-rest": [
         "click:154,41=view-menu-backlinks",
-        "click:222,251=view-backlinks",
+        "click:222,217=view-backlinks",
         "wait:1=backlinks-menu-open",
         "click:154,41=view-menu-tags",
-        "click:222,286=view-tags",
+        "click:222,253=view-tags",
         "wait:1=tags-menu-open",
         "click:154,41=view-menu-tasks",
-        "click:222,321=view-tasks",
+        "click:222,289=view-tasks",
         "wait:1=tasks-menu-open",
         "click:154,41=view-menu-canvas",
-        "click:222,391=view-canvas",
+        "click:222,361=view-canvas",
         "wait:1=canvas-menu-open",
         "click:154,41=view-menu-mermaid",
-        "click:222,430=view-mermaid",
+        "click:222,397=view-mermaid",
         "wait:2=mermaid-menu-open",
         "click:154,41=view-menu-excalidraw",
-        "click:222,465=view-excalidraw",
+        "click:222,433=view-excalidraw",
         "wait:2=excalidraw-menu-open",
         "click:154,41=view-menu-drawio",
-        "click:222,500=view-drawio",
+        "click:222,469=view-drawio",
         "wait:2=drawio-menu-open",
     ],
     # GUI audit: the Note rows that change the vault. The copied vault is throwaway: move the open
@@ -534,21 +531,19 @@ SCENARIOS: dict[str, list[str]] = {
         "click:1100,205=outline-text",
         "wait:1=jumped-by-text",
     ],
-    # GUI audit: the Settings page's Light button and the controls below the fold.
+    # GUI audit: the Settings page's editor controls and the controls below the fold.
     "settings-controls": [
         "key:ctrl+alt+s=settings-page",
         "wait:1=settings-open",
-        "click:342,272=settings-light",
-        "wait:1=light-applied",
-        "wheel:700,500,12=settings-scrolled",
-        "wait:1=lower-settings",
-        "click:383,224=autosave-5000",
+        "click:405,441=autosave-2000",
         "wait:1=autosave-set",
-        "click:383,290=autosave-15000",
+        "click:405,529=autosave-15000",
         "wait:1=autosave-set-2",
-        "click:397,480=retention-1-hour",
+        "wheel:700,500,10=settings-scrolled",
+        "wait:1=lower-settings",
+        "click:405,481=retention-1-hour",
         "wait:1=retention-set",
-        "click:398,600=retention-30-days",
+        "click:405,602=retention-30-days",
         "wait:1=retention-set-2",
     ],
     # GUI audit: keyboard commands with no prior real-window evidence.
@@ -566,17 +561,10 @@ SCENARIOS: dict[str, list[str]] = {
     "graph-list-row": [
         "click:1162,84=graph-open",
         "wait:2=graph-canvas",
-        "click:1039,170=list-view",
+        "click:1095,170=list-view",
         "wait:1=list-shown",
         "click:300,297=graph-row",
         "wait:1=graph-row-opened",
-    ],
-    # GUI audit: appearance accent swatches zero and one.
-    "appearance-accents": [
-        "click:1070,84=appearance-open",
-        "click:399,129=accent-zero",
-        "click:431,129=accent-one",
-        "wait:1=accents-applied",
     ],
     # GUI audit: Mermaid export buttons and the diagram rename control.
     "mermaid-export-rename": [
@@ -612,15 +600,17 @@ SCENARIOS: dict[str, list[str]] = {
         "click:1162,84=graph-open",
         "wait:2=graph-canvas",
         # The graph header is at y=170 here (no Appearance bar above it as in the appearance capture).
-        "click:466,170=orphans",
-        "click:577,170=attachments",
-        "click:694,170=unresolved",
-        "click:810,170=folder",
-        "click:912,170=filters",
+        # D213 hides the note outline on a graph tab, so the pane is 56 px wider and every
+        # right-aligned header control moved with it; the map is centred and moved 25 px.
+        "click:524,170=orphans",
+        "click:634,170=attachments",
+        "click:756,170=unresolved",
+        "click:870,170=folder",
+        "click:968,170=filters",
         "wait:1=filter-row",
-        "click:978,170=map-view",
+        "click:1034,170=map-view",
         # Opening a node closes the graph tab; do this last in this scenario.
-        "drag:737,461,737,461=node-press",
+        "drag:762,461,762,461=node-press",
         "wait:1=note-opened",
     ],
     # Small, deterministic graph scenarios: the header's button positions move when the view changes,
@@ -628,13 +618,13 @@ SCENARIOS: dict[str, list[str]] = {
     "graph-views": [
         "click:1162,84=graph-open",
         "wait:2=graph-canvas",
-        "click:1039,170=list-view",
+        "click:1095,170=list-view",
         "wait:1=list-shown",
     ],
     "graph-local": [
         "click:1162,84=graph-open",
         "wait:2=graph-canvas",
-        "click:1103,170=local-scope",
+        "click:1160,170=local-scope",
         "wait:1=local-shown",
     ],
     # D121: result rows of all four overlays must be clickable, not keyboard-only.
@@ -663,60 +653,34 @@ SCENARIOS: dict[str, list[str]] = {
     "graph-local-controls": [
         "click:1162,84=graph-open",
         "wait:2=graph-canvas",
-        "click:1103,170=local-scope",
+        "click:1160,170=local-scope",
         "wait:1=local-shown",
-        "click:422,170=less-depth",
+        # The local header wraps: Less/Depth/More/Both ways/Pin on the first row, the view
+        # switches on the second. CommitMono keeps "Depth N" the same width as N changes.
+        "click:400,170=less-depth",
         "wait:1=depth-less",
-        "click:568,170=more-depth",
+        "click:541,170=more-depth",
         "wait:1=depth-more",
-        "click:659,170=direction-changed",
+        "click:630,170=direction-changed",
         "wait:1=direction-set",
-        "click:739,170=pin-toggled",
+        "click:716,170=pin-toggled",
         "wait:1=pinned",
-        "click:529,210=whole-vault",
+        "click:450,210=whole-vault",
         "wait:1=whole-shown",
     ],
     "graph-close": [
         "click:1162,84=graph-open",
         "wait:2=graph-canvas",
-        "click:1173,170=graph-close",
+        "click:1232,170=graph-close",
         "wait:1=graph-closed",
     ],
-    # GUI audit: the rest of the appearance bar and the settings page's theme controls.
+    # GUI audit: the appearance summary, its Settings shortcut, and the built-in theme reset.
     "appearance-all": [
         "click:1070,84=appearance-open",
-        "click:283,129=auto",
-        "click:462,129=yellow-accent",
-        "click:541,129=high-contrast",
-        "click:345,129=default-accent",
-        "wait:1=bar-done",
-        # The bar's High contrast row turned the high-contrast theme on; turn it off again so the
-        # settings page below has the normal (smaller) layout, then switch it on from its own page.
-        "click:541,129=high-contrast-off",
-        "wait:1=high-contrast-cleared",
-        # The open appearance bar adds a row above the tabs, which moves the Settings page down;
-        # close it so the coordinates measured on the plain page apply.
-        "click:1070,84=appearance-close",
-        "wait:1=bar-closed",
-        "key:ctrl+alt+s=settings-page",
+        "click:1200,130=appearance-settings",
         "wait:1=settings-open",
-        "click:342,321=settings-dark",
-        "click:342,363=settings-auto",
-        # The colour tokens and the Apply button (D150): pick a token, replace the field's text and
-        # apply it, so both controls are real clicks and the change is logged. This runs on the
-        # normal theme: the high-contrast theme is larger, so it moves these rows (see below).
-        "click:640,488=token-accent",
-        "wait:1=token-selected",
-        "click:340,598=colour-field",
-        "key:ctrl+a=colour-selected",
-        "type:#ff8800=colour-typed",
-        "click:506,598=apply-colour",
-        "wait:1=colour-applied",
-        "click:818,598=settings-reset",
+        "click:543,311=settings-reset",
         "wait:1=settings-reset-done",
-        # High contrast is last: it enlarges the settings page, so every row below it moves.
-        "click:380,408=settings-high-contrast",
-        "wait:1=settings-done",
     ],
     # GUI audit: the Save button in the window header (not just the Ctrl+S binding).
     "save-button": [
@@ -786,7 +750,7 @@ SCENARIOS: dict[str, list[str]] = {
     "theme-portal": [
         "key:ctrl+alt+s=settings-page",
         "wait:1=settings-open",
-        "click:619,598=load-theme",
+        "click:362,311=load-theme",
         "wait:2=theme-dialog",
         "click:100,58=theme-home",
         "key:ctrl+l=theme-location",
@@ -1038,17 +1002,6 @@ SCENARIOS: dict[str, list[str]] = {
         "key:ctrl+alt+m=reading-mode",
         "wait:1=reading-shown",
     ],
-    # D150: individual colour editing and theme files, reached from the Settings page.
-    "colours": [
-        "key:ctrl+alt+s=settings-page",
-        "wait:1=settle",
-        "click:659,488=accent-token",
-        "click:337,598=colour-field",
-        "key:ctrl+a=select-hex",
-        "type:#ff5500=colour-typed",
-        "click:500,598=apply-colour",
-        "wait:1=colour-applied",
-    ],
     # Mermaid fence drawn as a vector card in the editor (item 20).
     "diagram": [
         "wait:2=diagram-card",
@@ -1162,7 +1115,7 @@ SCENARIOS: dict[str, list[str]] = {
     "graph-filter-typing": [
         "click:1162,84=graph-open",
         "wait:2=graph-canvas",
-        "click:912,170=filters",
+        "click:968,170=filters",
         "wait:1=filter-row",
         "click:375,210=name-box",
         "type:Rich=filter-typed",

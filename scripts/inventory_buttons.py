@@ -48,7 +48,6 @@ MENU_CLICKS = {
     "menu.split_right": ("split", "split-right"),
     "menu.split_down": ("menu-rows-final", "view-split-down"),
     "menu.close_split": ("split", "close-split"),
-    "menu.theme": ("menu-rows-more", "view-theme"),
     "menu.backlinks": ("menu-views-rest", "view-backlinks"),
     "menu.tags": ("menu-views-rest", "view-tags"),
     "menu.tasks": ("menu-views-rest", "view-tasks"),

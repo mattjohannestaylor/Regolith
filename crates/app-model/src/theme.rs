@@ -1,5 +1,5 @@
-//! Themes as token files (REQ-SET-2): validation with the WCAG contrast formula, the built-in
-//! themes, reading a theme from TOML and choosing a theme for the mode and the system.
+//! Themes as token files (REQ-SET-2): validation with the WCAG contrast formula, the one built-in
+//! dark theme, reading a theme from TOML, and the D213 rule that every mode resolves to dark.
 
 use crate::contract::{
     REQUIRED_COLOR_TOKENS, Rgba, Theme, ThemeError, ThemeKind, ThemeMode, ThemeProblem, Value,
@@ -44,14 +44,17 @@ pub(crate) fn validate(theme: &Theme) -> Vec<ThemeProblem> {
             out.push(ThemeProblem::NotOpaque(token.to_string()));
         }
     }
-    let high = theme.kind == ThemeKind::HighContrast;
-    let text_min = if high { 7.0 } else { 4.5 };
-    let pairs: [(&str, f64); 6] = [
+    // D213: the only shipped theme is dark and high contrast, so every theme is held to AAA text
+    // contrast. A custom theme cannot be selected into a light mode; keeping one threshold also keeps
+    // the contract simple.
+    let text_min = 7.0;
+    let pairs: [(&str, f64); 7] = [
         ("text", text_min),
         ("text-muted", text_min),
         ("link", text_min),
         ("error", text_min),
         ("accent", 3.0),
+        ("border", 3.0),
         ("focus-ring", 3.0),
     ];
     if let Some(bg) = color(theme, "background") {
@@ -90,9 +93,13 @@ fn rgba(hex: &str) -> Rgba {
 }
 
 /// The sixteen terminal colours every shipped theme carries (REQ-VIS-5).
+///
+/// D213: the palette is part of the visual contract, not decoration. `ansi-1`/`ansi-9` are the brand
+/// red; `ansi-2` is success/yes, `ansi-3` warning, `ansi-4` information. Nothing else is tinted, so a
+/// green mark always means a positive state and a red mark always means the brand or a destructive act.
 const ANSI: [&str; 16] = [
-    "#000000", "#c91b00", "#00a600", "#c7c400", "#0225c7", "#c930c7", "#00a6b2", "#c7c7c7",
-    "#686868", "#ff6e67", "#5ffa68", "#fffc67", "#6871ff", "#ff77ff", "#60fdff", "#ffffff",
+    "#1a0d10", "#ff2b3b", "#5ffa68", "#ffd166", "#8ecbff", "#ff77c8", "#60fdff", "#e9edf1",
+    "#8a5a62", "#ff8a8a", "#a6ffb0", "#ffe08a", "#b8dcff", "#ffb3e0", "#b3faff", "#ffffff",
 ];
 
 fn theme(id: &str, kind: ThemeKind, colors: [&str; 10]) -> Theme {
@@ -121,58 +128,18 @@ fn theme(id: &str, kind: ThemeKind, colors: [&str; 10]) -> Theme {
 }
 
 pub(crate) fn builtin() -> Vec<Theme> {
-    vec![
-        // D181: Obsidian's tinted surfaces crossed with a modern terminal palette. Every pair
-        // still clears WCAG AA (AAA for high contrast); see req_vis_5_* in the app-ui acceptance suite.
-        theme(
-            "light",
-            ThemeKind::Light,
-            [
-                "#f6f4f8",
-                "#ffffff",
-                "#241f2e",
-                "#625b73",
-                "#6d4aff",
-                "#d8d3e2",
-                "#ded6ff80",
-                "#3b5bdb",
-                "#b3264a",
-                "#7c5cff",
-            ],
-        ),
-        theme(
-            "dark",
-            ThemeKind::Dark,
-            [
-                "#16141c",
-                "#211e2b",
-                "#eae7f2",
-                "#aaa4bd",
-                "#a98cff",
-                "#38334a",
-                "#4a3f7a80",
-                "#8fb8ff",
-                "#ff7089",
-                "#c4a7ff",
-            ],
-        ),
-        theme(
-            "high-contrast",
-            ThemeKind::HighContrast,
-            [
-                "#000000",
-                "#0d0b14",
-                "#ffffff",
-                "#f0eef7",
-                "#ffe680",
-                "#ffffff",
-                "#ffe68080",
-                "#9ecbff",
-                "#ff9c9c",
-                "#ffe680",
-            ],
-        ),
-    ]
+    // D213 (owner): the application is dark only, and the dark theme is the high-contrast theme.
+    // The palette is the Blended Sigmoid red: near-black warm ground, crimson identity, cool-white text.
+    // Text/muted/link/error clear 7:1 (AAA); border clears 3:1; accent is the brand fill at 5.5:1.
+    // There is deliberately no light or separate high-contrast theme.
+    vec![theme(
+        "dark",
+        ThemeKind::HighContrast,
+        [
+            "#070203", "#17070b", "#e9edf1", "#c9bdc1", "#ff2b3b", "#8a5a62", "#7a0f1f", "#ffb3b3",
+            "#ff8a8a", "#ffe0d6",
+        ],
+    )]
 }
 
 fn parse_color(s: &str) -> Result<Rgba, ThemeError> {
@@ -223,7 +190,14 @@ pub(crate) fn from_toml(text: &str) -> Result<Theme, ThemeError> {
                 ("", "id", Value::Str(s)) => t.id = s.clone(),
                 ("", "kind", Value::Str(s)) => {
                     t.kind = match s.as_str() {
-                        "light" => ThemeKind::Light,
+                        // D213: there is no light mode. A light token file is refused at the door
+                        // rather than loaded and then ignored, so the reason is visible.
+                        "light" => {
+                            return Err(ThemeError::Parse(
+                                "the app is dark only; a theme must be dark or high-contrast"
+                                    .to_string(),
+                            ));
+                        }
                         "dark" => ThemeKind::Dark,
                         "high-contrast" | "high_contrast" => ThemeKind::HighContrast,
                         other => return Err(ThemeError::Parse(format!("unknown kind {other:?}"))),
@@ -311,22 +285,15 @@ pub(crate) fn to_toml(theme: &Theme) -> String {
 }
 
 pub(crate) fn select(
-    mode: ThemeMode,
-    system_dark: bool,
-    system_high_contrast: bool,
+    _mode: ThemeMode,
+    _system_dark: bool,
+    _system_high_contrast: bool,
     themes: &[Theme],
 ) -> Option<&Theme> {
-    let want = if system_high_contrast {
-        ThemeKind::HighContrast
-    } else {
-        match mode {
-            ThemeMode::Light => ThemeKind::Light,
-            ThemeMode::Dark => ThemeKind::Dark,
-            ThemeMode::Auto if system_dark => ThemeKind::Dark,
-            ThemeMode::Auto => ThemeKind::Light,
-        }
-    };
-    themes.iter().find(|t| t.kind == want)
+    // D213: dark only. The mode and the system request are kept in the signature for settings-file
+    // compatibility, but there is exactly one theme to choose. A custom theme is placed first by the
+    // window, so it still wins when present.
+    themes.first()
 }
 
 #[cfg(test)]

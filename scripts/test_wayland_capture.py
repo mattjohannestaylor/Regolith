@@ -30,8 +30,8 @@ class WaylandCaptureTests(unittest.TestCase):
 
     def test_a_chord_holds_its_modifiers_long_enough_for_gpui(self):
         self.assertEqual(
-            w.wtype_args("ctrl+alt+t", 120),
-            ["-M", "ctrl", "-s", "120", "-M", "alt", "-s", "120", "t", "-s", "120", "-m", "alt", "-m", "ctrl"],
+            w.wtype_args("ctrl+alt+b", 120),
+            ["-M", "ctrl", "-s", "120", "-M", "alt", "-s", "120", "b", "-s", "120", "-m", "alt", "-m", "ctrl"],
         )
         self.assertEqual(w.wtype_args("Escape"), ["Escape"])
         palette = w.wtype_args("ctrl+shift+f")

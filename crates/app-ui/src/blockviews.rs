@@ -326,7 +326,8 @@ impl BlockColors {
     /// The colors of the built-in light or dark theme, for a `BlockViews` that is not given the window's.
     pub fn builtin(theme_id: &str) -> BlockColors {
         if theme_id == "dark" {
-            BlockColors::from_rgb("dark", 0x1e_1e_1e, 0xc5_c8_c6, 0x80_80_80, 0x3a_3a_3a)
+            // D213: the crimson dark theme. The blocks follow it so a chart sits on the same page.
+            BlockColors::from_rgb("dark", 0x07_02_03, 0xe9_ed_f1, 0xc9_bd_c1, 0x8a_5a_62)
         } else {
             BlockColors::from_rgb("light", 0xff_ff_ff, 0x1a_1a_1a, 0x55_55_55, 0xd4_d4_d4)
         }
@@ -1445,8 +1446,8 @@ mod tests {
     }
 
     #[test]
-    fn a_chart_is_as_tall_as_its_picture_and_drawn_in_ink_that_shows_on_the_light_page() {
-        let mut v = BlockViews::new("light", Duration::from_secs(30), 16);
+    fn a_chart_is_as_tall_as_its_picture_and_drawn_in_ink_that_shows_on_the_dark_page() {
+        let mut v = BlockViews::new("dark", Duration::from_secs(30), 16);
         let src = regolith_markdown_blocks::starter("rg-chart").expect("starter");
         let id = v.request("rg-chart", src, 600).expect("drawn");
         v.take_new_requests();
@@ -1457,13 +1458,10 @@ mod tests {
         assert_eq!(card.height, CARD_PAD + picture_height(600, size));
         assert_eq!(picture_box(&card), picture_height(600, size));
         assert!(
-            picture.contains("#1a1a1a") && !picture.contains("#c5c8c6"),
-            "the light page needs dark ink, not the default light-on-dark palette"
+            picture.contains("#e9edf1") && !picture.contains("#1a1a1a"),
+            "the dark page needs the crimson theme's light ink, not a light-page palette"
         );
-        assert_eq!(
-            chart_theme("dark").foreground,
-            ChartTheme::default().foreground
-        );
+        assert_eq!(chart_theme("dark").foreground, "#e9edf1");
     }
 
     #[test]
@@ -1683,15 +1681,12 @@ mod tests {
         assert_eq!(c.chart_theme().grid, "#0a0b0c");
         assert_eq!(c.page_theme().background, "#102030");
         assert_eq!(c.page_theme().id, "dark");
-        // The built-in dark colors are the chart's own default palette, and the light ones are not.
+        // D213: the built-in dark colours are the crimson theme.
         assert_eq!(
             BlockColors::builtin("dark").chart_theme().foreground,
-            ChartTheme::default().foreground
+            "#e9edf1"
         );
-        assert_eq!(
-            BlockColors::builtin("dark").chart_theme().grid,
-            ChartTheme::default().grid
-        );
+        assert_eq!(BlockColors::builtin("dark").chart_theme().grid, "#8a5a62");
         assert_ne!(
             BlockColors::builtin("light").foreground,
             BlockColors::builtin("dark").foreground

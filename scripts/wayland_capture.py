@@ -215,7 +215,7 @@ def scenario(
     settle: float,
     app_log_dir: pathlib.Path,
 ) -> list[dict]:
-    """Note -> theme -> formatting -> search -> palette -> slash menu -> graph. Each step is captured
+    """Note -> formatting -> search -> palette -> slash menu -> graph. Each step is captured
     after a settle because blocks draw on a later frame (REQ-BLK-17). Key delivery is checked against
     the app's own log and retried: an occasional chord is lost by the virtual keyboard (D137)."""
     captures = []
@@ -251,26 +251,24 @@ def scenario(
         print(f"captured {path.name} ({captures[-1]['colours']} colours, {captures[-1]['bytes']} bytes)")
 
     shot("01-note")
-    press("ctrl+alt+t", "ToggleTheme")
-    shot("02-dark")
-    press("ctrl+alt+t", "ToggleTheme")
-    shot("03-light")
+    # D213 makes the app dark only, so there is no theme toggle to drive. The formatting bar is the
+    # first key that visibly changes the note; the rest of the keys open the text-box screens.
     press("ctrl+alt+b", "ToggleFormatting")
-    shot("04-formatting")
+    shot("02-formatting")
     # The text-box screens work while a note is focused. The graph is last: it has no Escape binding
     # and is closed with its own button, which a keyboard-only harness cannot press.
     # Opening another screen replaces the current overlay, so no Escape is needed between them.
     # Escape via a virtual keyboard is occasionally lost; relying on it made captures flaky.
     press("ctrl+shift+f", "OpenSearch")
     sway.key("chart")
-    shot("05-search")
+    shot("03-search")
     press("ctrl+shift+p", "CommandPalette")
     sway.key("print")
-    shot("06-palette")
+    shot("04-palette")
     press("ctrl+alt+i", "OpenSlashMenu")
-    shot("07-slash-menu")
+    shot("05-slash-menu")
     press("ctrl+alt+g", "ShowLocalGraph")
-    shot("08-graph")
+    shot("06-graph")
     return captures
 
 
@@ -305,18 +303,17 @@ def run_capture(args) -> dict:
         runtime = scratch_dir / "runtime"
         work_vault = scratch_dir / "vault"
         shutil.copytree(vault, work_vault)
-        # A known starting theme so 01-note is light and the ctrl-alt-t toggles are dark then light.
-        # This file lives only in the scratch state dir, never in the developer's real settings.
+        # Keep settings in the scratch state dir so the capture never writes the developer's real
+        # preferences (D137). D213 is dark only, so no theme value is written.
         settings = scratch_dir / "state" / "regolith" / "settings.toml"
         settings.parent.mkdir(parents=True, exist_ok=True)
-        settings.write_text('[appearance]\ntheme = "light"\n', encoding="utf-8")
         app_log = out / "app-log"
         app_log.mkdir(parents=True, exist_ok=True)
         with HeadlessSway(sway_bin, runtime, out) as sway:
             env = dict(sway.env)
             env["LIBGL_ALWAYS_SOFTWARE"] = "1"
-            # Keep settings, the recent list and the index in the scratch dir too: toggling the theme in
-            # this harness must not write a dark preference into the developer's real state folder (D137).
+            # Keep settings, the recent list and the index in the scratch dir too: this harness must
+            # not write into the developer's real state folder (D137).
             env["XDG_STATE_HOME"] = str(scratch_dir / "state")
             env.pop("WAYLAND_DISPLAY", None)
             process = subprocess.Popen(

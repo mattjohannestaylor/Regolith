@@ -23,14 +23,12 @@ static CAPTURE: Mutex<()> = Mutex::new(());
 /// The scenarios the assertions below read. The harness runs all of them in one process and one
 /// sway session, so this opt-in suite does not start a fresh compositor for every test (D183 fix).
 const SCENARIOS: &[&str] = &[
-    "appearance-accents",
     "appearance-all",
     "attachment",
     "attachment-edit",
     "bases",
     "callouts",
     "canvas",
-    "colours",
     "conflict",
     "context-actions",
     "context-actions-more",
@@ -232,25 +230,26 @@ fn xtest_clicks_open_the_appearance_bar_and_the_graph() {
     for name in [
         "00-before",
         "appearance-open",
-        "settings-dark",
-        "settings-auto",
+        "appearance-settings",
+        "settings-open",
+        "settings-reset-done",
     ] {
         read("appearance-all", name);
     }
     for name in ["00-before", "graph-open"] {
         read("graph-views", name);
     }
-    // A click really reached the window: the appearance bar changed the screen, the theme buttons
-    // changed it again, and the graph button was logged.
+    // A click really reached the window: the appearance summary changed the screen, its Settings
+    // shortcut opened the page, and the graph button was logged.
     assert_ne!(
         read("appearance-all", "00-before"),
         read("appearance-all", "appearance-open"),
         "clicking Appearance did not change the screen"
     );
     assert_ne!(
-        read("appearance-all", "settings-dark"),
-        read("appearance-all", "settings-auto"),
-        "clicking the theme buttons did not change the screen"
+        read("appearance-all", "appearance-open"),
+        read("appearance-all", "appearance-settings"),
+        "the appearance bar's Settings shortcut did not change the screen"
     );
     assert_ne!(
         read("graph-views", "00-before"),
@@ -259,8 +258,18 @@ fn xtest_clicks_open_the_appearance_bar_and_the_graph() {
     );
     let appearance_logs = scenario_logs("appearance-all");
     assert!(
-        appearance_logs.contains("theme    dark (mode dark)"),
-        "the app log has no dark theme; the Appearance click did not reach the window"
+        appearance_logs.contains("click    appearance button"),
+        "the app log has no appearance click; the pointer did not reach the header"
+    );
+    assert!(
+        appearance_logs.contains("opened the settings page"),
+        "the appearance bar's Settings shortcut did not reach the app"
+    );
+    // The harness seeds the legacy `appearance.theme = "light"` setting. D213 keeps that file
+    // readable but starts dark anyway; the startup line must name what was actually applied.
+    assert!(
+        appearance_logs.contains("theme dark") && !appearance_logs.contains("theme light"),
+        "a legacy light setting was not ignored: the app did not start in the dark theme"
     );
     let graph_logs = scenario_logs("graph-views");
     assert!(
@@ -1507,7 +1516,7 @@ fn native_drawio_view_opens_and_exports() {
 }
 
 /// Drive one of the newer GUI features with real keys/clicks and check both the screenshot and the
-/// app log. Used for the monthly note, the read-only editor mode and the colour editor.
+/// app log. Used for the monthly note and the read-only editor mode.
 fn run_feature_capture(scenario: &str, marker: &str, png: &str) {
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
@@ -1540,13 +1549,6 @@ fn the_editor_reaches_the_read_only_mode_by_key() {
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     run_feature_capture("reading-mode", "Reading", "reading-shown.png");
-}
-
-#[test]
-fn settings_edits_an_individual_colour() {
-    // One compositor and one X seat: parallel captures click into each other's windows.
-    let _turn = take_turn();
-    run_feature_capture("colours", "colour accent = #ff5500", "colour-applied.png");
 }
 
 /// The app log of one scenario in a batch run, joined into one string.
@@ -1598,12 +1600,11 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
         (
             "appearance-all",
             &[
-                "settings accent reset",
-                "high contrast on",
-                "settings high contrast",
+                "click    appearance button",
+                "opened the settings page",
+                "reset to the built-in theme",
             ],
         ),
-        ("appearance-accents", &["click    appearance button"]),
         ("ocr", &["ocr      run attachments/hello.png"]),
         ("canvas", &["canvas   deleted card "]),
         ("context-actions", &["click    context "]),
@@ -1665,11 +1666,7 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
         ("save-button", &["click    save button"]),
         (
             "settings-controls",
-            &[
-                "settings autosave",
-                "settings trash retention",
-                "settings theme mode",
-            ],
+            &["settings autosave", "settings trash retention"],
         ),
         (
             "trash",
@@ -1887,32 +1884,22 @@ fn graph_list_rows_are_clickable() {
 }
 
 #[test]
-fn both_accent_swatches_are_clickable() {
-    let _turn = take_turn();
-    run_scenario(
-        "appearance-accents",
-        &["accent"],
-        &["accent-zero.png", "accent-one.png"],
-    );
-}
-
-#[test]
-fn settings_light_and_lower_controls_are_reachable() {
+fn settings_editor_and_lower_controls_are_reachable() {
     let _turn = take_turn();
     run_scenario(
         "settings-controls",
         &[
-            "theme mode Light",
-            "autosave 5000 ms",
+            "autosave 2000 ms",
             "autosave 15000 ms",
             "trash retention 1 hour",
             "trash retention 30 days",
         ],
         &[
-            "settings-light.png",
+            "settings-open.png",
             "settings-scrolled.png",
             "lower-settings.png",
             "autosave-set.png",
+            "autosave-set-2.png",
             "retention-set.png",
             "retention-set-2.png",
         ],
@@ -1987,7 +1974,6 @@ fn more_menu_rows_perform_their_commands() {
     run_scenario(
         "menu-rows-more",
         &[
-            "menu item menu.theme",
             "menu item menu.bases",
             "menu item menu.templates",
             "menu item menu.monthly_note",
@@ -2171,27 +2157,17 @@ fn graph_close_is_clickable() {
     run_scenario("graph-close", &["closed the graph"], &["graph-closed.png"]);
 }
 
-/// The remaining appearance-bar and settings-page theme controls are real clicks (GUI audit).
+/// The appearance summary, its Settings shortcut and the theme reset are real clicks (GUI audit).
 #[test]
 fn appearance_and_settings_theme_controls_are_clickable() {
     let _turn = take_turn();
     run_scenario(
         "appearance-all",
+        &["opened the settings page", "reset to the built-in theme"],
         &[
-            "light (mode auto)",
-            "high-contrast (mode auto)",
-            "settings opened the settings page",
-            "high contrast on",
-            "selected token accent",
-            "colour accent = #ff8800",
-            "reset to the built-in theme",
-        ],
-        &[
-            "high-contrast.png",
-            "settings-page.png",
-            "token-selected.png",
-            "colour-applied.png",
-            "settings-done.png",
+            "appearance-open.png",
+            "settings-open.png",
+            "settings-reset-done.png",
         ],
     );
 }

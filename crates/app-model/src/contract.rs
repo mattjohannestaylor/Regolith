@@ -416,8 +416,8 @@ pub enum ThemeError {
 pub enum ThemeProblem {
     /// A required token is missing.
     MissingToken(String),
-    /// The text/background contrast is below the minimum for the theme's kind: 4.5 for light and dark,
-    /// 7.0 for high contrast `[A]` (WCAG AA and AAA).
+    /// The contrast against the background is below the D213 minimum: 7.0 for text, muted text,
+    /// link and error `[AAA]`, and 3.0 for accent, border and focus ring.
     LowContrast {
         /// The pair, such as `text on background`.
         pair: String,
@@ -440,8 +440,9 @@ pub fn validate_theme(theme: &Theme) -> Vec<ThemeProblem> {
     crate::theme::validate(theme)
 }
 
-/// Read a theme from its token file: `id`, `kind` (`light`, `dark`, `high-contrast`), `code_theme`,
+/// Read a theme from its token file: `id`, `kind` (`dark` or `high-contrast`), `code_theme`,
 /// `type_scale`, `spacing_scale`, and a `[colors]` table of `name = "#rrggbb"` or `"#rrggbbaa"`.
+/// D213 refuses `kind = "light"` with a reason; the app is dark only.
 pub fn theme_from_toml(text: &str) -> Result<Theme, ThemeError> {
     crate::theme::from_toml(text)
 }
@@ -458,15 +459,15 @@ pub fn theme_to_toml(theme: &Theme) -> String {
     crate::theme::to_toml(theme)
 }
 
-/// The themes that ship: light, dark and high contrast, in that order (REQ-SET-2). Each is valid and
-/// also defines the terminal-style palette tokens `cursor` and `ansi-0` to `ansi-15` (REQ-VIS-5).
+/// The themes that ship: exactly one, `dark`, of kind `HighContrast` (D213, REQ-SET-2). It also
+/// defines the terminal-style palette tokens `cursor` and `ansi-0` to `ansi-15` (REQ-VIS-5).
 pub fn builtin_themes() -> Vec<Theme> {
     crate::theme::builtin()
 }
 
-/// Pick the theme to show. A system high-contrast request wins over the mode; otherwise `Light` and
-/// `Dark` pick the first built-in of that kind and `Auto` follows `system_dark`. `themes` is searched
-/// in order. `None` if no theme has the kind needed.
+/// Pick the theme to show. D213: every mode resolves to dark and the system request is ignored;
+/// the first theme in `themes` wins, which lets a loaded custom theme replace the built-in. `None`
+/// only when `themes` is empty.
 pub fn select_theme(
     mode: ThemeMode,
     system_dark: bool,

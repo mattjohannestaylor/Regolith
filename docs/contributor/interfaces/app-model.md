@@ -22,9 +22,11 @@ menus (REQ-CMD-2) are `app-ui`. Platforms: Linux now, Windows 11 later (D48); `M
 - **Settings**: TOML layers (defaults, user, vault); unknown keys and untouched lines and comments are
   preserved on write; a value of the wrong type is reported by `validate` and skipped when resolving.
   The known keys are `appearance.*`, `fonts.prose|code|ui` (independent) and `editor.line_length`.
-- **Themes**: required color tokens, five-step scales, contrast at least 4.5 (7.0 for high contrast,
-  WCAG AA and AAA), opaque backgrounds. Light, dark and high contrast ship, and carry the terminal
-  palette tokens `cursor` and `ansi-0..15` (REQ-VIS-5). A system high-contrast request wins.
+- **Themes**: required color tokens, five-step scales, opaque backgrounds. D213 makes the app dark
+  only: one `dark` theme of kind `HighContrast` ships, text/muted/link/error must clear 7:1 and
+  accent/border/focus 3:1, and the theme carries the terminal palette tokens `cursor` and
+  `ansi-0..15` (REQ-VIS-5). A token file may replace the built-in theme; a `light` file is refused
+  with a reason. There is no mode switch and no system appearance request.
 - **Catalogs**: `{name}` placeholders, `{{` and `}}` literal braces, a pseudo-locale (`en-XA`) with every
   letter accented, and right-to-left detection by primary language.
 
@@ -32,8 +34,8 @@ menus (REQ-CMD-2) are `app-ui`. Platforms: Linux now, Windows 11 later (D48); `M
 
 Dispatch from every surface, ids, enabled state, palette; chord parsing, keymaps, conflicts, the cheat
 sheet and the hotkeys file; defaults, precedence, preservation and validation of settings; the shipped
-themes, contrast, validation, token files and theme choice; messages, the pseudo-locale, missing
-translations and RTL.
+theme, contrast, validation, token files and the refusal of a light file; messages, the
+pseudo-locale, missing translations and RTL.
 
 ## Not covered (pending)
 

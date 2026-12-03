@@ -103,8 +103,8 @@ fn every_test_vault_page_is_drawn_and_saved() {
     );
     for shot in &shots {
         assert!(
-            shot.average_luma > 150,
-            "{} is not a light frame (mean brightness {})",
+            shot.average_luma < 110,
+            "{} is not a dark frame (mean brightness {}); D213 makes every capture dark",
             shot.path.display(),
             shot.average_luma
         );
@@ -130,16 +130,16 @@ fn every_test_vault_page_is_drawn_and_saved() {
     }
 }
 
-/// Blocks follow the window's theme (D111). The three pages that hold blocks are drawn in a dark window: the pictures
-/// are kept as `<page>.dark.png` beside the light ones, and this checks that the frame is dark and every block drew.
-/// It is a test of its own so that a second headless window in the process cannot take the light test down with it.
+/// Blocks follow the window's theme (D111). D213 makes every window dark, so this checks that the
+/// block pages are dark and every block drew. It stays a test of its own so a second headless window
+/// in the process cannot take the full-vault capture down with it.
 #[test]
 fn the_block_pages_are_drawn_in_a_dark_window() {
     let _turn = take_turn();
     let vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vault");
     let out = screenshot_folder();
     let pages = ["Welcome.md", "blocks/Queries.md", "blocks/Rich blocks.md"];
-    let shots = regolith_markdown_app_ui::capture_vault_pages_with(&vault, &out, true, &pages)
+    let shots = regolith_markdown_app_ui::capture_vault_pages_with(&vault, &out, &pages)
         .expect("capture the dark pages");
     assert_eq!(shots.len(), pages.len());
     for shot in &shots {

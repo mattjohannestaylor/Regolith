@@ -68,13 +68,11 @@ fn headless_sway_capture_shows_the_window_and_a_key_changes_it() {
 
     let names = [
         "01-note.png",
-        "02-dark.png",
-        "03-light.png",
-        "04-formatting.png",
-        "05-search.png",
-        "06-palette.png",
-        "07-slash-menu.png",
-        "08-graph.png",
+        "02-formatting.png",
+        "03-search.png",
+        "04-palette.png",
+        "05-slash-menu.png",
+        "06-graph.png",
     ];
     let read = |name: &str| {
         let path = out.join(name);
@@ -92,11 +90,12 @@ fn headless_sway_capture_shows_the_window_and_a_key_changes_it() {
         read(name);
     }
 
-    // A key really reached the app: the theme changed and the window logged the resolved action.
+    // A key really reached the app: the formatting bar changed the screen and the window logged
+    // the resolved action.
     assert_ne!(
         read("01-note.png"),
-        read("02-dark.png"),
-        "ctrl-alt-t did not change what was on screen"
+        read("02-formatting.png"),
+        "ctrl-alt-b did not change what was on screen"
     );
     let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
         .expect("read the app log directory")
@@ -104,8 +103,8 @@ fn headless_sway_capture_shows_the_window_and_a_key_changes_it() {
         .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
         .collect();
     assert!(
-        logs.iter().any(|log| log.contains("ToggleTheme")),
-        "the app log has no resolved ToggleTheme action; the virtual keyboard did not reach the window"
+        logs.iter().any(|log| log.contains("ToggleFormatting")),
+        "the app log has no resolved ToggleFormatting action; the virtual keyboard did not reach the window"
     );
     assert!(
         out.join("sway.log").is_file(),

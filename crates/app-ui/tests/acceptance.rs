@@ -588,7 +588,7 @@ fn req_vis_5_the_shipped_themes_have_the_terminal_palette() {
 }
 
 #[test]
-fn req_vis_5_the_shipped_themes_stay_valid_and_the_dark_one_is_tinted() {
+fn req_vis_5_the_shipped_theme_stays_valid_and_is_tinted() {
     // D181: the Obsidian/TUI restyle keeps WCAG contrast and makes surfaces distinct.
     for t in builtin_themes() {
         assert!(
@@ -613,7 +613,7 @@ fn req_vis_5_the_shipped_themes_stay_valid_and_the_dark_one_is_tinted() {
             t.id
         );
     }
-    let (r, g, b) = color(&builtin_themes()[1], "background");
+    let (r, g, b) = color(&builtin_themes()[0], "background");
     assert!(
         r.max(g).saturating_sub(r.min(g)) >= 3 || b.saturating_sub(r) >= 3,
         "the dark theme must be tinted, not a neutral grey: #{r:02x}{g:02x}{b:02x}"
@@ -2723,9 +2723,8 @@ fn req_blk_10e_a_picture_card_is_as_tall_as_its_picture_and_a_chart_is_drawn_in_
     use regolith_markdown_app_ui::blockviews::{
         BlockViews, CARD_PAD, chart_theme, picture_box, picture_height, svg_size,
     };
-    use regolith_markdown_blocks::chart::ChartTheme;
     use std::time::{Duration, Instant};
-    let mut views = BlockViews::new("light", Duration::from_secs(30), 16);
+    let mut views = BlockViews::new("dark", Duration::from_secs(30), 16);
     for kind in ["rg-chart", "rg-svg"] {
         let source = regolith_markdown_blocks::starter(kind).expect("every kind has a starter");
         let id = views.request(kind, source, 600).expect("drawn in place");
@@ -2743,19 +2742,12 @@ fn req_blk_10e_a_picture_card_is_as_tall_as_its_picture_and_a_chart_is_drawn_in_
         assert_eq!(picture_box(card), picture_height(600, size), "{kind}");
         if kind == "rg-chart" {
             assert!(
-                picture.contains("#1a1a1a") && !picture.contains("#c5c8c6"),
-                "the light page needs dark ink, not the default light-on-dark palette"
+                picture.contains("#e9edf1"),
+                "the dark page needs the crimson theme's light ink"
             );
         }
     }
-    assert_eq!(
-        chart_theme("dark").foreground,
-        ChartTheme::default().foreground
-    );
-    assert_ne!(
-        chart_theme("light").foreground,
-        ChartTheme::default().foreground
-    );
+    assert_eq!(chart_theme("dark").foreground, "#e9edf1");
 }
 
 // ---- REQ-QRY-6, REQ-BLK-1, REQ-BLK-3, REQ-TASK-5 and REQ-SET-2 in the window's block views ----------------
@@ -2930,9 +2922,10 @@ fn req_set_2_d_the_settings_file_is_created_updated_and_never_overwritten_when_i
 
 #[test]
 fn req_set_2_e_a_saved_dark_starts_dark_and_the_command_line_wins() {
-    assert!(!starts_dark(false, None));
-    assert!(!starts_dark(false, Some("light")));
-    assert!(!starts_dark(false, Some("auto")));
+    // D213: dark only. A saved light/auto or a plain launch still starts dark.
+    assert!(starts_dark(false, None));
+    assert!(starts_dark(false, Some("light")));
+    assert!(starts_dark(false, Some("auto")));
     assert!(starts_dark(false, Some("dark")));
     assert!(starts_dark(true, Some("light")));
 }
@@ -3155,82 +3148,81 @@ fn req_pdf_2_b_a_highlight_is_kept_in_a_sidecar_and_never_written_into_the_pdf()
 }
 
 #[test]
-fn req_set_2_auto_follows_the_system_and_a_saved_light_or_dark_wins() {
+fn req_set_2_dark_is_the_only_mode_and_old_choices_migrate() {
     use regolith_markdown_app_model::{ThemeKind, ThemeMode, builtin_themes, select_theme};
     use regolith_markdown_app_ui::{
         dark_for, mode_text, saved_theme_mode_at, settings_with_theme_mode, theme_mode,
+        theme_setting,
     };
 
     let themes = builtin_themes();
-    let auto = theme_mode(None);
-    assert_eq!(auto, ThemeMode::Auto);
-    assert!(dark_for(auto, true));
-    assert!(!dark_for(auto, false));
-    assert_eq!(
-        select_theme(auto, true, false, &themes).map(|t| t.kind),
-        Some(ThemeKind::Dark)
-    );
-    assert_eq!(
-        select_theme(auto, false, false, &themes).map(|t| t.kind),
-        Some(ThemeKind::Light)
-    );
-    assert_eq!(
-        select_theme(ThemeMode::Dark, false, false, &themes).map(|t| t.kind),
-        Some(ThemeKind::Dark)
-    );
-    assert_eq!(
-        select_theme(ThemeMode::Light, true, false, &themes).map(|t| t.kind),
-        Some(ThemeKind::Light)
-    );
-
-    let settings = settings_with_theme_mode("[appearance]\ntheme = \"light\"\n", auto).unwrap();
-    assert_eq!(theme_mode_from_settings(&settings), ThemeMode::Auto);
-    assert_eq!(mode_text(ThemeMode::Auto), "auto");
-    assert_eq!(mode_text(ThemeMode::Light), "light");
-    assert_eq!(mode_text(ThemeMode::Dark), "dark");
+    assert_eq!(theme_mode(None), ThemeMode::Dark);
+    assert_eq!(theme_mode(Some("light")), ThemeMode::Dark);
+    assert_eq!(theme_mode(Some("auto")), ThemeMode::Dark);
+    assert!(dark_for(ThemeMode::Light, false));
+    assert!(dark_for(ThemeMode::Auto, false));
+    for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Auto] {
+        let chosen = select_theme(mode, false, false, &themes).expect("the theme");
+        assert_eq!(chosen.kind, ThemeKind::HighContrast);
+        assert_eq!(chosen.id, "dark");
+    }
+    let settings =
+        settings_with_theme_mode("[appearance]\ntheme = \"light\"\n", ThemeMode::Auto).unwrap();
+    assert_eq!(theme_setting(&settings).as_deref(), Some("dark"));
+    assert_eq!(mode_text(ThemeMode::Auto), "dark");
+    assert_eq!(mode_text(ThemeMode::Light), "dark");
     assert_eq!(
         saved_theme_mode_at(Path::new("/no/such/settings.toml")),
-        ThemeMode::Auto
+        ThemeMode::Dark
     );
-}
-
-fn theme_mode_from_settings(text: &str) -> regolith_markdown_app_model::ThemeMode {
-    regolith_markdown_app_ui::theme_mode(regolith_markdown_app_ui::theme_setting(text).as_deref())
 }
 
 #[test]
-fn req_set_2_a_the_colour_selector_offers_the_built_in_themes_and_an_accent() {
-    use regolith_markdown_app_ui::{
-        accent_setting, hex_color, parse_hex_color, settings_with_accent,
-    };
-
-    let themes = regolith_markdown_app_model::builtin_themes();
-    let kinds: Vec<_> = themes.iter().map(|t| t.kind).collect();
-    assert!(kinds.contains(&regolith_markdown_app_model::ThemeKind::Light));
-    assert!(kinds.contains(&regolith_markdown_app_model::ThemeKind::Dark));
-    assert!(kinds.contains(&regolith_markdown_app_model::ThemeKind::HighContrast));
-    let accents: Vec<_> = themes
-        .iter()
-        .filter_map(|t| {
-            t.colors
-                .iter()
-                .find(|(n, _)| n == "accent")
-                .map(|(_, c)| *c)
-        })
-        .collect();
+fn req_set_2_the_appearance_surface_has_no_light_or_per_colour_controls() {
+    // D213: dark only. These controls must not come back without the owner reversing the decision.
+    let source = window_source();
+    for id in [
+        "settings-theme",
+        "settings-high-contrast",
+        "settings-colour-token",
+        "settings-apply-colour",
+        "appearance-accent-default",
+        "appearance-high-contrast",
+    ] {
+        assert!(
+            !source.contains(&format!(".id(\"{id}\")")),
+            "D213 removed the {id} control"
+        );
+    }
+    let pane = fn_body(&source, "settings_pane");
     assert!(
-        !accents.is_empty(),
-        "the built-in themes supply the swatches"
+        pane.contains("settings-load-theme"),
+        "a theme file can still be loaded"
     );
+    assert!(
+        pane.contains("settings-reset-theme"),
+        "the built-in theme can still be restored"
+    );
+}
+
+#[test]
+fn req_set_2_the_one_theme_carries_the_crimson_accent() {
+    use regolith_markdown_app_model::{ThemeKind, builtin_themes};
+    use regolith_markdown_app_ui::{hex_color, parse_hex_color};
+
+    let themes = builtin_themes();
+    assert_eq!(themes.len(), 1, "the app ships one theme");
+    assert_eq!(themes[0].kind, ThemeKind::HighContrast);
+    let accent = themes[0]
+        .colors
+        .iter()
+        .find(|(n, _)| n == "accent")
+        .map(|(_, c)| (c.r, c.g, c.b))
+        .expect("the accent token");
+    assert_eq!(accent, (0xff, 0x2b, 0x3b));
 
     let red = parse_hex_color("#ff0000").unwrap();
     assert_eq!(hex_color(red), "#ff0000");
-    let text = settings_with_accent("appearance.theme = \"dark\"\n", Some(red)).unwrap();
-    assert_eq!(accent_setting(&text), Some(red));
-    assert_eq!(
-        accent_setting(&settings_with_accent(&text, None).unwrap()),
-        None
-    );
 }
 
 #[test]
@@ -3449,9 +3441,9 @@ fn req_set_2_a_custom_theme_file_is_saved_beside_the_settings_and_reopens() {
         original,
         "accent",
         Rgba {
-            r: 1,
-            g: 2,
-            b: 3,
+            r: 0xff,
+            g: 0x8a,
+            b: 0x8a,
             a: 255,
         },
     )

@@ -115,8 +115,8 @@ fn main() -> ExitCode {
         }
     }
 
-    // The saved mode (light, dark or auto) and the system appearance decide the start theme in the
-    // window; `--dark` forces dark for this run without changing the saved choice (D112, REQ-SET-2).
+    // D213: the app is dark only, so the saved mode and the system appearance no longer choose the
+    // theme. `--dark` is still accepted so old launch commands do not break.
     #[cfg(feature = "window")]
     regolith_markdown_app_ui::run_window(
         regolith_markdown_app_ui::LaunchOptions {

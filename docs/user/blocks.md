@@ -28,8 +28,8 @@ A `mermaid` fence draws its source as a vector card; the source stays plain text
 never rewritten by the drawing. For visual editing open the native Mermaid editor from the View menu
 or with `Ctrl+Alt+Shift+V` (see the "Views beyond notes" page).
 
-Blocks are drawn in the colors of your theme, light or dark: a chart's ink, an HTML block's page and the color an SVG
-gets for `currentColor` are the theme's.
+Blocks are drawn in the colors of the one dark theme: a chart's ink, an HTML block's page and the
+color an SVG gets for `currentColor` are the theme's. Charts use a crimson ramp, never green.
 
 One page for each kind has all its keys, limits and examples: [chart](block-chart.md), [query](block-query.md),
 [SVG](block-svg.md), [HTML](block-html.md) and [table of contents](block-toc.md). What follows is the short version.

@@ -448,8 +448,8 @@ impl Default for ChartTheme {
             grid: "#3a3a3a".to_string(),
             font_family: "sans-serif".to_string(),
             series: [
-                "#4e9a06", "#3465a4", "#c4a000", "#cc0000", "#75507b", "#06989a", "#ce5c00",
-                "#8ae234",
+                "#ff2b3b", "#ff8a8a", "#ffb3b3", "#ffd166", "#8ecbff", "#e9edf1", "#c9bdc1",
+                "#8a5a62",
             ]
             .iter()
             .map(|s| s.to_string())

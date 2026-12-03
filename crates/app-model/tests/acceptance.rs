@@ -544,33 +544,37 @@ fn rgb(r: u8, g: u8, b: u8) -> Rgba {
 }
 
 #[test]
-fn req_set_2_light_dark_and_high_contrast_themes_ship_and_are_valid() {
+fn req_set_2_the_dark_theme_ships_and_is_high_contrast() {
+    // D213 (owner): dark only, and the dark theme is the high-contrast theme.
     let themes = builtin_themes();
+    assert_eq!(themes.len(), 1, "one theme ships");
+    let theme = &themes[0];
     assert_eq!(
-        themes.iter().map(|t| t.kind).collect::<Vec<_>>(),
-        vec![ThemeKind::Light, ThemeKind::Dark, ThemeKind::HighContrast]
+        (theme.id.as_str(), theme.kind),
+        ("dark", ThemeKind::HighContrast)
     );
-    let mut ids: Vec<&str> = themes.iter().map(|t| t.id.as_str()).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    assert_eq!(ids.len(), 3, "unique ids");
-    for t in &themes {
-        assert!(
-            validate_theme(t).is_empty(),
-            "{}: {:?}",
-            t.id,
-            validate_theme(t)
-        );
-        for token in REQUIRED_COLOR_TOKENS {
-            color(t, token);
-        }
-        let ratio = contrast_ratio(color(t, "text"), color(t, "background"));
-        let minimum = if t.kind == ThemeKind::HighContrast {
-            7.0
-        } else {
-            4.5
-        };
-        assert!(ratio >= minimum, "{} text on background is {ratio}", t.id);
+    assert!(
+        validate_theme(theme).is_empty(),
+        "{}: {:?}",
+        theme.id,
+        validate_theme(theme)
+    );
+    for token in REQUIRED_COLOR_TOKENS {
+        color(theme, token);
+    }
+    let ratio = contrast_ratio(color(theme, "text"), color(theme, "background"));
+    assert!(ratio >= 7.0, "text on background is {ratio}");
+    // The action colours are distinguishable from the surface and from each other in hue.
+    for token in ["ansi-2", "ansi-3", "ansi-4", "ansi-9"] {
+        let ratio = contrast_ratio(color(theme, token), color(theme, "background"));
+        assert!(ratio >= 7.0, "{token} on background is {ratio}");
+    }
+    let border = contrast_ratio(color(theme, "border"), color(theme, "background"));
+    assert!(border >= 3.0, "border on background is {border}");
+    // No light theme can be selected, even when the system is light.
+    for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Auto] {
+        let chosen = select_theme(mode, false, false, &themes).expect("the theme");
+        assert_eq!(chosen.id, "dark", "dark is chosen for {mode:?}");
     }
 }
 
@@ -620,7 +624,7 @@ fn req_set_2_validation_reports_every_problem_at_once() {
         ),
         "{problems:?}"
     );
-    let mut t = themes[1].clone();
+    let mut t = themes[0].clone();
     t.type_scale = vec![24.0, 18.0, 15.0, 13.0, 11.0];
     t.spacing_scale = vec![2.0, 4.0];
     let problems = validate_theme(&t);
@@ -629,44 +633,48 @@ fn req_set_2_validation_reports_every_problem_at_once() {
             && problems.contains(&ThemeProblem::BadScale("spacing_scale".to_string())),
         "{problems:?}"
     );
-    let mut hc = themes[2].clone();
+    let mut hc = themes[0].clone();
     set_color(&mut hc, "text", rgb(0x77, 0x77, 0x77));
     assert!(
         validate_theme(&hc)
             .iter()
             .any(|p| matches!(p, ThemeProblem::LowContrast { .. })),
-        "high contrast needs 7:1"
+        "the dark theme needs AAA text"
     );
 }
 
-const PAPER: &str = "id = \"paper\"\nkind = \"light\"\ncode_theme = \"github\"\ntype_scale = [11.0, 13.0, 15.0, 18.0, 24.0]\nspacing_scale = [2.0, 4.0, 8.0, 16.0, 32.0]\n\n[colors]\nbackground = \"#ffffff\"\nsurface = \"#f5f5f5\"\ntext = \"#111111\"\n\"text-muted\" = \"#555555\"\naccent = \"#0b5fff\"\nborder = \"#d0d0d0\"\nselection = \"#b3d4ff80\"\nlink = \"#0b5fff\"\nerror = \"#b00020\"\n\"focus-ring\" = \"#0b5fff\"\n";
+const PAPER: &str = "id = \"paper\"\nkind = \"dark\"\ncode_theme = \"github\"\ntype_scale = [11.0, 13.0, 15.0, 18.0, 24.0]\nspacing_scale = [2.0, 4.0, 8.0, 16.0, 32.0]\n\n[colors]\nbackground = \"#101010\"\nsurface = \"#181818\"\ntext = \"#f5f5f5\"\n\"text-muted\" = \"#c8c8c8\"\naccent = \"#ff2b3b\"\nborder = \"#8a5a62\"\nselection = \"#7a0f1f80\"\nlink = \"#ffb3b3\"\nerror = \"#ff8a8a\"\n\"focus-ring\" = \"#ffe0d6\"\n";
 
 #[test]
 fn req_set_2_a_theme_is_read_from_its_token_file() {
     let t = theme_from_toml(PAPER).expect("parse");
     assert_eq!(
         (t.id.as_str(), t.kind, t.code_theme.as_str()),
-        ("paper", ThemeKind::Light, "github")
+        ("paper", ThemeKind::Dark, "github")
     );
     assert_eq!(
         color(&t, "selection"),
         Rgba {
-            r: 179,
-            g: 212,
-            b: 255,
+            r: 122,
+            g: 15,
+            b: 31,
             a: 128
         }
     );
-    assert_eq!(color(&t, "background"), rgb(255, 255, 255));
+    assert_eq!(color(&t, "background"), rgb(0x10, 0x10, 0x10));
     assert_eq!(t.type_scale, vec![11.0, 13.0, 15.0, 18.0, 24.0]);
     assert!(validate_theme(&t).is_empty());
     for (label, bad) in [
         (
             "unknown kind",
-            PAPER.replace("kind = \"light\"", "kind = \"sepia\""),
+            PAPER.replace("kind = \"dark\"", "kind = \"sepia\""),
         ),
-        ("short color", PAPER.replace("#ffffff", "#fff")),
-        ("not a color", PAPER.replace("#f5f5f5", "grey")),
+        (
+            "a light theme is refused",
+            PAPER.replace("kind = \"dark\"", "kind = \"light\""),
+        ),
+        ("short color", PAPER.replace("#f5f5f5", "#fff")),
+        ("not a color", PAPER.replace("#181818", "grey")),
         ("not toml", "[[[".to_string()),
     ] {
         assert!(
@@ -686,24 +694,22 @@ fn req_set_2_a_theme_is_read_from_its_token_file() {
 }
 
 #[test]
-fn req_set_2_the_theme_follows_the_mode_and_the_system() {
+fn req_set_2_the_dark_theme_is_chosen_for_every_mode_and_the_system() {
+    // D213: there is no light or auto theme. The mode and the system request are kept only so old
+    // settings files still parse; the one dark theme is always the answer.
     let themes = builtin_themes();
-    let kind = |mode, dark, hc| select_theme(mode, dark, hc, &themes).map(|t| t.kind);
-    assert_eq!(kind(ThemeMode::Light, true, false), Some(ThemeKind::Light));
-    assert_eq!(kind(ThemeMode::Dark, false, false), Some(ThemeKind::Dark));
-    assert_eq!(kind(ThemeMode::Auto, true, false), Some(ThemeKind::Dark));
-    assert_eq!(kind(ThemeMode::Auto, false, false), Some(ThemeKind::Light));
     for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Auto] {
-        assert_eq!(
-            kind(mode, false, true),
-            Some(ThemeKind::HighContrast),
-            "a system high-contrast request wins"
-        );
+        for dark in [false, true] {
+            for hc in [false, true] {
+                let chosen = select_theme(mode, dark, hc, &themes).expect("the one theme");
+                assert_eq!(chosen.id, "dark", "{mode:?} dark={dark} hc={hc}");
+                assert_eq!(chosen.kind, ThemeKind::HighContrast);
+            }
+        }
     }
-    assert_eq!(
-        select_theme(ThemeMode::Dark, false, false, &themes[..1]).map(|t| t.kind),
-        None,
-        "no dark theme to pick"
+    assert!(
+        select_theme(ThemeMode::Dark, false, false, &[]).is_none(),
+        "no themes means no choice"
     );
 }
 
@@ -954,8 +960,8 @@ fn req_qry_7_the_query_default_limit_is_read_through_the_settings_layers() {
 fn req_set_2_an_individual_token_can_be_changed_and_the_theme_survives_a_file_round_trip() {
     let original = &builtin_themes()[0];
     let changed =
-        theme_with_color(original, "accent", rgb(0x12, 0x34, 0x56)).expect("a token the theme has");
-    assert_eq!(color(&changed, "accent"), rgb(0x12, 0x34, 0x56));
+        theme_with_color(original, "accent", rgb(0xff, 0x8a, 0x8a)).expect("a token the theme has");
+    assert_eq!(color(&changed, "accent"), rgb(0xff, 0x8a, 0x8a));
     assert_eq!(
         color(&changed, "background"),
         color(original, "background"),

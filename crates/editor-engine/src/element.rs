@@ -377,7 +377,9 @@ impl Element for EditorElement {
                 &editor.placeholder,
                 font_size,
                 font.clone(),
-                hsla(0., 0., 0.5, 0.5),
+                // A hint, not content: the host's text colour at 70%, so it still clears 7:1 on
+                // the dark ground. The old fixed grey at 50% was about 2:1 (D213).
+                text_color.opacity(0.7),
                 wrap_width,
             );
             let n = w.len();

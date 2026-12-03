@@ -1,9 +1,11 @@
-//! The theme the user chose, kept in their settings file (REQ-SET-2, REQ-SET-1, D112).
+//! The theme choice kept in the settings file (REQ-SET-2, REQ-SET-1, D112, D213).
 //!
-//! Pure functions over the text of `settings.toml`, and small file wrappers. The key is `appearance.theme`: `light`,
-//! `dark` or `auto`. The window writes whichever mode is chosen; every other key in the file, known or not, is
-//! kept as it was. A file that does not parse is never overwritten. `auto` follows the system's appearance, observed
-//! by the window (REQ-SET-2); `--dark` still forces dark for one run.
+//! Pure functions over the text of `settings.toml`, and small file wrappers. D213 makes the app
+//! dark only: `appearance.theme` is still read so an old `light` or `auto` file keeps working, but
+//! every value resolves to dark and the writers store `dark`. There is no mode switch and no system
+//! appearance request. A loaded theme file is recorded separately and replaces the built-in dark
+//! theme until it is cleared. Every other key in the file, known or not, is kept as it was; a file
+//! that does not parse is never overwritten.
 
 use std::path::{Path, PathBuf};
 
@@ -157,18 +159,16 @@ pub fn set_trash_ttl_secs(secs: i64) -> Result<(), String> {
     std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Whether the window starts dark. `--dark` on the command line wins; otherwise a saved `dark` does.
-pub fn starts_dark(flag_dark: bool, saved: Option<&str>) -> bool {
-    flag_dark || saved == Some("dark")
+/// Whether the window starts dark. D213 makes the app dark only, so this is always true; the
+/// argument is kept so old callers and captures do not change.
+pub fn starts_dark(_flag_dark: bool, _saved: Option<&str>) -> bool {
+    true
 }
 
-/// The mode named in the settings file. `auto` and a missing key both follow the system (REQ-SET-2).
-pub fn theme_mode(saved: Option<&str>) -> ThemeMode {
-    match saved {
-        Some("dark") => ThemeMode::Dark,
-        Some("light") => ThemeMode::Light,
-        _ => ThemeMode::Auto,
-    }
+/// The mode named in the settings file. D213 makes the app dark only: a saved `light` or `auto`
+/// is migrated to dark, and a missing key is dark too.
+pub fn theme_mode(_saved: Option<&str>) -> ThemeMode {
+    ThemeMode::Dark
 }
 
 /// The saved mode in the settings file at `path`.
@@ -181,22 +181,14 @@ pub fn saved_theme_mode() -> ThemeMode {
     theme_mode(saved_theme().as_deref())
 }
 
-/// Whether a mode shows dark pages: `auto` follows the system's light or dark setting.
-pub fn dark_for(mode: ThemeMode, system_dark: bool) -> bool {
-    match mode {
-        ThemeMode::Light => false,
-        ThemeMode::Dark => true,
-        ThemeMode::Auto => system_dark,
-    }
+/// Whether a mode shows dark pages. D213: always, whatever the system does.
+pub fn dark_for(_mode: ThemeMode, _system_dark: bool) -> bool {
+    true
 }
 
-/// The mode's text for the settings file: `light`, `dark` or `auto`.
-pub fn mode_text(mode: ThemeMode) -> &'static str {
-    match mode {
-        ThemeMode::Light => "light",
-        ThemeMode::Dark => "dark",
-        ThemeMode::Auto => "auto",
-    }
+/// The mode's text for the settings file. D213: always `dark`.
+pub fn mode_text(_mode: ThemeMode) -> &'static str {
+    "dark"
 }
 
 /// The settings text with `appearance.theme` set to `mode`. Everything else is kept. Fails, and changes
@@ -543,22 +535,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_missing_or_auto_setting_follows_the_system() {
-        assert_eq!(theme_mode(None), ThemeMode::Auto);
-        assert_eq!(theme_mode(Some("auto")), ThemeMode::Auto);
-        assert_eq!(theme_mode(Some("light")), ThemeMode::Light);
+    fn a_missing_or_legacy_setting_is_dark() {
+        // D213: dark only. Nothing is chosen from the system or a saved light mode.
+        assert_eq!(theme_mode(None), ThemeMode::Dark);
+        assert_eq!(theme_mode(Some("auto")), ThemeMode::Dark);
+        assert_eq!(theme_mode(Some("light")), ThemeMode::Dark);
         assert_eq!(theme_mode(Some("dark")), ThemeMode::Dark);
-        assert!(!dark_for(ThemeMode::Light, true));
+        assert!(dark_for(ThemeMode::Light, true));
         assert!(dark_for(ThemeMode::Dark, false));
         assert!(dark_for(ThemeMode::Auto, true));
-        assert!(!dark_for(ThemeMode::Auto, false));
+        assert!(dark_for(ThemeMode::Auto, false));
     }
 
     #[test]
     fn writing_a_mode_keeps_the_other_settings() {
         let original = "appearance.theme = \"light\"\n[editor]\nfont = \"Inter\"\n";
         let text = settings_with_theme_mode(original, ThemeMode::Auto).unwrap();
-        assert_eq!(theme_setting(&text).as_deref(), Some("auto"));
+        assert_eq!(theme_setting(&text).as_deref(), Some("dark"));
         assert!(text.contains("font = \"Inter\""));
         assert_eq!(
             settings_with_theme_mode(original, ThemeMode::Dark)
