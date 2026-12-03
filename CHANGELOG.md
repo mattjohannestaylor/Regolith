@@ -550,6 +550,29 @@ be checked against them.
   surfaces; the PDF toolbar, graph, settings, side panels and image editor remain asserted per
   scenario and are listed as open work in `progress.md`.
 
+- Decision D203 (agent, 2026-12-03): every clickable control in `window.rs` now has a real XTEST
+  click and an asserted log marker. `scripts/inventory_controls.py` is the structural gate: it reads
+  the ids the window builds (105 of them, including the ids the image toolbar passes to its helper
+  and the PDF toolbar's generated families), requires each to be named by a scenario with a marker
+  the Rust suite asserts, and fails on a new control with no click or on a stale mapping;
+  `python3 scripts/inventory_controls.py --logs <run directory>` checks every marker against a real
+  run. `scripts/check_ui_coverage.py` runs it as part of the release gate (REQ-QC-4). Coverage was
+  added where it was missing: the settings colour tokens and Apply colour, Load theme file through
+  the real portal file chooser (a new `theme-portal` scenario), the attachment pane's Edit image,
+  the diagram source editor, property-row selection, and all three merge-conflict choices (a new
+  `conflict` scenario using a new `write:PATH|TEXT` harness action that changes a file while the app
+  is open). Three real defects fell out of the work and were fixed: the conflict bar's third button
+  was pushed off the right edge at 1280px and could not be clicked, so the message now wraps and the
+  buttons keep their size; Previous page, Next page, the header page number and page edits used
+  `visible().start`, which is the overscanned first visible page, so on page 2 Previous did nothing
+  and a page edit could act on page 1 (`PdfView::current_page()` now returns the page at the
+  viewport top, with a unit test); and several actions (high contrast, theme reset, colour-token
+  selection, the diagram source box, property rows) logged nothing, so no test could prove they ran.
+  Separately, the old `appearance-all` scenario never actually clicked "Use the built-in theme" or
+  the colour controls: an open appearance bar and the high-contrast theme moved every row, so the
+  clicks landed on other widgets. The scenario now closes the bar, switches contrast off first, and
+  the test asserts each effect.
+
 **Verification result 2026-12-03, second run (agent).** After every top-menu row became a measured click, `cargo
 xtask verify` passed again on the clean tree at `d09ee13` (0 changed paths): `overall: PASS`, complete, **1534 passed,
 6 pending stubs, 0 real failures, 0 build errors**, XTEST **72/72** and Wayland 1/1; every other layer passed. Report:

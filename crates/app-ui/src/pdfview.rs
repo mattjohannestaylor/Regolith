@@ -175,7 +175,24 @@ impl PdfView {
 
     /// The page whose top is nearest the viewport: the page a page-edit action acts on (item 17).
     pub fn editing_page(&self) -> usize {
-        self.visible().start.min(self.sizes.len().saturating_sub(1))
+        self.current_page()
+    }
+
+    /// The page at the top edge of the viewport, from 0. Unlike [`PdfView::visible`], this ignores
+    /// the overscan used for drawing, so navigation and page edits act on the page the person is
+    /// looking at rather than the one drawn above it.
+    pub fn current_page(&self) -> usize {
+        if self.sizes.is_empty() {
+            return 0;
+        }
+        let mut top = 0.0;
+        for (page, height) in self.page_heights().iter().enumerate() {
+            if self.scroll_top < top + height + PAGE_GAP {
+                return page;
+            }
+            top += height + PAGE_GAP;
+        }
+        self.sizes.len() - 1
     }
 
     /// Rotate a 1-based page, then drop every cached bitmap and text run for the document so the next frame

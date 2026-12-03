@@ -81,11 +81,16 @@ class CoverageTests(unittest.TestCase):
     def write(self, relative, text):
         (self.root / relative).write_text(text, encoding="utf-8")
 
-    def report(self):
-        # The fixture has one menu row; keep the real 34-row mapping out of it.
+    def report(self, controls=None):
+        # The fixture has one menu row; keep the real 34-row mapping out of it. The control
+        # inventory has its own fixture tests (test_inventory_controls.py); here it is replaced so
+        # this file tests only scenario/menu drift.
+        problems = [] if controls is None else controls
         with mock.patch.dict(
             inv.MENU_CLICKS, {"menu.new_tab": ("smoke", "menu-new-tab")}, clear=True
-        ), mock.patch.dict(inv.MENU_NOT_RUN, {}, clear=True):
+        ), mock.patch.dict(inv.MENU_NOT_RUN, {}, clear=True), mock.patch.object(
+            cov.inventory_controls, "control_problems", lambda root: problems
+        ):
             return cov.report(self.root)
 
     def test_a_complete_fixture_has_no_problems(self):
@@ -117,6 +122,12 @@ class CoverageTests(unittest.TestCase):
             ),
         )
         self.assertIn("EMPTY_SCENARIO smoke", self.report())
+
+    def test_a_control_without_a_click_is_reported(self):
+        self.assertIn(
+            "UNCOVERED_CONTROL UNMAPPED_CONTROL extra",
+            self.report(["UNMAPPED_CONTROL extra"]),
+        )
 
     def test_a_formatting_button_without_a_click_is_reported(self):
         self.write(inv.CONTRACT, CONTRACT.replace('"format.bold"', '"format.italic"'))

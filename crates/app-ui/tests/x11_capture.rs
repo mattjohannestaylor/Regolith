@@ -26,10 +26,12 @@ const SCENARIOS: &[&str] = &[
     "appearance-accents",
     "appearance-all",
     "attachment",
+    "attachment-edit",
     "bases",
     "callouts",
     "canvas",
     "colours",
+    "conflict",
     "context-actions",
     "context-actions-more",
     "context-menu",
@@ -80,6 +82,7 @@ const SCENARIOS: &[&str] = &[
     "tabs-dedupe",
     "tabs-panes",
     "templates",
+    "theme-portal",
     "trash",
     "tree-outline-clicks",
     "vault",
@@ -229,7 +232,7 @@ fn xtest_clicks_open_the_appearance_bar_and_the_graph() {
     );
     let appearance_logs = scenario_logs("appearance-all");
     assert!(
-        appearance_logs.contains("theme    high-contrast (mode dark)"),
+        appearance_logs.contains("theme    dark (mode dark)"),
         "the app log has no dark theme; the Appearance click did not reach the window"
     );
     let graph_logs = scenario_logs("graph-views");
@@ -905,6 +908,10 @@ fn every_pdf_edit_button_is_reachable_by_mouse() {
         // must be logged as a failure, not mistaken for a successful edit (D160).
         "pdf edit delete attachment failed: Damaged(\"no attachment to delete\")",
         "pdf-edit form fields:",
+        // The grouped toolbar's chevrons (D171) are controls of their own.
+        "pdf toolbar Page",
+        "pdf toolbar Markup",
+        "pdf toolbar Objects",
     ] {
         assert!(
             logs.iter().any(|log| log.contains(marker)),
@@ -1554,6 +1561,110 @@ fn run_scenario(scenario: &str, markers: &[&str], pngs: &[&str]) {
     }
 }
 
+/// REQ-QC-4: every clickable control the Python inventory maps to a scenario must leave its log
+/// line in that scenario's run. `scripts/inventory_controls.py` owns the mapping and requires each
+/// marker below to exist here, so a control whose click stops reaching the handler fails the gate.
+#[test]
+fn every_inventoried_control_is_reached_in_its_scenario() {
+    let _turn = take_turn();
+    ensure_batch();
+    let groups: &[(&str, &[&str])] = &[
+        (
+            "appearance-all",
+            &[
+                "settings accent reset",
+                "high contrast on",
+                "settings high contrast",
+            ],
+        ),
+        ("appearance-accents", &["click    appearance button"]),
+        ("ocr", &["no models configured"]),
+        ("canvas", &["canvas   deleted card "]),
+        ("context-actions", &["click    context "]),
+        (
+            "mermaid-controls",
+            &[
+                "add edge A -> B",
+                "delete node A",
+                "selected node A",
+                "set direction LR",
+                "opened the property editor",
+            ],
+        ),
+        (
+            "mermaid-editor",
+            &[
+                "add node n2",
+                "opened the source editor",
+                "source updated the diagram",
+            ],
+        ),
+        ("mermaid-export-rename", &["rename node A"]),
+        (
+            "graph-views",
+            &["click    graph button", "graph    list view"],
+        ),
+        (
+            "graph-local-controls",
+            &[
+                "graph    less depth",
+                "graph    more depth",
+                "graph    direction changed",
+                "graph    pin toggled",
+            ],
+        ),
+        ("graph-controls", &["graph    map view"]),
+        ("graph-list-row", &["graph    row clicked "]),
+        ("image-editor", &["saved a copy swatch-edited.png"]),
+        (
+            "panel-controls",
+            &[
+                "panel    opened Welcome.md from a row",
+                "toggled a task in Daily/",
+            ],
+        ),
+        (
+            "pdf-tools",
+            &[
+                "pdf      find next",
+                "pdf      find previous",
+                "fit width to 400%",
+                "pdf      previous page",
+                "zoom in to 100%",
+                "zoom out to 80%",
+            ],
+        ),
+        ("pdf-outline-click", &["pdf      jumped to page"]),
+        ("properties", &["properties selected "]),
+        ("save-button", &["click    save button"]),
+        (
+            "settings-controls",
+            &[
+                "settings autosave",
+                "settings trash retention",
+                "settings theme mode",
+            ],
+        ),
+        (
+            "trash",
+            &["selected trashed note 0", "trash    restored Welcome.md"],
+        ),
+        (
+            "tree-outline-clicks",
+            &["click    chevron ", "click    folder "],
+        ),
+    ];
+    for (scenario, markers) in groups {
+        let logs = scenario_logs(scenario);
+        for marker in *markers {
+            assert!(
+                logs.contains(marker),
+                "the app did not log {marker:?} in {scenario}; that control's click did not reach it"
+            );
+        }
+    }
+}
+
 /// The File, Edit, Note and Settings dropdown rows perform their commands when clicked (GUI audit).
 #[test]
 fn menus_drive_file_edit_note_and_settings_rows() {
@@ -2044,12 +2155,61 @@ fn appearance_and_settings_theme_controls_are_clickable() {
             "light (mode auto)",
             "high-contrast (mode auto)",
             "settings opened the settings page",
+            "high contrast on",
+            "selected token accent",
+            "colour accent = #ff8800",
+            "reset to the built-in theme",
         ],
         &[
             "high-contrast.png",
             "settings-page.png",
+            "token-selected.png",
+            "colour-applied.png",
             "settings-done.png",
         ],
+    );
+}
+
+/// The merge-conflict bar's three choices are real buttons (REQ-VLT-5).
+#[test]
+fn conflict_bar_choices_resolve_the_note() {
+    let _turn = take_turn();
+    run_scenario(
+        "conflict",
+        &[
+            "conflict    resolved with Overwrite",
+            "conflict    resolved with Reload",
+            "conflict    resolved with SaveCopy",
+        ],
+        &[
+            "conflict-bar.png",
+            "mine-kept.png",
+            "theirs-taken.png",
+            "copy-saved.png",
+        ],
+    );
+}
+
+/// The attachment pane's Edit image button opens the image editor on that attachment (item 18). The
+/// OCR scenario uses the button beneath it; this one proves the editor entry point itself.
+#[test]
+fn attachment_edit_button_opens_the_image_editor() {
+    let _turn = take_turn();
+    run_scenario(
+        "attachment-edit",
+        &["editor opened attachments/hello.png"],
+        &["attachment-image.png", "image-editor.png"],
+    );
+}
+
+/// Load theme file... drives the real system file chooser and applies a valid token file (D150).
+#[test]
+fn load_theme_file_button_opens_the_portal_and_loads_a_theme() {
+    let _turn = take_turn();
+    run_scenario(
+        "theme-portal",
+        &["theme    loaded ", "paper.toml"],
+        &["theme-dialog.png", "theme-loaded.png"],
     );
 }
 

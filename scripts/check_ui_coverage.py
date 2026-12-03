@@ -12,6 +12,9 @@ Checks, from the sources only:
 4. Every row of the six top-level menus (including the diagram rows) is mouse-clicked by a named
    scenario, or listed with a reason in `inventory_buttons.MENU_NOT_RUN` (currently empty). The 55
    formatting buttons are fully clicked too (delegated to `inventory_buttons.py`).
+5. Every clickable control in `window.rs` (buttons, tabs, rows, toolbar entries) is mouse-clicked by
+   a named scenario with an asserted log marker, or listed with a reason in
+   `inventory_controls.CONTROL_NOT_RUN` (delegated to `inventory_controls.py`).
 
 This is the cheap static half of "run once and validate everything": it cannot prove a click landed,
 but it fails when a scenario or button can silently escape the automated run. The runtime half is
@@ -28,6 +31,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import inventory_buttons  # noqa: E402
+import inventory_controls  # noqa: E402
 
 HARNESS = "scripts/x11_capture.py"
 RUST_SUITE = "crates/app-ui/tests/x11_capture.rs"
@@ -86,6 +90,8 @@ def report(root: pathlib.Path = ROOT) -> list[str]:
         problems.append(f"UNCOVERED_BUTTON {button}")
     for problem in inventory_buttons.menu_problems(root):
         problems.append(f"UNCOVERED_MENU {problem}")
+    for problem in inventory_controls.control_problems(root):
+        problems.append(f"UNCOVERED_CONTROL {problem}")
     return problems
 
 
@@ -95,6 +101,7 @@ def main() -> int:
     print(f"SCENARIOS {len(py)}")
     print(f"FORMATTING_BUTTONS {len(inventory_buttons.formatting_button_ids())}")
     print(f"MENU_ROWS {len(inventory_buttons.menu_row_ids())}")
+    print(f"CONTROLS {len(inventory_controls.control_ids())}")
     for problem in problems:
         print(problem)
     if problems:

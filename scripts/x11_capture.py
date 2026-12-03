@@ -155,12 +155,18 @@ def sway_config() -> str:
 
 def parse_action(action: str) -> tuple:
     """Parse `click:X,Y`, `clickright:X,Y`, `drag:X1,Y1,X2,Y2`, `wheel:X,Y,N`, `key:CHORD`,
-    `type:TEXT`, `wait:SECONDS`.
+    `type:TEXT`, `wait:SECONDS`, `write:PATH|TEXT`.
 
     The part after the first colon is the name of the capture, so a scenario can give a
     screenshot a readable name: `click:1070,44=appearance-open`.
     """
     verb, _, rest = action.partition(":")
+    if verb == "write":
+        # `write:PATH|TEXT=NAME`: the text may contain `=` and newlines written as `\n`; the capture
+        # name is after the last `=`. The harness writes the file into the running scenario's vault.
+        payload, _, name = rest.rpartition("=")
+        path, _, text = payload.partition("|")
+        return ("write", name, path, text.replace("\\n", "\n"))
     payload, sep, name = rest.partition("=")
     if not sep:
         name = action.replace(":", "-").replace(",", "-")
@@ -237,6 +243,18 @@ def app_environment(sway_env: dict, display: str, state_dir: pathlib.Path, pdfiu
     # REGOLITH_VAULTS environment variable is passed to the app.
     return env
 
+
+# A valid theme token file for the theme-portal scenario (the same values app-model's acceptance
+# test calls PAPER; every required token is present, opaque and above the contrast minimums).
+THEME_FILE = (
+    'id = "paper"\nkind = "light"\ncode_theme = "github"\n'
+    "type_scale = [11.0, 13.0, 15.0, 18.0, 24.0]\n"
+    "spacing_scale = [2.0, 4.0, 8.0, 16.0, 32.0]\n\n[colors]\n"
+    'background = "#ffffff"\nsurface = "#f5f5f5"\ntext = "#111111"\n'
+    '"text-muted" = "#555555"\naccent = "#0b5fff"\nborder = "#d0d0d0"\n'
+    'selection = "#b3d4ff80"\nlink = "#0b5fff"\nerror = "#b00020"\n'
+    '"focus-ring" = "#0b5fff"\n'
+)
 
 SCENARIOS: dict[str, list[str]] = {
     # D192: every button on the single icon row, clicked by mouse. Each logs `click formatting <id>`.
@@ -507,7 +525,8 @@ SCENARIOS: dict[str, list[str]] = {
     ],
     # GUI audit: tree folders, outline chevrons and outline text jumps.
     "tree-outline-clicks": [
-        "click:14,166=tree-expand",
+        # The chevron sits at the left edge of the row; the first tree row starts at y=197.
+        "click:14,230=tree-expand",
         "click:60,235=tree-folder",
         "wait:1=folder-toggled",
         "click:1054,205=outline-chevron",
@@ -671,12 +690,32 @@ SCENARIOS: dict[str, list[str]] = {
         "click:541,129=high-contrast",
         "click:345,129=default-accent",
         "wait:1=bar-done",
+        # The bar's High contrast row turned the high-contrast theme on; turn it off again so the
+        # settings page below has the normal (smaller) layout, then switch it on from its own page.
+        "click:541,129=high-contrast-off",
+        "wait:1=high-contrast-cleared",
+        # The open appearance bar adds a row above the tabs, which moves the Settings page down;
+        # close it so the coordinates measured on the plain page apply.
+        "click:1070,84=appearance-close",
+        "wait:1=bar-closed",
         "key:ctrl+alt+s=settings-page",
         "wait:1=settings-open",
         "click:342,321=settings-dark",
         "click:342,363=settings-auto",
-        "click:380,408=settings-high-contrast",
+        # The colour tokens and the Apply button (D150): pick a token, replace the field's text and
+        # apply it, so both controls are real clicks and the change is logged. This runs on the
+        # normal theme: the high-contrast theme is larger, so it moves these rows (see below).
+        "click:640,488=token-accent",
+        "wait:1=token-selected",
+        "click:340,598=colour-field",
+        "key:ctrl+a=colour-selected",
+        "type:#ff8800=colour-typed",
+        "click:506,598=apply-colour",
+        "wait:1=colour-applied",
         "click:818,598=settings-reset",
+        "wait:1=settings-reset-done",
+        # High contrast is last: it enlarges the settings page, so every row below it moves.
+        "click:380,408=settings-high-contrast",
         "wait:1=settings-done",
     ],
     # GUI audit: the Save button in the window header (not just the Ctrl+S binding).
@@ -693,15 +732,18 @@ SCENARIOS: dict[str, list[str]] = {
         "click:850,170=zoom-out",
         "click:941,170=zoom-in",
         "click:1020,170=fit-width",
-        "click:332,207=prev-page",
+        # Next first: Previous on page 1 is a no-op and logs nothing. The jump settles the scroll
+        # asynchronously, so give it a moment before Previous reads the visible page.
         "click:446,207=next-page",
+        "wait:2=page-two",
+        "click:332,207=prev-page",
         "click:523,207=find-open",
         "wait:1=find-bar",
-        "click:400,320=find-box",
+        "click:400,291=find-box",
         "type:world=find-typed",
         "wait:1=find-results",
-        "click:945,327=find-previous",
-        "click:1028,327=find-next",
+        "click:934,291=find-previous",
+        "click:1024,291=find-next",
         "click:523,207=find-close",
         "click:665,207=outline-open",
         "wait:1=outline-panel",
@@ -731,6 +773,52 @@ SCENARIOS: dict[str, list[str]] = {
         "key:Return=new-navigate",
         "click:1143,694=new-select",
         "wait:2=created-another-vault",
+    ],
+    # The image attachment pane's Edit image button (item 18). The OCR scenario uses the button
+    # beneath it; this one proves the editor entry point itself.
+    "attachment-edit": [
+        "wait:2=attachment-image",
+        "click:735,514=edit-image",
+        "wait:2=image-editor",
+    ],
+    # Load theme file... raises the system file chooser. The portal harness types the path of a valid
+    # token file written by the scenario setup and confirms it (D150).
+    "theme-portal": [
+        "key:ctrl+alt+s=settings-page",
+        "wait:1=settings-open",
+        "click:619,598=load-theme",
+        "wait:2=theme-dialog",
+        "click:100,58=theme-home",
+        "key:ctrl+l=theme-location",
+        "type:{dest}/paper.toml=theme-typed",
+        "key:Return=theme-chosen",
+        "wait:2=theme-loaded",
+    ],
+    # The merge-conflict bar (REQ-VLT-5). The harness types into the note, then writes the file on
+    # disk from outside; the watcher reloads it and the document goes into conflict three times so
+    # each choice button is a real click.
+    "conflict": [
+        "wait:2=conflict-open",
+        "click:640,300=conflict-editor",
+        "type:local change=conflict-typed",
+        "write:Welcome.md|# Welcome\\n\\nChanged on disk.\\n=conflict-disk",
+        "wait:2=conflict-bar",
+        # The bar wraps the message onto its own lines, so all three buttons stay on screen:
+        # Keep my text, Use the file on disk, Save mine as a copy.
+        "click:618,221=keep-mine",
+        "wait:1=mine-kept",
+        "click:640,300=conflict-editor-2",
+        "type:second local change=conflict-typed-2",
+        "write:Welcome.md|# Welcome\\n\\nChanged again on disk.\\n=conflict-disk-2",
+        "wait:2=conflict-bar-2",
+        "click:768,221=take-theirs",
+        "wait:1=theirs-taken",
+        "click:640,300=conflict-editor-3",
+        "type:third local change=conflict-typed-3",
+        "write:Welcome.md|# Welcome\\n\\nChanged a third time.\\n=conflict-disk-3",
+        "wait:2=conflict-bar-3",
+        "click:942,221=save-copy",
+        "wait:1=copy-saved",
     ],
     # Requires --portal: a private D-Bus session and the system's xdg-desktop-portal(-gtk).
     # Ctrl+L in the GTK folder dialog accepts an absolute destination; Return navigates into it
@@ -1246,10 +1334,13 @@ def run_capture_locked(args) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     TMP_ROOT.mkdir(parents=True, exist_ok=True)
     dest = pathlib.Path(args.dest).resolve() if args.dest else TMP_ROOT / "print-dest"
-    if args.scenario in ("print", "vault-portal"):
-        # Printing and the Vault rows open a folder chooser; only the D-Bus portals can show it headlessly.
+    if args.scenario in ("print", "vault-portal", "theme-portal"):
+        # Printing and the file/folder rows open a chooser; only the D-Bus portals can show one headlessly.
         args.portal = True
         dest.mkdir(parents=True, exist_ok=True)
+    if args.scenario == "theme-portal":
+        # A valid token file (the same one app-model's acceptance test uses) for the picker to load.
+        (dest / "paper.toml").write_text(THEME_FILE, encoding="utf-8")
     if args.scenario == "vault-portal":
         (dest / "open-vault").mkdir(exist_ok=True)
         (dest / "new-vault").mkdir(exist_ok=True)
@@ -1350,6 +1441,15 @@ def run_capture_locked(args) -> dict:
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
                 )
+            if args.scenario == "conflict":
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[tab]]\npath = "Welcome.md"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
             if args.scenario == "trash":
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
@@ -1398,7 +1498,8 @@ def run_capture_locked(args) -> dict:
                     encoding="utf-8",
                 )
             if args.scenario in ("pdf-form", "pdf-tools", "pdf-edit", "pdf-edit-all",
-                                 "pdf-outline-click", "callouts", "image-editor", "ocr"):
+                                 "pdf-outline-click", "callouts", "image-editor", "ocr",
+                                 "attachment-edit"):
                 # Seed a saved tab so the PDF/note opens without a pointer; selections = "0:0" puts the
                 # caret on the first line. Only the PDF scenarios open a PDF: REGOLITH_PDFIUM may be set for
                 # the whole test process, and every other scenario must still start on a note.
@@ -1419,6 +1520,8 @@ def run_capture_locked(args) -> dict:
                 elif args.scenario == "image-editor":
                     path = "attachments/swatch.png"
                 elif args.scenario == "ocr":
+                    path = "attachments/hello.png"
+                elif args.scenario == "attachment-edit":
                     path = "attachments/hello.png"
                 else:
                     path = "callout-demo.md"
@@ -1686,6 +1789,14 @@ def run_capture_locked(args) -> dict:
                                 _, name, text = action
                                 run([xdotool, "type", "--delay", "60", text])
                                 settle_app(app_log)
+                            elif verb == "write":
+                                # An external write while the app is open: the watcher reloads the note
+                                # and the document goes into conflict (REQ-VLT-5).
+                                _, name, rel, text = action
+                                target = work_vault / rel
+                                target.parent.mkdir(parents=True, exist_ok=True)
+                                target.write_text(text, encoding="utf-8")
+                                settle_app(app_log)
                             elif verb == "wait":
                                 _, name, seconds = action
                                 pause(float(seconds))
@@ -1772,6 +1883,8 @@ def run_all(args) -> int:
                             one.dest = str(pathlib.Path(one.out) / "print-dest")
                         elif scenario == "vault-portal":
                             one.dest = str(pathlib.Path(one.out) / "vault-portal-dest")
+                        elif scenario == "theme-portal":
+                            one.dest = str(pathlib.Path(one.out) / "theme-dest")
                         print(f"=== scenario {i}/{len(names)}: {scenario} ===", flush=True)
                         run_capture(one)
                 finally:

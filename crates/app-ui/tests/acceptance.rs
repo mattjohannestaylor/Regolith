@@ -2298,6 +2298,28 @@ fn req_pdf_2_the_viewer_opens_a_document_only_through_the_backend_trait() {
 }
 
 #[test]
+fn req_pdf_1_the_current_page_ignores_the_drawing_overscan() {
+    let (backend, _) = fake_backend();
+    let mut view = PdfView::open(&backend, b"%PDF plain", None);
+    view.set_viewport(600.0, 500.0);
+    assert_eq!(view.current_page(), 0);
+    let top = view.page_top(1);
+    let delta = top - view.scroll_top();
+    view.scroll_by(delta);
+    assert_eq!(
+        view.current_page(),
+        1,
+        "the page at the viewport top, not the overscanned page above it"
+    );
+    assert_eq!(view.visible().start, 0, "the overscan still draws page 1");
+    assert_eq!(
+        view.editing_page(),
+        1,
+        "a page edit acts on the page the person is looking at"
+    );
+}
+
+#[test]
 fn req_pdf_1_continuous_scroll_draws_only_the_visible_pages_and_renders_each_once() {
     let (backend, renders) = fake_backend();
     let mut view = PdfView::open(&backend, b"%PDF plain", None);

@@ -64,7 +64,10 @@ python3 -m unittest discover -s scripts -p 'test_*.py'
 
 `scripts/check_ui_coverage.py` is the completeness gate for the real-window suite: the Python and
 Rust scenario lists must match, every scenario must be referenced by a test assertion, and every
-formatting button must have a measured click. Add a control or scenario without its test and the
+formatting button must have a measured click. It also runs `scripts/inventory_controls.py`, which
+requires every clickable control in `window.rs` (buttons, tabs, rows, toolbar entries) to be clicked
+by a named scenario with a log marker the Rust suite asserts, or to carry a written reason for not
+being run; add a control without its click and the gate fails. Add a control or scenario without its test and the
 gate fails.
 `scripts/test_summary.py` separates the pending stubs from real failures and build errors, and exits 0 only when there
 are no real failures and no build errors. With no path it reads the newest cargo-test log in `Logs/`; pass a path to

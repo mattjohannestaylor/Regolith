@@ -1193,6 +1193,10 @@ impl RootView {
     /// Asks for the high-contrast theme (or turns the request off) and redraws (REQ-VIS-5, D136).
     fn set_high_contrast(&mut self, high: bool, cx: &mut Context<Self>) {
         self.high_contrast = high;
+        self.log.event(
+            "settings",
+            &format!("high contrast {}", if high { "on" } else { "off" }),
+        );
         self.apply_current_theme(cx);
         if let Err(reason) = crate::themepref::save_high_contrast(high) {
             self.log.event(
@@ -1273,6 +1277,7 @@ impl RootView {
     /// Choose which token the colour field edits, and show its current value.
     fn select_color_token(&mut self, token: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.color_token = token.to_string();
+        self.log.event("theme", &format!("selected token {token}"));
         self.ensure_color_input(window, cx);
         let hex = self
             .current_theme()
@@ -1362,8 +1367,12 @@ impl RootView {
                 self.custom_theme = None;
                 self.apply_current_theme(cx);
                 self.status = "Using the built-in theme".to_string();
+                self.log.event("theme", "reset to the built-in theme");
             }
-            Err(reason) => self.status = format!("Could not clear the theme: {reason}"),
+            Err(reason) => {
+                self.status = format!("Could not clear the theme: {reason}");
+                self.log.event("error", &format!("theme reset: {reason}"));
+            }
         }
         cx.notify();
     }
@@ -5482,6 +5491,7 @@ impl RootView {
 
     /// Build the box used to type a fresh Mermaid source. Submitting applies it to the diagram.
     fn diagram_open_source_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.log.event("diagram", "opened the source editor");
         let source = self
             .diagram
             .as_ref()
@@ -7153,6 +7163,14 @@ impl RootView {
             .and_then(|s| s.rows.get(index))
             .map(|r| r.value.clone());
         let Some(value) = value else { return };
+        if let Some(key) = self
+            .properties
+            .as_ref()
+            .and_then(|s| s.rows.get(index))
+            .map(|r| r.key.clone())
+        {
+            self.log.event("properties", &format!("selected {key}"));
+        }
         let input = cx.new(|cx| crate::textbox::TextBox::new("Property value", window, cx));
         input.update(cx, |box_, cx| box_.set_text(&value, cx));
         cx.subscribe(
@@ -9656,7 +9674,7 @@ impl RootView {
         let page_summary = format_message(
             &page_count_label,
             &[
-                ("page", &(pane.view.visible().start + 1).to_string()),
+                ("page", &(pane.view.current_page() + 1).to_string()),
                 ("total", &pane.view.page_count().to_string()),
             ],
         );
@@ -9751,7 +9769,7 @@ impl RootView {
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         if let Some(pane) = this.pdf.as_mut() {
-                            let page = pane.view.visible().start;
+                            let page = pane.view.current_page();
                             pane.view.fit(page, FitMode::Width);
                             this.log.event(
                                 "pdf",
@@ -9776,7 +9794,7 @@ impl RootView {
                         let page = this
                             .pdf
                             .as_ref()
-                            .map(|p| p.view.visible().start)
+                            .map(|p| p.view.current_page())
                             .unwrap_or(0);
                         if page > 0 {
                             this.pdf_goto_page((page - 1) as u32, cx);
@@ -9798,7 +9816,7 @@ impl RootView {
                         let Some(pane) = this.pdf.as_ref() else {
                             return;
                         };
-                        let page = pane.view.visible().start;
+                        let page = pane.view.current_page();
                         if page + 1 < pane.view.page_count() {
                             this.pdf_goto_page((page + 1) as u32, cx);
                             this.log.event("pdf", &format!("next page {}", page + 2));
@@ -12212,6 +12230,7 @@ impl RootView {
                     .id(id)
                     .px(px(8.))
                     .py(px(2.))
+                    .flex_shrink_0()
                     .cursor_pointer()
                     .border_1()
                     .border_color(rgb(p.border))
@@ -12231,6 +12250,7 @@ impl RootView {
         let mut bar = div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .gap_2()
             .items_center()
             .px(px(8.))
@@ -12239,7 +12259,10 @@ impl RootView {
             .border_color(rgb(p.border))
             .bg(rgb(p.surface))
             .text_color(rgb(p.error))
-            .child(message)
+            // The message takes what is left and wraps; the three buttons keep their size, so none
+            // of them is pushed off the right edge of a 1280px window (found by the QC pass: the
+            // third button could not be clicked at the reference width).
+            .child(div().flex_1().min_w(px(0.)).child(message))
             .child(button(
                 "conflict-mine",
                 self.msg("conflict.keep_mine"),
@@ -12268,9 +12291,11 @@ impl RootView {
         let Some((doc, view)) = self.open_ref().map(|o| (o.doc, o.view)) else {
             return;
         };
+        let choice_text = format!("{choice:?}");
         match self.with_session(|s| s.resolve_conflict(doc, choice)) {
             Some(Ok(())) => {
-                self.log.event("conflict", "resolved");
+                self.log
+                    .event("conflict", &format!("resolved with {choice_text}"));
                 self.reload_view(view, cx);
             }
             other => self.log.event(

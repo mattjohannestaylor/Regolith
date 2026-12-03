@@ -93,11 +93,29 @@
   read from the clipboard before the app owned the selection. Both were harness faults, fixed in
   `scripts/x11_capture.py` by re-reading the log and pixels on every attempt and by retrying the
   clipboard read; the assertions were not weakened.
-- OPEN: the extension of the structural inventory beyond the formatting row and the top menus
-  (PDF toolbar, graph, settings, side panels, image editor are asserted per scenario but have no
-  generated inventory), visual-regression goldens, release-mode gating of the stubs, the six
-  external resources, and the architecture recommendations below. Anything not marked CONFIRMED
-  above is still NOT RUN.
+- 2026-12-03 CONFIRMED: every clickable control in `window.rs` (105 of them: header buttons, tabs,
+  panes, tree/outline rows, settings rows, the appearance bar, history, trash, attachments, panels,
+  templates, properties, the diagram toolbar, canvas, the graph, the PDF viewer and edit bar, the
+  image editor's 18 buttons, the image-edit helper, and the merge-conflict bar) is now clicked by a
+  named XTEST scenario and leaves a log marker the Rust suite asserts. `scripts/inventory_controls.py`
+  reads the ids out of the source, fails on a control with no click or no assertion, and
+  `--logs <run>` checks every marker against a real run. Adding that coverage found and fixed two
+  real bugs and one unexercised path:
+  - the merge-conflict bar's third button ("Save mine as a copy") was pushed off the right edge at
+    1280px and could not be clicked at all; the message now wraps and the buttons keep their size.
+    A new `conflict` scenario types into a note, writes the file from outside, and clicks all three
+    choices; each logs the `ConflictChoice` it carried out.
+  - Previous page, Next page and the PDF page-edit action used `visible().start`, which is the
+    overscanned first visible page, so on page 2 Previous did nothing and page edits could act on
+    page 1. `PdfView::current_page()` now returns the page at the viewport top; a unit test covers it.
+  - settings colour token/apply, Load theme file (through the real portal file chooser), the
+    attachment pane's Edit image, the diagram source editor and property-row selection were previously
+    unobservable (no success log) or unclicked; they now log and are asserted.
+- OPEN: visual-regression goldens, release-mode gating of the stubs, the six external resources, a
+  real window run on the owner's desktop, and the architecture recommendations below. Anything not
+  marked CONFIRMED above is still NOT RUN. (The structural inventory now covers every clickable
+  control in `window.rs`; it does not yet cover drag-only surfaces such as the split divider, which
+  the divider-drag scenario asserts by screenshot.)
 
 ### Revised automation plan (2026-12-03, replaces the manual phases below)
 
@@ -137,16 +155,24 @@ hand. That is replaced by layers that a single command runs. The old phases stay
    static inventory reads the rows from `menu_definitions()` and fails the build if a new row has
    no click or no Rust assertion. Menu rows log their catalog ids, so wording changes no longer
    break tests.
+8. Every clickable control in the window is now tied to a real click by `scripts/inventory_controls.py`
+   (REQ-QC-4): 105 ids from `window.rs` and the image toolbar's helper call sites, each with a named
+   scenario and an asserted log marker, and `--logs <run>` checks the markers against a real run.
+   Coverage was extended where it was missing (colour tokens and Apply colour, Load theme file through
+   the portal, Edit image, the diagram source editor, property rows, the merge-conflict bar). Doing
+   this found three real problems: the conflict bar pushed its third button off-screen at 1280px;
+   Previous page / Next page / page edits used the overscanned first visible page; and several
+   actions had no success log, so nothing could prove they ran. All three are fixed.
 
 **Still open, in order**
 
 1. ~~Run the full gate on a clean tree and fix every real failure it reports.~~ Done 2026-12-03:
    `cargo xtask verify` passed on `273a3c2` (1534 passed, 6 stubs, 0 real failures, 0 build errors;
    XTEST 68/68, Wayland 1/1). The six stubs stay NOT RUN because their resources are external.
-2. Extend the structural inventory beyond the formatting row and the six top-level menus: the PDF
-   toolbar and dropdowns, diagram/image/canvas/settings controls, tabs/panes, side panels,
-   overlays and the status bar. The current gate covers the rows that have a model; the rest are
-   still asserted per scenario, not inventoried.
+2. ~~Extend the structural inventory beyond the formatting row and the six top-level menus.~~ Done
+   2026-12-03: every clickable control is inventoried and clicked (`scripts/inventory_controls.py`).
+   The remaining surface is drag-only (the split divider) and is asserted by screenshot in
+   `divider-drag`.
 3. Make the six external stubs executable where the owner can supply the resources, and keep them
    BLOCKED (not passing) everywhere else.
 4. Finish the packages on the owner's machine: build release, run `gen_icons.py` and

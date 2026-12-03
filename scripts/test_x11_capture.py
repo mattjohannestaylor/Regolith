@@ -79,7 +79,10 @@ class X11CaptureTests(unittest.TestCase):
             for action in actions:
                 with self.subTest(scenario=name, action=action):
                     verb = x.parse_action(action)[0]
-                    self.assertIn(verb, {"click", "clickright", "drag", "wheel", "key", "type", "wait"})
+                    self.assertIn(
+                        verb,
+                        {"click", "clickright", "drag", "wheel", "key", "type", "wait", "write"},
+                    )
 
     def test_batch_output_directories_match_the_single_run_layout(self):
         base = "/workspace/tmp/Logs/run/x11-screenshots"
@@ -99,6 +102,13 @@ class X11CaptureTests(unittest.TestCase):
         self.assertEqual(typed, [("type", "destination-typed", f"{dest}/")])
         self.assertTrue(any(action[0] == "key" and action[2] == "Return" for action in actions))
         self.assertTrue(any(action[1] == "select-folder" for action in actions))
+
+    def test_a_write_action_carries_a_path_and_text(self):
+        verb, name, path, text = x.parse_action(
+            r"write:Welcome.md|# A\n\nB = C\n=external-change"
+        )
+        self.assertEqual((verb, name, path), ("write", "external-change", "Welcome.md"))
+        self.assertEqual(text, "# A\n\nB = C\n")
 
     def test_the_click_probe_stays_inside_the_screen(self):
         self.assertEqual(x.click_probe_region(0, 0, 1280, 720), "0,0 360x360")
