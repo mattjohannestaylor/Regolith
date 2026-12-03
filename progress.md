@@ -124,12 +124,157 @@
   steps, workspace **1537 passed, 5 pending stubs, 0 real failures, 0 build errors**, Wayland 1/1, and the
   new PDFium corpus step on its first gate run. Fixed under D208: `run_ocr` logs `ocr run <path>` before any
   configuration-dependent work and the suite asserts that line; the successful read keeps its own test.
-  Report: `Logs/20261203-105149/verification.md`.
+  The numbers above are from the run's console output; its folder `Logs/20261203-105149/` was later pruned by
+  `xtask logged` runs, which keep only the newest five. Workstream 0 fixes that retention hole.
+- 2026-12-03 CONFIRMED: the fourth full gate passed on the clean tree at `2927ce8` (0 changed paths):
+  `overall: PASS`, complete, all 17 steps, **1537 passed, 5 pending stubs, 0 real failures, 0 build
+  errors**, XTEST **76/76**, Wayland 1/1. Report and screenshots: `Logs/20261203-112005/` (the durable
+  retention rule in D210 now protects it from later development logging).
 - OPEN: visual-regression goldens, release-mode gating of the stubs, the six external resources, a
   real window run on the owner's desktop, and the architecture recommendations below. Anything not
   marked CONFIRMED above is still NOT RUN. (The structural inventory now covers every clickable
   control in `window.rs`; it does not yet cover drag-only surfaces such as the split divider, which
   the divider-drag scenario asserts by screenshot.)
+
+## Approved plan 2026-12-03 (D209): finish the GUI
+
+Scope: every item still open, ordered so each step is verifiable and a green gate always means something. A box is
+ticked only with the command and output or the screenshot that proves it. Anything that needs the owner's desktop
+says so instead of being claimed.
+
+### Workstream 0 — make the verification record survive (do first)
+
+The third gate's evidence folder was pruned by later `xtask logged` runs (only the newest five run folders are kept,
+and the `.active` marker protects a folder only while the gate is running). The numbers survive in `CHANGELOG.md`, the
+screenshots and `verification.md` do not.
+
+- [x] 0.1 `prune_old_runs` never deletes a folder that contains `verification.md`; verification runs are capped
+  separately (newest three), so a release record cannot be evicted by development logging.
+- [x] 0.2 A unit test proves a verification folder survives five later `xtask logged` runs, and a dev folder does not.
+- [ ] 0.3 The next full gate writes the durable record; `HANDOFF.md` and `CHANGELOG.md` cite the surviving folder.
+
+### Workstream A — the component/token layer on GPUI (D209, owner-approved)
+
+Reasons and evidence are in `CHANGELOG.md` under D209. In short: stay on GPUI + zorite; adopt `gpui-component` instead
+of hand-building 60 components; `gpui-component` 0.12 needs `gpui-pre =0.3.15`, we pin `=0.3.9`, so the GPUI family
+must move together.
+
+**Upstream facts checked 2026-12-03 (before this plan was accepted):**
+
+- **Correction to the first draft of this plan:** there *is* a drop-in component release. `gpui-kit` and
+  `gpui-component` **0.7.3** pin `gpui-pre =0.3.9` — the exact snapshot this tree runs — and `Cargo.lock` already
+  contains `gpui-component 0.7.3`, `gpui-base 0.7.3` and `gpui-kit 0.7.3` (pulled in by `gpui-excalidraw`). The
+  component library is therefore **already available** through the existing `gpui-kit 0.7` dependency; no GPUI
+  bump is needed to start. Sources: <https://crates.io/api/v1/crates/gpui-component/0.7.3/dependencies> and
+  `Cargo.lock`.
+- Newer releases move the pin: 0.8.1 needs `=0.3.10`, 0.9.1 needs `=0.3.12`, 0.12.0 needs `=0.3.15` (2026-11-30).
+  `gpui-kit` 0.12 re-exports GPUI, base, component and assets and defaults to the `gpui-pre` backend; moving to it
+  is a separate, optional upgrade (A.8), not a prerequisite.
+- `gpui-excalidraw` 0.1.9 (MIT, 2026-10-25) depends on `gpui-kit ^0.7`; it already works with the 0.7.3 layer this
+  plan starts on. It only becomes a blocker if A.8 moves to `gpui-kit 0.12`, at which point the vendored copy at
+  `third_party/gpui-excalidraw-0.1.9-regolith` must be bumped and fixed.
+- GPUI Kit 0.12 documents the APIs this plan relies on: semantic theme tokens and `Theme::update`, bundled-font
+  registration, AccessKit roles/names/states/actions, `ElementSnapshot` UI tests and `a11y_synthetic_children` for
+  custom text nodes. Sources: <https://gpui-kit.com/docs/accessibility>, <https://gpui-kit.com/docs/fonts>,
+  <https://gpui-kit.com/docs/style>. A.3 and A.5 are therefore implementable with documented calls, not guesses.
+- `ocrs` is **Latin-only by design** and its README says more languages are planned (issue #8); there is no published
+  accented/multilingual model. `req_ocr_2` is therefore blocked upstream, not merely missing a download. Sources:
+  <https://github.com/robertknight/ocrs#language-support>, <https://github.com/robertknight/ocrs/issues/247>.
+- Slint's current release is 1.19.1 (2026-11-24), GPLv3 option, but its `TextEdit` remains a plain multi-line field
+  (<https://docs.rs/crate/slint/latest>, <https://docs.slint.dev/latest/docs/slint/reference/std-widgets/views/textedit/>).
+  D209 stands: no framework move.
+- The PDF.js test corpus is Apache-2.0 and is a viable source for the missing math/CJK/large fixtures
+  (<https://github.com/mozilla/pdf.js/tree/master/test/pdfs>); each chosen file must be opened and checked before it
+  is committed, and its provenance recorded.
+
+- [x] A.1 Confirm the layer is present: `gpui-kit 0.7.3` / `gpui-component 0.7.3` are already in `Cargo.lock`,
+  pinned to `gpui-pre 0.3.9`. The 2026-12-03 docs check above established this; no bump is needed to start. A.8 is the
+  optional move to 0.12.
+- [ ] A.2 First real surface: use `gpui_kit::component` primitives with Regolith tokens for one complete surface —
+  start with the status bar and one settings group, not a wholesale replacement — and capture it in the real window.
+  Acceptance: the XTEST settings tests still pass, the screenshot shows the Regolith look (not the library's default),
+  and no control id changed without `scripts/inventory_controls.py` being updated.
+- [ ] A.2b Only after A.2: move the rest of the Settings page and the appearance bar onto the layer.
+- [ ] A.3 Token layer: one `Theme` value (colour tokens, spacing, radius, type scale, motion) mapped into gpui-kit's
+  theme; CommitMono applied; AA/AAA contrast tests kept; no hard-coded colours in `window.rs`.
+- [ ] A.4 Migrate the remaining surfaces in descending risk, each behind its existing XTEST scenario: shell/menu bar,
+  toolbars, settings rows, panels and lists, dialogs/overlays, PDF/image/graph toolbars, status bar.
+- [ ] A.5 Accessibility: every control's label and role through the layer; `text!` for every visible string that must
+  be read; a test that a button exposes a label. The editor's text tree stays a separate item (A.6) and is never
+  claimed as done by this.
+- [ ] A.6 Finish `editor-ui` as the real seam: paint model, IME bridge, accessibility tree (it currently exports only
+  `syntax_style`, 43 lines). This is what makes the engine replaceable and is required for screen-reader text (ZG2).
+- [ ] A.7 Delete the hand-built duplicates the layer replaces; update `scripts/inventory_controls.py` and the 105-control
+  mapping; the gate must stay green.
+- [ ] A.8 Optional upgrade, only if a documented need appears: move GPUI, kit and component to the 0.3.15/0.12 set,
+  including the vendored Excalidraw editor; record the API breaks and run the whole gate. It is not required for the
+  layer, the visual review or accessibility, because 0.7.3 already documents AccessKit, test snapshots and theme
+  tokens (<https://gpui-kit.com/versions/v0.7.3/docs/accessibility>, <https://gpui-kit.com/versions/v0.7.3/component/theme>).
+
+### Workstream B — full visual review of the GUI
+
+- [ ] B.1 Capture matrix: every surface (note, tabs/split, menus, command palette, search, graph, PDF viewer and edit
+  bar, image editor, settings, appearance, history, trash, attachments, backlinks/tags/tasks, properties, templates,
+  canvas, bases, mermaid/excalidraw/drawio, conflict bar, print, empty state) at 1280x720 and 1920x1080, in dark, light
+  and high contrast; deterministic startup; contact sheets so a whole group can be judged at once.
+- [ ] B.2 Written checklist per surface: alignment to the spacing grid, hierarchy, truncation/overflow, contrast (AA
+  measured, not eyeballed), hover/focus/disabled/selected states, empty/error/loading states, icon consistency, density,
+  and the D181 terminal visual language.
+- [ ] B.3 Review every surface and log numbered defects with the screenshot path and, where a click is involved, the
+  control id. Fix the clearly wrong ones in the same pass (the owner's standing order); list the judgement calls for the
+  owner instead of deciding them.
+- [ ] B.4 `docs/contributor/visual-review.md`: one verdict per surface, the defect list and its resolution, and what is
+  left for D155. Goldens are added only after a surface passes, so the current defects are not frozen in.
+- [ ] B.5 Re-run the matrix after the fixes and attach the final contact sheets.
+
+### Workstream C — the remaining code and fixture gaps
+
+- [ ] C.1 `req_img_4`: add the image editor's text annotation (bundle a font, draw, select, move) and make Replace take
+  a snapshot; golden image and an XTEST click through `inventory_controls.py`; retire the stub when both exist.
+- [ ] C.2 `req_ocr_2`: upstream `ocrs` is Latin-only with no accented model; there is nothing to download. Options, in
+  order: (a) keep the stub and say so in the release notes until upstream ships a model (no code risk), (b) train a
+  model with `ocrs-models` (dataset and training time, needs a decision), (c) add a second OCR engine for accented
+  languages (new dependency and licence). The plan is (a) today, with (b)/(c) put to the owner. English stays exact.
+- [ ] C.3 `req_pdf_1`: add one math-heavy, one CJK and one large PDF to `fixtures/pdf-corpus`, with reference renders
+  from Poppler; extend `pdfium-baseline.txt`; assert them in the existing comparison. Use files whose fonts are
+  embedded (the PDF.js corpus is Apache-2.0) — this tree bundles Inter, CommitMono and the Excalidraw faces only, so
+  there is **no CJK font to rely on**; app-wide CJK input/print would need a separately licensed bundled font.
+- [x] C.4 `scripts/check_duplicates.py` reports legal `const _: () = assert!(...)` as duplicates (3 false positives:
+  `crates/vcs/src/git.rs:66-67`, `crates/workspace/src/instance.rs:465-473`). Fix it to skip `_` names, add tests, and
+  make it a gate step so P2 is enforced.
+- [x] C.5 `cargo xtask verify --release`: treats every stub as a failure and runs `scripts/check_tree_clean.py`, so a
+  release cannot be cut from a dirty tree or with unverified clauses. Use it for packaging, not for development.
+- [ ] C.6 Drag-only surfaces (split divider, resize handles) are outside the 105-control inventory. Either enumerate
+  them with a drag scenario and a marker, or record the exception in the inventory with a reason.
+- [ ] C.7 The guidance-image redesign's remaining surfaces (search field, sidebar navigation sections,
+  backlinks/metadata tabs): determine what is actually missing against the current UI before planning any work; if it
+  is a design choice rather than a defect, put it to the owner with screenshots instead of guessing.
+
+### Workstream D — verification and records
+
+- [ ] D.1 `cargo xtask verify` green on a clean tree, complete (window + Wayland), with the durable folder from 0.3.
+- [ ] D.2 Update `HANDOFF.md`, `README.md`, `docs/contributor/feature_inventory.md` and
+  `docs/contributor/verification.md` with the real numbers, the five-to-four stub count, and the layer's state.
+- [ ] D.3 Decisions recorded: D209 (layer, owner-approved), D210 (durable gate record and `--release` gate), D211
+  (P2 duplicate check), D212 (0.7.3 layer, no GPUI bump) are in `CHANGELOG.md`; D213 (visual review method) and the
+  image-annotation change remain to be recorded with their work.
+
+### Workstream E — owner-only, cannot be done here
+
+- [ ] E.1 D155 whole-app visual review and sign-off (the only review gate).
+- [ ] E.2 Graph legibility sign-off (feature inventory item 3).
+- [ ] E.3 Windows 11 runtime: AF_UNIX handoff, Git CLI, UNC/mapped/reparse roots, mixed-scale monitors, IME
+  (`req_vlt_8`, `req_win_11`).
+- [ ] E.4 Package install/uninstall on real package managers; AppImage and tarball export only after E.1 and the owner
+  says development is finished (D198, D201).
+- [ ] E.5 14-day daily-driver review; release-mode performance budgets on the reference machine.
+- [ ] E.6 Decision provenance D145-D184, and hosted CI (deferred by D146).
+
+### Order
+
+0 -> A.1/A.2 (decision point) -> B.1 with A.3-A.5 running alongside -> C.4/C.5 (small, protect the gate) -> B.2-B.5 ->
+C.1/C.6/C.7 -> C.2/C.3 (external resources) -> D -> E. A full gate runs after each workstream that changes code; the
+final one is D.1.
 
 ### Revised automation plan (2026-12-03, replaces the manual phases below)
 

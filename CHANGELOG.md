@@ -618,6 +618,36 @@ be checked against them.
   `ocr_reads_a_text_fixture_into_a_visible_tab`. A green suite must not depend on which optional resources happen
   to be installed. (REQ-QC-4.)
 
+- Decision D209 (owner, 2026-12-03): stay on GPUI + zorite; adopt GPUI Kit's component layer instead of swapping the
+  GUI framework or hand-building every control. The owner approved this after an adversarial review: Slint 1.19.1 is
+  the strongest alternative and passes IME and screen-reader checks, but its `TextEdit` is a plain field, so the
+  Markdown block editor (the hard part, and what zorite supplies) would be rebuilt; iced, Floem, Makepad and Xilem
+  each fail or lack accessibility, releases or documentation; a webview stack would discard the native vector
+  architecture. The component layer keeps the editor and gives the chrome documented AccessKit semantics, theme
+  tokens, test snapshots and 60+ controls. (REQ-QC-4, D1, D2.)
+- Decision D210 (agent, 2026-12-03): a verification run is release evidence and cannot be evicted by development
+  logging. Run folders that contain `verification.md` are capped separately at the newest three and are never counted
+  against the five development runs; a unit test proves a gate folder survives eight later `xtask logged` runs. This
+  follows a real loss: the third gate's folder `Logs/20261203-105149/` was pruned by later logging, so its report and
+  screenshots are gone and only its console numbers survive. The same change adds `cargo xtask verify --release`: the
+  tree must be clean (`scripts/check_tree_clean.py`) and the pending-stub count must be zero, so a release cannot be
+  cut with unverified acceptance clauses. (REQ-QC-3, D146.)
+- Decision D211 (agent, 2026-12-03): `scripts/check_duplicates.py` now ignores `const _: () = assert!(...)`, which is
+  legal and deliberately nameless; the three "duplicates" it reported in `crates/vcs/src/git.rs` and
+  `crates/workspace/src/instance.rs` were false positives. With four unit tests and a new "duplicate items" step in
+  `cargo xtask verify`, P2 (no duplicate items) is enforced by the gate instead of being a broken manual tool.
+  (P2, REQ-QC-3.)
+- Decision D212 (agent, 2026-12-03): the component layer starts on `gpui-kit`/`gpui-component` **0.7.3**, already in
+  `Cargo.lock` and pinned to the `gpui-pre 0.3.9` snapshot this tree runs. The first plan assumed a bump to 0.3.15
+  was required; checking the registry showed 0.7.3 is a drop-in and already documents the AccessKit, test-snapshot
+  and theme APIs the layer needs, so no GPUI upgrade is made now. Moving to 0.12/0.3.15 is recorded as optional work
+  (A.8) and would also require the vendored Excalidraw editor to move. (D209.)
+
+**Verification result 2026-12-03, fourth run (agent).** `cargo xtask verify` passed on the clean tree at `2927ce8`
+(0 changed paths): `overall: PASS`, complete, **1537 passed, 5 pending stubs, 0 real failures, 0 build errors**;
+XTEST **76/76**, Wayland 1/1, and all 17 steps passed, including the PDFium corpus. Report and screenshots:
+`Logs/20261203-112005/`. This is the run that verified the OCR click-marker fix (D208) end to end.
+
 **Verification result 2026-12-03, third run (agent).** `cargo xtask verify` on the clean tree at `6ede3a4` reported
 `overall: FAIL` with one real failure out of 17 steps: the XTEST suite ran **75 passed, 1 failed**, and the rest
 passed — fmt, both clippy runs, both checks, workspace tests (**1537 passed, 5 pending stubs, 0 real failures, 0

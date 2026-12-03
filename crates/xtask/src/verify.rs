@@ -26,11 +26,13 @@ use super::{
     stamp, unix_now, wait_code, write_header,
 };
 
-const USAGE: &str = "usage: cargo xtask verify [--headless] [--no-wayland] [--list] [--pdfium PATH]
+const USAGE: &str =
+    "usage: cargo xtask verify [--headless] [--no-wayland] [--list] [--release] [--pdfium PATH]
 
   --headless        run only the headless matrix (the window is NOT validated)
   --no-wayland      skip the Wayland capture layer
   --list            print the steps this checkout would run and exit (nothing is run)
+  --release         a release gate: the tree must be clean and no stub may remain
   --pdfium PATH     libpdfium.so for the PDF tests (or set REGOLITH_PDFIUM)";
 
 #[derive(Clone, Copy, PartialEq)]
@@ -77,6 +79,7 @@ struct Options {
     headless: bool,
     wayland: bool,
     list: bool,
+    release: bool,
     pdfium: Option<PathBuf>,
 }
 
@@ -86,6 +89,7 @@ impl Options {
             headless: false,
             wayland: true,
             list: false,
+            release: false,
             pdfium: None,
         };
         let mut rest = args.iter();
@@ -94,6 +98,7 @@ impl Options {
                 "--headless" => options.headless = true,
                 "--no-wayland" => options.wayland = false,
                 "--list" => options.list = true,
+                "--release" => options.release = true,
                 "--pdfium" => {
                     let value = rest.next().ok_or("--pdfium needs a path")?;
                     options.pdfium = Some(PathBuf::from(value));
@@ -253,6 +258,20 @@ impl Harness {
         });
         println!("[blocked] {name} — {note}");
     }
+
+    /// A gate condition that is not a command: pass or fail it from the evidence already collected.
+    fn verdict(&mut self, name: &str, ok: bool, note: &str) {
+        self.steps.push(Step {
+            name: name.to_string(),
+            status: if ok { Status::Pass } else { Status::Fail },
+            code: None,
+            seconds: 0.0,
+            log: None,
+            note: note.to_string(),
+        });
+        let word = if ok { "pass" } else { "fail" };
+        println!("[{word}] {name} — {note}");
+    }
 }
 
 fn sanitize(name: &str) -> String {
@@ -350,6 +369,17 @@ fn git_state(root: &Path) -> (String, usize) {
     (commit.trim().to_string(), dirty)
 }
 
+/// The pending-stub count from `scripts/test_summary.py`'s summary line, e.g.
+/// `passed: 1537   pending stubs: 5   REAL failures: 0   build errors: 0`.
+fn pending_stubs(line: &str) -> Option<usize> {
+    line.split("pending stubs:")
+        .nth(1)?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
 fn json_escape(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars() {
@@ -378,6 +408,11 @@ pub fn run(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+
+    if options.release && options.headless {
+        eprintln!("xtask verify: --release cannot be combined with --headless");
+        return ExitCode::from(2);
+    }
 
     let root = repo_root();
     let log_base = std::env::var_os("REGOLITH_LOG_DIR")
@@ -457,6 +492,15 @@ pub fn run(args: &[String]) -> ExitCode {
         harness.blocked(
             "PDFium preflight",
             "no libpdfium.so: pass --pdfium PATH, set REGOLITH_PDFIUM, or put it in ../tmp/lib; the PDF tests cannot run",
+        );
+    }
+    if options.release {
+        // D146: the checks run locally. A release build must come from a committed tree, and Logs/ is ignored.
+        harness.run_step(
+            "working tree clean",
+            py("scripts/check_tree_clean.py"),
+            &[],
+            false,
         );
     }
     harness.run_step(
@@ -552,7 +596,34 @@ pub fn run(args: &[String]) -> ExitCode {
             .find(|line| line.starts_with("passed:"))
             .map(str::to_string);
     }
+    if options.release && !options.list {
+        let pending = harness.summary_line.as_deref().and_then(pending_stubs);
+        match pending {
+            Some(0) => harness.verdict(
+                "no pending stubs",
+                true,
+                "a release cannot ship while an acceptance clause is unverified",
+            ),
+            Some(count) => harness.verdict(
+                "no pending stubs",
+                false,
+                &format!("{count} acceptance stub(s) remain; a release gate fails on them"),
+            ),
+            None => harness.verdict(
+                "no pending stubs",
+                false,
+                "test_summary.py printed no pending-stub count",
+            ),
+        }
+    }
     harness.run_step("architecture", py("scripts/check_arch.py"), &[], false);
+    // P2: no duplicate items inside a module or an impl block. It has no dependencies and takes under a second.
+    harness.run_step(
+        "duplicate items",
+        py("scripts/check_duplicates.py"),
+        &[],
+        false,
+    );
     harness.run_step("licences", cmd(&["scripts/check-licenses.sh"]), &[], false);
     harness.run_step(
         "headless screenshots",
@@ -778,5 +849,24 @@ pub fn run(args: &[String]) -> ExitCode {
         ExitCode::from(1)
     } else {
         ExitCode::from(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pending_count_is_read_from_the_summary_line() {
+        assert_eq!(
+            pending_stubs("passed: 1537   pending stubs: 5   REAL failures: 0   build errors: 0"),
+            Some(5)
+        );
+        assert_eq!(
+            pending_stubs("passed: 10   pending stubs: 0   REAL failures: 0   build errors: 0"),
+            Some(0)
+        );
+        assert_eq!(pending_stubs("passed: 10"), None);
+        assert_eq!(pending_stubs("passummary"), None);
     }
 }

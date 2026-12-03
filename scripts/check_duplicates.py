@@ -50,7 +50,8 @@ MOD = re.compile(r'^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s
 
 def scan(path):
     problems = []
-    src = strip(open(path, encoding='utf-8').read())
+    with open(path, encoding='utf-8') as handle:
+        src = strip(handle.read())
     lines = src.split('\n')
     # scope stack entries: (kind, name, depth_inside, {name: line})
     stack = [('file', '', 0, {})]
@@ -83,6 +84,10 @@ def scan(path):
                         pass
                     elif cfg_pending:
                         pass
+                    elif kind == 'const' and name == '_':
+                        # `const _: () = assert!(...)` is legal any number of times; the name is deliberately
+                        # not an identifier, so it is not a duplicate (found 2026-12-03 on three real files).
+                        pass
                     elif key in top[3]:
                         where = 'impl block' if top[0] == 'impl' else 'module'
                         problems.append(f'{path}:{ln}: duplicate {kind} `{name}` in {where} {top[1]!r} (first at line {top[3][key]})')
@@ -109,7 +114,8 @@ def scan(path):
 def across_impls(path, type_name):
     """The same method name in two inherent `impl TYPE { }` blocks of one file (rustc: duplicate definitions)."""
     problems = []
-    src = strip(open(path, encoding='utf-8').read())
+    with open(path, encoding='utf-8') as handle:
+        src = strip(handle.read())
     head = re.compile(r'^\s*impl(?:<[^>]*>)?\s+' + re.escape(type_name) + r'\s*\{')
     seen = {}; depth = 0; inside = None
     for ln, line in enumerate(src.split('\n'), 1):

@@ -26,10 +26,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 mod verify;
 
-const USAGE: &str = "usage: cargo xtask logged COMMAND [ARGS...]\n       cargo xtask verify [--headless] [--no-wayland] [--pdfium PATH]\n  e.g.  cargo xtask logged cargo test --workspace --no-fail-fast\n        cargo xtask verify";
+const USAGE: &str = "usage: cargo xtask logged COMMAND [ARGS...]\n       cargo xtask verify [--headless] [--no-wayland] [--list] [--pdfium PATH]\n  e.g.  cargo xtask logged cargo test --workspace --no-fail-fast\n        cargo xtask verify";
 
-/// How many runs are kept, counted in run folders. When a new run starts, the oldest runs beyond this number are deleted.
+/// How many development runs are kept, counted in run folders. When a new run starts, the oldest runs beyond this
+/// number are deleted.
 const KEEP_RUNS: usize = 5;
+
+/// How many verification runs (folders with a `verification.md`) are kept. They are capped separately because a
+/// green gate is release evidence: development logging must not be able to evict it (2026-12-03 incident).
+const KEEP_VERIFICATION_RUNS: usize = 3;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -388,9 +393,19 @@ fn prune_old_runs(base: &Path, keep: usize) -> io::Result<Vec<String>> {
     }
     runs.sort();
     runs.dedup();
-    let excess = runs.len().saturating_sub(keep);
+    let (verification, development): (Vec<String>, Vec<String>) = runs
+        .into_iter()
+        .partition(|run| base.join(run).join("verification.md").is_file());
+    let excess_development = development.len().saturating_sub(keep);
+    let excess_verification = verification.len().saturating_sub(KEEP_VERIFICATION_RUNS);
+    let mut doomed: Vec<String> = development[..excess_development]
+        .iter()
+        .chain(&verification[..excess_verification])
+        .cloned()
+        .collect();
+    doomed.sort();
     let mut deleted = Vec::new();
-    for run in runs.drain(..excess) {
+    for run in doomed {
         let folder = base.join(&run);
         if folder.is_dir() {
             if folder.join(".active").is_file() {
@@ -509,6 +524,47 @@ mod tests {
             "the newest run survives"
         );
         assert_eq!(deleted, vec!["20260101-000002".to_string()]);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_verification_run_is_not_pruned_by_later_development_runs() {
+        let base = std::env::temp_dir().join(format!(
+            "regolith-xtask-verify-keep-{}-{}",
+            std::process::id(),
+            unix_now()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let gate = "20260101-000001";
+        fs::create_dir_all(base.join(gate)).unwrap();
+        fs::write(base.join(gate).join("verification.md"), "# gate").unwrap();
+        for n in 2..9 {
+            let run = format!("20260101-00000{n}");
+            fs::create_dir_all(base.join(&run)).unwrap();
+            fs::write(base.join(&run).join("log"), "dev").unwrap();
+        }
+        prune_old_runs(&base, 5).unwrap();
+        assert!(
+            base.join(gate).join("verification.md").is_file(),
+            "a gate's record survives eight later development runs"
+        );
+        // More than KEEP_VERIFICATION_RUNS gates: only the newest are kept.
+        for n in 10..15 {
+            let run = format!("20260102-0000{n}");
+            fs::create_dir_all(base.join(&run)).unwrap();
+            fs::write(base.join(&run).join("verification.md"), "# gate").unwrap();
+        }
+        prune_old_runs(&base, 5).unwrap();
+        let gates = fs::read_dir(&base)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().join("verification.md").is_file())
+            .count();
+        assert_eq!(
+            gates, KEEP_VERIFICATION_RUNS,
+            "verification folders are capped, oldest first"
+        );
         let _ = fs::remove_dir_all(&base);
     }
 
