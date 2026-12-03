@@ -557,6 +557,9 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=retention-set-2",
     ],
     # GUI audit: keyboard commands with no prior real-window evidence.
+    # Reopening restores the closed tab's Untitled document, which has no note, so select the note
+    # tab before ctrl-alt-g; otherwise the command resolves and refuses ("needs an open note") and
+    # the test would still pass on the action marker alone (found in the eighth-gate review).
     "keys-more": [
         "click:441,169=tab-new-for-close",
         "wait:1=tab-added",
@@ -564,6 +567,8 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=tab-closed",
         "key:ctrl+shift+t=reopen-closed",
         "wait:1=reopened",
+        "click:350,169=note-tab-for-local-graph",
+        "wait:1=note-active",
         "key:ctrl+alt+g=local-graph-key",
         "wait:1=local-graph",
     ],
@@ -600,7 +605,9 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:3=pdf-open",
         "click:665,207=outline-open",
         "wait:1=outline-panel",
-        "click:950,319=outline-item",
+        # The descendant bookmark points at page 2 (see fixtures/pdf-corpus/SOURCES.md), so a click
+        # proves the view moved; the old click hit a page-1 bookmark that was already on screen.
+        "click:950,343=outline-item",
         "wait:1=outline-jumped",
         # GUI audit: the Edit menu's Find in PDF row toggles the same bar the toolbar button does.
         "click:91,41=edit-menu-pdf",

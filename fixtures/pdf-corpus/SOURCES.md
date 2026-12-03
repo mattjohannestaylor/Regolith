@@ -23,3 +23,10 @@ from another corpus, by `generate-content-fixtures.py`:
 
 The fonts' notices are in `FONT-NOTICES.txt`. Regenerating needs matplotlib and the two system fonts; the
 script is documentation and is not run by the build or the gate.
+
+## Edited for the outline test
+
+`bookmarks.pdf` is the PDFium resource with one same-length edit: the `Open Middle Descendant`
+bookmark's `/Dest` points at page object `4 0 R` instead of `3 0 R`, so it lands on page 2. The xref
+offsets are unchanged and the hayro baseline still records `ok`; the change lets the XTEST prove a
+real page jump instead of clicking a bookmark for the page already on screen.

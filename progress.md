@@ -163,6 +163,16 @@
   changed (5 s ceiling, warning), and `graph_list_rows_are_clickable` requires the list frame to
   differ from the map and the row-click frame from the list. The targeted graph scenarios pass and
   show the labelled list (`Logs/20261203-170633/`). (REQ-QC-4, REQ-GRPH-5.)
+- 2026-12-03 CONFIRMED: two XTEST scenarios asserted the command marker, not the effect.
+  `pdf-outline-click` clicked a bookmark for the page already on screen (its descendant now points
+  at page 2), and that honest click exposed a real rendering bug: the overscan page above the
+  viewport was laid out at y 0, so the header said `Page 2 of 2` while page 1 filled the screen.
+  The page stack is now laid out inside the scroll container and shifted up by
+  `scroll_top - page_top(visible.start)`, so the container clips the overscan page; the capture shows
+  `Page2` with the toolbar intact (`Logs/20261203-171648/`). `keys-more` pressed `ctrl-alt-g` on the
+  reopened Untitled tab, where the app refused with "needs an open note"; the scenario now selects
+  the note tab and the test requires "local scope around the open note", forbids the refusal, and
+  requires a changed frame (`Logs/20261203-171149/`). (REQ-PDF-1, REQ-GRPH-2, REQ-QC-4.)
 - 2026-12-03 CONFIRMED: the control inventory had a structural hole. It only saw an `.id()` when the
   `.on_click()` was the next property, so ten real controls were outside REQ-QC-4: the top menu labels,
   overlay rows, all 55 formatting buttons, sidebar file rows, graph nodes, tab titles, canvas cards, the
@@ -329,7 +339,7 @@ must move together.
   pass and the resolution list; it is not the final matrix (B.5).
 - [x] B.4 `docs/contributor/visual-review.md`: one verdict per surface, the defect list and its resolution, and what is
   left for D155. Goldens are added only after a surface passes, so the current defects are not frozen in.
-  Nineteen findings are recorded with captures and fixes; the D155 items are listed at the end.
+  Twenty-one findings are recorded with captures and fixes; the D155 items are listed at the end.
 - [x] B.5 Re-run the matrix after the fixes and attach the final contact sheets. The eighth gate re-ran the
   headless and XTEST captures on `2671548` (`Logs/20261203-163223/`).
 
@@ -374,8 +384,8 @@ must move together.
   Done on 2026-12-03; the live sections now say four stubs and name `req_pdf_1` as retired.
 - [x] D.3 Decisions recorded: D209 (layer, owner-approved), D210 (durable gate record and `--release` gate), D211
   (P2 duplicate check), D212 (0.7.3 layer, no GPUI bump), D213 (dark-only visual contract), D214 (press-surface
-  inventory), D215 (PDF content fixtures, `req_pdf_1` retired), D216 (OCR result wait) and D217 (XTEST
-  capture retry) are in `CHANGELOG.md`.
+  inventory), D215 (PDF content fixtures, `req_pdf_1` retired), D216 (OCR result wait), D217 (XTEST
+  capture retry) and D218 (outline jump and local-graph effect assertions) are in `CHANGELOG.md`.
   The image-annotation change (C.1, `req_img_4`) has not landed, so nothing is recorded for it yet.
 
 ### Workstream E — owner-only, cannot be done here

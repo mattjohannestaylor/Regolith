@@ -708,6 +708,22 @@ be checked against them.
   requires the list frame to differ from the map frame and the row-click frame from the list. The
   targeted graph scenarios pass and show the labelled list (`Logs/20261203-170633/`). (REQ-QC-4,
   REQ-GRPH-5.)
+- Decision D218 (agent, 2026-12-03): two XTEST scenarios asserted that a command ran, not that it
+  had any effect, and one exposed a real PDF bug.
+  - `pdf-outline-click` clicked a bookmark for the page already on screen, so "jumped to page 1"
+    proved only that the handler ran. The corpus file `bookmarks.pdf` now points its descendant
+    bookmark at page 2 (same byte length, offsets untouched), the click moved to that row, and the
+    test requires "jumped to page 2" and a changed capture.
+  - That capture then showed page 1 while the status bar said "Page 2 of 2": the view's visible
+    range includes one overscan page above the viewport, and the column used that page's top as
+    padding, so the overscan page was laid out at y 0 and filled the viewport. The pages are now
+    laid out inside the scroll container and shifted up by `scroll_top - page_top(visible.start)`,
+    so the container clips the overscan page. The targeted captures show `Page2` with the PDF header
+    intact (`Logs/20261203-171648/`).
+  - `keys-more` pressed `ctrl-alt-g` while the reopened Untitled tab was active: the action resolved,
+    refused with "needs an open note", and the test passed on the action marker alone. The scenario
+    now selects the note tab first and requires "local scope around the open note", no refusal, and
+    a changed frame (`Logs/20261203-171149/`). (REQ-PDF-1, REQ-GRPH-2, REQ-QC-4.)
 
 **Verification result 2026-12-03, final run (agent).** `cargo xtask verify` passed on the clean tree at
 `2671548` (0 changed paths): `overall: PASS`, complete, all 18 steps, **1540 passed, 4 pending stubs, 0

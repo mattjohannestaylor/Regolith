@@ -1884,8 +1884,31 @@ fn reopen_split_down_and_local_graph_keys_work() {
     let _turn = take_turn();
     run_scenario(
         "keys-more",
-        &["reopened", "ShowLocalGraph"],
+        &[
+            "reopened",
+            "ShowLocalGraph",
+            "local scope around the open note",
+        ],
         &["reopened.png", "local-graph.png"],
+    );
+    // The action marker alone used to be enough while the active tab was the reopened Untitled
+    // document: ShowLocalGraph resolved, then refused with "needs an open note", and the capture
+    // showed the empty note. Require the command's effect and a changed frame.
+    let logs = scenario_logs("keys-more");
+    assert!(
+        !logs.contains("needs an open note"),
+        "the local-graph key ran with no note tab active"
+    );
+    let dir = out_dir().with_file_name("x11-screenshots-keys-more");
+    let read = |name: &str| {
+        let bytes = std::fs::read(dir.join(name)).expect("read the keys-more capture");
+        assert!(bytes.len() > 2000, "{name} is nearly blank");
+        bytes
+    };
+    assert_ne!(
+        read("reopened.png"),
+        read("local-graph.png"),
+        "the local-graph key logged its action but did not change the screen"
     );
 }
 
@@ -1957,12 +1980,26 @@ fn pdf_outline_items_jump_to_their_page() {
     let _turn = take_turn();
     run_scenario(
         "pdf-outline-click",
-        &["jumped to page ", "menu item menu.find_pdf", "find toggled"],
+        &[
+            "jumped to page 2",
+            "menu item menu.find_pdf",
+            "find toggled",
+        ],
         &[
             "outline-panel.png",
             "outline-jumped.png",
             "find-toggled.png",
         ],
+    );
+    // The old click landed on a bookmark for the page already on screen, so "jumped to page 1"
+    // proved only that the handler ran. The fixture's descendant now points at page 2; require the
+    // frame to show it.
+    let dir = out_dir().with_file_name("x11-screenshots-pdf-outline-click");
+    let read = |name: &str| std::fs::read(dir.join(name)).expect("read the PDF capture");
+    assert_ne!(
+        read("outline-panel.png"),
+        read("outline-jumped.png"),
+        "the outline click logged a jump but the page did not change"
     );
 }
 

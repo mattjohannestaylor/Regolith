@@ -9974,19 +9974,19 @@ impl RootView {
                     .into_any_element()
             }
             None => {
-                let heights = pane.view.page_heights();
                 let visible = pane.view.visible();
                 let scale = pane.view.device_scale();
                 let zoom_percent = (pane.view.zoom() * scale * 100.0).round() as u32;
-                let top: f32 =
-                    heights[..visible.start].iter().sum::<f32>() + PAGE_GAP * visible.start as f32;
+                // The visible range carries one overscan page above the viewport, so its first page
+                // starts above the scroll position. Shift the stack up by that distance: without it,
+                // jumping to page 2 drew page 1 from its top while the status bar said "Page 2 of 2"
+                // (the overscan page was laid out at y 0 and filled the viewport).
+                let lead = (pane.view.scroll_top() - pane.view.page_top(visible.start)).max(0.0);
                 let mut column = div()
                     .id("pdf-pages")
                     .flex()
                     .flex_col()
                     .items_center()
-                    .pt(px(top))
-                    .gap(px(PAGE_GAP))
                     .overflow_y_scroll()
                     .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _window, cx| {
                         let dy = f32::from(ev.delta.pixel_delta(px(20.)).y);
@@ -9995,6 +9995,16 @@ impl RootView {
                         }
                         cx.notify();
                     }));
+                // The shift lives inside the scroll container so the container clips the overscan
+                // page at its own top edge; a margin on the container itself overlapped the PDF
+                // toolbar above it (seen in the targeted outline capture).
+                let mut stack = div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(PAGE_GAP))
+                    .mt(px(-lead));
                 for index in visible {
                     let current = pane
                         .images
@@ -10079,7 +10089,7 @@ impl RootView {
                             page_box =
                                 page_box.child(page_overlay(rect, zoom, (p.accent << 8) | 0x66));
                         }
-                        column = column.child(
+                        stack = stack.child(
                             page_box
                                 .on_mouse_down(
                                     MouseButton::Left,
@@ -10106,6 +10116,7 @@ impl RootView {
                         );
                     }
                 }
+                column = column.child(stack);
                 let side = if pane.outline_open {
                     let items: Vec<OutlineItem> = pane.view.outline_items();
                     let mut panel = div()
