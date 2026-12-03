@@ -124,6 +124,29 @@ def out_for(scenario: str, base: str, many: bool) -> pathlib.Path:
     return base.with_name(f"x11-screenshots-{scenario}")
 
 
+def click_probe_region(x: int, y: int, width: int, height: int, side: int = 360) -> str:
+    """A grim geometry around the pointer, clamped to the screen. A click that opens a menu or
+    changes a control visibly changes this region; a swallowed click leaves it identical."""
+    left = max(0, min(x - 20, width - side))
+    top = max(0, min(y - 20, height - side))
+    return f"{left},{top} {side}x{side}"
+
+
+def click_is_silent(verb: str, log_grew: bool, screen_changed: bool) -> bool:
+    """Only a left click that left no trace at all may be repeated. Retrying one that already
+    toggled a menu shut is the bug this guards against."""
+    return verb == "click" and not log_grew and not screen_changed
+
+
+def pixels_differ(before: pathlib.Path, after: pathlib.Path) -> bool:
+    """True when the two captures differ. A failed capture counts as different, so a click the
+    harness could not observe is never repeated blindly."""
+    try:
+        return before.read_bytes() != after.read_bytes()
+    except OSError:
+        return True
+
+
 def sway_config() -> str:
     """Xwayland must stay on: XTEST is an X11 extension. The virtual output is black until the
     window maps, so a solid-colour capture means nothing drew."""
@@ -1477,25 +1500,51 @@ def run_capture_locked(args) -> dict:
                                 # Xwayland; keep them separate and observable (D181 harness fix).
                                 button = "3" if verb == "clickright" else "1"
                                 before = log_size(app_log)
+                                width, height = (int(v) for v in SIZE.split())
+                                geometry = click_probe_region(x, y, width, height)
+                                probe_before = out / "_click-before.ppm"
+                                probe_after = out / "_click-after.ppm"
+
+                                def probe(path: pathlib.Path) -> bool:
+                                    result = sway.run([
+                                        wayland.GRIM, "-o", OUTPUT, "-g", geometry,
+                                        "-t", "ppm", str(path),
+                                    ])
+                                    return result.returncode == 0 and path.is_file()
+
+                                probe(probe_before)
                                 run([xdotool, "mousedown", button])
                                 time.sleep(0.1)
                                 run([xdotool, "mouseup", button])
                                 settle_app(app_log)
                                 # A right-click opens a menu but logs nothing, so "silent" is its
-                                # normal state: retrying it toggles the menu shut (D192). Only left
-                                # clicks, which do log, are retried when swallowed.
+                                # normal state: it is never retried because a second click would
+                                # toggle the menu shut. A left click is retried only when neither
+                                # the log nor the pixels around the pointer changed (D192, D198).
                                 for attempt in range(2):
-                                    # A swallowed XTEST click logs nothing. Left clicks get two
-                                    # retries under load; a right-click is silent by design, so it
-                                    # is never retried (retrying would toggle the menu shut).
-                                    if verb != "click" or log_size(app_log) != before:
+                                    if not click_is_silent(
+                                        verb,
+                                        log_size(app_log) != before,
+                                        probe(probe_after) and pixels_differ(probe_before, probe_after),
+                                    ):
+                                        probe_after.unlink(missing_ok=True)
                                         break
+                                    probe_after.unlink(missing_ok=True)
+                                    if attempt == 0:
+                                        # The UI thread can still be busy with the previous
+                                        # action; retrying a click that is merely late toggles a
+                                        # menu shut (seen in menu-rows-final on 2026-12-03).
+                                        time.sleep(0.5)
+                                        settle_app(app_log)
+                                        continue
                                     print("retrying silent click:", name, flush=True)
                                     move(x, y)
                                     run([xdotool, "mousedown", button])
                                     time.sleep(0.1)
                                     run([xdotool, "mouseup", button])
                                     settle_app(app_log)
+                                probe_before.unlink(missing_ok=True)
+                                probe_after.unlink(missing_ok=True)
                             elif verb == "drag":
                                 _, name, x1, y1, x2, y2 = action
                                 move(x1, y1)
@@ -1611,7 +1660,10 @@ def run_all(args) -> int:
                     for i, scenario in enumerate(names, 1):
                         one = copy.copy(args)
                         one.scenario = scenario
-                        one.out = str(out_for(scenario, str(base), len(names) > 1))
+                        # `--all` always uses the per-scenario sibling, even for a one-name
+                        # subset, so a single failed scenario can be re-run alone and the Rust
+                        # assertions find the same paths the full suite reads.
+                        one.out = str(out_for(scenario, str(base), True))
                         one.portal = args.portal
                         if scenario == "print":
                             one.dest = str(pathlib.Path(one.out) / "print-dest")

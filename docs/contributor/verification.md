@@ -48,6 +48,12 @@ A scenario added without a test fails `cargo xtask verify` at the `ui coverage` 
 button added without a click fails it too. This is the structural answer to "exercise every button":
 no control can silently escape the automated run.
 
+The harness retries a left click only when both the app log and the pixels around the pointer show
+no change; a click that opened a menu is never repeated (the 2026-12-03 full run lost a Graph row
+that way). A one-name `--scenarios` subset in `--all` mode writes to the same
+`x11-screenshots-<scenario>` folder as the full suite, so a failed scenario can be re-run alone and
+the Rust assertion reads it.
+
 The `packaging` step runs `packaging/linux/check_packages.py`, which checks every packaging script
 against the icon generator and the licence files. It caught that `build_deb.sh` and `appimage.sh`
 were committed without their executable bit even though the script itself claimed they had it; both

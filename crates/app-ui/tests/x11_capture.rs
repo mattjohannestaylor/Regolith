@@ -186,8 +186,10 @@ fn xtest_clicks_open_the_appearance_bar_and_the_graph() {
     let out = out_dir();
     ensure_batch();
 
-    let read = |name: &str| {
-        let path = out.join(format!("{name}.png"));
+    let read = |scenario: &str, name: &str| {
+        let path = out
+            .with_file_name(format!("x11-screenshots-{scenario}"))
+            .join(format!("{name}.png"));
         assert!(path.is_file(), "{} was not captured", path.display());
         let bytes = std::fs::read(&path).expect("read the PNG");
         assert!(bytes.len() > 2000, "{} is nearly blank", path.display());
@@ -196,39 +198,48 @@ fn xtest_clicks_open_the_appearance_bar_and_the_graph() {
     for name in [
         "00-before",
         "appearance-open",
-        "dark",
-        "light",
-        "graph-open",
-        "graph-filters",
+        "settings-dark",
+        "settings-auto",
     ] {
-        read(name);
+        read("appearance-all", name);
     }
-    // A click really reached the window: the theme changed and the graph button was logged.
+    for name in ["00-before", "graph-open"] {
+        read("graph-views", name);
+    }
+    // A click really reached the window: the appearance bar changed the screen, the theme buttons
+    // changed it again, and the graph button was logged.
     assert_ne!(
-        read("00-before"),
-        read("appearance-open"),
+        read("appearance-all", "00-before"),
+        read("appearance-all", "appearance-open"),
         "clicking Appearance did not change the screen"
     );
     assert_ne!(
-        read("dark"),
-        read("light"),
+        read("appearance-all", "settings-dark"),
+        read("appearance-all", "settings-auto"),
         "clicking the theme buttons did not change the screen"
     );
-    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
-        .expect("read the app log directory")
-        .flatten()
-        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
-        .collect();
+    assert_ne!(
+        read("graph-views", "00-before"),
+        read("graph-views", "graph-open"),
+        "clicking Graph did not change the screen"
+    );
+    let appearance_logs = scenario_logs("appearance-all");
     assert!(
-        logs.iter().any(|log| log.contains("theme    dark")),
+        appearance_logs.contains("theme    high-contrast (mode dark)"),
         "the app log has no dark theme; the Appearance click did not reach the window"
     );
+    let graph_logs = scenario_logs("graph-views");
     assert!(
-        logs.iter().any(|log| log.contains("click    graph button")),
+        graph_logs.contains("click    graph button"),
         "the app log has no graph click; the pointer did not reach the header"
     );
     assert!(out.join("sway.log").is_file(), "sway's log was not kept");
-    assert!(out.join("manifest.json").is_file(), "no capture manifest");
+    for scenario in ["appearance-all", "graph-views"] {
+        let manifest = out
+            .with_file_name(format!("x11-screenshots-{scenario}"))
+            .join("manifest.json");
+        assert!(manifest.is_file(), "no capture manifest for {scenario}");
+    }
 }
 
 #[test]
@@ -1476,6 +1487,17 @@ fn settings_edits_an_individual_colour() {
     run_feature_capture("colours", "colour accent = #ff5500", "colour-applied.png");
 }
 
+/// The app log of one scenario in a batch run, joined into one string.
+fn scenario_logs(scenario: &str) -> String {
+    let out = out_dir().with_file_name(format!("x11-screenshots-{scenario}"));
+    std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Run one scenario and require both its app-log markers and non-blank screenshots. The harness
 /// clears old PNGs and app logs before every capture, so a marker or picture here came from this run.
 fn run_scenario(scenario: &str, markers: &[&str], pngs: &[&str]) {
@@ -1489,14 +1511,10 @@ fn run_scenario(scenario: &str, markers: &[&str], pngs: &[&str]) {
     );
     let out = out_dir().with_file_name(format!("x11-screenshots-{scenario}"));
     ensure_batch();
-    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
-        .expect("read the app log directory")
-        .flatten()
-        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
-        .collect();
+    let logs = scenario_logs(scenario);
     for marker in markers {
         assert!(
-            logs.iter().any(|log| log.contains(marker)),
+            logs.contains(marker),
             "the app did not log {marker:?} in {scenario}: {logs:?}"
         );
     }
@@ -1804,11 +1822,22 @@ fn more_menu_rows_perform_their_commands() {
             "menu item Insert template",
             "menu item Open this month's note",
             "menu item Save",
-            "saved 2026-11.md",
             "menu item Close tab",
             "closed",
         ],
         &["bases-open.png", "monthly-open.png", "tab-closed.png"],
+    );
+    // Save must write the note the month row actually opened, not a name baked in when this test
+    // was written (it said 2026-11 and went red on 1 December 2026).
+    let logs = scenario_logs("menu-rows-more");
+    let opened = logs
+        .lines()
+        .find_map(|line| line.split("opened Monthly/").nth(1))
+        .map(str::trim)
+        .expect("the month row logged the note it opened");
+    assert!(
+        logs.contains(&format!("saved {opened}")),
+        "Save did not write the monthly note the row opened ({opened}): {logs:?}"
     );
 }
 

@@ -100,6 +100,28 @@ class X11CaptureTests(unittest.TestCase):
         self.assertTrue(any(action[0] == "key" and action[2] == "Return" for action in actions))
         self.assertTrue(any(action[1] == "select-folder" for action in actions))
 
+    def test_the_click_probe_stays_inside_the_screen(self):
+        self.assertEqual(x.click_probe_region(0, 0, 1280, 720), "0,0 360x360")
+        self.assertEqual(x.click_probe_region(640, 360, 1280, 720), "620,340 360x360")
+        self.assertEqual(x.click_probe_region(1279, 719, 1280, 720), "920,360 360x360")
+
+    def test_a_click_is_retried_only_when_log_and_pixels_agree_it_was_lost(self):
+        self.assertTrue(x.click_is_silent("click", log_grew=False, screen_changed=False))
+        self.assertFalse(x.click_is_silent("click", log_grew=True, screen_changed=False))
+        self.assertFalse(x.click_is_silent("click", log_grew=False, screen_changed=True))
+        self.assertFalse(x.click_is_silent("clickright", log_grew=False, screen_changed=False))
+
+    def test_pixel_comparison_treats_a_missing_capture_as_changed(self):
+        with tempfile.TemporaryDirectory(dir=x.TMP_ROOT) as tmp:
+            before = pathlib.Path(tmp) / "before.ppm"
+            after = pathlib.Path(tmp) / "after.ppm"
+            self.assertTrue(x.pixels_differ(before, after), "an unreadable capture is not evidence")
+            before.write_bytes(b"P6 same")
+            after.write_bytes(b"P6 same")
+            self.assertFalse(x.pixels_differ(before, after))
+            after.write_bytes(b"P6 other")
+            self.assertTrue(x.pixels_differ(before, after))
+
 
 if __name__ == "__main__":
     unittest.main()

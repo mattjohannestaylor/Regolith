@@ -478,9 +478,13 @@ be checked against them.
   The inventory now derives the 55 ids from `FORMAT_BUTTONS` and the clicks from the `formatting` scenario, and
   `req_qc_1_every_formatting_button_has_a_click` (REQ-QC-1) runs it. (2) The XTEST scenario tables had drifted:
   Python declared 72, the Rust runner passed 67, five scenarios never ran, and two of the 67 had no assertion.
-  The seven dead or duplicate scenarios and their special-case setup were removed. `scripts/check_ui_coverage.py`
-  (REQ-QC-2, `req_qc_2_every_xtest_scenario_has_an_assertion`) now fails when the two lists differ, when a
-  scenario has no assertion, or when a formatting button has no measured click. (3) D196's Excalidraw fix was not
+  The seven dead or duplicate scenarios and their special-case setup were removed. One of them, `smoke`, was
+  not actually dead: its only consumer was the oldest Rust test, which read fixed filenames from the
+  base capture directory instead of naming a scenario. That test now reads `appearance-all` and
+  `graph-views` by scenario name, and `--all` writes every scenario (including a one-name rerun subset)
+  to its own `x11-screenshots-<scenario>` folder so the assertion can be re-run alone.
+  `scripts/check_ui_coverage.py` (REQ-QC-2, `req_qc_2_every_xtest_scenario_has_an_assertion`) now fails when
+  the two lists differ, when a scenario has no assertion, or when a formatting button has no measured click. (3) D196's Excalidraw fix was not
   exercised in this tree: the cached `icons_generated.rs` still held the owner's `/home/matt/...` paths and cargo
   treated the crate as fresh. `cargo clean -p gpui-excalidraw` regenerates it with
   `concat!(env!("CARGO_MANIFEST_DIR"), ...)` and the window check exits 0. (4) The documented block never ran the
@@ -495,7 +499,15 @@ be checked against them.
   `Logs/<run>/` folder deleted **while it was running** by a concurrent `cargo xtask logged`, because pruning kept
   only the newest five folders and did not know one was active; the XTEST screenshots disappeared and 67 tests
   reported missing files. Every run folder now carries a `.active` marker and `prune_old_runs` skips it, with a unit
-  test covering the case. Decision attribution is treated as
+  test covering the case. (6) The second full window run (65 of 68 XTEST tests) surfaced three more real
+  failures, all fixed without weakening an assertion: a test hardcoded `saved 2026-11.md` and went red on
+  1 December; the deleted `smoke` scenario was still being consumed by the oldest test (above); and
+  `menu-rows-final` lost its Graph row because the harness retried a menu click whose log line it had not
+  seen yet, and the retry toggled the menu shut. The harness now captures the pixels around the pointer
+  and repeats a left click only when both the app log and that region are unchanged, waiting one extra
+  beat first, so a late-but-delivered click can never be undone by a second one. `menu-rows-more` now
+  reads the monthly filename the app itself opened instead of a month baked into the test. Decision
+  attribution is treated as
   unverified where the transcript is not in the repository (D145–D184); D185–D196 are agent decisions and are
   labelled as such.
 
