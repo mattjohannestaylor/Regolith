@@ -29,6 +29,15 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 CONTRACT = "crates/app-ui/src/contract.rs"
 WINDOW = "crates/app-ui/src/window.rs"
+
+WINDOW_DIR = "crates/app-ui/src/window"
+
+
+def window_source(root: pathlib.Path = ROOT) -> str:
+    """The whole window module: its head file and every child in `src/window/` (D247)."""
+    paths = [root / WINDOW, *sorted((root / WINDOW_DIR).glob("*.rs"))]
+    return "".join(path.read_text(encoding="utf-8") for path in paths)
+
 SCENARIOS = "scripts/x11_capture.py"
 RUST_SUITE = "crates/app-ui/tests/x11_capture.rs"
 
@@ -92,7 +101,7 @@ def formatting_button_ids(root: pathlib.Path = ROOT) -> list[str]:
 
 def menu_row_ids(root: pathlib.Path = ROOT) -> list[str]:
     """Every row id of `menu_definitions()`, including the diagram rows. Labels are not rows."""
-    text = (root / WINDOW).read_text(encoding="utf-8")
+    text = window_source(root)
     start = text.index("fn menu_definitions()")
     end = text.index("/// The visible menu bar", start)
     ids = re.findall(r'\("((?:menu\.|diagram\.menu_)[a-z_]+)",\s*\|', text[start:end])

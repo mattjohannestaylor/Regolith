@@ -1,0 +1,583 @@
+//! The version-history, trash and restore panes.
+//!
+//! One module because restoring a note walks both lists: history selects a revision, trash selects a
+//! deleted note, and both restore into the vault through the same view methods.
+
+use super::*;
+
+impl RootView {
+    /// Opens the version history of the active note in its own tab (item 1). Reachable from the Note menu and
+    /// the Outline context menu. The backend is the VCS layer (`note_history`/`file_at`/`restore`), which already
+    /// has acceptance tests; this adds the missing visible UI.
+    pub(super) fn open_history_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((path, source_view)) = self.open_ref().map(|o| (o.path.clone(), o.view)) else {
+            self.status = "Open a note to see its history".to_string();
+            cx.notify();
+            return;
+        };
+        if self.tab().view == TabView::History
+            && self.history.as_ref().is_some_and(|h| h.path == path)
+        {
+            return;
+        }
+        let (entries, load_error) =
+            match self.with_session(|s| (s.has_vcs(), s.note_history(&path))) {
+                Some((true, Ok(entries))) => (entries, None),
+                Some((false, _)) => {
+                    // A disabled service returns an empty list, which is not evidence of an empty history.
+                    // Keep the stored policy reason visible after its event has been consumed (D186).
+                    let reason = self
+                        .with_session(|s| s.vcs_unavailable_reason().cloned())
+                        .flatten();
+                    let message = reason
+                        .map(|error| history_read_error("load", &WorkspaceError::Vcs(error)))
+                        .unwrap_or_else(|| "Git history is unavailable.".to_string());
+                    self.status = message.clone();
+                    (Vec::new(), Some(message))
+                }
+                Some((true, Err(error))) => {
+                    let message = history_read_error("load", &error);
+                    self.status = message.clone();
+                    (Vec::new(), Some(message))
+                }
+                None => {
+                    let message = "The note is no longer open; history is unavailable".to_string();
+                    self.status = message.clone();
+                    (Vec::new(), Some(message))
+                }
+            };
+        self.stash_active_tab();
+        let editor = self.new_tab_editor(window, cx);
+        self.tabs.open(NoteTab {
+            open: None,
+            editor,
+            scroll: ScrollHandle::new(),
+            pdf: None,
+            graph: None,
+            history: None,
+            trash: None,
+            attachment: None,
+            diagram: None,
+            panel: None,
+            foreign: None,
+            view: TabView::History,
+            collapsed: BTreeSet::new(),
+        });
+        self.history = Some(HistoryState {
+            path,
+            source_view,
+            entries,
+            load_error,
+            selected: None,
+            preview: None,
+            preview_error: None,
+        });
+        self.log.event("history", "opened the version history");
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Selects one version: read the file as it was at that commit and show it as a preview (item 1).
+    pub(super) fn select_history_entry(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(history) = self.history.as_mut() else {
+            return;
+        };
+        if index >= history.entries.len() {
+            return;
+        }
+        let commit = history.entries[index].commit.clone();
+        let path = history.path.clone();
+        let (preview, preview_error) =
+            match self.with_session(|s| (s.has_vcs(), s.file_at(&commit, &path))) {
+                Some((true, Ok(Some(bytes)))) => match String::from_utf8(bytes) {
+                    Ok(text) => (Some(text), None),
+                    Err(_) => {
+                        let message = "This version is not valid UTF-8 text".to_string();
+                        self.status = message.clone();
+                        (None, Some(message))
+                    }
+                },
+                Some((true, Ok(None))) => (Some("(this version has no text)".to_string()), None),
+                Some((false, _)) => {
+                    // `file_at` returns None without Git; do not present that as a successful empty preview.
+                    let reason = self
+                        .with_session(|s| s.vcs_unavailable_reason().cloned())
+                        .flatten();
+                    let message = reason
+                        .map(|error| history_read_error("preview", &WorkspaceError::Vcs(error)))
+                        .unwrap_or_else(|| "Git history is unavailable.".to_string());
+                    self.status = message.clone();
+                    (None, Some(message))
+                }
+                Some((true, Err(error))) => {
+                    let message = history_read_error("preview", &error);
+                    self.status = message.clone();
+                    (None, Some(message))
+                }
+                None => {
+                    let message = "The note is no longer open; preview is unavailable".to_string();
+                    self.status = message.clone();
+                    (None, Some(message))
+                }
+            };
+        let succeeded = preview_error.is_none();
+        if let Some(history) = self.history.as_mut() {
+            // A version whose bytes could not be read must not be restorable: restoring would either
+            // transcode invalid bytes or replace a note with an unknown value (REQ-BUF-3, D186).
+            history.selected = if succeeded { Some(index) } else { None };
+            history.preview = preview;
+            history.preview_error = preview_error;
+        }
+        if succeeded {
+            self.log
+                .event("history", &format!("previewed version {index}"));
+        }
+        cx.notify();
+    }
+
+    /// Restores the selected version into the source note as one undoable edit (item 1; REQ-GIT-6).
+    pub(super) fn restore_history(&mut self, cx: &mut Context<Self>) {
+        let Some(history) = self.history.as_ref() else {
+            return;
+        };
+        let Some(index) = history.selected else {
+            self.status = "Select a version before restoring".to_string();
+            cx.notify();
+            return;
+        };
+        if history.load_error.is_some() || history.preview_error.is_some() {
+            self.status = "This version could not be read; it cannot be restored".to_string();
+            cx.notify();
+            return;
+        }
+        let Some(entry) = history.entries.get(index) else {
+            return;
+        };
+        let commit = entry.commit.clone();
+        let view = history.source_view;
+        let result = self.with_session(|s| s.restore(view, &commit));
+        match result {
+            Some(Ok(_)) => {
+                self.status = format!("Restored the version from {}", entry.time);
+                self.log
+                    .event("history", "restored a version in one undoable step");
+            }
+            Some(Err(error)) => {
+                self.status = history_read_error("restore", &error);
+                if !matches!(
+                    error,
+                    WorkspaceError::Vcs(VcsError::OfflinePolicyRefusal(_))
+                ) {
+                    self.log
+                        .event("error", &format!("restore failed: {error:?}"));
+                }
+            }
+            None => {
+                self.status = "The note is no longer open; restore is unavailable".to_string();
+            }
+        }
+        cx.notify();
+    }
+
+    /// The history tab: a list of dated versions on the left and a read-only preview with Restore on the right
+    /// (item 1). Every entry is real data from the VCS, sorted newest first.
+    pub(super) fn history_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let Some(history) = self.history.as_ref() else {
+            return div()
+                .flex_1()
+                .p_6()
+                .child(self.msg("history.none_open"))
+                .into_any_element();
+        };
+        let title = format!(
+            "{} — {}",
+            self.msg("menu.history"),
+            history.path.file_name()
+        );
+        let mut list = div()
+            .id("history-list")
+            .w(px(360.))
+            .h_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .border_r_1()
+            .border_color(rgb(p.border));
+        if let Some(error) = &history.load_error {
+            list = list.child(
+                div()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .text_color(rgb(p.error))
+                    .child(error.clone()),
+            );
+        } else if history.entries.is_empty() {
+            list = list.child(
+                div()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .text_color(rgb(p.muted))
+                    .child(self.msg("history.empty")),
+            );
+        }
+        for (i, entry) in history.entries.iter().enumerate() {
+            let chosen = history.selected == Some(i);
+            let when = entry.time;
+            let summary = entry.summary.clone();
+            let kind = match entry.kind {
+                regolith_markdown_vcs::HistoryKind::Checkpoint => "checkpoint",
+                regolith_markdown_vcs::HistoryKind::Snapshot => "snapshot",
+            };
+            let entry_label = format!("{kind} · {when}: {summary}");
+            list = list.child(
+                div()
+                    .id(format!("history-entry-{i}"))
+                    .role(Role::ListItem)
+                    .aria_label(entry_label)
+                    .aria_selected(chosen)
+                    .px(px(10.))
+                    .py(px(6.))
+                    .border_1()
+                    .border_color(rgb(if chosen { p.accent } else { p.border }))
+                    .cursor_pointer()
+                    .on_click(
+                        cx.listener(move |this, _, _window, cx| this.select_history_entry(i, cx)),
+                    )
+                    .child(format!("{kind} · {when}"))
+                    .child(div().text_color(rgb(p.muted)).child(summary)),
+            );
+        }
+        let preview_failed = history.preview_error.is_some();
+        let preview = history
+            .preview_error
+            .clone()
+            .or_else(|| history.preview.clone())
+            .unwrap_or_else(|| {
+                "Select a version to see what the note said at that point.".to_string()
+            });
+        let selected = history.selected.is_some()
+            && history.preview_error.is_none()
+            && history.load_error.is_none();
+        let detail = div()
+            .id("history-detail")
+            .flex_1()
+            .h_full()
+            .overflow_y_scroll()
+            .p_6()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().text_size(self.metrics.text(3)).child(title))
+            .children(selected.then(|| {
+                div()
+                    .id("history-restore")
+                    .role(Role::Button)
+                    .aria_label(self.msg("history.restore"))
+                    .px(px(12.))
+                    .py(px(6.))
+                    // Wide enough that "Restore this version" stays on one line.
+                    .w(px(180.))
+                    .border_1()
+                    .border_color(rgb(p.accent))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _window, cx| this.restore_history(cx)))
+                    .child(self.msg("history.restore"))
+            }))
+            .child(
+                div()
+                    .p_3()
+                    .border_1()
+                    .border_color(rgb(if preview_failed { p.error } else { p.border }))
+                    .text_color(rgb(if preview_failed { p.error } else { p.text }))
+                    .child(preview),
+            );
+        div()
+            .id("history-pane")
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_row()
+            .child(list)
+            .child(detail)
+            .into_any_element()
+    }
+
+    /// Moves the active note to the recycle bin instead of deleting it (item 8). The bytes are preserved under
+    /// `.regolith/trash/` with the original path and the deletion time; the note file is only removed after the
+    /// copy is safe.
+    pub(super) fn trash_active_note(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.open_ref().map(|o| o.path.clone()) else {
+            self.status = "Open a note to move it to the trash".to_string();
+            cx.notify();
+            return;
+        };
+        let disk = self.vault_root.join(path.as_str());
+        let Ok(bytes) = std::fs::read(&disk) else {
+            self.status = format!("Could not read {}: it may already be gone", path.as_str());
+            cx.notify();
+            return;
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        match crate::trash::trash_file(&self.vault_root, path.as_str(), &bytes, now) {
+            Ok(entry) => {
+                if let Err(e) = std::fs::remove_file(&disk) {
+                    // The copy is in the trash; report the failed unlink rather than losing the note.
+                    self.status = format!("Copied to trash; could not remove the original: {e}");
+                } else {
+                    self.status = format!("Moved {} to the trash", path.as_str());
+                }
+                self.log.event(
+                    "trash",
+                    &format!("trashed {} as {}", path.as_str(), entry.id),
+                );
+                // Show the freshest state in the active pane and in any stashed Trash tab (D179 audit).
+                self.refresh_trash_state();
+            }
+            Err(e) => {
+                self.status = format!("Could not move the note to the trash: {e}");
+                self.log.event("error", &format!("trash failed: {e:?}"));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Refresh the recycle bin in the active pane and in every stashed Trash tab (D179 audit).
+    pub(super) fn refresh_trash_state(&mut self) {
+        let entries = crate::trash::list(&self.vault_root).unwrap_or_default();
+        let refresh = |state: &mut TrashState| {
+            state.entries = entries.clone();
+            state.selected = None;
+        };
+        match self.trash_state.as_mut() {
+            Some(state) => refresh(state),
+            None => {
+                self.trash_state = Some(TrashState {
+                    entries: entries.clone(),
+                    selected: None,
+                });
+            }
+        }
+        for tab in self.tabs.tabs_mut() {
+            if tab.payload.view == TabView::Trash
+                && let Some(state) = tab.payload.trash.as_mut()
+            {
+                refresh(state);
+            }
+        }
+    }
+
+    /// Opens the recycle-bin tab (item 8), listing every trashed note with its age.
+    pub(super) fn open_trash_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab().view == TabView::Trash {
+            // The tab can already be active when a note is trashed from a different view. Refresh
+            // instead of returning: a stale `None` would leave "No trash is open" on screen.
+            self.refresh_trash_state();
+            self.log.event("trash", "refreshed the recycle bin");
+            cx.notify();
+            return;
+        }
+        if self.focus_existing_tab(TabView::Trash, window, cx) {
+            self.refresh_trash_state();
+            cx.notify();
+            return;
+        }
+        self.stash_active_tab();
+        let editor = self.new_tab_editor(window, cx);
+        self.tabs.open(NoteTab {
+            open: None,
+            editor,
+            scroll: ScrollHandle::new(),
+            pdf: None,
+            graph: None,
+            history: None,
+            trash: None,
+            attachment: None,
+            diagram: None,
+            panel: None,
+            foreign: None,
+            view: TabView::Trash,
+            collapsed: BTreeSet::new(),
+        });
+        let entries = crate::trash::list(&self.vault_root).unwrap_or_default();
+        self.trash_state = Some(TrashState {
+            entries,
+            selected: None,
+        });
+        self.log.event("trash", "opened the recycle bin");
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn select_trashed_note(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(state) = self.trash_state.as_mut() {
+            state.selected = Some(index);
+            self.log
+                .event("trash", &format!("selected trashed note {index}"));
+        }
+        cx.notify();
+    }
+
+    /// Restores a trashed note to its original path (item 8).
+    pub(super) fn restore_trashed_note(&mut self, cx: &mut Context<Self>) {
+        let id = self.trash_state.as_ref().and_then(|s| {
+            s.selected
+                .and_then(|i| s.entries.get(i))
+                .map(|e| e.id.clone())
+        });
+        let Some(id) = id else {
+            self.status = "Select a trashed note first".to_string();
+            cx.notify();
+            return;
+        };
+        match crate::trash::restore(&self.vault_root, &id) {
+            Ok(original) => {
+                self.status = format!("Restored {original} from the trash");
+                self.log.event("trash", &format!("restored {original}"));
+                self.trash_state = Some(TrashState {
+                    entries: crate::trash::list(&self.vault_root).unwrap_or_default(),
+                    selected: None,
+                });
+            }
+            Err(e) => self.status = format!("Could not restore from the trash: {e}"),
+        }
+        cx.notify();
+    }
+
+    /// Deletes a trashed note permanently (item 8).
+    pub(super) fn purge_trashed_note(&mut self, cx: &mut Context<Self>) {
+        let id = self.trash_state.as_ref().and_then(|s| {
+            s.selected
+                .and_then(|i| s.entries.get(i))
+                .map(|e| e.id.clone())
+        });
+        let Some(id) = id else {
+            self.status = "Select a trashed note first".to_string();
+            cx.notify();
+            return;
+        };
+        match crate::trash::purge(&self.vault_root, &id) {
+            Ok(()) => {
+                self.status = "Deleted the note permanently".to_string();
+                self.log.event("trash", "permanently deleted a note");
+                self.trash_state = Some(TrashState {
+                    entries: crate::trash::list(&self.vault_root).unwrap_or_default(),
+                    selected: None,
+                });
+            }
+            Err(e) => self.status = format!("Could not delete permanently: {e}"),
+        }
+        cx.notify();
+    }
+
+    /// The Trash tab: a list of trashed notes with their deletion time and Restore / Delete forever actions.
+    pub(super) fn trash_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let Some(state) = self.trash_state.as_ref() else {
+            return div()
+                .flex_1()
+                .p_6()
+                .child(self.msg("trash.none_open"))
+                .into_any_element();
+        };
+        let mut list = div()
+            .id("trash-list")
+            .w(px(420.))
+            .h_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .border_r_1()
+            .border_color(rgb(p.border));
+        if state.entries.is_empty() {
+            list = list.child(
+                div()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .text_color(rgb(p.muted))
+                    .child(self.msg("trash.empty")),
+            );
+        }
+        for (i, entry) in state.entries.iter().enumerate() {
+            let chosen = state.selected == Some(i);
+            let original = entry.original.clone();
+            let when = entry.deleted_at;
+            let deleted = self.msgf("trash.deleted_at", &[("when", &when.to_string())]);
+            list = list.child(
+                div()
+                    .id(format!("trash-entry-{i}"))
+                    .role(Role::ListItem)
+                    .aria_label(format!("{original}: {deleted}"))
+                    .aria_selected(chosen)
+                    .px(px(10.))
+                    .py(px(6.))
+                    .border_1()
+                    .border_color(rgb(if chosen { p.accent } else { p.border }))
+                    .cursor_pointer()
+                    .on_click(
+                        cx.listener(move |this, _, _window, cx| this.select_trashed_note(i, cx)),
+                    )
+                    .child(original)
+                    .child(div().text_color(rgb(p.muted)).child(deleted)),
+            );
+        }
+        let has_selection = state.selected.is_some();
+        let detail = div()
+            .id("trash-detail")
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_6()
+            .child(
+                div()
+                    .text_size(self.metrics.text(3))
+                    .child(self.msg("menu.trash")),
+            )
+            .child(
+                div()
+                    .id("trash-restore")
+                    .role(Role::Button)
+                    .aria_label(self.msg("trash.restore"))
+                    .px(px(12.))
+                    .py(px(6.))
+                    .w(px(180.))
+                    .border_1()
+                    .border_color(rgb(if has_selection { p.accent } else { p.border }))
+                    .cursor_pointer()
+                    .on_click(
+                        cx.listener(move |this, _, _window, cx| this.restore_trashed_note(cx)),
+                    )
+                    .child(self.msg("trash.restore")),
+            )
+            .child(
+                div()
+                    .id("trash-purge")
+                    .role(Role::Button)
+                    .aria_label(self.msg("trash.delete_forever"))
+                    .px(px(12.))
+                    .py(px(6.))
+                    .w(px(180.))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _window, cx| this.purge_trashed_note(cx)))
+                    .child(self.msg("trash.delete_forever")),
+            );
+        div()
+            .id("trash-pane")
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_row()
+            .child(list)
+            .child(detail)
+            .into_any_element()
+    }
+}

@@ -29,6 +29,15 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WINDOW = "crates/app-ui/src/window.rs"
+
+WINDOW_DIR = "crates/app-ui/src/window"
+
+
+def window_source(root: pathlib.Path = ROOT) -> str:
+    """The whole window module: its head file and every child in `src/window/` (D247)."""
+    paths = [root / WINDOW, *sorted((root / WINDOW_DIR).glob("*.rs"))]
+    return "".join(path.read_text(encoding="utf-8") for path in paths)
+
 SCENARIOS = "scripts/x11_capture.py"
 RUST_SUITE = "crates/app-ui/tests/x11_capture.rs"
 
@@ -255,7 +264,7 @@ def _has_mouse_handler(lines: list[str], start: int, indent: int) -> bool:
 
 def control_ids(root: pathlib.Path = ROOT) -> list[str]:
     """Every clickable or pressable control id in the window source, as sorted unique names."""
-    text = (root / WINDOW).read_text(encoding="utf-8")
+    text = window_source(root)
     lines = text.splitlines()
     found: set[str] = set()
     for i, line in enumerate(lines):
