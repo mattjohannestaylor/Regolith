@@ -6,6 +6,38 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D234 (agent, 2026-12-04: real-window input delivery): the window acknowledges every
+  press it receives, and the XTEST harness waits for that receipt instead of repeating an input it
+  could not see.
+  - **Why**: two gate failures had one shape: the harness judged an input lost while the app had
+    only dispatched it late, and the repeat toggled the control back. `Logs/20261204-192348` shows
+    `click menu File` twice 1 ms apart (the retry and the late original processed together), which
+    closed the File menu, so Print never opened. `Logs/20261204-192840` (two shards) shows
+    `monthly` sent `ctrl+alt+shift+m` with no `resolved` line at all: that key was never delivered
+    and the pixel/log guessing had no way to tell it from a late one. Reducing the shard count
+    removed neither failure.
+  - **Receipts**: the root view's pointer handlers log `pointer  down left at x,y` (and right),
+    and `App::observe_keystrokes` in `run_window` already logs `resolved <chord> -> <action>` for
+    every resolved key, bound shortcuts included. `scripts/x11_capture.py` now polls, for up to
+    6 s, for anything new in the app log or a pixel change around the pointer before it calls a
+    click lost; a key is resent only when its `resolved` line never appears (a bound shortcut
+    reaches the observer but not the element key handler). The old `click_is_silent` one-shot
+    guess is gone. A click named `refocus…`/`focus-editor` only moves keyboard focus inside the
+    editor and can leave both signals identical, so it settles instead of paying the window.
+  - **Portal actions**: after a chooser maps, the pointer and keyboard belong to the portal's
+    process, which writes nothing to the app log; those actions fall back to a settle instead of
+    waiting for a receipt that cannot exist. The chooser waits are 30 s, and the theme picker now
+    waits for `theme    loaded` rather than a fixed two seconds, because the answer arrives over
+    D-Bus and the batch teardown can beat a sleep (`Logs/20261204-194304`).
+  - **Evidence**: `Logs/20261204-194248` — the `print` scenario alone passes in 7.0 s, with
+    `file-menu-print` and `file-print` each acknowledged in 0.31 s, the portal dialog focused and
+    the PDF written. `Logs/20261204-193944` — `monthly` alone logs exactly one
+    `monthly opened Monthly/2026-12.md`, with `resolved ctrl-alt-shift-m` and no repeat.
+    `Logs/20261204-195142` — `context-actions` fell from 51.3 s to 14.4 s once a context row's own
+    `click context …` line counted as delivery.
+  - **Not weakened**: no scenario, coordinate or assertion changed; only how the harness decides a
+    press was lost.
+
 - Decision D233 (agent, 2026-12-04: `PROGRESS.md` item 6, one theme): the token file now carries
   radius and motion next to colour, type and spacing, and the same values reach both the hand-built
   surfaces and GPUI Kit.

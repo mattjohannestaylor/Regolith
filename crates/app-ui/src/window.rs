@@ -12419,6 +12419,8 @@ impl RootView {
                 .mx_auto()
                 .px(px(24.))
                 .py(px(16.))
+                // The note body keeps its own reading size; the chrome around it takes the
+                // theme's type scale (D233).
                 .text_size(px(16.))
                 .text_color(rgb(p.text))
                 .child(tab.editor.clone())
@@ -13314,6 +13316,8 @@ impl Render for RootView {
                     .mx_auto()
                     .px(px(24.))
                     .py(px(16.))
+                    // The note body keeps its own reading size; the chrome around it takes the
+                    // theme's type scale (D233).
                     .text_size(px(16.))
                     .text_color(rgb(p.text))
                     .child(self.editor()),
@@ -13502,16 +13506,35 @@ impl Render for RootView {
         let root = div()
             .key_context("Root")
             .track_focus(&self.focus)
+            // D234: the window acknowledges every press it receives, so the real-window harness can
+            // wait for the input to arrive instead of guessing and repeating a click that was only
+            // late (a repeat toggles a menu shut). Coordinates identify a double delivery.
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, _window, _cx| {
+                cx.listener(|this, ev: &MouseDownEvent, _window, _cx| {
                     this.input_at.set(Some(Instant::now()));
+                    this.log.event(
+                        "pointer",
+                        &format!(
+                            "down left at {:.0},{:.0}",
+                            ev.position.x.as_f32(),
+                            ev.position.y.as_f32()
+                        ),
+                    );
                 }),
             )
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, _: &MouseDownEvent, _window, _cx| {
+                cx.listener(|this, ev: &MouseDownEvent, _window, _cx| {
                     this.input_at.set(Some(Instant::now()));
+                    this.log.event(
+                        "pointer",
+                        &format!(
+                            "down right at {:.0},{:.0}",
+                            ev.position.x.as_f32(),
+                            ev.position.y.as_f32()
+                        ),
+                    );
                 }),
             )
             .on_mouse_up(

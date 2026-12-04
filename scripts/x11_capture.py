@@ -150,6 +150,60 @@ def log_size(app_log: pathlib.Path) -> int:
     return sum(entry.stat().st_size for entry in app_log.glob("*.log")) if app_log.is_dir() else 0
 
 
+def log_count(app_log: pathlib.Path, needle: str) -> int:
+    """How many times the app has written `needle`. Every key the app resolves is logged as
+    `resolved <chord> -> <action>` (D234), so this is the delivery receipt a key waits for."""
+    total = 0
+    if app_log.is_dir():
+        for entry in app_log.glob("*.log"):
+            try:
+                total += entry.read_text(encoding="utf-8", errors="replace").count(needle)
+            except OSError:
+                pass
+    return total
+
+
+def wait_effect(
+    app_log: pathlib.Path,
+    before_bytes: int,
+    probe_before: pathlib.Path,
+    probe,
+    probe_after: pathlib.Path,
+    timeout: float,
+) -> bool:
+    """Wait until the app has written anything new or the pixels around the pointer changed. A
+    click the app received but does not log (a caret move) shows as a pixel change; one it logs
+    shows as a line. Polling both for longer than the worst measured dispatch gap stops a late
+    click from being repeated, which toggles a menu shut (D234)."""
+    deadline = time.monotonic() + timeout
+    next_probe = time.monotonic() + 0.1
+    while time.monotonic() < deadline:
+        check_deadline()
+        if log_size(app_log) != before_bytes:
+            return True
+        if probe_before.is_file() and time.monotonic() >= next_probe:
+            if probe(probe_after) and pixels_differ(probe_before, probe_after):
+                probe_after.unlink(missing_ok=True)
+                return True
+            probe_after.unlink(missing_ok=True)
+            next_probe = time.monotonic() + 0.75
+        time.sleep(0.05)
+    return log_size(app_log) != before_bytes
+
+
+def wait_input(app_log: pathlib.Path, needle: str, seen: int, timeout: float) -> bool:
+    """Wait until the app has logged one more `needle` than `seen`, within `timeout`. A busy event
+    loop can dispatch a press seconds after XTEST sent it; repeating the press before the app has
+    acknowledged it toggles a menu shut (D233 ran into this under four parallel shards)."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        check_deadline()
+        if log_count(app_log, needle) > seen:
+            return True
+        time.sleep(0.1)
+    return log_count(app_log, needle) > seen
+
+
 def app_ready(app_log: pathlib.Path) -> bool:
     """The app has opened a note and can answer clicks. Xwayland maps a window before GPUI paints
     its first frame; clicks and captures in that gap are swallowed and leave a black PNG (D193)."""
@@ -171,6 +225,8 @@ def focus_app(run, xdotool: str, pid: int) -> None:
     if found:
         run([xdotool, "windowactivate", "--sync", found[-1]])
         run([xdotool, "windowfocus", "--sync", found[-1]])
+        # Xwayland reports the focus before GPUI has handled it; a key sent in that gap is lost.
+        time.sleep(0.15 * PACE)
 
 
 def wait_window_gone(run, xdotool: str, pid: int, timeout: float = 3.0) -> None:
@@ -197,12 +253,6 @@ def click_probe_region(x: int, y: int, width: int, height: int, side: int = 360)
     left = max(0, min(x - 20, width - side))
     top = max(0, min(y - 20, height - side))
     return f"{left},{top} {side}x{side}"
-
-
-def click_is_silent(verb: str, log_grew: bool, screen_changed: bool) -> bool:
-    """Only a left click that left no trace at all may be repeated. Retrying one that already
-    toggled a menu shut is the bug this guards against."""
-    return verb == "click" and not log_grew and not screen_changed
 
 
 def pixels_differ(before: pathlib.Path, after: pathlib.Path) -> bool:
@@ -917,7 +967,7 @@ SCENARIOS: dict[str, list[str]] = {
     "vault-portal": [
         "click:289,41=vault-menu-open-row",
         "click:362,69=vault-open-row-click",
-        "waitwin:vault-open-dialog|15",
+        "waitwin:vault-open-dialog|30",
         "click:100,58=open-home",
         "key:ctrl+l=open-location",
         "type:{dest}/open-vault=open-typed",
@@ -926,7 +976,7 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:2=opened-another-vault",
         "click:289,41=vault-menu-new-row",
         "click:362,105=vault-new-row-click",
-        "waitwin:vault-new-dialog|15",
+        "waitwin:vault-new-dialog|30",
         "click:100,58=new-home",
         "key:ctrl+l=new-location",
         "type:{dest}/new-vault=new-typed",
@@ -947,12 +997,14 @@ SCENARIOS: dict[str, list[str]] = {
         "key:ctrl+alt+s=settings-page",
         "wait:1=settings-open",
         "click:373,326=load-theme",
-        "waitwin:theme-dialog|15",
+        "waitwin:theme-dialog|30",
         "click:100,58=theme-home",
         "key:ctrl+l=theme-location",
         "type:{dest}/paper.toml=theme-typed",
         "key:Return=theme-chosen",
-        "wait:2=theme-loaded",
+        # The portal's answer comes back over D-Bus and the app then reads the file; under a loaded
+        # batch two seconds was not enough and the teardown removed the window first (D234).
+        "waitlog:theme    loaded |15=theme-loaded",
     ],
     # The merge-conflict bar (REQ-VLT-5). The harness types into the note, then writes the file on
     # disk from outside; the watcher reloads it and the document goes into conflict three times so
@@ -996,13 +1048,13 @@ SCENARIOS: dict[str, list[str]] = {
     "print": [
         "click:38,41=file-menu-print",
         "click:78,142=file-print",
-        "waitwin:portal-dialog|15",
+        "waitwin:portal-dialog|30",
         "click:100,58=home",
         "key:ctrl+l=location",
         "type:{dest}/=destination-typed",
         "key:Return=navigate",
         "click:1143,694=select-folder",
-        "wait:3=printed",
+        "waitlog:print    wrote |30=printed",
     ],
     # D139: a note's ctrl-c must reach the editor, not the PDF action. xdotool's key syntax uses
     # `+` between modifiers; `ctrl-shift+z` is the redo binding in editor-engine.
@@ -1232,9 +1284,9 @@ SCENARIOS: dict[str, list[str]] = {
     # D149: cycle live preview -> plain source -> read-only.
     "reading-mode": [
         "key:ctrl+alt+m=source-mode",
-        "wait:1=source-shown",
+        "waitlog:mode     Source|10=source-shown",
         "key:ctrl+alt+m=reading-mode",
-        "wait:1=reading-shown",
+        "waitlog:mode     Reading|10=reading-shown",
     ],
     # Mermaid fence drawn as a vector card in the editor (item 20).
     "diagram": [
@@ -1941,6 +1993,10 @@ def run_capture_locked(args) -> dict:
                         probe.unlink(missing_ok=True)
                         timing("app_ready", time.perf_counter() - ready_started)
                         shot("00-before")
+                        # Once a chooser maps, the pointer and keyboard are the portal's: its
+                        # process writes nothing to the app log, so the delivery receipt below
+                        # does not apply and those actions fall back to a settle (D234).
+                        in_portal = False
                         for action in actions:
                             verb = action[0]
                             action_started = time.perf_counter()
@@ -1950,7 +2006,6 @@ def run_capture_locked(args) -> dict:
                                 # xdotool's one-shot click can collapse both edges under load in
                                 # Xwayland; keep them separate and observable (D181 harness fix).
                                 button = "3" if verb == "clickright" else "1"
-                                before = log_size(app_log)
                                 width, height = (int(v) for v in SIZE.split())
                                 geometry = click_probe_region(x, y, width, height)
                                 probe_before = out / "_click-before.ppm"
@@ -1963,15 +2018,37 @@ def run_capture_locked(args) -> dict:
                                     ])
                                     return result.returncode == 0 and path.is_file()
 
+                                before_bytes = log_size(app_log)
                                 probe(probe_before)
                                 run([xdotool, "mousedown", button])
                                 time.sleep(0.1)
                                 run([xdotool, "mouseup", button])
-                                # Give the event loop a beat to dispatch and paint before deciding a
-                                # click was lost; reading the log and pixels too early made a
-                                # delivered menu click look silent, and the retry toggled it shut.
-                                time.sleep(0.15 * PACE)
-                                settle_app(app_log)
+                                # A click that only moves the keyboard focus inside the editor
+                                # changes neither the log nor necessarily a pixel; naming it here
+                                # keeps it from paying the full delivery window.
+                                focus_only = name.startswith(("refocus", "focus-editor"))
+                                if in_portal or focus_only:
+                                    settle_app(app_log)
+                                else:
+                                    # D234: a press that is merely late must not be repeated: a
+                                    # second click toggles a menu shut, and that is how the
+                                    # `print` scenario lost its File menu. Only a press that left
+                                    # no trace at all is resent.
+                                    if not wait_effect(
+                                        app_log, before_bytes, probe_before, probe,
+                                        probe_after, 6.0,
+                                    ):
+                                        print("retrying lost click:", name, flush=True)
+                                        focus_app(run, xdotool, process.pid)
+                                        move(x, y)
+                                        run([xdotool, "mousedown", button])
+                                        time.sleep(0.1)
+                                        run([xdotool, "mouseup", button])
+                                        wait_effect(
+                                            app_log, before_bytes, probe_before, probe,
+                                            probe_after, 6.0,
+                                        )
+                                    settle_app(app_log)
                                 # D224: a right-click's popup paints a frame or two later, and at
                                 # the batch pace the next row click used to arrive before it was
                                 # there (one menu click went nowhere). Wait for the popup to
@@ -1984,35 +2061,6 @@ def run_capture_locked(args) -> dict:
                                         ):
                                             break
                                         time.sleep(0.1)
-                                    probe_after.unlink(missing_ok=True)
-                                # A right-click opens a menu but logs nothing, so "silent" is its
-                                # normal state: it is never retried because a second click would
-                                # toggle the menu shut. A left click is retried only when neither
-                                # the log nor the pixels around the pointer changed (D192, D198).
-                                for attempt in range(2):
-                                    # Re-read both signals on every attempt: the first probe can be
-                                    # taken before the app has painted, and reusing that stale
-                                    # picture is what caused a false retry.
-                                    grew = log_size(app_log) != before
-                                    changed = probe(probe_after) and pixels_differ(
-                                        probe_before, probe_after
-                                    )
-                                    probe_after.unlink(missing_ok=True)
-                                    if not click_is_silent(verb, grew, changed):
-                                        break
-                                    if attempt == 0:
-                                        # The UI thread can still be busy with the previous
-                                        # action; retrying a click that is merely late toggles a
-                                        # menu shut (seen in menu-rows-final on 2026-12-03).
-                                        time.sleep(0.5 * PACE)
-                                        settle_app(app_log)
-                                        continue
-                                    print("retrying silent click:", name, flush=True)
-                                    move(x, y)
-                                    run([xdotool, "mousedown", button])
-                                    time.sleep(0.1)
-                                    run([xdotool, "mouseup", button])
-                                    settle_app(app_log)
                                 probe_before.unlink(missing_ok=True)
                                 probe_after.unlink(missing_ok=True)
                             elif verb == "drag":
@@ -2020,6 +2068,9 @@ def run_capture_locked(args) -> dict:
                                 move(x1, y1)
                                 run([xdotool, "mousedown", "1"])
                                 time.sleep(0.15)
+                                # The press handler logs (tear-off, divider, canvas); let it run
+                                # before the motion, or a busy UI thread sees no drag at all.
+                                settle_app(app_log, timeout=1.5)
                                 move((x1 + x2) // 2, (y1 + y2) // 2)
                                 move(x2, y2)
                                 time.sleep(0.15)
@@ -2032,8 +2083,22 @@ def run_capture_locked(args) -> dict:
                                 settle_app(app_log)
                             elif verb == "key":
                                 _, name, chord = action
+                                # D234: the window logs every keystroke it receives, on arrival.
+                                # A key that is merely late must not be pressed twice: several
+                                # bindings toggle a mode. Only a key the app never received is
+                                # sent again, after the focus is put back on the window.
+                                seen = log_count(app_log, "resolved ")
                                 run([xdotool, "key", chord])
-                                settle_app(app_log)
+                                if in_portal:
+                                    # This key went to the portal; it has no app receipt.
+                                    settle_app(app_log, timeout=2.0)
+                                else:
+                                    if not wait_input(app_log, "resolved ", seen, 6.0):
+                                        print("retrying lost key:", name, flush=True)
+                                        focus_app(run, xdotool, process.pid)
+                                        run([xdotool, "key", chord])
+                                        wait_input(app_log, "resolved ", seen, 6.0)
+                                    settle_app(app_log, timeout=2.0)
                                 if chord == "ctrl+alt+p" and gtk_portal_pid:
                                     # The GTK portal can miss the first FileChooser request right after it
                                     # registers. Check that it actually mapped a window before typing a path
@@ -2041,10 +2106,10 @@ def run_capture_locked(args) -> dict:
                                     def dialog_up():
                                         found = run([xdotool, "search", "--pid", str(gtk_portal_pid)])
                                         return bool(found.stdout.strip())
-                                    if not wayland.wait_for(dialog_up, 10, "the portal dialog"):
+                                    if not wayland.wait_for(dialog_up, 20, "the portal dialog"):
                                         print("portal dialog did not map; pressing Print again", flush=True)
                                         run([xdotool, "key", chord])
-                                        wayland.wait_for(dialog_up, 10, "the portal dialog after retry")
+                                        wayland.wait_for(dialog_up, 20, "the portal dialog after retry")
                                 if chord == "ctrl+c" and xclip:
                                     def read_clipboard() -> str:
                                         deadline = time.monotonic() + 1.0
@@ -2068,8 +2133,15 @@ def run_capture_locked(args) -> dict:
                                     print("clipboard:", repr(contents), flush=True)
                             elif verb == "type":
                                 _, name, text = action
+                                seen = log_count(app_log, "resolved ")
                                 run([xdotool, "type", "--delay", "60", text])
-                                settle_app(app_log)
+                                if in_portal:
+                                    # The portal's entry field is not in the app log.
+                                    settle_app(app_log)
+                                else:
+                                    # Typed characters are keystrokes too; the app logs each one.
+                                    wait_input(app_log, "resolved ", seen, 6.0)
+                                    settle_app(app_log)
                             elif verb == "write":
                                 # An external write while the app is open: the watcher reloads the note
                                 # and the document goes into conflict (REQ-VLT-5).
@@ -2087,6 +2159,7 @@ def run_capture_locked(args) -> dict:
                                 # the map, and the next `ctrl+l` then reaches the app instead of the
                                 # chooser (the theme-portal failure in the 20261204-163903 gate).
                                 _, name, seconds = action
+                                in_portal = True
                                 if gtk_portal_pid:
                                     def dialog_windows() -> list[str]:
                                         found = run([xdotool, "search", "--onlyvisible",
