@@ -2,7 +2,8 @@
 """REQ-QC-4: every control in the window that takes a mouse press is tied to a real mouse action.
 
 `window.rs` builds the window from elements whose `.id(...)` names the control. This script reads
-those ids out of the source (plus the ids the image toolbar passes to its `button` helper), and
+those ids out of the source (plus the ids passed to a builder helper: the image toolbar's `button`,
+and the shared component layer's `kit_action_button`, `kit_header_button` and `kit_radio_row`), and
 requires every one of them to be either
 
   * clicked by a named XTEST scenario, with an app-log marker that the Rust suite asserts, or
@@ -272,6 +273,16 @@ def control_ids(root: pathlib.Path = ROOT) -> list[str]:
             found.add(name)
     # The image toolbar builds its buttons with `button("img-...", ..)`; read those call sites.
     for match in re.finditer(r'button\(\s*\n?\s*"([^"]+)"', text):
+        found.add(match.group(1))
+    # Settings actions are built by `kit_action_button("settings-...", ..)`, whose id is a parameter
+    # in the helper (D232); read those call sites like the image toolbar's.
+    for match in re.finditer(r'kit_action_button\(\s*\n?\s*"([^"]+)"', text):
+        found.add(match.group(1))
+    # Header actions are built by `kit_header_button("...-button", ..)`, same idea.
+    for match in re.finditer(r'kit_header_button\(\s*\n?\s*"([^"]+)"', text):
+        found.add(match.group(1))
+    # Exclusive rows are built by `kit_radio_row(("settings-...", i), ..)`, same idea.
+    for match in re.finditer(r'kit_radio_row\(\s*\n?\s*\("([^"]+)"', text):
         found.add(match.group(1))
     # The default accent and the PDF edit buttons are built by helpers whose id is a parameter
     # (`pdf_edit_button`, `pdf_cluster_chevron`); their call sites use these literals.

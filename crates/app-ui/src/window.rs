@@ -345,6 +345,115 @@ fn token(theme: &Theme, name: &str) -> u32 {
         .unwrap_or(0x80_80_80)
 }
 
+/// D232: a Settings action drawn by the shared component layer, in the app's own tokens rather than
+/// the library's defaults. The id is the constructor id, which is the element id the control
+/// inventory reports, and the tooltip is the app's measured native one (`InteractiveElement`) because
+/// the kit's own tooltip overlay needs a `gpui_component::Root` this window does not mount.
+#[derive(Clone, Copy)]
+struct KitActionStyle {
+    palette: Palette,
+    pad: (f32, f32),
+}
+
+fn kit_action_button(
+    id: &'static str,
+    label: String,
+    style: KitActionStyle,
+    cx: &App,
+    on_hover: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    tip: Option<impl Fn(&mut Window, &mut App) -> AnyView + 'static>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    use gpui_kit::component::button::{
+        Button as KitButton, ButtonCustomVariant, ButtonRounded, ButtonVariants as _,
+    };
+    let (p, pad) = (style.palette, style.pad);
+    let mut button = KitButton::new(id)
+        .label(label)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(rgb(p.border).into())
+                .foreground(rgb(p.text).into())
+                .hover(rgb(p.accent_fill).into())
+                .active(rgb(p.accent_fill).into()),
+        )
+        .rounded(ButtonRounded::None)
+        .px(px(pad.0))
+        .py(px(pad.1))
+        .on_hover(on_hover)
+        .on_click(on_click);
+    // `Button::tooltip` takes text and routes through the kit overlay; this is GPUI's native
+    // tooltip, attached to the button's interactivity (the same seam `div().tooltip` uses).
+    if let Some(tip) = tip {
+        button.interactivity().tooltip(tip);
+    }
+    button
+}
+
+/// D232: a header action (Appearance, Graph, Save) on the shared component layer. `selected` paints
+/// the toggled appearance/graph state; `accent` is the always-filled Save action; the hover tint is
+/// the deeper accent D213 uses so the cream label stays above 7:1.
+fn kit_header_button(
+    id: &'static str,
+    label: String,
+    selected: bool,
+    accent: bool,
+    p: Palette,
+    cx: &App,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    use gpui_kit::component::button::{
+        Button as KitButton, ButtonCustomVariant, ButtonRounded, ButtonVariants as _,
+    };
+    let filled = selected || accent;
+    KitButton::new(id)
+        .label(label)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(rgb(if filled { p.accent } else { p.border }).into())
+                .foreground(rgb(if filled { p.on_accent } else { p.text }).into())
+                .hover(
+                    rgb(if filled {
+                        mix(p.accent, p.background, 0.5)
+                    } else {
+                        p.accent_fill
+                    })
+                    .into(),
+                )
+                .active(rgb(p.accent_fill).into()),
+        )
+        .rounded(ButtonRounded::None)
+        .px(px(10.))
+        .py(px(2.))
+        .on_click(on_click)
+}
+
+/// D232: an exclusive Settings choice drawn by the shared component layer. A kit `Radio` announces
+/// its role and checked state to assistive technology and keeps the label left-aligned at any width;
+/// the app's native tooltip is attached to its interactivity, as on the kit buttons.
+fn kit_radio_row(
+    id: impl Into<gpui::ElementId>,
+    label: String,
+    checked: bool,
+    on_hover: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    tip: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    use gpui_kit::component::radio::Radio;
+    let row = Radio::new(id)
+        .label(label)
+        .checked(checked)
+        .whitespace_nowrap()
+        .w(px(240.))
+        .on_hover(on_hover);
+    // The radio's own `on_click` only fires when the checked state changes, so clicking the chosen
+    // row would log nothing; the app applies every click (and the inventory proves each control),
+    // and the checked state still comes from the application on the next render.
+    let mut row = StatefulInteractiveElement::on_click(row, on_click);
+    row.interactivity().tooltip(tip);
+    row
+}
+
 /// D209/A.3: map Regolith's palette into GPUI Kit's semantic theme, so every kit component draws in the
 /// application's colours instead of the library's defaults. Only the tokens the app actually has are set;
 /// the rest keep the kit defaults.
@@ -3916,13 +4025,13 @@ impl RootView {
             .gap_4()
             .child(div().text_size(px(22.)).child(self.msg("settings.title")));
 
-        // D232: the first Settings group moves onto the shared component seam. The group shell is
-        // GPUI Kit's `GroupBox`, drawn in Regolith's palette by `sync_kit_theme`; the buttons stay
-        // the app's own for now. Kit controls take their id in the constructor and their handlers
-        // only exist on the unconsumed value, while `scripts/inventory_controls.py` (and the XTEST
-        // coverage) needs `.id(..)` followed by `.on_click(..)` on the same element; kit tooltips
-        // also route through a `gpui_component::Root`, which this window does not use. Both are
-        // resolved in item 5, before the controls migrate.
+        // D232: the Settings page is on the shared component seam. The group is GPUI Kit's
+        // `GroupBox`; its actions are `kit_action_button`; the exclusive rows below are
+        // `kit_radio_row`. All of them take the constructor id, which the control inventory reads
+        // from the helper call sites, and carry the app's native measured tooltip, attached to the
+        // element's interactivity (the kit's own tooltip overlay would need a `gpui_component::Root`
+        // this window does not mount). Regolith's palette reaches them through `sync_kit_theme` and
+        // the explicit `KitActionStyle` colours.
         use gpui_kit::component::group_box::{GroupBox, GroupBoxVariants as _};
         let summary = self.appearance_summary();
         let (load_hover, load_tip) =
@@ -3949,44 +4058,32 @@ impl RootView {
                             .flex()
                             .flex_row()
                             .gap_2()
-                            .child(
-                                div()
-                                    .id("settings-load-theme")
-                                    .px(px(10.))
-                                    .py(px(4.))
-                                    .border_1()
-                                    .border_color(rgb(p.border))
-                                    .text_color(rgb(p.text))
-                                    .cursor_pointer()
-                                    .hover(|h| {
-                                        h.bg(rgb(p.accent_fill)).text_color(rgb(p.on_accent))
-                                    })
-                                    .on_hover(load_hover)
-                                    .tooltip(load_tip)
-                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                        this.load_theme_file(window, cx);
-                                    }))
-                                    .child(self.msg("settings.load_theme")),
-                            )
-                            .child(
-                                div()
-                                    .id("settings-reset-theme")
-                                    .px(px(10.))
-                                    .py(px(4.))
-                                    .border_1()
-                                    .border_color(rgb(p.border))
-                                    .text_color(rgb(p.text))
-                                    .cursor_pointer()
-                                    .hover(|h| {
-                                        h.bg(rgb(p.accent_fill)).text_color(rgb(p.on_accent))
-                                    })
-                                    .on_hover(reset_hover)
-                                    .tooltip(reset_tip)
-                                    .on_click(
-                                        cx.listener(|this, _, _window, cx| this.reset_theme(cx)),
-                                    )
-                                    .child(self.msg("settings.reset_theme")),
-                            ),
+                            .child(kit_action_button(
+                                "settings-load-theme",
+                                self.msg("settings.load_theme"),
+                                KitActionStyle {
+                                    palette: p,
+                                    pad: (10., 4.),
+                                },
+                                cx,
+                                load_hover,
+                                Some(load_tip),
+                                cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.load_theme_file(window, cx);
+                                }),
+                            ))
+                            .child(kit_action_button(
+                                "settings-reset-theme",
+                                self.msg("settings.reset_theme"),
+                                KitActionStyle {
+                                    palette: p,
+                                    pad: (10., 4.),
+                                },
+                                cx,
+                                reset_hover,
+                                Some(reset_tip),
+                                cx.listener(|this, _, _window, cx| this.reset_theme(cx)),
+                            )),
                     ),
             );
         page = page.child(appearance);
@@ -4000,33 +4097,26 @@ impl RootView {
             let chosen = self.autosave_ms == ms;
             let label = format!("Autosave after {ms} ms");
             let (hover, tip) = self.help_tip(&format!("settings-autosave-{i}"), label.clone(), p);
-            editor_section = editor_section.child(
-                div()
-                    .id(("settings-autosave", i))
-                    .on_hover(hover)
-                    .tooltip(tip)
-                    .px(px(10.))
-                    .py(px(4.))
-                    .w(px(240.))
-                    .whitespace_nowrap()
-                    .border_1()
-                    .border_color(rgb(if chosen { p.accent } else { p.border }))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _window, cx| {
-                        match crate::themepref::set_autosave_ms(ms) {
-                            Ok(()) => {
-                                this.autosave_ms = ms;
-                                this.status = format!("Autosave set to {ms} ms");
-                            }
-                            Err(reason) => {
-                                this.status = format!("Could not save the setting: {reason}")
-                            }
+            editor_section = editor_section.child(kit_radio_row(
+                ("settings-autosave", i),
+                label,
+                chosen,
+                hover,
+                tip,
+                cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    match crate::themepref::set_autosave_ms(ms) {
+                        Ok(()) => {
+                            this.autosave_ms = ms;
+                            this.status = format!("Autosave set to {ms} ms");
                         }
-                        this.log.event("settings", &format!("autosave {ms} ms"));
-                        cx.notify();
-                    }))
-                    .child(label),
-            );
+                        Err(reason) => {
+                            this.status = format!("Could not save the setting: {reason}")
+                        }
+                    }
+                    this.log.event("settings", &format!("autosave {ms} ms"));
+                    cx.notify();
+                }),
+            ));
         }
         page = page.child(editor_section);
 
@@ -4084,50 +4174,43 @@ impl RootView {
                 format!("{} {label}", self.msg("settings.trash_retention")),
                 p,
             );
-            vault_section = vault_section.child(
-                div()
-                    .id(("settings-trash-ttl", i))
-                    .on_hover(hover)
-                    .tooltip(tip)
-                    .px(px(10.))
-                    .py(px(4.))
-                    .w(px(240.))
-                    .whitespace_nowrap()
-                    .border_1()
-                    .border_color(rgb(if chosen { p.accent } else { p.border }))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _window, cx| {
-                        match crate::themepref::set_trash_ttl_secs(secs) {
-                            Ok(()) => {
-                                this.status = format!("Deleted notes now kept for {label}");
-                                this.log
-                                    .event("settings", &format!("trash retention {label}"));
-                                // Purge anything that is now past the new retention period.
-                                let now = std::time::SystemTime::now()
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .map(|d| d.as_secs() as i64)
-                                    .unwrap_or(0);
-                                match crate::trash::purge_expired(&this.vault_root, now, secs) {
-                                    Ok(removed) if !removed.is_empty() => {
-                                        this.log.event(
-                                            "trash",
-                                            &format!("timer purged {} notes", removed.len()),
-                                        );
-                                    }
-                                    Ok(_) => {}
-                                    Err(e) => {
-                                        this.log.event("error", &format!("trash purge failed: {e}"))
-                                    }
+            vault_section = vault_section.child(kit_radio_row(
+                ("settings-trash-ttl", i),
+                text,
+                chosen,
+                hover,
+                tip,
+                cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    match crate::themepref::set_trash_ttl_secs(secs) {
+                        Ok(()) => {
+                            this.status = format!("Deleted notes now kept for {label}");
+                            this.log
+                                .event("settings", &format!("trash retention {label}"));
+                            // Purge anything that is now past the new retention period.
+                            let now = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_secs() as i64)
+                                .unwrap_or(0);
+                            match crate::trash::purge_expired(&this.vault_root, now, secs) {
+                                Ok(removed) if !removed.is_empty() => {
+                                    this.log.event(
+                                        "trash",
+                                        &format!("timer purged {} notes", removed.len()),
+                                    );
+                                }
+                                Ok(_) => {}
+                                Err(e) => {
+                                    this.log.event("error", &format!("trash purge failed: {e}"))
                                 }
                             }
-                            Err(reason) => {
-                                this.status = format!("Could not save the setting: {reason}")
-                            }
                         }
-                        cx.notify();
-                    }))
-                    .child(text),
-            );
+                        Err(reason) => {
+                            this.status = format!("Could not save the setting: {reason}")
+                        }
+                    }
+                    cx.notify();
+                }),
+            ));
         }
         page = page.child(vault_section);
 
@@ -11204,6 +11287,7 @@ impl RootView {
         }
         let p = self.palette;
         let summary = self.appearance_summary();
+        let no_tip: Option<fn(&mut Window, &mut App) -> AnyView> = None;
         Some(
             div()
                 .flex()
@@ -11218,21 +11302,21 @@ impl RootView {
                 .child(self.msg("appearance.title"))
                 .child(div().text_color(rgb(p.text)).child(summary))
                 .child(div().flex_1())
-                .child(
-                    div()
-                        .id("appearance-open-settings")
-                        .px(px(8.))
-                        .py(px(2.))
-                        .border_1()
-                        .border_color(rgb(p.border))
-                        .cursor_pointer()
-                        .hover(|h| h.bg(rgb(p.accent_fill)).text_color(rgb(p.on_accent)))
-                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.appearance_open = false;
-                            this.open_settings_tab(window, cx);
-                        }))
-                        .child(self.msg("menu.settings_page")),
-                ),
+                .child(kit_action_button(
+                    "appearance-open-settings",
+                    self.msg("menu.settings_page"),
+                    KitActionStyle {
+                        palette: p,
+                        pad: (8., 2.),
+                    },
+                    cx,
+                    |_, _, _| {},
+                    no_tip,
+                    cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.appearance_open = false;
+                        this.open_settings_tab(window, cx);
+                    }),
+                )),
         )
     }
 
@@ -13248,26 +13332,22 @@ impl Render for RootView {
 
         let view = self.tab().view;
         let graph_open = view == TabView::Graph;
-        let graph_button = div()
-            .id("graph-button")
-            .px(px(10.))
-            .py(px(2.))
-            .mr(px(8.))
-            .border_1()
-            .border_color(rgb(if graph_open { p.accent } else { p.border }))
-            .bg(rgb(if graph_open { p.accent_fill } else { p.surface }))
-            .text_color(rgb(if graph_open { p.on_accent } else { p.text }))
-            .hover(|h| h.bg(rgb(p.accent_fill)).text_color(rgb(p.on_accent)))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+        let graph_button = div().mr(px(8.)).child(kit_header_button(
+            "graph-button",
+            self.msg("action.graph"),
+            graph_open,
+            false,
+            p,
+            cx,
+            cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.log.event("click", "graph button");
                 if this.tab().view == TabView::Graph {
                     this.close_graph_tab(window, cx);
                 } else {
                     this.open_graph(window, cx);
                 }
-            }))
-            .child(self.msg("action.graph"));
+            }),
+        ));
         // Every view is a tab: the tab strip stays visible and the centre shows the active tab's content
         // (owner order 2026-11-23, /workspace/UNFINISHED_WORK.md A1).
         let page: AnyElement = match view {
@@ -13612,56 +13692,32 @@ impl Render for RootView {
                             .child(div().text_color(rgb(p.muted)).child(self.msg("brand.name")))
                             .child(div().child(title)),
                     )
-                    .child(
-                        div()
-                            .px(px(10.))
-                            .py(px(2.))
-                            .border_1()
-                            .border_color(rgb(if self.appearance_open {
-                                p.accent
-                            } else {
-                                p.border
-                            }))
-                            .bg(rgb(if self.appearance_open {
-                                p.accent_fill
-                            } else {
-                                p.surface
-                            }))
-                            .text_color(rgb(if self.appearance_open {
-                                p.on_accent
-                            } else {
-                                p.text
-                            }))
-                            .hover(|h| h.bg(rgb(p.accent_fill)).text_color(rgb(p.on_accent)))
-                            .cursor_pointer()
-                            .id("appearance-button")
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.log.event("click", "appearance button");
-                                this.appearance_open = !this.appearance_open;
-                                cx.notify();
-                            }))
-                            .child(self.msg("action.appearance")),
-                    )
+                    .child(kit_header_button(
+                        "appearance-button",
+                        self.msg("action.appearance"),
+                        self.appearance_open,
+                        false,
+                        p,
+                        cx,
+                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.log.event("click", "appearance button");
+                            this.appearance_open = !this.appearance_open;
+                            cx.notify();
+                        }),
+                    ))
                     .child(graph_button)
-                    .child(
-                        div()
-                            .id("save-button")
-                            .px(px(10.))
-                            .py(px(2.))
-                            .border_1()
-                            .border_color(rgb(p.accent))
-                            .bg(rgb(p.accent_fill))
-                            // A darker accent, not the bright one, so the cream label stays
-                            // above 7:1 on hover (D213).
-                            .hover(|h| h.bg(rgb(mix(p.accent, p.background, 0.5))))
-                            .text_color(rgb(p.on_accent))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.log.event("click", "save button");
-                                this.save(cx);
-                            }))
-                            .child(self.msg("action.save")),
-                    ),
+                    .child(kit_header_button(
+                        "save-button",
+                        self.msg("action.save"),
+                        false,
+                        true,
+                        p,
+                        cx,
+                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.log.event("click", "save button");
+                            this.save(cx);
+                        }),
+                    )),
             )
             .children(self.appearance_bar(cx))
             .children(self.overlay_bar(cx))
@@ -14212,6 +14268,10 @@ pub fn capture_vault_pages_with(
     );
     let root_window = headless
         .update(move |cx| {
+            // D232: the window's Settings group and header are GPUI Kit components now, so the
+            // headless capture must initialise the same layers the application does before a
+            // window opens (D161); `RootView::new` then maps Regolith's palette into the kit theme.
+            gpui_kit::init(cx);
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds {

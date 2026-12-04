@@ -6,36 +6,52 @@ search this file for `Decision D`.
 
 ## Unreleased
 
-- Decision D232 (agent, 2026-12-04: `PROGRESS.md` item 4, first Settings group on the shared
-  component seam): the appearance section of the Settings page is now a GPUI Kit `GroupBox`.
-  - **What moved**: `settings_pane` (`crates/app-ui/src/window.rs`) builds the appearance section as
+- Decision D232 (agent, 2026-12-04: `PROGRESS.md` items 4 and 5, Settings and the appearance bar on
+  the shared component seam): the Settings page and the window header are drawn by GPUI Kit
+  components in Regolith's tokens.
+  - **Group and actions**: the appearance section is
     `gpui_kit::component::group_box::GroupBox::new().id("settings-appearance").outline()` with an
-    explicit title, instead of a bare `div` column. The group draws its border from the kit theme,
-    which `sync_kit_theme` fills from Regolith's palette (`border`, `muted_foreground`, CommitMono),
-    so it reads as Regolith, not the library's default dark theme. The two actions inside it keep
-    their own `div` buttons, ids, click handlers, measured hover tooltips and log markers.
-  - **Why the controls did not move yet**: a kit control takes its element id in the constructor
-    (`Button::new("...")`) rather than `.id(..)`, and `scripts/inventory_controls.py` requires
-    `.id(..)` followed by `.on_click(..)` on the same element, so a kit `Button` would drop out of
-    the control inventory (116 controls today). Its native tooltip also has to be attached through
-    `InteractiveElement`, because the inherent `Button::tooltip` takes text and routes through
-    `gpui_component`'s overlay, which needs a `gpui_component::Root` the window does not mount; and
-    the fluent `.id()` returns `Stateful<Button>`, which no longer accepts the kit's own handlers.
-    Item 5 resolves that seam (Root mount, constructor-id reading in the inventory, and the shared
-    button wrapper) before the controls migrate. Recorded rather than forcing a kit button whose
-    tooltip and inventory coverage would silently regress.
-  - **Coordinates**: the outlined group adds a title gap and 16 px padding, moving the appearance
-    buttons and the autosave rows. `scripts/x11_capture.py` now clicks the load-theme button at
-    `373,326` (was `362,311`), the reset at `560,326` (was `543,311`), and the autosave rows at
-    y 472 and 559 (were 441 and 529). The retention rows stay bottom-clamped after the scroll.
-  - **Evidence**: `appearance_and_settings_theme_controls_are_clickable`,
-    `settings_editor_and_lower_controls_are_reachable` and
-    `load_theme_file_button_opens_the_portal_and_loads_a_theme` all pass against the real window
-    (`Logs/20261204-175530`, `Logs/20261204-175858`). The captures were reviewed: the group border,
-    summary and both buttons are legible in the Regolith palette at 1280×720 (button labels were
-    inheriting the kit's `group_box_foreground` until each button set `text_color(p.text)`).
-    `scripts/check_ui_coverage.py` still reports `CONTROLS 116` and `UI COVERAGE OK`
-    (`Logs/20261204-175525`), and `scripts/inventory_controls.py` is unchanged.
+    explicit title; its buttons, the appearance bar's Settings shortcut and the header's Appearance,
+    Graph and Save actions are `kit_action_button` / `kit_header_button` (kit `Button` with a
+    `ButtonCustomVariant` built from the palette: border `p.border`, text `p.text`, hover
+    `p.accent_fill`, selected/accent fill `p.accent_fill` with `p.on_accent`, square corners, the
+    app's padding, CommitMono through `sync_kit_theme`). The autosave and trash-retention choices
+    are `kit_radio_row` (kit `Radio`), which announces its role and checked state.
+  - **Tooltips stay the app's**: the kit `Button::tooltip` takes text and routes through
+    `gpui_component`'s overlay, which needs a `gpui_component::Root` this window does not mount. The
+    native measured tooltip is attached with `interactivity().tooltip(...)` instead (the same seam
+    `div().tooltip` uses), and the hover trace with the element's `on_hover`; the XTEST log shows
+    `perf tooltip show settings-reset-theme after 503 ms` and the button's own click marker, so both
+    seams are real.
+  - **Every click applies**: the kit `Radio`'s own `on_click` only fires when the checked state
+    changes, so clicking the already-chosen row would produce no log and no state write. The rows
+    take `StatefulInteractiveElement::on_click` and apply every click, with `checked` still coming
+    from the application on the next render — the XTEST then logs all four clicks
+    (`settings autosave 2000 ms`, `15000 ms`, `trash retention 7 days`, `1 year`).
+  - **Control inventory**: kit controls take their id in the constructor, so
+    `scripts/inventory_controls.py` now also reads the `kit_action_button`, `kit_header_button` and
+    `kit_radio_row` call sites (like the image toolbar's `button` helper). It still reports
+    `CONTROLS 116` and `UI COVERAGE OK`; no control lost its scenario or marker.
+  - **Headless capture**: `crates/app-ui/tests/screenshots.rs` opens `RootView` without the
+    application startup, so the kit theme global was absent and the new components panicked
+    (`no state of type gpui_component::theme::Theme exists`). `capture_vault_pages_with` now calls
+    `gpui_kit::init(cx)` before the window opens, exactly as the application does (D161), and
+    `RootView::new` maps the palette into the kit theme. Both screenshot tests pass
+    (`Logs/20261204-182236`).
+  - **Coordinates**: the outlined group and the compact radio rows moved the Settings controls.
+    `scripts/x11_capture.py` now clicks load-theme at `373,326` (was `362,311`), reset at `560,326`
+    (was `543,311`), autosave rows at y 441 and 493 (were 472 and 559 after item 4), and, after the
+    bottom-clamped scroll, 7 days at `405,221` and 1 year at `405,265` (clicking 7 days focuses it and
+    nudges the scroll 6 px, so 265 is inside the last row in both states).
+  - **Evidence**: the whole real-window suite passes with the migrated controls —
+    `test result: ok. 75 passed; 0 failed` (`Logs/20261204-181757`) — including
+    `every_inventoried_control_is_reached_in_its_scenario`,
+    `appearance_and_settings_theme_controls_are_clickable`,
+    `settings_editor_and_lower_controls_are_reachable`,
+    `load_theme_file_button_opens_the_portal_and_loads_a_theme`, the graph and Save button scenarios.
+    The captures were reviewed at 1280×720: the group border, summary, kit buttons, radios, and the
+    filled Appearance/Save header actions are legible in the Regolith palette; the header still
+    shows the appearance summary bar and the formatting bar below it without clipping.
 
 - Decision D231 (agent, 2026-12-04: `PROGRESS.md` item 3, close `req_img_4`): image text annotations
   are real, and Replace takes a snapshot before it overwrites.

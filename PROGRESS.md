@@ -5,8 +5,6 @@ item below is being coded now or is next in line. Finished work and measurements
 
 ## Work queue, in order
 
-5. **Rest of Settings and the appearance bar**, only after item 4 holds.
-
 6. **One theme.** Colour, spacing, radius, type scale and motion in one `Theme` mapped into gpui-kit;
    CommitMono; contrast tests kept; no hard-coded colours left in `window.rs`.
 
