@@ -5,29 +5,23 @@ item below is being coded now or is next in line. Finished work and measurements
 
 ## Work queue, in order
 
-13. **Runtime control manifest — BLOCKED on a GPUI API decision.** Each render should register
-    `(id, rect, enabled)` in a test-only map so the XTEST harness clicks the rectangle the app
-    reported instead of a coordinate typed into the test.
-    - What is missing: GPUI has no public way to read an element's rectangle by `ElementId`.
-      `Window::hitboxes` and `Window::inspector_hitboxes` are `pub(crate)` in the pinned
-      `gpui-pre-0.3.9`, and the `Hitbox` type is not exported (`crates/.../gpui-pre-0.3.9/src/window.rs`,
-      `struct Hitbox`, field `hitboxes`). `Div::on_children_prepainted` reports only a div's direct
-      children, so it cannot key bounds by control id without wrapping every control in a probe div
-      and writing the manifest to a file the Python driver reads.
-    - Decision needed: patch/vendor GPUI to expose hitboxes, or accept the probe-div harness. Both
-      change a dependency, so they need the owner's licence/vendoring call before code.
-    - Not fakeable: an inventory generated from layout constants would not be the rendered rect the
-      test clicked, which is the point of the item.
+Nothing open. Items 7–15 are closed:
 
-14. **Split `crates/app-ui/src/window.rs`** (over 13,000 lines), so the split moves less duplicated
-    machinery. Landed: the headless capture rig is now `crates/app-ui/src/window/capture.rs` (D245);
-    `window.rs` keeps a gated `mod capture` and its re-exports. Remaining: the settings page and
-    appearance bar, the menus, the PDF surface and the graph, plus generalising the static scanners
-    (`tests/acceptance.rs::window_source`, `scripts/inventory_controls.py`,
-    `scripts/inventory_buttons.py`) to read every `src/window/*.rs`.
+- 7, 8, 9, 12, 15 — done and verified in D235–D246 (accessibility on every surface, the duplicate
+  scan, the 1280×720 and 1920×1080 review, the one command registry, the pinned test clock).
+- 14 — done: the window is twelve modules under `src/window/`, `window.rs` is 5,671 lines, and the
+  static scanners read the whole module (D247).
+- 13 — declined by the owner (see below).
 
 ## Do not do (owner-dispositioned)
 
+- **Runtime control manifest (item 13): the owner does not need it (2026-12-04).** The click suite
+  already asserts the app's own log marker for every click, so a stale coordinate fails the test
+  instead of passing silently; the manifest would only replace measured points with
+  layout-following ones and add clicks at sizes other than 1280×720. GPUI exposes no rectangle by
+  `ElementId` (`Window::hitboxes`/`inspector_hitboxes` are `pub(crate)`, `Hitbox` is unexported), so
+  it would also need a GPUI patch or 116 probe divs plus a manifest file for the driver. Not worth
+  that cost for a robustness upgrade. See D247.
 - Package install/uninstall testing (item 16): not ours.
 - A 14-day daily-driver review (item 18): not specified by the owner.
 - Blocked items that need Windows, other hosts or the owner's desktop (item 19): not in-progress work;
@@ -35,10 +29,9 @@ item below is being coded now or is next in line. Finished work and measurements
 
 ## Floors — nothing below may regress
 
-- Full gate `Logs/20261204-210700/verification.md` on `02c28ff`: 1571 passed, 3 pending stubs, 0 real
-  failures, 0 build errors in every test step; the run is INCOMPLETE because `cargo fmt --check`
-  failed on one wrap in `tests/acceptance.rs` (fixed after the run, see the next floor).
-- Full gate `Logs/20261204-200923/verification.md` on `8eb3d66`: **PASS**, 1568 passed, 3 pending
+- Full gate `Logs/20261204-213752/verification.md` on `be7314d`: **PASS**, 1571 passed, 3 pending
+  stubs, 0 real failures, 0 build errors; XTEST 199.8 s, Wayland 15.8 s, headless screenshots 62.1 s.
+- (previous) Full gate `Logs/20261204-200923/verification.md` on `8eb3d66`: **PASS**, 1568 passed, 3 pending
   stubs, 0 real failures, 0 build errors; XTEST 202.9 s 75/75, Wayland 21.1 s.
 - (previous) Full gate `Logs/20261204-182907/verification.md` on `b5cbc9f`: **PASS**, 1566 passed, 3 pending
   stubs, 0 real failures, 0 build errors; XTEST 204.2 s, Wayland 15.7 s.

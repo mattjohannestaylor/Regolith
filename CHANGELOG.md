@@ -6,6 +6,34 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D247 (agent, 2026-12-04: `PROGRESS.md` item 14 finished, item 13 declined): the window
+  is split into twelve modules and the last full gate is green.
+  - **The split**: `crates/app-ui/src/window.rs` went from 14,637 lines to 5,671. The children are
+    `capture` (D245), `state` (the view's types and pure helpers), `menus`, `settings`, `history`,
+    `panels`, `diagram` (canvas and diagram tabs), `media` (foreign note, OCR, image editor),
+    `templates` (picker and properties), `graph`, `pdf` and `view` (the `Render` impl). Each is an
+    `impl RootView` block in a child module, so private state stays private to `window`; only the
+    names another module genuinely reads are `pub(super)`.
+  - **Scanners follow the module**: `tests/acceptance.rs::window_source` concatenates `window.rs`
+    and every `src/window/*.rs`, and `inventory_controls.py`/`inventory_buttons.py` do the same, so
+    the gates still see all 116 controls and 33 menu rows. `check_ui_coverage.py` reports
+    `UI COVERAGE OK`.
+  - **Tear-off fix (`be7314d`)**: `finish_tab_drag` asked the window for its last recorded pointer
+    position. When a slow frame coalesced the moves between press and release, that answer was the
+    press point, so a real drag read as a plain click and the XTEST tabs-controls scenario failed
+    once (74/75) with no `tear-off drag started` line. Press and release now take their positions
+    from `MouseDownEvent::position`/`MouseUpEvent::position`; the threshold rule
+    (`tabs::should_tear_off`, 8 px and the bar height) is unchanged. The scenario passed on rerun and
+    in the full gate.
+  - **Item 13 is declined by the owner**, not deferred: the click suite asserts the app's own marker
+    for every click, so a stale coordinate fails rather than passing silently, and a manifest would
+    need a GPUI patch or 116 probe divs for a robustness gain only. `PROGRESS.md` keeps the reason
+    under "Do not do".
+  - **Evidence**: full gate `Logs/20261204-213752/verification.md` on `be7314d`: **PASS**, 1571
+    passed, 3 pending stubs, 0 real failures, 0 build errors; XTEST 199.8 s, Wayland 15.8 s,
+    headless screenshots 62.1 s. App-ui `162 + 120` passed; the only failing test is the deliberate
+    `req_win_11_pending` stub.
+
 - Decision D246 (agent, 2026-12-04: `PROGRESS.md`, the work queue after the a11y and capture
   batch): items 7, 8, 9, 12 and 15 are closed; item 13 is blocked on a dependency decision; item 14
   continues with the capture split landed.
