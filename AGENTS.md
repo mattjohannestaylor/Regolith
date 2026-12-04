@@ -119,6 +119,6 @@ first and commit the formatted tree before the checks. Then each log's `git:` li
 
 ### Version bumps
 
-A release bumps the version in `Cargo.toml`, every `regolith-markdown-*` entry in `Cargo.lock`, the README status
-heading and `CHANGELOG.md`. When a run's logs show a failure, fix it in the same release:
+A release bumps the version in `Cargo.toml`, every `regolith-markdown-*` entry in `Cargo.lock` and `CHANGELOG.md`.
+When a run's logs show a failure, fix it in the same release:
 read every log first, apply every fix, and record what the logs verify and what is still unknown.
