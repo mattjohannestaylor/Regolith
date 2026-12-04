@@ -88,6 +88,14 @@ pub fn access_text_of(tree: &AccessTree) -> regolith_markdown_editor_engine::A11
 /// One IME composition session for an editor. The text being composed (the preedit) is kept here
 /// and drawn by the toolkit at the caret; it is **not** in the buffer, so it is not saved, not
 /// counted as an edit, and not in the undo history. Committing makes one ordinary edit.
+///
+/// This is the model for a host whose toolkit keeps the preedit outside the text buffer. GPUI's
+/// does not: it delivers marked text through `EntityInputHandler::replace_and_mark_text_in_range`,
+/// and the live engine keeps that preedit inside its own buffer. The engine still meets the rules
+/// above at the host seam: a preedit is never queued in `take_edits`, so the document stays clean,
+/// autosave writes the text from before the composition and undo never sees it; the commit is the
+/// single edit that replaces the marked range. Reveal is frozen through the engine's
+/// `set_composition`. Both models satisfy REQ-ED-7; they differ only in where the preedit lives.
 pub trait ImeSession {
     /// Whether a non-empty preedit is showing. While it is, the editor's reveal state is frozen
     /// (`Editor::set_composition(true)`, R4); when it ends, it is released.

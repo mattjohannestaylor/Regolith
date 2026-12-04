@@ -167,12 +167,10 @@ impl Element for EditorElement {
                     .max(px(1.)),
             );
             let focused = editor.focus_handle.is_focused(window);
-            let caret_row = focused.then(|| editor.row_col(editor.cursor_offset()).0);
-            let selection = if focused {
-                (editor.selected_range.start, editor.selected_range.end)
-            } else {
-                (usize::MAX, usize::MAX)
-            };
+            // R4: a composition's reveal is frozen at the caret and selection
+            // that started it, whatever the live caret does inside the preedit.
+            let (reveal_caret, selection) = editor.reveal_state(focused);
+            let caret_row = reveal_caret.map(|o| editor.row_col(o).0);
             let sf = window.scale_factor();
             let band = editor.shape_band.get().map(|(a, b)| (px(a), px(b)));
             let shape_key = measure_key(
@@ -375,12 +373,8 @@ impl Element for EditorElement {
 
         // Placeholder (uniform) when empty; else shape per line so headings get
         // their own taller rows (W2) and image lines render inline (W4).
-        let caret_row = focused.then(|| editor.row_col(editor.cursor_offset()).0);
-        let selection = if focused {
-            (editor.selected_range.start, editor.selected_range.end)
-        } else {
-            (usize::MAX, usize::MAX)
-        };
+        let (reveal_caret, selection) = editor.reveal_state(focused);
+        let caret_row = reveal_caret.map(|o| editor.row_col(o).0);
         let sf = window.scale_factor();
         // The measure pass already shaped these exact inputs this frame — use
         // its result instead of shaping the whole document a second time.

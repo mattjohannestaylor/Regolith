@@ -6,6 +6,29 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D239 (agent, 2026-12-04: `PROGRESS.md` item 7, IME): the live GPUI engine and
+  `editor-ui`'s `ImeSession` are two models of one contract, not a contradiction.
+  - **The two models**: `ImeSession` keeps the preedit outside the buffer for a toolkit that draws
+    it itself. GPUI does not have that facility: it delivers marked text through
+    `EntityInputHandler::replace_and_mark_text_in_range`, and the live engine holds the preedit in
+    its own buffer. Making the engine pretend otherwise would mean either drawing the preedit
+    twice or bypassing GPUI's input handler.
+  - **Why the host rules still hold**: `replace_and_mark_text_in_range` already does not call
+    `record_edit`, so the preedit never enters `take_edits`; the session's document stays clean,
+    autosave writes the pre-edit text, and undo history never sees the preedit. The commit arrives
+    as `replace_text_in_range`, which records exactly one edit over the marked range.
+  - **What was missing**: reveal-on-caret shaped from the live caret, so an IME moving inside the
+    preedit revealed hidden markers. The engine now has `set_composition`: it captures the caret
+    and selection that started the composition, `reveal_state` feeds those to shaping until the
+    composition ends, and every path that clears `marked_range` releases the capture. The test
+    `ime_preedit_is_marked_text_outside_the_host_edits` asserts the frozen reveal, an empty host
+    edit queue during the preedit, and one commit edit.
+  - **Documentation**: `editor-ui`'s `ImeSession` comment and
+    `docs/contributor/interfaces/editor-ui.md` now name both models and which one the window uses.
+  - **Evidence**: `cargo check -p regolith-markdown-editor-engine` clean; editor-engine `116 passed`,
+    editor-ui acceptance `11 + 4 passed`, 0 failed; real-window suite `75 passed; 0 failed`
+    (`Logs/20261204-202542`); the full gate follows.
+
 - Decision D238 (agent, 2026-12-04: `PROGRESS.md` item 7, the remaining surfaces): the diagram,
   canvas and image-editor toolbars, the attachment actions, the split pane and the lists that only
   drew text now announce a role, a name and, where they have one, their state.

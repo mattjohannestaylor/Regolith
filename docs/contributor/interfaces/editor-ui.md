@@ -20,6 +20,15 @@ scrolling, widgets and the toolkit bridge wait for the Gate 1 smoke test (D1).
   dirty, and not in the undo history. A commit replaces the selection (or inserts) as **one undo step**
   with `Origin::Command`, caret after it. Cancel changes nothing. An empty preedit ends the composition.
   Reveal state is frozen while composing (`set_composition`, R4).
+- **IME in the GPUI window (D239)**: GPUI has no out-of-buffer preedit. It delivers marked text through
+  `EntityInputHandler::replace_and_mark_text_in_range`, and the live engine keeps that marked text in its
+  own buffer. The host seam still holds the rules above: the preedit is never queued for `take_edits`, so
+  the session's text is not dirty, autosave writes the text from before the composition, and undo never
+  sees it; the commit is the one edit that replaces the marked range. The engine freezes reveal at the
+  caret and selection that started the composition, so moving the IME caret inside the preedit reveals no
+  hidden markers. `ImeSession` remains the model for a host whose toolkit draws the preedit itself; the
+  two differ only in where the preedit lives, and the engine test
+  `ime_preedit_is_marked_text_outside_the_host_edits` checks the window-side contract.
 - **Spell-check**: the operating system's service is a `SpellChecker`; only prose is sent. Code, URLs and
   link destinations, frontmatter, math, HTML and wikilink targets are skipped; link text and a wikilink
   alias are checked. Results are ranges into the source.

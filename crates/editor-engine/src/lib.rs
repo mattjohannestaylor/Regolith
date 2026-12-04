@@ -795,6 +795,10 @@ pub struct EditorState {
     selection_reversed: bool,
     /// IME composition range, if any.
     marked_range: Option<Range<usize>>,
+    /// The caret and selection that reveal-on-caret shapes from while an IME
+    /// composition is active (R4). Captured once when the preedit appears so
+    /// hidden markers do not flicker as the IME moves its caret inside it.
+    composition_reveal: Option<CompositionReveal>,
     /// Host-supplied clipboard writer for Copy/Cut (e.g. adding an HTML
     /// flavor beside the plain text). `None` = gpui's plain-string copy.
     clipboard_writer: Option<ClipboardWriter>,
@@ -1106,6 +1110,7 @@ impl EditorState {
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
+            composition_reveal: None,
             clipboard_writer: None,
             search: None,
             wrapped: Vec::new(),
@@ -1328,6 +1333,7 @@ impl EditorState {
         self.selected_range = a.min(h)..a.max(h);
         self.selection_reversed = h < a;
         self.marked_range = None;
+        self.composition_reveal = None;
         self.last_edit = EditKind::Other;
         self.goal_x = None;
         cx.notify();
@@ -1482,6 +1488,7 @@ impl EditorState {
         self.selected_range = caret..caret;
         self.selection_reversed = false;
         self.marked_range = None;
+        self.composition_reveal = None;
         // Don't coalesce a following keystroke into this structural replacement.
         self.last_edit = EditKind::Other;
         cx.notify();
@@ -1500,6 +1507,7 @@ impl EditorState {
         self.selected_range = caret..caret;
         self.selection_reversed = false;
         self.marked_range = None;
+        self.composition_reveal = None;
         // A programmatic load isn't undoable to the prior document.
         self.undo_stack.clear();
         self.redo_stack.clear();
@@ -3378,6 +3386,7 @@ impl EditorState {
         self.selected_range = caret..caret;
         self.selection_reversed = false;
         self.marked_range = None;
+        self.composition_reveal = None;
     }
 
     /// Snapshot the pre-edit state for undo, coalescing a run of single-grapheme
@@ -5513,6 +5522,53 @@ impl EditorState {
     }
 }
 
+/// Reveal inputs frozen when an IME composition starts (R4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CompositionReveal {
+    /// The caret offset (the moving end) when the preedit appeared.
+    pub(crate) caret: usize,
+    /// The selection when the preedit appeared; a caret has start == end.
+    pub(crate) selection: (usize, usize),
+}
+
+impl EditorState {
+    /// Tell the editor an IME composition started or ended (R4). While active,
+    /// reveal-on-caret shapes from the caret and selection captured at its
+    /// start; the live caret can move inside the preedit without revealing
+    /// hidden markers. Ending releases the capture. GPUI reaches this through
+    /// `replace_and_mark_text_in_range`; a toolkit that keeps the preedit out
+    /// of the buffer also calls it, which is why `editor-ui`'s session calls
+    /// its own model's `set_composition`.
+    pub fn set_composition(&mut self, active: bool) {
+        if active {
+            if self.composition_reveal.is_none() {
+                self.composition_reveal = Some(CompositionReveal {
+                    caret: self.cursor_offset(),
+                    selection: (self.selected_range.start, self.selected_range.end),
+                });
+            }
+        } else {
+            self.composition_reveal = None;
+        }
+    }
+
+    /// What reveal-on-caret shapes from this frame: the frozen composition
+    /// caret and selection while a preedit is active, else the live ones. An
+    /// unfocused editor reveals everything, as a reading view does.
+    pub(crate) fn reveal_state(&self, focused: bool) -> (Option<usize>, (usize, usize)) {
+        if !focused {
+            return (None, (usize::MAX, usize::MAX));
+        }
+        match self.composition_reveal {
+            Some(c) => (Some(c.caret), c.selection),
+            None => (
+                Some(self.cursor_offset()),
+                (self.selected_range.start, self.selected_range.end),
+            ),
+        }
+    }
+}
+
 impl EntityInputHandler for EditorState {
     fn text_for_range(
         &mut self,
@@ -5544,6 +5600,7 @@ impl EntityInputHandler for EditorState {
 
     fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
         self.marked_range = None;
+        self.composition_reveal = None;
     }
 
     fn replace_text_in_range(
@@ -5572,6 +5629,7 @@ impl EntityInputHandler for EditorState {
         self.selected_range = caret..caret;
         self.selection_reversed = false;
         self.marked_range = None;
+        self.composition_reveal = None;
         self.goal_x = None;
         // Keep unaffected diagnostics valid across the edit (shift those after
         // it, drop those it overlapped); the host recomputes the edited region.
@@ -5599,6 +5657,9 @@ impl EntityInputHandler for EditorState {
             .map(|r| self.range_from_utf16(r))
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
+        // R4: freeze reveal before the preedit changes the selection. An empty
+        // preedit ends the composition; the marked range is cleared below.
+        self.set_composition(!new_text.is_empty());
         self.content_gen += 1;
         self.content =
             self.content[0..range.start].to_owned() + new_text + &self.content[range.end..];
@@ -7546,6 +7607,46 @@ mod tests {
                 e.replace_text_in_range(None, "仮名", window, cx);
                 assert_eq!(e.content, "abc仮名");
                 assert_eq!(e.marked_range, None);
+            })
+            .unwrap();
+    }
+
+    /// R4 and the host-sync contract for a GPUI IME: the preedit is marked
+    /// text, so it is in the engine's buffer but never in `take_edits` — the
+    /// document stays clean, autosave writes the text before the composition,
+    /// and the commit is one ordinary edit. Reveal is frozen at the caret and
+    /// selection that started the composition while the IME moves inside it.
+    #[gpui::test]
+    fn ime_preedit_is_marked_text_outside_the_host_edits(cx: &mut gpui::TestAppContext) {
+        let editor = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| EditorState::new(window, cx).with_text("abc"))
+            })
+            .unwrap()
+        });
+        editor
+            .update(cx, |e, window, cx| {
+                e.selected_range = 3..3;
+                e.selection_reversed = false;
+                e.replace_and_mark_text_in_range(None, "か", Some(1..1), window, cx);
+                assert!(e.pending_edits.is_empty(), "the preedit is not a host edit");
+                assert_eq!(e.reveal_state(true), (Some(3), (3, 3)));
+                // The IME moves its caret inside the preedit; reveal stays put.
+                e.replace_and_mark_text_in_range(None, "かな", Some(1..1), window, cx);
+                assert_eq!(e.content, "abcかな");
+                assert!(e.pending_edits.is_empty());
+                assert_eq!(e.reveal_state(true), (Some(3), (3, 3)));
+                // Committing is one edit from the original caret, and releases
+                // the freeze. The preedit is replaced whole.
+                e.replace_text_in_range(None, "仮名", window, cx);
+                assert_eq!(
+                    e.pending_edits,
+                    vec![(3..9, "仮名".to_string())],
+                    "the whole preedit is replaced as one edit"
+                );
+                assert_eq!(e.content, "abc仮名");
+                assert!(e.composition_reveal.is_none());
+                assert_eq!(e.reveal_state(true), (Some(9), (9, 9)));
             })
             .unwrap();
     }
