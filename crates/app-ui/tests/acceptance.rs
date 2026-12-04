@@ -175,6 +175,70 @@ fn req_cmd_2_a_single_row_of_icon_buttons_covers_markdown_formatting() {
 }
 
 #[test]
+fn req_cmd_2_the_toolbar_groups_have_labels_and_a_twenty_percent_larger_box() {
+    use regolith_markdown_app_ui::{
+        FORMAT_BUTTON_SIZE, FORMAT_ICON_SIZE, ICONS, english_catalog, format_buttons, format_groups,
+    };
+
+    // 18 px -> 21.6 px, and 13 px -> 15.6 px: the owner asked for 20% larger boxes (D223).
+    assert!((FORMAT_BUTTON_SIZE - 18.0 * 1.2).abs() < 0.01);
+    assert!((FORMAT_ICON_SIZE - 13.0 * 1.2).abs() < 0.01);
+
+    let buttons = format_buttons();
+    let groups = format_groups();
+    let catalog = english_catalog();
+    let ordered: Vec<&str> = groups.iter().map(|g| g.id).collect();
+    let mut used: Vec<&str> = Vec::new();
+    for b in buttons {
+        if used.last() != Some(&b.group) {
+            assert!(
+                !used.contains(&b.group),
+                "group {} is split into two runs",
+                b.group
+            );
+            used.push(b.group);
+        }
+    }
+    assert_eq!(
+        used, ordered,
+        "every group is labelled, in the order it is drawn"
+    );
+    for g in groups {
+        assert!(
+            catalog.messages.iter().any(|(id, _)| id == g.label_key),
+            "group {} needs a label in the catalog",
+            g.id
+        );
+    }
+
+    // H1 to H6 used to share one "H" glyph, so six boxes looked identical.
+    let glyph = |id: &str| {
+        let icon_name = buttons
+            .iter()
+            .find(|b| b.id == id)
+            .unwrap_or_else(|| panic!("missing {id}"))
+            .icon;
+        ICONS
+            .iter()
+            .find(|i| i.name == icon_name)
+            .unwrap_or_else(|| panic!("missing icon {icon_name}"))
+            .glyph
+    };
+    let headings: BTreeSet<_> = [
+        "format.h1",
+        "format.h2",
+        "format.h3",
+        "format.h4",
+        "format.h5",
+        "format.h6",
+    ]
+    .iter()
+    .map(|id| glyph(id))
+    .collect();
+    assert_eq!(headings.len(), 6, "H1 to H6 must be told apart on the row");
+}
+
+#[test]
 fn req_cmd_2_every_format_button_runs_a_real_markdown_operation() {
     use regolith_markdown_text_buffer::Selection;
     use regolith_markdown_transforms::apply_to_str;

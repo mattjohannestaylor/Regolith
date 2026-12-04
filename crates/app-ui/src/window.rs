@@ -71,6 +71,7 @@ use crate::shortcuts::{
 use crate::sync::{self, CrMap};
 use crate::tabs::{TabId, TabList};
 use crate::textbox::{TextBox, TextBoxEvent};
+use crate::{FORMAT_BUTTON_SIZE, FORMAT_GROUP_LABEL_SIZE, FORMAT_ICON_SIZE, format_groups};
 use gpui::{
     Image, ImageFormat, MouseButton, MouseDownEvent, MouseUpEvent, ObjectFit, ScrollWheelEvent, img,
 };
@@ -11215,93 +11216,111 @@ impl RootView {
             return None;
         }
         let p = self.palette;
-        // D192: one non-wrapping row of dozens of compact icon buttons. A tooltip carries the full
-        // name; the button itself only shows a symbol (vector path or a short text stand-in).
+        // D192/D223: one non-wrapping row of compact icon buttons. A small uppercase label above
+        // each run of buttons names the category, so the row reads as groups without separators or
+        // a second toolbar. The box is 20% larger; the bar keeps its old 31 px border-box height so
+        // the note, tree and outline below it stay on the pixels the XTEST scenarios click.
         let mut bar = div()
             .flex()
             .flex_row()
-            .gap_1()
+            .gap(px(2.))
             .overflow_hidden()
             .px(px(8.))
-            // Keep the bar exactly as tall as the old text bar (2*6 + 18 = 30px) so every
-            // coordinate below it — note, tree, outline — stays where the XTEST suite expects.
-            .py(px(6.))
+            .h(px(31.))
             .border_b_1()
             .border_color(rgb(p.border));
-        let mut previous_group = "";
-        for (i, b) in format_buttons().iter().enumerate() {
-            if i > 0 && b.group != previous_group {
-                bar = bar.child(div().h(px(16.)).w(px(1.)).flex_shrink_0().bg(rgb(p.border)));
-            }
-            previous_group = b.group;
-            let command = b.id.to_string();
-            let label = self.msg(b.label_key);
-            let name = b.icon.to_string();
-            let glyph = icon(b.icon)
-                .map(|i| i.glyph.to_string())
-                .unwrap_or_default();
-            let mut button = div()
-                .id(("format-button", i))
-                .w(px(18.))
-                .h(px(18.))
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_center()
-                .border_1()
-                .border_color(alpha(p.border, 0))
-                .text_color(rgb(p.text))
-                .bg(alpha(p.border, 77))
-                .hover(|h| h.bg(alpha(p.accent, 71)).text_color(rgb(p.accent)))
-                .cursor_pointer()
-                .on_hover({
-                    let enter = Rc::clone(&self.hover);
-                    let leave = Rc::clone(&self.hover);
-                    let id = format!("format-button {i}");
-                    let id_leave = id.clone();
-                    move |hovered: &bool, _window, _cx| {
-                        let at = Instant::now();
-                        if *hovered {
-                            enter.borrow_mut().enter(&id, at);
-                        } else {
-                            leave.borrow_mut().leave(&id_leave, at);
+        for group in format_groups() {
+            let mut run = div().flex().flex_row().gap(px(1.)).items_center();
+            for (i, b) in format_buttons()
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| b.group == group.id)
+            {
+                let command = b.id.to_string();
+                let label = self.msg(b.label_key);
+                let name = b.icon.to_string();
+                let glyph = icon(b.icon)
+                    .map(|i| i.glyph.to_string())
+                    .unwrap_or_default();
+                let mut button = div()
+                    .id(("format-button", i))
+                    .w(px(FORMAT_BUTTON_SIZE))
+                    .h(px(FORMAT_BUTTON_SIZE))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .border_1()
+                    .border_color(alpha(p.border, 0))
+                    .text_color(rgb(p.text))
+                    .bg(alpha(p.border, 77))
+                    .hover(|h| h.bg(alpha(p.accent, 71)).text_color(rgb(p.accent)))
+                    .cursor_pointer()
+                    .on_hover({
+                        let enter = Rc::clone(&self.hover);
+                        let leave = Rc::clone(&self.hover);
+                        let id = format!("format-button {i}");
+                        let id_leave = id.clone();
+                        move |hovered: &bool, _window, _cx| {
+                            let at = Instant::now();
+                            if *hovered {
+                                enter.borrow_mut().enter(&id, at);
+                            } else {
+                                leave.borrow_mut().leave(&id_leave, at);
+                            }
                         }
-                    }
-                })
-                .tooltip({
-                    let hover = Rc::clone(&self.hover);
-                    let log = self.log.clone();
-                    let id = format!("format-button {i}");
-                    move |_window, cx| {
-                        cx.new(|_| FormatTooltip {
-                            text: label.clone(),
-                            palette: p,
-                            id: id.clone(),
-                            log: log.clone(),
-                            hover: Rc::clone(&hover),
-                            logged_show: false,
-                        })
-                        .into()
-                    }
-                })
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.log.event("click", &format!("formatting {command}"));
-                    this.run_palette_command(&command, window, cx);
-                }));
-            button = if is_glyph_only(&name) {
-                button.child(glyph)
-            } else if let Some(svg_data) = icon_svg(&name, p.text) {
-                button.child(
-                    svg()
-                        .data(svg_data.as_bytes())
-                        .w(px(13.))
-                        .h(px(13.))
-                        .text_color(rgb(p.text)),
-                )
-            } else {
-                button.child(glyph)
-            };
-            bar = bar.child(button);
+                    })
+                    .tooltip({
+                        let hover = Rc::clone(&self.hover);
+                        let log = self.log.clone();
+                        let id = format!("format-button {i}");
+                        move |_window, cx| {
+                            cx.new(|_| FormatTooltip {
+                                text: label.clone(),
+                                palette: p,
+                                id: id.clone(),
+                                log: log.clone(),
+                                hover: Rc::clone(&hover),
+                                logged_show: false,
+                            })
+                            .into()
+                        }
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.log.event("click", &format!("formatting {command}"));
+                        this.run_palette_command(&command, window, cx);
+                    }));
+                button = if is_glyph_only(&name) {
+                    button.child(glyph)
+                } else if let Some(svg_data) = icon_svg(&name, p.text) {
+                    button.child(
+                        svg()
+                            .data(svg_data.as_bytes())
+                            .w(px(FORMAT_ICON_SIZE))
+                            .h(px(FORMAT_ICON_SIZE))
+                            .text_color(rgb(p.text)),
+                    )
+                } else {
+                    button.child(glyph)
+                };
+                run = run.child(button);
+            }
+            bar = bar.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .child(
+                        div()
+                            .h(px(FORMAT_GROUP_LABEL_SIZE))
+                            .line_height(px(FORMAT_GROUP_LABEL_SIZE))
+                            .text_size(px(FORMAT_GROUP_LABEL_SIZE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(p.muted))
+                            .child(self.msg(group.label_key)),
+                    )
+                    .child(run),
+            );
         }
         Some(bar)
     }

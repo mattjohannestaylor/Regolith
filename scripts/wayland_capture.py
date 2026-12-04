@@ -99,13 +99,20 @@ def window_pids(tree: str) -> set[int]:
     return set(walk(data))
 
 
-def colour_count(path: pathlib.Path, identify: str | None) -> int:
-    """How many colours a PNG has; -1 when ImageMagick is not installed. A blank output is 1."""
-    if not identify:
+def colour_count(path: pathlib.Path, identify: str | None,
+                 graphicsmagick: str | None = None) -> int:
+    """How many colours a PNG has; -1 when no tool is installed. A blank output is 1.
+    GraphicsMagick counts the same pixels in about a tenth of ImageMagick's time, so it is used
+    when it is present (D222)."""
+    if graphicsmagick:
+        command = [graphicsmagick, "identify", "-format", "%k", str(path)]
+    elif identify:
+        command = [identify, "-format", "%k", str(path)]
+    else:
         return -1
     try:
         result = subprocess.run(
-            [identify, "-format", "%k", str(path)],
+            command,
             capture_output=True,
             text=True,
             timeout=30,
@@ -217,6 +224,7 @@ def scenario(
     identify: str | None,
     settle: float,
     app_log_dir: pathlib.Path,
+    graphicsmagick: str | None = None,
 ) -> list[dict]:
     """Note -> formatting -> search -> palette -> slash menu -> graph. Each step is captured
     after a settle because blocks draw on a later frame (REQ-BLK-17). Key delivery is checked against
@@ -249,7 +257,8 @@ def scenario(
         sway.capture(path)
         captures.append(
             {"name": name, "path": str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else str(path),
-             "colours": colour_count(path, identify), "bytes": path.stat().st_size}
+             "colours": colour_count(path, identify, graphicsmagick),
+             "bytes": path.stat().st_size}
         )
         print(f"captured {path.name} ({captures[-1]['colours']} colours, {captures[-1]['bytes']} bytes)")
 
@@ -282,6 +291,7 @@ def run_capture(args) -> dict:
     GRIM = find_tool("GRIM_BIN", "grim")
     WTYPE = find_tool("WTYPE_BIN", "wtype")
     identify = find_tool("IDENTIFY_BIN", "identify")
+    graphicsmagick = find_tool("GM_BIN", "gm")
     missing = [name for name, path in [("sway", sway_bin), ("swaymsg", SWAYMSG),
                                        ("grim", GRIM), ("wtype", WTYPE)] if not path]
     if missing:
@@ -330,7 +340,7 @@ def run_capture(args) -> dict:
             try:
                 if not wait_for(lambda: process.pid in sway.windows(), 30, "the app window"):
                     raise RuntimeError(f"the app did not map a window; see {out / 'app.log'}")
-                captures = scenario(sway, out, identify, args.settle, app_log)
+                captures = scenario(sway, out, identify, args.settle, app_log, graphicsmagick)
             finally:
                 if process.poll() is None:
                     process.terminate()

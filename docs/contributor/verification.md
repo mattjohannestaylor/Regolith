@@ -67,6 +67,19 @@ run). Every scenario still runs exactly once and every assertion is unchanged. A
 making progress fails by name after `--scenario-budget` seconds (default 240), and the Rust harness
 prefixes each shard's output with `[shard i/n]` and names the shard that failed.
 
+Every scenario records where its wall time went (D222): `timings.json` beside its `manifest.json` holds
+the phases (vault copy, sway start, app start, app ready, actions, shots, teardown), every action's
+duration and the capture that followed it, the three slowest actions and the child-process counts. The
+same numbers are printed as one `timing <scenario>:` line, so a slow scenario names its cost instead of
+being a single number. Batch runs pass `--pace 0.25`, which scales only mechanical waits (pointer
+motion, click edges); a scenario's own `wait` durations are not scaled. `gm` (GraphicsMagick) is used
+for the manifest's colour count when it is installed, because it returns the same count about ten times
+faster than ImageMagick's `identify`; `identify` remains the fallback.
+
+The editor's own layout cost is outside the app's frame `build` metric: `request_layout` shapes the
+whole note after `render()` returns. Set `REGOLITH_SHAPE_DEBUG=1` to make it log
+`[shape] <lines> lines in <ms> ms` per pass (D222).
+
 The `packaging` step runs `packaging/linux/check_packages.py`, which checks every packaging script
 against the icon generator and the licence files. It caught that `build_deb.sh` and `appimage.sh`
 were committed without their executable bit even though the script itself claimed they had it; both
@@ -77,6 +90,7 @@ now carry mode 100755, and the step is part of the gate so the mode cannot silen
 The full gate needs:
 
 - `sway`, `swaymsg` (or `SWAY_BIN` / `SWAYMSG_BIN`), `grim`, `xdotool` (or `XDOTOOL_BIN`)
+- `gm` from GraphicsMagick for fast colour counts, or ImageMagick's `identify` as the fallback
 - `wtype` for the Wayland layer
 - `xdg-desktop-portal` and `xdg-desktop-portal-gtk` for the portal scenarios (`print`, `theme-portal`,
   `vault-portal`): the harness starts a private D-Bus session, starts the GTK backend first and waits

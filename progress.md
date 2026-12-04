@@ -27,6 +27,21 @@
 
 **Session audit status (updated as work lands; this list is the live truth, not the sections below):**
 
+- 2026-12-04 CONFIRMED (D222): the XTEST cost is the harness's fixed waits, not the app's work. A new
+  per-scenario `timings.json` shows where the seconds go. The three scenarios measured went
+  `appearance-all` 10.5 → 4.7 s, `formatting` 77.2 → 33.4 s, `image-editor` 116.3 → 41.1 s after four
+  fixes (GraphicsMagick colour counting, no 5 s retry after a plain `wait`, `--pace 0.25` restored in the
+  Rust harness, 0.5 s readiness instead of 2 s). All 55 formatting buttons still click and log. The full
+  gate has not been rerun with these changes.
+- 2026-12-04 CONFIRMED (D222): the editor reshapes the whole note on every layout pass — 10,100 lines in
+  855.7 ms cold and 21–34 ms per pass — after `render()` returns, which is why the app's 0.2 ms `build`
+  metric never showed it. `REGOLITH_SHAPE_DEBUG=1` logs it. **Open:** a layout memo/incremental layout.
+- 2026-12-04 CONFIRMED (D222): one external file change on a 50k-file vault costs 81 ms because
+  `IndexImpl::update` relinks the whole vault. **Open:** incremental relinking.
+- 2026-12-04 DONE (D223): the formatting toolbar has 7 px uppercase group labels (`HISTORY`, `TEXT`,
+  `HEADINGS`, `LISTS`, `TABLE`, `BLOCKS`), 21.6 px buttons (+20%) and 15.6 px icons, at the same 31 px bar
+  height so no pane moves. H1–H6 are now distinct, `highlight` is a drawn marker and the SVG block icon is
+  a vector curve. The formatting XTEST was remeasured; 55/55 buttons click and log.
 - 2026-12-04 CONFIRMED: the 40-minute gate was not hung; killing `cargo xtask verify` killed only cargo and left
   `target/debug/xtask` running its tree. Fixed (D221): every step runs in its own process group with
   `PR_SET_PDEATHSIG`, and xtask's SIGTERM/SIGINT/SIGHUP handler SIGTERMs the active group, waits 2 s, SIGKILLs

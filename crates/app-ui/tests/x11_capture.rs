@@ -159,6 +159,8 @@ fn batch_command(
         app.as_os_str(),
         "--scenarios".as_ref(),
         scenarios.as_ref(),
+        "--pace".as_ref(),
+        "0.25".as_ref(),
         "--shards".as_ref(),
         shards.to_string().as_ref(),
         "--shard".as_ref(),

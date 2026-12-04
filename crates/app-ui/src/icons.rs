@@ -117,7 +117,7 @@ pub const ICONS: &[Icon] = &[
     },
     Icon {
         name: "highlight",
-        path: "M 3 11 L 11 3 L 14 6 L 6 14 Z M 2 15 H 14",
+        path: "M 3 10 L 9 4 L 13 8 L 7 14 Z M 2 15 H 14 M 5 8 L 8 11",
         glyph: "==",
     },
     Icon {
@@ -154,6 +154,38 @@ pub const ICONS: &[Icon] = &[
         name: "heading",
         path: "M 2 3 V 13 M 8 3 V 13 M 2 8 H 8",
         glyph: "H",
+    },
+    // D223: each level is its own icon so H1–H6 are told apart on the row instead of six identical
+    // "H" boxes. The level is the text stand-in; the path stays the plain H for any stroked use.
+    Icon {
+        name: "heading-1",
+        path: "M 2 3 V 13 M 8 3 V 13 M 2 8 H 8",
+        glyph: "H1",
+    },
+    Icon {
+        name: "heading-2",
+        path: "M 2 3 V 13 M 8 3 V 13 M 2 8 H 8",
+        glyph: "H2",
+    },
+    Icon {
+        name: "heading-3",
+        path: "M 2 3 V 13 M 8 3 V 13 M 2 8 H 8",
+        glyph: "H3",
+    },
+    Icon {
+        name: "heading-4",
+        path: "M 2 3 V 13 M 8 3 V 13 M 2 8 H 8",
+        glyph: "H4",
+    },
+    Icon {
+        name: "heading-5",
+        path: "M 2 3 V 13 M 8 3 V 13 M 2 8 H 8",
+        glyph: "H5",
+    },
+    Icon {
+        name: "heading-6",
+        path: "M 2 3 V 13 M 8 3 V 13 M 2 8 H 8",
+        glyph: "H6",
     },
     Icon {
         name: "paragraph",
@@ -265,6 +297,12 @@ pub const ICONS: &[Icon] = &[
         path: "M 8 2 L 14 8 L 8 14 L 2 8 Z",
         glyph: "\u{25c7}",
     },
+    // D223: an SVG block is a vector drawing, not a generic shape: a curve with two control nodes.
+    Icon {
+        name: "vector",
+        path: "M 1 11 H 3 V 13 H 1 Z M 10 2 H 12 V 4 H 10 Z M 2 12 C 3 7 6 4 11 3",
+        glyph: "\u{2b1a}",
+    },
     Icon {
         name: "html",
         path: "M 5 5 L 2 8 L 5 11 M 11 5 L 14 8 L 11 11 M 9 3 L 7 13",
@@ -344,9 +382,14 @@ pub const GLYPH_ONLY_ICONS: &[&str] = &[
     "math-block",
     "footnote",
     "heading",
+    "heading-1",
+    "heading-2",
+    "heading-3",
+    "heading-4",
+    "heading-5",
+    "heading-6",
     "paragraph",
     "divider",
-    "highlight",
 ];
 
 /// Whether the button draws its text stand-in rather than a stroked icon.

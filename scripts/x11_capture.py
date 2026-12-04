@@ -69,6 +69,51 @@ PACE = 1.0
 SCENARIO_BUDGET = 240.0
 CURRENT_SCENARIO = None
 SCENARIO_DEADLINE = None
+# D222: every scenario records where its wall time went, so a slow run names its cost instead of
+# being a single number. `None` outside a scenario (the tests import this module for its helpers).
+TIMINGS = None
+
+
+def timing(name: str, seconds: float) -> None:
+    """Add `seconds` to a named phase of the current scenario (D222)."""
+    if TIMINGS is not None:
+        TIMINGS["phases"][name] = round(TIMINGS["phases"].get(name, 0.0) + seconds, 4)
+
+
+def count_process(name: str) -> None:
+    """Count one child process, by executable name, for the current scenario (D222)."""
+    if TIMINGS is not None:
+        TIMINGS["processes"][name] = TIMINGS["processes"].get(name, 0) + 1
+
+
+def record_action(verb: str, name: str, seconds: float, shot_seconds: float) -> None:
+    """Record one action's wall time and the capture that followed it (D222)."""
+    if TIMINGS is not None:
+        TIMINGS["actions"].append({
+            "verb": verb,
+            "name": name,
+            "seconds": round(seconds, 4),
+            "shot_seconds": round(shot_seconds, 4),
+        })
+
+
+def count_children(sway) -> None:
+    """Count and time every child a `HeadlessSway` starts, once per session (D222). A batch shares
+    one sway between scenarios, so wrapping twice would count each child twice."""
+    if getattr(sway, "_regolith_counted", False):
+        return
+    raw = sway.run
+
+    def counted(args_, **kwargs):
+        count_process(pathlib.Path(args_[0]).name)
+        started = time.perf_counter()
+        try:
+            return raw(args_, **kwargs)
+        finally:
+            timing("child", time.perf_counter() - started)
+
+    sway.run = counted
+    sway._regolith_counted = True
 
 
 def check_deadline() -> None:
@@ -392,61 +437,61 @@ SCENARIOS: dict[str, list[str]] = {
     # spans y=114..131, so y=122 lands inside every button. They stay correct only while the
     # compact 18px, 4px-gap layout in `formatting_bar` is unchanged.
     "formatting": [
-        "click:18,122=format-undo",
-        "click:40,122=format-redo",
-        "click:62,122=format-clear",
-        "click:89,122=format-bold",
-        "click:111,122=format-italic",
-        "click:133,122=format-strike",
-        "click:155,122=format-underline",
-        "click:177,122=format-highlight",
-        "click:199,122=format-code",
-        "click:221,122=format-fence",
-        "click:243,122=format-math",
-        "click:265,122=format-math-block",
-        "click:287,122=format-link",
-        "click:309,122=format-wikilink",
-        "click:331,122=format-image",
-        "click:353,122=format-footnote",
-        "click:380,122=format-h1",
-        "click:402,122=format-h2",
-        "click:424,122=format-h3",
-        "click:446,122=format-h4",
-        "click:468,122=format-h5",
-        "click:490,122=format-h6",
-        "click:512,122=format-paragraph",
-        "click:539,122=format-bullet",
-        "click:561,122=format-numbered",
-        "click:583,122=format-task",
-        "click:605,122=format-quote",
-        "click:627,122=format-callout",
-        "click:649,122=format-divider",
-        "click:671,122=format-indent",
-        "click:693,122=format-outdent",
-        "click:720,122=format-table",
-        "click:742,122=format-table-row-above",
-        "click:764,122=format-table-row-below",
-        "click:786,122=format-table-col-left",
-        "click:808,122=format-table-col-right",
-        "click:830,122=format-table-delete-row",
-        "click:852,122=format-table-delete-col",
-        "click:874,122=format-convert-table",
-        "click:896,122=format-table-move-row-up",
-        "click:918,122=format-table-move-row-down",
-        "click:940,122=format-table-move-col-left",
-        "click:962,122=format-table-move-col-right",
-        "click:984,122=format-table-align-none",
-        "click:1006,122=format-table-align-left",
-        "click:1028,122=format-table-align-center",
-        "click:1050,122=format-table-align-right",
-        "click:1072,122=format-table-sort-asc",
-        "click:1094,122=format-table-sort-desc",
-        "click:1116,122=format-table-format",
-        "click:1143,122=block-chart",
-        "click:1165,122=block-query",
-        "click:1187,122=block-svg",
-        "click:1209,122=block-html",
-        "click:1231,122=format-date",
+        "click:20,127=format-undo",
+        "click:43,127=format-redo",
+        "click:66,127=format-clear",
+        "click:90,127=format-bold",
+        "click:113,127=format-italic",
+        "click:136,127=format-strike",
+        "click:159,127=format-underline",
+        "click:182,127=format-highlight",
+        "click:205,127=format-code",
+        "click:228,127=format-fence",
+        "click:251,127=format-math",
+        "click:274,127=format-math-block",
+        "click:297,127=format-link",
+        "click:320,127=format-wikilink",
+        "click:343,127=format-image",
+        "click:366,127=format-footnote",
+        "click:390,127=format-h1",
+        "click:413,127=format-h2",
+        "click:436,127=format-h3",
+        "click:459,127=format-h4",
+        "click:482,127=format-h5",
+        "click:505,127=format-h6",
+        "click:528,127=format-paragraph",
+        "click:552,127=format-bullet",
+        "click:575,127=format-numbered",
+        "click:598,127=format-task",
+        "click:621,127=format-quote",
+        "click:644,127=format-callout",
+        "click:667,127=format-divider",
+        "click:690,127=format-indent",
+        "click:713,127=format-outdent",
+        "click:737,127=format-table",
+        "click:760,127=format-table-row-above",
+        "click:783,127=format-table-row-below",
+        "click:806,127=format-table-col-left",
+        "click:829,127=format-table-col-right",
+        "click:852,127=format-table-delete-row",
+        "click:875,127=format-table-delete-col",
+        "click:898,127=format-convert-table",
+        "click:921,127=format-table-move-row-up",
+        "click:944,127=format-table-move-row-down",
+        "click:967,127=format-table-move-col-left",
+        "click:990,127=format-table-move-col-right",
+        "click:1013,127=format-table-align-none",
+        "click:1036,127=format-table-align-left",
+        "click:1059,127=format-table-align-center",
+        "click:1082,127=format-table-align-right",
+        "click:1105,127=format-table-sort-asc",
+        "click:1128,127=format-table-sort-desc",
+        "click:1151,127=format-table-format",
+        "click:1175,127=block-chart",
+        "click:1198,127=block-query",
+        "click:1221,127=block-svg",
+        "click:1244,127=block-html",
+        "click:1267,127=format-date",
         # The pointer stays on the last button; give GPUI time to show its hover label.
         "wait:8=format-tooltip",
         "wait:1=format-last",
@@ -1423,6 +1468,7 @@ def run_capture_locked(args) -> dict:
     wayland.GRIM = wayland.find_tool("GRIM_BIN", "grim")
     xdotool = wayland.find_tool("XDOTOOL_BIN", "xdotool")
     identify = wayland.find_tool("IDENTIFY_BIN", "identify")
+    graphicsmagick = wayland.find_tool("GM_BIN", "gm")
     xclip = wayland.find_tool("XCLIP_BIN", "xclip")
     missing = [n for n, p in [("sway", sway_bin), ("swaymsg", wayland.SWAYMSG),
                               ("grim", wayland.GRIM), ("xdotool", xdotool)] if not p]
@@ -1436,6 +1482,9 @@ def run_capture_locked(args) -> dict:
         raise RuntimeError(f"app binary or vault missing: {app} / {vault}")
     out = pathlib.Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
+    global TIMINGS
+    TIMINGS = {"scenario": args.scenario, "phases": {}, "processes": {},
+               "actions": [], "shots": [], "started": time.monotonic()}
     TMP_ROOT.mkdir(parents=True, exist_ok=True)
     dest = pathlib.Path(args.dest).resolve() if args.dest else TMP_ROOT / "print-dest"
     if args.scenario in ("print", "vault-portal", "theme-portal"):
@@ -1457,6 +1506,7 @@ def run_capture_locked(args) -> dict:
         scratch_cm = (nullcontext(BATCH["scratch"]) if BATCH is not None else
                       tempfile.TemporaryDirectory(prefix="regolith-x11-", dir=TMP_ROOT))
         with scratch_cm as scratch:
+            copy_started = time.perf_counter()
             scratch_dir = pathlib.Path(scratch)
             suffix = f"-{args.scenario}" if BATCH is not None else ""
             work_vault = scratch_dir / f"vault{suffix}"
@@ -1654,11 +1704,16 @@ def run_capture_locked(args) -> dict:
                         old.unlink()
             sway_cm = (nullcontext(BATCH["sway"]) if BATCH is not None else
                        wayland.HeadlessSway(sway_bin, scratch_dir / "runtime", out))
+            timing("vault_copy", time.perf_counter() - copy_started)
+            sway_started = time.perf_counter()
             with sway_cm as sway:
+                timing("sway_start", time.perf_counter() - sway_started)
+                count_children(sway)
                 if BATCH is not None:
                     display = BATCH["display"]
                     xdotool = BATCH["xdotool"]
                     identify = BATCH["identify"]
+                    graphicsmagick = BATCH["gm"]
                     xclip = BATCH["xclip"]
                 else:
                     display = xwayland_display(sway.run, xdotool)
@@ -1760,8 +1815,9 @@ def run_capture_locked(args) -> dict:
                     # does, and the scenario's Rust test can then fail on the identical bytes.
                     last_shot = {"data": None, "log": 0}
 
-                    def shot(name):
+                    def shot(name, expect_change=True):
                         path = out / f"{name}.png"
+                        shot_started = time.perf_counter()
                         deadline = time.monotonic() + 5.0
                         while True:
                             check_deadline()
@@ -1770,8 +1826,11 @@ def run_capture_locked(args) -> dict:
                             data = path.read_bytes()
                             changed = last_shot["data"] is None or data != last_shot["data"]
                             grew = log_size(app_log) != last_shot["log"]
-                            if changed or not grew or time.monotonic() >= deadline:
-                                if not changed and grew:
+                            # A `wait` action logs the thing it waited for; it does not promise a
+                            # repaint, and the picture may legitimately be the one already shown.
+                            # Retrying it for five seconds was the single largest harness cost (D222).
+                            if changed or not grew or not expect_change or time.monotonic() >= deadline:
+                                if not changed and grew and expect_change:
                                     print(
                                         f"warning: {name} kept the previous frame after a logged "
                                         "action; see the app log",
@@ -1781,12 +1840,17 @@ def run_capture_locked(args) -> dict:
                             time.sleep(0.4 * PACE)
                         last_shot["data"] = data
                         last_shot["log"] = log_size(app_log)
+                        identify_started = time.perf_counter()
+                        colours = wayland.colour_count(path, identify, graphicsmagick)
+                        timing("identify", time.perf_counter() - identify_started)
+                        count_process("identify")
                         entry = {"name": name, "path": str(path),
-                                 "colours": wayland.colour_count(path, identify),
+                                 "colours": colours,
                                  "bytes": path.stat().st_size}
                         if clipboard:
                             entry["clipboard"] = clipboard[-1]
                         manifest.append(entry)
+                        timing("shot", time.perf_counter() - shot_started)
                         print(f"captured {name} ({entry['colours']} colours)", flush=True)
 
                     process = subprocess.Popen(
@@ -1797,18 +1861,19 @@ def run_capture_locked(args) -> dict:
                         env=env,
                         start_new_session=True,
                     )
+                    app_started = time.perf_counter()
                     try:
                         def has_window():
                             result = run([xdotool, "search", "--pid", str(process.pid)])
                             return bool(result.stdout.strip())
                         if not wayland.wait_for(has_window, 30, "the app window"):
                             raise RuntimeError(f"the app did not map an X11 window; see {out / 'app.log'}")
-                        # D192: readiness is real time, not an interaction pause. Scaling this with
-                        # PACE left only 0.5s in a batch, and the first clicks of `formatting`,
-                        # `editing` and `context-actions-more` were swallowed before GPUI painted
-                        # its first frame (their first captures were black). The single-scenario
-                        # runs with the full 2s never had this problem.
-                        time.sleep(2)
+                        timing("app_start", time.perf_counter() - app_started)
+                        ready_started = time.perf_counter()
+                        # D192: readiness is real time, not an interaction pause. The `app_ready`
+                        # loop below waits for the note marker and a painted frame, so this sleep
+                        # only has to cover Xwayland's seat setup, not GPUI's first paint (D222).
+                        time.sleep(0.5)
                         # The first XTEST motion is swallowed while Xwayland sets up the seat; a warm-up
                         # pair makes every later click land where it was aimed.
                         move(640, 360)
@@ -1826,7 +1891,7 @@ def run_capture_locked(args) -> dict:
                         while time.monotonic() < deadline:
                             if app_ready(app_log):
                                 sway.capture(probe)
-                                colours = wayland.colour_count(probe, identify)
+                                colours = wayland.colour_count(probe, identify, graphicsmagick)
                                 if colours > 1 or colours == -1:
                                     break
                             time.sleep(0.2 * PACE)
@@ -1836,9 +1901,11 @@ def run_capture_locked(args) -> dict:
                                 f"the app never painted a frame in {out}; see {app_log}"
                             )
                         probe.unlink(missing_ok=True)
+                        timing("app_ready", time.perf_counter() - ready_started)
                         shot("00-before")
                         for action in actions:
                             verb = action[0]
+                            action_started = time.perf_counter()
                             if verb in ("click", "clickright"):
                                 _, name, x, y = action
                                 move(x, y)
@@ -1977,7 +2044,9 @@ def run_capture_locked(args) -> dict:
                                     settle_app(app_log)
                             elif verb == "wait":
                                 _, name, seconds = action
-                                pause(float(seconds))
+                                # A scenario's wait is a chosen duration (a tooltip's 500 ms show),
+                                # not mechanical overhead: PACE must not shorten it (D222).
+                                time.sleep(float(seconds))
                             elif verb == "waitlog":
                                 # A work whose duration depends on the machine (OCR loads two model
                                 # files and runs) must not be raced by a fixed sleep: poll the app
@@ -1999,7 +2068,11 @@ def run_capture_locked(args) -> dict:
                                         )
                                     time.sleep(0.2)
                                 settle_app(app_log)
-                            shot(name)
+                            action_seconds = time.perf_counter() - action_started
+                            shot_started = time.perf_counter()
+                            shot(name, verb != "wait")
+                            record_action(verb, name, action_seconds,
+                                          time.perf_counter() - shot_started)
                         if args.scenario in ("pdf-edit", "pdf-form"):
                             # Item 17 / D170: keep the file the app actually wrote, not just a screenshot.
                             name = "pages-edited.pdf" if args.scenario == "pdf-edit" else "form-edited.pdf"
@@ -2022,6 +2095,7 @@ def run_capture_locked(args) -> dict:
                             (out / jxls[0].name).write_bytes(jxl_data)
                             print(f"JPEG XL: {jxls[0].name}, {len(jxl_data)} bytes", flush=True)
                     finally:
+                        teardown_started = time.perf_counter()
                         if process.poll() is None:
                             process.terminate()
                             try:
@@ -2030,12 +2104,48 @@ def run_capture_locked(args) -> dict:
                                 process.kill()
                                 process.wait(timeout=5)
                         wait_window_gone(run, xdotool, process.pid)
+                        timing("teardown", time.perf_counter() - teardown_started)
                 finally:
                     stop_processes(portal_processes)
     finally:
         wayland.sway_config = original_config
 
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    if TIMINGS is not None:
+        TIMINGS["total"] = round(time.monotonic() - TIMINGS["started"], 3)
+        phases = TIMINGS["phases"]
+        actions_total = round(sum(a["seconds"] for a in TIMINGS["actions"]), 3)
+        TIMINGS["actions_total"] = actions_total
+        TIMINGS["slowest_actions"] = sorted(
+            TIMINGS["actions"], key=lambda a: -(a["seconds"] + a["shot_seconds"])
+        )[:5]
+        startup = (phases.get("sway_start", 0.0) + phases.get("app_start", 0.0)
+                   + phases.get("app_ready", 0.0))
+        other = (TIMINGS["total"] - startup - phases.get("vault_copy", 0.0)
+                 - phases.get("shot", 0.0) - actions_total
+                 - phases.get("teardown", 0.0))
+        TIMINGS["startup_total"] = round(startup, 3)
+        TIMINGS["other"] = round(other, 3)
+        (out / "timings.json").write_text(json.dumps(TIMINGS, indent=2), encoding="utf-8")
+        processes = ", ".join(f"{name} {count}"
+                              for name, count in sorted(TIMINGS["processes"].items()))
+        print(
+            f"timing {args.scenario}: total {TIMINGS['total']:.1f} s = "
+            f"startup {startup:.1f} (sway {phases.get('sway_start', 0.0):.1f}, "
+            f"app {phases.get('app_start', 0.0):.1f}, ready {phases.get('app_ready', 0.0):.1f}) + "
+            f"vault {phases.get('vault_copy', 0.0):.1f} + "
+            f"actions {actions_total:.1f} ({len(TIMINGS['actions'])}) + "
+            f"shots {phases.get('shot', 0.0):.1f} ({len(manifest)}) + "
+            f"teardown {phases.get('teardown', 0.0):.1f} + other {other:.1f}; "
+            f"children: {processes}",
+            flush=True,
+        )
+        for slow in TIMINGS["slowest_actions"][:3]:
+            print(
+                f"timing {args.scenario}: slowest {slow['verb']} {slow['name']}: "
+                f"action {slow['seconds']:.2f} s + shot {slow['shot_seconds']:.2f} s",
+                flush=True,
+            )
     return {"manifest": manifest, "display": display, "out": str(out), "dest": str(dest)}
 
 
@@ -2067,6 +2177,7 @@ def run_all(args) -> int:
         wayland.GRIM = wayland.find_tool("GRIM_BIN", "grim")
         xdotool = wayland.find_tool("XDOTOOL_BIN", "xdotool")
         identify = wayland.find_tool("IDENTIFY_BIN", "identify")
+        graphicsmagick = wayland.find_tool("GM_BIN", "gm")
         xclip = wayland.find_tool("XCLIP_BIN", "xclip")
         if not all((sway_bin, wayland.SWAYMSG, wayland.GRIM, xdotool)):
             raise RuntimeError("missing sway, swaymsg, grim or xdotool; see --help")
@@ -2105,8 +2216,10 @@ def run_all(args) -> int:
                     raise RuntimeError("sway started Xwayland but no display answered with the headless geometry")
                 print(f"Xwayland display: {display}"
                       + (f" (shard {index + 1}/{shards})" if shards > 1 else ""), flush=True)
+                count_children(sway)
                 BATCH = {"scratch": scratch_dir, "sway": sway, "display": display,
-                         "xdotool": xdotool, "identify": identify, "xclip": xclip}
+                         "xdotool": xdotool, "identify": identify, "gm": graphicsmagick,
+                         "xclip": xclip}
                 try:
                     for i, scenario in enumerate(names, 1):
                         one = copy.copy(args)
@@ -2159,7 +2272,8 @@ def main() -> int:
                         help="comma-separated scenario names for --all (default: all scenarios)")
     parser.add_argument("--settle", type=float, default=1.0)
     parser.add_argument("--pace", type=float, default=1.0,
-                        help="scale interaction sleeps; batch runs use 0.25")
+                        help="scale mechanical interaction sleeps (pointer motion, click edges); "
+                             "a scenario's `wait` durations are not scaled; batch runs use 0.25")
     parser.add_argument("--shards", type=int, default=1,
                         help="split --all into N parallel processes, each with its own sway "
                              "seat and a disjoint slice of the scenarios (D221)")

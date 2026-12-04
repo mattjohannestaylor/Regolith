@@ -6,6 +6,51 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D223 (owner 2026-12-04: "increase the editor button box size by 20%" and "take a second look
+  at those icons some of them are kind of non descriptive", "add a SMALL text label right over the group
+  kind of like how doc editors do it now"): the formatting toolbar is grouped and labelled, and every
+  button is 20% larger.
+  - Buttons 18 → **21.6 px**, icons 13 → **15.6 px**, inside the same 31 px bar, so the note, tree and
+    outline below it stay on the pixels the XTEST scenarios click. The six groups are `HISTORY`, `TEXT`,
+    `HEADINGS`, `LISTS`, `TABLE` and `BLOCKS` in 7 px uppercase above their runs; the old vertical rules
+    are gone because the labels are the anchors. Group gaps are 2 px and button gaps 1 px, so all 55
+    buttons still fit in a 1280 px window (last centre 1267).
+  - H1–H6 used to be six identical "H" boxes; each level now reads **H1 … H6**. `highlight` is a drawn
+    marker instead of `==`, and the SVG block uses a vector curve with two control nodes instead of a
+    generic diamond. The paths are hand-drawn on the 16 px grid (inspired by common editor icon sets,
+    not copied).
+  - The `formatting` XTEST coordinates were remeasured from the rendered row (centres `20 + 23i +
+    boundary`): **55 of 55** buttons click and log `formatting <id>`, with no silent-click retries.
+    New acceptance test
+    `req_cmd_2_the_toolbar_groups_have_labels_and_a_twenty_percent_larger_box`.
+
+- Decision D222 (agent, owner order 2026-12-04: "have you actually ran it with performance logging to
+  ensure it's blazingly fast… you missed MAJOR stuff", "This should be milliseconds per task here"):
+  the XTEST harness now records where every scenario's wall time goes, and the costs the record found
+  are fixed.
+  - Every scenario writes `timings.json` beside its `manifest.json` and prints one summary line:
+    `timing <scenario>: total … = startup (sway, app, ready) + vault + actions (n) + shots (n) +
+    teardown + other; children: grim …, identify …, xdotool …`, with its three slowest actions.
+  - Fixed: the per-shot colour count used ImageMagick `identify` (0.23 s a shot); it now uses
+    GraphicsMagick's `gm identify` when installed, which gives **identical counts in 0.02 s**. A shot
+    after a plain `wait` no longer retries for 5 s when the picture legitimately has not changed — all
+    eight 5 s retries in `image-editor` were after `wait`. Batch runs pass `--pace 0.25` again (commit
+    `c41255e` had dropped the flag, so every click ran at the full 1.0 pace), a scenario's chosen `wait`
+    durations are no longer scaled by `--pace`, and the readiness sleep is 0.5 s instead of 2 s because
+    the painted-frame check already follows it.
+  - **Measured** on this container, same three scenarios, with `--pace 0.25`: `appearance-all`
+    10.5 → **4.7 s**, `formatting` 77.2 → **33.4 s** (all 55 buttons logged), `image-editor`
+    116.3 → **41.1 s**. No silent-click retries and no stale-frame warnings. The full gate has **not**
+    been rerun with these changes; that run is the owner's.
+  - CONFIRMED app-side cost the old frame metric missed: the editor's `request_layout` reshapes the whole
+    note on every layout pass. On a 10,100-line note the first pass took **855.7 ms**, then **21–34 ms
+    every pass**. That work happens after `render()` returns, so the app's `build avg 0.2 ms` never saw
+    it. `REGOLITH_SHAPE_DEBUG=1` now logs each shape. **Still open:** a layout memo so an unchanged
+    document does not walk every line.
+  - Also recorded: one external file change on a 50k-file vault costs **81 ms** because
+    `IndexImpl::update` relinks the whole vault and (every 32 changes) rewrites the index
+    (`crates/index/src/engine.rs:604-609`). **Still open:** incremental relinking.
+
 - Decision D221 (agent, owner order 2026-12-04: the gate took 40 minutes, "not a fucking chance that's
   right", and "that process hung i killed it"): the gate is shorter, and it dies when it is killed.
   - The XTEST suite ran its 70 scenarios one after another in one sway session: **1279 s of the 1530 s warm

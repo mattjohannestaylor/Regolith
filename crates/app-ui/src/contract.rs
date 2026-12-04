@@ -33,8 +33,59 @@ pub struct FormatButton {
     pub icon: &'static str,
     /// The catalog key of the mouseover label.
     pub label_key: &'static str,
-    /// Which group the button belongs to; only used to draw separators.
+    /// Which group the button belongs to; the group's own label sits above its buttons.
     pub group: &'static str,
+}
+
+/// One labelled run of buttons in the formatting toolbar (D223). The label is a small, muted line
+/// above the run, so the row reads as categories without a nested menu or a second toolbar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FormatGroup {
+    /// The `group` value on its buttons.
+    pub id: &'static str,
+    /// The catalog key of the small label drawn above the run.
+    pub label_key: &'static str,
+}
+
+/// The toolbar's groups, in drawing order. Every `FormatButton::group` must name one of these.
+pub const FORMAT_GROUPS: &[FormatGroup] = &[
+    FormatGroup {
+        id: "history",
+        label_key: "format.group.history",
+    },
+    FormatGroup {
+        id: "text",
+        label_key: "format.group.text",
+    },
+    FormatGroup {
+        id: "headings",
+        label_key: "format.group.headings",
+    },
+    FormatGroup {
+        id: "lists",
+        label_key: "format.group.lists",
+    },
+    FormatGroup {
+        id: "table",
+        label_key: "format.group.table",
+    },
+    FormatGroup {
+        id: "blocks",
+        label_key: "format.group.blocks",
+    },
+];
+
+/// The button box in the formatting toolbar: 20% larger than the 18 px box it replaced (D223).
+pub const FORMAT_BUTTON_SIZE: f32 = 21.6;
+/// The vector icon inside [`FORMAT_BUTTON_SIZE`], 20% larger than the 13 px one it replaced.
+pub const FORMAT_ICON_SIZE: f32 = 15.6;
+/// The small group label's line box, in pixels. Kept tiny so the bar's total height does not move
+/// the panes below it (the XTEST scenarios click those pixels by number).
+pub const FORMAT_GROUP_LABEL_SIZE: f32 = 7.0;
+
+/// The groups in the order they are drawn.
+pub fn format_groups() -> &'static [FormatGroup] {
+    FORMAT_GROUPS
 }
 
 /// The compact formatting row: dozens of icon buttons in a fixed order, never a nested menu.
@@ -137,37 +188,37 @@ pub const FORMAT_BUTTONS: &[FormatButton] = &[
     },
     FormatButton {
         id: "format.h1",
-        icon: "heading",
+        icon: "heading-1",
         label_key: "format.h1",
         group: "headings",
     },
     FormatButton {
         id: "format.h2",
-        icon: "heading",
+        icon: "heading-2",
         label_key: "format.h2",
         group: "headings",
     },
     FormatButton {
         id: "format.h3",
-        icon: "heading",
+        icon: "heading-3",
         label_key: "format.h3",
         group: "headings",
     },
     FormatButton {
         id: "format.h4",
-        icon: "heading",
+        icon: "heading-4",
         label_key: "format.h4",
         group: "headings",
     },
     FormatButton {
         id: "format.h5",
-        icon: "heading",
+        icon: "heading-5",
         label_key: "format.h5",
         group: "headings",
     },
     FormatButton {
         id: "format.h6",
-        icon: "heading",
+        icon: "heading-6",
         label_key: "format.h6",
         group: "headings",
     },
@@ -353,7 +404,7 @@ pub const FORMAT_BUTTONS: &[FormatButton] = &[
     },
     FormatButton {
         id: "block.svg",
-        icon: "shape",
+        icon: "vector",
         label_key: "block.svg",
         group: "blocks",
     },

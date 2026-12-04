@@ -173,6 +173,10 @@ impl Element for EditorElement {
                 };
                 let sf = window.scale_factor();
                 let scan = editor.scan_data();
+                // D222: every frame reshapes the whole note to measure its height. That cost is
+                // outside the app's render timing, so a note whose line count makes it slow must be
+                // able to say so. Off unless the diagnostic is asked for.
+                let shape_started = std::time::Instant::now();
                 let shaped = shape_document(
                     window,
                     &editor.content,
@@ -209,6 +213,13 @@ impl Element for EditorElement {
                     editor.shape_band.get().map(|(a, b)| (px(a), px(b))),
                     &editor.folded_headings,
                 );
+                if std::env::var_os("REGOLITH_SHAPE_DEBUG").is_some() {
+                    eprintln!(
+                        "[shape] {} lines in {:.1} ms",
+                        editor.content.lines().count(),
+                        shape_started.elapsed().as_secs_f64() * 1000.0
+                    );
+                }
                 // Mirror prepaint's `line_tops` walk exactly (same `line_pads`),
                 // or the element lays out shorter than it paints.
                 let (heights, backgrounds, tables, rows) = (
