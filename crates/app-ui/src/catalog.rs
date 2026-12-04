@@ -336,6 +336,35 @@ const MESSAGES: &[(&str, &str)] = &[
         "Select a property on the left to edit it.",
     ),
     ("settings.editor_section", "Editor"),
+    (
+        "settings.help_backlinks",
+        "Backlinks (ctrl-alt-k) lists every note that links to this one. Click a row to open that note; the panel is read-only.",
+    ),
+    (
+        "settings.help_formatting",
+        "The formatting bar (ctrl-alt-b) shows its button names on hover. ctrl-alt-m cycles the editor between live preview, source and reading.",
+    ),
+    (
+        "settings.help_intro",
+        "Every command here is also in the menus. These are the shortcuts for the surfaces people ask about most.",
+    ),
+    (
+        "settings.help_properties",
+        "Properties (ctrl-alt-y) shows the key:: value lines at the top of the note as a form. Edit a value there and it is written back as text.",
+    ),
+    (
+        "settings.help_search",
+        "Search (ctrl-shift-f) reads the whole vault; go to note (ctrl-p) matches file names. Type in the box, use the arrow keys, Enter opens the row and Escape closes it.",
+    ),
+    ("settings.help_section", "Help"),
+    (
+        "settings.help_sidebar",
+        "The sidebar lists folders and notes. Click a note to open it, right-click for its actions, and drag the divider to resize the sidebar.",
+    ),
+    (
+        "settings.help_tags",
+        "Tags (ctrl-alt-l), tasks (ctrl-alt-j), bases (ctrl-alt-shift-b) and canvas (ctrl-alt-shift-c) are views over the whole vault, not the open note.",
+    ),
     ("settings.load_theme", "Load theme file…"),
     ("settings.reset_theme", "Use the built-in theme"),
     (

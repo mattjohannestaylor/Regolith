@@ -1344,6 +1344,10 @@ fn settings_opens_as_its_own_tab() {
         out.join("settings-page.png").is_file(),
         "the settings page was not captured"
     );
+    assert!(
+        out.join("settings-help.png").is_file(),
+        "the Settings Help section was not captured"
+    );
 }
 
 /// The Outline right-click menu has twelve working actions (owner item 7, A3). The harness right-clicks a

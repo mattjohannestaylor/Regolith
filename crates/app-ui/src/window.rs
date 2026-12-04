@@ -3866,6 +3866,10 @@ impl RootView {
         // D213: dark only. The theme is fixed; a token file can replace it, and reset brings the
         // built-in crimson back. There are no mode, contrast or per-token controls to drift.
         let summary = self.appearance_summary();
+        let (load_hover, load_tip) =
+            self.help_tip("settings-load-theme", self.msg("settings.load_theme"), p);
+        let (reset_hover, reset_tip) =
+            self.help_tip("settings-reset-theme", self.msg("settings.reset_theme"), p);
         let appearance = div()
             .flex()
             .flex_col()
@@ -3886,6 +3890,8 @@ impl RootView {
                             .border_color(rgb(p.border))
                             .cursor_pointer()
                             .hover(|h| h.bg(rgb(p.accent_fill)).text_color(rgb(p.on_accent)))
+                            .on_hover(load_hover)
+                            .tooltip(load_tip)
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.load_theme_file(window, cx);
                             }))
@@ -3900,6 +3906,8 @@ impl RootView {
                             .border_color(rgb(p.border))
                             .cursor_pointer()
                             .hover(|h| h.bg(rgb(p.accent_fill)).text_color(rgb(p.on_accent)))
+                            .on_hover(reset_hover)
+                            .tooltip(reset_tip)
                             .on_click(cx.listener(|this, _, _window, cx| this.reset_theme(cx)))
                             .child(self.msg("settings.reset_theme")),
                     ),
@@ -3914,9 +3922,12 @@ impl RootView {
         for (i, ms) in [500u64, 2000, 5000, 15_000].into_iter().enumerate() {
             let chosen = self.autosave_ms == ms;
             let label = format!("Autosave after {ms} ms");
+            let (hover, tip) = self.help_tip(&format!("settings-autosave-{i}"), label.clone(), p);
             editor_section = editor_section.child(
                 div()
                     .id(("settings-autosave", i))
+                    .on_hover(hover)
+                    .tooltip(tip)
                     .px(px(10.))
                     .py(px(4.))
                     .w(px(240.))
@@ -3991,9 +4002,16 @@ impl RootView {
         {
             let chosen = crate::themepref::trash_ttl_secs() == secs;
             let text = format!("{label} ({secs} s)");
+            let (hover, tip) = self.help_tip(
+                &format!("settings-trash-ttl-{i}"),
+                format!("{} {label}", self.msg("settings.trash_retention")),
+                p,
+            );
             vault_section = vault_section.child(
                 div()
                     .id(("settings-trash-ttl", i))
+                    .on_hover(hover)
+                    .tooltip(tip)
                     .px(px(10.))
                     .py(px(4.))
                     .w(px(240.))
@@ -4035,6 +4053,42 @@ impl RootView {
             );
         }
         page = page.child(vault_section);
+
+        // Owner order, 2026-12-04: the guidance images go; the surfaces they
+        // explained are covered by hover labels and this page instead.
+        let mut help_section = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .text_size(px(16.))
+                    .child(self.msg("settings.help_section")),
+            )
+            .child(
+                div()
+                    .max_w(px(640.))
+                    .text_size(px(13.))
+                    .text_color(rgb(p.muted))
+                    .child(self.msg("settings.help_intro")),
+            );
+        for key in [
+            "search",
+            "sidebar",
+            "backlinks",
+            "properties",
+            "tags",
+            "formatting",
+        ] {
+            help_section = help_section.child(
+                div()
+                    .max_w(px(640.))
+                    .text_size(px(13.))
+                    .text_color(rgb(p.text))
+                    .child(self.msg(&format!("settings.help_{key}"))),
+            );
+        }
+        page = page.child(help_section);
         page.into_any_element()
     }
 
@@ -8791,6 +8845,48 @@ impl RootView {
             .ok();
         })
         .detach();
+    }
+
+    /// A hover label for a control outside the formatting bar, with the same
+    /// show/hide latency record as the bar's tooltips (D220). Returns the
+    /// `on_hover` and `tooltip` callbacks so a control cannot get one without
+    /// the other.
+    fn help_tip(
+        &self,
+        id: &str,
+        text: String,
+        p: Palette,
+    ) -> (
+        impl Fn(&bool, &mut Window, &mut App) + 'static,
+        impl Fn(&mut Window, &mut App) -> AnyView + 'static,
+    ) {
+        let enter = Rc::clone(&self.hover);
+        let leave = Rc::clone(&self.hover);
+        let id_enter = id.to_string();
+        let id_leave = id.to_string();
+        let on_hover = move |hovered: &bool, _window: &mut Window, _cx: &mut App| {
+            let at = Instant::now();
+            if *hovered {
+                enter.borrow_mut().enter(&id_enter, at);
+            } else {
+                leave.borrow_mut().leave(&id_leave, at);
+            }
+        };
+        let hover = Rc::clone(&self.hover);
+        let log = self.log.clone();
+        let id = id.to_string();
+        let tooltip = move |_window: &mut Window, cx: &mut App| {
+            cx.new(|_| FormatTooltip {
+                text: text.clone(),
+                palette: p,
+                id: id.clone(),
+                log: log.clone(),
+                hover: Rc::clone(&hover),
+                logged_show: false,
+            })
+            .into()
+        };
+        (on_hover, tooltip)
     }
 
     fn msg(&self, id: &str) -> String {

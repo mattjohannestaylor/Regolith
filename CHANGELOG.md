@@ -6,6 +6,18 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D226 (owner 2026-12-04: "They shouldn't exist. Remove them. Tooltips + a help page in the
+  settings"): the guidance images are gone, replaced by hover labels and a Help section at the bottom
+  of Settings.
+  - Every Settings control outside the formatting bar now uses `help_tip`, which returns the
+    `on_hover`/`tooltip` pair so a control cannot get one without the other. It writes the same
+    `HoverTrace`/`FormatTooltip` show/hide latency records as the formatting bar (D220).
+  - Settings ends with six one-paragraph references — search, the sidebar, backlinks, properties,
+    tags/tasks/bases/canvas and the formatting bar — each naming its key binding from `window.rs`.
+  - The `settings` XTEST scenario scrolls to the page end and captures `settings-help.png`;
+    `settings_opens_as_its_own_tab` asserts it and `docs/contributor/visual-review.md` records the
+    capture. `req_set_4` keeps the eight new catalog ids sorted.
+
 - Decision D225 (agent, owner order 2026-12-04: "it's a 200 megabyte lean rust application it
   ABSOLUTELY DOES NOT NEED --RELEASE to run well on a mid range gaming pc", "why isn't this shit
   blazingly fast?", "This should be milliseconds per task here"): the editor shapes a note **once per

@@ -998,6 +998,9 @@ SCENARIOS: dict[str, list[str]] = {
     "settings": [
         "key:ctrl+alt+s=settings-page",
         "wait:1=settle",
+        # The Help section sits below the retention rows; scroll to it and capture the page end.
+        "wheel:700,500,15=settings-help",
+        "wait:1=help-visible",
     ],
     # The per-note version history, reached with ctrl-alt-h (item 1). The setup seeds a git repo with two
     # versions of Welcome.md so the list has real entries to preview and restore.
