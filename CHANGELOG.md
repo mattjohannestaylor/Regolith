@@ -52,6 +52,8 @@ search this file for `Decision D`.
     The captures were reviewed at 1280×720: the group border, summary, kit buttons, radios, and the
     filled Appearance/Save header actions are legible in the Regolith palette; the header still
     shows the appearance summary bar and the formatting bar below it without clipping.
+  - Full gate `Logs/20261204-182907/verification.md`: **OVERALL PASS**, 1566 passed, 3 pending
+    stubs, 0 real failures, 0 build errors; XTEST 204.2 s, Wayland 15.7 s.
 
 - Decision D231 (agent, 2026-12-04: `PROGRESS.md` item 3, close `req_img_4`): image text annotations
   are real, and Replace takes a snapshot before it overwrites.

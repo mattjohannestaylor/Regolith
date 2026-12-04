@@ -40,7 +40,9 @@ item below is being coded now or is next in line. Finished work and measurements
 
 ## Floors — nothing below may regress
 
-- Full gate `Logs/20261204-174332/verification.md` on `395efa5`: **PASS**, 1566 passed, 3 pending
+- Full gate `Logs/20261204-182907/verification.md` on `b5cbc9f`: **PASS**, 1566 passed, 3 pending
+  stubs, 0 real failures, 0 build errors; XTEST 204.2 s, Wayland 15.7 s.
+- (previous) Full gate `Logs/20261204-174332/verification.md` on `395efa5`: **PASS**, 1566 passed, 3 pending
   stubs, 0 real failures, 0 build errors; XTEST 206.4 s, Wayland 20.8 s.
 - (previous) Full gate `Logs/20261204-171343/verification.md` on `16c744e`: **PASS**, 1557 passed, 4 pending
   stubs, 0 real failures, 0 build errors; XTEST 186.9 s, Wayland 15.7 s.
