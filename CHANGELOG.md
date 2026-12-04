@@ -6,6 +6,47 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D243 (agent, 2026-12-04: `PROGRESS.md` item 8, the hand-built duplicates): the old
+  Settings and header widgets the shared layer replaced are already gone, and no duplicate
+  implementation is left to delete.
+  - **What was removed**: the hand-built Settings buttons, autosave/retention rows, Settings
+    shortcut and header actions were replaced by `GroupBox`, `kit_action_button`,
+    `kit_header_button` and `kit_radio_row` in `b5cbc9f` and `d0d5f24`; their old `div()` chains no
+    longer exist in `window.rs`.
+  - **What the scan found**: two `.id(...)` names repeat in `window.rs` — `diagram-export-svg` /
+    `diagram-export-png` / `diagram-toolbar` and `excalidraw-editor` — and each pair is one of two
+    mutually exclusive branches (Mermaid vs an Excalidraw document, and an editor vs the empty
+    state), not two live controls. No module-level function or method has a duplicate definition.
+  - **Inventory**: `scripts/inventory_controls.py` reports `CONTROLS 116`, `CLICKED 116`,
+    `NOT_RUN 0`, `CONTROL INVENTORY OK`; `check_ui_coverage.py` reports 71 scenarios, 55 formatting
+    buttons, 33 menu rows and `UI COVERAGE OK`. Nothing is stale, so there is no mapping to delete.
+  - **Why nothing else was removed**: the remaining hand-built controls are not duplicates of a kit
+    component — GPUI Kit has no equivalent for the PDF toolbar, graph map, tab strip or editor, and
+    the kit's own tooltip needs a `gpui_component::Root` this window does not mount (D232). Moving
+    them would be a new migration, not a deletion, and would move the measured 1280 coordinates.
+
+- Decision D242 (agent, 2026-12-04: `PROGRESS.md` item 9, the visual pass): every surface is now
+  captured at 1280x720 and 1920x1080, read, and the two defects it showed are fixed.
+  - **The harness**: `capture_vault_pages_at` and `capture_surfaces_at` draw the editor, Settings,
+    Graph, History, Trash, Templates, Properties, Canvas, an attachment, Backlinks, a PDF, a menu,
+    the palette and the Mermaid editor through the window's own methods, with no pointer
+    coordinates. The test `every_surface_is_drawn_at_both_reference_sizes` runs all fourteen at both
+    sizes plus three pages at 1920. The page capture is now 1280x720 (it was 1280x800).
+  - **Defect 1, Settings width**: at 1920 the Help paragraphs ran about 150 characters. The page is
+    capped at 1020 px (the 1280 centre width) and centred, so the 1280 picture and its measured
+    clicks are identical.
+  - **Defect 2, PDF error width**: a failed engine printed a library path past the right edge. The
+    reason now wraps in a column under the message.
+  - **Capture artifact**: each surface was opening a new tab, so the review pictures showed a tab
+    strip wider than the window and off-centre content. The capture now closes every tab but the
+    active one after each surface; the app's tab behaviour is untouched.
+  - **Record**: `docs/contributor/visual-review.md` gains the 1920 table, the two fixes and the
+    judgement calls that remain the owner's (graph label collisions, formatting-row density, the
+    repeated note name, the embedded Excalidraw palette).
+  - **Evidence**: `Logs/20261204-204640` — the surface test passes at both sizes (26.6 s) and the
+    contact sheets `surfaces-1280x720-contact-sheet.png` / `surfaces-1920x1080-contact-sheet.png`
+    show all fourteen; the PDF capture used `REGOLITH_PDFIUM=/workspace/tmp/lib/libpdfium.so`.
+
 - Decision D241 (agent, 2026-12-04: `PROGRESS.md` item 15, the test clock): the dated-note captures
   run on a pinned clock and assert the exact document names.
   - **The seam**: `SystemClock` reads `REGOLITH_FAKE_UNIX` (a Unix second count) and returns that

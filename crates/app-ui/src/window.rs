@@ -4106,6 +4106,11 @@ impl RootView {
             .flex_1()
             .h_full()
             .overflow_y_scroll()
+            // The 1920x1080 review found the Help lines ran the full width of a 1360 px centre
+            // column (about 150 characters). Cap the page at the 1280 window's centre width and
+            // centre it, so the 1280 layout and every measured XTEST coordinate stay identical.
+            .max_w(px(1020.))
+            .mx_auto()
             .p(self.metrics.space(4))
             .flex()
             .flex_col()
@@ -10809,10 +10814,15 @@ impl RootView {
                     .into_any_element()
             }
             Some(PdfFailure::Failed { reason, .. } | PdfFailure::BackendMissing { reason }) => {
+                // A load error carries a long library path; wrap it instead of letting it run
+                // past the right edge of the pane (found in the 1920x1080 review).
                 div()
                     .p(px(16.))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
                     .child(failed_label)
-                    .child(reason)
+                    .child(div().whitespace_normal().child(reason))
                     .into_any_element()
             }
             None => {
@@ -14481,6 +14491,7 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
 /// One page of the vault as the window drew it: the PNG written, and how many different colours the frame held. A frame
 /// with one colour did not draw.
 #[cfg(feature = "screenshots")]
+#[derive(Debug)]
 pub struct PageShot {
     /// The PNG file written.
     pub path: std::path::PathBuf,
@@ -14547,18 +14558,59 @@ pub fn capture_vault_pages_with(
     out_dir: &std::path::Path,
     only: &[&str],
 ) -> Result<Vec<PageShot>, String> {
+    capture_inner(vault_root, out_dir, only, 1280., 720., true, false)
+}
+
+/// The note pages at an explicit window size, for the 1920x1080 review (item 9).
+#[cfg(feature = "screenshots")]
+pub fn capture_vault_pages_at(
+    vault_root: &std::path::Path,
+    out_dir: &std::path::Path,
+    only: &[&str],
+    width: f32,
+    height: f32,
+) -> Result<Vec<PageShot>, String> {
+    capture_inner(vault_root, out_dir, only, width, height, true, false)
+}
+
+/// Every window surface that is not a note page: editor, Settings, the Graph, History, Trash,
+/// Templates, Properties, Canvas, an attachment, Backlinks, a PDF, an open menu, the command
+/// palette and the Mermaid editor. Drawn without input, so a surface can be reviewed at a size the
+/// XTEST coordinates cannot reach.
+#[cfg(feature = "screenshots")]
+pub fn capture_surfaces_at(
+    vault_root: &std::path::Path,
+    out_dir: &std::path::Path,
+    width: f32,
+    height: f32,
+) -> Result<Vec<PageShot>, String> {
+    capture_inner(vault_root, out_dir, &[], width, height, false, true)
+}
+
+#[cfg(feature = "screenshots")]
+fn capture_inner(
+    vault_root: &std::path::Path,
+    out_dir: &std::path::Path,
+    only: &[&str],
+    width: f32,
+    height: f32,
+    pages: bool,
+    surfaces: bool,
+) -> Result<Vec<PageShot>, String> {
     let vault_root = regolith_markdown_vault_core::validate_vault_root(vault_root)
         .map_err(|e| format!("cannot use the vault root: {e}"))?;
     let mut notes = Vec::new();
-    collect_notes(&vault_root, &vault_root, &mut notes)
-        .map_err(|e| format!("cannot list the vault: {e}"))?;
-    notes.sort();
-    if !only.is_empty() {
-        notes.retain(|n| only.contains(&n.as_str()));
-        if notes.len() != only.len() {
-            return Err(format!(
-                "not every note of {only:?} is in the vault: found {notes:?}"
-            ));
+    if pages {
+        collect_notes(&vault_root, &vault_root, &mut notes)
+            .map_err(|e| format!("cannot list the vault: {e}"))?;
+        notes.sort();
+        if !only.is_empty() {
+            notes.retain(|n| only.contains(&n.as_str()));
+            if notes.len() != only.len() {
+                return Err(format!(
+                    "not every note of {only:?} is in the vault: found {notes:?}"
+                ));
+            }
         }
     }
     std::fs::create_dir_all(out_dir)
@@ -14613,7 +14665,7 @@ pub fn capture_vault_pages_with(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
                         origin: point(px(0.), px(0.)),
-                        size: size(px(1280.), px(800.)),
+                        size: size(px(width), px(height)),
                     })),
                     ..Default::default()
                 },
@@ -14729,6 +14781,218 @@ pub fn capture_vault_pages_with(
             card_list: tally.list,
             average_luma,
         });
+    }
+    if surfaces {
+        let open_note = |headless: &mut gpui::HeadlessAppContext,
+                         note: &str|
+         -> Result<(), String> {
+            let path = VaultPath::new(note).map_err(|e| format!("cannot use {note}: {e:?}"))?;
+            headless
+                .update(|cx| root_window.update(cx, |root, _window, cx| root.open_note(&path, cx)))
+                .map_err(|e| format!("cannot open {note}: {e:#}"))
+        };
+        let mut write_surface =
+            |name: &str, raster: regolith_markdown_media::Raster| -> Result<(), String> {
+                let colours = raster
+                    .rgba
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len();
+                let pixels = raster.rgba.as_chunks::<4>().0;
+                let count = pixels.len().max(1) as u64;
+                let sum: u64 = pixels
+                    .iter()
+                    .map(|p| (u64::from(p[0]) + u64::from(p[1]) + u64::from(p[2])) / 3)
+                    .sum();
+                let average_luma = (sum / count) as u8;
+                let path = out_dir.join(format!("surface-{name}.dark.png"));
+                let png = regolith_markdown_media::encode_png(&raster);
+                std::fs::write(&path, png)
+                    .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+                shots.push(PageShot {
+                    path,
+                    colours,
+                    cards: 0,
+                    cards_ready: 0,
+                    card_list: Vec::new(),
+                    average_luma,
+                });
+                Ok(())
+            };
+        for surface in [
+            "editor",
+            "settings",
+            "graph",
+            "history",
+            "trash",
+            "templates",
+            "properties",
+            "canvas",
+            "attachment",
+            "backlinks",
+            "pdf",
+            "menu",
+            "palette",
+            "diagram",
+        ] {
+            // Each surface is shown alone: close the previous surface's menu, context menu,
+            // PDF dropdown and text box first.
+            headless
+                .update(|cx| {
+                    root_window.update(cx, |root, _window, cx| {
+                        root.open_menu = None;
+                        root.pdf_tool_menu = None;
+                        root.context_menu = None;
+                        root.close_overlay(cx);
+                    })
+                })
+                .map_err(|e| format!("cannot reset the window: {e:#}"))?;
+            let result = match surface {
+                "editor" => open_note(&mut headless, "Welcome.md"),
+                "settings" => headless
+                    .update(|cx| {
+                        root_window.update(cx, |root, window, cx| {
+                            root.open_settings_tab(window, cx);
+                        })
+                    })
+                    .map_err(|e| format!("cannot open settings: {e:#}")),
+                "graph" => open_note(&mut headless, "Welcome.md").and_then(|()| {
+                    headless
+                        .update(|cx| {
+                            root_window.update(cx, |root, window, cx| {
+                                root.open_graph(window, cx);
+                            })
+                        })
+                        .map_err(|e| format!("cannot open the graph: {e:#}"))
+                }),
+                "history" => open_note(&mut headless, "Welcome.md").and_then(|()| {
+                    headless
+                        .update(|cx| {
+                            root_window.update(cx, |root, window, cx| {
+                                root.open_history_tab(window, cx);
+                            })
+                        })
+                        .map_err(|e| format!("cannot open history: {e:#}"))
+                }),
+                "trash" => headless
+                    .update(|cx| {
+                        root_window.update(cx, |root, window, cx| {
+                            root.open_trash_tab(window, cx);
+                        })
+                    })
+                    .map_err(|e| format!("cannot open trash: {e:#}")),
+                "templates" => open_note(&mut headless, "Welcome.md").and_then(|()| {
+                    headless
+                        .update(|cx| {
+                            root_window.update(cx, |root, window, cx| {
+                                root.open_templates_tab(window, cx);
+                            })
+                        })
+                        .map_err(|e| format!("cannot open templates: {e:#}"))
+                }),
+                "properties" => open_note(&mut headless, "Welcome.md").and_then(|()| {
+                    headless
+                        .update(|cx| {
+                            root_window.update(cx, |root, window, cx| {
+                                root.open_properties_tab(window, cx);
+                            })
+                        })
+                        .map_err(|e| format!("cannot open properties: {e:#}"))
+                }),
+                "canvas" => headless
+                    .update(|cx| {
+                        root_window.update(cx, |root, window, cx| {
+                            root.open_canvas_tab(window, cx);
+                        })
+                    })
+                    .map_err(|e| format!("cannot open the canvas: {e:#}")),
+                "attachment" => {
+                    let path = VaultPath::new("attachments/diagram.svg")
+                        .map_err(|e| format!("cannot use the attachment: {e:?}"))?;
+                    headless
+                        .update(|cx| {
+                            root_window.update(cx, |root, window, cx| {
+                                root.open_attachment(&path, window, cx);
+                            })
+                        })
+                        .map_err(|e| format!("cannot open the attachment: {e:#}"))
+                }
+                "backlinks" => open_note(&mut headless, "Welcome.md").and_then(|()| {
+                    headless
+                        .update(|cx| {
+                            root_window.update(cx, |root, window, cx| {
+                                root.open_panel_tab(TabView::Backlinks, window, cx);
+                            })
+                        })
+                        .map_err(|e| format!("cannot open backlinks: {e:#}"))
+                }),
+                "pdf" => {
+                    let path = VaultPath::new("attachments/sample.pdf")
+                        .map_err(|e| format!("cannot use the sample PDF: {e:?}"))?;
+                    headless
+                        .update(|cx| {
+                            root_window.update(cx, |root, _window, cx| root.open_pdf(&path, cx))
+                        })
+                        .map_err(|e| format!("cannot open the sample PDF: {e:#}"))
+                }
+                "menu" => headless
+                    .update(|cx| {
+                        root_window.update(cx, |root, _window, cx| {
+                            root.open_menu = Some(MenuId::View);
+                            cx.notify();
+                        })
+                    })
+                    .map_err(|e| format!("cannot open the menu: {e:#}")),
+                "palette" => headless
+                    .update(|cx| {
+                        root_window.update(cx, |root, window, cx| {
+                            root.open_overlay(OverlayKind::Palette, window, cx);
+                        })
+                    })
+                    .map_err(|e| format!("cannot open the palette: {e:#}")),
+                "diagram" => headless
+                    .update(|cx| {
+                        root_window.update(cx, |root, window, cx| {
+                            root.open_diagram_tab(
+                                DiagramDoc::Mermaid,
+                                "graph TD\n  A[Start] --> B[Finish]\n".to_string(),
+                                None,
+                                window,
+                                cx,
+                            );
+                        })
+                    })
+                    .map_err(|e| format!("cannot open the diagram: {e:#}")),
+                other => Err(format!("unknown surface {other}")),
+            };
+            result?;
+            // Each surface gets the tab strip a user would have: only the surface itself. Without
+            // this the captures accumulate one tab per surface, the tab strip outgrows the window and
+            // pushes the centred content off-centre (caught in the 1920x1080 review).
+            headless
+                .update(|cx| {
+                    root_window.update(cx, |root, window, cx| {
+                        let keep = root.tabs.active().map(|tab| tab.id);
+                        let extra: Vec<TabId> = root
+                            .tabs
+                            .tabs()
+                            .iter()
+                            .map(|tab| tab.id)
+                            .filter(|id| Some(*id) != keep)
+                            .collect();
+                        for id in extra {
+                            root.close_tab(id, window, cx);
+                        }
+                    })
+                })
+                .map_err(|e| format!("cannot trim the tab strip: {e:#}"))?;
+            headless.run_until_parked();
+            let raster = draw(&mut headless)?;
+            write_surface(surface, raster)?;
+        }
+        drop(write_surface);
     }
     Ok(shots)
 }

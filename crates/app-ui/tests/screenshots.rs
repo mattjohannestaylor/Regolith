@@ -168,3 +168,107 @@ fn the_block_pages_are_drawn_in_a_dark_window() {
         );
     }
 }
+
+/// Item 9: the window surfaces are drawn at both reference sizes. The XTEST suite drives the live
+/// window at 1280x720 only, so this headless pass is what shows Settings, the Graph, PDF, menus and
+/// the rest at 1920x1080 without inventing coordinates for them.
+#[test]
+fn every_surface_is_drawn_at_both_reference_sizes() {
+    let _turn = take_turn();
+    let vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vault");
+    let out = screenshot_folder();
+    for (width, height) in [(1280.0_f32, 720.0_f32), (1920.0, 1080.0)] {
+        let dir = out.join(format!("surfaces-{width:.0}x{height:.0}"));
+        let shots = regolith_markdown_app_ui::capture_surfaces_at(&vault, &dir, width, height)
+            .expect("capture every surface");
+        assert_eq!(
+            shots.len(),
+            14,
+            "expected the editor and thirteen surfaces at {width}x{height}, got {shots:?}"
+        );
+        for shot in &shots {
+            println!(
+                "{}: {} colours, mean brightness {}",
+                shot.path.display(),
+                shot.colours,
+                shot.average_luma
+            );
+            assert!(
+                shot.path.is_file(),
+                "{} was not written",
+                shot.path.display()
+            );
+            assert!(
+                shot.colours > 1,
+                "{} is one colour: the surface did not draw",
+                shot.path.display()
+            );
+            assert!(
+                shot.average_luma < 110,
+                "{} is not a dark frame (mean brightness {})",
+                shot.path.display(),
+                shot.average_luma
+            );
+        }
+        let name = |surface: &str| {
+            let wanted = format!("surface-{surface}.dark.png");
+            shots
+                .iter()
+                .find(|s| {
+                    s.path
+                        .file_name()
+                        .is_some_and(|f| f.to_string_lossy() == wanted)
+                })
+                .unwrap_or_else(|| panic!("no capture for {surface}"))
+        };
+        // A surface that drew only its chrome is not enough: each of these has text or a control
+        // whose absence would leave most of the frame one colour.
+        for surface in [
+            "editor",
+            "settings",
+            "graph",
+            "history",
+            "trash",
+            "templates",
+            "properties",
+            "canvas",
+            "attachment",
+            "backlinks",
+            "pdf",
+            "menu",
+            "palette",
+            "diagram",
+        ] {
+            assert!(
+                name(surface).colours > 8,
+                "{surface} at {width}x{height} has too few colours to have drawn its content"
+            );
+        }
+        // The editor and the Settings page at 1920 are the two width-sensitive surfaces in the
+        // review; keep a page capture at the same size beside them.
+        if width > 1500.0 {
+            let pages = regolith_markdown_app_ui::capture_vault_pages_at(
+                &vault,
+                &out.join("pages-1920x1080"),
+                &[
+                    "blocks/Rich blocks.md",
+                    "notes/Tables.md",
+                    "日本語のノート.md",
+                ],
+                width,
+                height,
+            )
+            .expect("capture wide pages");
+            assert_eq!(pages.len(), 3);
+            for shot in &pages {
+                assert!(shot.colours > 1, "{} did not draw", shot.path.display());
+                assert_eq!(
+                    shot.cards_ready,
+                    shot.cards,
+                    "{}: a block had no output",
+                    shot.path.display()
+                );
+            }
+        }
+    }
+}
