@@ -864,6 +864,71 @@ fn req_lnk_2_the_links_table_has_source_range_target_fragment_and_kind() {
 }
 
 #[test]
+fn req_lnk_2_an_in_place_edit_re_resolves_only_that_documents_links() {
+    let source = MemorySource::new(&[("a.md", "[[b]]\n"), ("b.md", "b\n"), ("c.md", "c\n")]);
+    let mut index = index_of(&source);
+    assert_eq!(index.links_to("b.md").len(), 1);
+    // Same path and aliases: only a.md's own rows can change.
+    source.set("a.md", "[[c]]\n");
+    index
+        .update(&[Change::Upsert("a.md".to_string())])
+        .expect("update");
+    assert!(index.links_to("b.md").is_empty());
+    assert_eq!(index.links_to("c.md").len(), 1);
+    assert_eq!(index.links_from("a.md").len(), 1);
+    assert_eq!(index.links_from("a.md")[0].target.as_deref(), Some("c.md"));
+}
+
+#[test]
+fn req_lnk_2_a_new_note_resolves_an_existing_broken_link() {
+    let source = MemorySource::new(&[("a.md", "[[later]]\n")]);
+    let mut index = index_of(&source);
+    assert_eq!(
+        index.unresolved_links().len(),
+        1,
+        "nothing to resolve to yet"
+    );
+    source.set("later.md", "text\n");
+    index
+        .update(&[Change::Upsert("later.md".to_string())])
+        .expect("update");
+    assert!(index.unresolved_links().is_empty());
+    assert_eq!(index.links_to("later.md").len(), 1);
+}
+
+#[test]
+fn req_lnk_2_removing_a_note_breaks_the_links_to_it() {
+    let source = MemorySource::new(&[("a.md", "[[b]]\n"), ("b.md", "text\n")]);
+    let mut index = index_of(&source);
+    assert!(index.unresolved_links().is_empty());
+    source.remove("b.md");
+    index
+        .update(&[Change::Remove("b.md".to_string())])
+        .expect("update");
+    assert!(index.links_to("b.md").is_empty());
+    assert_eq!(index.unresolved_links().len(), 1);
+}
+
+#[test]
+fn req_lnk_2_changing_an_alias_re_resolves_links_to_it() {
+    let source = MemorySource::new(&[
+        ("a.md", "[[aka]]\n"),
+        ("b.md", "---\naliases: [aka]\n---\n\n# B\n"),
+    ]);
+    let mut index = index_of(&source);
+    assert_eq!(index.links_to("b.md").len(), 1, "the alias resolves");
+    source.set("b.md", "---\naliases: [other]\n---\n\n# B\n");
+    index
+        .update(&[Change::Upsert("b.md".to_string())])
+        .expect("update");
+    assert!(
+        index.links_to("b.md").is_empty(),
+        "the old alias must stop resolving"
+    );
+    assert_eq!(index.unresolved_links().len(), 1);
+}
+
+#[test]
 fn req_lnk_2_orphans_have_no_links_in_or_out() {
     let source = MemorySource::new(&[
         ("a.md", "[[b]]\n"),

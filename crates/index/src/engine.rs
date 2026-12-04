@@ -65,6 +65,11 @@ pub(crate) struct IndexImpl {
     total_len: [u64; FIELD_COUNT],
     rows: HashMap<u32, Vec<(LinkRow, Res)>>,
     incoming: HashMap<String, Vec<(u32, usize)>>,
+    /// Per-doc link candidates, indexed by doc id, and the folded names that reach each doc.
+    /// Kept across updates so a content edit can re-resolve one doc instead of the whole vault
+    /// (D224: 81 ms per change on 50k files was all `relink`).
+    cands: Vec<Option<LinkCandidate>>,
+    keys: HashMap<String, Vec<u32>>,
     opens: HashMap<String, (u32, u64)>,
     tick: u64,
     unsaved: usize,
@@ -84,6 +89,8 @@ pub(crate) fn open(
         total_len: [0; FIELD_COUNT],
         rows: HashMap::new(),
         incoming: HashMap::new(),
+        cands: Vec::new(),
+        keys: HashMap::new(),
         opens: HashMap::new(),
         tick: 0,
         unsaved: 0,
@@ -105,6 +112,35 @@ fn lower_preserving(s: &str) -> String {
     } else {
         s.to_ascii_lowercase()
     }
+}
+
+/// Every folded name that can reach `doc` in a wikilink: its file name, its stem, each alias and
+/// each ancestor folder's name. The one list `relink` used to rebuild for the whole vault.
+fn candidate_names(doc: &Doc) -> Vec<String> {
+    let file = doc.path.rsplit('/').next().unwrap_or(&doc.path);
+    let mut names: Vec<String> = vec![fold_name(file)];
+    if let Some(stem) = file.strip_suffix(".md") {
+        names.push(fold_name(stem));
+    }
+    for a in &doc.aliases {
+        names.push(fold_name(a));
+    }
+    let mut dir = doc.path.as_str();
+    while let Some(i) = dir.rfind('/') {
+        dir = &dir[..i];
+        names.push(fold_name(dir.rsplit('/').next().unwrap_or(dir)));
+    }
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+/// A doc's link candidate, or `None` when its path is not a valid vault path.
+fn link_candidate(doc: &Doc) -> Option<LinkCandidate> {
+    VaultPath::new(&doc.path).ok().map(|path| LinkCandidate {
+        path,
+        aliases: doc.aliases.clone(),
+    })
 }
 
 fn field_of(f: u8) -> Option<Field> {
@@ -180,6 +216,13 @@ impl IndexImpl {
             self.total_len[i] += u64::from(*n);
         }
         self.by_path.insert(doc.path.clone(), id);
+        let cand = link_candidate(&doc);
+        self.remember_names(id, &doc, cand.is_some());
+        if id as usize == self.cands.len() {
+            self.cands.push(cand);
+        } else {
+            self.cands[id as usize] = cand;
+        }
         self.docs.push(Some(doc));
     }
 
@@ -199,87 +242,165 @@ impl IndexImpl {
             self.total_len[i] = self.total_len[i].saturating_sub(u64::from(*n));
         }
         self.by_path.remove(&doc.path);
-        self.rows.remove(&id);
+        self.forget_names(id, &doc);
+        if let Some(slot) = self.cands.get_mut(id as usize) {
+            *slot = None;
+        }
+        self.drop_rows(id);
+    }
+
+    /// The folded names that can reach this doc: its file name, its stem, its aliases and every
+    /// ancestor folder's name. Sorted and deduplicated, the same list `relink` used to rebuild for
+    /// every doc on every change.
+    fn remember_names(&mut self, id: u32, doc: &Doc, has_candidate: bool) {
+        if !has_candidate {
+            return;
+        }
+        for name in candidate_names(doc) {
+            let list = self.keys.entry(name).or_default();
+            if !list.contains(&id) {
+                list.push(id);
+            }
+        }
+    }
+
+    fn forget_names(&mut self, id: u32, doc: &Doc) {
+        for name in candidate_names(doc) {
+            if let Some(list) = self.keys.get_mut(&name) {
+                list.retain(|&other| other != id);
+                if list.is_empty() {
+                    self.keys.remove(&name);
+                }
+            }
+        }
+    }
+
+    /// Drop one doc's rows and every incoming entry they contributed.
+    fn drop_rows(&mut self, id: u32) {
+        let Some(old) = self.rows.remove(&id) else {
+            return;
+        };
+        for (row, _) in &old {
+            let Some(target) = &row.target else { continue };
+            if *target == row.source {
+                continue;
+            }
+            if let Some(list) = self.incoming.get_mut(target) {
+                list.retain(|&(source, _)| source != id);
+                if list.is_empty() {
+                    self.incoming.remove(target);
+                }
+            }
+        }
     }
 
     /// Resolve every link against the current file set and rebuild the incoming table.
     fn relink(&mut self) {
-        let mut cands: Vec<LinkCandidate> = Vec::new();
-        let mut keys: HashMap<String, Vec<usize>> = HashMap::new();
-        for doc in self.docs.iter().flatten() {
-            let Ok(vp) = VaultPath::new(&doc.path) else {
-                continue;
-            };
-            let idx = cands.len();
-            let file = doc.path.rsplit('/').next().unwrap_or(&doc.path);
-            let mut names: Vec<String> = vec![fold_name(file)];
-            if let Some(stem) = file.strip_suffix(".md") {
-                names.push(fold_name(stem));
-            }
-            for a in &doc.aliases {
-                names.push(fold_name(a));
-            }
-            let mut dir = doc.path.as_str();
-            while let Some(i) = dir.rfind('/') {
-                dir = &dir[..i];
-                names.push(fold_name(dir.rsplit('/').next().unwrap_or(dir)));
-            }
-            names.sort_unstable();
-            names.dedup();
-            for n in names {
-                keys.entry(n).or_default().push(idx);
-            }
-            cands.push(LinkCandidate {
-                path: vp,
-                aliases: doc.aliases.clone(),
-            });
-        }
-        let mut rows: HashMap<u32, Vec<(LinkRow, Res)>> = HashMap::new();
+        self.cands.clear();
+        self.cands.resize_with(self.docs.len(), || None);
+        self.keys.clear();
         for (id, slot) in self.docs.iter().enumerate() {
             let Some(doc) = slot else { continue };
-            let Ok(from) = VaultPath::new(&doc.path) else {
+            let cand = link_candidate(doc);
+            if cand.is_some() {
+                for name in candidate_names(doc) {
+                    self.keys.entry(name).or_default().push(id as u32);
+                }
+            }
+            self.cands[id] = cand;
+        }
+        let mut rows: HashMap<u32, Vec<(LinkRow, Res)>> = HashMap::new();
+        for id in 0..self.docs.len() {
+            let Some(doc) = self.doc(id as u32) else {
                 continue;
             };
-            let mut out = Vec::with_capacity(doc.raw_links.len());
-            for l in &doc.raw_links {
-                let t = fold_name(l.target.trim());
-                let t = t.trim_start_matches('/');
-                let last = t.rsplit('/').next().unwrap_or(t).to_string();
-                let stem = last.strip_suffix(".md").unwrap_or(&last).to_string();
-                let mut idxs: Vec<usize> = Vec::new();
-                for k in [&last, &stem] {
-                    if let Some(v) = keys.get(k) {
-                        idxs.extend(v.iter().copied());
-                    }
-                }
-                idxs.sort_unstable();
-                idxs.dedup();
-                let subset: Vec<LinkCandidate> = idxs.iter().map(|&i| cands[i].clone()).collect();
-                let resolution = resolve_link_among(&from, l, &subset);
-                let (target, res) = match resolution {
-                    Resolution::Resolved(p) => (Some(p.as_str().to_string()), Res::Resolved),
-                    Resolution::Ambiguous(_) => (None, Res::Ambiguous),
-                    Resolution::Unresolved => (None, Res::Unresolved),
-                };
-                out.push((
-                    LinkRow {
-                        source: doc.path.clone(),
-                        range: l.range.clone(),
-                        target_text: l.target.clone(),
-                        target,
-                        fragment: l.fragment.clone(),
-                        kind: l.kind,
-                    },
-                    res,
-                ));
-            }
-            rows.insert(id as u32, out);
+            rows.insert(id as u32, self.resolve_rows(id as u32, doc));
         }
+        self.rows = rows;
+        self.rebuild_incoming();
+    }
+
+    /// Re-resolve ONE doc's outgoing links after a content edit, keeping the candidate names of
+    /// every other doc. A content edit cannot change how other docs resolve (the path and aliases
+    /// are unchanged — `update` falls back to a full `relink` when an alias changes), so this is
+    /// the whole work: 81 ms on a 50k-file vault became one doc's links (D224).
+    fn relink_one(&mut self, id: u32) {
+        let Some(doc) = self.doc(id).cloned() else {
+            return;
+        };
+        let rows = self.resolve_rows(id, &doc);
+        self.drop_rows(id);
+        self.rows.insert(id, rows);
+        self.add_incoming(id);
+    }
+
+    /// One doc's link rows, resolved against the cached candidate names.
+    fn resolve_rows(&self, _id: u32, doc: &Doc) -> Vec<(LinkRow, Res)> {
+        let Ok(from) = VaultPath::new(&doc.path) else {
+            return Vec::new();
+        };
+        let mut out = Vec::with_capacity(doc.raw_links.len());
+        for l in &doc.raw_links {
+            let t = fold_name(l.target.trim());
+            let t = t.trim_start_matches('/');
+            let last = t.rsplit('/').next().unwrap_or(t).to_string();
+            let stem = last.strip_suffix(".md").unwrap_or(&last).to_string();
+            let mut idxs: Vec<u32> = Vec::new();
+            for k in [&last, &stem] {
+                if let Some(v) = self.keys.get(k) {
+                    idxs.extend(v.iter().copied());
+                }
+            }
+            idxs.sort_unstable();
+            idxs.dedup();
+            let subset: Vec<LinkCandidate> = idxs
+                .iter()
+                .filter_map(|&i| self.cands.get(i as usize).and_then(Clone::clone))
+                .collect();
+            let (target, res) = match resolve_link_among(&from, l, &subset) {
+                Resolution::Resolved(p) => (Some(p.as_str().to_string()), Res::Resolved),
+                Resolution::Ambiguous(_) => (None, Res::Ambiguous),
+                Resolution::Unresolved => (None, Res::Unresolved),
+            };
+            out.push((
+                LinkRow {
+                    source: doc.path.clone(),
+                    range: l.range.clone(),
+                    target_text: l.target.clone(),
+                    target,
+                    fragment: l.fragment.clone(),
+                    kind: l.kind,
+                },
+                res,
+            ));
+        }
+        out
+    }
+
+    /// Add one doc's resolved rows to the incoming table.
+    fn add_incoming(&mut self, id: u32) {
+        let Some(rows) = self.rows.get(&id) else {
+            return;
+        };
+        let entries: Vec<(String, usize)> = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (row, _))| {
+                let target = row.target.as_ref()?;
+                (*target != row.source).then(|| (target.clone(), i))
+            })
+            .collect();
+        for (target, i) in entries {
+            self.incoming.entry(target).or_default().push((id, i));
+        }
+    }
+
+    fn rebuild_incoming(&mut self) {
         let mut incoming: HashMap<String, Vec<(u32, usize)>> = HashMap::new();
-        let mut ids: Vec<&u32> = rows.keys().collect();
+        let mut ids: Vec<&u32> = self.rows.keys().collect();
         ids.sort_unstable();
         for id in ids {
-            for (i, (row, _)) in rows[id].iter().enumerate() {
+            for (i, (row, _)) in self.rows[id].iter().enumerate() {
                 if let Some(t) = &row.target
                     && *t != row.source
                 {
@@ -287,7 +408,6 @@ impl IndexImpl {
                 }
             }
         }
-        self.rows = rows;
         self.incoming = incoming;
     }
 
@@ -577,20 +697,45 @@ impl Index for IndexImpl {
     fn update(&mut self, changes: &[Change]) -> Result<UpdateReport, IndexError> {
         self.version += 1;
         let mut report = UpdateReport::default();
+        // D224: a content edit to a file that already exists cannot change how any OTHER file's
+        // links resolve (its path and aliases are the same), so only its own rows are re-resolved.
+        // A new or removed path, or a changed alias, can change resolution for everyone: full
+        // `relink`. Both paths end in the same rows/incoming state; this only skips the walk.
+        let mut full = false;
+        let mut edited: Vec<u32> = Vec::new();
         // D191: ask only about the paths that changed. Walking the whole vault here made every
         // file notification cost a full scan even with an OS watcher.
         for change in changes {
             match change {
                 Change::Upsert(path) => match self.source.stat(path)? {
                     Some(file) => {
+                        let old_aliases = self
+                            .by_path
+                            .get(path)
+                            .and_then(|&id| self.doc(id))
+                            .map(|d| d.aliases.clone());
                         report.files_read += self.index_file(path, file.size, file.mtime_ns)?;
                         report.files_indexed += 1;
+                        let new_aliases = self
+                            .by_path
+                            .get(path)
+                            .and_then(|&id| self.doc(id))
+                            .map(|d| d.aliases.clone());
+                        match (old_aliases, new_aliases) {
+                            (Some(before), Some(after)) if before == after => {
+                                if let Some(&id) = self.by_path.get(path) {
+                                    edited.push(id);
+                                }
+                            }
+                            _ => full = true,
+                        }
                     }
                     None => {
                         if let Some(&id) = self.by_path.get(path) {
                             self.remove_doc(id);
                             report.files_removed += 1;
                         }
+                        full = true;
                     }
                 },
                 Change::Remove(path) => {
@@ -598,11 +743,18 @@ impl Index for IndexImpl {
                         self.remove_doc(id);
                         report.files_removed += 1;
                     }
+                    full = true;
                 }
             }
         }
         if report.files_indexed + report.files_removed > 0 {
-            self.relink();
+            if full {
+                self.relink();
+            } else {
+                for id in edited {
+                    self.relink_one(id);
+                }
+            }
             self.unsaved += report.files_indexed + report.files_removed;
             if self.unsaved >= SAVE_EVERY {
                 self.save();

@@ -215,8 +215,9 @@ impl Element for EditorElement {
                 );
                 if std::env::var_os("REGOLITH_SHAPE_DEBUG").is_some() {
                     eprintln!(
-                        "[shape] {} lines in {:.1} ms",
+                        "[shape] {} lines at {} px in {:.1} ms",
                         editor.content.lines().count(),
+                        wrap_width.map_or(-1., f32::from),
                         shape_started.elapsed().as_secs_f64() * 1000.0
                     );
                 }

@@ -1934,6 +1934,19 @@ def run_capture_locked(args) -> dict:
                                 # delivered menu click look silent, and the retry toggled it shut.
                                 time.sleep(0.15 * PACE)
                                 settle_app(app_log)
+                                # D224: a right-click's popup paints a frame or two later, and at
+                                # the batch pace the next row click used to arrive before it was
+                                # there (one menu click went nowhere). Wait for the popup to
+                                # actually change the pixels around the pointer, bounded.
+                                if verb == "clickright" and probe_before.is_file():
+                                    popup_deadline = time.monotonic() + 2.0
+                                    while time.monotonic() < popup_deadline:
+                                        if probe(probe_after) and pixels_differ(
+                                            probe_before, probe_after
+                                        ):
+                                            break
+                                        time.sleep(0.1)
+                                    probe_after.unlink(missing_ok=True)
                                 # A right-click opens a menu but logs nothing, so "silent" is its
                                 # normal state: it is never retried because a second click would
                                 # toggle the menu shut. A left click is retried only when neither

@@ -76,6 +76,20 @@ mod signals {
         unsafe { _exit(130) }
     }
 
+    /// Whether `pid` still exists. `kill(pid, 0)` signals nothing: it only reports whether the
+    /// process is there (a process we may not signal counts as alive).
+    pub fn pid_alive(pid: i32) -> bool {
+        if pid <= 0 {
+            return false;
+        }
+        let code = unsafe { kill(pid, 0) };
+        if code == 0 {
+            return true;
+        }
+        // EPERM: the process exists but belongs to another user.
+        std::io::Error::last_os_error().raw_os_error() == Some(1)
+    }
+
     /// Take SIGTERM, SIGINT and SIGHUP and turn them into "kill the active step group, then exit".
     pub fn install() {
         for number in [SIGTERM, SIGINT, SIGHUP] {
@@ -488,6 +502,28 @@ impl Drop for ActiveRun {
     }
 }
 
+/// Whether a run's `.active` marker was left by a process that no longer exists. A marker names the
+/// writer's pid; a gate or `logged` run that was SIGKILLed (or whose container died) never reaches
+/// `Drop`, so its folder was skipped by every later prune and the run count grew past `KEEP_RUNS`
+/// (2026-12-04: four dead markers kept four stale runs alive). A marker we cannot read or parse is
+/// treated as live: deleting a folder that is still being written loses a real log.
+#[cfg(unix)]
+fn stale_active_marker(marker: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(marker) else {
+        return false;
+    };
+    let Ok(pid) = text.trim().parse::<i32>() else {
+        return false;
+    };
+    !signals::pid_alive(pid)
+}
+
+/// Without a portable pid check, keep the old conservative behaviour.
+#[cfg(not(unix))]
+fn stale_active_marker(_marker: &Path) -> bool {
+    false
+}
+
 fn prune_old_runs(base: &Path, keep: usize) -> io::Result<Vec<String>> {
     let mut runs: Vec<String> = Vec::new();
     for entry in fs::read_dir(base)?.filter_map(Result::ok) {
@@ -514,8 +550,13 @@ fn prune_old_runs(base: &Path, keep: usize) -> io::Result<Vec<String>> {
     for run in doomed {
         let folder = base.join(&run);
         if folder.is_dir() {
-            if folder.join(".active").is_file() {
-                continue;
+            let marker = folder.join(".active");
+            if marker.is_file() {
+                if !stale_active_marker(&marker) {
+                    continue;
+                }
+                // The writer is gone; the marker is what kept this folder alive.
+                let _ = fs::remove_file(&marker);
             }
             fs::remove_dir_all(&folder)?;
         }
@@ -671,6 +712,41 @@ mod tests {
             gates, KEEP_VERIFICATION_RUNS,
             "verification folders are capped, oldest first"
         );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_dead_run_marker_does_not_protect_a_folder_forever() {
+        let base = std::env::temp_dir().join(format!(
+            "regolith-xtask-dead-marker-{}-{}",
+            std::process::id(),
+            unix_now()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        for name in ["20260101-000001", "20260101-000002", "20260101-000003"] {
+            fs::create_dir_all(base.join(name)).unwrap();
+            fs::write(base.join(name).join("log"), name).unwrap();
+        }
+        // A killed run leaves its pid behind; that pid is gone now.
+        fs::write(base.join("20260101-000001/.active"), i32::MAX.to_string()).unwrap();
+        // A live writer (this test process) must still be protected.
+        fs::write(
+            base.join("20260101-000002/.active"),
+            std::process::id().to_string(),
+        )
+        .unwrap();
+        let deleted = prune_old_runs(&base, 1).unwrap();
+        assert!(
+            !base.join("20260101-000001").is_dir(),
+            "a marker naming a dead pid must not keep an old run forever"
+        );
+        assert!(
+            base.join("20260101-000002").is_dir(),
+            "a marker naming a live pid still protects its run"
+        );
+        assert!(base.join("20260101-000003").is_dir());
+        assert_eq!(deleted, vec!["20260101-000001".to_string()]);
         let _ = fs::remove_dir_all(&base);
     }
 
