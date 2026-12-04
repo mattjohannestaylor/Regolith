@@ -1775,6 +1775,13 @@ struct RootView {
     hover: Rc<RefCell<HoverTrace>>,
     /// The headings of the open note, parsed once per document version instead of once per frame (D220).
     outline_cache: Option<(Option<(DocumentId, Version)>, Outline)>,
+    /// When set (by `REGOLITH_FRAME_STRESS`), the window asks for the next frame immediately so a
+    /// diagnostic run can measure how this compositor, GPU and driver pace frames (D220). `None` in
+    /// ordinary use.
+    stress_until: Option<Instant>,
+    /// Whether the "first frame" line has been written; the frame counter restarts every summary, so
+    /// `info.index == 1` is not a reliable first-frame test (D220).
+    first_frame_logged: bool,
     /// Changes reported by the OS watcher, drained on the UI tick (D191).
     watch_changes: Arc<StdMutex<Vec<(String, bool)>>>,
     /// Kept alive for as long as the window is open; if watches fail, the safety poll covers it.
@@ -3409,6 +3416,12 @@ impl RootView {
         let block_views: Rc<RefCell<HashMap<String, (AnyView, f32)>>> =
             Rc::new(RefCell::new(HashMap::new()));
         let block_actions = blocks.borrow().actions();
+        // D220: a diagnostic run can ask for continuous frames to measure what this compositor and
+        // GPU really present (`REGOLITH_FRAME_STRESS` seconds). Unset, nothing changes.
+        let stress_until = std::env::var("REGOLITH_FRAME_STRESS")
+            .ok()
+            .and_then(|seconds| seconds.trim().parse::<u64>().ok())
+            .map(|seconds| Instant::now() + Duration::from_secs(seconds));
         let mut view = RootView {
             vault_root: options.vault_root.clone(),
             pdf: None,
@@ -3477,6 +3490,8 @@ impl RootView {
             input_at: Rc::new(Cell::new(None)),
             hover: Rc::new(RefCell::new(HoverTrace::default())),
             outline_cache: None,
+            stress_until,
+            first_frame_logged: false,
             watch_changes: Arc::new(StdMutex::new(Vec::new())),
             vault_watcher: None,
             tabs: TabList::new(),
@@ -13338,6 +13353,15 @@ impl Render for RootView {
         let build = frame_started.elapsed();
         let info = self.perf.end(frame, build, input_wait);
         self.record_frame(info, frame_started, note_len);
+        if self
+            .stress_until
+            .is_some_and(|until| Instant::now() < until)
+        {
+            // Ask the platform for the next frame and repaint: a diagnostic run paints back to back
+            // so the pacing summary reports the compositor's real present rate (D220).
+            cx.notify();
+            window.request_animation_frame();
+        }
         root
     }
 }
@@ -13347,7 +13371,8 @@ impl RootView {
     /// to appear. The ten-second summary is written by `tick_blocks`, which also runs while the
     /// window is idle, so it can report that nothing was drawn at all.
     fn record_frame(&mut self, info: crate::perf::FrameInfo, at: Instant, note_len: usize) {
-        if info.index == 1 {
+        if !self.first_frame_logged {
+            self.first_frame_logged = true;
             self.log.event(
                 "perf",
                 &format!(

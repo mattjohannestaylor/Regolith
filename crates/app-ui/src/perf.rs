@@ -160,8 +160,9 @@ impl FrameStats {
         let line = if self.frames == 0 {
             format!("window idle for {seconds:.1} s, no frames{rss}")
         } else if self.active_frames == 0 {
+            let noun = if self.frames == 1 { "frame" } else { "frames" };
             format!(
-                "window {} separate frames in {seconds:.1} s (no continuous drawing), build max {:.1} ms{rss}",
+                "window {} separate {noun} in {seconds:.1} s (no continuous drawing), build max {:.1} ms{rss}",
                 self.frames,
                 self.build_max.as_secs_f64() * 1000.0
             )

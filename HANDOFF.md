@@ -22,10 +22,15 @@ characters at 44.4 ms/char (wtype's cadence), **40.4 fps while drawing**, build 
 frame), input→frame max 0 ms, 55/55 edits; idle windows report 0 frames. Tooltip via the X11 XTEST harness on all
 55 buttons: **55 shown at 504–517 ms** after the pointer arrived, **hides at 410–424 ms** after it left, 55
 `action command …` records. Checks: 156 lib tests, 116 acceptance tests, clippy `-D warnings`, architecture check —
-all pass. **Still open:** the first frame's 129 ms tree build and the ~1 s startup `list_files` on 118k files; RSS
-grew 610→615 MB over ~20 s idle; Windows parity for the instrumentation (owner's order: Linux first); the owner's
-KDE session itself is not reproduced here — its next `perf window`/`perf frame` lines will say whether the cost is
-frame build or presentation.
+all pass. The sidebar now indexes only the levels it shows: a collapsed tree on 118k files builds 2–27 rows in 2–3 ms
+(was 129 ms for the whole trie), so the first frame no longer pays that cost. `REGOLITH_FRAME_STRESS=<seconds>` is a
+diagnostic hook that paints back to back so a run can report the compositor's pacing. Run on the owner's KDE session
+(144 Hz panel, window unfocused): frame build **0.3–0.5 ms**, and about **30 fps presented with both the NVIDIA and
+the Intel Vulkan adapter** — so the 1 fps was the vault re-list, not the renderer; a focused-window run is the
+owner's to make (this container cannot inject input into KWin: no wlr virtual keyboard, no Xwayland cookie).
+**Still open:** the ~1 s startup `list_files` on 118k files; RSS grows a few MB over idle; Windows parity for the
+instrumentation (owner's order: Linux first); the full `cargo xtask verify` gate for this change (targeted app-ui
+tests, clippy and architecture pass).
 
 **2026-12-03: the live state is `progress.md`, not the "Current state (2026-11-26)" section below.**
 The owner's current order is to audit the previous agent's work and replace manual GUI checking with

@@ -27,6 +27,12 @@ search this file for `Decision D`.
   headings are parsed once per document version instead of once per frame. The dev profile now optimizes
   dependencies (`opt-level = 3`) and the workspace at `opt-level = 1`, so `cargo run` is usable without being a
   release build. Linux is instrumented first; Windows parity follows (owner's order).
+  The same session also made the sidebar index only the levels it shows: a collapsed tree on a 118k-file
+  vault builds 2–27 rows in 2–3 ms instead of the whole trie in 129 ms, and `REGOLITH_FRAME_STRESS=<seconds>`
+  paints back to back for a diagnostic run. On the owner's KDE session (144 Hz panel, window unfocused)
+  the frame build is 0.3–0.5 ms and the compositor presents about 30 fps with both the NVIDIA and the
+  Intel Vulkan adapter; the reported 1 fps was the vault re-list, not the renderer. A focused-window run
+  is the owner's to make.
 
 On 2026-11-24 the owner answered fifteen questions about the work still open. The answers are recorded here, in plain
 language, so every later change can be checked against them. "Question N" refers to that numbered list; the D numbers

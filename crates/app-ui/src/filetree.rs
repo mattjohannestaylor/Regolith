@@ -93,49 +93,76 @@ impl FileTreeState {
     /// The rows to draw: folders first, then files, each sorted without regard to case. The page of
     /// a folder is left out when the setting hides it.
     ///
-    /// The file list is indexed once (D188). The old implementation rescanned every path for every
-    /// folder, and called `folder_page` — itself four linear scans — for every folder too: with a
-    /// 66,686-file vault that is hundreds of millions of comparisons on a single frame.
+    /// Only the folders on screen are indexed. One pass over the file list gives a level's folders
+    /// and files; a level is visited only when its folder is expanded, so a collapsed tree on a
+    /// 118k-file vault costs one pass instead of building a node for every path (D220). The old
+    /// D188 index built the whole trie on every rebuild, which took 129 ms for the 27 rows a
+    /// collapsed sidebar actually shows.
     pub fn rows(&self, files: &[VaultPath]) -> Vec<TreeRow> {
-        let root = FolderNode::index(files);
         let mut out = Vec::new();
-        self.list_node(&root, "", 0, &mut out);
+        self.list_level(files, "", 0, &mut out);
         out
     }
 
-    fn list_node(&self, node: &FolderNode, folder: &str, depth: usize, out: &mut Vec<TreeRow>) {
-        let mut folders: Vec<(&String, &FolderNode)> = node.folders.iter().collect();
-        folders.sort_by_key(|(name, _)| name.to_lowercase());
+    fn list_level(&self, files: &[VaultPath], folder: &str, depth: usize, out: &mut Vec<TreeRow>) {
+        let prefix = if folder.is_empty() {
+            String::new()
+        } else {
+            format!("{folder}/")
+        };
+        // The direct children of this level, in one pass. A folder's own files are the ones one
+        // level down (used by `folder_page`); a deeper path only proves the folder exists.
+        let mut folders: BTreeMap<&str, Vec<VaultPath>> = BTreeMap::new();
+        let mut here: Vec<VaultPath> = Vec::new();
+        for file in files {
+            let Some(rest) = file.as_str().strip_prefix(prefix.as_str()) else {
+                continue;
+            };
+            if rest.is_empty() {
+                continue;
+            }
+            match rest.split_once('/') {
+                Some((name, tail)) => {
+                    let direct = folders.entry(name).or_default();
+                    if !tail.is_empty() && !tail.contains('/') {
+                        direct.push(file.clone());
+                    }
+                }
+                None => here.push(file.clone()),
+            }
+        }
         let own_page: Option<String> = if folder.is_empty() || !self.hide_folder_pages {
             None
         } else {
             VaultPath::new(folder)
                 .ok()
-                .and_then(|vp| folder_page(&node.files, &vp, &self.conventions))
+                .and_then(|vp| folder_page(&here, &vp, &self.conventions))
                 .map(|p| p.as_str().to_string())
         };
-        for (name, child) in folders {
+        let mut names: Vec<&str> = folders.keys().copied().collect();
+        names.sort_by_key(|name| name.to_lowercase());
+        for name in names {
+            let direct = folders.remove(name).unwrap_or_default();
             let path = if folder.is_empty() {
-                name.clone()
+                name.to_string()
             } else {
                 format!("{folder}/{name}")
             };
             let expanded = self.expanded.contains(&path);
             let page = VaultPath::new(&path)
                 .ok()
-                .and_then(|vp| folder_page(&child.files, &vp, &self.conventions))
+                .and_then(|vp| folder_page(&direct, &vp, &self.conventions))
                 .map(|p| p.as_str().to_string());
             out.push(TreeRow {
                 path: path.clone(),
-                name: name.clone(),
+                name: name.to_string(),
                 depth,
                 kind: RowKind::Folder { expanded, page },
             });
             if expanded {
-                self.list_node(child, &path, depth + 1, out);
+                self.list_level(files, &path, depth + 1, out);
             }
         }
-        let mut here = node.files.clone();
         here.sort_by_key(|f| f.file_name().to_lowercase());
         for f in here {
             if own_page.as_deref() == Some(f.as_str()) {
@@ -148,29 +175,5 @@ impl FileTreeState {
                 kind: RowKind::File,
             });
         }
-    }
-}
-
-/// One folder in a single-pass index of the vault's files (D188). Only the folder's own direct
-/// children are kept, so `folder_page` stays exact while scanning a handful of paths instead of
-/// the whole vault.
-#[derive(Default)]
-struct FolderNode {
-    folders: BTreeMap<String, FolderNode>,
-    files: Vec<VaultPath>,
-}
-
-impl FolderNode {
-    fn index(files: &[VaultPath]) -> Self {
-        let mut root = Self::default();
-        for file in files {
-            let parts: Vec<&str> = file.as_str().split('/').collect();
-            let mut node = &mut root;
-            for part in &parts[..parts.len().saturating_sub(1)] {
-                node = node.folders.entry((*part).to_string()).or_default();
-            }
-            node.files.push(file.clone());
-        }
-        root
     }
 }
