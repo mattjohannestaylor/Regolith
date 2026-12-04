@@ -3709,7 +3709,7 @@ fn req_off_1_ui_vault_roots_are_validated_before_filesystem_access() {
         ("open_vault_at", "canonical_path"),
         ("create_vault_files", "create_dir_all"),
         ("run_window", "AppLog::open"),
-        ("capture_vault_pages_with", "collect_notes"),
+        ("capture_inner", "collect_notes"),
     ] {
         let body = fn_body(&source, function);
         let validation = body

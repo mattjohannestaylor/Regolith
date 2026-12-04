@@ -6,6 +6,27 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D244 (agent, 2026-12-04: `PROGRESS.md` item 12, one command registry): every menu row is
+  now a command in the window's one registry, and the palette and menus read the same table.
+  - **One table**: `RootView::menu_definitions` stays the single list of menu ids, labels and
+    actions. `graph_registry` now derives a `CommandSpec` for every row from it, with the label from
+    the same catalog id the dropdown shows, so a menu row cannot exist without a command.
+  - **One handler path**: `RootView::menu_action(id)` finds a row's action in that table. The menu
+    dropdown already used it; `run_palette_command` now tries it before the format/block tables, so
+    choosing a menu command in the palette runs the same function as clicking the row. The registry
+    keeps a no-op counter handler for menu specs because an action needs the window; the window
+    dispatches by id through the shared table, exactly as `graph.local` already did.
+  - **What the registry already carried**: format buttons keep their id, icon, label and group in
+    `FormatButton` and are registered from that table (D192); view/print commands carry their
+    default binding in `CommandSpec`; `EnabledWhen` lives in each spec. The menu table supplies the
+    ids, labels and handlers those rows did not have. There is no second menu-to-command table.
+  - **Inventory**: `inventory_buttons.py` still reads the same menu table (`MENU_TOTAL 33`,
+    `MENU_ASSERTION present`, exit 0) and `check_ui_coverage.py` reports `UI COVERAGE OK`; no
+    scenario, marker or control mapping changed.
+  - **Evidence**: `cargo test -p regolith-markdown-app-ui --features window --lib every_menu_row`
+    passes (`1 passed`); app-ui acceptance `162 + 120 passed`, 0 failed; the only failure in the
+    suite is the deliberate `req_win_11_pending` stub.
+
 - Decision D243 (agent, 2026-12-04: `PROGRESS.md` item 8, the hand-built duplicates): the old
   Settings and header widgets the shared layer replaced are already gone, and no duplicate
   implementation is left to delete.

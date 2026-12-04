@@ -1318,9 +1318,17 @@ fn graph_registry() -> (Box<dyn Registry>, Arc<AtomicUsize>) {
         crate::print::print_command_spec(),
     ];
     specs.extend(crate::contract::block_insert_commands());
+    // Item 12: the menu rows are commands too. Their ids, labels and handlers come from the one
+    // `menu_definitions` table the menu bar draws, so the palette and the menus cannot drift.
+    let catalog = english_catalog();
+    for (_, _, rows) in RootView::menu_definitions() {
+        for (id, _) in rows {
+            let label = lookup(&catalog, id).unwrap_or(id).to_string();
+            specs.push(command(id, &label, None));
+        }
+    }
     // D192: the palette offers every button on the row, under the same hover label. The block
     // insert commands above already register their own ids.
-    let catalog = english_catalog();
     for b in format_buttons() {
         if b.id.starts_with("block.") {
             continue;
@@ -3231,6 +3239,16 @@ impl RootView {
                 &[("menu.settings_page", |t, w, c| t.open_settings_tab(w, c))],
             ),
         ]
+    }
+
+    /// The action behind a menu row id, from the one table the menu bar and the command registry
+    /// both read (item 12). `None` for an id that is not a menu row.
+    fn menu_action(id: &str) -> Option<MenuAction> {
+        Self::menu_definitions()
+            .into_iter()
+            .flat_map(|(_, _, rows)| rows.iter().copied())
+            .find(|(row_id, _)| *row_id == id)
+            .map(|(_, action)| action)
     }
 
     /// The visible menu bar (A2). Only the top-level buttons live here; the dropdown is rendered last by
@@ -11753,7 +11771,9 @@ impl RootView {
                 self.insert_editor_text(&text, cx);
             }
             other => {
-                if let Some(command) = crate::contract::format_button_command(other) {
+                if let Some(action) = Self::menu_action(other) {
+                    action(self, window, cx);
+                } else if let Some(command) = crate::contract::format_button_command(other) {
                     self.apply_transform_command(&command, cx);
                 } else if let Some(text) = crate::contract::block_insert_text(other) {
                     self.insert_editor_text(&text, cx);
@@ -15071,6 +15091,33 @@ mod vault_management_tests {
         assert!(!dir.path().join(".regolith").exists());
         assert!(!dir.path().join("Welcome.md").exists());
         assert_eq!(tree_digest(dir.path()).expect("digest"), before);
+    }
+}
+
+#[cfg(test)]
+mod command_registry_tests {
+    use super::*;
+
+    /// Item 12: every menu row is a registered command and its handler is in the shared table.
+    #[test]
+    fn every_menu_row_is_a_registered_command() {
+        let (registry, _) = graph_registry();
+        let ids: Vec<&str> = registry.commands().iter().map(|s| s.id.as_str()).collect();
+        for (_, _, rows) in RootView::menu_definitions() {
+            for (id, _) in rows {
+                assert!(
+                    ids.contains(id),
+                    "menu row {id} is not in the command registry"
+                );
+                assert!(
+                    RootView::menu_action(id).is_some(),
+                    "menu row {id} has no action in the shared table"
+                );
+            }
+        }
+        // The palette's own entries are still there beside the menu rows.
+        assert!(ids.contains(&"view.command_palette"));
+        assert!(ids.contains(&"format.bold"));
     }
 }
 
