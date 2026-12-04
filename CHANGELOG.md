@@ -1,7 +1,7 @@
 # Changelog
 
-Notable changes to Regolith, and why. The version is `[workspace.package] version` in `Cargo.toml`. Before 0.2.2 the
-per-version record is `HANDOFF.md`. Every decision, owner or agent, is attached inline to the change it produced —
+Notable changes to Regolith, and why. The version is `[workspace.package] version` in `Cargo.toml`. Per-version
+history is in this file; `PROGRESS.md` holds only work that is still in progress. Every decision, owner or agent, is attached inline to the change it produced —
 search this file for `Decision D`.
 
 ## Unreleased
@@ -219,7 +219,7 @@ continue the log that used to live in `DECISIONS.md`.
   drag was ever implemented — Mermaid computes its own layout and the editor offers click-to-select only (D175).
   The owner must decide (a) whether per-kind editors for all 23 kinds are
   required by D164's "all diagram kinds", (b) whether drag positions are view-only or source hints, and (c) whether
-  the strict parser may reject older sources. These are queued in `progress.md`; work continues on the default of
+  the strict parser may reject older sources. These are queued in `PROGRESS.md`; work continues on the default of
   flowchart-first visual editing with all kinds parseable and exportable.
 - Decision D168 (agent, 2026-11-24): installed `cargo-deny` 0.22.0 locally so `scripts/check-licenses.sh` could run for
   the first time. Licences, bans and sources pass; one advisory failed, RUSTSEC-2026-0592 (a stack overflow in
@@ -229,7 +229,7 @@ continue the log that used to live in `DECISIONS.md`.
 - Decision D169 (agent, 2026-11-24): D151 asks for cross-vault links to become ordinary links to Markdown files. The
   working `alias:Note` registry is kept as well as support for ordinary relative, absolute and `file:` Markdown
   links, because removing the registry would break an existing acceptance test and working links. The owner's strict
-  replacement (option A) is still open in `progress.md` decision 3; the agent chose to support both. Also: the
+  replacement (option A) is still open in `PROGRESS.md` decision 3; the agent chose to support both. Also: the
   formatting bar starts visible so the window looks unchanged, and its key/menu toggle hides it; custom theme files
   live beside `settings.toml` in the state folder, not in the vault. Superseded by D172 for cross-vault links.
 
@@ -245,7 +245,7 @@ be checked against them.
   perfectly just like every other office suite". The PDF edit controls must be organised into a real toolbar with
   grouped buttons and small dropdowns, like an office suite; every command stays reachable by mouse. No separate
   menu is added merely to hide controls at small window sizes. This supersedes the two-row flat bar recorded in the
-  work log and the "one row of 14" wording in `progress.md`.
+  work log and the "one row of 14" wording in `PROGRESS.md`.
 - Decision D172 (owner, 2026-11-24): item 3, option A. Remove the `alias:Note` vault registry and the cross-vault
   browser; a note in another vault is reached by an ordinary link to a Markdown file on disk, as D151 said. Existing
   alias links get a one-time conversion. The conversion is an explicit, reviewable migration tool, not a silent
@@ -312,7 +312,7 @@ be checked against them.
   (1410 passed, 6 pending stubs, 0 real failures, 0 build errors; both clippy runs, both checks, arch, licences,
   headless screenshots and both Python suites pass) and the complete 67-test serialized real-window XTEST suite
   (67 passed, 0 failed; the OCR test prints `NOT RUN` without the opt-in models). Audit notes and the full test plan
-  are in `progress.md`.
+  are in `PROGRESS.md`.
 - Decision D181 (owner, 2026-11-25): "we're changing the font across the app to be CommitMonoV143 which is in
   `/workspace/CommitMonoV143`"; the UI is "bland and hard to look at" and the target is "obsidian ui crossed with a
   modern TUI interface". The four static 400/700 regular/italic OTF faces of CommitMonoV143 are bundled under
@@ -418,7 +418,7 @@ be checked against them.
   cleared by the harness rather than by a test that would delete the PDF already written, and the stale
   save-button and `tabs-panes` expectations were corrected to the controls and notes now on screen. Result:
   **68 passed, 0 failed in 973 s**, with 694 captured PNGs curated in `Logs/review/features/offline-ipc/xtest/`.
-  `progress.md` holds the owner's instruction and the remaining work; finished work is recorded here.
+  `PROGRESS.md` holds the owner's instruction and the remaining work; finished work is recorded here.
 
 - Decision D188 (agent, 2026-11-25, owner order: "how could you have possibly tested the app if you didn't maximize
   the window"): the real window is now opened, maximized and timed against a synthetic 66,001-file vault, the size in
@@ -456,7 +456,7 @@ be checked against them.
   changes are seen, doubling to 2 s while the vault is quiet, and back to 250 ms on the next change; snapshots and
   event delivery stay on the 50 ms tick. Idle CPU on the same vault is now **13.8%**. The probe is
   `/workspace/tmp/cpu_probe.py`; a full scan still costs about 300 ms on this debug build, so eliminating that
-  periodic hitch needs a background scanner or OS file watches — recorded as remaining work in `progress.md`.
+  periodic hitch needs a background scanner or OS file watches — recorded as remaining work in `PROGRESS.md`.
 
 - Decision D191 (agent, 2026-11-26, owner: "the entire point of this application was to be more performant than
   electron ... what else is running that shouldn't be?"): change detection now uses the OS file watcher instead of
@@ -551,13 +551,13 @@ be checked against them.
   compiled on the target machine. CONFIRMED: `cargo check -p gpui-excalidraw` exits 0, the regenerated source uses
   `env!`, and a source-only copy at another path passes both `cargo check -p gpui-excalidraw` and
   `cargo check --bin regolith` with a fresh target dir. The container's `/usr/bin/ld` is a dangling symlink, so the
-  checks use a shim to `/usr/bin/ld.bfd` on PATH for vendored JPEG XL. `progress.md` now carries the full QC plan,
+  checks use a shim to `/usr/bin/ld.bfd` on PATH for vendored JPEG XL. `PROGRESS.md` now carries the full QC plan,
   including the requirement to inventory and click every button in the app.
 
 - Decision D197 (owner, 2026-11-27): "YOU HAVE TO ACTUALLY TEST EVERYTHING. STOP FUCKING THIS BASIC QC TASK UP.
   UPDATE PROGRESS.MD WITH A COMPREHENSIVE PLAN TO MAKE SURE YOUR SHIT ACTUALLY WORKS INCLUDING EXERCISING EVERY
-  SINGLE BUTTON IN THE APPLICATION." The four-phase plan in `progress.md` was written for this order. The order
-  itself was recorded only in `progress.md` at the time and was missing from this log; it is recorded here so it is
+  SINGLE BUTTON IN THE APPLICATION." The four-phase plan in `PROGRESS.md` was written for this order. The order
+  itself was recorded only in `PROGRESS.md` at the time and was missing from this log; it is recorded here so it is
   not mistaken for an agent decision.
 
 - Decision D198 (owner, 2026-12-03): "basically check their work"; the owner wants a test suite that does not rely
@@ -647,7 +647,7 @@ be checked against them.
   XTEST suite, and fails on a new row with no click; `scripts/check_ui_coverage.py` (REQ-QC-2)
   reports it. The 55 formatting buttons and the menu rows are now the two structurally inventoried
   surfaces; the PDF toolbar, graph, settings, side panels and image editor remain asserted per
-  scenario and are listed as open work in `progress.md`.
+  scenario and are listed as open work in `PROGRESS.md`.
 
 - Decision D203 (agent, 2026-12-03): every clickable control in `window.rs` now has a real XTEST
   click and an asserted log marker. `scripts/inventory_controls.py` is the structural gate: it reads
@@ -944,7 +944,7 @@ window-enabled app, drives it with `wtype` and captures PNGs with `grim` plus a 
   and drives the window with `xdotool` XTEST (`scripts/x11_capture.py`, feature `x11-capture`, integrated test
   `crates/app-ui/tests/x11_capture.rs`). It exercises the Appearance bar, file-tree clicks, graph filters/pan/zoom
   and PDF text selection; evidence is `Logs/review/24-appearance-bar.png` to `32-pdf-text-selection.png`. Function keys
-  arrive as `alt-fN` under Xwayland, so rename is still not automated; see `progress.md` for the full list.
+  arrive as `alt-fN` under Xwayland, so rename is still not automated; see `PROGRESS.md` for the full list.
 
 Decision D138 (agent, 2026-11-22): (c), adopted 2026-11-22 (agent). A container gets no host input device by
 default: Podman needs an explicit `--device` and, rootless, `--group-add keep-groups` (and an SELinux boolean);
@@ -957,7 +957,7 @@ this container has no `/dev/uinput` or `/dev/input` at all.
   Editor keys are now registered last; Undo, Redo and Copy resolve to zorite actions and the clipboard receives the
   selected text. The PDF binding still works when no editor is focused. The new opt-in XTEST test failed before the
   fix and passes after (`Logs/x11fix-230730/`). Editing, undo, redo, autosave, clipboard copy and paste are now
-  inspected (`ctrl-v` resolves to `zorite_editor::Paste`); see `progress.md` C6 and `Logs/review/33-editing-typed.png`
+  inspected (`ctrl-v` resolves to `zorite_editor::Paste`); see `PROGRESS.md` C6 and `Logs/review/33-editing-typed.png`
   to `38-pdf-copy-after-fix.png` and `45-editor-replaced.png`–`46-editor-paste.png`.
   - Decision D139 (agent, 2026-11-23): (b), adopted 2026-11-23 (agent). Found with the D138 XTEST harness:
     typing `XYZ`, `ctrl-z` and `ctrl-shift+z` worked, but `ctrl-c` logged `resolved ctrl-c ->

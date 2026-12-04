@@ -1,31 +1,20 @@
-**Continuing earlier work? Read `HANDOFF.md` first.** It says what exists, what is unverified, and what to do next.
+# AGENTS.md
 
-# Project context
-
-The specification is kept outside this repository (see `docs/contributor/invariants-and-acceptance.md`); the repository
-holds the wording of only some IDs, in code comments. Work from the IDs that are named here, in
-`docs/contributor/feature_inventory.md` and in the tests; do not invent wording for an ID nobody can read. Section
-numbers such as 8.3 and 11.2 refer to that external document.
+## DONT FUCKING TOUCH THIS DOCUMENT WITHOUT MY EXPLICITE APPROVAL
 
 ## Rules
-1. Work from requirement IDs. Every change names the IDs it advances.
-2. Write acceptance tests first. Never weaken a test to make it pass; ask the owner.
-3. GPUI is a dependency wherever it is needed; there is no layering rule for GUI or GPU crates (D102). Check the licence before adding a dependency (rule 7). `scripts/check_arch.py` checks names, edges and licences.
+2. Never weaken a test to make it pass; ask the owner.
+3. Check the licence before adding a dependency (rule 7). `scripts/check_arch.py` checks names, edges and licences.
 4. Never add a path that parses a note and serializes it back (P2).
-5. Never write to a note the user did not edit (INV-NOWRITE).
-6. Use the headless harness to look at rendering. Attach evidence to any claim that UI works.
 7. A new dependency needs a license check and a reason recorded in CHANGELOG.md.
 8. If reality contradicts the spec, stop and record a decision before continuing.
-9. Stop-the-line conditions are in section 8.3.
 10. Run the Rust commands and checks locally and report their real output (D54 revoked 2026-11-22).
-11. Acceptance tests are named `req_<area>_<n>_<what>` in `crates/<crate>/tests/`. Never `#[ignore]` or weaken one; if one looks wrong, ask the owner. Stubs live in `acceptance_pending.rs` and fail on purpose; when a contract exists, write the real test in `acceptance.rs` and delete the stub.
+11. Acceptance tests are named `req_<area>_<n>_<what>` in `crates/<crate>/tests/`. Never `#[ignore]` or weaken one; if one looks wrong, use your brain, THEN ask the owner if necessary.
 12. Temporary files go in `/workspace/tmp`, never `/tmp`. This is a Podman VM: `/workspace` is the only folder shared with the owner's machine, so scratch scripts, downloaded tools and throwaway outputs must be placed in `/workspace/tmp` (create it if needed) where the owner can inspect them.
 
 ## Facts to keep in mind
 - Name: Regolith. Crates are `regolith-markdown-<crate>`; directories under `crates/` are short (D29).
 - Licences: every crate is GPL-3.0-or-later (D102). Forked MIT code keeps its notices in `crates/editor-engine/licenses/`.
-- Visual language: terminal-inspired, flat, never Material Design. Vector-only UI; raster only for vault images, PDF pages and caches of them (HC-8, HC-9, 6.14).
-- Engine: `crates/editor-engine` (zorite-editor 0.11.2 with the Regolith patches, hard-forked in D102) on GPUI is the provisional choice (D1, D2). Its known gaps are ZG1 to ZG6 in section 5.12.
 - Reference machine: Fedora 44 KDE, NVIDIA RTX 3060 Mobile plus Intel iGPU, 32 GB RAM. Windows 11 runs in a GPU-passthrough VM. Platforms: Linux first, Windows second; macOS is not supported at all (D107, D46).
 
 ## Commands
@@ -131,5 +120,5 @@ first and commit the formatted tree before the checks. Then each log's `git:` li
 ### Version bumps
 
 A release bumps the version in `Cargo.toml`, every `regolith-markdown-*` entry in `Cargo.lock`, the README status
-heading, the HANDOFF version line and `CHANGELOG.md`. When a run's logs show a failure, fix it in the same release:
+heading and `CHANGELOG.md`. When a run's logs show a failure, fix it in the same release:
 read every log first, apply every fix, and record what the logs verify and what is still unknown.

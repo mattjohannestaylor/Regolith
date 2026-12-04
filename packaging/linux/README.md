@@ -1,6 +1,6 @@
 # Linux packages
 
-`regolith.desktop` is the desktop entry every Linux package installs. Its `Icon=regolith` matches the icons that
+`regolith.desktop` is the desktop entry every Linux package installs. Its `Icon=regolith` matches the icons that asdfasdfasfdas
 `scripts/gen_icons.py` makes from the logo, `assets/icon/regolith.svg` (REQ-VIS-7c). The generator writes these PNG
 sizes into `hicolor/<size>x<size>/apps/regolith.png` — **16, 24, 32, 48, 64, 128, 256, 512** — plus
 `hicolor/scalable/apps/regolith.svg`. The generated files are not committed.

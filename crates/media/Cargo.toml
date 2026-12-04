@@ -24,7 +24,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "webp"
 # default: a default build that silently had no photo output would not honour that decision. Without
 # it, photo output reports Unsupported rather than silently writing a different format. Building
 # libjxl from source needs cmake, a C++ compiler and a working `ld`; on this container /usr/bin/ld is
-# a dangling symlink, so source /workspace/tmp/jxl-ld/with-ld.sh before cargo (see progress.md).
+# a dangling symlink, so source /workspace/tmp/jxl-ld/with-ld.sh before cargo (see PROGRESS.md).
 jpegxl-rs = { version = "0.16", optional = true, default-features = false, features = ["vendored"] }
 
 [features]

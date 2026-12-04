@@ -1,6 +1,6 @@
 # Feature inventory against the fix ticket (item 11)
 
-Source of truth: `/workspace/UNFINISHED_WORK.md` (31 items). Live work log: `progress.md`.
+Source of truth: `/workspace/UNFINISHED_WORK.md` (31 items). Live work log: `PROGRESS.md`.
 This inventory is honest about what is implemented, what is a stub, and what needs the owner's
 machine. Evidence paths are capture directories or command logs under `Logs/`. A permanent XTEST
 is a test in `crates/app-ui/tests/x11_capture.rs` that drives the real window.
@@ -41,7 +41,7 @@ is a test in `crates/app-ui/tests/x11_capture.rs` that drives the real window.
 
 ## Scope added by the owner's 2026-11-24 decisions (D145–D167)
 
-These are not in the original 31-item ticket. They are tracked in `progress.md` item A and here so
+These are not in the original 31-item ticket. They are tracked in `PROGRESS.md` item A and here so
 "finished" cannot be claimed without them.
 
 | Decision | Scope | State |
