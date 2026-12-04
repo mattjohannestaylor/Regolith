@@ -6,6 +6,33 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D246 (agent, 2026-12-04: `PROGRESS.md`, the work queue after the a11y and capture
+  batch): items 7, 8, 9, 12 and 15 are closed; item 13 is blocked on a dependency decision; item 14
+  continues with the capture split landed.
+  - **Item 7 (surfaces, accessibility)**: every interactive surface now carries role, name and state,
+    landed in D235 (menus, file tree, Outline, history/trash/panel/template/property lists), D237
+    (tab strip, formatting bar, conflict bar, graph controls, PDF toolbar) and D238 (diagram, canvas
+    and image toolbars, attachments, split pane, context and PDF dropdowns, graph/Outline rows,
+    overlay rows, PDF forms), with the two IME models reconciled in D239.
+  - **Item 8 (hand-built duplicates)**: the old Settings and header widgets were already deleted in
+    `b5cbc9f`/`d0d5f24`; the scan found no other duplicate and the inventory reads 116/116. D243
+    records the scan so the item is not reopened by guesswork.
+  - **Item 9 (capture and review)**: every surface is captured at 1280×720 and 1920×1080 from a
+    deterministic startup (D242), reviewed against the grid/hierarchy/truncation/contrast/states/
+    icon/density checklist, with fixes and the remaining owner judgement calls written in
+    `docs/contributor/visual-review.md`.
+  - **Item 12 (one registry)**: D244 — every menu row is a command derived from `menu_definitions`,
+    and the palette dispatches through the same `menu_action` table the dropdown uses.
+  - **Item 15 (fixed clock)**: D241 — `SystemClock` honours `REGOLITH_FAKE_UNIX`, the XTEST harness
+    pins 2026-12-04 12:00 UTC, and the daily/weekly/monthly expectations are the pinned dates.
+  - **Item 13 (runtime control manifest) is blocked, not done**: GPUI exposes no public rectangle for
+    an `ElementId` (`Window::hitboxes`/`inspector_hitboxes` are `pub(crate)`, `Hitbox` is not
+    exported). Faking a manifest from layout constants would not be the rect the test clicks.
+    `PROGRESS.md` records the two ways out (patch/vendor GPUI, or a probe-div harness that writes the
+    rects to a file) and that either needs an owner licence/vendoring call.
+  - **Item 14 continues**: D245 moved the capture rig to `window/capture.rs`. Further splits and the
+    scanner generalisation stay in `PROGRESS.md` item 14.
+
 - Decision D245 (agent, 2026-12-04: `PROGRESS.md` item 14, the first split of `window.rs`): the
   headless capture rig now lives in `crates/app-ui/src/window/capture.rs`.
   - **What moved**: `PageShot`, `collect_notes`, `capture_vault_pages`,

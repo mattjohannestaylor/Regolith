@@ -3633,9 +3633,7 @@ fn window_source() -> String {
     let mut source = std::fs::read_to_string(root.join("window.rs")).expect("window source");
     let capture = root.join("window/capture.rs");
     if capture.is_file() {
-        source.push_str(
-            &std::fs::read_to_string(&capture).expect("window capture source"),
-        );
+        source.push_str(&std::fs::read_to_string(&capture).expect("window capture source"));
     }
     source
 }
