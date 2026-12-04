@@ -5,11 +5,6 @@ item below is being coded now or is next in line. Finished work and measurements
 
 ## Work queue, in order
 
-4. **First Settings group on the shared component seam.** `gpui_kit::component::Theme` is imported and
-   `sync_kit_theme` runs (`window.rs:351`), but no Regolith surface uses a kit component yet. Move one
-   Settings group first, with Regolith tokens, not a wholesale replacement. Done when the settings XTESTs
-   pass, the capture looks like Regolith, and `scripts/inventory_controls.py` is unchanged.
-
 5. **Rest of Settings and the appearance bar**, only after item 4 holds.
 
 6. **One theme.** Colour, spacing, radius, type scale and motion in one `Theme` mapped into gpui-kit;

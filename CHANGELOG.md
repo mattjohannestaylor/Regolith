@@ -6,6 +6,37 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D232 (agent, 2026-12-04: `PROGRESS.md` item 4, first Settings group on the shared
+  component seam): the appearance section of the Settings page is now a GPUI Kit `GroupBox`.
+  - **What moved**: `settings_pane` (`crates/app-ui/src/window.rs`) builds the appearance section as
+    `gpui_kit::component::group_box::GroupBox::new().id("settings-appearance").outline()` with an
+    explicit title, instead of a bare `div` column. The group draws its border from the kit theme,
+    which `sync_kit_theme` fills from Regolith's palette (`border`, `muted_foreground`, CommitMono),
+    so it reads as Regolith, not the library's default dark theme. The two actions inside it keep
+    their own `div` buttons, ids, click handlers, measured hover tooltips and log markers.
+  - **Why the controls did not move yet**: a kit control takes its element id in the constructor
+    (`Button::new("...")`) rather than `.id(..)`, and `scripts/inventory_controls.py` requires
+    `.id(..)` followed by `.on_click(..)` on the same element, so a kit `Button` would drop out of
+    the control inventory (116 controls today). Its native tooltip also has to be attached through
+    `InteractiveElement`, because the inherent `Button::tooltip` takes text and routes through
+    `gpui_component`'s overlay, which needs a `gpui_component::Root` the window does not mount; and
+    the fluent `.id()` returns `Stateful<Button>`, which no longer accepts the kit's own handlers.
+    Item 5 resolves that seam (Root mount, constructor-id reading in the inventory, and the shared
+    button wrapper) before the controls migrate. Recorded rather than forcing a kit button whose
+    tooltip and inventory coverage would silently regress.
+  - **Coordinates**: the outlined group adds a title gap and 16 px padding, moving the appearance
+    buttons and the autosave rows. `scripts/x11_capture.py` now clicks the load-theme button at
+    `373,326` (was `362,311`), the reset at `560,326` (was `543,311`), and the autosave rows at
+    y 472 and 559 (were 441 and 529). The retention rows stay bottom-clamped after the scroll.
+  - **Evidence**: `appearance_and_settings_theme_controls_are_clickable`,
+    `settings_editor_and_lower_controls_are_reachable` and
+    `load_theme_file_button_opens_the_portal_and_loads_a_theme` all pass against the real window
+    (`Logs/20261204-175530`, `Logs/20261204-175858`). The captures were reviewed: the group border,
+    summary and both buttons are legible in the Regolith palette at 1280×720 (button labels were
+    inheriting the kit's `group_box_foreground` until each button set `text_color(p.text)`).
+    `scripts/check_ui_coverage.py` still reports `CONTROLS 116` and `UI COVERAGE OK`
+    (`Logs/20261204-175525`), and `scripts/inventory_controls.py` is unchanged.
+
 - Decision D231 (agent, 2026-12-04: `PROGRESS.md` item 3, close `req_img_4`): image text annotations
   are real, and Replace takes a snapshot before it overwrites.
   - **media**: `Annotation::Text { at, text, size, color }` draws a single baseline-aligned line.

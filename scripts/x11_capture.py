@@ -710,9 +710,9 @@ SCENARIOS: dict[str, list[str]] = {
     "settings-controls": [
         "key:ctrl+alt+s=settings-page",
         "wait:1=settings-open",
-        "click:405,441=autosave-2000",
+        "click:405,472=autosave-2000",
         "wait:1=autosave-set",
-        "click:405,529=autosave-15000",
+        "click:405,559=autosave-15000",
         "wait:1=autosave-set-2",
         # The Help section makes the page taller; scroll to the clamped bottom, where the last three
         # retention rows stay at fixed positions (y 168, 211 and 254).
@@ -875,7 +875,7 @@ SCENARIOS: dict[str, list[str]] = {
         "click:1070,84=appearance-open",
         "click:1200,130=appearance-settings",
         "wait:1=settings-open",
-        "click:543,311=settings-reset",
+        "click:560,326=settings-reset",
         "wait:1=settings-reset-done",
     ],
     # GUI audit: the Save button in the window header (not just the Ctrl+S binding).
@@ -946,7 +946,7 @@ SCENARIOS: dict[str, list[str]] = {
     "theme-portal": [
         "key:ctrl+alt+s=settings-page",
         "wait:1=settings-open",
-        "click:362,311=load-theme",
+        "click:373,326=load-theme",
         "waitwin:theme-dialog|15",
         "click:100,58=theme-home",
         "key:ctrl+l=theme-location",

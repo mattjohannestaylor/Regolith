@@ -3916,53 +3916,77 @@ impl RootView {
             .gap_4()
             .child(div().text_size(px(22.)).child(self.msg("settings.title")));
 
-        // D213: dark only. The theme is fixed; a token file can replace it, and reset brings the
-        // built-in crimson back. There are no mode, contrast or per-token controls to drift.
+        // D232: the first Settings group moves onto the shared component seam. The group shell is
+        // GPUI Kit's `GroupBox`, drawn in Regolith's palette by `sync_kit_theme`; the buttons stay
+        // the app's own for now. Kit controls take their id in the constructor and their handlers
+        // only exist on the unconsumed value, while `scripts/inventory_controls.py` (and the XTEST
+        // coverage) needs `.id(..)` followed by `.on_click(..)` on the same element; kit tooltips
+        // also route through a `gpui_component::Root`, which this window does not use. Both are
+        // resolved in item 5, before the controls migrate.
+        use gpui_kit::component::group_box::{GroupBox, GroupBoxVariants as _};
         let summary = self.appearance_summary();
         let (load_hover, load_tip) =
             self.help_tip("settings-load-theme", self.msg("settings.load_theme"), p);
         let (reset_hover, reset_tip) =
             self.help_tip("settings-reset-theme", self.msg("settings.reset_theme"), p);
-        let appearance = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(div().text_size(px(16.)).child(self.msg("appearance.title")))
-            .child(div().text_color(rgb(p.text)).child(summary))
+        let appearance = GroupBox::new()
+            .id("settings-appearance")
+            .outline()
+            .title(
+                div()
+                    .text_size(px(16.))
+                    .text_color(rgb(p.text))
+                    .child(self.msg("appearance.title")),
+            )
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_col()
                     .gap_2()
+                    .child(div().text_color(rgb(p.text)).child(summary))
                     .child(
                         div()
-                            .id("settings-load-theme")
-                            .px(px(10.))
-                            .py(px(4.))
-                            .border_1()
-                            .border_color(rgb(p.border))
-                            .cursor_pointer()
-                            .hover(|h| h.bg(rgb(p.accent_fill)).text_color(rgb(p.on_accent)))
-                            .on_hover(load_hover)
-                            .tooltip(load_tip)
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.load_theme_file(window, cx);
-                            }))
-                            .child(self.msg("settings.load_theme")),
-                    )
-                    .child(
-                        div()
-                            .id("settings-reset-theme")
-                            .px(px(10.))
-                            .py(px(4.))
-                            .border_1()
-                            .border_color(rgb(p.border))
-                            .cursor_pointer()
-                            .hover(|h| h.bg(rgb(p.accent_fill)).text_color(rgb(p.on_accent)))
-                            .on_hover(reset_hover)
-                            .tooltip(reset_tip)
-                            .on_click(cx.listener(|this, _, _window, cx| this.reset_theme(cx)))
-                            .child(self.msg("settings.reset_theme")),
+                            .flex()
+                            .flex_row()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("settings-load-theme")
+                                    .px(px(10.))
+                                    .py(px(4.))
+                                    .border_1()
+                                    .border_color(rgb(p.border))
+                                    .text_color(rgb(p.text))
+                                    .cursor_pointer()
+                                    .hover(|h| {
+                                        h.bg(rgb(p.accent_fill)).text_color(rgb(p.on_accent))
+                                    })
+                                    .on_hover(load_hover)
+                                    .tooltip(load_tip)
+                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.load_theme_file(window, cx);
+                                    }))
+                                    .child(self.msg("settings.load_theme")),
+                            )
+                            .child(
+                                div()
+                                    .id("settings-reset-theme")
+                                    .px(px(10.))
+                                    .py(px(4.))
+                                    .border_1()
+                                    .border_color(rgb(p.border))
+                                    .text_color(rgb(p.text))
+                                    .cursor_pointer()
+                                    .hover(|h| {
+                                        h.bg(rgb(p.accent_fill)).text_color(rgb(p.on_accent))
+                                    })
+                                    .on_hover(reset_hover)
+                                    .tooltip(reset_tip)
+                                    .on_click(
+                                        cx.listener(|this, _, _window, cx| this.reset_theme(cx)),
+                                    )
+                                    .child(self.msg("settings.reset_theme")),
+                            ),
                     ),
             );
         page = page.child(appearance);
