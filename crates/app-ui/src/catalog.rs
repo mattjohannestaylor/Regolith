@@ -279,8 +279,12 @@ const MESSAGES: &[(&str, &str)] = &[
     ("graph.whole", "Whole vault"),
     ("outline.empty", "No headings"),
     ("outline.title", "Outline"),
+    ("outline.expand", "Expand {heading}"),
+    ("outline.collapse", "Collapse {heading}"),
     ("sidebar.empty", "This folder has no notes"),
     ("sidebar.files", "Files"),
+    ("tree.expand", "Expand {name}"),
+    ("tree.collapse", "Collapse {name}"),
     (
         "status.conflict",
         "{name} changed on disk. Nothing was saved.",
@@ -331,6 +335,7 @@ const MESSAGES: &[(&str, &str)] = &[
         "This note has no frontmatter properties.",
     ),
     ("properties.none_open", "No properties panel is open"),
+    ("properties.editing", "Editing {key} — press Enter to apply"),
     (
         "properties.select_hint",
         "Select a property on the left to edit it.",
@@ -380,6 +385,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("templates.new_note", "New note from template"),
     ("templates.none_open", "No template picker is open"),
     ("trash.delete_forever", "Delete forever"),
+    ("trash.deleted_at", "Deleted at {when}"),
     (
         "trash.empty",
         "The trash is empty. Deleted notes appear here.",

@@ -3237,6 +3237,7 @@ impl RootView {
         let p = self.palette;
         let mut bar = div()
             .id("menu-bar")
+            .role(Role::MenuBar)
             .px(px(12.))
             .py(px(4.))
             .border_b_1()
@@ -3253,6 +3254,10 @@ impl RootView {
             bar = bar.child(
                 div()
                     .id(("menu", i))
+                    .role(Role::MenuItem)
+                    .aria_label(label.clone())
+                    .aria_expanded(open)
+                    .aria_selected(open)
                     .px(px(8.))
                     .py(px(2.))
                     .border_1()
@@ -3380,6 +3385,7 @@ impl RootView {
             .find(|(_, (id, _, _))| *id == open)?;
         let mut column = div()
             .id("menu-dropdown")
+            .role(Role::Menu)
             .absolute()
             .left(px(12. + index as f32 * 74.0))
             .top(px(32.))
@@ -3398,6 +3404,8 @@ impl RootView {
             column = column.child(
                 div()
                     .id(format!("menu-item-{index}-{key}"))
+                    .role(Role::MenuItem)
+                    .aria_label(text.clone())
                     .px(px(10.))
                     .py(px(5.))
                     .cursor_pointer()
@@ -4513,7 +4521,11 @@ impl RootView {
                 .child(self.msg("history.none_open"))
                 .into_any_element();
         };
-        let title = format!("Version history — {}", history.path.file_name());
+        let title = format!(
+            "{} — {}",
+            self.msg("menu.history"),
+            history.path.file_name()
+        );
         let mut list = div()
             .id("history-list")
             .w(px(360.))
@@ -4549,9 +4561,13 @@ impl RootView {
                 regolith_markdown_vcs::HistoryKind::Checkpoint => "checkpoint",
                 regolith_markdown_vcs::HistoryKind::Snapshot => "snapshot",
             };
+            let entry_label = format!("{kind} · {when}: {summary}");
             list = list.child(
                 div()
                     .id(format!("history-entry-{i}"))
+                    .role(Role::ListItem)
+                    .aria_label(entry_label)
+                    .aria_selected(chosen)
                     .px(px(10.))
                     .py(px(6.))
                     .border_1()
@@ -4588,6 +4604,8 @@ impl RootView {
             .children(selected.then(|| {
                 div()
                     .id("history-restore")
+                    .role(Role::Button)
+                    .aria_label(self.msg("history.restore"))
                     .px(px(12.))
                     .py(px(6.))
                     // Wide enough that "Restore this version" stays on one line.
@@ -4820,9 +4838,13 @@ impl RootView {
             let chosen = state.selected == Some(i);
             let original = entry.original.clone();
             let when = entry.deleted_at;
+            let deleted = self.msgf("trash.deleted_at", &[("when", &when.to_string())]);
             list = list.child(
                 div()
                     .id(format!("trash-entry-{i}"))
+                    .role(Role::ListItem)
+                    .aria_label(format!("{original}: {deleted}"))
+                    .aria_selected(chosen)
                     .px(px(10.))
                     .py(px(6.))
                     .border_1()
@@ -4832,11 +4854,7 @@ impl RootView {
                         cx.listener(move |this, _, _window, cx| this.select_trashed_note(i, cx)),
                     )
                     .child(original)
-                    .child(
-                        div()
-                            .text_color(rgb(p.muted))
-                            .child(format!("deleted at {when}")),
-                    ),
+                    .child(div().text_color(rgb(p.muted)).child(deleted)),
             );
         }
         let has_selection = state.selected.is_some();
@@ -4856,6 +4874,8 @@ impl RootView {
             .child(
                 div()
                     .id("trash-restore")
+                    .role(Role::Button)
+                    .aria_label(self.msg("trash.restore"))
                     .px(px(12.))
                     .py(px(6.))
                     .w(px(180.))
@@ -4870,6 +4890,8 @@ impl RootView {
             .child(
                 div()
                     .id("trash-purge")
+                    .role(Role::Button)
+                    .aria_label(self.msg("trash.delete_forever"))
                     .px(px(12.))
                     .py(px(6.))
                     .w(px(180.))
@@ -5373,6 +5395,9 @@ impl RootView {
             list = list.child(
                 div()
                     .id(format!("panel-row-{i}"))
+                    .role(Role::ListItem)
+                    .aria_label(label.clone())
+                    .aria_selected(chosen)
                     .px(px(10.))
                     .py(px(6.))
                     .border_1()
@@ -5399,6 +5424,8 @@ impl RootView {
                 .child(
                     div()
                         .id(("panel-open", view as u32))
+                        .role(Role::Button)
+                        .aria_label(self.msg("panel.open_note"))
                         .px(px(12.))
                         .py(px(6.))
                         .w(px(180.))
@@ -5414,6 +5441,8 @@ impl RootView {
             detail = detail.child(
                 div()
                     .id("panel-task-toggle")
+                    .role(Role::Button)
+                    .aria_label(self.msg("panel.toggle_task"))
                     .px(px(12.))
                     .py(px(6.))
                     .w(px(180.))
@@ -7522,6 +7551,9 @@ impl RootView {
             list = list.child(
                 div()
                     .id(format!("template-row-{i}"))
+                    .role(Role::ListItem)
+                    .aria_label(label.clone())
+                    .aria_selected(chosen)
                     .px(px(10.))
                     .py(px(6.))
                     .border_1()
@@ -7549,6 +7581,8 @@ impl RootView {
             .child(
                 div()
                     .id("template-insert")
+                    .role(Role::Button)
+                    .aria_label(self.msg("templates.insert"))
                     .px(px(12.))
                     .py(px(6.))
                     .w(px(220.))
@@ -7563,6 +7597,8 @@ impl RootView {
             .child(
                 div()
                     .id("template-new-note")
+                    .role(Role::Button)
+                    .aria_label(self.msg("templates.new_note"))
                     .px(px(12.))
                     .py(px(6.))
                     .w(px(220.))
@@ -7757,9 +7793,13 @@ impl RootView {
             let key = row.key.clone();
             let kind = row.kind.clone();
             let value = row.value.clone();
+            let row_label = format!("{key} · {kind}");
             list = list.child(
                 div()
                     .id(format!("property-row-{i}"))
+                    .role(Role::ListItem)
+                    .aria_label(row_label.clone())
+                    .aria_selected(chosen)
                     .px(px(10.))
                     .py(px(6.))
                     .border_1()
@@ -7768,7 +7808,7 @@ impl RootView {
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.select_property(i, window, cx)),
                     )
-                    .child(format!("{key} · {kind}"))
+                    .child(row_label)
                     .child(div().text_color(rgb(p.muted)).child(value)),
             );
         }
@@ -7803,7 +7843,7 @@ impl RootView {
             detail = detail.child(
                 div()
                     .text_color(rgb(p.muted))
-                    .child(format!("Editing {key} — press Enter to apply")),
+                    .child(self.msgf("properties.editing", &[("key", &key)])),
             );
         } else {
             detail = detail.child(
@@ -13255,9 +13295,18 @@ impl Render for RootView {
                     RowKind::Folder { expanded, .. } => {
                         let chev_path = path.clone();
                         let name_path = path.clone();
+                        let folder_name = row.name.clone();
+                        let chevron_label = if *expanded {
+                            self.msgf("tree.collapse", &[("name", &folder_name)])
+                        } else {
+                            self.msgf("tree.expand", &[("name", &folder_name)])
+                        };
                         line.child(
                             div()
                                 .id(("tree-chevron", i))
+                                .role(Role::Button)
+                                .aria_label(chevron_label)
+                                .aria_expanded(*expanded)
                                 .w(px(16.))
                                 .cursor_pointer()
                                 .text_color(rgb(p.muted))
@@ -13275,17 +13324,27 @@ impl Render for RootView {
                         .child(
                             div()
                                 .id(("tree-folder", i))
+                                .role(Role::TreeItem)
+                                .aria_label(folder_name.clone())
+                                .aria_level(row.depth + 1)
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                     this.log.event("click", &format!("folder {name_path}"));
                                     this.click_folder(&name_path, window, cx);
                                 }))
-                                .child(row.name.clone()),
+                                .child(folder_name),
                         )
                     }
                     RowKind::File => line.child(div().w(px(16.))).child(
                         div()
                             .id(("tree-file", i))
+                            .role(Role::TreeItem)
+                            .aria_label(row.name.clone())
+                            .aria_level(row.depth + 1)
+                            .aria_selected(
+                                self.open_ref()
+                                    .is_some_and(|o| o.path.as_str() == path.as_str()),
+                            )
                             .cursor_pointer()
                             .text_color(rgb(if path.ends_with(".md") {
                                 p.text
@@ -13374,8 +13433,18 @@ impl Render for RootView {
                             } else {
                                 chevron_down
                             };
+                            // Named before the row's right-click closure takes `heading`.
+                            let chevron_label = if row.collapsed {
+                                self.msgf("outline.expand", &[("heading", &heading)])
+                            } else {
+                                self.msgf("outline.collapse", &[("heading", &heading)])
+                            };
                             div()
                                 .id(("outline-row", i))
+                                .role(Role::TreeItem)
+                                .aria_label(heading.clone())
+                                .aria_level(row.depth + 1)
+                                .aria_selected(row.current)
                                 .flex()
                                 .flex_row()
                                 .pl(px(8. + 12. * row.depth as f32))
@@ -13402,6 +13471,9 @@ impl Render for RootView {
                                 .child(
                                     div()
                                         .id(("outline-chevron", i))
+                                        .role(Role::Button)
+                                        .aria_label(chevron_label)
+                                        .aria_expanded(!row.collapsed)
                                         .w(px(16.))
                                         .cursor_pointer()
                                         .text_color(rgb(p.muted))
@@ -13420,6 +13492,8 @@ impl Render for RootView {
                                 .child(
                                     div()
                                         .id(("outline-text", i))
+                                        .role(Role::Button)
+                                        .aria_label(row.text.clone())
                                         .cursor_pointer()
                                         .on_click(cx.listener(
                                             move |this, _: &ClickEvent, window, cx| {

@@ -6,6 +6,28 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D235 (agent, 2026-12-04: `PROGRESS.md` item 7, accessibility of the hand-built
+  surfaces): the menu bar, its dropdowns, the file tree, the Outline and the history, trash,
+  backlink/tag/task/base, template and property lists now give a screen reader a role, a name and
+  its state.
+  - **Menus**: the bar is `MenuBar`; a top-level button is `MenuItem` with its visible label,
+    `aria_expanded` and `aria_selected`; the dropdown is `Menu` and each row a `MenuItem` named by
+    its label. The menu row's catalog id is unchanged.
+  - **Trees**: folder, file and outline rows are `TreeItem`s with `aria_level` (depth + 1) and
+    `aria_selected` (the open note, the current heading). The three chevron kinds are `Button`s
+    named from four new catalog strings: `tree.expand`/`tree.collapse` and
+    `outline.expand`/`outline.collapse`, each carrying the folder or heading name.
+  - **Lists**: history, trash, panel, template and property rows are `ListItem`s with
+    `aria_selected` on the chosen row; their restore, purge, open, toggle, insert and new-note
+    buttons are `Button`s named by the catalog ids they already log. The trash row's "deleted at"
+    text and the properties editing hint became catalog strings (`trash.deleted_at`,
+    `properties.editing`), so no interface string in these panes is hard-coded.
+  - **Unchanged pixels**: only accessibility metadata and those two strings moved; no coordinate,
+    colour, size or logged marker changed.
+  - **Evidence**: `cargo check -p regolith-markdown-app-ui --features window` clean; app-ui
+    acceptance `118 passed; 0 failed`; the whole real-window suite `75 passed; 0 failed`
+    (`Logs/20261204-200528`).
+
 - Decision D234 (agent, 2026-12-04: real-window input delivery): the window acknowledges every
   press it receives, and the XTEST harness waits for that receipt instead of repeating an input it
   could not see.
@@ -36,7 +58,9 @@ search this file for `Decision D`.
     `Logs/20261204-195142` — `context-actions` fell from 51.3 s to 14.4 s once a context row's own
     `click context …` line counted as delivery.
   - **Not weakened**: no scenario, coordinate or assertion changed; only how the harness decides a
-    press was lost.
+    press was lost. The Python unit test that named the removed `click_is_silent` now exercises
+    `wait_effect` and `wait_input` directly: no trace at all may be repeated, a log line or a
+    painted change may never be.
 
 - Decision D233 (agent, 2026-12-04: `PROGRESS.md` item 6, one theme): the token file now carries
   radius and motion next to colour, type and spacing, and the same values reach both the hand-built
