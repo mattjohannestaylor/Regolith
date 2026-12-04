@@ -29,6 +29,12 @@ search this file for `Decision D`.
     for every click, so a stale coordinate fails rather than passing silently, and a manifest would
     need a GPUI patch or 116 probe divs for a robustness gain only. `PROGRESS.md` keeps the reason
     under "Do not do".
+  - **Performance after the split**: re-ran `/workspace/tmp/perfprobe.py` on the `be7314d` binary
+    (dev build, headless sway, software GL, 10k-line note): **9 edits, one shape each, median 6.5 ms
+    (max 10.6 ms)** — the ~6 ms/keystroke floor holds, and the first frame was 9 ms. The gate's own
+    `perf` lines for the same run report `first frame after 4–13 ms`, frame `build avg 0.2–2.0 ms`,
+    `slow 0` in every ten-second summary (budget 16 ms) and rss 241–271 MB. The one 2,240 ms
+    `input max` line came from a shard running four app instances at once, not from a frame build.
   - **Evidence**: full gate `Logs/20261204-213752/verification.md` on `be7314d`: **PASS**, 1571
     passed, 3 pending stubs, 0 real failures, 0 build errors; XTEST 199.8 s, Wayland 15.8 s,
     headless screenshots 62.1 s. App-ui `162 + 120` passed; the only failing test is the deliberate

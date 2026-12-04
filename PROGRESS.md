@@ -37,5 +37,7 @@ Nothing open. Items 7–15 are closed:
   stubs, 0 real failures, 0 build errors; XTEST 204.2 s, Wayland 15.7 s.
 - (previous) Full gate `Logs/20261204-174332/verification.md` on `395efa5`: **PASS**, 1566 passed, 3 pending
   stubs, 0 real failures, 0 build errors; XTEST 206.4 s, Wayland 20.8 s.
-- Editor: one shape per edit, ~6 ms per keystroke at 10k lines in a dev build.
-- Actions: 204 measured, median 0.1 ms, p95 3.4 ms.
+- Editor: one shape per edit, ~6 ms per keystroke at 10k lines in a dev build. Re-measured after the
+  split on `be7314d`: 9 edits, one shape each, median 6.5 ms (max 10.6 ms); first frame 9 ms.
+- Actions: 204 measured, median 0.1 ms, p95 3.4 ms. Gate `perf` lines on `be7314d`: frame build
+  avg 0.2–2.0 ms, `slow 0` against the 16 ms budget, rss 241–271 MB.
