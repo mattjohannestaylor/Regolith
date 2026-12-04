@@ -28,6 +28,11 @@ search this file for `Decision D`.
   - The `settings` XTEST scenario scrolls to the page end and captures `settings-help.png`;
     `settings_opens_as_its_own_tab` asserts it and `docs/contributor/visual-review.md` records the
     capture. `req_set_4` keeps the eight new catalog ids sorted.
+  - Gate for D226/D227: `Logs/20261204-153553/verification.md` — **PASS**, 1554 passed, 4 pending
+    stubs, 0 real failures, 0 build errors; 71/71 scenarios, 75/75 assertions; XTEST 191.6 s,
+    Wayland 15.9 s, headless screenshots 16.9 s. The first gate run caught the Help section shifting
+    the retention rows in `settings-controls`; the scenario now scrolls to the clamped page bottom
+    and clicks 7 days and 1 year (y 168 and 254).
 
 - Decision D225 (agent, owner order 2026-12-04: "it's a 200 megabyte lean rust application it
   ABSOLUTELY DOES NOT NEED --RELEASE to run well on a mid range gaming pc", "why isn't this shit

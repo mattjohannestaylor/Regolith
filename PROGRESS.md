@@ -3,18 +3,6 @@
 This is the only record of unfinished work; the file survives compaction, so it is the plan. Every
 item below is being coded now or is next in line. Finished work and measurements go to `CHANGELOG.md`.
 
-## Being coded now — whole-library text search
-
-**Owner order (2026-12-04):** "did we add whole library text search?" — "add it. update progress.md
-with that additional task."
-
-The index and the `ctrl-shift-f` overlay already searched every note's body (`index::search`,
-`window.rs:11052`); the missing piece was end-to-end proof that the wired overlay searches a note
-other than the open one. The `search-vault-text` XTEST scenario now types `Attendees` (body text only
-in `notes/Meeting notes.md`) while `blocks/Rich blocks.md` is open, asserts that note is the hit and
-opens, and the test passes. D227 in `CHANGELOG.md` records the captures. Remove this item once the
-full gate passes.
-
 ## Work queue, in order
 
 1. **Benchmarks.** Run the `REGOLITH_BENCH=1` tests in release and record a number plus pass/fail against
@@ -80,8 +68,8 @@ full gate passes.
 
 ## Floors — nothing below may regress
 
-- Full gate `Logs/20261204-144623/verification.md`: **PASS, 255.4 s**, 1554 passed, 4 pending stubs, 0
-  real failures, 0 build errors; 70/70 scenarios, 74/74 assertions; XTEST 188.9 s, Wayland 15.7 s,
+- Full gate `Logs/20261204-153553/verification.md`: **PASS**, 1554 passed, 4 pending stubs, 0 real
+  failures, 0 build errors; 71/71 scenarios, 75/75 assertions; XTEST 191.6 s, Wayland 15.9 s,
   headless screenshots 16.9 s.
 - Editor: one shape per edit, ~6 ms per keystroke at 10k lines in a dev build.
 - Actions: 204 measured, median 0.1 ms, p95 3.4 ms.
