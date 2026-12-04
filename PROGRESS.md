@@ -5,10 +5,6 @@ item below is being coded now or is next in line. Finished work and measurements
 
 ## Work queue, in order
 
-2. **Big-vault figures.** Re-run the 118k-file startup `list_files` number and the 50k-file
-   external-change number on the D224/D225 tree. These answer the "still open" lines in the D221
-   changelog entry.
-
 3. **`req_img_4` — image text annotation.** In `crates/media`: place, select, move and style text on an
    image with the bundled outline font; add the golden image beside `tests/golden/img/editor_annotations_v2.png`;
    make Replace write a snapshot before it overwrites. Wire the XTEST click in

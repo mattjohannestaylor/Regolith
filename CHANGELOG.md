@@ -6,6 +6,26 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D230 (agent, 2026-12-04: `PROGRESS.md` item 2, "Big-vault figures" — re-run the two
+  numbers D221 left open on the D224/D225 tree): both are now small, and both are reproducible
+  `REGOLITH_BENCH=1` tests rather than one-off probes.
+  - **`list_files` over a 118,000-note vault: 248.3 ms** (the `open_vault` scan before it 246.3 ms;
+    118,000 notes plus 236 folder entries). D221 recorded about a second. This is
+    `req_vlt_10_list_files_over_118k_files` in `crates/vault-core/tests/acceptance.rs`: it writes a
+    notes-only synthetic vault (`VaultSpec`, no attachments, so the file count is exactly 118,000),
+    lists it, and asserts every note is present. Run `Logs/20261204-171253`.
+  - **One external content change on a 50,000-note index: mean 5.9 ms** (3.8, 6.9, 7.0, 5.4,
+    6.5 ms), down from the **81 ms** whole-vault relink D221 recorded and D224 removed by
+    re-resolving only the changed document (`d29373a`). This is
+    `req_srch_7_one_external_change_over_50k_files_is_one_document_of_work` in
+    `crates/index/tests/acceptance.rs`; besides printing the time it asserts the property that
+    keeps it small — exactly one file read and indexed, and the new word finds only the changed
+    note (the five marker words are deliberately far apart, because search is fuzzy). Run
+    `Logs/20261204-171237`.
+  - Both tests print `skipped` and return when `REGOLITH_BENCH` is unset, like the other
+    benchmarks; the 50k build before the timed change takes 3.8 s and writing the 118k vault 1.5 s.
+    The numbers move with host load; these runs started at load average 1.2.
+
 - Decision D229 (agent, 2026-12-04): the XTEST portal scenarios now wait for the chooser's window
   to be *viewable* and then focus it before typing. The gate run `Logs/20261204-163903` failed only
   in the real-window suite; the rerun `Logs/20261204-164754` left one failure,

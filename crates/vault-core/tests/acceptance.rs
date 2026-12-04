@@ -1542,6 +1542,52 @@ fn req_vlt_4_a_burst_of_ten_thousand_changes_ends_with_a_consistent_state() {
     assert_eq!(paths.len(), before, "no path appears twice in the listing");
 }
 
+// ---- REQ-VLT-10: list_files at 118k (the D221 figure) --------------------------------------------
+
+/// Benchmark, not a unit test: `list()` is what the window calls as `list_files` at startup. D221
+/// recorded about a second on 118,000 files; this prints the figure on the current tree. The
+/// synthetic vault holds notes only, so the file count is exactly the note count. Run with
+/// `REGOLITH_BENCH=1 cargo test --release -p regolith-markdown-vault-core --test acceptance req_vlt_10_list_files_over_118k -- --nocapture`.
+/// It prints and skips otherwise.
+#[test]
+fn req_vlt_10_list_files_over_118k_files() {
+    use regolith_markdown_testkit::vaultgen::VaultSpec;
+
+    if std::env::var_os("REGOLITH_BENCH").is_none() {
+        println!(
+            "REQ-VLT-10 118k list_files benchmark skipped: set REGOLITH_BENCH=1 and run in release mode"
+        );
+        return;
+    }
+    let dir = TempDir::new("vault-118k").expect("temp dir");
+    let spec = VaultSpec {
+        seed: 7,
+        notes: 118_000,
+        image_every: 0,
+        pdf_every: 0,
+    };
+    let written = Instant::now();
+    let written_count = spec
+        .write_to(dir.path())
+        .expect("write the synthetic vault");
+    println!(
+        "wrote {written_count} files in {:.1} s",
+        written.elapsed().as_secs_f64()
+    );
+    let opened = Instant::now();
+    let vault = open_vault(dir.path(), &VaultOptions::default()).expect("open the vault");
+    let open_ms = opened.elapsed().as_secs_f64() * 1000.0;
+    let listed = Instant::now();
+    let files = vault.list().expect("list the vault");
+    let list_ms = listed.elapsed().as_secs_f64() * 1000.0;
+    let notes = files.iter().filter(|f| f.kind == FileKind::Note).count();
+    println!(
+        "open_vault {open_ms:.1} ms; list_files {notes} notes ({} entries) in {list_ms:.1} ms",
+        files.len()
+    );
+    assert_eq!(notes, 118_000, "every note is listed");
+}
+
 // ---- monthly notes (D151, item 11) -----------------------------------------------------------------------
 
 #[test]

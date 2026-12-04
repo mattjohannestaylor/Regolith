@@ -1317,3 +1317,70 @@ fn req_ed_9_file_change_is_searchable_within_budget() {
         "the change took {seconds:.3} s to become searchable, over the {limit:.0} s budget"
     );
 }
+
+// ---- REQ-SRCH-7: one external change on a 50k-file vault (the D224 figure) -----------------------
+
+/// Benchmark, not a unit test: D224 measured an external content change costing **81 ms** on a
+/// 50,000-file vault, because `update` relinked the whole vault for one changed note. This prints
+/// the figure on the current tree and asserts the property that keeps it small: exactly one file is
+/// read and indexed, and the new word is searchable afterwards. Run with
+/// `REGOLITH_BENCH=1 cargo test --release -p regolith-markdown-index --test acceptance req_srch_7_one_external_change_over_50k -- --nocapture`.
+/// It prints and skips otherwise.
+#[test]
+fn req_srch_7_one_external_change_over_50k_files_is_one_document_of_work() {
+    if std::env::var_os("REGOLITH_BENCH").is_none() {
+        println!(
+            "REQ-SRCH-7 50k external-change benchmark skipped: set REGOLITH_BENCH=1 and run in release mode"
+        );
+        return;
+    }
+    let source = MemorySource::default();
+    for i in 0..50_000u64 {
+        let text = regolith_markdown_testkit::notes::generate_note(i, 600).text;
+        source.set(&format!("n{i:05}.md"), &text);
+    }
+    let built = std::time::Instant::now();
+    let mut index = index_of(&source);
+    println!(
+        "index built over 50000 notes in {:.1} s",
+        built.elapsed().as_secs_f64()
+    );
+
+    let mut samples: Vec<f64> = Vec::with_capacity(5);
+    // Distinct words, not digits apart: search is fuzzy, so `relinkedmarker0` would also match
+    // `relinkedmarker1` and the single-hit assertion below would be about the matcher, not the
+    // changed document.
+    let markers = [
+        "zephyrquill",
+        "marmaladeaxis",
+        "obsidianfern",
+        "tundrawhisper",
+        "cobaltlantern",
+    ];
+    for (round, marker) in markers.iter().enumerate() {
+        let path = format!("n{:05}.md", 1_000 + round as u64 * 997);
+        let word = format!("{marker}{round}");
+        source.set(&path, &format!("# Changed\n\nA line with {word}.\n"));
+        let started = std::time::Instant::now();
+        let report = index
+            .update(&[Change::Upsert(path.clone())])
+            .expect("the update runs");
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+        assert_eq!(report.files_read, 1, "only the changed file is read");
+        assert_eq!(report.files_indexed, 1, "only the changed file is indexed");
+        assert_eq!(
+            paths(&find(index.as_ref(), &word)),
+            [path.as_str()],
+            "the changed note is the one the new word finds"
+        );
+    }
+    let mean = samples.iter().sum::<f64>() / samples.len() as f64;
+    println!(
+        "one external change over 50000 notes: mean {mean:.1} ms ({})",
+        samples
+            .iter()
+            .map(|s| format!("{s:.1} ms"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+}
