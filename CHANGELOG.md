@@ -6,6 +6,20 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D245 (agent, 2026-12-04: `PROGRESS.md` item 14, the first split of `window.rs`): the
+  headless capture rig now lives in `crates/app-ui/src/window/capture.rs`.
+  - **What moved**: `PageShot`, `collect_notes`, `capture_vault_pages`,
+    `capture_vault_pages_with`, `capture_vault_pages_at`, `capture_surfaces_at` and the shared
+    `capture_inner` — 509 lines that open the window, drive its own methods and write the PNGs.
+    `window.rs` keeps a gated `mod capture` and the public re-exports, so callers and `lib.rs` did
+    not change.
+  - **Why this first**: it is self-contained, it was added last (D242), and moving it now avoids
+    carrying a capture rig through the later splits of the view. The module is a child of `window`,
+    so it reaches the view's private fields and methods without widening them.
+  - **Evidence**: `cargo check -p regolith-markdown-app-ui --features screenshots` clean;
+    `cargo test ... --features screenshots --test screenshots` `3 passed` (45.4 s). The remaining
+    splits (editor panes, PDF, graph, menus) stay in item 14.
+
 - Decision D244 (agent, 2026-12-04: `PROGRESS.md` item 12, one command registry): every menu row is
   now a command in the window's one registry, and the palette and menus read the same table.
   - **One table**: `RootView::menu_definitions` stays the single list of menu ids, labels and
