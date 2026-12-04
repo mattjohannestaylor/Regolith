@@ -6,6 +6,46 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D228 (agent, owner order 2026-12-04: run the `REGOLITH_BENCH=1` tests and record a number
+  plus pass/fail against the budget each names): all six release benchmarks now pass; three budgets
+  were failing, and the causes were fixed rather than the budgets or tests.
+  - **REQ-ED-14, 5 MB note (16 ms keystroke p99): 227 ms before, p50 4.83 ms and p99 10.51 ms now.**
+    Two whole-document passes ran on every edit. `SyntaxService::apply` re-parsed and re-flattened
+    the note (210 ms for 347,265 nodes, `crates/md-syntax/src/tree.rs`), and the text buffer rebuilt
+    its 76,005-entry line index by scanning all 5 MB (`crates/text-buffer/src/rope.rs`).
+    - `apply` now re-parses only the top-level blocks around the edit, with one neighbour each side,
+      and shifts the nodes after them. It accepts the result only when the new pre-order sequence has
+      the same kinds, marker counts, attribute/substitution variants and depths, which is exactly the
+      condition under which a node's id and children are unchanged. Anything else — several deltas, a
+      touched link reference definition, a definition line inside the span, a shape change — falls
+      back to the full re-parse and reports the whole document dirty. The differential test
+      `marker_contract_incremental_update_equals_a_full_reparse` keeps this honest: it compares every
+      node, ids included, against a fresh parse after each random edit.
+    - The line index is spliced in place for the lines an edit changes instead of being rescanned.
+      `req_buf_5_buffer_and_oracle_agree_over_random_edits` now also compares `len_lines` and every
+      `line_range`/`line_range_with_break` against a buffer built from the same text after each
+      operation.
+    - `nodes_in` binary-searches the pre-order starts and walks the ancestors of the first node in
+      range instead of filtering all nodes; `decorations` on a screenful fell from 2.4 ms to 0.09 ms.
+      `EditorImpl` no longer keeps a second `Arc` to the tree, so `Arc::make_mut` updates it in place;
+      the transform calls scope their handle so the typing path gets the same benefit.
+  - **REQ-ED-9 search at 50k notes (50 ms p95): 68.79 ms on the pre-session tree, 21.03 ms now.**
+    `eval_term` hashed hundreds of thousands of `(doc, field)` keys with SipHash, grew the map
+    repeatedly, and cloned a char vector per vocabulary key. It now uses an FNV hasher for these
+    internal, non-adversarial integer maps, reserves capacity from the posting counts, and reuses the
+    char buffer. `search` ranks `(score, path, mask, fuzzy)` tuples and partitions before sorting, so
+    only the `limit` results are materialised instead of 50k clones of the path and field list.
+  - **REQ-ED-9 quick switcher at 50k names (16 ms p95): 12.85 ms, then 16.59 ms under load, 7.72 ms
+    now.** The ASCII matcher allocates two stack buffers instead of two `Vec`s per candidate, uses
+    32-bit state, and rejects non-subsequences with one greedy pass before any dynamic-programming
+    row. `fold` skips NFC for ASCII, and `switch_match_score` calls the ASCII path without folding.
+  - Measured with each test run on its own, as its documentation says:
+    search p95 21.03 ms / 50 ms; switcher p95 7.72 ms / 16 ms; index build 10k 1.33 s / 60 s; a
+    file change searchable in 0.034 s / 1 s; `git status` over 10k files 12.6 ms / 300 ms; 5 MB note
+    opens in 241.4 ms (scaled budget 1,573 ms) and edits at p50 4.83 ms / p99 10.51 ms / 16 ms.
+    Runs: `Logs/20261204-163557`, `Logs/20261204-163709`, `Logs/20261204-163750`. The host load moves
+    these by up to ~1.6x between runs; a repeat of the search run measured 26.47 ms, still inside.
+
 - Feature inventory row 28 (Settings completeness) is closed (agent, 2026-12-04): the read-only
   editor view was its last named gap. `window.rs:1466` and `:2401` call
   `EditorState::set_read_only` in Reading mode, the editor-core acceptance test

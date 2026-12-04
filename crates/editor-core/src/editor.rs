@@ -24,7 +24,6 @@ use crate::regex::Regex;
 pub(crate) struct EditorImpl {
     buffer: Box<dyn TextBuffer>,
     syntax: Box<dyn SyntaxService>,
-    snapshot: Arc<dyn SyntaxSnapshot>,
     mode: EditorMode,
     selections: Vec<Selection>,
     /// The selections that decide what is revealed while composing (R4).
@@ -51,11 +50,9 @@ impl EditorImpl {
     pub(crate) fn from_buffer(buffer: Box<dyn TextBuffer>) -> EditorImpl {
         let text = buffer.text();
         let syntax = parse(&text, &ParseOptions::default());
-        let snapshot = syntax.snapshot();
         EditorImpl {
             buffer,
             syntax,
-            snapshot,
             mode: EditorMode::LivePreview,
             selections: vec![Selection::caret(0)],
             frozen: None,
@@ -71,12 +68,19 @@ impl EditorImpl {
         self.display = OnceCell::new();
     }
 
+    /// The service keeps the live tree; the editor holds no handle between calls, so an update can
+    /// mutate the tree in place instead of cloning it (REQ-ED-14).
+    fn snapshot(&self) -> Arc<dyn SyntaxSnapshot> {
+        self.syntax.snapshot()
+    }
+
     fn all_decorations(&self) -> &Vec<Decoration> {
         self.decorations.get_or_init(|| {
+            let snapshot = self.snapshot();
             let reveal: &[Selection] = self.frozen.as_deref().unwrap_or(&self.selections);
             decor::compute(&Inputs {
                 text: self.buffer.as_source(),
-                syntax: self.snapshot.as_ref(),
+                syntax: snapshot.as_ref(),
                 reveal,
                 mode: self.mode,
                 overlays: &self.overlays,
@@ -87,7 +91,6 @@ impl EditorImpl {
 
     fn after_change(&mut self, applied: &Applied) {
         self.syntax.apply(self.buffer.as_source(), applied);
-        self.snapshot = self.syntax.snapshot();
         let len = self.buffer.len_bytes();
         self.selections = if applied.selection.is_empty() {
             self.selections.clone()
@@ -235,9 +238,11 @@ impl Editor for EditorImpl {
             return Err(EditorError::ReadOnly);
         }
         let tx = {
+            // Scoped so the last handle to the tree is gone before `apply` updates it in place.
+            let snapshot = self.snapshot();
             let ctx = TransformContext {
                 text: self.buffer.as_source(),
-                syntax: self.snapshot.as_ref(),
+                syntax: snapshot.as_ref(),
                 selections: &self.selections,
                 newline: self.buffer.format().dominant_newline,
             };
@@ -255,9 +260,11 @@ impl Editor for EditorImpl {
             return Ok(None);
         }
         let tx = {
+            // Scoped so the last handle to the tree is gone before `apply` updates it in place.
+            let snapshot = self.snapshot();
             let ctx = TransformContext {
                 text: self.buffer.as_source(),
-                syntax: self.snapshot.as_ref(),
+                syntax: snapshot.as_ref(),
                 selections: &self.selections,
                 newline: self.buffer.format().dominant_newline,
             };
@@ -329,19 +336,24 @@ impl Editor for EditorImpl {
         if self.mode == EditorMode::Reading {
             return Err(EditorError::ReadOnly);
         }
-        let mut target: Option<(Range<usize>, char)> = None;
-        for id in self.snapshot.nodes_in(checkbox_offset..checkbox_offset + 1) {
-            let node = self.snapshot.node(id);
-            if node.kind == NodeKind::TaskCheckbox
-                && node.range.start <= checkbox_offset
-                && checkbox_offset < node.range.end
-                && let regolith_markdown_syntax::Attrs::TaskCheckbox { status } = node.attrs
-            {
-                // The status character sits right after the opening bracket.
-                let at = node.range.start + 1;
-                target = Some((at..at + status.len_utf8(), status));
+        let target: Option<(Range<usize>, char)> = {
+            // Scoped so the last handle to the tree is gone before `apply` updates it in place.
+            let snapshot = self.snapshot();
+            let mut target = None;
+            for id in snapshot.nodes_in(checkbox_offset..checkbox_offset + 1) {
+                let node = snapshot.node(id);
+                if node.kind == NodeKind::TaskCheckbox
+                    && node.range.start <= checkbox_offset
+                    && checkbox_offset < node.range.end
+                    && let regolith_markdown_syntax::Attrs::TaskCheckbox { status } = node.attrs
+                {
+                    // The status character sits right after the opening bracket.
+                    let at = node.range.start + 1;
+                    target = Some((at..at + status.len_utf8(), status));
+                }
             }
-        }
+            target
+        };
         let Some((range, status)) = target else {
             return Err(EditorError::NotAWidget);
         };
@@ -418,10 +430,11 @@ impl Editor for EditorImpl {
         if let Some(all) = self.decorations.get() {
             return all.iter().filter(overlaps).cloned().collect();
         }
+        let snapshot = self.snapshot();
         let reveal: &[Selection] = self.frozen.as_deref().unwrap_or(&self.selections);
         let inputs = Inputs {
             text: self.buffer.as_source(),
-            syntax: self.snapshot.as_ref(),
+            syntax: snapshot.as_ref(),
             reveal,
             mode: self.mode,
             overlays: &self.overlays,
@@ -440,7 +453,7 @@ impl Editor for EditorImpl {
     }
 
     fn syntax(&self) -> Arc<dyn SyntaxSnapshot> {
-        self.snapshot.clone()
+        self.snapshot()
     }
 
     fn copy(&self, selection: Selection) -> String {

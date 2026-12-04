@@ -41,7 +41,7 @@ struct Marker {
 struct BlockParser<'a> {
     text: &'a str,
     bytes: &'a [u8],
-    defs: HashSet<String>,
+    defs: &'a HashSet<String>,
 }
 
 /// Split the text into lines. A line break is `\n` or `\r\n`.
@@ -69,7 +69,7 @@ fn split_lines(text: &str, base: usize) -> Vec<Line> {
 }
 
 /// The normalized label of a link reference definition line, if it is one.
-fn link_ref_label(s: &str) -> Option<String> {
+pub(crate) fn link_ref_label(s: &str) -> Option<String> {
     let s = s.trim_start();
     let b = s.as_bytes();
     if b.first() != Some(&b'[') || b.get(1) == Some(&b'^') {
@@ -89,16 +89,37 @@ fn link_ref_label(s: &str) -> Option<String> {
     Some(normalize_label(&s[1..close]))
 }
 
-/// Parse a whole document into a tree rooted at a `Document` node.
-pub(crate) fn parse_document(text: &str, _options: &ParseOptions) -> TNode {
+/// Parse a whole document into a tree rooted at a `Document` node, with the link reference
+/// definitions it found and where their lines are (an incremental update needs both).
+pub(crate) fn parse_document(
+    text: &str,
+    _options: &ParseOptions,
+) -> (TNode, HashSet<String>, Vec<ByteRange>) {
     let base = if text.starts_with('\u{feff}') { 3 } else { 0 };
     let lines = split_lines(text, base);
     let mut defs = HashSet::new();
+    let mut def_lines = Vec::new();
     for l in &lines {
         if let Some(label) = link_ref_label(&text[l.start..l.end]) {
             defs.insert(label);
+            def_lines.push(l.start..l.next.min(text.len()));
         }
     }
+    let parser = BlockParser {
+        text,
+        bytes: text.as_bytes(),
+        defs: &defs,
+    };
+    let mut root = TNode::new(NodeKind::Document, 0..text.len());
+    root.children = parser.parse_blocks(&lines, 0, true);
+    (root, defs, def_lines)
+}
+
+/// Parse one slice of a document as a run of top-level blocks, resolving reference links against
+/// the whole document's definitions. The caller must have checked that the slice holds no
+/// definition line of its own, so `defs` is both complete and unchanged.
+pub(crate) fn parse_region(text: &str, _options: &ParseOptions, defs: &HashSet<String>) -> TNode {
+    let lines = split_lines(text, 0);
     let parser = BlockParser {
         text,
         bytes: text.as_bytes(),
@@ -199,7 +220,7 @@ impl BlockParser<'_> {
     }
 
     fn inline(&self, segs: &[(usize, usize)]) -> Vec<TNode> {
-        inline::parse_segments(self.text, segs, &self.defs)
+        inline::parse_segments(self.text, segs, self.defs)
     }
 
     fn parse_blocks(&self, lines: &[Line], depth: usize, top: bool) -> Vec<TNode> {

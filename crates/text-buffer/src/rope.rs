@@ -2,8 +2,8 @@
 //!
 //! The text is held as a list of chunks of at most about 4 KiB each, so a large note is never one
 //! contiguous string and an edit only rebuilds the chunks it touches (REQ-BUF-1). The line index is
-//! rebuilt after each edit by one pass over the bytes. [A] That is O(n) per edit; it is simple and
-//! correct, and can become incremental if a benchmark asks for it.
+//! spliced in place for the lines an edit changes; the whole index is scanned only when the text is
+//! built, so a keystroke does not walk a 5 MB note (REQ-ED-14, D228).
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -135,13 +135,54 @@ impl Text {
         self.len = pos;
     }
 
+    /// Update the line index for one replacement without rescanning the text (REQ-ED-14). `before`
+    /// is the byte preceding `range.start` in the old text, or `None` at the start.
+    fn splice_line_starts(
+        lines: &mut Vec<usize>,
+        range: Range<usize>,
+        insert: &str,
+        before: Option<u8>,
+    ) {
+        let lo = lines.partition_point(|&s| s < range.start);
+        // A line start at `range.end` maps onto the junction: when the inserted text ends in a break
+        // the new start is added below, and when it does not the old start is no longer a line start.
+        let mut hi = lines.partition_point(|&s| s < range.end);
+        if lines.get(hi) == Some(&range.end) {
+            hi += 1;
+        }
+        let mut fresh: Vec<usize> = Vec::with_capacity(2);
+        if range.start == 0 || before == Some(b'\n') {
+            fresh.push(range.start);
+        }
+        for (i, b) in insert.bytes().enumerate() {
+            if b == b'\n' {
+                fresh.push(range.start + i + 1);
+            }
+        }
+        let delta = insert.len() as isize - (range.end - range.start) as isize;
+        let added = fresh.len();
+        lines.splice(lo..hi, fresh);
+        for s in &mut lines[lo + added..] {
+            *s = (*s as isize + delta).max(0) as usize;
+        }
+    }
+
     /// Apply changes given in coordinates of the current text, sorted and not overlapping. The
     /// caller has validated them.
     pub(crate) fn apply_changes(&mut self, changes: &[(Range<usize>, &str)]) {
         for (range, insert) in changes.iter().rev() {
+            // The byte before the edit decides whether its start begins a line; read it before the
+            // bytes change. `starts` is current because the previous change refreshed it.
+            let before = if range.start == 0 {
+                None
+            } else {
+                Some(self.byte_at(range.start - 1))
+            };
+            let lines = Arc::make_mut(&mut self.line_starts);
+            Self::splice_line_starts(lines, range.clone(), insert, before);
             self.replace_raw(range.clone(), insert);
         }
-        self.refresh();
+        self.refresh_offsets_only();
     }
 
     /// The whole text as one string.

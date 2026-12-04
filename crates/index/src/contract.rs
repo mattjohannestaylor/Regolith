@@ -229,8 +229,12 @@ impl Default for SearchOptions {
 ///
 /// Implemented in `src/fuzzy.rs`. Written, not compiled.
 pub fn switch_match_score(pattern: &str, text: &str) -> Option<u32> {
+    let pattern = pattern.trim();
+    if pattern.is_ascii() && text.is_ascii() {
+        return crate::fuzzy::subsequence_score_ascii(pattern, text);
+    }
     use regolith_markdown_vault_core::fold_name;
-    crate::fuzzy::subsequence_score(&fold_name(pattern.trim()), &fold_name(text))
+    crate::fuzzy::subsequence_score(&fold_name(pattern), &fold_name(text))
 }
 
 /// What a quick-switcher candidate matched on.

@@ -29,6 +29,47 @@ const MAX_REGEX_LINE: usize = 8192;
 /// Updates between automatic saves of the cache.
 const SAVE_EVERY: usize = 32;
 
+/// FNV-1a. Term evaluation builds maps with hundreds of thousands of small integer keys per query;
+/// the default SipHash costs more than the lookups it protects, and the keys are never attacker
+/// controlled (they are document ids and field numbers). Not a security boundary.
+#[derive(Clone, Copy, Default)]
+struct FnvHasher(u64);
+
+impl std::hash::Hasher for FnvHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = if self.0 == 0 {
+            0xcbf2_9ce4_8422_2325
+        } else {
+            self.0
+        };
+        for &b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        self.0 = h;
+    }
+
+    fn write_u8(&mut self, v: u8) {
+        self.write(&[v]);
+    }
+
+    fn write_u32(&mut self, v: u32) {
+        self.write(&v.to_le_bytes());
+    }
+
+    fn write_usize(&mut self, v: usize) {
+        self.write(&v.to_le_bytes());
+    }
+}
+
+type FastBuild = std::hash::BuildHasherDefault<FnvHasher>;
+type FastMap<K, V> = HashMap<K, V, FastBuild>;
+type FastSet<K> = HashSet<K, FastBuild>;
+
 #[derive(Clone, Copy)]
 struct Posting {
     doc: u32,
@@ -52,7 +93,7 @@ struct DocHit {
 
 #[derive(Default)]
 struct TermResult {
-    docs: HashMap<u32, DocHit>,
+    docs: FastMap<u32, DocHit>,
     tokens: HashSet<String>,
 }
 
@@ -488,7 +529,10 @@ impl IndexImpl {
             return result;
         }
         // (doc, field) to (weighted frequency, has an exact or prefix match)
-        let mut agg: HashMap<(u32, u8), (f64, bool)> = HashMap::new();
+        let mut agg: FastMap<(u32, u8), (f64, bool)> = FastMap::default();
+        // Docs reached by an exact or prefix key, collected in the same posting walk that fills
+        // `agg`; the fuzzy flag needs them later and a second walk over every posting was waste.
+        let mut exact_docs: FastSet<u32> = FastSet::default();
         let ok = |field: u8| allowed & (1 << field) != 0;
         if toks.len() == 1 {
             let t = &toks[0];
@@ -505,6 +549,7 @@ impl IndexImpl {
                 matched.push((k, 1.0, true));
             }
             if !exact_only && (last || edits > 0 || single_cjk) {
+                let mut kc: Vec<char> = Vec::new();
                 for key in self.vocab.keys() {
                     if key == t {
                         continue;
@@ -514,14 +559,23 @@ impl IndexImpl {
                     {
                         matched.push((key, 0.9, true));
                     } else if edits > 0 && !is_cjk_token(key) {
-                        let kc: Vec<char> = key.chars().collect();
+                        kc.clear();
+                        kc.extend(key.chars());
                         if bounded_distance(&t_chars, &kc, edits).is_some() {
                             matched.push((key, 0.5, false));
                         }
                     }
                 }
             }
+            // One map slot per posting is the upper bound; reserving once avoids rehashing the
+            // whole aggregation on every growth step of a common term.
+            let postings: usize = matched.iter().map(|(k, _, _)| self.vocab[*k].len()).sum();
+            agg.reserve(postings);
+            result.docs.reserve(self.docs.len().min(postings));
             for (key, weight, exact) in matched {
+                let exactish = key == t
+                    || (last && key.starts_with(t.as_str()))
+                    || (is_cjk_token(t) && key.contains(t.as_str()));
                 result.tokens.insert(key.clone());
                 for p in &self.vocab[key] {
                     if !ok(p.field) {
@@ -530,10 +584,13 @@ impl IndexImpl {
                     let e = agg.entry((p.doc, p.field)).or_insert((0.0, false));
                     e.0 += weight;
                     e.1 |= exact;
+                    if exactish {
+                        exact_docs.insert(p.doc);
+                    }
                 }
             }
         } else {
-            let mut sets: Vec<HashSet<(u32, u8, u32)>> = Vec::new();
+            let mut sets: Vec<FastSet<(u32, u8, u32)>> = Vec::new();
             for t in &toks[1..] {
                 match self.vocab.get(t) {
                     Some(list) => sets.push(list.iter().map(|p| (p.doc, p.field, p.pos)).collect()),
@@ -559,7 +616,8 @@ impl IndexImpl {
             }
         }
         let n = self.by_path.len().max(1) as f64;
-        let mut df: HashSet<u32> = HashSet::new();
+        let mut df: FastSet<u32> = FastSet::default();
+        df.reserve(agg.len().min(n as usize));
         for (d, _) in agg.keys() {
             df.insert(*d);
         }
@@ -572,21 +630,9 @@ impl IndexImpl {
             e.fields |= 1 << f;
         }
         // A document is fuzzy for this term only when none of its matches was exact or a prefix.
-        let mut exact_docs: HashSet<u32> = HashSet::new();
-        // (recomputed from postings, because `agg` was consumed above)
-        if toks.len() == 1 {
-            let t = &toks[0];
-            for key in &result.tokens {
-                let exactish = key == t
-                    || (last && key.starts_with(t.as_str()))
-                    || (is_cjk_token(t) && key.contains(t.as_str()));
-                if exactish && let Some(list) = self.vocab.get(key) {
-                    for p in list.iter().filter(|p| ok(p.field)) {
-                        exact_docs.insert(p.doc);
-                    }
-                }
-            }
-        } else {
+        // `exact_docs` was filled by the posting walk above; the multi-token path matches whole
+        // phrases only, so every document it reached is exact.
+        if toks.len() != 1 {
             exact_docs.extend(result.docs.keys().copied());
         }
         for (d, hit) in result.docs.iter_mut() {
@@ -851,6 +897,10 @@ impl Index for IndexImpl {
         for r in &results {
             highlight.extend(r.tokens.iter().cloned());
         }
+        // Rank first, materialise only what the caller keeps. Building a `SearchHit` (a cloned path
+        // and a `fields` vector) for every candidate and sorting those moved 50k strings and
+        // allocations per query; the ranked tuples keep the same order and are cheap to move.
+        let mut ranked: Vec<(f64, &str, u16, bool)> = Vec::with_capacity(candidates.len());
         for id in candidates {
             if excluded.contains(&id) {
                 continue;
@@ -869,25 +919,38 @@ impl Index for IndexImpl {
             }
             let incoming = self.incoming.get(&doc.path).map_or(0, Vec::len).min(20) as f64;
             let base = (score + 0.01 * incoming).min(999.0);
+            ranked.push((
+                if fuzzy { base } else { 1000.0 + base },
+                doc.path.as_str(),
+                mask,
+                fuzzy,
+            ));
+        }
+        let order = |a: &(f64, &str, u16, bool), b: &(f64, &str, u16, bool)| {
+            b.0.partial_cmp(&a.0)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.1.cmp(b.1))
+        };
+        // Only the best `limit` are returned, so partition before sorting: the full sort of 50k
+        // candidates was most of this phase.
+        if ranked.len() > options.limit {
+            ranked.select_nth_unstable_by(options.limit, order);
+            ranked.truncate(options.limit);
+        }
+        ranked.sort_unstable_by(order);
+        for &(score, path, mask, fuzzy) in &ranked {
             let fields: Vec<Field> = (0..FIELD_COUNT as u8)
                 .filter(|f| mask & (1 << f) != 0)
                 .filter_map(field_of)
                 .collect();
             hits.push(SearchHit {
-                path: doc.path.clone(),
-                score: if fuzzy { base } else { 1000.0 + base },
+                path: path.to_string(),
+                score,
                 snippets: Vec::new(),
                 fields,
                 fuzzy,
             });
         }
-        hits.sort_by(|a, b| {
-            b.score
-                .partial_cmp(&a.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| a.path.cmp(&b.path))
-        });
-        hits.truncate(options.limit);
         if !results.is_empty() {
             for hit in &mut hits {
                 if let Some(doc) = self.doc_by_path(&hit.path) {

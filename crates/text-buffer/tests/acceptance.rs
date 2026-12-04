@@ -514,6 +514,29 @@ fn req_buf_5_buffer_and_oracle_agree_over_random_edits() {
                 "{} diverged at operation {i}",
                 f.name
             );
+            // D228: the line index is spliced in place for each edit, so after every operation it
+            // must be identical to the index of a buffer that parsed the same text from scratch.
+            let fresh = buffer(&whole_text(&*b));
+            assert_eq!(
+                b.len_lines(),
+                fresh.len_lines(),
+                "{} line count at operation {i}",
+                f.name
+            );
+            for line in 0..b.len_lines() {
+                assert_eq!(
+                    b.line_range(line),
+                    fresh.line_range(line),
+                    "{} line {line} at operation {i}",
+                    f.name
+                );
+                assert_eq!(
+                    b.line_range_with_break(line),
+                    fresh.line_range_with_break(line),
+                    "{} line {line} with break at operation {i}",
+                    f.name
+                );
+            }
         }
         while b.can_undo() {
             b.undo();

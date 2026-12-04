@@ -7,9 +7,14 @@ use regolith_markdown_syntax::{LinkKind, LinkRef};
 use crate::contract::{LinkCandidate, Resolution, VaultPath};
 use crate::normalize::nfc;
 
-/// Normalize for comparison: NFC and lower case (REQ-VLT-8).
+/// Normalize for comparison: NFC and lower case (REQ-VLT-8). ASCII cannot change under NFC, so it
+/// skips the normalization pass; the quick switcher folds every candidate on each keystroke.
 pub fn fold(text: &str) -> String {
-    nfc(text).to_lowercase()
+    if text.is_ascii() {
+        text.to_ascii_lowercase()
+    } else {
+        nfc(text).to_lowercase()
+    }
 }
 
 fn is_note(path: &str) -> bool {

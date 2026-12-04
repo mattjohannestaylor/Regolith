@@ -5,11 +5,6 @@ item below is being coded now or is next in line. Finished work and measurements
 
 ## Work queue, in order
 
-1. **Benchmarks.** Run the `REGOLITH_BENCH=1` tests in release and record a number plus pass/fail against
-   the budget each names: `crates/index/tests/acceptance.rs` (REQ-ED-9 search, quick switcher, index
-   build, file change on 50k notes), `crates/vcs/tests/acceptance.rs` (REQ-ED-9 git status),
-   `crates/editor-core/tests/acceptance.rs` (REQ-ED-14). Numbers go in `CHANGELOG.md`.
-
 2. **Big-vault figures.** Re-run the 118k-file startup `list_files` number and the 50k-file
    external-change number on the D224/D225 tree. These answer the "still open" lines in the D221
    changelog entry.
