@@ -11,7 +11,8 @@ parallel shards (`scripts/x11_capture.py --all --shards N --shard I`), each with
 app; a shard claims its own display under a short lock and runs a disjoint, cost-balanced slice (scenarios dealt
 longest-first by action count, r = 0.97 with measured time). Every scenario still runs once and the 74 assertions
 are unchanged. **Measured:** 1279 s serial → 450 s with four round-robin shards → **368 s cost-balanced**
-(`Logs/20261204-112400`, `test result: ok. 74 passed`). Each scenario fails by name after a 240 s budget and logs
+(`Logs/20261204-112400`, `test result: ok. 74 passed`). The whole warm gate is now **480 s, PASS** (was 1530 s;
+`Logs/20261204-113313`). Each scenario fails by name after a 240 s budget and logs
 `done in N s`; the Rust harness prefixes each shard's stream `[shard i/n]`. Each xtask step runs in its own process
 group with `PR_SET_PDEATHSIG`, and xtask handles SIGTERM/SIGINT/SIGHUP by SIGTERMing the group, waiting 2 s, then
 SIGKILLing it; killing a real `verify --headless` mid-build left no cargo, rustc or xtask process behind.

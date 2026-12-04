@@ -20,6 +20,9 @@ search this file for `Decision D`.
     `Logs/20261204-112400`). A scenario that stops making progress now fails by name after
     `--scenario-budget` seconds (default 240) and prints `done in N s`; the Rust harness streams each shard
     behind a `[shard i/n]` prefix and names the shard that failed.
+  - The whole warm gate, one command, same machine: **1530 s → 480 s** (XTEST 375.6 s of it), OVERALL: PASS,
+    1547 passed, 4 pending stubs, 0 real failures, 0 build errors (`Logs/20261204-113313`). The only dirty path
+    in that run is the owner's own `packaging/linux/README.md`, which this change does not touch.
   - The 40-minute run the owner killed had not hung: killing `cargo xtask verify` killed only cargo, while
     `target/debug/xtask` and its whole tree kept running with nothing attached — indistinguishable from a
     hang. Each step now runs in its own process group with `PR_SET_PDEATHSIG`, and `xtask` takes

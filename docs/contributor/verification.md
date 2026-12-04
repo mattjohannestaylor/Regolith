@@ -58,6 +58,15 @@ that way). A one-name `--scenarios` subset in `--all` mode writes to the same
 `x11-screenshots-<scenario>` folder as the full suite, so a failed scenario can be re-run alone and
 the Rust assertion reads it.
 
+The XTEST suite runs in parallel shards (D221). `x11_capture.py --all --shards N --shard I` starts one
+sway/Xwayland session per shard, claims that shard's own display under a short lock (a display that
+answered before the shard started, or that another live shard claimed, is not its own), and gives it a
+disjoint slice of the scenarios, dealt longest-first by action count so the shards finish together.
+`REGOLITH_X11_SHARDS` sets N (default: a third of the CPU count, at most six; 1 restores the serial
+run). Every scenario still runs exactly once and every assertion is unchanged. A scenario that stops
+making progress fails by name after `--scenario-budget` seconds (default 240), and the Rust harness
+prefixes each shard's output with `[shard i/n]` and names the shard that failed.
+
 The `packaging` step runs `packaging/linux/check_packages.py`, which checks every packaging script
 against the icon generator and the licence files. It caught that `build_deb.sh` and `appimage.sh`
 were committed without their executable bit even though the script itself claimed they had it; both

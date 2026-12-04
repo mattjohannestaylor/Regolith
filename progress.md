@@ -35,7 +35,8 @@
   It now runs as four parallel shards with a claimed display each and cost-balanced slices: **368 s**, all 74
   assertions pass (`Logs/20261204-112400`). Round-robin shards measured 450 s; the balance came from dealing
   scenarios longest-first by action count (r = 0.97 with time). A scenario now fails by name after its 240 s
-  budget instead of leaving the gate silent.
+  budget instead of leaving the gate silent. The whole warm gate is now **480 s, OVERALL: PASS** (1547 passed,
+  4 pending stubs, 0 real failures, 0 build errors; `Logs/20261204-113313`), down from 1530 s.
 - 2026-12-04 OPEN: a cold gate still compiles three feature graphs (~15 min); the ~1 s startup `list_files` on
   118k files; a focused-window frame-rate run on the owner's KDE session; Windows parity for D220.
 
