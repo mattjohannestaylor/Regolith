@@ -138,11 +138,47 @@ class X11CaptureTests(unittest.TestCase):
         self.assertEqual(x.click_probe_region(640, 360, 1280, 720), "620,340 360x360")
         self.assertEqual(x.click_probe_region(1279, 719, 1280, 720), "920,360 360x360")
 
-    def test_a_click_is_retried_only_when_log_and_pixels_agree_it_was_lost(self):
-        self.assertTrue(x.click_is_silent("click", log_grew=False, screen_changed=False))
-        self.assertFalse(x.click_is_silent("click", log_grew=True, screen_changed=False))
-        self.assertFalse(x.click_is_silent("click", log_grew=False, screen_changed=True))
-        self.assertFalse(x.click_is_silent("clickright", log_grew=False, screen_changed=False))
+    def test_a_click_is_only_retried_when_no_trace_at_all_appears(self):
+        # D234: the harness polls the log and the pixels for a delivery trace; a click that
+        # left either must never be sent a second time (a repeat toggles a menu shut).
+        with tempfile.TemporaryDirectory(dir=x.TMP_ROOT) as tmp:
+            log = pathlib.Path(tmp)
+            (log / "app.log").write_text("start\n", encoding="utf-8")
+            before = x.log_size(log)
+            before_png = log / "before.ppm"
+            after_png = log / "after.ppm"
+            before_png.write_bytes(b"P6 same")
+            self.assertFalse(
+                x.wait_effect(
+                    log, before, before_png,
+                    lambda path: after_png.write_bytes(b"P6 same") or True,
+                    after_png, 0.3,
+                ),
+                "nothing logged and nothing painted: the press may be repeated",
+            )
+            self.assertTrue(
+                x.wait_effect(
+                    log, before, before_png,
+                    lambda path: after_png.write_bytes(b"P6 other") or True,
+                    after_png, 0.3,
+                ),
+                "a painted control is a trace even when it logs nothing",
+            )
+            with (log / "app.log").open("a", encoding="utf-8") as file:
+                file.write("click    menu File\n")
+            self.assertTrue(
+                x.wait_effect(log, before, before_png, lambda path: False, after_png, 0.3),
+                "a line the app wrote is a trace too",
+            )
+
+    def test_a_key_waits_for_its_resolved_line(self):
+        with tempfile.TemporaryDirectory(dir=x.TMP_ROOT) as tmp:
+            log = pathlib.Path(tmp)
+            (log / "app.log").write_text("start\n", encoding="utf-8")
+            self.assertFalse(x.wait_input(log, "resolved ", 0, 0.2))
+            with (log / "app.log").open("a", encoding="utf-8") as file:
+                file.write("resolved ctrl-alt-shift-m -> regolith::OpenMonthlyNote\n")
+            self.assertTrue(x.wait_input(log, "resolved ", 0, 0.2))
 
     def test_pixel_comparison_treats_a_missing_capture_as_changed(self):
         with tempfile.TemporaryDirectory(dir=x.TMP_ROOT) as tmp:
