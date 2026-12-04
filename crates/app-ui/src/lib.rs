@@ -27,6 +27,7 @@ mod outline;
 pub mod panes;
 mod pdfannotations;
 pub mod pdfview;
+pub mod perf;
 mod print;
 pub mod printing;
 mod rasterpolicy;

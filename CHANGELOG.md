@@ -6,6 +6,28 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D220 (owner 2026-12-04, "we should be hitting 60fps minimum in dev mode… It's a static window",
+  "all actions need a record and a latency measurement", "time between a mouseover and the tooltip showing needs to
+  be logged"): the running app now measures itself, and the first bug the measurements found is fixed. Before this
+  change the app log held exactly two performance lines (`perf vault ready`, `perf safety vault scan`) and nothing
+  about frames, input, memory or tooltips, so a slow window could not be explained from its own log. Now:
+  - a `perf window` line every ten seconds says frames per second, frames counted, build average and maximum,
+    gap maximum, input-to-frame maximum, slow frames against the 16 ms budget, and the process's resident memory
+    (Linux `/proc/self/status`; other platforms omit the figure);
+  - a `perf frame N` line names each slow frame with its build time, gap, input wait, file count, tree-row count
+    and note size; the first frame records how long the window took to appear;
+  - every command, save, note open and editor edit writes `perf action <label> in <ms> ms`;
+  - the formatting tooltips write `perf tooltip show <button> after <ms> ms` when they draw and
+    `perf tooltip hide <button>: <ms> ms after the pointer left` when they go away;
+  - `perf file list`, `perf tree rows built`, `perf watch` and `perf tick` record the slow paths.
+  The fix the records demanded: when the log folder is inside the vault (the repository doubles as a vault during
+  development), every log line came back from the OS watcher as a file change, and each change re-listed the whole
+  vault and rebuilt every tree row — one full vault walk per keystroke. The app no longer watches its own log
+  folder, and a refreshed file list that is unchanged no longer invalidates the cached tree rows. The open note's
+  headings are parsed once per document version instead of once per frame. The dev profile now optimizes
+  dependencies (`opt-level = 3`) and the workspace at `opt-level = 1`, so `cargo run` is usable without being a
+  release build. Linux is instrumented first; Windows parity follows (owner's order).
+
 On 2026-11-24 the owner answered fifteen questions about the work still open. The answers are recorded here, in plain
 language, so every later change can be checked against them. "Question N" refers to that numbered list; the D numbers
 continue the log that used to live in `DECISIONS.md`.

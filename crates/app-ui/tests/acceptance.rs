@@ -4026,3 +4026,77 @@ fn req_dgm_7_c_excalidraw_and_drawio_fences_are_drawn_in_notes() {
     assert!(blocks.iter().any(|(kind, _)| kind == "excalidraw"));
     assert!(blocks.iter().any(|(kind, _)| kind == "drawio"));
 }
+
+// ---- REQ-PERF-2: frame, input, memory and tooltip records (D220) -------------------------------------
+
+#[test]
+fn req_perf_2_the_window_records_frames_input_memory_and_tooltip_times() {
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    use regolith_markdown_app_ui::AppLog;
+    use regolith_markdown_app_ui::perf::{ActionTimer, FrameStats, HoverTrace, rss_mb};
+
+    let start = Instant::now();
+    let mut frames = FrameStats::new(start);
+    // A fast frame that followed a key: the wait from the key is recorded.
+    let first = frames.begin(start + Duration::from_millis(100));
+    let info = frames.end(
+        first,
+        Duration::from_millis(6),
+        Some(Duration::from_millis(12)),
+    );
+    assert!(!info.slow, "{info:?}");
+    assert_eq!(frames.first_frame_after(), Some(Duration::from_millis(100)));
+    // A slow one, 16 ms after the first: over the 16 ms budget and counted.
+    let second = frames.begin(start + Duration::from_millis(116));
+    let info = frames.end(second, Duration::from_millis(40), None);
+    assert!(info.slow, "{info:?}");
+    assert_eq!(info.gap, Some(Duration::from_millis(16)));
+    let summary = frames
+        .summary_if_due(start + Duration::from_millis(10_100))
+        .expect("ten seconds make a summary due");
+    assert!(summary.contains("2 frames in 10.1 s"), "{summary}");
+    assert!(summary.contains("slow 1"), "{summary}");
+    assert!(summary.contains("input max 12 ms"), "{summary}");
+    assert!(summary.contains("budget 16 ms"), "{summary}");
+    assert!(
+        frames
+            .summary_if_due(start + Duration::from_millis(10_200))
+            .is_none(),
+        "the window restart resets the clock"
+    );
+
+    // A tooltip: the wait from the pointer arriving, and from it leaving.
+    let mut hover = HoverTrace::default();
+    hover.enter("format-button 4", start);
+    assert_eq!(
+        hover.shown_after("format-button 4", start + Duration::from_millis(500)),
+        Some(Duration::from_millis(500))
+    );
+    hover.leave("format-button 4", start + Duration::from_millis(900));
+    assert_eq!(
+        hover.hidden_after("format-button 4", start + Duration::from_millis(1500)),
+        Some(Duration::from_millis(600))
+    );
+
+    #[cfg(target_os = "linux")]
+    assert!(
+        rss_mb().is_some_and(|mb| mb > 0),
+        "the process's resident memory is read from /proc"
+    );
+
+    // Every action the timer covers writes exactly one record with its label and duration.
+    let dir = TempDir::new("perf-action").expect("a temp dir");
+    let log = Arc::new(AppLog::open(dir.path()).expect("a log"));
+    {
+        let _timer = ActionTimer::start(log.clone(), "command format.bold");
+    }
+    let text = std::fs::read_to_string(log.path()).expect("the log");
+    assert_eq!(
+        text.matches("perf     action command format.bold").count(),
+        1,
+        "one action record: {text}"
+    );
+    assert!(text.contains("action command format.bold in "), "{text}");
+}

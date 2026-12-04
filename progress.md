@@ -671,3 +671,35 @@ Unreleased. Verification evidence is curated under `Logs/review/features/offline
 9. **The rest of the guidance-image redesign** (search field, sidebar navigation sections, backlinks/metadata
    tabs, metadata chips). The toolbar row is D192; the other surfaces still need their own decisions and
    re-derived XTEST coordinates.
+
+## 2026-12-04 — D220: the window measures itself
+
+**Owner's report:** the app ran at about 1 fps on the owner's desktop; the run was `cargo run --bin regolith`
+(a dev build), with the repository itself as the vault (118k files including `target/` and `Logs/`), and the app
+log contained only `perf vault ready` and `perf safety vault scan` — nothing about frames, input, memory, actions
+or tooltips.
+
+**Done:**
+- `crates/app-ui/src/perf.rs`: frame pacing (`FrameStats`), hover show/hide trace (`HoverTrace`), per-action timer
+  (`ActionTimer`), RSS from `/proc/self/status` (Linux; other platforms omit it). Unit tests and the acceptance test
+  `req_perf_2_the_window_records_frames_input_memory_and_tooltip_times`.
+- Window wiring: `perf window` every 10 s (frames, active-time fps, build avg/max, gap max, input max, slow frames,
+  budget, RSS), `perf frame N` per slow frame, `perf first frame after N ms`, `perf action …` per command/save/open/
+  edit, `perf tooltip show/hide`, and `perf file list`/`perf tree`/`perf watch`/`perf tick`.
+- Fixes the lines found: (1) the app's own log folder is excluded from the OS watcher — with `Logs/` inside the
+  vault, every log line re-listed the vault and rebuilt the tree (102 ms/keystroke vs 44 ms with logs outside);
+  (2) a file change updates the file list in place instead of calling `list_files` (an 800–1000 ms walk on 118k
+  files that ran on every autosave); (3) the note's headings are parsed once per document version; (4) dev profile
+  now `opt-level = 1` with dependencies at `opt-level = 3` so a dev build is usable.
+
+**Evidence (debug binary, headless sway, repository as vault, logs in the vault):** 55/55 characters at
+44.4 ms/char (wtype's 40 ms cadence), 40.4 fps while drawing, build avg 1.6 ms, max 129 ms (first frame),
+input→frame max 0 ms; idle windows report `0 frames`. X11 XTEST on all 55 formatting buttons: 55 tooltip shows at
+504–517 ms and hides at 410–424 ms after the pointer left; 55 `action command …` records. Logs:
+`Logs/20261204-021522/` and `/workspace/tmp/x11-format/app-log/`.
+
+**Still open (owner work / next sessions):** first frame builds the tree in ~129 ms and startup `list_files`
+takes ~1 s on 118k files; RSS grew 610→615 MB over ~20 s idle; the 1 fps on the owner's KDE session is not
+reproduced here — the next `perf window`/`perf frame` lines from that session will localize it (build vs present);
+Windows parity for the instrumentation; the full `cargo xtask verify` gate was not run for this change (the
+targeted app-ui tests, clippy and architecture check pass).

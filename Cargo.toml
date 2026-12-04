@@ -10,3 +10,10 @@ rust-version = "1.94"   # rten 0.26 needs 1.94 (the window build alone needs 1.9
 
 [profile.dev]
 debug = "line-tables-only"
+# The GUI's frame cost is dominated by the dependencies (text shaping, layout, wgpu), which are slow
+# when unoptimized. Optimizing them keeps a dev `cargo run` usable while the workspace's own code
+# stays at an opt-level that debugs cleanly (D220).
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

@@ -6,7 +6,7 @@
 //! Written against the GPUI snapshot `gpui-pre =0.3.9` and `regolith-markdown-editor-engine 0.11` from their published
 //! API notes, not compiled. Expect small API mismatches on the first build.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -56,11 +56,12 @@ use crate::graphfilter;
 use crate::graphnav::{self, ClickAction, Viewport};
 use crate::graphview::{self, LinkTo, NoteEntry};
 use crate::icons::{icon, icon_svg, is_glyph_only};
-use crate::outline::{build_outline, outline_rows, toggle_collapsed};
+use crate::outline::{Outline, build_outline, outline_rows, toggle_collapsed};
 use crate::overlays::{OverlayRow, command_rows, move_selection, search_rows, switch_rows};
 use crate::panes::{self, Panes};
 use crate::pdfannotations;
 use crate::pdfview::{PAGE_GAP, PdfFailure, PdfView, dark_invert};
+use crate::perf::{ActionTimer, FRAME_BUDGET, FrameStats, HoverTrace};
 use crate::printing::{BODY_SIZE, FileSink, PrintInput, PrintOptions, PrintSink, print_document};
 use crate::shell::{list_view, radius};
 use crate::shortcuts::{
@@ -244,14 +245,34 @@ struct Palette {
 }
 
 /// The label a formatting icon shows on hover (D192). Symbols live on the row; the full name is
-/// only drawn by this tooltip, so the row stays compact.
+/// only drawn by this tooltip, so the row stays compact. Its first frame records how long the wait
+/// after the pointer arrived was, and its drop records how long after the pointer left it went away
+/// (D220).
 struct FormatTooltip {
     text: String,
     palette: Palette,
+    /// Which button this tooltip belongs to, as the hover trace names it.
+    id: String,
+    log: Arc<AppLog>,
+    hover: Rc<RefCell<HoverTrace>>,
+    logged_show: bool,
 }
 
 impl Render for FormatTooltip {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.logged_show {
+            self.logged_show = true;
+            let waited = self
+                .hover
+                .borrow()
+                .shown_after(&self.id, Instant::now())
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            self.log.event(
+                "perf",
+                &format!("tooltip show {} after {waited} ms", self.id),
+            );
+        }
         div()
             .px(px(6.))
             .py(px(3.))
@@ -260,6 +281,19 @@ impl Render for FormatTooltip {
             .bg(rgb(self.palette.surface))
             .text_color(rgb(self.palette.text))
             .child(self.text.clone())
+    }
+}
+
+impl Drop for FormatTooltip {
+    fn drop(&mut self) {
+        let hidden = self
+            .hover
+            .borrow()
+            .hidden_after(&self.id, Instant::now())
+            .map(|d| format!("{} ms after the pointer left", d.as_millis()))
+            .unwrap_or_else(|| "the pointer never left the button".to_string());
+        self.log
+            .event("perf", &format!("tooltip hide {}: {hidden}", self.id));
     }
 }
 
@@ -1731,6 +1765,16 @@ struct RootView {
     /// Startup and slow-path timings go to the app log, so a lag is visible without a profiler (D190).
     session_started: Instant,
     last_perf_log: Instant,
+    /// Frame pacing, input latency and the ten-second summary (D220).
+    perf: FrameStats,
+    /// When the last key, click or pointer press reached the window; the frame it causes reports the
+    /// wait in the next pacing record (D220).
+    input_at: Rc<Cell<Option<Instant>>>,
+    /// Pointer enter/leave times for the formatting tooltips, so their show and hide delays are logged
+    /// with real times (D220).
+    hover: Rc<RefCell<HoverTrace>>,
+    /// The headings of the open note, parsed once per document version instead of once per frame (D220).
+    outline_cache: Option<(Option<(DocumentId, Version)>, Outline)>,
     /// Changes reported by the OS watcher, drained on the UI tick (D191).
     watch_changes: Arc<StdMutex<Vec<(String, bool)>>>,
     /// Kept alive for as long as the window is open; if watches fail, the safety poll covers it.
@@ -1935,6 +1979,8 @@ impl RootView {
         if edits.is_empty() {
             return true;
         }
+        // D220: every edit gets its own record and duration, so typing cost is visible keystroke by keystroke.
+        let _timer = ActionTimer::start(self.log.clone(), "edit");
         let Some((view, doc, map)) = self
             .open_of_editor(source)
             .map(|o| (o.view, o.doc, o.map.clone()))
@@ -2094,7 +2140,12 @@ impl RootView {
     }
 
     /// The vault's files from the session (REQ-WIN-1: the window holds no vault of its own).
+    ///
+    /// A refreshed list that is identical to the old one keeps the version, so a change the window
+    /// does not show (a log line, a file outside the tree's interest) never throws away the cached
+    /// rows and re-allocates one element per file (D220).
     fn refresh_files(&mut self) {
+        let started = Instant::now();
         let files = self.with_session(|s| {
             s.list_files()
                 .map(|entries| {
@@ -2107,8 +2158,27 @@ impl RootView {
                 .unwrap_or_default()
         });
         if let Some(files) = files {
+            let changed = files != self.files;
             self.files = files;
-            self.files_version = self.files_version.wrapping_add(1);
+            if changed {
+                self.files_version = self.files_version.wrapping_add(1);
+            }
+            let elapsed = started.elapsed();
+            if elapsed >= Duration::from_millis(4) {
+                self.log.event(
+                    "perf",
+                    &format!(
+                        "file list {} entries in {} ms ({})",
+                        self.files.len(),
+                        elapsed.as_millis(),
+                        if changed {
+                            "changed: the tree is rebuilt"
+                        } else {
+                            "unchanged: cached rows kept"
+                        }
+                    ),
+                );
+            }
         }
     }
 
@@ -2161,9 +2231,22 @@ impl RootView {
                 .collect()
         };
         if !batch.is_empty() {
+            let started = Instant::now();
+            let count = batch.len();
             self.with_session(|s| {
                 s.pump_paths(&batch);
             });
+            let elapsed = started.elapsed();
+            if elapsed >= Duration::from_millis(2) {
+                self.log.event(
+                    "perf",
+                    &format!(
+                        "watch {count} paths applied in {} ms ({} files)",
+                        elapsed.as_millis(),
+                        self.files.len()
+                    ),
+                );
+            }
         }
         let poll_due = now.duration_since(self.last_vault_poll) >= Duration::from_secs(30);
         if poll_due {
@@ -2203,13 +2286,16 @@ impl RootView {
         };
         self.event_cursor = *last;
         let mut files_changed = false;
+        // The paths whose files appeared or vanished in this batch. A modified file that is already
+        // in the list changes nothing here, so an ordinary save costs no vault walk (D220).
+        let mut list_changes: Vec<VaultPath> = Vec::new();
         let mut docs: BTreeSet<DocumentId> = BTreeSet::new();
         let mut conflicted: Option<DocumentId> = None;
         let mut vcs_refused: Option<VcsError> = None;
         let mut vcs_failed: Option<VcsError> = None;
         for (_, event) in &events {
             match event {
-                SessionEvent::FileChanged(_) => files_changed = true,
+                SessionEvent::FileChanged(path) => list_changes.push(path.clone()),
                 SessionEvent::DocumentReloaded(d) | SessionEvent::DocumentMerged(d) => {
                     docs.insert(*d);
                 }
@@ -2236,8 +2322,39 @@ impl RootView {
         for view in stale {
             self.reload_view(view, cx);
         }
-        if files_changed {
-            self.refresh_files();
+        if !list_changes.is_empty() {
+            let started = Instant::now();
+            for path in list_changes {
+                let absolute = self
+                    .vault_root
+                    .join(path.as_str().replace('/', std::path::MAIN_SEPARATOR_STR));
+                let exists = absolute.is_file();
+                match (exists, self.files.binary_search(&path)) {
+                    (true, Err(index)) => {
+                        self.files.insert(index, path);
+                        files_changed = true;
+                    }
+                    (false, Ok(index)) => {
+                        self.files.remove(index);
+                        files_changed = true;
+                    }
+                    _ => {}
+                }
+            }
+            let elapsed = started.elapsed();
+            if files_changed {
+                self.files_version = self.files_version.wrapping_add(1);
+            }
+            if elapsed >= Duration::from_millis(2) {
+                self.log.event(
+                    "perf",
+                    &format!(
+                        "file list updated in {} ms ({} in the list, changed {files_changed})",
+                        elapsed.as_millis(),
+                        self.files.len()
+                    ),
+                );
+            }
         }
         self.sync_tab_paths();
         if let Some(doc) = conflicted {
@@ -3356,6 +3473,10 @@ impl RootView {
             last_vault_poll: Instant::now(),
             session_started: Instant::now(),
             last_perf_log: Instant::now(),
+            perf: FrameStats::new(Instant::now()),
+            input_at: Rc::new(Cell::new(None)),
+            hover: Rc::new(RefCell::new(HoverTrace::default())),
+            outline_cache: None,
             watch_changes: Arc::new(StdMutex::new(Vec::new())),
             vault_watcher: None,
             tabs: TabList::new(),
@@ -3423,6 +3544,25 @@ impl RootView {
                 let changes = Arc::new(StdMutex::new(Vec::new()));
                 let sink = Arc::clone(&changes);
                 let watch_root = view.vault_root.clone();
+                // D220: the app writes its own log while the window is open. When the log folder is
+                // inside the vault (the repository doubles as a vault during development), every
+                // line would otherwise come back as a file change and make the window re-list the
+                // whole vault and rebuild every tree row: a feedback loop of one full vault walk per
+                // keystroke. The app can never be interested in its own log.
+                let log_dir = view
+                    .log
+                    .path()
+                    .parent()
+                    .and_then(|dir| regolith_markdown_vault_core::canonical_path(dir).ok());
+                if log_dir
+                    .as_ref()
+                    .is_some_and(|dir| dir.starts_with(&view.vault_root))
+                {
+                    view.log.event(
+                        "vault",
+                        "the app's own log folder is inside the vault and is not watched",
+                    );
+                }
                 match notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
                     if let Ok(event) = result {
                         // inotify also reports opens, closes and reads. Treating those as changes
@@ -3440,6 +3580,9 @@ impl RootView {
                         }
                         let mut queue = sink.lock().expect("the file-watch queue");
                         for path in event.paths {
+                            if log_dir.as_ref().is_some_and(|dir| path.starts_with(dir)) {
+                                continue;
+                            }
                             let Ok(relative) = path.strip_prefix(&watch_root) else {
                                 continue;
                             };
@@ -8531,6 +8674,7 @@ impl RootView {
     }
 
     fn tick_blocks(&mut self, cx: &mut Context<Self>) {
+        let tick_started = Instant::now();
         self.pump_session(cx);
         self.poll_graph_index(cx);
         self.sync_query_data();
@@ -8594,6 +8738,23 @@ impl RootView {
         if resized {
             // The editor lays out again so the new heights are used.
             self.editor().update(cx, |_, cx| cx.notify());
+        }
+        let elapsed = tick_started.elapsed();
+        if elapsed >= Duration::from_millis(8) {
+            let (cards, ready) = self.blocks.borrow().card_counts();
+            self.log.event(
+                "perf",
+                &format!(
+                    "tick {} ms ({} files, {cards} cards, {ready} ready)",
+                    elapsed.as_millis(),
+                    self.files.len()
+                ),
+            );
+        }
+        // The pacing heartbeat lives on this timer rather than in `render`: a static window draws no
+        // frames, and the line then has to say exactly that (D220).
+        if let Some(summary) = self.perf.summary_if_due(Instant::now()) {
+            self.log.event("perf", &summary);
         }
     }
 
@@ -10205,6 +10366,7 @@ impl RootView {
     /// note open) and this tab gets a view of it (REQ-WIN-1, REQ-WIN-2). The tab's earlier note is released first;
     /// it was saved before the tab was left (REQ-ED-3).
     fn open_note(&mut self, path: &VaultPath, cx: &mut Context<Self>) {
+        let _timer = ActionTimer::start(self.log.clone(), format!("open {}", path.as_str()));
         if !self.leave_active_tab(cx) {
             return;
         }
@@ -10432,6 +10594,7 @@ impl RootView {
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
+        let _timer = ActionTimer::start(self.log.clone(), "save");
         self.remember_folds(cx);
         let source = self.editor();
         self.push_editor_edits(&source, cx);
@@ -10864,6 +11027,8 @@ impl RootView {
     /// Runs a command chosen in the palette or the slash menu. The registry lists and filters the
     /// commands; this is the one place where an id becomes window work.
     fn run_palette_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // D220: every command leaves one record with its own duration, so a slow action is named.
+        let _timer = ActionTimer::start(self.log.clone(), format!("command {id}"));
         match id {
             "view.search" => self.open_overlay(OverlayKind::Search, window, cx),
             "view.quick_switch" => self.open_overlay(OverlayKind::Switch, window, cx),
@@ -11074,12 +11239,35 @@ impl RootView {
                 .bg(alpha(p.border, 77))
                 .hover(|h| h.bg(alpha(p.accent, 71)).text_color(rgb(p.accent)))
                 .cursor_pointer()
-                .tooltip(move |_window, cx| {
-                    cx.new(|_| FormatTooltip {
-                        text: label.clone(),
-                        palette: p,
-                    })
-                    .into()
+                .on_hover({
+                    let enter = Rc::clone(&self.hover);
+                    let leave = Rc::clone(&self.hover);
+                    let id = format!("format-button {i}");
+                    let id_leave = id.clone();
+                    move |hovered: &bool, _window, _cx| {
+                        let at = Instant::now();
+                        if *hovered {
+                            enter.borrow_mut().enter(&id, at);
+                        } else {
+                            leave.borrow_mut().leave(&id_leave, at);
+                        }
+                    }
+                })
+                .tooltip({
+                    let hover = Rc::clone(&self.hover);
+                    let log = self.log.clone();
+                    let id = format!("format-button {i}");
+                    move |_window, cx| {
+                        cx.new(|_| FormatTooltip {
+                            text: label.clone(),
+                            palette: p,
+                            id: id.clone(),
+                            log: log.clone(),
+                            hover: Rc::clone(&hover),
+                            logged_show: false,
+                        })
+                        .into()
+                    }
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.log.event("click", &format!("formatting {command}"));
@@ -12315,13 +12503,26 @@ impl RootView {
                 *version != self.files_version || *state != self.tree
             });
         if stale {
+            let started = Instant::now();
             let rows = Arc::new(self.tree.rows(&self.files));
+            let elapsed = started.elapsed();
             // A rebuilt empty tree is the observable proof that a closed vault's rows are gone; the
             // version bump in close_vault is what makes this branch run.
             if self.files.is_empty() && self.tree_rows_cache.is_some() {
                 self.log.event(
                     "tree",
                     &format!("{} rows: the file list is empty", rows.len()),
+                );
+            }
+            if elapsed >= Duration::from_millis(2) {
+                self.log.event(
+                    "perf",
+                    &format!(
+                        "tree {} rows built in {} ms for {} files",
+                        rows.len(),
+                        elapsed.as_millis(),
+                        self.files.len()
+                    ),
                 );
             }
             self.tree_rows_cache = Some((self.files_version, self.tree.clone(), rows));
@@ -12381,6 +12582,12 @@ impl RootView {
 
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let frame_started = Instant::now();
+        let input_wait = self
+            .input_at
+            .take()
+            .map(|at| frame_started.saturating_duration_since(at));
+        let frame = self.perf.begin(frame_started);
         // A new frame: the blocks the editor asks for in it are the ones on the page now.
         self.blocks.borrow_mut().next_frame();
         self.perform_block_actions(window, cx);
@@ -12398,21 +12605,31 @@ impl Render for RootView {
             }
         }
         let p = self.palette;
-        let (text, caret) = {
+        let (caret, note_len, line_no, col_no) = {
             let ed = self.editor().read(cx);
-            (ed.text().to_string(), ed.cursor())
+            let text = ed.text();
+            let caret = ed.cursor();
+            let before = text.get(..caret.min(text.len())).unwrap_or("");
+            let line_no = before.bytes().filter(|b| *b == b'\n').count() + 1;
+            let col_no = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
+            (caret, text.len(), line_no, col_no)
         };
-        let before_caret = text.get(..caret.min(text.len())).unwrap_or("");
-        let line_no = before_caret.bytes().filter(|b| *b == b'\n').count() + 1;
-        let col_no = before_caret
-            .rsplit('\n')
-            .next()
-            .unwrap_or("")
-            .chars()
-            .count()
-            + 1;
-        let outline = build_outline(&scan(&text).headings, text.len());
-        let outline_rows = outline_rows(&outline, &self.collapsed, caret);
+        // The headings are a pure function of the note's text: parse once per document version, not
+        // once per frame. A frame that only redraws (hover, resize, tooltip) never rescans the note (D220).
+        let outline_key = self.tab().open.as_ref().map(|o| (o.doc, o.version));
+        if self.outline_cache.as_ref().map(|(key, _)| *key) != Some(outline_key) {
+            let text = self.editor().read(cx).text().to_string();
+            let outline = build_outline(&scan(&text).headings, text.len());
+            self.outline_cache = Some((outline_key, outline));
+        }
+        let outline_rows = {
+            let outline = &self
+                .outline_cache
+                .as_ref()
+                .expect("the outline was just built")
+                .1;
+            outline_rows(outline, &self.collapsed, caret)
+        };
         let tree_rows = self.cached_tree_rows();
         // D188: build elements only for the rows in the sidebar viewport. A 66k-file vault used to
         // create 66k GPUI elements every frame, which stalled maximize for seconds. Exact-height
@@ -12724,22 +12941,38 @@ impl Render for RootView {
             .into_any_element()
         };
         let middle = self.note_columns(window, focused, cx);
-        div()
+        let root = div()
             .key_context("Root")
             .track_focus(&self.focus)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _window, _cx| {
+                    this.input_at.set(Some(Instant::now()));
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _: &MouseDownEvent, _window, _cx| {
+                    this.input_at.set(Some(Instant::now()));
+                }),
+            )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+                    this.input_at.set(Some(Instant::now()));
                     this.finish_tab_drag(ev, window, cx)
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+                    this.input_at.set(Some(Instant::now()));
                     this.finish_tab_drag(ev, window, cx)
                 }),
             )
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                // D220: the wait from this key to the frame that shows it goes into the pacing record.
+                this.input_at.set(Some(Instant::now()));
                 let k = &ev.keystroke;
                 let m = &k.modifiers;
                 let shown = describe_key(
@@ -13095,13 +13328,60 @@ impl Render for RootView {
                     .child(div().flex_1().child(self.status_line()))
                     .child(match self.surface_label() {
                         Some(label) => label,
-                        None => format!("Ln {line_no}, Col {col_no} · {} bytes", text.len()),
+                        None => format!("Ln {line_no}, Col {col_no} · {} bytes", note_len),
                     }),
             )
             // Last, so they paint above the panes (A2 menus, A3 context menu).
             .children(self.menu_dropdown(cx))
             .children(self.context_menu_overlay(window, cx))
-            .children(self.pdf_tool_dropdown(cx))
+            .children(self.pdf_tool_dropdown(cx));
+        let build = frame_started.elapsed();
+        let info = self.perf.end(frame, build, input_wait);
+        self.record_frame(info, frame_started, note_len);
+        root
+    }
+}
+
+impl RootView {
+    /// Write one pacing line for a slow frame (D220). The first frame says how long the window took
+    /// to appear. The ten-second summary is written by `tick_blocks`, which also runs while the
+    /// window is idle, so it can report that nothing was drawn at all.
+    fn record_frame(&mut self, info: crate::perf::FrameInfo, at: Instant, note_len: usize) {
+        if info.index == 1 {
+            self.log.event(
+                "perf",
+                &format!(
+                    "first frame after {} ms",
+                    self.session_started.elapsed().as_millis()
+                ),
+            );
+        }
+        if info.slow && self.perf.may_log_slow(at) {
+            let gap = info
+                .gap
+                .map(|g| format!("{} ms", g.as_millis()))
+                .unwrap_or_else(|| "first".to_string());
+            let input = info
+                .input
+                .map(|i| format!("{} ms", i.as_millis()))
+                .unwrap_or_else(|| "none".to_string());
+            let rows = self
+                .tree_rows_cache
+                .as_ref()
+                .map(|cache| cache.2.len())
+                .unwrap_or(0);
+            self.log.event(
+                "perf",
+                &format!(
+                    "frame {} build {:.1} ms (budget {} ms), gap {gap}, input {input}, files {}, tree rows {rows}, note {} B",
+                    info.index,
+                    info.build.as_secs_f64() * 1000.0,
+                    FRAME_BUDGET.as_millis(),
+                    self.files.len(),
+                    note_len
+                ),
+            );
+        }
     }
 }
 
