@@ -45,6 +45,8 @@ search this file for `Decision D`.
     `docs/user/views.md` and the golden README are updated. The audit row was edited by hand
     because `scripts/audit_requirements.py` needs `ARCHITECTURE_AND_DESIGN.md` at the repository
     root and that file is not in this container.
+  - Full gate `Logs/20261204-174332/verification.md` on this commit: **OVERALL PASS**, 1566 passed,
+    3 pending stubs, 0 real failures, 0 build errors; XTEST 206.4 s, Wayland 20.8 s.
 
 - Decision D230 (agent, 2026-12-04: `PROGRESS.md` item 2, "Big-vault figures" — re-run the two
   numbers D221 left open on the D224/D225 tree): both are now small, and both are reproducible
