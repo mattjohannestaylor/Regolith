@@ -5,12 +5,13 @@ item below is being coded now or is next in line. Finished work and measurements
 
 ## Work queue, in order
 
-6. **One theme.** Colour, spacing, radius, type scale and motion in one `Theme` mapped into gpui-kit;
-   CommitMono; contrast tests kept; no hard-coded colours left in `window.rs`.
-
-7. **Remaining surfaces, accessibility and `editor-ui`.** Migrate in descending risk, each behind its
-   XTEST scenario; label and role through the layer so screen readers can announce every string; finish
-   `editor-ui` as the paint/IME/accessibility seam.
+7. **Remaining surfaces, accessibility and `editor-ui`.** The menu bar, its dropdowns, the file tree,
+   the Outline and the history/trash/panel/template/property lists announce their role, name and state
+   (D235). Still to do, each behind its XTEST scenario: the tab strip, the formatting bar, the graph,
+   the PDF toolbar, the diagram/canvas/image-editor toolbars and the conflict bar; then every remaining
+   clickable control's label, and `editor-ui` as the paint/IME/accessibility seam (the live engine
+   keeps IME preedit as marked text in the buffer, which `editor-ui`'s session says it does not — decide
+   and record it before changing Japanese input).
 
 8. **Delete the old hand-built duplicates** the layer replaces and update the control inventory.
 
@@ -40,7 +41,9 @@ item below is being coded now or is next in line. Finished work and measurements
 
 ## Floors — nothing below may regress
 
-- Full gate `Logs/20261204-182907/verification.md` on `b5cbc9f`: **PASS**, 1566 passed, 3 pending
+- Full gate `Logs/20261204-200923/verification.md` on `8eb3d66`: **PASS**, 1568 passed, 3 pending
+  stubs, 0 real failures, 0 build errors; XTEST 202.9 s 75/75, Wayland 21.1 s.
+- (previous) Full gate `Logs/20261204-182907/verification.md` on `b5cbc9f`: **PASS**, 1566 passed, 3 pending
   stubs, 0 real failures, 0 build errors; XTEST 204.2 s, Wayland 15.7 s.
 - (previous) Full gate `Logs/20261204-174332/verification.md` on `395efa5`: **PASS**, 1566 passed, 3 pending
   stubs, 0 real failures, 0 build errors; XTEST 206.4 s, Wayland 20.8 s.

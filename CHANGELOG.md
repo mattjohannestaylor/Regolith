@@ -6,6 +6,20 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D236 (agent, 2026-12-04: closing `PROGRESS.md` item 6, spacing): the theme's five-step
+  spacing scale is the spacing source, and hand-placed chrome padding stays literal geometry.
+  - **What is left literal**: 235 `.px/.py/.gap` sites use 6, 10 and 12 px, which are not steps of
+    the 2/4/8/16/32 scale. Replacing them with the nearest step would change layout and every
+    measured XTEST coordinate (D233 itself moved the Settings rows to 25 px rows and needed new
+    coordinates). A padding that is part of a control's measured geometry is not a theme decision.
+  - **Why kit gets no spacing**: gpui-component's legacy `Theme` stores `radius`/`radius_lg` but
+    its `spacing_tokens()` returns fixed defaults and `apply_semantic_tokens` carries only colours
+    (`gpui-component-0.7.3/src/theme/mod.rs:588`); there is no legacy field for a custom spacing
+    scale. `sync_kit_theme` therefore maps type, radius, motion and colours, and `UiMetrics::space`
+    gives the hand-built surfaces the same scale the token file holds.
+  - **Evidence**: full gate `Logs/20261204-200923` — PASS, 1568 passed, 3 pending stubs, 0 real
+    failures, 0 build errors; XTEST 75/75.
+
 - Decision D235 (agent, 2026-12-04: `PROGRESS.md` item 7, accessibility of the hand-built
   surfaces): the menu bar, its dropdowns, the file tree, the Outline and the history, trash,
   backlink/tag/task/base, template and property lists now give a screen reader a role, a name and
@@ -26,7 +40,8 @@ search this file for `Decision D`.
     colour, size or logged marker changed.
   - **Evidence**: `cargo check -p regolith-markdown-app-ui --features window` clean; app-ui
     acceptance `118 passed; 0 failed`; the whole real-window suite `75 passed; 0 failed`
-    (`Logs/20261204-200528`).
+    (`Logs/20261204-200528`); full gate `Logs/20261204-200923` PASS, 1568 passed, 3 pending,
+    0 real failures, 0 build errors.
 
 - Decision D234 (agent, 2026-12-04: real-window input delivery): the window acknowledges every
   press it receives, and the XTEST harness waits for that receipt instead of repeating an input it
@@ -56,7 +71,9 @@ search this file for `Decision D`.
     the PDF written. `Logs/20261204-193944` — `monthly` alone logs exactly one
     `monthly opened Monthly/2026-12.md`, with `resolved ctrl-alt-shift-m` and no repeat.
     `Logs/20261204-195142` — `context-actions` fell from 51.3 s to 14.4 s once a context row's own
-    `click context …` line counted as delivery.
+    `click context …` line counted as delivery. Full gate `Logs/20261204-200923`: PASS, 1568
+    passed, 3 pending stubs, 0 real failures, 0 build errors; XTEST 75/75 in 202.9 s, Wayland
+    21.1 s.
   - **Not weakened**: no scenario, coordinate or assertion changed; only how the harness decides a
     press was lost. The Python unit test that named the removed `click_is_silent` now exercises
     `wait_effect` and `wait_input` directly: no trace at all may be repeated, a log line or a
