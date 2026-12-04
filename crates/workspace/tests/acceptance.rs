@@ -2905,8 +2905,38 @@ fn req_img_2_a_batch_run_equals_its_dry_run_and_links_follow_extension_changes()
     assert_eq!(before, png, "the snapshot holds the PNG exactly as it was");
 }
 
-// ---- REQ-VLT-8, AC-VLT-1: opening, indexing and browsing leave the vault unchanged (0.2.27) -----------
+#[test]
+fn req_img_4_replacing_an_image_takes_a_snapshot_before_it_overwrites() {
+    let mut e = env();
+    let dir = git_vault(&[("pic.png", "old pixels\n")]);
+    // An uncommitted change, so there is something for the snapshot to hold.
+    dir.write("pic.png", b"old pixels v2\n").expect("write");
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    s.replace_image(&vp("pic.png"), b"new pixels\n")
+        .expect("the replace runs");
+    let snapshots = s.snapshots().expect("snapshots");
+    assert_eq!(snapshots.len(), 1, "one snapshot, taken before the replace");
+    assert_eq!(
+        snapshots[0].trigger,
+        SnapshotTrigger::BeforeBulk("image replace".to_string())
+    );
+    let before = s
+        .file_at(&snapshots[0].commit, &vp("pic.png"))
+        .expect("file_at")
+        .expect("the image was in the snapshot");
+    assert_eq!(
+        before, b"old pixels v2\n",
+        "the snapshot holds the pixels before the replace"
+    );
+    assert_eq!(
+        dir.read("pic.png").expect("read"),
+        b"new pixels\n",
+        "and the disk holds the new pixels"
+    );
+}
 
+// ---- REQ-VLT-8, AC-VLT-1: opening, indexing and browsing leave the vault unchanged (0.2.27) -----------
 /// A digest of the vault's own files: paths, sizes, modification times and bytes. The derived folder
 /// `.regolith` is left out, because the index writes its cache there by design (REQ-WIN-6).
 fn user_tree_digest(root: &Path) -> u64 {

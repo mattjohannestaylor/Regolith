@@ -84,8 +84,8 @@ use regolith_markdown_graph::{
 };
 // Item 18: the pixel operations and undo/redo history live in `media`; the window only drives them.
 use regolith_markdown_media::{
-    Annotation as ImageAnnotation, Axis, EditSession, Pixel as ImagePixel, Rect as ImageRect,
-    decode_png, encode_jpegxl, encode_png,
+    Annotation as ImageAnnotation, Axis, EditSession, Pixel as ImagePixel, Raster,
+    Rect as ImageRect, decode_png, encode_jpegxl, encode_png,
 };
 use regolith_markdown_pdf_core::{
     Annotation, FitMode, NewPdfAnnotation, OutlineItem, PageImage, PageLink, PdfAnnotationKind,
@@ -812,6 +812,49 @@ enum ImageTool {
     Soften,
     Pixelate,
     Marker,
+    Text,
+}
+
+/// A placed text label the image editor can still select, move and restyle (REQ-IMG-4, D231).
+///
+/// Placing it was one undo step. `base` is the image before the label, so a drag or a style change
+/// redraws the label over that base and amends the same step instead of stacking one step per mouse
+/// move. Once any other operation runs, the label is part of that operation's result and there is no
+/// anchor any more.
+struct TextAnchor {
+    base: Raster,
+    text: String,
+    /// The left end of the baseline in raster pixels.
+    at: (f32, f32),
+    size: f32,
+    color: ImagePixel,
+}
+
+impl TextAnchor {
+    fn annotation(&self) -> ImageAnnotation {
+        ImageAnnotation::Text {
+            at: self.at,
+            text: self.text.clone(),
+            size: self.size,
+            color: self.color,
+        }
+    }
+
+    fn bounds(&self) -> Option<(f32, f32, f32, f32)> {
+        regolith_markdown_media::text_box(&self.text, self.at, self.size)
+    }
+
+    fn contains(&self, p: (f32, f32)) -> bool {
+        self.bounds()
+            .is_some_and(|(x, y, w, h)| p.0 >= x && p.0 <= x + w && p.1 >= y && p.1 <= y + h)
+    }
+
+    /// Redraw the label over `base` at its current place, amending the placement's undo step.
+    fn redraw(&self, session: &mut EditSession) {
+        let mut next = self.base.clone();
+        regolith_markdown_media::draw(&mut next, &self.annotation());
+        session.amend_last(next);
+    }
 }
 
 /// The state of the OCR tab (item 19). `ocrs` loads its two models from files the user supplies; the engine is
@@ -884,6 +927,16 @@ struct ImageEditorState {
     /// canvas so a click can be mapped back to a raster pixel.
     origin: std::rc::Rc<std::cell::RefCell<(f32, f32)>>,
     scale: f32,
+    /// The label the text tool can still move or restyle, if placing it is still the last step.
+    text_anchor: Option<TextAnchor>,
+    /// While the pointer drags a placed label: its offset from the label's baseline start.
+    text_drag: Option<(f32, f32)>,
+    /// The label source, created the first time the text tool is chosen.
+    text_input: Option<Entity<crate::textbox::TextBox>>,
+    /// Em size for the next label and for the selected one.
+    text_size: f32,
+    /// Colour for the next label and for the selected one.
+    text_color: ImagePixel,
 }
 
 /// One card on the canvas: a free-positioned note with stable links (item 12).
@@ -6530,6 +6583,11 @@ impl RootView {
             points: Vec::new(),
             origin: std::rc::Rc::new(std::cell::RefCell::new((0.0, 0.0))),
             scale: 1.0,
+            text_anchor: None,
+            text_drag: None,
+            text_input: None,
+            text_size: 24.0,
+            text_color: [255, 255, 255, 255],
         });
         self.log
             .event("image", &format!("editor opened {}", path.as_str()));
@@ -6537,11 +6595,34 @@ impl RootView {
         cx.notify();
     }
 
-    /// Apply a transform to the current image as one undoable step (item 18).
+    /// Apply a transform to the current image as one undoable step (item 18), or restyle the label
+    /// that is still the last step (D231).
     fn image_editor_transform(&mut self, kind: &str, cx: &mut Context<Self>) {
         let Some(ed) = self.image_editor.as_mut() else {
             return;
         };
+        if let Some(style) = kind.strip_prefix("text-") {
+            match style {
+                "bigger" => ed.text_size = (ed.text_size + 4.0).min(96.0),
+                "smaller" => ed.text_size = (ed.text_size - 4.0).max(8.0),
+                "white" => ed.text_color = [255, 255, 255, 255],
+                "yellow" => ed.text_color = [255, 220, 0, 255],
+                _ => return,
+            }
+            if let Some(anchor) = ed.text_anchor.as_mut() {
+                anchor.size = ed.text_size;
+                anchor.color = ed.text_color;
+                anchor.redraw(&mut ed.session);
+            }
+            let detail = if style == "white" || style == "yellow" {
+                format!("text colour {style}")
+            } else {
+                format!("text size {:.0}", ed.text_size)
+            };
+            self.log.event("image", &detail);
+            cx.notify();
+            return;
+        }
         let (w, h) = (ed.session.current().width, ed.session.current().height);
         match kind {
             "rotate+15" => ed.session.rotate_free(15.0, [0, 0, 0, 0]),
@@ -6588,20 +6669,52 @@ impl RootView {
                 cx.notify();
                 return;
             }
+            "replace" => {
+                let path = ed.path.clone();
+                let bytes = encode_png(ed.session.current());
+                match self.with_session(|s| s.replace_image(&path, &bytes)) {
+                    Some(Ok(())) => self
+                        .log
+                        .event("image", &format!("replaced {}", path.as_str())),
+                    Some(Err(e)) => self.log.event("image", &format!("replace refused: {e:?}")),
+                    None => self.log.event("image", "replace refused: no session"),
+                }
+                cx.notify();
+                return;
+            }
             _ => return,
         }
+        // Every other operation ends the label's editable step: its base is no longer the image
+        // before it.
+        ed.text_anchor = None;
+        ed.text_drag = None;
         self.log.event("image", &format!("applied {kind}"));
         cx.notify();
     }
 
-    /// Choose the active drawing tool (item 18).
-    fn image_editor_tool(&mut self, tool: ImageTool, cx: &mut Context<Self>) {
-        if let Some(ed) = self.image_editor.as_mut() {
-            ed.tool = tool;
-            ed.drag_from = None;
-            ed.points.clear();
-            self.log.event("image", &format!("tool {:?}", tool));
+    /// Choose the active drawing tool (item 18). The text tool also gets its label box, focused so
+    /// typing goes into it rather than into the note behind the tab.
+    fn image_editor_tool(&mut self, tool: ImageTool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ed) = self.image_editor.as_mut() else {
+            return;
+        };
+        ed.tool = tool;
+        ed.drag_from = None;
+        ed.points.clear();
+        ed.text_drag = None;
+        if tool == ImageTool::Text {
+            let input = match ed.text_input.as_ref() {
+                Some(input) => input.clone(),
+                None => {
+                    let input =
+                        cx.new(|cx| crate::textbox::TextBox::new("Annotation text", window, cx));
+                    ed.text_input = Some(input.clone());
+                    input
+                }
+            };
+            input.update(cx, |box_, cx| box_.focus(window, cx));
         }
+        self.log.event("image", &format!("tool {:?}", tool));
         cx.notify();
     }
 
@@ -6615,7 +6728,8 @@ impl RootView {
         ((at.0 - ox) / s, (at.1 - oy) / s)
     }
 
-    /// A press on the image starts a stroke or a shape (item 18).
+    /// A press on the image starts a stroke or a shape, selects a placed label, or places a new one
+    /// (item 18, D231).
     fn image_editor_down(&mut self, at: (f32, f32), cx: &mut Context<Self>) {
         let p = self.image_point(at);
         let Some(ed) = self.image_editor.as_mut() else {
@@ -6629,6 +6743,38 @@ impl RootView {
             ed.session.current().height as f32,
         );
         let p = (p.0.clamp(0.0, w), p.1.clamp(0.0, h));
+        if ed.tool == ImageTool::Text {
+            if let Some(anchor) = ed.text_anchor.as_ref()
+                && anchor.contains(p)
+            {
+                ed.text_drag = Some((p.0 - anchor.at.0, p.1 - anchor.at.1));
+                self.log.event("image", "selected text");
+                cx.notify();
+                return;
+            }
+            let text = ed
+                .text_input
+                .as_ref()
+                .map(|input| input.read(cx).text(cx))
+                .unwrap_or_default();
+            if text.trim().is_empty() {
+                self.log.event("image", "no text to place");
+                return;
+            }
+            let anchor = TextAnchor {
+                base: ed.session.current().clone(),
+                text,
+                at: p,
+                size: ed.text_size,
+                color: ed.text_color,
+            };
+            ed.session.annotate(&[anchor.annotation()]);
+            ed.text_anchor = Some(anchor);
+            ed.text_drag = None;
+            self.log.event("image", "placed text");
+            cx.notify();
+            return;
+        }
         if matches!(ed.tool, ImageTool::Pen | ImageTool::Highlighter) {
             ed.points.push(p);
         } else {
@@ -6637,7 +6783,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// Finish a stroke or shape as one undoable annotation (item 18).
+    /// Finish a stroke or shape as one undoable annotation, or end a label drag (item 18, D231).
     fn image_editor_up(&mut self, at: (f32, f32), cx: &mut Context<Self>) {
         let p = self.image_point(at);
         let Some(ed) = self.image_editor.as_mut() else {
@@ -6648,6 +6794,13 @@ impl RootView {
             ed.session.current().height as f32,
         );
         let end = (p.0.clamp(0.0, w), p.1.clamp(0.0, h));
+        if ed.tool == ImageTool::Text {
+            if ed.text_drag.take().is_some() {
+                self.log.event("image", "moved text");
+            }
+            cx.notify();
+            return;
+        }
         let color: ImagePixel = [0, 220, 80, 255]; // green: visible on the red/blue test swatch
         let annotation = match ed.tool {
             ImageTool::Line => ed.drag_from.map(|from| ImageAnnotation::Line {
@@ -6726,11 +6879,14 @@ impl RootView {
                     None
                 }
             }
-            ImageTool::None => None,
+            ImageTool::None | ImageTool::Text => None,
         };
         ed.drag_from = None;
         if let Some(annotation) = annotation {
             ed.session.annotate(&[annotation]);
+            // Drawing after placing a label makes the label part of an older step.
+            ed.text_anchor = None;
+            ed.text_drag = None;
             self.log.event("image", &format!("drew {:?}", ed.tool));
         }
         cx.notify();
@@ -6765,6 +6921,7 @@ impl RootView {
             ImageTool::Soften => Some(self.msg("image.soften")),
             ImageTool::Pixelate => Some(self.msg("image.pixelate")),
             ImageTool::Marker => Some(self.msg("image.marker")),
+            ImageTool::Text => Some(self.msg("image.text")),
         };
         let name = ed.path.file_name().to_string();
         let mut bar = div()
@@ -6784,9 +6941,9 @@ impl RootView {
                 .border_1()
                 .border_color(rgb(p.border))
                 .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _window, cx| match action {
+                .on_click(cx.listener(move |this, _, window, cx| match action {
                     ImageAction::Transform(k) => this.image_editor_transform(k, cx),
-                    ImageAction::Tool(t) => this.image_editor_tool(t, cx),
+                    ImageAction::Tool(t) => this.image_editor_tool(t, window, cx),
                 }))
                 .child(label)
         };
@@ -6880,7 +7037,57 @@ impl RootView {
                 "img-save-jxl",
                 self.msg("image.save_jxl"),
                 ImageAction::Transform("save-jxl"),
+            ))
+            .child(button(
+                "img-text",
+                self.msg("image.text"),
+                ImageAction::Tool(ImageTool::Text),
+            ))
+            .child(button(
+                "img-replace",
+                self.msg("image.replace"),
+                ImageAction::Transform("replace"),
             ));
+        // The label's own controls get a row of their own, so choosing the text tool never re-wraps
+        // the toolbar above and moves the measured buttons.
+        let style_row: Option<AnyElement> = if tool == ImageTool::Text {
+            let mut row = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .px(px(12.))
+                .py(px(4.))
+                .border_b_1()
+                .border_color(rgb(p.border));
+            row = row
+                .child(button(
+                    "img-text-bigger",
+                    self.msg("image.text_bigger"),
+                    ImageAction::Transform("text-bigger"),
+                ))
+                .child(button(
+                    "img-text-smaller",
+                    self.msg("image.text_smaller"),
+                    ImageAction::Transform("text-smaller"),
+                ))
+                .child(button(
+                    "img-text-white",
+                    self.msg("image.text_white"),
+                    ImageAction::Transform("text-white"),
+                ))
+                .child(button(
+                    "img-text-yellow",
+                    self.msg("image.text_yellow"),
+                    ImageAction::Transform("text-yellow"),
+                ));
+            if let Some(input) = ed.text_input.as_ref() {
+                row = row.child(div().w(px(240.)).child(input.clone()));
+            }
+            Some(row.into_any_element())
+        } else {
+            None
+        };
         // `scale` is captured by value: the canvas records where the image starts so clicks map to pixels.
         let canvas = canvas(
             move |bounds, _window, _cx| {
@@ -6904,8 +7111,18 @@ impl RootView {
             .justify_center()
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _window, cx| {
                 let p = this.image_point(window_point(ev.position));
-                if let Some(ed) = this.image_editor.as_mut()
-                    && matches!(ed.tool, ImageTool::Pen | ImageTool::Highlighter)
+                let Some(ed) = this.image_editor.as_mut() else {
+                    return;
+                };
+                if ed.tool == ImageTool::Text {
+                    if let (Some(drag), Some(anchor)) = (ed.text_drag, ed.text_anchor.as_mut()) {
+                        anchor.at = (p.0 - drag.0, p.1 - drag.1);
+                        anchor.redraw(&mut ed.session);
+                        cx.notify();
+                    }
+                    return;
+                }
+                if matches!(ed.tool, ImageTool::Pen | ImageTool::Highlighter)
                     && !ed.points.is_empty()
                 {
                     ed.points.push(p);
@@ -6932,17 +7149,17 @@ impl RootView {
                     .child(canvas)
                     .child(img(bytes).size_full().object_fit(ObjectFit::Fill)),
             );
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(bar)
+        let mut column = div().flex().flex_col().size_full().child(bar);
+        if let Some(row) = style_row {
+            column = column.child(row);
+        }
+        column = column
             .child(div().px(px(12.)).py(px(4.)).child(match tool_label {
                 Some(tool) => format!("{name}  {rw}x{rh}  {tool}"),
                 None => format!("{name}  {rw}x{rh}"),
             }))
-            .child(board)
-            .into_any_element()
+            .child(board);
+        column.into_any_element()
     }
 
     /// Opens the template picker (item 24). The backend already implements expansion and insertion; the module

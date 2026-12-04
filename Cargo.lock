@@ -6100,6 +6100,7 @@ dependencies = [
  "jpegxl-rs",
  "regolith-markdown-testkit",
  "resvg 0.49.0",
+ "ttf-parser",
 ]
 
 [[package]]

@@ -1168,6 +1168,28 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:2=save-jxl-done",
         "click:791,208=save-copy",
         "wait:2=copy-saved",
+        # D231: the text annotation. Choosing the tool opens its label box and a style row; the
+        # capture after the click shows where they landed. Type the label, click the image to place
+        # it, click it again to select it and drag it, restyle it, then Replace the original.
+        "click:303,247=text-tool",
+        "wait:1=text-tool-open",
+        "type:Hi=text-typed",
+        "click:640,520=placed-text",
+        "wait:1=text-placed",
+        "click:645,512=select-text",
+        "wait:1=text-selected",
+        "drag:645,512,655,525=drag-text",
+        "wait:1=text-moved",
+        "click:303,293=text-bigger",
+        "wait:1=text-resized",
+        "click:370,293=text-smaller",
+        "wait:1=text-restored",
+        "click:455,293=text-white-action",
+        "wait:1=text-white",
+        "click:557,293=text-yellow-action",
+        "wait:1=text-yellow",
+        "click:395,247=replace-image",
+        "wait:2=replaced",
     ],
     # Canvas whiteboard (item 12): add cards, drag one, link two and delete one.
     "canvas": [

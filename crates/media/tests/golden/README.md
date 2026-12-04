@@ -25,6 +25,9 @@ the change for review. `REGOLITH_UPDATE_GOLDENS=1` still rewrites every golden a
   digits inside the disc. (`editor_annotations.png`, the first version, showed the 12 spilling out of the marker.)
 - `img/free_rotation_30.png`: a checkerboard turned 30 degrees clockwise, on a transparent background, with the
   corners transparent.
+- `img/text_annotation.png`: three labels in the bundled CommitMono face — "Regolith 1.0" in white at 22 px,
+  "Small label" in yellow at 14 px below it, and "42" in translucent black at 28 px at the right — on a colourful
+  gradient, each anti-aliased against it.
 - `svg/shapes_160x120.png`: a blue rectangle, an amber circle, a green path with a dark outline, and a dashed red
   line.
 

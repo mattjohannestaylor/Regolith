@@ -726,6 +726,17 @@ fn image_editor_applies_real_pixel_operations() {
         "image    drew Pixelate",
         "image    tool Marker",
         "image    drew Marker",
+        // D231: the text annotation, by mouse: choose the tool, place, select, drag, restyle and
+        // replace the original (which snapshots first; the workspace test proves the snapshot).
+        "image    tool Text",
+        "image    placed text",
+        "image    selected text",
+        "image    moved text",
+        "image    text size 28",
+        "image    text size 24",
+        "image    text colour white",
+        "image    text colour yellow",
+        "image    replaced attachments/swatch.png",
         "image    applied redo",
         "image    saved a copy",
     ] {
@@ -747,6 +758,12 @@ fn image_editor_applies_real_pixel_operations() {
         "drew-pixelate.png",
         "drew-marker.png",
         "copy-saved.png",
+        "text-placed.png",
+        "text-moved.png",
+        "text-resized.png",
+        "text-white.png",
+        "text-yellow.png",
+        "replaced.png",
     ] {
         assert!(out.join(png).is_file(), "missing screenshot {png}");
     }

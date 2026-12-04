@@ -134,6 +134,18 @@ pub enum Annotation {
         /// Colour of the disc.
         color: Pixel,
     },
+    /// A line of text, drawn from the bundled CommitMono outline face (REQ-IMG-4, D231). Control
+    /// characters are skipped and there is no wrapping.
+    Text {
+        /// The left end of the baseline, in raster pixels.
+        at: (f32, f32),
+        /// The line to draw.
+        text: String,
+        /// Em size in raster pixels.
+        size: f32,
+        /// Colour.
+        color: Pixel,
+    },
 }
 
 /// Blend `src` over `dst` (the standard over operator, not premultiplied).
@@ -155,7 +167,7 @@ fn over(dst: &mut [u8], src: Pixel) {
 }
 
 /// Blend one pixel, if it is inside the raster.
-fn put(raster: &mut Raster, x: i64, y: i64, color: Pixel) {
+pub(crate) fn put(raster: &mut Raster, x: i64, y: i64, color: Pixel) {
     if x < 0 || y < 0 || x >= raster.width as i64 || y >= raster.height as i64 {
         return;
     }
@@ -474,6 +486,12 @@ pub fn draw(raster: &mut Raster, annotation: &Annotation) {
             radius,
             color,
         } => marker(raster, *center, *number, *radius, *color),
+        Annotation::Text {
+            at,
+            text,
+            size,
+            color,
+        } => crate::text::draw_text(raster, text, *at, *size, *color),
     }
 }
 
@@ -539,6 +557,18 @@ impl EditSession {
         self.commit(next);
     }
 
+    /// Replace the current image without adding a step.
+    ///
+    /// The image editor uses this while a text annotation is being moved or restyled: placing the
+    /// label was the one step, so dragging the same label updates that step instead of filling the
+    /// undo history with every intermediate position. `undo` still returns to the image as it was
+    /// before the label was placed. The redo steps are discarded, because they name images this
+    /// amendment can no longer lead to.
+    pub fn amend_last(&mut self, next: Raster) {
+        self.current = next;
+        self.redo.clear();
+    }
+
     /// Rotate freely by `degrees` as one step.
     pub fn rotate_free(&mut self, degrees: f64, background: Pixel) {
         self.apply(|r| rotate_free(r, degrees, background));
@@ -585,6 +615,35 @@ mod tests {
 
     fn solid(w: u32, h: u32, c: Pixel) -> Raster {
         Raster::from_fn(w, h, |_, _| c)
+    }
+
+    #[test]
+    fn an_amended_label_still_undoes_in_one_step() {
+        let base = solid(40, 30, [10, 20, 30, 255]);
+        let mut session = EditSession::new(base.clone());
+        let label = |at: (f32, f32)| Annotation::Text {
+            at,
+            text: "ok".to_string(),
+            size: 12.0,
+            color: [255, 255, 255, 255],
+        };
+        session.annotate(&[label((3.0, 22.0))]);
+        let placed = session.current().clone();
+        let mut dragged = placed.clone();
+        crate::text::draw_text(&mut dragged, "ok", (20.0, 10.0), 12.0, [255, 255, 255, 255]);
+        session.amend_last(dragged.clone());
+        assert_eq!(
+            session.current().rgba,
+            dragged.rgba,
+            "the dragged label is the current image"
+        );
+        assert!(session.undo(), "placing the label was one step");
+        assert_eq!(
+            session.current().rgba,
+            base.rgba,
+            "undo returns to the image before the label"
+        );
+        assert!(!session.undo(), "dragging added no second step");
     }
 
     /// The white pixels of a marker's digits, for a marker at the centre of a black 100 by 100 raster.

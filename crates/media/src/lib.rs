@@ -17,6 +17,7 @@ mod ops;
 mod photo;
 mod png;
 mod svg;
+mod text;
 mod thumbnail;
 
 pub use batch::*;
@@ -25,4 +26,5 @@ pub use edit::*;
 pub use jxl::{LOSSLESS_QUALITY, decode_jpegxl, encode_jpegxl, is_jxl};
 pub use photo::*;
 pub use svg::*;
+pub use text::text_box;
 pub use thumbnail::*;

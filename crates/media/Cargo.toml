@@ -15,6 +15,11 @@ resvg = "0.49"
 # libwebp, which is not approved). image 0.25.10.
 image = { version = "0.25", default-features = false, features = ["jpeg", "webp"] }
 
+# D231: text annotations are drawn from real glyph outlines (REQ-IMG-4). ttf-parser 0.25.1 is already
+# in Cargo.lock through fontdb/resvg; MIT OR Apache-2.0, allowed by deny.toml. The glyph outlines are
+# filled with tiny-skia, which resvg 0.49 already provides (0.12.0).
+ttf-parser = "0.25"
+
 # D148: JPEG XL is the only format the app writes for photographs, lossy and lossless; the ordinary
 # JPEG encoder is removed (JPEG input still decodes). jpegxl-rs 0.16.0 wraps libjxl 0.12.0. `vendored`
 # builds libjxl from source and needs cmake and a C++ compiler; no system libjxl is installed here, so

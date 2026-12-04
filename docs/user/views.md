@@ -92,9 +92,13 @@ retention period in Settings purges expired items automatically (default 30 days
 ## Image editor
 Open a PNG attachment and press **Edit image**. The editor applies real pixel operations: free
 rotation by ±15°, horizontal/vertical flip, annotation with a line, rectangle, ellipse, pen,
-highlighter, soften, pixelate and marker tool drawn with the mouse, and undo/redo. **Save a copy**
-writes a new `-edited.png` file; **Save as JPEG XL** writes a `-edited.jxl` photograph with the
-edits applied. Your original is never changed.
+highlighter, soften, pixelate and marker tool drawn with the mouse, typed **Text** labels, and
+undo/redo. Choose **Text**, type the label in the box that appears, then click the image to place it;
+click the label again to select it, drag it to move it, and use **Text +**, **Text -**, **White text**
+and **Yellow text** to restyle it. **Save a copy** writes a new `-edited.png` file; **Save as JPEG XL**
+writes a `-edited.jxl` photograph with the edits applied. **Replace original** overwrites the opened
+file after taking a vault snapshot, so the previous pixels stay in history; **Save a copy** never
+touches the original.
 
 Saved images are **never destructively resized**: an image on disk keeps its full resolution no
 matter how large it is drawn, and batch compression does not shrink its pixel dimensions. Only

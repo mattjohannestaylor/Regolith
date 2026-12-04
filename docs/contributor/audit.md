@@ -92,7 +92,7 @@ Requirement rows: 189
 | REQ-IMG-1 | 15 | no | no | tests named |
 | REQ-IMG-2 | 5 | no | no | tests named |
 | REQ-IMG-3 | 1 | no | no | tests named |
-| REQ-IMG-4 | 9 | yes | no | stub open |
+| REQ-IMG-4 | 11 | no | no | tests named |
 | REQ-IMG-5 | 1 | no | no | tests named |
 | REQ-DRAW-1 | 4 | yes | no | stub open |
 | REQ-DRAW-2 | 1 | no | no | tests named |

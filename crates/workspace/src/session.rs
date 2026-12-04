@@ -1265,6 +1265,36 @@ impl Session for SessionImpl {
         Ok(report)
     }
 
+    fn replace_image(&mut self, path: &VaultPath, bytes: &[u8]) -> Result<(), WorkspaceError> {
+        let dirty: Vec<VaultPath> = self
+            .docs
+            .values()
+            .filter(|d| &d.path == path && d.editor.is_dirty())
+            .map(|d| d.path.clone())
+            .collect();
+        if !dirty.is_empty() {
+            return Err(WorkspaceError::DirtyDocuments(dirty));
+        }
+        let current = self.vault.read(path).map_err(WorkspaceError::Vault)?;
+        self.snapshot_before_bulk("image replace")?;
+        match self
+            .vault
+            .save(path, bytes, Some(&current.fingerprint))
+            .map_err(WorkspaceError::Vault)?
+        {
+            SaveOutcome::Saved(_) => {}
+            SaveOutcome::Conflict { .. } => {
+                return Err(WorkspaceError::Unknown(
+                    "the image changed on disk while replacing it; try again".to_string(),
+                ));
+            }
+        }
+        let _ = self
+            .index
+            .update(&[IndexChange::Upsert(path.as_str().to_string())]);
+        Ok(())
+    }
+
     fn rename(&mut self, from: &VaultPath, to: &VaultPath) -> Result<RenameReport, WorkspaceError> {
         let plan = self
             .vault

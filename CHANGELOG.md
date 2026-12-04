@@ -6,6 +6,46 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D231 (agent, 2026-12-04: `PROGRESS.md` item 3, close `req_img_4`): image text annotations
+  are real, and Replace takes a snapshot before it overwrites.
+  - **media**: `Annotation::Text { at, text, size, color }` draws a single baseline-aligned line.
+    The glyph outlines come from CommitMono Regular, the app's own interface face (D181), compiled
+    into `crates/media/assets/fonts/` with its OFL 1.1 text and README; `ttf-parser` 0.25.1 reads
+    them and `tiny-skia` (already provided by `resvg`) fills them, so the text is anti-aliased and
+    cannot change with the machine's fonts. `ttf-parser` was already in `Cargo.lock` through
+    `fontdb`/`resvg`; its MIT OR Apache-2.0 licence is allowed by `deny.toml` and checked by the
+    licences step. Control characters are skipped, a glyph the face lacks advances by CommitMono's
+    0.56 em, and the line is clipped to the raster. `text_box` returns the ink box for hit-testing.
+    `EditSession::amend_last` replaces the current image without adding a step, so moving or
+    restyling the same label amends its one placement step; undo still returns to the image before
+    it (unit test `an_amended_label_still_undoes_in_one_step`).
+  - **window**: a Text tool with its own label box and style row. Click the image to place the typed
+    label, click the label to select it, drag it to move it, and **Text +**, **Text -**, **White
+    text** and **Yellow text** restyle it; drawing anything else ends the label's editable step.
+    **Replace original** writes the edited pixels over the opened file through the session.
+  - **workspace**: `Session::replace_image` refuses when the image is dirty as a document, takes a
+    snapshot first (`BeforeBulk("image replace")`), saves against the fingerprint it just read
+    (a concurrent change refuses instead of clobbering), and updates the index. The test
+    `req_img_4_replacing_an_image_takes_a_snapshot_before_it_overwrites` fetches the image from the
+    snapshot commit and asserts it holds the bytes from before the replace, then that the disk holds
+    the new ones.
+  - Tests: the golden `crates/media/tests/golden/img/text_annotation.png` (three sizes and colours
+    over a gradient, checked with `CI=1`), six media unit tests for the rasteriser (the bundled face
+    parses, ink stays inside the reported box, size and length scale, empty and blank lines draw
+    nothing, out-of-raster text clips without panicking, a translucent label blends), and the XTEST
+    `image-editor` now picks the tool, types `Hi`, places, selects, drags, restyles and replaces,
+    with every step logged and asserted (`image    placed text`, `selected text`, `moved text`,
+    `text size 28`, `text size 24`, `text colour white`, `text colour yellow`,
+    `replaced attachments/swatch.png`) and screenshots `text-placed`, `text-moved`, `text-resized`,
+    `text-white`, `text-yellow` and `replaced`. `scripts/inventory_controls.py` covers the six new
+    controls (116 controls). XTEST run: `Logs/20261204-173648`, `test result: ok. 1 passed`.
+  - `req_img_4` is retired from `acceptance_pending.rs` (the file had no other stub and is gone);
+    three deliberate stubs remain. `docs/contributor/feature_inventory.md`,
+    `docs/contributor/verification.md`, `docs/contributor/audit.md`,
+    `docs/user/views.md` and the golden README are updated. The audit row was edited by hand
+    because `scripts/audit_requirements.py` needs `ARCHITECTURE_AND_DESIGN.md` at the repository
+    root and that file is not in this container.
+
 - Decision D230 (agent, 2026-12-04: `PROGRESS.md` item 2, "Big-vault figures" — re-run the two
   numbers D221 left open on the D224/D225 tree): both are now small, and both are reproducible
   `REGOLITH_BENCH=1` tests rather than one-off probes.

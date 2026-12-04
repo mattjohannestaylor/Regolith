@@ -5,13 +5,6 @@ item below is being coded now or is next in line. Finished work and measurements
 
 ## Work queue, in order
 
-3. **`req_img_4` — image text annotation.** In `crates/media`: place, select, move and style text on an
-   image with the bundled outline font; add the golden image beside `tests/golden/img/editor_annotations_v2.png`;
-   make Replace write a snapshot before it overwrites. Wire the XTEST click in
-   `crates/app-ui/tests/x11_capture.rs`, retire the stub in `crates/media/tests/acceptance_pending.rs`
-   (three deliberate stubs remain). Done when the golden matches with `CI=1` and the window scenario
-   passes.
-
 4. **First Settings group on the shared component seam.** `gpui_kit::component::Theme` is imported and
    `sync_kit_theme` runs (`window.rs:351`), but no Regolith surface uses a kit component yet. Move one
    Settings group first, with Regolith tokens, not a wholesale replacement. Done when the settings XTESTs

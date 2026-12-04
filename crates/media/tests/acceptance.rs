@@ -1386,6 +1386,37 @@ fn req_img_4_editor_annotations_are_pixel_stable() {
 }
 
 #[test]
+fn req_img_4_text_annotation_is_pixel_stable() {
+    // Golden: tests/golden/img/text_annotation.png. The face is compiled in (D231), so the image
+    // cannot change with the fonts installed on the machine.
+    let base = Raster::from_fn(200, 80, |x, y| [40 + x as u8 / 2, 40 + y as u8, 80, 255]);
+    let scene = apply_annotations(
+        &base,
+        &[
+            Annotation::Text {
+                at: (8.0, 28.0),
+                text: "Regolith 1.0".to_string(),
+                size: 22.0,
+                color: [255, 255, 255, 255],
+            },
+            Annotation::Text {
+                at: (8.0, 58.0),
+                text: "Small label".to_string(),
+                size: 14.0,
+                color: [255, 220, 0, 255],
+            },
+            Annotation::Text {
+                at: (120.0, 62.0),
+                text: "42".to_string(),
+                size: 28.0,
+                color: [0, 0, 0, 160],
+            },
+        ],
+    );
+    golden_check("img/text_annotation", &scene);
+}
+
+#[test]
 fn req_img_4_free_rotation_is_pixel_stable() {
     // Golden: tests/golden/img/free_rotation_30.png.
     let src = Raster::from_fn(40, 30, |x, y| {

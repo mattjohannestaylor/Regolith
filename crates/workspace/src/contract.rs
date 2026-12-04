@@ -571,6 +571,13 @@ pub trait Session {
     /// the plan skips are reported, not touched. The index is updated once at the end.
     fn image_batch(&mut self, op: &BatchOp) -> Result<ImageBatchReport, WorkspaceError>;
 
+    /// Overwrite an image with `bytes` (REQ-IMG-4, "replace takes a snapshot"). The snapshot is taken
+    /// first (trigger `BeforeBulk("image replace")`), so the previous pixels stay in history even
+    /// though the file itself changes. Refuses with `DirtyDocuments` when the window holds unsaved
+    /// changes to the image seen as a document, and with an error when the file changed on disk
+    /// between the read and the write. The index is updated for the new bytes.
+    fn replace_image(&mut self, path: &VaultPath, bytes: &[u8]) -> Result<(), WorkspaceError>;
+
     /// Restore the note shown in `view` to its text at `commit` (REQ-GIT-6): take a snapshot first
     /// (`BeforeBulk("restore")`), then replace the whole buffer in one undoable transaction. The
     /// file is not written until the user saves.
