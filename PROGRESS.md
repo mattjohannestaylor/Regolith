@@ -54,8 +54,7 @@ item below is being coded now or is next in line. Finished work and measurements
 
 ## Floors — nothing below may regress
 
-- Full gate `Logs/20261204-170436/verification.md` on `7caf92e`: **PASS**, 1555 passed, 4 pending
-  stubs, 0 real failures, 0 build errors; 71/71 scenarios, 75/75 assertions; XTEST 190.0 s,
-  Wayland 15.7 s, headless screenshots 15.9 s.
+- Full gate `Logs/20261204-171343/verification.md` on `16c744e`: **PASS**, 1557 passed, 4 pending
+  stubs, 0 real failures, 0 build errors; XTEST 186.9 s, Wayland 15.7 s.
 - Editor: one shape per edit, ~6 ms per keystroke at 10k lines in a dev build.
 - Actions: 204 measured, median 0.1 ms, p95 3.4 ms.

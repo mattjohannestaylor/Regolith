@@ -25,6 +25,9 @@ search this file for `Decision D`.
   - Both tests print `skipped` and return when `REGOLITH_BENCH` is unset, like the other
     benchmarks; the 50k build before the timed change takes 3.8 s and writing the 118k vault 1.5 s.
     The numbers move with host load; these runs started at load average 1.2.
+  - Gate on this tree, `Logs/20261204-171343`: **PASS** — 1557 passed (the two new benchmark tests
+    included, skipped without the environment), 4 pending stubs, 0 real failures, 0 build errors;
+    XTEST 186.9 s, Wayland 15.7 s.
 
 - Decision D229 (agent, 2026-12-04): the XTEST portal scenarios now wait for the chooser's window
   to be *viewable* and then focus it before typing. The gate run `Logs/20261204-163903` failed only
