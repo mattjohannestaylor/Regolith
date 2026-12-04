@@ -6,6 +6,19 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D229 (agent, 2026-12-04): the XTEST portal scenarios now wait for the chooser's window
+  to be *viewable* and then focus it before typing. The gate run `Logs/20261204-163903` failed only
+  in the real-window suite; the rerun `Logs/20261204-164754` left one failure,
+  `load_theme_file_button_opens_the_portal_and_loads_a_theme`. Its app log shows the chooser's
+  `ctrl+l` and the typed path arriving at the *app* (`resolved ctrl-l -> no action`), so the keys
+  never reached the GTK dialog; `xdotool search --pid` had found a window that existed but was not
+  yet mapped, and the compositor's focus change lagged behind the map under the host load. The
+  theme itself was fine: the same scenario passed in `Logs/20261204-165128` and in three direct
+  probes. `waitwin` in `scripts/x11_capture.py` now searches with `--onlyvisible` and runs
+  `windowactivate --sync` plus `windowfocus --sync` on the dialog, printing `portal dialog <id>
+  focused`. Verified with the theme, vault and print scenarios individually and with the whole
+  XTEST suite: 75 passed, 0 failed, `Logs/20261204-170110`. The assertions are unchanged.
+
 - Decision D228 (agent, owner order 2026-12-04: run the `REGOLITH_BENCH=1` tests and record a number
   plus pass/fail against the budget each names): all six release benchmarks now pass; three budgets
   were failing, and the causes were fixed rather than the budgets or tests.

@@ -2058,17 +2058,28 @@ def run_capture_locked(args) -> dict:
                             elif verb == "waitwin":
                                 # A portal chooser is another process's window: a fixed sleep typed
                                 # the path into the app when it had not mapped (ninth gate). Wait for
-                                # the GTK portal to own a window, then take the capture.
+                                # the GTK portal to own a *viewable* window (a window that exists but
+                                # has not been mapped yet is not clickable), then give it the focus
+                                # explicitly: under load the compositor's focus change lags behind
+                                # the map, and the next `ctrl+l` then reaches the app instead of the
+                                # chooser (the theme-portal failure in the 20261204-163903 gate).
                                 _, name, seconds = action
                                 if gtk_portal_pid:
-                                    def dialog_up():
-                                        found = run([xdotool, "search", "--pid", str(gtk_portal_pid)])
-                                        return bool(found.stdout.strip())
-                                    if not wayland.wait_for(dialog_up, float(seconds),
-                                                            "the portal dialog"):
+                                    def dialog_windows() -> list[str]:
+                                        found = run([xdotool, "search", "--onlyvisible",
+                                                     "--pid", str(gtk_portal_pid)])
+                                        return found.stdout.split()
+
+                                    if not wayland.wait_for(lambda: bool(dialog_windows()),
+                                                            float(seconds), "the portal dialog"):
                                         raise RuntimeError(
                                             f"the portal dialog for {name} did not map; see {out}"
                                         )
+                                    windows = dialog_windows()
+                                    if windows:
+                                        run([xdotool, "windowactivate", "--sync", windows[-1]])
+                                        run([xdotool, "windowfocus", "--sync", windows[-1]])
+                                        print(f"portal dialog {windows[-1]} focused", flush=True)
                                     settle_app(app_log)
                             elif verb == "wait":
                                 _, name, seconds = action
