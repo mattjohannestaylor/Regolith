@@ -29,14 +29,14 @@ Nothing open. Items 7–15 are closed:
 
 ## Floors — nothing below may regress
 
-- Full gate `Logs/20261204-213752/verification.md` on `be7314d`: **PASS**, 1571 passed, 3 pending
-  stubs, 0 real failures, 0 build errors; XTEST 199.8 s, Wayland 15.8 s, headless screenshots 62.1 s.
+- Full gate `Logs/20261204-220533/verification.md` on `9d628dd`: **PASS**, 1571 passed, 3 pending
+  stubs, 0 real failures, 0 build errors; XTEST 201.6 s, Wayland 15.7 s, headless screenshots 52.8 s.
+- (previous) Full gate `Logs/20261204-213752/verification.md` on `be7314d`: **PASS**, 1571 passed,
+  3 pending stubs, 0 real failures, 0 build errors; XTEST 199.8 s, Wayland 15.8 s.
 - (previous) Full gate `Logs/20261204-200923/verification.md` on `8eb3d66`: **PASS**, 1568 passed, 3 pending
   stubs, 0 real failures, 0 build errors; XTEST 202.9 s 75/75, Wayland 21.1 s.
 - (previous) Full gate `Logs/20261204-182907/verification.md` on `b5cbc9f`: **PASS**, 1566 passed, 3 pending
   stubs, 0 real failures, 0 build errors; XTEST 204.2 s, Wayland 15.7 s.
-- (previous) Full gate `Logs/20261204-174332/verification.md` on `395efa5`: **PASS**, 1566 passed, 3 pending
-  stubs, 0 real failures, 0 build errors; XTEST 206.4 s, Wayland 20.8 s.
 - Editor: one shape per edit, ~6 ms per keystroke at 10k lines in a dev build. Re-measured after the
   split on `be7314d`: 9 edits, one shape each, median 6.5 ms (max 10.6 ms); first frame 9 ms.
 - GUI benchmark (`scripts/gui_bench.py`, D248; run with `REGOLITH_BENCH=1`): 50 edits shape once
