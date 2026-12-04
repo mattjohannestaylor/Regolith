@@ -189,7 +189,12 @@ fn install_hooks(hooks: &Path, names: &[&str], marker: &Path) {
     let text = std::fs::read(&source).expect("marker program");
     for name in names {
         let path = hooks.join(name);
-        std::fs::write(&path, &text).expect("write hook");
+        // Publish by rename: Git may be executing a previous hook from this
+        // directory, and writing the path in place makes the next `exec` fail
+        // with ETXTBSY if this test binary forked while it was open.
+        let tmp = path.with_extension("etxtbsy");
+        std::fs::write(&tmp, &text).expect("write hook");
+        std::fs::rename(&tmp, &path).expect("install hook");
         make_executable(&path);
     }
 }

@@ -41,11 +41,28 @@ impl TempDir {
     }
 
     /// Write a file at a relative path, creating parent directories.
+    ///
+    /// On Unix the file is written under a temporary name and renamed into
+    /// place. Tests run their fixtures through real `fork`/`exec` (git hooks,
+    /// filter programs, wrapper scripts), and a child forked while this file
+    /// is open for writing inherits the descriptor; `exec` on a file that is
+    /// still open for writing fails with ETXTBSY ("text file busy"). Renaming
+    /// publishes a fully written inode, so the target is never open for
+    /// writing by this process. This cost one gate run
+    /// (`req_off_1_a_failed_clone_into_an_existing_empty_directory_leaves_it_empty`).
     pub fn write(&self, relative: &str, bytes: &[u8]) -> io::Result<PathBuf> {
         let full = self.path.join(relative);
         if let Some(parent) = full.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        #[cfg(unix)]
+        {
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let tmp = full.with_extension(format!("etxtbsy-{n}"));
+            std::fs::write(&tmp, bytes)?;
+            std::fs::rename(&tmp, &full)?;
+        }
+        #[cfg(not(unix))]
         std::fs::write(&full, bytes)?;
         Ok(full)
     }

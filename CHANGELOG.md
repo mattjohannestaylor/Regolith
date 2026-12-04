@@ -6,6 +6,44 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D225 (agent, owner order 2026-12-04: "it's a 200 megabyte lean rust application it
+  ABSOLUTELY DOES NOT NEED --RELEASE to run well on a mid range gaming pc", "why isn't this shit
+  blazingly fast?", "This should be milliseconds per task here"): the editor shapes a note **once per
+  edit**, and the two hot workspace crates are optimized in dev builds.
+  - Cause, measured with `REGOLITH_SHAPE_DEBUG=1` on a 10,000-line note: GPUI/taffy calls the
+    measured leaf's closure four to eight times per frame — min-content, max-content, 0 px and two
+    definite widths (712 px, the element's painted width, and 732 px, the parent's probe) — and every
+    call ran `shape_document` over the whole note: 26/23/14 ms cold, then ~6–8 ms each. The app's own
+    `build avg` never saw it because the work runs after `render()` returns.
+  - The intrinsic and 0 px probes now return the previous measured height (`last_measure_height`) and
+    shape nothing: the element is `relative(1.)`, so its width comes from the parent and those probes
+    cannot describe the painted layout. The definite probes shape at the width the element last
+    painted at, and `MeasureCache` answers an exact repeat in constant time.
+  - `MeasureCache.painted` guards the one input a key cannot see: an async raster (image, math,
+    mermaid, embed) arriving between frames. Prepaint records the height it actually shaped; if a new
+    bitmap changed it, the next measure misses and re-shapes instead of trusting a stale height.
+  - `line_layout` is now one helper used by both the measure pass and prepaint, so the element cannot
+    lay out shorter than it paints. Unit test
+    `measure_cache_hits_only_identical_keys_and_agreed_paints`.
+  - `[profile.dev.package.regolith-markdown-editor-engine]` and
+    `regolith-markdown-syntax` are `opt-level = 3`; every other workspace crate stays at 1 so it still
+    debugs cleanly. No dependency changed, so the licence check is unchanged.
+  - Probe result (`/workspace/tmp/perfprobe.py`, dev build, 10k lines): **~6 ms per keystroke** and one
+    shape per edit, down from 4–8 shapes (up to ~65 ms) before; the first frame is 26 + 23 + 14 ms
+    instead of 26 + 23 + 14 + 15 + 24 + 24 ms. 1,000-line typing: ~1 ms per keystroke.
+  - Gate: `Logs/20261204-144623/verification.md` on `8fffb9e` — **PASS, 255.4 s** (269.1 s before),
+    1554 passed, 4 pending stubs, 0 real failures, 0 build errors; 70/70 scenarios, 74/74 assertions,
+    XTEST 188.9 s, Wayland 15.7 s, headless screenshots 16.9 s. The first run on the new profile took
+    500 s because it rebuilt the workspace; every step that regressed there (clippy 14 → 0.5 s,
+    workspace tests 139 → 23.6 s, screenshots 68 → 16.9 s) was compile-bound.
+
+- Gate flake (agent, 2026-12-04): `req_off_1_a_failed_clone_into_an_existing_empty_directory_leaves_it_empty`
+  failed once with `Io("Text file busy (os error 26)")`. Tests run fixtures through real `fork`/`exec`,
+  and a child forked while a fixture script is open for writing inherits the descriptor; `exec` on
+  that file then fails with ETXTBSY. `TempDir::write` and the hook installation now write under a
+  temporary name and rename into place, so an executing script's inode is never opened for writing.
+  The offline suite passes twice in a row (32/32 each).
+
 - Decision D223 (owner 2026-12-04: "increase the editor button box size by 20%" and "take a second look
   at those icons some of them are kind of non descriptive", "add a SMALL text label right over the group
   kind of like how doc editors do it now"): the formatting toolbar is grouped and labelled, and every

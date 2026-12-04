@@ -17,3 +17,12 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# The editor's hot path (line shaping, run building, layout) runs per keystroke, and a dev build
+# has to hold 60 fps without `--release` (D220, D225). These two crates are the measured cost;
+# everything else stays at 1 so the rest still debugs cleanly.
+[profile.dev.package.regolith-markdown-editor-engine]
+opt-level = 3
+
+[profile.dev.package.regolith-markdown-syntax]
+opt-level = 3

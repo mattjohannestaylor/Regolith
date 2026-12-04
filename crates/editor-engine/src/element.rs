@@ -138,10 +138,62 @@ impl Element for EditorElement {
         let id = window.request_measured_layout(style, move |known, available, window, cx| {
             let editor = editor.read(cx);
             let base_lh = font_size * LINE_HEIGHT_RATIO;
-            let wrap_width = match available.width {
-                AvailableSpace::Definite(w) => Some(w),
-                _ => known.width,
+            // D225: only a definite, non-zero width can describe the painted
+            // layout. The element is `relative(1.)` wide, so its width always
+            // comes from the parent; taffy also probes it at min-content,
+            // max-content and 0 px, and shaping the whole note for those
+            // probes was most of a keystroke's cost (four to eight full
+            // passes per frame, measured on a 10k-line note). Answer them from
+            // the last real measure instead.
+            let requested = match available.width {
+                AvailableSpace::Definite(w) if w > px(0.) => Some(w),
+                _ => None,
             };
+            let Some(requested) = requested else {
+                let h = known
+                    .height
+                    .or(editor.last_measure_height.get())
+                    .unwrap_or(base_lh);
+                return size(known.width.unwrap_or(px(0.)), h);
+            };
+            // Shape at the width the element last painted at, not at every
+            // probe taffy offers: it asks 712 and 732 in the same frame and
+            // only the former is this element's width (the latter includes
+            // the scrollbar gutter). Until the first paint, use the request.
+            let wrap_width = Some(
+                editor
+                    .last_bounds
+                    .map_or(requested, |b| b.size.width)
+                    .max(px(1.)),
+            );
+            let focused = editor.focus_handle.is_focused(window);
+            let caret_row = focused.then(|| editor.row_col(editor.cursor_offset()).0);
+            let selection = if focused {
+                (editor.selected_range.start, editor.selected_range.end)
+            } else {
+                (usize::MAX, usize::MAX)
+            };
+            let sf = window.scale_factor();
+            let band = editor.shape_band.get().map(|(a, b)| (px(a), px(b)));
+            let shape_key = measure_key(
+                editor,
+                &text_style.font(),
+                font_size,
+                wrap_width,
+                caret_row,
+                selection,
+                band,
+                sf,
+            );
+            // A repeat of the same inputs (the second and later probes of a
+            // frame, a repaint with no edit) reuses the last measure. Without
+            // this every frame paid two full shapes at the two definite
+            // widths. `painted` guards async rasters: prepaint rewrites it
+            // with the height it actually shaped, so a new bitmap that
+            // changes the layout misses here on the next frame.
+            if let Some(h) = editor.measure_cache.borrow().hit(shape_key) {
+                return size(requested, h);
+            }
             // Scroll anchoring: set when an async height change lands above
             // the viewport (see below); called after the borrow of `editor`
             // ends, before returning.
@@ -164,14 +216,6 @@ impl Element for EditorElement {
             } else {
                 // Sum of per-line (variable) heights × each line's wrap rows.
                 // Reveal-on-caret applies only while focused (matches prepaint).
-                let focused = editor.focus_handle.is_focused(window);
-                let caret_row = focused.then(|| editor.row_col(editor.cursor_offset()).0);
-                let selection = if focused {
-                    (editor.selected_range.start, editor.selected_range.end)
-                } else {
-                    (usize::MAX, usize::MAX)
-                };
-                let sf = window.scale_factor();
                 let scan = editor.scan_data();
                 // D222: every frame reshapes the whole note to measure its height. That cost is
                 // outside the app's render timing, so a note whose line count makes it slow must be
@@ -210,7 +254,7 @@ impl Element for EditorElement {
                     editor.table_col_resize,
                     &scan,
                     &editor.shape_caches,
-                    editor.shape_band.get().map(|(a, b)| (px(a), px(b))),
+                    band,
                     &editor.folded_headings,
                 );
                 if std::env::var_os("REGOLITH_SHAPE_DEBUG").is_some() {
@@ -218,41 +262,12 @@ impl Element for EditorElement {
                         "[shape] {} lines at {} px in {:.1} ms",
                         editor.content.lines().count(),
                         wrap_width.map_or(-1., f32::from),
-                        shape_started.elapsed().as_secs_f64() * 1000.0
+                        shape_started.elapsed().as_secs_f64() * 1000.0,
                     );
                 }
-                // Mirror prepaint's `line_tops` walk exactly (same `line_pads`),
-                // or the element lays out shorter than it paints.
-                let (heights, backgrounds, tables, rows) = (
-                    &shaped.heights,
-                    &shaped.backgrounds,
-                    &shaped.tables,
-                    &shaped.wrap_rows,
-                );
-                let mut y = px(0.);
-                let mut needed = px(0.);
-                let mut new_tops: Vec<Pixels> = Vec::with_capacity(heights.len());
-                for (i, h) in heights.iter().enumerate() {
-                    let tbl = tables.get(i).and_then(Option::as_ref);
-                    let (top, bot) = line_pads(backgrounds[i], tbl);
-                    y += top;
-                    new_tops.push(y);
-                    let row_h = *h * rows[i] as f32;
-                    // A table's hover "+" add-row strip paints just below its
-                    // last row (see `TableAdds`). Keep that space inside the
-                    // element for a table near the document's end — outside
-                    // the element the strip's hitbox is masked off and its
-                    // clicks never reach the bounds-gated mouse handlers
-                    // (the add-column strip never has this problem: it
-                    // borrows horizontal space, which always exists).
-                    if let Some(t) = tbl
-                        && t.is_last
-                        && !t.col_widths.is_empty()
-                    {
-                        needed = needed.max(y + row_h + (*h * 0.75).max(px(12.)));
-                    }
-                    y += row_h + bot;
-                }
+                // Same walk prepaint uses (`line_layout`), so the element never
+                // lays out shorter than it paints.
+                let (new_tops, total) = line_layout(&shaped, base_lh);
                 // Scroll anchoring (Cditor's anchor-restore): the SAME content
                 // generation as the last paint means no edit happened — so a
                 // height difference here is an ASYNC change (a math/mermaid/
@@ -262,7 +277,6 @@ impl Element for EditorElement {
                 // the delta to the host NOW (this measure runs before the
                 // scroll container places its children) so its scroll offset
                 // absorbs it in the same frame.
-                let total = y.max(base_lh).max(needed);
                 // ONLY at the real, final width: taffy also measures at
                 // intrinsic (None / min-content) widths, whose unwrapped
                 // heights diverge wildly from the wrapped layout at a narrow
@@ -317,9 +331,15 @@ impl Element for EditorElement {
                     font_size,
                     shaped,
                 });
+                *editor.measure_cache.borrow_mut() = MeasureCache::new(shape_key, total);
+                editor.last_measure_height.set(Some(total));
                 total
             };
-            let width = wrap_width.or(known.width).unwrap_or(px(0.));
+            if editor.content.is_empty() {
+                *editor.measure_cache.borrow_mut() = MeasureCache::new(shape_key, height);
+                editor.last_measure_height.set(Some(height));
+            }
+            let width = requested;
             if let Some((f, delta)) = compensate {
                 f(delta, window, cx);
             }
@@ -464,20 +484,26 @@ impl Element for EditorElement {
         // Top offset of each logical line (running sum of variable wrap heights),
         // reserving a gap above/below each code block so its padded box has its
         // own space (no overlap with the adjacent line, no blank line required).
-        let mut line_tops = Vec::with_capacity(wrapped.len());
-        let mut y = px(0.);
-        for (idx, lh) in line_heights.iter().enumerate() {
-            // Code-box pads plus the table gutter rows (see `line_pads`) — baked
-            // into line_tops so the caret / click / paint all shift with them,
-            // and neither table affordance overlaps the adjacent line.
-            let (top_pad, bot_pad) = line_pads(
-                backgrounds.get(idx).copied().flatten(),
-                tables.get(idx).and_then(Option::as_ref),
-            );
-            y += top_pad;
-            line_tops.push(y);
-            y += *lh * wrap_rows[idx] as f32 + bot_pad;
-        }
+        // The measure pass walks the SAME helper, so the element cannot lay out
+        // shorter than it paints (D225).
+        let (line_tops, painted_height) =
+            line_layout_slices(&line_heights, &wrap_rows, &backgrounds, &tables, base_lh);
+        // Tell the measure cache what this paint actually shaped. A new async
+        // raster changes this height, so the next measure stops trusting its
+        // cached answer and re-shapes (see `MeasureCache`).
+        editor.measure_cache.borrow_mut().painted(
+            measure_key(
+                editor,
+                &font,
+                font_size,
+                wrap_width,
+                caret_row,
+                selection,
+                editor.shape_band.get().map(|(a, b)| (px(a), px(b))),
+                sf,
+            ),
+            painted_height,
+        );
 
         // Right-to-left rows (#66): direction from the SOURCE line — the same
         // `base_direction` the reader uses, so the two views can never disagree
@@ -2555,6 +2581,110 @@ fn code_pads(bg: Option<CodeBg>) -> (Pixels, Pixels) {
 /// (measure missed the table gutters), the element laid out ~2×TABLE_GUTTER
 /// shorter per table than it painted, and clicks over the shortfall never
 /// reached the editor (the add-row "+" strip's dead bottom half).
+/// The one walk from shaped rows to (line tops, total height) — used by the
+/// measure pass and by prepaint, so the height the element lays out and the
+/// height it paints can never disagree (D225).
+fn line_layout_slices(
+    heights: &[Pixels],
+    rows: &[usize],
+    backgrounds: &[Option<CodeBg>],
+    tables: &[Option<TableRow>],
+    base_lh: Pixels,
+) -> (Vec<Pixels>, Pixels) {
+    let mut tops = Vec::with_capacity(heights.len());
+    let mut y = px(0.);
+    let mut needed = px(0.);
+    for (i, h) in heights.iter().enumerate() {
+        let tbl = tables.get(i).and_then(Option::as_ref);
+        let (top, bot) = line_pads(backgrounds.get(i).copied().flatten(), tbl);
+        y += top;
+        tops.push(y);
+        let row_h = *h * rows.get(i).copied().unwrap_or(1) as f32;
+        // A table's hover "+" add-row strip paints just below its last row
+        // (see `TableAdds`). Keep that space inside the element for a table
+        // near the document's end — outside the element the strip's hitbox is
+        // masked off and its clicks never reach the bounds-gated mouse
+        // handlers (the add-column strip never has this problem: it borrows
+        // horizontal space, which always exists).
+        if let Some(t) = tbl
+            && t.is_last
+            && !t.col_widths.is_empty()
+        {
+            needed = needed.max(y + row_h + (*h * 0.75).max(px(12.)));
+        }
+        y += row_h + bot;
+    }
+    (tops, y.max(base_lh).max(needed))
+}
+
+fn line_layout(shaped: &ShapedDoc, base_lh: Pixels) -> (Vec<Pixels>, Pixels) {
+    line_layout_slices(
+        &shaped.heights,
+        &shaped.wrap_rows,
+        &shaped.backgrounds,
+        &shaped.tables,
+        base_lh,
+    )
+}
+
+/// Every shaping input except the width, hashed (D225). A repeat of this key
+/// at the same width returns the cached height without walking the document;
+/// prepaint compares its own key against the cached one to detect an async
+/// raster that changed the layout without changing the content.
+#[allow(clippy::too_many_arguments)]
+fn measure_key(
+    editor: &crate::EditorState,
+    font: &gpui::Font,
+    font_size: Pixels,
+    wrap_width: Option<Pixels>,
+    caret_row: Option<usize>,
+    selection: (usize, usize),
+    band: Option<(Pixels, Pixels)>,
+    scale_factor: f32,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    editor.content_gen.hash(&mut h);
+    wrap_width.map(|w| f32::from(w).to_bits()).hash(&mut h);
+    caret_row.hash(&mut h);
+    selection.hash(&mut h);
+    f32::from(font_size).to_bits().hash(&mut h);
+    band.map(|(a, b)| (f32::from(a).to_bits(), f32::from(b).to_bits()))
+        .hash(&mut h);
+    scale_factor.to_bits().hash(&mut h);
+    crate::line_run_epoch(font, editor.markdown_style.as_ref()).hash(&mut h);
+    editor.tab_indent.hash(&mut h);
+    editor.block_math_em.map(f32::to_bits).hash(&mut h);
+    editor.diagnostics.len().hash(&mut h);
+    for d in &editor.diagnostics {
+        d.range.start.hash(&mut h);
+        d.range.end.hash(&mut h);
+    }
+    editor.folded_headings.len().hash(&mut h);
+    let mut folds: Vec<&String> = editor.folded_headings.iter().collect();
+    folds.sort();
+    folds.hash(&mut h);
+    if let Some(eb) = editor.editing_block.as_ref() {
+        eb.range.start.hash(&mut h);
+        eb.range.end.hash(&mut h);
+        f32::from(eb.height).to_bits().hash(&mut h);
+    }
+    if let Some(r) = editor.image_resize.as_ref() {
+        r.line.hash(&mut h);
+        r.start_width.to_bits().hash(&mut h);
+        f32::from(r.start_x).to_bits().hash(&mut h);
+        r.width.to_bits().hash(&mut h);
+    }
+    if let Some(r) = editor.table_col_resize.as_ref() {
+        r.header_row.hash(&mut h);
+        r.col.hash(&mut h);
+        f32::from(r.start_x).to_bits().hash(&mut h);
+        r.orig.to_bits().hash(&mut h);
+        r.width.to_bits().hash(&mut h);
+    }
+    h.finish()
+}
+
 fn line_pads(bg: Option<CodeBg>, table: Option<&TableRow>) -> (Pixels, Pixels) {
     let (mut top, mut bot) = code_pads(bg);
     if let Some(t) = table {

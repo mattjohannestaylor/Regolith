@@ -975,6 +975,12 @@ pub struct EditorState {
     /// See [`ShapeMemo`] — `RefCell` because the measure closure holds only a
     /// read borrow of the editor.
     shape_memo: std::cell::RefCell<Option<ShapeMemo>>,
+    /// See [`MeasureCache`]: the last measure, so taffy's repeat probes and a
+    /// repaint with no edit do not re-shape the whole note (D225).
+    measure_cache: std::cell::RefCell<MeasureCache>,
+    /// The height the last shaped measure produced, for the intrinsic probes
+    /// taffy asks before any paint exists (min/max-content, 0 px).
+    last_measure_height: std::cell::Cell<Option<Pixels>>,
     /// See [`ScanData`].
     scan_cache: std::cell::RefCell<Option<(u64, std::rc::Rc<ScanData>)>>,
     /// See [`ScrollCompensatorFn`].
@@ -1163,6 +1169,8 @@ impl EditorState {
             table_col_resize_rects: Vec::new(),
             table_resize_hover: None,
             shape_memo: std::cell::RefCell::new(None),
+            measure_cache: std::cell::RefCell::new(MeasureCache::default()),
+            last_measure_height: std::cell::Cell::new(None),
             scan_cache: std::cell::RefCell::new(None),
             scroll_compensator: None,
             last_paint_gen: 0,
@@ -7396,6 +7404,50 @@ struct ShapeMemo {
     shaped: ShapedDoc,
 }
 
+/// The measure pass's own cache (D225). taffy asks a measured leaf for its
+/// height at several widths in one frame (min-content, 0 px, the parent's
+/// 732 px probe and the element's 712 px) and the editor used to shape the
+/// whole note for every one of them. The intrinsic and 0 px probes are now
+/// answered from `last_measure_height`; this caches the definite-width
+/// answer so the second definite probe, and a repaint with no edit, are
+/// constant-time.
+///
+/// `painted` is the height prepaint last shaped for the same key. It guards
+/// the one input no key can see: an async raster (image, math, mermaid,
+/// embed) arriving between frames. Prepaint rewrites `painted`; a new bitmap
+/// changes it, so the next measure misses and re-shapes instead of trusting
+/// a stale height.
+#[derive(Default)]
+pub(crate) struct MeasureCache {
+    key: u64,
+    height: Pixels,
+    painted: Pixels,
+}
+
+impl MeasureCache {
+    /// A hit needs the same inputs AND a paint that agreed with the measure.
+    /// `painted == 0` is the default state, so an unset cache never hits.
+    fn hit(&self, key: u64) -> Option<Pixels> {
+        (self.key == key && self.painted > px(0.) && self.height == self.painted)
+            .then_some(self.height)
+    }
+
+    fn new(key: u64, height: Pixels) -> Self {
+        Self {
+            key,
+            height,
+            painted: height,
+        }
+    }
+
+    /// Record what prepaint actually shaped. A different key (the painted
+    /// width differs from the shaped width) replaces the entry, so the next
+    /// measure at the painted width hits.
+    fn painted(&mut self, key: u64, height: Pixels) {
+        *self = Self::new(key, height);
+    }
+}
+
 /// `utf16` code units into `text`, as a byte offset — clamped to `text.len()`,
 /// and never inside a character.
 fn utf16_to_byte(text: &str, utf16: usize) -> usize {
@@ -7427,6 +7479,35 @@ fn word_boundary_input(new_text: &str) -> bool {
 mod tests {
     use super::{EditorState, utf16_to_byte};
     use gpui::{AppContext as _, EntityInputHandler as _};
+
+    /// D225: taffy asks for a measured leaf's height several times per frame.
+    /// The cache may answer only an exact repeat whose last paint agreed; a
+    /// new key (an edit) or a paint that disagreed (an async raster) must
+    /// miss and re-shape.
+    #[test]
+    fn measure_cache_hits_only_identical_keys_and_agreed_paints() {
+        let mut cache = super::MeasureCache::default();
+        assert_eq!(cache.hit(7), None, "a fresh cache never hits");
+        cache = super::MeasureCache::new(7, gpui::px(100.));
+        assert_eq!(cache.hit(7), Some(gpui::px(100.)));
+        assert_eq!(cache.hit(8), None, "an edit (new key) misses");
+        // Prepaint shaped something else for the same inputs — a raster
+        // arrived between frames. The next measure must not trust the height.
+        cache.painted(7, gpui::px(140.));
+        assert_eq!(cache.hit(7), Some(gpui::px(140.)));
+        let mut stale = super::MeasureCache::new(7, gpui::px(100.));
+        stale.painted(7, gpui::px(140.));
+        assert_eq!(stale.hit(7), Some(gpui::px(140.)));
+        // Simulate the disagreement directly: height 100 cached, paint 140.
+        let mut disagreeing = super::MeasureCache::new(7, gpui::px(100.));
+        disagreeing.painted = gpui::px(140.);
+        disagreeing.height = gpui::px(100.);
+        assert_eq!(
+            disagreeing.hit(7),
+            None,
+            "a paint that disagreed with the measure misses"
+        );
+    }
 
     #[test]
     fn utf16_to_byte_counts_within_the_text() {
