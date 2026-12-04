@@ -35,10 +35,22 @@ pub fn civil_from_unix(seconds: i64) -> CivilDateTime {
 }
 
 /// The workspace's clock: the system time, read each time it is asked.
+///
+/// `REGOLITH_FAKE_UNIX` pins it to one Unix second for a deterministic capture or test run
+/// (`scripts/x11_capture.py` sets it, so the dated-note scenarios name the same day every run).
+/// It is a test seam, not a user setting; unset, the clock reads the system time as before.
 pub struct SystemClock;
+
+/// The pinned instant, if `value` is a Unix second count.
+fn fixed_now(value: Option<&str>) -> Option<CivilDateTime> {
+    Some(civil_from_unix(value?.trim().parse().ok()?))
+}
 
 impl Clock for SystemClock {
     fn now(&self) -> CivilDateTime {
+        if let Some(fixed) = fixed_now(std::env::var("REGOLITH_FAKE_UNIX").ok().as_deref()) {
+            return fixed;
+        }
         let local = jiff::Zoned::now().datetime();
         CivilDateTime {
             date: CivilDate {
@@ -84,6 +96,18 @@ mod tests {
         // 2100 is not a leap year: 2100-02-28 is followed by 2100-03-01. 4107542400 = 2100-03-01 00:00:00 UTC.
         assert_eq!(at(4_107_542_400), (2100, 3, 1, 0, 0, 0));
         assert_eq!(at(4_107_542_400 - 86_400), (2100, 2, 28, 0, 0, 0));
+    }
+
+    #[test]
+    fn a_pinned_instant_overrides_the_system_clock() {
+        let fixed = fixed_now(Some("1796385600")).expect("a valid second count");
+        assert_eq!(
+            (fixed.date.year, fixed.date.month, fixed.date.day),
+            (2026, 12, 4)
+        );
+        assert_eq!((fixed.hour, fixed.minute, fixed.second), (12, 0, 0));
+        assert_eq!(fixed_now(Some(" not a number ")), None);
+        assert_eq!(fixed_now(None), None);
     }
 
     #[test]

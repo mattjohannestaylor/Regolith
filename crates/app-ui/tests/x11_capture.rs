@@ -850,38 +850,12 @@ fn daily_and_weekly_notes_open_dated_documents() {
         app.is_file(),
         "build the window binary first (see the test above)"
     );
-    // The date changes every day, so assert the shape of the generated name rather than hard-coding
-    // one day's value. The file must still be a real YYYY-MM-DD.md / Weekly/YYYY-Www.md.
-    fn digits(s: &str) -> bool {
-        !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
-    }
-    fn daily_name(name: &str) -> bool {
-        name.len() == 13
-            && digits(&name[..4])
-            && &name[4..5] == "-"
-            && digits(&name[5..7])
-            && &name[7..8] == "-"
-            && digits(&name[8..10])
-            && &name[10..] == ".md"
-    }
-    fn weekly_name(name: &str) -> bool {
-        let Some(rest) = name.strip_prefix("Weekly/") else {
-            return false;
-        };
-        rest.len() == 11
-            && digits(&rest[..4])
-            && &rest[4..5] == "-"
-            && &rest[5..6] == "W"
-            && digits(&rest[6..8])
-            && &rest[8..] == ".md"
-    }
-    for (scenario, prefix, valid_name) in [
-        ("daily", "daily    opened ", daily_name as fn(&str) -> bool),
-        (
-            "weekly",
-            "weekly   opened ",
-            weekly_name as fn(&str) -> bool,
-        ),
+    // D241: the capture runs on a pinned clock (`scripts/x11_capture.py` sets REGOLITH_FAKE_UNIX
+    // to 2026-12-04 12:00 UTC), so the generated names are asserted exactly. A shape check let a
+    // whole day's date pass without the note being the one the menu names.
+    for (scenario, prefix, expected) in [
+        ("daily", "daily    opened ", "2026-12-04.md"),
+        ("weekly", "weekly   opened ", "Weekly/2026-W49.md"),
     ] {
         let out = out_dir().with_file_name(format!("x11-screenshots-{scenario}"));
         ensure_batch();
@@ -896,9 +870,9 @@ fn daily_and_weekly_notes_open_dated_documents() {
                 .map(|(_, rest)| rest.trim().to_string())
         });
         let opened = opened.unwrap_or_default();
-        assert!(
-            valid_name(&opened),
-            "{scenario} did not open a dated note: {opened:?} in {logs:?}"
+        assert_eq!(
+            opened, expected,
+            "{scenario} opened the wrong dated note: {opened:?} in {logs:?}"
         );
     }
 }
@@ -1642,7 +1616,8 @@ fn run_feature_capture(scenario: &str, marker: &str, png: &str) {
 fn monthly_note_opens_a_dated_document() {
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
-    run_feature_capture("monthly", "opened Monthly/", "monthly-open.png");
+    // D241: the pinned capture clock names the note exactly (2026-12-04 is in December 2026).
+    run_feature_capture("monthly", "opened Monthly/2026-12.md", "monthly-open.png");
 }
 
 #[test]
@@ -2159,17 +2134,17 @@ fn more_menu_rows_perform_their_commands() {
         ],
         &["bases-open.png", "monthly-open.png", "tab-closed.png"],
     );
-    // Save must write the note the month row actually opened, not a name baked in when this test
-    // was written (it said 2026-11 and went red on 1 December 2026).
+    // D241: the capture clock is pinned, so the month row must open that fixed note.
     let logs = scenario_logs("menu-rows-more");
     let opened = logs
         .lines()
         .find_map(|line| line.split("opened Monthly/").nth(1))
         .map(str::trim)
         .expect("the month row logged the note it opened");
+    assert_eq!(opened, "2026-12.md", "the month row opened {opened:?}");
     assert!(
-        logs.contains(&format!("saved {opened}")),
-        "Save did not write the monthly note the row opened ({opened}): {logs:?}"
+        logs.contains("saved 2026-12.md"),
+        "Save did not write the monthly note the row opened: {logs:?}"
     );
 }
 

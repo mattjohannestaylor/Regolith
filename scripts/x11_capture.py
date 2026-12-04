@@ -455,11 +455,18 @@ def display_lock(path: pathlib.Path):
             fcntl.flock(lock, fcntl.LOCK_UN)
 
 
+# A fixed local instant for the captures (D241): Friday 2026-12-04 12:00 UTC.
+FAKE_UNIX = "1796385600"
+
+
 def app_environment(sway_env: dict, display: str, state_dir: pathlib.Path, pdfium: str | None) -> dict:
     """GPUI chooses Wayland when WAYLAND_DISPLAY is set, X11 when only DISPLAY is set (verified
     in gpui-pre 0.3.9, `GraphicalEnvironment::guess_compositor`). Remove the Wayland variable."""
     env = dict(sway_env)
     env.update(DISPLAY=display, LIBGL_ALWAYS_SOFTWARE="1", XDG_STATE_HOME=str(state_dir))
+    # D241: the dated-note scenarios name a fixed day, so a test asserts the exact file
+    # instead of accepting any YYYY-MM-DD shape. 2026-12-04 12:00 UTC is ISO week 49.
+    env["REGOLITH_FAKE_UNIX"] = FAKE_UNIX
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("WAYLAND_SOCKET", None)
     if pdfium:

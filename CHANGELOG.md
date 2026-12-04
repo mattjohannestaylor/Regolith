@@ -6,6 +6,25 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D241 (agent, 2026-12-04: `PROGRESS.md` item 15, the test clock): the dated-note captures
+  run on a pinned clock and assert the exact document names.
+  - **The seam**: `SystemClock` reads `REGOLITH_FAKE_UNIX` (a Unix second count) and returns that
+    instant's UTC civil time when it is set, exactly as `blocks::query::Clock` already lets a test
+    name a day. `scripts/x11_capture.py` sets it for every capture to `1796385600`
+    (2026-12-04 12:00 UTC), so daily, weekly and monthly notes are stable across midnight.
+  - **What the tests now say**: `daily_and_weekly_notes_open_dated_documents` asserts
+    `2026-12-04.md` and `Weekly/2026-W49.md` (ISO week 49), and `monthly_note_opens_a_dated_document`
+    asserts `Monthly/2026-12.md`; `more_menu_rows_perform_their_commands` asserts the month row opens
+    December and Save writes `2026-12.md`. The shape checks that accepted any well-formed date are
+    gone.
+  - **Why an environment seam**: the XTEST suite drives the real binary, so it cannot inject a
+    workspace clock from the test. The override is documented as a test seam and is unset in normal
+    use; the clock unit test `a_pinned_instant_overrides_the_system_clock` covers the parse and the
+    conversion.
+  - **Evidence**: clock test `1 passed`; `daily`/`weekly` `1 passed` (21.4 s), `monthly` `1 passed`
+    (21.3 s) and `more_menu_rows` `1 passed` (21.3 s) on the pinned app
+    (`Logs/20261204-203557`, `Logs/20261204-203624`, `Logs/20261204-203710`).
+
 - Decision D239 (agent, 2026-12-04: `PROGRESS.md` item 7, IME): the live GPUI engine and
   `editor-ui`'s `ImeSession` are two models of one contract, not a contradiction.
   - **The two models**: `ImeSession` keeps the preedit outside the buffer for a toolkit that draws
