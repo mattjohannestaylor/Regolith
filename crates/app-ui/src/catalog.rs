@@ -84,6 +84,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("pdf.title", "PDF"),
     ("pdf.annotation_delete", "Remove highlight"),
     ("pdf.edit_title", "Edit:"),
+    ("pdf.more_tools", "More tools"),
     ("diagram.title", "{kind} editor"),
     ("diagram.export_svg", "Export SVG"),
     ("diagram.export_png", "Export PNG"),

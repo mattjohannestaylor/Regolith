@@ -3505,6 +3505,9 @@ impl RootView {
                 };
                 let title = div()
                     .id(("tab-title", i))
+                    .role(Role::Tab)
+                    .aria_label(label.clone())
+                    .aria_selected(is_active)
                     .flex_shrink_0()
                     .px(px(8.))
                     .py(px(2.))
@@ -3523,6 +3526,7 @@ impl RootView {
                     .child(label);
                 let close = div()
                     .id(("tab-close", i))
+                    .role(Role::Button)
                     .flex_shrink_0()
                     .px(px(4.))
                     .cursor_pointer()
@@ -3549,6 +3553,7 @@ impl RootView {
             .collect();
         let new_button = div()
             .id("tab-new")
+            .role(Role::Button)
             .flex_shrink_0()
             .px(px(8.))
             .py(px(2.))
@@ -3561,6 +3566,7 @@ impl RootView {
             .child(new_mark);
         div()
             .id("tab-bar")
+            .role(Role::TabList)
             .flex()
             .flex_row()
             .items_center()
@@ -8297,6 +8303,8 @@ impl RootView {
         let (depth, direction, pinned) = (*depth, *direction, *pinned);
         let less = div()
             .id("graph-less")
+            .role(Role::Button)
+            .aria_label(self.msg("graph.less"))
             .px(px(10.))
             .py(px(2.))
             .border_1()
@@ -8313,6 +8321,8 @@ impl RootView {
             .child(self.msg("graph.less"));
         let more = div()
             .id("graph-more")
+            .role(Role::Button)
+            .aria_label(self.msg("graph.more"))
             .px(px(10.))
             .py(px(2.))
             .border_1()
@@ -8335,6 +8345,8 @@ impl RootView {
         };
         let direction_button = div()
             .id("graph-direction")
+            .role(Role::Button)
+            .aria_label(self.msg(direction_key))
             .px(px(10.))
             .py(px(2.))
             .border_1()
@@ -8355,6 +8367,8 @@ impl RootView {
             .child(self.msg(direction_key));
         let pin_button = div()
             .id("graph-pin")
+            .role(Role::Button)
+            .aria_label(self.msg(if pinned { "graph.unpin" } else { "graph.pin" }))
             .px(px(10.))
             .py(px(2.))
             .border_1()
@@ -8396,6 +8410,9 @@ impl RootView {
         let filter_boxes = (view.text_box.clone(), view.tag_box.clone());
         let map_button = div()
             .id("graph-map")
+            .role(Role::Button)
+            .aria_label(self.msg("graph.map"))
+            .aria_selected(!list)
             .px(px(10.))
             .py(px(2.))
             .border_1()
@@ -8412,6 +8429,9 @@ impl RootView {
             .child(self.msg("graph.map"));
         let list_button = div()
             .id("graph-list")
+            .role(Role::Button)
+            .aria_label(self.msg("graph.list"))
+            .aria_selected(list)
             .px(px(10.))
             .py(px(2.))
             .border_1()
@@ -8428,6 +8448,8 @@ impl RootView {
             .child(self.msg("graph.list"));
         let close_button = div()
             .id("graph-close")
+            .role(Role::Button)
+            .aria_label(self.msg("graph.close"))
             .px(px(10.))
             .py(px(2.))
             .border_1()
@@ -8442,6 +8464,9 @@ impl RootView {
         let local = matches!(view.scope, graphview::Scope::Local { .. });
         let local_button = div()
             .id("graph-local")
+            .role(Role::Button)
+            .aria_label(self.msg(if local { "graph.whole" } else { "graph.local" }))
+            .aria_selected(local)
             .px(px(10.))
             .py(px(2.))
             .border_1()
@@ -8473,6 +8498,7 @@ impl RootView {
                 this.toggle_graph_filters(window, cx);
             }))
             .aria_label(self.msg("graph.filters"))
+            .aria_expanded(filters_open)
             .child(self.msg("graph.filters"));
         let orphans_on = view.filter.orphans;
         let attachments_on = view.filter.attachments;
@@ -8480,6 +8506,8 @@ impl RootView {
         let folder_on = view.filter.folder.is_some();
         let orphans_button = div()
             .id("graph-filter-orphans")
+            .role(Role::Button)
+            .aria_selected(orphans_on)
             .px(px(10.))
             .py(px(2.))
             .border_1()
@@ -8494,6 +8522,8 @@ impl RootView {
             .child(self.msg("graph.filter_orphans"));
         let attachments_button = div()
             .id("graph-filter-attachments")
+            .role(Role::Button)
+            .aria_selected(attachments_on)
             .px(px(10.))
             .py(px(2.))
             .border_1()
@@ -8508,6 +8538,8 @@ impl RootView {
             .child(self.msg("graph.filter_attachments"));
         let unresolved_button = div()
             .id("graph-filter-unresolved")
+            .role(Role::Button)
+            .aria_selected(unresolved_on)
             .px(px(10.))
             .py(px(2.))
             .border_1()
@@ -8522,6 +8554,8 @@ impl RootView {
             .child(self.msg("graph.filter_unresolved"));
         let folder_button = div()
             .id("graph-filter-folder")
+            .role(Role::Button)
+            .aria_selected(folder_on)
             .px(px(10.))
             .py(px(2.))
             .border_1()
@@ -9819,6 +9853,7 @@ impl RootView {
     ) -> AnyElement {
         div()
             .id(id)
+            .role(Role::Button)
             .flex_shrink_0()
             .px(px(6.))
             .py(px(2.))
@@ -9843,6 +9878,8 @@ impl RootView {
         let glyph = icon("chevron-down").map_or("", |i| i.glyph);
         div()
             .id(id)
+            .role(Role::Button)
+            .aria_label(self.msg("pdf.more_tools"))
             .flex_shrink_0()
             .px(px(5.))
             .py(px(2.))
@@ -10352,6 +10389,7 @@ impl RootView {
             .child(
                 div()
                     .id("pdf-rotate-page")
+                    .role(Role::Button)
                     .px(px(6.))
                     .py(px(2.))
                     .border_1()
@@ -10366,6 +10404,7 @@ impl RootView {
             .child(
                 div()
                     .id("pdf-save-copy")
+                    .role(Role::Button)
                     .px(px(6.))
                     .py(px(2.))
                     .border_1()
@@ -10380,6 +10419,7 @@ impl RootView {
             .child(
                 div()
                     .id("pdf-zoom-out")
+                    .role(Role::Button)
                     .px(px(6.))
                     .py(px(2.))
                     .border_1()
@@ -10401,6 +10441,7 @@ impl RootView {
             .child(
                 div()
                     .id("pdf-zoom-in")
+                    .role(Role::Button)
                     .px(px(6.))
                     .py(px(2.))
                     .border_1()
@@ -10422,6 +10463,7 @@ impl RootView {
             .child(
                 div()
                     .id("pdf-fit-width")
+                    .role(Role::Button)
                     .px(px(6.))
                     .py(px(2.))
                     .border_1()
@@ -10445,6 +10487,7 @@ impl RootView {
             .child(
                 div()
                     .id("pdf-page-previous")
+                    .role(Role::Button)
                     .px(px(6.))
                     .py(px(2.))
                     .border_1()
@@ -10467,6 +10510,7 @@ impl RootView {
             .child(
                 div()
                     .id("pdf-page-next")
+                    .role(Role::Button)
                     .px(px(6.))
                     .py(px(2.))
                     .border_1()
@@ -10488,6 +10532,7 @@ impl RootView {
             .child(
                 div()
                     .id("pdf-find")
+                    .role(Role::Button)
                     .px(px(6.))
                     .py(px(2.))
                     .border_1()
@@ -10502,6 +10547,7 @@ impl RootView {
             .child(
                 div()
                     .id("pdf-highlight")
+                    .role(Role::Button)
                     .px(px(6.))
                     .py(px(2.))
                     .border_1()
@@ -10516,6 +10562,7 @@ impl RootView {
             .child(
                 div()
                     .id("pdf-outline")
+                    .role(Role::Button)
                     .px(px(6.))
                     .py(px(2.))
                     .border_1()
@@ -10531,6 +10578,7 @@ impl RootView {
             .child(
                 div()
                     .id("pdf-close")
+                    .role(Role::Button)
                     .px(px(6.))
                     .py(px(2.))
                     .border_1()
@@ -10587,6 +10635,7 @@ impl RootView {
                     .child(
                         div()
                             .id("pdf-find-previous")
+                            .role(Role::Button)
                             .px(px(10.))
                             .py(px(2.))
                             .border_1()
@@ -10603,6 +10652,7 @@ impl RootView {
                     .child(
                         div()
                             .id("pdf-find-next")
+                            .role(Role::Button)
                             .px(px(10.))
                             .py(px(2.))
                             .border_1()
@@ -11774,7 +11824,7 @@ impl RootView {
 
     /// The formatting toolbar and the selection bubble share the same buttons (REQ-CMD-2, REQ-CMD-3).
     /// The bubble shows while text is selected; the toolbar stays when it is switched on.
-    fn formatting_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn formatting_bar(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
         // Visible on a note by default (item 2); `ctrl-alt-b`, the View menu and `view.formatting` toggle it.
         if !formatting_bar_visible(self.formatting_open, self.tab().view == TabView::Note) {
             return None;
@@ -11785,6 +11835,9 @@ impl RootView {
         // a second toolbar. The box is 20% larger; the bar keeps its old 31 px border-box height so
         // the note, tree and outline below it stay on the pixels the XTEST scenarios click.
         let mut bar = div()
+            .id("formatting-bar")
+            .role(Role::Toolbar)
+            .aria_label(self.msg("menu.formatting"))
             .flex()
             .flex_row()
             .gap(px(2.))
@@ -11820,6 +11873,8 @@ impl RootView {
                     .bg(alpha(p.border, 77))
                     .hover(|h| h.bg(alpha(p.accent, 71)).text_color(rgb(p.accent)))
                     .cursor_pointer()
+                    .role(Role::Button)
+                    .aria_label(label.clone())
                     .on_hover({
                         let enter = Rc::clone(&self.hover);
                         let leave = Rc::clone(&self.hover);
@@ -12916,7 +12971,7 @@ impl RootView {
 
     /// The bar shown while the active tab's document is in conflict with the file on disk (REQ-VLT-5): keep the text
     /// here, take the file on disk, or keep both by saving this text as a copy.
-    fn conflict_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn conflict_bar(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
         let doc = self.open_ref().map(|o| o.doc)?;
         let in_conflict = self.with_session(|s| s.conflict(doc).is_some())?;
         if !in_conflict {
@@ -12932,6 +12987,8 @@ impl RootView {
             |id: &'static str, label: String, choice: ConflictChoice, cx: &mut Context<Self>| {
                 div()
                     .id(id)
+                    .role(Role::Button)
+                    .aria_label(label.clone())
                     .px(px(8.))
                     .py(px(2.))
                     .flex_shrink_0()
@@ -12952,6 +13009,9 @@ impl RootView {
             VaultPath::new(&format!("{stem} (my copy).md")).ok()
         });
         let mut bar = div()
+            .id("conflict-bar")
+            .role(Role::Alert)
+            .aria_label(message.clone())
             .flex()
             .flex_row()
             .flex_wrap()

@@ -6,6 +6,24 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D237 (agent, 2026-12-04: `PROGRESS.md` item 7, the toolbar controls): the tab strip,
+  formatting bar, conflict bar, graph controls and PDF toolbar now announce a role, a name and
+  their state.
+  - **Tabs**: the strip is `TabList`, each title `Tab` with `aria_selected` and the file name as
+    its label, and the close and new-tab buttons are `Button`s (their labels existed).
+  - **Formatting**: the bar is a `Toolbar` named from `menu.formatting`, and each of its buttons is
+    a `Button` named by the same catalog string its tooltip shows; the command marker is unchanged.
+  - **Conflict bar**: an `Alert` named by the conflict message, with its three choices as
+    `Button`s named Keep my text / Use the file on disk / Save mine as a copy.
+  - **Graph**: map and list are `Button`s with `aria_selected`, close and the local/whole-vault
+    switch are named buttons (the switch carries `aria_selected`), Filters carries
+    `aria_expanded`, and the four filter toggles carry `aria_selected` on their on/off value.
+  - **PDF**: every toolbar command button is a `Button` (its `aria_label` already existed) and the
+    three group chevrons are named from the new catalog string `pdf.more_tools`.
+  - **Evidence**: `cargo check -p regolith-markdown-app-ui --features window` clean; app-ui
+    acceptance `156 + 118 passed, 0 failed`; real-window suite `75 passed; 0 failed`
+    (`Logs/20261204-201858`). No coordinate, colour or logged marker changed.
+
 - Decision D236 (agent, 2026-12-04: closing `PROGRESS.md` item 6, spacing): the theme's five-step
   spacing scale is the spacing source, and hand-placed chrome padding stays literal geometry.
   - **What is left literal**: 235 `.px/.py/.gap` sites use 6, 10 and 12 px, which are not steps of
