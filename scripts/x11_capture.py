@@ -1189,7 +1189,8 @@ SCENARIOS: dict[str, list[str]] = {
         "click:557,293=text-yellow-action",
         "wait:1=text-yellow",
         "click:395,247=replace-image",
-        "wait:2=replaced",
+        # The snapshot and write can outlast a fixed sleep; wait for the line the Rust suite asserts.
+        "waitlog:replaced attachments/swatch.png|20=replaced",
     ],
     # Canvas whiteboard (item 12): add cards, drag one, link two and delete one.
     "canvas": [

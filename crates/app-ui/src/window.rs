@@ -440,19 +440,24 @@ fn kit_action_button(
 /// D232: a header action (Appearance, Graph, Save) on the shared component layer. `selected` paints
 /// the toggled appearance/graph state; `accent` is the always-filled Save action; the hover tint is
 /// the deeper accent D213 uses so the cream label stays above 7:1.
+struct KitHeaderStyle {
+    palette: Palette,
+    radius: f32,
+}
+
 fn kit_header_button(
     id: &'static str,
     label: String,
     selected: bool,
     accent: bool,
-    p: Palette,
-    radius: f32,
+    style: KitHeaderStyle,
     cx: &App,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     use gpui_kit::component::button::{
         Button as KitButton, ButtonCustomVariant, ButtonRounded, ButtonVariants as _,
     };
+    let p = style.palette;
     let filled = selected || accent;
     KitButton::new(id)
         .label(label)
@@ -470,7 +475,7 @@ fn kit_header_button(
                 )
                 .active(rgb(p.accent_fill).into()),
         )
-        .rounded(ButtonRounded::Size(px(radius)))
+        .rounded(ButtonRounded::Size(px(style.radius)))
         .px(px(10.))
         .py(px(2.))
         .on_click(on_click)
@@ -6862,6 +6867,11 @@ impl RootView {
             }
             "replace" => {
                 let path = ed.path.clone();
+                // Acknowledge the click before the snapshot and write: the replacement can take
+                // longer than the harness's click-retry window on a loaded machine, and the capture
+                // waits for the completion line below (D233).
+                self.log
+                    .event("image", &format!("replacing {}", path.as_str()));
                 let bytes = encode_png(ed.session.current());
                 match self.with_session(|s| s.replace_image(&path, &bytes)) {
                     Some(Ok(())) => self
@@ -13431,8 +13441,10 @@ impl Render for RootView {
             self.msg("action.graph"),
             graph_open,
             false,
-            p,
-            self.metrics.radius,
+            KitHeaderStyle {
+                palette: p,
+                radius: self.metrics.radius,
+            },
             cx,
             cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.log.event("click", "graph button");
@@ -13792,8 +13804,10 @@ impl Render for RootView {
                         self.msg("action.appearance"),
                         self.appearance_open,
                         false,
-                        p,
-                        self.metrics.radius,
+                        KitHeaderStyle {
+                            palette: p,
+                            radius: self.metrics.radius,
+                        },
                         cx,
                         cx.listener(|this, _: &ClickEvent, _window, cx| {
                             this.log.event("click", "appearance button");
@@ -13807,8 +13821,10 @@ impl Render for RootView {
                         self.msg("action.save"),
                         false,
                         true,
-                        p,
-                        self.metrics.radius,
+                        KitHeaderStyle {
+                            palette: p,
+                            radius: self.metrics.radius,
+                        },
                         cx,
                         cx.listener(|this, _: &ClickEvent, _window, cx| {
                             this.log.event("click", "save button");

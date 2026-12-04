@@ -37,6 +37,12 @@ search this file for `Decision D`.
     split` again.
   - **Coordinates**: radio rows are now 25 px apart. `settings-controls` clicks autosave at y 457 and
     509, and the bottom-clamped retention rows at y 210 (7 days) and 255 (1 year).
+  - **Capture race**: under the gate's four parallel shards the image-editor scenario could tear the
+    app down while the Replace click was still queued, so `image_editor_applies_real_pixel_operations`
+    found no `replaced attachments/swatch.png` line. The scenario now waits for that line (20 s)
+    instead of a fixed 2 s sleep, and the handler logs `replacing …` before the snapshot and write,
+    so the harness sees the click arrive and does not repeat it. The single scenario then logs
+    `replacing` and `replaced` 6 ms apart.
   - **Evidence**: `Logs/20261204-185117` — screenshots 2/2, full XTEST `75 passed; 0 failed`
     (204.8 s); `settings-controls` logs all four choices on the new rows and `tabs-panes` logs both
     `clicked the new tab button` and `clicked close split`. `Logs/20261204-185541` — app-ui
