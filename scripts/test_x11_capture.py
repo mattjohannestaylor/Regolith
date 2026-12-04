@@ -155,6 +155,65 @@ class X11CaptureTests(unittest.TestCase):
             after.write_bytes(b"P6 other")
             self.assertTrue(x.pixels_differ(before, after))
 
+    def test_shards_split_every_scenario_exactly_once(self):
+        names = [f"s{i}" for i in range(70)]
+        for shards in (1, 2, 3, 4, 7):
+            slices = [x.shard_names(names, shards, index) for index in range(shards)]
+            self.assertEqual(sorted(name for part in slices for name in part), sorted(names),
+                             f"{shards} shards must keep every scenario")
+            self.assertEqual(sum(len(part) for part in slices), len(names))
+            self.assertEqual(len({name for part in slices for name in part}), len(names),
+                             "no scenario may run in two shards at once")
+
+    def test_costed_shards_are_disjoint_complete_and_balanced(self):
+        names = list(x.SCENARIOS)
+        costs = {name: len(x.SCENARIOS[name]) for name in names}
+        for shards in (2, 3, 4, 6):
+            slices = [x.shard_names(names, shards, index, costs) for index in range(shards)]
+            self.assertEqual(sorted(name for part in slices for name in part), sorted(names),
+                             f"{shards} costed shards must keep every scenario")
+            load = [sum(costs[name] for name in part) for part in slices]
+            # Longest-first dealing leaves no shard with a wildly heavier share: a perfect split
+            # of the total is the lower bound, and the heaviest single scenario is the worst case.
+            heaviest = max(load)
+            average = sum(load) / shards
+            self.assertLessEqual(heaviest, average + max(costs.values()),
+                                 f"{shards} shards are unbalanced: {load}")
+
+    def test_a_shard_index_outside_its_count_is_refused(self):
+        with self.assertRaises(ValueError):
+            x.shard_names(["a"], 0, 0)
+        with self.assertRaises(ValueError):
+            x.shard_names(["a"], 2, 2)
+        with self.assertRaises(ValueError):
+            x.shard_names(["a"], 2, -1)
+        self.assertEqual(x.shard_names(["a", "b"], 4, 3), [])
+
+    def test_a_shard_takes_only_a_display_it_has_not_seen_or_claimed(self):
+        # :0 was answering before this shard started, :1 is another live shard's; only :2 is ours.
+        answered = {":0", ":1", ":2"}
+
+        def run(args, env=None):
+            return Result(x.SIZE if env and env.get("DISPLAY") in answered else "1 1")
+
+        self.assertEqual(x.claim_display(run, "xdotool", [":0"], [":1"], timeout=0.3), ":2")
+
+    def test_a_display_that_never_answers_fails_with_what_was_taken(self):
+        def run(args, env=None):
+            return Result("1 1")
+
+        with self.assertRaises(RuntimeError) as caught:
+            x.claim_display(run, "xdotool", [":0"], [":1"], timeout=0.2)
+        self.assertIn(":0", str(caught.exception))
+        self.assertIn(":1", str(caught.exception))
+
+    def test_claims_round_trip_and_are_deduplicated(self):
+        with tempfile.TemporaryDirectory(dir=x.TMP_ROOT) as tmp:
+            path = pathlib.Path(tmp) / "claims"
+            self.assertEqual(x.read_claimed_displays(path), [])
+            x.write_claimed_displays(path, [":3", ":1", ":3"])
+            self.assertEqual(x.read_claimed_displays(path), [":1", ":3"])
+
 
 if __name__ == "__main__":
     unittest.main()

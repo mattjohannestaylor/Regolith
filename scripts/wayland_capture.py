@@ -129,10 +129,13 @@ def wait_for(predicate, timeout: float, what: str) -> bool:
 class HeadlessSway:
     """A private headless sway compositor and its output, started and stopped with the context."""
 
-    def __init__(self, sway_bin: str, runtime: pathlib.Path, log_dir: pathlib.Path):
+    def __init__(self, sway_bin: str, runtime: pathlib.Path, log_dir: pathlib.Path,
+                 log_name: str = "sway.log"):
         self.sway_bin = sway_bin
         self.runtime = runtime
-        self.log = (log_dir / "sway.log").open("w", encoding="utf-8")
+        # Parallel shards each write their own compositor log (D221); the single-session
+        # harness keeps the name the rest of the suite asserts on.
+        self.log = (log_dir / log_name).open("w", encoding="utf-8")
         self.config = runtime / "config"
         self.process = None
 

@@ -26,6 +26,92 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 mod verify;
 
+/// What to do when the gate is interrupted (D221). Without this, killing `cargo xtask verify` killed
+/// only cargo: xtask and its whole tree — the test binary, sway, the app — kept running with nothing
+/// attached to them, which looked exactly like a hung gate.
+#[cfg(unix)]
+mod signals {
+    use std::os::raw::{c_int, c_ulong};
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    const SIGHUP: c_int = 1;
+    const SIGINT: c_int = 2;
+    const SIGKILL: c_int = 9;
+    const SIGTERM: c_int = 15;
+    const PR_SET_PDEATHSIG: c_int = 1;
+
+    unsafe extern "C" {
+        fn kill(pid: c_int, signal: c_int) -> c_int;
+        fn signal(number: c_int, handler: extern "C" fn(c_int)) -> usize;
+        fn prctl(option: c_int, ...) -> c_int;
+        fn nanosleep(request: *const Timespec, remaining: *mut Timespec) -> c_int;
+        fn _exit(status: c_int) -> !;
+    }
+
+    #[repr(C)]
+    struct Timespec {
+        seconds: i64,
+        nanoseconds: i64,
+    }
+
+    /// The process group of the step currently running, or 0. Written by the spawning thread, read
+    /// by the handler; only the group is touched, so nothing here allocates or locks.
+    static ACTIVE_GROUP: AtomicI32 = AtomicI32::new(0);
+
+    extern "C" fn on_signal(_number: c_int) {
+        let group = ACTIVE_GROUP.load(Ordering::SeqCst);
+        if group > 0 {
+            unsafe {
+                kill(-group, SIGTERM);
+                // Give the step a moment to shut its own children down (sway and the app write
+                // their logs on the way out), then make sure nothing survives.
+                let grace = Timespec {
+                    seconds: 2,
+                    nanoseconds: 0,
+                };
+                nanosleep(&grace, std::ptr::null_mut());
+                kill(-group, SIGKILL);
+            }
+        }
+        unsafe { _exit(130) }
+    }
+
+    /// Take SIGTERM, SIGINT and SIGHUP and turn them into "kill the active step group, then exit".
+    pub fn install() {
+        for number in [SIGTERM, SIGINT, SIGHUP] {
+            unsafe {
+                signal(number, on_signal);
+            }
+        }
+    }
+
+    /// Die with our parent: `cargo xtask verify` is a child of cargo, and cargo does not forward a
+    /// signal it receives. With this, killing cargo SIGTERMs xtask, whose handler cleans up (D221).
+    pub fn die_with_parent() {
+        unsafe {
+            prctl(PR_SET_PDEATHSIG, SIGTERM as c_ulong);
+        }
+    }
+
+    /// Make a spawned step die with xtask even if xtask is SIGKILLed and its handler never runs.
+    pub fn die_with_xtask() -> std::io::Result<()> {
+        let code = unsafe { prctl(PR_SET_PDEATHSIG, SIGTERM as c_ulong) };
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
+
+    pub fn watch_group(pid: u32) {
+        ACTIVE_GROUP.store(pid as i32, Ordering::SeqCst);
+    }
+
+    pub fn forget_group() {
+        ACTIVE_GROUP.store(0, Ordering::SeqCst);
+    }
+}
+
 const USAGE: &str = "usage: cargo xtask logged COMMAND [ARGS...]\n       cargo xtask verify [--headless] [--no-wayland] [--list] [--pdfium PATH]\n  e.g.  cargo xtask logged cargo test --workspace --no-fail-fast\n        cargo xtask verify";
 
 /// How many development runs are kept, counted in run folders. When a new run starts, the oldest runs beyond this
@@ -37,6 +123,11 @@ const KEEP_RUNS: usize = 5;
 const KEEP_VERIFICATION_RUNS: usize = 3;
 
 fn main() -> ExitCode {
+    #[cfg(unix)]
+    {
+        signals::install();
+        signals::die_with_parent();
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.split_first() {
         Some((task, rest)) if task == "logged" && !rest.is_empty() => run_logged(rest),
@@ -157,15 +248,30 @@ fn spawn_with_env(
         .stdin(Stdio::null())
         .stdout(writer.try_clone()?)
         .stderr(writer);
+    // A step runs in its own process group so interrupting the gate can kill the whole tree at
+    // once, and asks to be SIGTERMed if xtask dies (D221). Windows has neither.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+        unsafe {
+            command.pre_exec(signals::die_with_xtask);
+        }
+    }
     let child = command.spawn()?;
     // The command holds this process's copies of the write end until it is dropped, and the reader sees the end of the
     // output only when the last copy is closed: without this the copy below would wait for ever.
     drop(command);
+    #[cfg(unix)]
+    signals::watch_group(child.id());
     Ok((child, reader))
 }
 
 fn wait_code(child: &mut Child) -> i32 {
-    match child.wait() {
+    let status = child.wait();
+    #[cfg(unix)]
+    signals::forget_group();
+    match status {
         Ok(status) => status.code().unwrap_or(1),
         Err(e) => {
             eprintln!("xtask: waiting for the command failed: {e}");

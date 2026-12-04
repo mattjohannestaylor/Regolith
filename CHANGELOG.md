@@ -6,6 +6,29 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D221 (agent, owner order 2026-12-04: the gate took 40 minutes, "not a fucking chance that's
+  right", and "that process hung i killed it"): the gate is shorter, and it dies when it is killed.
+  - The XTEST suite ran its 70 scenarios one after another in one sway session: **1279 s of the 1530 s warm
+    gate**. It now runs as parallel shards (`scripts/x11_capture.py --all --shards N --shard I`), each with
+    its own sway/Xwayland seat and app process. A shard claims the display its own Xwayland opened under a
+    short lock — a display that answered before the shard started, or that another live shard claimed, is not
+    its own — so no shard clicks into another's window. Scenarios are dealt longest-first by action count
+    (measured r = 0.97 against run time) so the shards finish together. Every scenario still runs exactly
+    once; the 74 assertions are unchanged and all pass.
+  - Measured on this 12-thread container: **1279 s serial → 450 s with four round-robin shards → 368 s with
+    cost-balanced slices** (per-shard scenario time 321–366 s; `test result: ok. 74 passed`,
+    `Logs/20261204-112400`). A scenario that stops making progress now fails by name after
+    `--scenario-budget` seconds (default 240) and prints `done in N s`; the Rust harness streams each shard
+    behind a `[shard i/n]` prefix and names the shard that failed.
+  - The 40-minute run the owner killed had not hung: killing `cargo xtask verify` killed only cargo, while
+    `target/debug/xtask` and its whole tree kept running with nothing attached — indistinguishable from a
+    hang. Each step now runs in its own process group with `PR_SET_PDEATHSIG`, and `xtask` takes
+    SIGTERM/SIGINT/SIGHUP, SIGTERMs the active group, waits 2 s, SIGKILLs it and exits 130. CONFIRMED by
+    killing a real `verify --headless` during its workspace build: no cargo, rustc or xtask process survived.
+  - **Still open:** a cold run still compiles three feature graphs (default, all-features, PDFium) before the
+    window suites — about 15 minutes on this container; the ~1 s startup `list_files` on 118k files; the
+    focused-window run on the owner's KDE session; Windows parity.
+
 - Decision D220 (owner 2026-12-04, "we should be hitting 60fps minimum in dev mode… It's a static window",
   "all actions need a record and a latency measurement", "time between a mouseover and the tooltip showing needs to
   be logged"): the running app now measures itself, and the first bug the measurements found is fixed. Before this

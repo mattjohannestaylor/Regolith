@@ -14,8 +14,9 @@
 //! `Logs/<run>/x11-screenshots/`; open them to check what the click actually did.
 #![cfg(feature = "x11-capture")]
 
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 static CAPTURE: Mutex<()> = Mutex::new(());
@@ -120,8 +121,66 @@ fn ocr_models() -> Option<(PathBuf, PathBuf)> {
     (det.is_file() && rec.is_file()).then_some((det, rec))
 }
 
-/// Run every scenario once, on the first call. Each `#[test]` still checks its own screenshots and
-/// app-log markers, but they share the single harness run instead of spawning 58 processes.
+/// How many parallel shards the batch uses (D221). Each shard runs its own sway, Xwayland and app
+/// on llvmpipe, so they compete for cores; a third of the machine, capped at six, measured best on
+/// the reference 12-thread machine. `REGOLITH_X11_SHARDS` overrides it (1 restores the serial run).
+fn shard_count() -> usize {
+    match std::env::var("REGOLITH_X11_SHARDS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+    {
+        Some(count) => count.max(1),
+        None => (std::thread::available_parallelism()
+            .map(|count| count.get())
+            .unwrap_or(1)
+            / 3)
+        .clamp(1, 6),
+    }
+}
+
+/// One shard's harness process, wired the same way for every shard.
+fn batch_command(
+    root: &Path,
+    app: &Path,
+    out: &Path,
+    scenarios: &str,
+    shards: usize,
+    shard: usize,
+) -> Command {
+    let mut command = Command::new("python3");
+    command.args([
+        root.join("scripts/x11_capture.py").as_os_str(),
+        "--all".as_ref(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--vault".as_ref(),
+        root.join("test-vault").as_os_str(),
+        "--app".as_ref(),
+        app.as_os_str(),
+        "--scenarios".as_ref(),
+        scenarios.as_ref(),
+        "--shards".as_ref(),
+        shards.to_string().as_ref(),
+        "--shard".as_ref(),
+        shard.to_string().as_ref(),
+    ]);
+    if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
+        command.env("XDOTOOL_BIN", xdotool);
+    }
+    if let Some((det, rec)) = ocr_models() {
+        command.env("REGOLITH_OCR_DET", det);
+        command.env("REGOLITH_OCR_REC", rec);
+    }
+    if let Ok(pdfium) = std::env::var("REGOLITH_PDFIUM") {
+        command.env("REGOLITH_PDFIUM", pdfium);
+    }
+    command.current_dir(root);
+    command
+}
+
+/// Run every scenario once, on the first call, as `shards` parallel processes each owning its own
+/// sway/Xwayland seat and a disjoint slice of the scenarios (D221). Each `#[test]` still checks its
+/// own screenshots and app-log markers; they share this one batch instead of spawning 58 processes.
 fn ensure_batch() {
     BATCH
         .get_or_init(|| {
@@ -138,42 +197,50 @@ fn ensure_batch() {
             // assertion; the full suite still uses every scenario when this is unset.
             let scenarios = std::env::var("REGOLITH_X11_SCENARIOS")
                 .unwrap_or_else(|_| SCENARIOS.join(","));
-            let mut command = Command::new("python3");
-            command.args([
-                root.join("scripts/x11_capture.py").as_os_str(),
-                "--all".as_ref(),
-                "--out".as_ref(),
-                out.as_os_str(),
-                "--vault".as_ref(),
-                root.join("test-vault").as_os_str(),
-                "--app".as_ref(),
-                app.as_os_str(),
-                "--scenarios".as_ref(),
-                scenarios.as_ref(),
-            ]);
-            if let Some(xdotool) = std::env::var_os("XDOTOOL_BIN") {
-                command.env("XDOTOOL_BIN", xdotool);
+            let shards = shard_count();
+            println!("XTEST batch: {shards} parallel shard(s)");
+            let mut children = Vec::new();
+            for shard in 0..shards {
+                let mut command = batch_command(&root, &app, &out, &scenarios, shards, shard);
+                command.stdout(Stdio::piped()).stderr(Stdio::piped());
+                let mut child = command
+                    .spawn()
+                    .unwrap_or_else(|error| panic!("start shard {shard} of the XTEST harness: {error}"));
+                let label = format!("[shard {}/{}]", shard + 1, shards);
+                // Stream rather than collect: a shard that stalls shows its last scenario instead
+                // of leaving the gate silent for as long as the caller waits (D221).
+                for stream in [
+                    child.stdout.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+                    child.stderr.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    let label = label.clone();
+                    std::thread::spawn(move || {
+                        for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                            println!("{label} {line}");
+                        }
+                    });
+                }
+                children.push((shard, child));
             }
-            if let Some((det, rec)) = ocr_models() {
-                command.env("REGOLITH_OCR_DET", det);
-                command.env("REGOLITH_OCR_REC", rec);
+            let mut failures = Vec::new();
+            for (shard, mut child) in children {
+                let status = child
+                    .wait()
+                    .unwrap_or_else(|error| panic!("wait for shard {shard} of the XTEST harness: {error}"));
+                if !status.success() {
+                    failures.push(format!("shard {shard} failed: {status}"));
+                }
             }
-            if let Ok(pdfium) = std::env::var("REGOLITH_PDFIUM") {
-                command.env("REGOLITH_PDFIUM", pdfium);
-            }
-            let run = command
-                .current_dir(&root)
-                .output()
-                .expect("run the batched XTEST harness");
-            println!(
-                "{}{}",
-                String::from_utf8_lossy(&run.stdout),
-                String::from_utf8_lossy(&run.stderr)
-            );
-            if run.status.success() {
+            if failures.is_empty() {
                 Ok(())
             } else {
-                Err(format!("the XTEST batch harness failed: {}", run.status))
+                Err(format!(
+                    "the XTEST batch harness failed: {}",
+                    failures.join("; ")
+                ))
             }
         })
         .as_ref()

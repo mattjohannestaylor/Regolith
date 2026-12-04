@@ -19,9 +19,16 @@ GRIM_BIN, XDOTOOL_BIN and IDENTIFY_BIN.
 Usage:
     python3 scripts/x11_capture.py --out Logs/<run>/x11-screenshots [--scenario NAME]
     XDOTOOL_BIN=/path/to/xdotool python3 scripts/x11_capture.py --out DIR --scenario appearance-all
+
+`--all` runs every scenario in one sway session. To shorten the wall-clock time it takes, split the
+same suite across parallel processes with `--all --shards N --shard I`: each shard starts its own
+sway and Xwayland, claims its own display under a short lock, and runs a disjoint slice of the
+scenarios (`index::N`), so every scenario still runs exactly once (D221). A scenario that stops
+making progress fails by name when it passes `--scenario-budget` seconds.
 """
 
 import argparse
+import contextlib
 import copy
 import fcntl
 import json
@@ -57,10 +64,24 @@ STARTUP_LAYOUT = (
 # own app process, vault copy and state directory, so no scenario can see another's changes.
 BATCH = None
 PACE = 1.0
+# A scenario that stops making progress must fail by name instead of leaving the batch silent for
+# as long as the caller waits: that silence is indistinguishable from a hung gate (D221).
+SCENARIO_BUDGET = 240.0
+CURRENT_SCENARIO = None
+SCENARIO_DEADLINE = None
+
+
+def check_deadline() -> None:
+    if SCENARIO_DEADLINE is not None and time.monotonic() > SCENARIO_DEADLINE:
+        raise RuntimeError(
+            f"scenario {CURRENT_SCENARIO!r} ran past its {SCENARIO_BUDGET:.0f} s budget; pass a "
+            "larger --scenario-budget if it is only slow on this machine, otherwise its pictures "
+            "and app log are in its output folder")
 
 
 def pause(seconds: float) -> None:
     """Short mechanical waits (pointer motion, click edges) that must not be removed."""
+    check_deadline()
     time.sleep(seconds * PACE)
 
 
@@ -71,6 +92,7 @@ def settle_app(app_log: pathlib.Path, timeout: float = 1.2, quiet: float = 0.1) 
     deadline = time.monotonic() + timeout
     last, changed = -1, time.monotonic()
     while time.monotonic() < deadline:
+        check_deadline()
         size = sum(entry.stat().st_size for entry in app_log.glob("*.log")) if app_log.is_dir() else 0
         if size != last:
             last, changed = size, time.monotonic()
@@ -235,22 +257,107 @@ def scenario_actions(scenario: str, dest: pathlib.Path) -> list[tuple]:
     return [parse_action(action.replace("{dest}", str(dest))) for action in SCENARIOS[scenario]]
 
 
+def display_answers(run, xdotool: str, display: str) -> bool:
+    """Does this display answer with the headless output's geometry?"""
+    try:
+        # A display left over from another session can hang instead of answering;
+        # skip it rather than aborting the whole capture with TimeoutExpired.
+        result = run([xdotool, "getdisplaygeometry"], env={"DISPLAY": display})
+    except subprocess.TimeoutExpired:
+        print(f"display {display} did not answer geometry probe, skipping", flush=True)
+        return False
+    return result.returncode == 0 and result.stdout.strip() == SIZE
+
+
+def size_displays(run, xdotool: str) -> list[str]:
+    """Every display that currently answers with this session's headless geometry."""
+    return [f":{number}" for number in range(10)
+            if display_answers(run, xdotool, f":{number}")]
+
+
 def xwayland_display(run, xdotool: str) -> str | None:
     """sway's Xwayland asks the kernel for a free display. Probe the candidates with xdotool
     and take the one with the headless output's geometry; :0 and :1 may already be taken by
     the host's KDE session and visible through the shared network namespace."""
+    # Stops at the first match: a probe of a dead display can burn its whole timeout.
     for number in range(10):
         display = f":{number}"
-        try:
-            # A display left over from another session can hang instead of answering;
-            # skip it rather than aborting the whole capture with TimeoutExpired.
-            result = run([xdotool, "getdisplaygeometry"], env={"DISPLAY": display})
-        except subprocess.TimeoutExpired:
-            print(f"display {display} did not answer geometry probe, skipping", flush=True)
-            continue
-        if result.returncode == 0 and result.stdout.strip() == SIZE:
+        if display_answers(run, xdotool, display):
             return display
     return None
+
+
+def shard_names(names: list[str], shards: int, index: int,
+                costs: dict[str, float] | None = None) -> list[str]:
+    """The scenarios one shard runs (D221).
+
+    Without `costs` the slices are `index::shards`, which keeps every scenario exactly once but
+    balances only by count. With `costs` (the harness passes each scenario's action count, which
+    tracks its measured time at r = 0.97) the scenarios are dealt longest-first to the shard with
+    the least work, so one shard does not finish an hour before the others."""
+    if shards < 1:
+        raise ValueError("--shards must be at least 1")
+    if not 0 <= index < shards:
+        raise ValueError(f"--shard {index} is outside 0..{shards - 1}")
+    if costs is None:
+        return names[index::shards]
+    ordered = sorted(names, key=lambda name: (-costs.get(name, 0), name))
+    load = [0.0] * shards
+    mine: list[str] = []
+    for name in ordered:
+        target = min(range(shards), key=lambda slot: (load[slot], slot))
+        load[target] += costs.get(name, 0)
+        if target == index:
+            mine.append(name)
+    return sorted(mine)
+
+
+def claim_display(run, xdotool: str, before: list[str], claimed: list[str],
+                  timeout: float = 20.0) -> str:
+    """The display this shard's Xwayland just opened (D221).
+
+    Xwayland takes the first free display number, so with several shards starting at once the
+    geometry probe alone cannot tell whose display answered. A display that already answered
+    before this shard's sway started, or that another live shard has claimed, is not ours."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for number in range(10):
+            display = f":{number}"
+            if display in before or display in claimed:
+                continue
+            if display_answers(run, xdotool, display):
+                return display
+        time.sleep(0.2)
+    raise RuntimeError(
+        "this shard's Xwayland never answered with the headless geometry; "
+        f"displays taken before it started: {before}, claimed by other shards: {claimed}")
+
+
+def read_claimed_displays(path: pathlib.Path) -> list[str]:
+    if not path.is_file():
+        return []
+    return [line.strip() for line in path.read_text(encoding="utf-8").split() if line.strip()]
+
+
+def write_claimed_displays(path: pathlib.Path, displays: list[str]) -> None:
+    # Rewritten rather than appended so a crashed shard's claim is pruned by the next one.
+    path.write_text("".join(f"{display}\n" for display in sorted(set(displays))),
+                    encoding="utf-8")
+
+
+@contextlib.contextmanager
+def display_lock(path: pathlib.Path):
+    """Serialise the sway start and display probe across shards (D221).
+
+    Only this short window is locked: the shards' scenarios then run in parallel. Without it two
+    shards can probe the same newly opened display and one clicks into the other's window."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 def app_environment(sway_env: dict, display: str, state_dir: pathlib.Path, pdfium: str | None) -> dict:
@@ -1657,6 +1764,7 @@ def run_capture_locked(args) -> dict:
                         path = out / f"{name}.png"
                         deadline = time.monotonic() + 5.0
                         while True:
+                            check_deadline()
                             time.sleep(0.05 * PACE)
                             sway.capture(path)
                             data = path.read_bytes()
@@ -1877,6 +1985,7 @@ def run_capture_locked(args) -> dict:
                                 _, name, marker, timeout = action
                                 deadline = time.monotonic() + timeout
                                 while True:
+                                    check_deadline()
                                     text = "".join(
                                         entry.read_text(encoding="utf-8", errors="replace")
                                         for entry in app_log.glob("*.log")
@@ -1933,11 +2042,24 @@ def run_capture_locked(args) -> dict:
 def run_all(args) -> int:
     """One Python process, one sway/Xwayland session, one app process per scenario. Each scenario
     gets a fresh vault and state directory, so the assertions see exactly what a single run would
-    produce without paying for a fresh compositor and display probe on every test."""
-    global BATCH, PACE
+    produce without paying for a fresh compositor and display probe on every test.
+
+    With `--shards N --shard I` this is one of N such processes, each with its own sway seat and
+    its own disjoint slice of the scenarios (D221)."""
+    global BATCH, PACE, CURRENT_SCENARIO, SCENARIO_DEADLINE, SCENARIO_BUDGET
     PACE = args.pace
     TMP_ROOT.mkdir(parents=True, exist_ok=True)
-    names = args.scenarios.split(",") if args.scenarios else sorted(SCENARIOS)
+    wanted = args.scenarios.split(",") if args.scenarios else sorted(SCENARIOS)
+    shards = getattr(args, "shards", 1) or 1
+    index = getattr(args, "shard", 0) or 0
+    # A scenario's action count predicts its run time (r = 0.97 over a full run), so it is the
+    # cost the shards are balanced by; unknown names fall back to zero.
+    costs = {name: len(SCENARIOS[name]) for name in wanted if name in SCENARIOS}
+    names = shard_names(wanted, shards, index, costs)
+    SCENARIO_BUDGET = getattr(args, "scenario_budget", 240.0)
+    if not names:
+        print(f"shard {index}: nothing to run (fewer scenarios than shards)", flush=True)
+        return 0
     with tempfile.TemporaryDirectory(prefix="regolith-x11-batch-", dir=TMP_ROOT) as scratch:
         scratch_dir = pathlib.Path(scratch)
         sway_bin = wayland.find_tool("SWAY_BIN", "sway", wayland.LOCAL_SWAY)
@@ -1952,12 +2074,37 @@ def run_all(args) -> int:
         base.mkdir(parents=True, exist_ok=True)
         original_config = wayland.sway_config
         wayland.sway_config = sway_config
+        claims_path = TMP_ROOT / "x11_capture.displays"
+        lock_path = TMP_ROOT / "x11_capture.displays.lock"
         try:
-            with wayland.HeadlessSway(sway_bin, scratch_dir / "runtime", base) as sway:
-                display = xwayland_display(sway.run, xdotool)
+            with contextlib.ExitStack() as stack:
+                log_name = "sway.log" if index == 0 else f"sway-{index}.log"
+                if shards > 1:
+                    # Only sway's start and the display probe take the lock: shards must not
+                    # mistake one another's Xwayland for their own, but once each has its display
+                    # they run their scenarios in parallel.
+                    with display_lock(lock_path):
+                        def probe(cmd, env=None):
+                            return subprocess.run(cmd, env=env or {}, capture_output=True,
+                                                  text=True, timeout=30)
+
+                        # A claim from a shard that died is dropped: only displays still answering
+                        # are kept, so the claim file never grows past the live sessions.
+                        claimed = [display for display in read_claimed_displays(claims_path)
+                                   if display_answers(probe, xdotool, display)]
+                        before = size_displays(probe, xdotool)
+                        sway = stack.enter_context(wayland.HeadlessSway(
+                            sway_bin, scratch_dir / "runtime", base, log_name))
+                        display = claim_display(sway.run, xdotool, before, claimed)
+                        write_claimed_displays(claims_path, claimed + [display])
+                else:
+                    sway = stack.enter_context(wayland.HeadlessSway(
+                        sway_bin, scratch_dir / "runtime", base, log_name))
+                    display = xwayland_display(sway.run, xdotool)
                 if display is None:
                     raise RuntimeError("sway started Xwayland but no display answered with the headless geometry")
-                print("Xwayland display:", display, flush=True)
+                print(f"Xwayland display: {display}"
+                      + (f" (shard {index + 1}/{shards})" if shards > 1 else ""), flush=True)
                 BATCH = {"scratch": scratch_dir, "sway": sway, "display": display,
                          "xdotool": xdotool, "identify": identify, "xclip": xclip}
                 try:
@@ -1975,8 +2122,23 @@ def run_all(args) -> int:
                             one.dest = str(pathlib.Path(one.out) / "vault-portal-dest")
                         elif scenario == "theme-portal":
                             one.dest = str(pathlib.Path(one.out) / "theme-dest")
-                        print(f"=== scenario {i}/{len(names)}: {scenario} ===", flush=True)
-                        run_capture(one)
+                        print(f"=== scenario {i}/{len(names)}: {scenario}"
+                              + (f" (shard {index + 1}/{shards})" if shards > 1 else "")
+                              + " ===", flush=True)
+                        CURRENT_SCENARIO = scenario
+                        SCENARIO_DEADLINE = time.monotonic() + SCENARIO_BUDGET
+                        started = time.monotonic()
+                        try:
+                            run_capture(one)
+                        except Exception as error:
+                            raise RuntimeError(
+                                f"scenario {scenario!r} failed after "
+                                f"{time.monotonic() - started:.1f} s: {error}") from error
+                        finally:
+                            CURRENT_SCENARIO = None
+                            SCENARIO_DEADLINE = None
+                        print(f"=== scenario {scenario} done in "
+                              f"{time.monotonic() - started:.1f} s ===", flush=True)
                 finally:
                     BATCH = None
         finally:
@@ -1991,12 +2153,21 @@ def main() -> int:
     parser.add_argument("--app", default=str(ROOT / "target/debug/regolith"))
     parser.add_argument("--scenario", default="appearance-all", choices=sorted(SCENARIOS))
     parser.add_argument("--all", action="store_true",
-                        help="run every scenario in one sway session instead of one process each")
+                        help="run every scenario in one sway session instead of one process each "
+                             "(with --shards, in N parallel sway sessions)")
     parser.add_argument("--scenarios", default=None,
                         help="comma-separated scenario names for --all (default: all scenarios)")
     parser.add_argument("--settle", type=float, default=1.0)
     parser.add_argument("--pace", type=float, default=1.0,
                         help="scale interaction sleeps; batch runs use 0.25")
+    parser.add_argument("--shards", type=int, default=1,
+                        help="split --all into N parallel processes, each with its own sway "
+                             "seat and a disjoint slice of the scenarios (D221)")
+    parser.add_argument("--shard", type=int, default=0,
+                        help="which of --shards this process is, 0-based")
+    parser.add_argument("--scenario-budget", type=float, default=240.0,
+                        help="seconds a single scenario may run before it fails by name "
+                             "(default: 240)")
     parser.add_argument("--pdfium", default=os.environ.get("REGOLITH_PDFIUM"),
                         help="path to libpdfium.so; also seeds the saved PDF tab")
     parser.add_argument("--portal", action="store_true",
@@ -2004,6 +2175,9 @@ def main() -> int:
     parser.add_argument("--dest", default=None,
                         help=f"folder for the print scenario's PDF (default: {TMP_ROOT}/print-dest)")
     args = parser.parse_args()
+    if not args.all and (args.shards != 1 or args.shard != 0):
+        print("x11_capture: --shards/--shard only apply to --all", file=sys.stderr)
+        return 2
     try:
         if args.all:
             run_all(args)

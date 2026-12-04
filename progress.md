@@ -27,6 +27,18 @@
 
 **Session audit status (updated as work lands; this list is the live truth, not the sections below):**
 
+- 2026-12-04 CONFIRMED: the 40-minute gate was not hung; killing `cargo xtask verify` killed only cargo and left
+  `target/debug/xtask` running its tree. Fixed (D221): every step runs in its own process group with
+  `PR_SET_PDEATHSIG`, and xtask's SIGTERM/SIGINT/SIGHUP handler SIGTERMs the active group, waits 2 s, SIGKILLs
+  it and exits. Killing a real `verify --headless` mid-build left no cargo, rustc or xtask process.
+- 2026-12-04 CONFIRMED: the XTEST suite was 1279 s of the 1530 s warm gate because 70 scenarios ran serially.
+  It now runs as four parallel shards with a claimed display each and cost-balanced slices: **368 s**, all 74
+  assertions pass (`Logs/20261204-112400`). Round-robin shards measured 450 s; the balance came from dealing
+  scenarios longest-first by action count (r = 0.97 with time). A scenario now fails by name after its 240 s
+  budget instead of leaving the gate silent.
+- 2026-12-04 OPEN: a cold gate still compiles three feature graphs (~15 min); the ~1 s startup `list_files` on
+  118k files; a focused-window frame-rate run on the owner's KDE session; Windows parity for D220.
+
 - 2026-12-03 CONFIRMED: the previous session left three untracked, non-working files from Phase 2:
   `scripts/inventory_buttons.py`, `scripts/test_inventory_buttons.py` and an acceptance test misnamed
   `req_vis_5_*`. The inventory read a `fixtures/button_inventory.json` that does not exist, its Python
