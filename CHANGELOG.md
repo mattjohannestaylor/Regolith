@@ -6,6 +6,26 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D238 (agent, 2026-12-04: `PROGRESS.md` item 7, the remaining surfaces): the diagram,
+  canvas and image-editor toolbars, the attachment actions, the split pane and the lists that only
+  drew text now announce a role, a name and, where they have one, their state.
+  - **Diagram and canvas**: export SVG/PNG, save scene, add node/edge, delete node, direction, edit
+    source, apply source, rename, add card/link/delete card and every diagram node are `Button`s. A
+    node is named by its own text; the canvas link button is named by the label its state shows.
+  - **Image editor and attachments**: the shared button helper names every tool and action from its
+    visible label; Edit image and Extract text (OCR) are named buttons.
+  - **Split pane**: the other pane's tab row is a `Tab` with `aria_selected`, Close split is a
+    `Button` and the other pane is a `Group` named from the new catalog string `pane.other`.
+  - **Lists**: context-menu rows and PDF tool-dropdown rows are `MenuItem`s named by their text; graph
+    roster rows, PDF outline items, annotation removal and PDF form-set rows are `Button`s; overlay
+    search rows are `ListItem`s named by their label with `aria_selected` on the chosen row.
+  - **Why no new scenario**: the XTEST suite already clicks these controls by id through the existing
+    scenarios, so their rectangles, log markers and colours are unchanged; this slice adds metadata
+    only. The catalog gained `pane.other`.
+  - **Evidence**: `cargo check -p regolith-markdown-app-ui --features window` clean; app-ui
+    acceptance `156 + 118 passed, 0 failed`; real-window suite `75 passed; 0 failed`
+    (`Logs/20261204-202542`).
+
 - Decision D237 (agent, 2026-12-04: `PROGRESS.md` item 7, the toolbar controls): the tab strip,
   formatting bar, conflict bar, graph controls and PDF toolbar now announce a role, a name and
   their state.

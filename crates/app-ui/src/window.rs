@@ -3026,6 +3026,8 @@ impl RootView {
             column = column.child(
                 div()
                     .id(format!("context-item-{i}"))
+                    .role(Role::MenuItem)
+                    .aria_label(log_text.clone())
                     .px(px(10.))
                     .py(px(4.))
                     .cursor_pointer()
@@ -5070,6 +5072,8 @@ impl RootView {
                 view = view.child(
                     div()
                         .id("attachment-edit-image")
+                        .role(Role::Button)
+                        .aria_label(self.msg("image.edit"))
                         .px(px(10.))
                         .py(px(4.))
                         .border_1()
@@ -5085,6 +5089,8 @@ impl RootView {
                 view = view.child(
                     div()
                         .id("attachment-extract-text")
+                        .role(Role::Button)
+                        .aria_label(self.msg("ocr.extract"))
                         .px(px(10.))
                         .py(px(4.))
                         .border_1()
@@ -5914,6 +5920,8 @@ impl RootView {
                 .child(
                     div()
                         .id("diagram-export-svg")
+                        .role(Role::Button)
+                        .aria_label(self.msg("diagram.export_svg"))
                         .px(px(8.))
                         .py(px(3.))
                         .border_1()
@@ -5927,6 +5935,8 @@ impl RootView {
                 .child(
                     div()
                         .id("diagram-export-png")
+                        .role(Role::Button)
+                        .aria_label(self.msg("diagram.export_png"))
                         .px(px(8.))
                         .py(px(3.))
                         .border_1()
@@ -5940,6 +5950,8 @@ impl RootView {
                 .child(
                     div()
                         .id("diagram-save-scene")
+                        .role(Role::Button)
+                        .aria_label(self.msg("diagram.save_scene"))
                         .px(px(8.))
                         .py(px(3.))
                         .border_1()
@@ -6059,6 +6071,8 @@ impl RootView {
             .child(
                 div()
                     .id("diagram-export-svg")
+                    .role(Role::Button)
+                    .aria_label(self.msg("diagram.export_svg"))
                     .px(px(8.))
                     .py(px(3.))
                     .border_1()
@@ -6072,6 +6086,8 @@ impl RootView {
             .child(
                 div()
                     .id("diagram-export-png")
+                    .role(Role::Button)
+                    .aria_label(self.msg("diagram.export_png"))
                     .px(px(8.))
                     .py(px(3.))
                     .border_1()
@@ -6088,6 +6104,8 @@ impl RootView {
                 .child(
                     div()
                         .id("diagram-add-node")
+                        .role(Role::Button)
+                        .aria_label(self.msg("diagram.add_node"))
                         .px(px(8.))
                         .py(px(3.))
                         .border_1()
@@ -6113,6 +6131,8 @@ impl RootView {
                 .child(
                     div()
                         .id("diagram-add-edge")
+                        .role(Role::Button)
+                        .aria_label(self.msg("diagram.add_edge"))
                         .px(px(8.))
                         .py(px(3.))
                         .border_1()
@@ -6144,6 +6164,8 @@ impl RootView {
                 .child(
                     div()
                         .id("diagram-delete-node")
+                        .role(Role::Button)
+                        .aria_label(self.msg("diagram.delete_node"))
                         .px(px(8.))
                         .py(px(3.))
                         .border_1()
@@ -6161,6 +6183,8 @@ impl RootView {
                 .child(
                     div()
                         .id("diagram-direction")
+                        .role(Role::Button)
+                        .aria_label(self.msg("diagram.direction_lr"))
                         .px(px(8.))
                         .py(px(3.))
                         .border_1()
@@ -6179,6 +6203,8 @@ impl RootView {
                 .child(
                     div()
                         .id("diagram-source")
+                        .role(Role::Button)
+                        .aria_label(self.msg("diagram.edit_source"))
                         .px(px(8.))
                         .py(px(3.))
                         .border_1()
@@ -6192,6 +6218,8 @@ impl RootView {
                 .child(
                     div()
                         .id("diagram-properties")
+                        .role(Role::Button)
+                        .aria_label(self.msg("diagram.properties"))
                         .px(px(8.))
                         .py(px(3.))
                         .border_1()
@@ -6251,6 +6279,8 @@ impl RootView {
             board = board.child(
                 div()
                     .id(SharedString::from(format!("diagram-node-{id}")))
+                    .role(Role::Button)
+                    .aria_label(label.clone())
                     .absolute()
                     .left(px(x))
                     .top(px(y))
@@ -6300,6 +6330,8 @@ impl RootView {
                     .child(
                         div()
                             .id("diagram-source-apply")
+                            .role(Role::Button)
+                            .aria_label(self.msg("diagram.apply_source"))
                             .px(px(8.))
                             .py(px(2.))
                             .border_1()
@@ -6328,6 +6360,8 @@ impl RootView {
                     .child(
                         div()
                             .id("diagram-rename")
+                            .role(Role::Button)
+                            .aria_label(self.msg("diagram.rename"))
                             .px(px(8.))
                             .py(px(2.))
                             .border_1()
@@ -6516,6 +6550,8 @@ impl RootView {
                     .child(
                         div()
                             .id("canvas-add")
+                            .role(Role::Button)
+                            .aria_label(self.msg("canvas.add_card"))
                             .px(px(10.))
                             .py(px(4.))
                             .border_1()
@@ -6527,6 +6563,12 @@ impl RootView {
                     .child(
                         div()
                             .id("canvas-link")
+                            .role(Role::Button)
+                            .aria_label(if linking {
+                                self.msg("canvas.link_pick_target")
+                            } else {
+                                self.msg("canvas.link")
+                            })
                             .px(px(10.))
                             .py(px(4.))
                             .border_1()
@@ -6542,6 +6584,8 @@ impl RootView {
                     .child(
                         div()
                             .id("canvas-delete")
+                            .role(Role::Button)
+                            .aria_label(self.msg("canvas.delete_card"))
                             .px(px(10.))
                             .py(px(4.))
                             .border_1()
@@ -7172,6 +7216,8 @@ impl RootView {
         let button = |id: &'static str, label: String, action: ImageAction| {
             div()
                 .id(id)
+                .role(Role::Button)
+                .aria_label(label.clone())
                 .px(px(8.))
                 .py(px(3.))
                 .border_1()
@@ -8487,6 +8533,7 @@ impl RootView {
         let controls = self.local_controls(view, cx);
         let filters_button = div()
             .id("graph-filters")
+            .role(Role::Button)
             .px(px(10.))
             .py(px(2.))
             .border_1()
@@ -8977,6 +9024,8 @@ impl RootView {
                 let neighbors = row.neighbors.join(", ");
                 div()
                     .id(("graph-row", i))
+                    .role(Role::Button)
+                    .aria_label(row.label.clone())
                     .flex()
                     .flex_row()
                     .items_center()
@@ -9911,6 +9960,8 @@ impl RootView {
     ) -> AnyElement {
         div()
             .id(id)
+            .role(Role::MenuItem)
+            .aria_label(label.clone())
             .px(px(10.))
             .py(px(5.))
             .cursor_pointer()
@@ -10709,6 +10760,8 @@ impl RootView {
                         .child(
                             div()
                                 .id(SharedString::from(format!("pdf-form-set-{name}")))
+                                .role(Role::Button)
+                                .aria_label(set_label.clone())
                                 .cursor_pointer()
                                 .px(px(6.))
                                 .border_1()
@@ -10924,16 +10977,19 @@ impl RootView {
                     }
                     for (i, item) in items.into_iter().enumerate() {
                         let page = item.page;
+                        let item_label = format!("{}  p.{}", item.title, page);
                         panel = panel.child(
                             div()
                                 .id(("pdf-outline-item", i))
+                                .role(Role::Button)
+                                .aria_label(item_label.clone())
                                 .pl(px(f32::from(item.depth) * 12.0))
                                 .py(px(2.))
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                                     this.pdf_goto_page(page, cx);
                                 }))
-                                .child(format!("{}  p.{}", item.title, page)),
+                                .child(item_label),
                         );
                     }
                     for (i, annotation) in pane.annotations.iter().enumerate() {
@@ -10951,6 +11007,8 @@ impl RootView {
                                 .child(
                                     div()
                                         .id(("pdf-annotation-remove", i))
+                                        .role(Role::Button)
+                                        .aria_label(remove_label.clone())
                                         .cursor_pointer()
                                         .on_click(cx.listener(
                                             move |this, _: &ClickEvent, _window, cx| {
@@ -11776,6 +11834,9 @@ impl RootView {
             list = list.child(
                 div()
                     .id(("overlay-row", i))
+                    .role(Role::ListItem)
+                    .aria_label(label.clone())
+                    .aria_selected(i == state.selected)
                     .px(px(8.))
                     .py(px(2.))
                     .cursor_pointer()
@@ -12364,6 +12425,7 @@ impl RootView {
         Some(
             div()
                 .id("close-split")
+                .role(Role::Button)
                 .flex_shrink_0()
                 .px(px(6.))
                 .cursor_pointer()
@@ -12479,6 +12541,9 @@ impl RootView {
                 };
                 div()
                     .id(("pane-other-tab", i))
+                    .role(Role::Tab)
+                    .aria_label(label.clone())
+                    .aria_selected(id == active.id)
                     .px(px(8.))
                     .py(px(2.))
                     .cursor_pointer()
@@ -12524,6 +12589,8 @@ impl RootView {
         Some(
             div()
                 .id("pane-other")
+                .role(Role::Group)
+                .aria_label(self.msg("pane.other"))
                 .flex()
                 .flex_col()
                 .overflow_hidden()

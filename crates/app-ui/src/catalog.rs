@@ -154,6 +154,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("tab.new", "New tab"),
     ("tab.new_mark", "+"),
     ("pane.close_split", "Close split"),
+    ("pane.other", "Other pane"),
     ("print.failed", "Printing failed: {reason}"),
     ("print.prompt", "Choose a folder for the PDF"),
     ("print.saved", "Saved the PDF to {path}"),
