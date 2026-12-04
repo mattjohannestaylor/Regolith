@@ -2036,8 +2036,8 @@ fn settings_editor_and_lower_controls_are_reachable() {
         &[
             "autosave 2000 ms",
             "autosave 15000 ms",
-            "trash retention 1 hour",
-            "trash retention 30 days",
+            "trash retention 7 days",
+            "trash retention 1 year",
         ],
         &[
             "settings-open.png",

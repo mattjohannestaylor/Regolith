@@ -714,11 +714,13 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=autosave-set",
         "click:405,529=autosave-15000",
         "wait:1=autosave-set-2",
-        "wheel:700,500,10=settings-scrolled",
+        # The Help section makes the page taller; scroll to the clamped bottom, where the last three
+        # retention rows stay at fixed positions (y 168, 211 and 254).
+        "wheel:700,500,15=settings-scrolled",
         "wait:1=lower-settings",
-        "click:405,481=retention-1-hour",
+        "click:405,168=retention-7-days",
         "wait:1=retention-set",
-        "click:405,602=retention-30-days",
+        "click:405,254=retention-1-year",
         "wait:1=retention-set-2",
     ],
     # GUI audit: keyboard commands with no prior real-window evidence.
