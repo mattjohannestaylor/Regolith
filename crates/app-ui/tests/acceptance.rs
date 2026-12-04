@@ -3627,8 +3627,17 @@ fn req_vlt_16_an_ordinary_file_link_opens_a_markdown_note_on_disk() {
 // ---- key bindings and the formatting bar (items 2 and 4) -----------------------------------------------
 
 fn window_source() -> String {
-    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/window.rs"))
-        .expect("window source")
+    // `window` is a module: its head file plus the capture child (D245). Static scans that look for
+    // a function or a forbidden call must see both, not just the head file.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut source = std::fs::read_to_string(root.join("window.rs")).expect("window source");
+    let capture = root.join("window/capture.rs");
+    if capture.is_file() {
+        source.push_str(
+            &std::fs::read_to_string(&capture).expect("window capture source"),
+        );
+    }
+    source
 }
 
 #[test]
