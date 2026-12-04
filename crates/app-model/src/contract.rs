@@ -375,6 +375,10 @@ pub struct Theme {
     pub type_scale: Vec<f32>,
     /// The spacing scale in logical pixels, smallest to largest, at least five steps.
     pub spacing_scale: Vec<f32>,
+    /// The corner radius in logical pixels for controls and surfaces (0 is square).
+    pub radius: f32,
+    /// Semantic motion durations in milliseconds: fast, normal, slow (ascending).
+    pub motion_ms: Vec<f32>,
     /// The code theme name for syntax highlighting.
     pub code_theme: String,
 }

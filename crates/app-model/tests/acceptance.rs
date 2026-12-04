@@ -694,6 +694,39 @@ fn req_set_2_a_theme_is_read_from_its_token_file() {
 }
 
 #[test]
+fn req_set_2_radius_and_motion_are_tokens_and_a_bad_scale_is_refused() {
+    // D233: radius and motion live in the same token file as colour, type and spacing, above the
+    // `[colors]` table like the scales.
+    let with = |keys: &str| PAPER.replace("\n[colors]\n", &format!("\n{keys}\n[colors]\n"));
+    let t = theme_from_toml(&with("radius = 6.0\nmotion_ms = [100.0, 150.0, 250.0]"))
+        .expect("parse radius and motion");
+    assert_eq!(t.radius, 6.0);
+    assert_eq!(t.motion_ms, vec![100.0, 150.0, 250.0]);
+    assert!(validate_theme(&t).is_empty());
+    assert_eq!(theme_from_toml(&theme_to_toml(&t)).expect("round trip"), t);
+
+    // A file that predates the keys keeps the shipped defaults instead of becoming invalid.
+    let old = theme_from_toml(PAPER).expect("parse an old file");
+    assert_eq!(old.radius, 2.0, "the shipped radius is a crisp 2 px");
+    assert_eq!(old.motion_ms, vec![120.0, 180.0, 280.0]);
+
+    // A negative radius and a motion list that is not ascending are refused, not silently drawn.
+    for (label, bad) in [
+        ("radius", with("radius = -2.0")),
+        ("motion", with("motion_ms = [300.0, 100.0, 200.0]")),
+        ("short motion", with("motion_ms = [100.0, 200.0]")),
+    ] {
+        let theme = theme_from_toml(&bad).expect("still parses");
+        assert!(
+            validate_theme(&theme)
+                .iter()
+                .any(|p| matches!(p, ThemeProblem::BadScale(_))),
+            "{label} must be a bad scale"
+        );
+    }
+}
+
+#[test]
 fn req_set_2_the_dark_theme_is_chosen_for_every_mode_and_the_system() {
     // D213: there is no light or auto theme. The mode and the system request are kept only so old
     // settings files still parse; the one dark theme is always the answer.

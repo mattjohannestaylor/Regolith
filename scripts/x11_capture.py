@@ -710,17 +710,17 @@ SCENARIOS: dict[str, list[str]] = {
     "settings-controls": [
         "key:ctrl+alt+s=settings-page",
         "wait:1=settings-open",
-        "click:405,441=autosave-2000",
+        "click:405,457=autosave-2000",
         "wait:1=autosave-set",
-        "click:405,493=autosave-15000",
+        "click:405,509=autosave-15000",
         "wait:1=autosave-set-2",
         # The Help section makes the page taller; scroll to the clamped bottom, where the last
-        # retention rows stay at fixed positions (radio pitch 26 px: y 221 for 7 days, 271 for 1 year).
+        # retention rows stay at fixed positions (radio pitch 25 px: y 210 for 7 days, 255 for 1 year).
         "wheel:700,500,15=settings-scrolled",
         "wait:1=lower-settings",
-        "click:405,221=retention-7-days",
+        "click:405,210=retention-7-days",
         "wait:1=retention-set",
-        "click:405,265=retention-1-year",
+        "click:405,255=retention-1-year",
         "wait:1=retention-set-2",
     ],
     # GUI audit: keyboard commands with no prior real-window evidence.

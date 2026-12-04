@@ -70,13 +70,20 @@ pub(crate) fn validate(theme: &Theme) -> Vec<ThemeProblem> {
             }
         }
     }
-    let ascending =
-        |v: &[f32]| v.len() == 5 && v.iter().all(|x| *x > 0.0) && v.windows(2).all(|w| w[0] < w[1]);
-    if !ascending(&theme.type_scale) {
+    let ascending_n = |v: &[f32], steps: usize| {
+        v.len() == steps && v.iter().all(|x| *x > 0.0) && v.windows(2).all(|w| w[0] < w[1])
+    };
+    if !ascending_n(&theme.type_scale, 5) {
         out.push(ThemeProblem::BadScale("type_scale".to_string()));
     }
-    if !ascending(&theme.spacing_scale) {
+    if !ascending_n(&theme.spacing_scale, 5) {
         out.push(ThemeProblem::BadScale("spacing_scale".to_string()));
+    }
+    if !theme.radius.is_finite() || theme.radius < 0.0 {
+        out.push(ThemeProblem::BadScale("radius".to_string()));
+    }
+    if !ascending_n(&theme.motion_ms, 3) {
+        out.push(ThemeProblem::BadScale("motion_ms".to_string()));
     }
     out
 }
@@ -118,6 +125,11 @@ fn theme(id: &str, kind: ThemeKind, colors: [&str; 10]) -> Theme {
         colors: all,
         type_scale: vec![11.0, 13.0, 15.0, 18.0, 24.0],
         spacing_scale: vec![2.0, 4.0, 8.0, 16.0, 32.0],
+        // D233: a small radius, not zero: GPUI Kit maps a zero theme radius to "everything square",
+        // including a radio's indicator, which then reads as a checkbox. Two pixels keeps Regolith's
+        // crisp corners while the indicator stays a circle.
+        radius: 2.0,
+        motion_ms: vec![120.0, 180.0, 280.0],
         code_theme: match kind {
             ThemeKind::Light => "github-light",
             ThemeKind::Dark => "github-dark",
@@ -178,6 +190,10 @@ pub(crate) fn from_toml(text: &str) -> Result<Theme, ThemeError> {
         colors: Vec::new(),
         type_scale: Vec::new(),
         spacing_scale: Vec::new(),
+        // Old token files predate these two keys; their absence means the shipped defaults, not an
+        // invalid theme.
+        radius: 2.0,
+        motion_ms: vec![120.0, 180.0, 280.0],
         code_theme: String::new(),
     };
     let mut table = String::new();
@@ -207,6 +223,9 @@ pub(crate) fn from_toml(text: &str) -> Result<Theme, ThemeError> {
                 ("", "code_theme", Value::Str(s)) => t.code_theme = s.clone(),
                 ("", "type_scale", v) => t.type_scale = floats(v)?,
                 ("", "spacing_scale", v) => t.spacing_scale = floats(v)?,
+                ("", "radius", Value::Float(f)) => t.radius = *f as f32,
+                ("", "radius", Value::Int(n)) => t.radius = *n as f32,
+                ("", "motion_ms", v) => t.motion_ms = floats(v)?,
                 ("colors", name, Value::Str(s)) => {
                     t.colors.push((name.to_string(), parse_color(s)?))
                 }
@@ -269,10 +288,12 @@ pub(crate) fn to_toml(theme: &Theme) -> String {
     for (name, values) in [
         ("type_scale", &theme.type_scale),
         ("spacing_scale", &theme.spacing_scale),
+        ("motion_ms", &theme.motion_ms),
     ] {
         let items: Vec<String> = values.iter().map(|v| v.to_string()).collect();
         out.push_str(&format!("{name} = [{}]\n", items.join(", ")));
     }
+    out.push_str(&format!("radius = {}\n", theme.radius));
     out.push_str("\n[colors]\n");
     for (name, color) in &theme.colors {
         out.push_str(&format!(

@@ -394,6 +394,8 @@ fn theme() -> Theme {
         colors,
         type_scale: vec![11.0, 13.0, 15.0, 18.0, 24.0],
         spacing_scale: vec![2.0, 4.0, 8.0, 16.0, 32.0],
+        radius: 0.0,
+        motion_ms: vec![120.0, 180.0, 280.0],
         code_theme: "x".to_string(),
     }
 }
@@ -1287,6 +1289,41 @@ fn req_set_3_window_code_has_no_hard_coded_interface_strings() {
     let found = audit_hardcoded_ui_strings(dir.path());
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].path, "crates/app-ui/src/bad.rs");
+}
+
+#[test]
+fn req_set_2_window_chrome_draws_only_theme_colours() {
+    // D233/item 6: every colour the window draws comes from the theme's tokens. Packed hex passed
+    // to `rgb`/`rgba`/`hsla` and quoted `#rrggbb`/`#rrggbbaa` strings are the two ways a literal
+    // colour can appear in `window.rs`; both are refused here so a new surface cannot bypass the
+    // theme. (Colours inside a generated document are content, not chrome, and are built from the
+    // palette as well.)
+    let path = repo_root().join("crates/app-ui/src/window.rs");
+    let source = std::fs::read_to_string(&path).expect("read window.rs");
+    let mut offenders = Vec::new();
+    for (n, line) in source.lines().enumerate() {
+        let code = line.split("//").next().unwrap_or("");
+        for marker in ["rgb(0x", "rgba(0x", "hsla(0x"] {
+            if code.contains(marker) {
+                offenders.push(format!("{}: {marker} in {:?}", n + 1, line.trim()));
+            }
+        }
+        let mut rest = code;
+        while let Some(at) = rest.find("\"#") {
+            let after = &rest[at + 2..];
+            let digits = after.chars().take_while(char::is_ascii_hexdigit).count();
+            if (digits == 6 || digits == 8) && after[digits..].starts_with('"') {
+                offenders.push(format!("{}: colour literal in {:?}", n + 1, line.trim()));
+                break;
+            }
+            rest = &after[digits..];
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "window.rs must draw theme colours:\n{}",
+        offenders.join("\n")
+    );
 }
 
 #[test]

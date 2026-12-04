@@ -19,7 +19,7 @@ use gpui::RenderImage;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, IntoElement,
     KeyBinding, KeyDownEvent, MouseMoveEvent, ParentElement, PathBuilder, PathPromptOptions,
-    Render, Role, ScrollHandle, SharedString, Styled, WeakEntity, Window, WindowBounds,
+    Pixels, Render, Role, ScrollHandle, SharedString, Styled, WeakEntity, Window, WindowBounds,
     WindowOptions, actions, canvas, div, point, prelude::*, px, rgb, rgba, size, svg,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -155,12 +155,14 @@ actions!(
 /// A starter scene built with the real editor's own model and serializer (D161). A hand-written
 /// minimal JSON object is rejected by the crate's strict `.excalidraw` reader, so the example is
 /// produced from the same types the editor loads.
-fn example_excalidraw_scene() -> String {
+fn example_excalidraw_scene(p: Palette) -> String {
     use gpui_excalidraw::core::{AppState, ElementOptions, Scene, new_rectangle, new_text};
 
+    // D233/item 6: even a generated starter document takes its ink from the theme, so no colour is
+    // written in this file. A fresh theme repaints it the same way it repaints the window.
     let options = ElementOptions {
-        stroke_color: "#1971c2".to_string(),
-        background_color: "#e7f5ff".to_string(),
+        stroke_color: format!("#{:06x}", p.accent),
+        background_color: format!("#{:06x}", p.surface),
         stroke_width: 2.0,
         ..ElementOptions::default()
     };
@@ -243,6 +245,50 @@ struct Palette {
     info: u32,
     /// The focus ring: cream, so it is never confused with the red accent.
     focus: u32,
+}
+
+/// D233: the theme's type, spacing, radius and motion, derived from the token file. One place draws
+/// the window's decisions; `sync_kit_theme` maps the same values into GPUI Kit so its components and
+/// the hand-built surfaces share one scale.
+#[derive(Clone, Copy)]
+struct UiMetrics {
+    type_scale: [f32; 5],
+    spacing: [f32; 5],
+    radius: f32,
+    motion_ms: [u64; 3],
+}
+
+impl UiMetrics {
+    fn from_theme(theme: &Theme) -> Self {
+        let mut type_scale = [11.0, 13.0, 15.0, 18.0, 24.0];
+        let mut spacing = [2.0, 4.0, 8.0, 16.0, 32.0];
+        let mut motion_ms = [120, 180, 280];
+        for (slot, value) in type_scale.iter_mut().zip(theme.type_scale.iter()) {
+            *slot = *value;
+        }
+        for (slot, value) in spacing.iter_mut().zip(theme.spacing_scale.iter()) {
+            *slot = *value;
+        }
+        for (slot, value) in motion_ms.iter_mut().zip(theme.motion_ms.iter()) {
+            *slot = *value as u64;
+        }
+        Self {
+            type_scale,
+            spacing,
+            radius: theme.radius,
+            motion_ms,
+        }
+    }
+
+    /// A font size from the theme's five-step type scale (0 is smallest).
+    fn text(&self, step: usize) -> Pixels {
+        px(self.type_scale[step.min(4)])
+    }
+
+    /// A length from the theme's five-step spacing scale (0 is smallest).
+    fn space(&self, step: usize) -> Pixels {
+        px(self.spacing[step.min(4)])
+    }
 }
 
 /// The label a formatting icon shows on hover (D192). Symbols live on the row; the full name is
@@ -353,6 +399,7 @@ fn token(theme: &Theme, name: &str) -> u32 {
 struct KitActionStyle {
     palette: Palette,
     pad: (f32, f32),
+    radius: f32,
 }
 
 fn kit_action_button(
@@ -377,7 +424,7 @@ fn kit_action_button(
                 .hover(rgb(p.accent_fill).into())
                 .active(rgb(p.accent_fill).into()),
         )
-        .rounded(ButtonRounded::None)
+        .rounded(ButtonRounded::Size(px(style.radius)))
         .px(px(pad.0))
         .py(px(pad.1))
         .on_hover(on_hover)
@@ -399,6 +446,7 @@ fn kit_header_button(
     selected: bool,
     accent: bool,
     p: Palette,
+    radius: f32,
     cx: &App,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -422,7 +470,7 @@ fn kit_header_button(
                 )
                 .active(rgb(p.accent_fill).into()),
         )
-        .rounded(ButtonRounded::None)
+        .rounded(ButtonRounded::Size(px(radius)))
         .px(px(10.))
         .py(px(2.))
         .on_click(on_click)
@@ -454,10 +502,10 @@ fn kit_radio_row(
     row
 }
 
-/// D209/A.3: map Regolith's palette into GPUI Kit's semantic theme, so every kit component draws in the
-/// application's colours instead of the library's defaults. Only the tokens the app actually has are set;
-/// the rest keep the kit defaults.
-fn sync_kit_theme(cx: &mut App, p: Palette) {
+/// D209/A.3, D233: map Regolith's palette and metrics into GPUI Kit's semantic theme, so every kit
+/// component draws in the application's colours, type, radius and motion instead of the library's
+/// defaults. Only the tokens the app actually has are set; the rest keep the kit defaults.
+fn sync_kit_theme(cx: &mut App, theme_of_app: &Theme, p: Palette) {
     use gpui_kit::component::Theme as KitTheme;
     // The headless screenshot harness does not run the application's startup, so the kit global may
     // not exist. The app's colours are still applied by the window itself; a kit component simply
@@ -503,25 +551,35 @@ fn sync_kit_theme(cx: &mut App, p: Palette) {
         // The app's one font, registered before the first window (D125, D181).
         theme.font_family = "CommitMono".into();
         theme.mono_font_family = "CommitMono".into();
+        // D233: type, radius and motion come from the same token file as the colours.
+        let metrics = UiMetrics::from_theme(theme_of_app);
+        theme.font_size = metrics.text(2);
+        theme.radius = px(metrics.radius);
+        theme.radius_lg = px(metrics.radius * 2.0);
+        theme.mono_font_size = metrics.text(1);
+        theme.motion.duration_fast = Duration::from_millis(metrics.motion_ms[0]);
+        theme.motion.duration_normal = Duration::from_millis(metrics.motion_ms[1]);
+        theme.motion.duration_slow = Duration::from_millis(metrics.motion_ms[2]);
     });
 }
 
 fn palette_of(theme: &Theme) -> Palette {
     let background = token(theme, "background");
+    let text = token(theme, "text");
     let accent = token(theme, "accent");
-    // D213: filled actions use a deep tint of the brand, not the bright red at full strength. The
-    // foreground is whichever of the SVG cream and the near-black ground reads better on it, so a
-    // custom accent cannot produce unreadable button text.
+    // D213/D233: filled actions use a deep tint of the brand, not the bright red at full strength.
+    // The foreground is whichever of the theme's own text and background reads better on it, so a
+    // custom accent cannot produce unreadable button text and no colour is written here.
     let accent_fill = mix(accent, background, 0.6);
-    let on_accent = if contrast(0xff_f2_e8, accent_fill) >= contrast(0x07_02_03, accent_fill) {
-        0xff_f2_e8
+    let on_accent = if contrast(text, accent_fill) >= contrast(background, accent_fill) {
+        text
     } else {
-        0x07_02_03
+        background
     };
     Palette {
         background,
         surface: token(theme, "surface"),
-        text: token(theme, "text"),
+        text,
         muted: token(theme, "text-muted"),
         accent,
         border: token(theme, "border"),
@@ -1570,7 +1628,8 @@ impl RootView {
         let theme_id = theme.id.clone();
         self.dark = true;
         self.palette = palette;
-        sync_kit_theme(cx, palette);
+        self.metrics = UiMetrics::from_theme(&theme);
+        sync_kit_theme(cx, &theme, palette);
         self.markdown_style = style.clone();
         self.blocks.borrow_mut().set_theme(
             &theme_id,
@@ -1960,6 +2019,8 @@ struct RootView {
     markdown_style: regolith_markdown_editor_engine::SyntaxStyle,
     collapsed: BTreeSet<Vec<usize>>,
     palette: Palette,
+    /// D233: the theme's type, spacing, radius and motion, read from the token file.
+    metrics: UiMetrics,
     catalog: Catalog,
     status: String,
     log: Arc<AppLog>,
@@ -3111,7 +3172,7 @@ impl RootView {
                     ("diagram.menu_excalidraw", |t, w, c| {
                         t.open_diagram_tab(
                             DiagramDoc::Excalidraw,
-                            example_excalidraw_scene(),
+                            example_excalidraw_scene(t.palette),
                             None,
                             w,
                             c,
@@ -3431,6 +3492,7 @@ impl RootView {
                 };
                 let title = div()
                     .id(("tab-title", i))
+                    .flex_shrink_0()
                     .px(px(8.))
                     .py(px(2.))
                     .cursor_pointer()
@@ -3448,6 +3510,7 @@ impl RootView {
                     .child(label);
                 let close = div()
                     .id(("tab-close", i))
+                    .flex_shrink_0()
                     .px(px(4.))
                     .cursor_pointer()
                     .aria_label(close_label.clone())
@@ -3459,6 +3522,7 @@ impl RootView {
                 div()
                     .id(("tab", i))
                     .flex()
+                    .flex_shrink_0()
                     .flex_row()
                     .items_center()
                     .border_1()
@@ -3472,6 +3536,7 @@ impl RootView {
             .collect();
         let new_button = div()
             .id("tab-new")
+            .flex_shrink_0()
             .px(px(8.))
             .py(px(2.))
             .cursor_pointer()
@@ -3538,7 +3603,7 @@ impl RootView {
         // dark theme is placed first by `available_themes` and wins.
         let theme = themes.first().cloned().expect("the theme ships");
         let palette = palette_of(&theme);
-        sync_kit_theme(cx, palette);
+        sync_kit_theme(cx, &theme, palette);
         let placeholder = lookup(&catalog, "editor.placeholder")
             .unwrap_or("")
             .to_string();
@@ -3661,6 +3726,7 @@ impl RootView {
             placeholder,
             collapsed: BTreeSet::new(),
             palette,
+            metrics: UiMetrics::from_theme(&theme),
             catalog,
             status: String::new(),
             log,
@@ -4019,11 +4085,15 @@ impl RootView {
             .flex_1()
             .h_full()
             .overflow_y_scroll()
-            .p_6()
+            .p(self.metrics.space(4))
             .flex()
             .flex_col()
-            .gap_4()
-            .child(div().text_size(px(22.)).child(self.msg("settings.title")));
+            .gap(self.metrics.space(3))
+            .child(
+                div()
+                    .text_size(self.metrics.text(4))
+                    .child(self.msg("settings.title")),
+            );
 
         // D232: the Settings page is on the shared component seam. The group is GPUI Kit's
         // `GroupBox`; its actions are `kit_action_button`; the exclusive rows below are
@@ -4043,7 +4113,7 @@ impl RootView {
             .outline()
             .title(
                 div()
-                    .text_size(px(16.))
+                    .text_size(self.metrics.text(3))
                     .text_color(rgb(p.text))
                     .child(self.msg("appearance.title")),
             )
@@ -4051,19 +4121,20 @@ impl RootView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_2()
+                    .gap(self.metrics.space(2))
                     .child(div().text_color(rgb(p.text)).child(summary))
                     .child(
                         div()
                             .flex()
                             .flex_row()
-                            .gap_2()
+                            .gap(self.metrics.space(2))
                             .child(kit_action_button(
                                 "settings-load-theme",
                                 self.msg("settings.load_theme"),
                                 KitActionStyle {
                                     palette: p,
                                     pad: (10., 4.),
+                                    radius: self.metrics.radius,
                                 },
                                 cx,
                                 load_hover,
@@ -4078,6 +4149,7 @@ impl RootView {
                                 KitActionStyle {
                                     palette: p,
                                     pad: (10., 4.),
+                                    radius: self.metrics.radius,
                                 },
                                 cx,
                                 reset_hover,
@@ -4088,9 +4160,9 @@ impl RootView {
             );
         page = page.child(appearance);
 
-        let mut editor_section = div().flex().flex_col().gap_2().child(
+        let mut editor_section = div().flex().flex_col().gap(self.metrics.space(2)).child(
             div()
-                .text_size(px(16.))
+                .text_size(self.metrics.text(3))
                 .child(self.msg("settings.editor_section")),
         );
         for (i, ms) in [500u64, 2000, 5000, 15_000].into_iter().enumerate() {
@@ -4130,15 +4202,15 @@ impl RootView {
         let mut vault_section = div()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(self.metrics.space(1))
             .child(
                 div()
-                    .text_size(px(16.))
+                    .text_size(self.metrics.text(3))
                     .child(self.msg("settings.vault_section")),
             )
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(self.metrics.text(1))
                     .text_color(rgb(p.muted))
                     .whitespace_nowrap()
                     .text_ellipsis_middle()
@@ -4146,7 +4218,7 @@ impl RootView {
             )
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(self.metrics.text(1))
                     .text_color(rgb(p.muted))
                     .whitespace_nowrap()
                     .text_ellipsis_middle()
@@ -4154,7 +4226,7 @@ impl RootView {
             )
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_size(self.metrics.text(2))
                     .child(self.msg("settings.trash_retention")),
             );
         for (i, (secs, label)) in [
@@ -4219,16 +4291,16 @@ impl RootView {
         let mut help_section = div()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap(self.metrics.space(2))
             .child(
                 div()
-                    .text_size(px(16.))
+                    .text_size(self.metrics.text(3))
                     .child(self.msg("settings.help_section")),
             )
             .child(
                 div()
                     .max_w(px(640.))
-                    .text_size(px(13.))
+                    .text_size(self.metrics.text(1))
                     .text_color(rgb(p.muted))
                     .child(self.msg("settings.help_intro")),
             );
@@ -4243,7 +4315,7 @@ impl RootView {
             help_section = help_section.child(
                 div()
                     .max_w(px(640.))
-                    .text_size(px(13.))
+                    .text_size(self.metrics.text(1))
                     .text_color(rgb(p.text))
                     .child(self.msg(&format!("settings.help_{key}"))),
             );
@@ -4507,7 +4579,7 @@ impl RootView {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().text_size(px(18.)).child(title))
+            .child(div().text_size(self.metrics.text(3)).child(title))
             .children(selected.then(|| {
                 div()
                     .id("history-restore")
@@ -4771,7 +4843,11 @@ impl RootView {
             .flex_col()
             .gap_3()
             .p_6()
-            .child(div().text_size(px(18.)).child(self.msg("menu.trash")))
+            .child(
+                div()
+                    .text_size(self.metrics.text(3))
+                    .child(self.msg("menu.trash")),
+            )
             .child(
                 div()
                     .id("trash-restore")
@@ -4919,7 +4995,7 @@ impl RootView {
             .items_center()
             .gap_4()
             .p_6()
-            .child(div().text_size(px(18.)).child(name.clone()))
+            .child(div().text_size(self.metrics.text(3)).child(name.clone()))
             .child(div().text_color(rgb(p.muted)).child(format!(
                 "{} bytes · attachment (not a note)",
                 att.bytes.len()
@@ -5314,7 +5390,7 @@ impl RootView {
                 .flex_col()
                 .gap_3()
                 .p_6()
-                .child(div().text_size(px(18.)).child(title))
+                .child(div().text_size(self.metrics.text(3)).child(title))
                 .child(
                     div()
                         .id(("panel-open", view as u32))
@@ -5790,7 +5866,7 @@ impl RootView {
                 .border_color(rgb(p.border))
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(self.metrics.text(2))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(self.msgf("diagram.title", &[("kind", doc.label())])),
                 );
@@ -5935,7 +6011,7 @@ impl RootView {
             .border_color(rgb(p.border))
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_size(self.metrics.text(2))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(self.msgf("diagram.title", &[("kind", doc.label())])),
             );
@@ -6501,7 +6577,11 @@ impl RootView {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(div().text_size(px(18.)).child(f.path.display().to_string()))
+                .child(
+                    div()
+                        .text_size(self.metrics.text(3))
+                        .child(f.path.display().to_string()),
+                )
                 .child(
                     div()
                         .text_color(rgb(p.muted))
@@ -6615,7 +6695,11 @@ impl RootView {
             .flex_col()
             .gap_2()
             .p_6()
-            .child(div().text_size(px(18.)).child(self.msg("ocr.title")))
+            .child(
+                div()
+                    .text_size(self.metrics.text(3))
+                    .child(self.msg("ocr.title")),
+            )
             .child(
                 div()
                     .text_color(rgb(p.muted))
@@ -7447,7 +7531,11 @@ impl RootView {
             .flex_col()
             .gap_3()
             .p_6()
-            .child(div().text_size(px(18.)).child(self.msg("menu.templates")))
+            .child(
+                div()
+                    .text_size(self.metrics.text(3))
+                    .child(self.msg("menu.templates")),
+            )
             .child(
                 div()
                     .id("template-insert")
@@ -7682,7 +7770,11 @@ impl RootView {
             .flex_col()
             .gap_3()
             .p_6()
-            .child(div().text_size(px(18.)).child(self.msg("menu.properties")));
+            .child(
+                div()
+                    .text_size(self.metrics.text(3))
+                    .child(self.msg("menu.properties")),
+            );
         if let Some(input) = state.input.as_ref() {
             detail = detail.child(
                 div()
@@ -11308,6 +11400,7 @@ impl RootView {
                     KitActionStyle {
                         palette: p,
                         pad: (8., 2.),
+                        radius: self.metrics.radius,
                     },
                     cx,
                     |_, _, _| {},
@@ -12166,6 +12259,7 @@ impl RootView {
         Some(
             div()
                 .id("close-split")
+                .flex_shrink_0()
                 .px(px(6.))
                 .cursor_pointer()
                 .aria_label(label.clone())
@@ -13338,6 +13432,7 @@ impl Render for RootView {
             graph_open,
             false,
             p,
+            self.metrics.radius,
             cx,
             cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.log.event("click", "graph button");
@@ -13636,7 +13731,7 @@ impl Render for RootView {
             .on_action(cx.listener(|this, _: &OpenExcalidraw, window, cx| {
                 this.open_diagram_tab(
                     DiagramDoc::Excalidraw,
-                    example_excalidraw_scene(),
+                    example_excalidraw_scene(this.palette),
                     None,
                     window,
                     cx,
@@ -13698,6 +13793,7 @@ impl Render for RootView {
                         self.appearance_open,
                         false,
                         p,
+                        self.metrics.radius,
                         cx,
                         cx.listener(|this, _: &ClickEvent, _window, cx| {
                             this.log.event("click", "appearance button");
@@ -13712,6 +13808,7 @@ impl Render for RootView {
                         false,
                         true,
                         p,
+                        self.metrics.radius,
                         cx,
                         cx.listener(|this, _: &ClickEvent, _window, cx| {
                             this.log.event("click", "save button");

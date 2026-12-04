@@ -6,6 +6,44 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D233 (agent, 2026-12-04: `PROGRESS.md` item 6, one theme): the token file now carries
+  radius and motion next to colour, type and spacing, and the same values reach both the hand-built
+  surfaces and GPUI Kit.
+  - **Tokens**: `app_model::Theme` gains `radius` (logical pixels) and `motion_ms` (fast, normal,
+    slow, milliseconds). `validate` refuses a negative radius and a motion list that is not three
+    positive ascending values; the type and spacing checks share the same `ascending_n` helper.
+    A token file that predates the keys keeps the shipped defaults (`radius = 2.0`,
+    `motion_ms = [120, 180, 280]`), and `theme_to_toml` writes both, so load/edit/save is a round
+    trip. Acceptance test:
+    `req_set_2_radius_and_motion_are_tokens_and_a_bad_scale_is_refused`.
+  - **Why 2 px, not 0**: GPUI Kit maps a zero theme radius to `radius_full() == 0`, which turns a
+    radio's indicator into a square. Two pixels keeps Regolith's crisp corners while the indicator
+    stays a circle; the appearance group and kit buttons use `ButtonRounded::Size(px(radius))`.
+  - **One mapping**: `UiMetrics` holds the theme's type scale, spacing scale, radius and motion and
+    is stored on `RootView` (`text(step)`, `space(step)`); `apply_current_theme` refreshes it after a
+    theme is loaded. `sync_kit_theme` maps the same values into kit: base font size is type step 2
+    (15 px), mono size step 1 (13 px), `radius`, `radius_lg = 2 × radius`, and the three motion
+    durations. The Settings title, sections, help text and gaps now come from the scale.
+  - **No literal chrome colours**: `palette_of` no longer contains the cream/near-black literals for
+    a filled action's foreground. `on_accent` is whichever of the theme's own text and background
+    contrasts more with the accent fill, so a custom accent cannot make button text unreadable.
+    `req_set_2_window_chrome_draws_only_theme_colours` scans `window.rs` for `rgb(0x`/`rgba(0x`/
+    `hsla(0x)` and quoted `#rrggbb`/`#rrggbbaa` literals and fails on any new one; the Excalidraw
+    starter scene now takes its stroke and fill from the palette too.
+  - **Tab strip**: at the theme's 15 px type the left pane's tab strip shrank a newly added tab and
+    `Close split` to nothing in the XTEST split view, so `click:620,169=close-split` missed. Tabs,
+    their title and close, the new-tab button and the close-split button are `flex_shrink_0`, so they
+    keep their measured width; `tabs-panes` logs `clicked the new tab button` and `clicked close
+    split` again.
+  - **Coordinates**: radio rows are now 25 px apart. `settings-controls` clicks autosave at y 457 and
+    509, and the bottom-clamped retention rows at y 210 (7 days) and 255 (1 year).
+  - **Evidence**: `Logs/20261204-185117` — screenshots 2/2, full XTEST `75 passed; 0 failed`
+    (204.8 s); `settings-controls` logs all four choices on the new rows and `tabs-panes` logs both
+    `clicked the new tab button` and `clicked close split`. `Logs/20261204-185541` — app-ui
+    acceptance `118 passed; 0 failed`, including the new colour guard. Captures at 1280×720 show
+    circular radio indicators, crisp 2 px corners on the group and buttons, and no clipping in the
+    Settings page, header, diagram toolbar or tab strip.
+
 - Decision D232 (agent, 2026-12-04: `PROGRESS.md` items 4 and 5, Settings and the appearance bar on
   the shared component seam): the Settings page and the window header are drawn by GPUI Kit
   components in Regolith's tokens.
