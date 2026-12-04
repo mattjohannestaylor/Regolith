@@ -17,7 +17,10 @@ search this file for `Decision D`.
   probes. `waitwin` in `scripts/x11_capture.py` now searches with `--onlyvisible` and runs
   `windowactivate --sync` plus `windowfocus --sync` on the dialog, printing `portal dialog <id>
   focused`. Verified with the theme, vault and print scenarios individually and with the whole
-  XTEST suite: 75 passed, 0 failed, `Logs/20261204-170110`. The assertions are unchanged.
+  XTEST suite: 75 passed, 0 failed, `Logs/20261204-170110`. The assertions are unchanged. The full
+  gate on this tree, `Logs/20261204-170436`, is **PASS**: 1555 passed, 4 pending stubs, 0 real
+  failures, 0 build errors; 71/71 scenarios, 75/75 assertions; XTEST 190.0 s, Wayland 15.7 s,
+  headless screenshots 15.9 s. Load average at the start was 1.2.
 
 - Decision D228 (agent, owner order 2026-12-04: run the `REGOLITH_BENCH=1` tests and record a number
   plus pass/fail against the budget each names): all six release benchmarks now pass; three budgets
