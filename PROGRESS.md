@@ -42,11 +42,6 @@ item below is being coded now or is next in line. Finished work and measurements
    density); fix the clear defects, and write the judgement calls down with capture paths and control
    ids. This is the item that was skipped: the UI was built without anyone looking at it.
 
-11. **Settings row 28.** `docs/contributor/feature_inventory.md:37` says the read-only editor view is the
-    remaining scope, but row D149 says DONE and `the_editor_reaches_the_read_only_mode_by_key`
-    (`crates/app-ui/tests/x11_capture.rs:1627`) passes. Read the code path
-    (`set_read_only` at `window.rs:1466` and `:2401`), then close the row or name what is missing.
-
 12. **One command registry.** id, label, icon, key binding, enabled predicate and handler in one place;
     the inventory and the menus derive from it instead of hand-kept tables.
 

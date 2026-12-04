@@ -34,7 +34,7 @@ is a test in `crates/app-ui/tests/x11_capture.rs` that drives the real window.
 | 25 | Tasks view | DONE | `ctrl-alt-j`, verified toggle; same panel XTEST |
 | 26 | Query row clicks | DONE | Row open + checkbox toggle; XTEST `query_rows_open_notes_and_toggle_tasks` |
 | 27 | Accessibility | PARTIAL | Query cards have list/table/status roles and announced counts (acceptance `req_qry_14_*`). Per-window IME/scale/accessibility tree and the Orca walkthrough still need the owner's desktop. |
-| 28 | Settings completeness | PARTIAL | Autosave interval and trash retention are exposed and persist. D152 withdrew the fixed speed/memory budgets, so they are no longer a promised setting. D213 removed the individual-colour and light/high-contrast controls: the app is dark only, and a token file can replace the built-in theme. The read-only editor view is the remaining scope (D149). |
+| 28 | Settings completeness | DONE | Autosave interval and trash retention are exposed and persist. D152 withdrew the fixed speed/memory budgets, so they are no longer a promised setting. D213 removed the individual-colour and light/high-contrast controls: the app is dark only, and a token file can replace the built-in theme. The read-only editor view (D149) is complete: `window.rs:1466` and `:2401` call `EditorState::set_read_only` in Reading mode, `req_ed_1_source_mode_conceals_nothing_and_reading_mode_is_read_only` proves the editor refuses edits, and XTEST `the_editor_reaches_the_read_only_mode_by_key` reaches it with `ctrl-alt-m`. |
 | 29 | Multi-window behaviour | STUB | Shared watcher/index logic is unit-tested; memory budgets, mixed-scale monitors, layout round-trip on a real desktop and `REQ-WIN-10`/`11` remain stubs. |
 | 30 | Release readiness | PARTIAL | Truthful `README.md`, `.github/workflows/ci.yml`, user/contributor docs and a passing Linux packaging checker are in place. Package installation on real package managers and a green hosted CI run are not done here. |
 | 31 | Performance/corpora/platform | PARTIAL | The six withdrawn-budget stubs became real measurement tests with no thresholds (D176). `REQ-PDF-1` is now done with generated math, CJK and 400-page fixtures (D215); `REQ-VLT-8` and the reference corpora plus macOS/Windows CI still need resources this container cannot supply. |
@@ -62,8 +62,8 @@ These are not in the original 31-item ticket. They are tracked in `PROGRESS.md` 
 
 ## Summary
 
-- **Visible, tested in the window:** 1–14, 15, 16, 18, 19, 20–26 (26 items), plus D148 output, D149–D151, D159, D160, D163 and the D164 native editor.
-- **Partially delivered:** 27, 28, 30 and the reference-corpus clauses of 31 — they need a real desktop or hosted CI. Reference renders of the PDF corpus are now in the gate (PDFium vs Poppler), and the math, CJK and large PDF fixtures are present (D215). All nine queued owner decisions are closed (D170–D178).
+- **Visible, tested in the window:** 1–14, 15, 16, 18, 19, 20–26, 28 (27 items), plus D148 output, D149–D151, D159, D160, D163 and the D164 native editor.
+- **Partially delivered:** 27, 30 and the reference-corpus clauses of 31 — they need a real desktop or hosted CI. Reference renders of the PDF corpus are now in the gate (PDFium vs Poppler), and the math, CJK and large PDF fixtures are present (D215). All nine queued owner decisions are closed (D170–D178).
 - **Not implemented:** none of 12–19 remain wholly unimplemented.
 - **Deliberately failing stubs still kept (four, not weakened):** `req_ocr_2` (accented languages only;
   English reads exactly), `req_img_4` (text annotation and Replace snapshot only), `req_vlt_8`,

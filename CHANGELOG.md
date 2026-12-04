@@ -6,6 +6,13 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Feature inventory row 28 (Settings completeness) is closed (agent, 2026-12-04): the read-only
+  editor view was its last named gap. `window.rs:1466` and `:2401` call
+  `EditorState::set_read_only` in Reading mode, the editor-core acceptance test
+  `req_ed_1_source_mode_conceals_nothing_and_reading_mode_is_read_only` proves that edits are
+  refused, and the real-window XTEST `the_editor_reaches_the_read_only_mode_by_key` reaches the mode
+  with `ctrl-alt-m`. Only rows 27, 30 and the reference-corpus clauses of 31 remain partial.
+
 - Decision D227 (agent, owner order 2026-12-04: "did we add whole library text search?" — "add it.
   update progress.md with that additional task"): whole-library text search was already implemented —
   the index searches every note's body (`crates/index/src/engine.rs:819`) and `ctrl-shift-f` calls it
