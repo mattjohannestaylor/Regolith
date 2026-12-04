@@ -1772,9 +1772,11 @@ impl RootView {
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, _: &MouseDownEvent, window, _cx| {
+                        cx.listener(move |this, ev: &MouseDownEvent, _window, _cx| {
                             this.tab_drag = Some(id);
-                            this.tab_drag_start = Some(window.mouse_position());
+                            // The press event's own position, not the last one the window recorded:
+                            // a slow frame may have coalesced the move before this press (D247).
+                            this.tab_drag_start = Some(ev.position);
                         }),
                     )
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -4610,12 +4612,15 @@ impl RootView {
     }
 
     /// The pointer was released: a tab dragged clear of the bar or the window becomes a window of its own.
-    fn finish_tab_drag(&mut self, _ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn finish_tab_drag(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.tab_drag.take() else {
             return;
         };
         let viewport = window.viewport_size();
-        let now = window.mouse_position();
+        // D247: the release event carries the pointer's position at the release. Asking the window
+        // for its last recorded position could answer with the press point when a slow frame
+        // coalesced the moves, turning a real tear-off into a plain click.
+        let now = ev.position;
         let start = self.tab_drag_start.take().unwrap_or(now);
         // A click on a tab title ends below the bar too, because the tab strip itself sits below it.
         // Tear off only when the pointer actually moved, never on a plain click (D180 audit).
