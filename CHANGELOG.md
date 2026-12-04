@@ -6,6 +6,33 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D248 (agent, 2026-12-04: the owner asked whether the work is checked for performance,
+  then for a benchmark of the real GUI doing a few edits, a few clicks and every file type): there
+  is now one, driven by the XTEST suite's own harness.
+  - **What it runs**: `scripts/gui_bench.py` types 42 characters into a real note, clicks Bold and
+    Save, and opens a rich-block note, a diagram note, a query note, the sample PDF (two toolbar
+    clicks) and an image (which opens the image editor). Each file type is restored into its tab by
+    the harness's new `tab` start-up override (`scripts/x11_capture.py`), so the benchmark never
+    depends on tree coordinates. It then reads the application's own records: every
+    `perf action ... in X ms`, every `[shape]` layout pass, and the ten-second frame summary.
+  - **What it proves**: one shape per edit (a 1.5x + 2 allowance covers the start-up shape and width
+    probes; the regression it guards against shaped 4-8 times per edit), the shape median against
+    the 16 ms keystroke budget (a debug build gets the 20x factor the other benchmarks use), no run
+    of slow frames, and the same 42 keystrokes in a 2,000-note vault costing no more than twice the
+    one-note vault — the "regenerating the whole tree on every keystroke" case.
+  - **Baseline (`Logs/20261204-220210`, dev build, 1280x720, software GL)**: rich note 50 edits,
+    56 shapes, shape median 0.5 ms; one-note vault 5.7 ms; **2,000-note vault 5.6 ms** (no vault
+    rescan); diagram and query notes 3 shapes each, build 0.3 ms; PDF and image loads and clicks all
+    under a 1.7 ms frame build; `slow 0` everywhere; rss 246-260 MB. The whole run takes 122.7 s.
+  - **Not in the gate**: it takes two minutes and its numbers are machine-dependent, so it runs on
+    demand like the other benchmarks: `REGOLITH_BENCH=1 cargo test -p regolith-markdown-app-ui
+    --features x11-capture --test gui_bench -- --nocapture`. The report is
+    `Logs/<run>/gui-bench/bench.md`; the PDF row says NOT RUN without `REGOLITH_PDFIUM`.
+  - **Evidence**: the benchmark test passed on this tree (test result 1 passed, 122.69 s; report
+    `Logs/20261204-220210/gui-bench/bench.md`); `scripts/test_gui_bench.py` (11 tests) covers the
+    parsing, the shape-count rule, the budget, the vault comparison and the NOT RUN row; clippy
+    `-D warnings` is clean on the new test.
+
 - Decision D247 (agent, 2026-12-04: `PROGRESS.md` item 14 finished, item 13 declined): the window
   is split into twelve modules and the last full gate is green.
   - **The split**: `crates/app-ui/src/window.rs` went from 14,637 lines to 5,671. The children are

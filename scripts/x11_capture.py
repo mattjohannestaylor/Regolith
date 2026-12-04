@@ -1615,6 +1615,15 @@ def run_capture_locked(args) -> dict:
             startup_layout = work_vault / ".regolith" / "state.toml"
             startup_layout.parent.mkdir(parents=True, exist_ok=True)
             startup_layout.write_text(STARTUP_LAYOUT, encoding="utf-8")
+            # A benchmark opens one file per run instead of navigating to it (D248). No normal
+            # scenario passes `tab`, so the per-scenario layouts below still win where they apply.
+            if getattr(args, "tab", None):
+                startup_layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    f'[[tab]]\npath = "{args.tab}"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
             state_dir = scratch_dir / f"state{suffix}"
             settings = state_dir / "regolith" / "settings.toml"
             settings.parent.mkdir(parents=True)

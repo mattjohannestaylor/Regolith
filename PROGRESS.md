@@ -39,5 +39,8 @@ Nothing open. Items 7–15 are closed:
   stubs, 0 real failures, 0 build errors; XTEST 206.4 s, Wayland 20.8 s.
 - Editor: one shape per edit, ~6 ms per keystroke at 10k lines in a dev build. Re-measured after the
   split on `be7314d`: 9 edits, one shape each, median 6.5 ms (max 10.6 ms); first frame 9 ms.
+- GUI benchmark (`scripts/gui_bench.py`, D248; run with `REGOLITH_BENCH=1`): 50 edits shape once
+  each, shape median 0.5 ms (rich note) / 5.7 ms (60-line note); the 2,000-note vault is 5.6 ms,
+  so typing does not rescan the vault; every file type loads, `slow 0`, 122.7 s.
 - Actions: 204 measured, median 0.1 ms, p95 3.4 ms. Gate `perf` lines on `be7314d`: frame build
   avg 0.2–2.0 ms, `slow 0` against the 16 ms budget, rss 241–271 MB.

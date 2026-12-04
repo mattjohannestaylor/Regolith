@@ -80,6 +80,25 @@ The editor's own layout cost is outside the app's frame `build` metric: `request
 whole note after `render()` returns. Set `REGOLITH_SHAPE_DEBUG=1` to make it log
 `[shape] <lines> lines in <ms> ms` per pass (D222).
 
+## Benchmarking the real window
+
+The unit benchmarks under `crates/*/tests/` time pure code; `scripts/gui_bench.py` (driven by
+`crates/app-ui/tests/gui_bench.rs`) times the shipped window. It reuses this XTEST harness to type
+into a real note, click Bold and Save, and open a rich-block note, a diagram note, a query note, the
+sample PDF and an image, then reads the app's own `perf` records: one `[shape]` per edit, the
+keystroke budget of the table, and the ten-second frame summary. The same typing is run in a
+one-note and a 2,000-note vault; the second may not cost more than twice the first, which is what a
+vault tree rebuilt on every keystroke would break. It is not part of `verify` (two minutes, and the
+numbers are machine-dependent):
+
+```
+REGOLITH_BENCH=1 cargo test -p regolith-markdown-app-ui --features x11-capture \
+    --test gui_bench -- --nocapture
+```
+
+The report is `Logs/<run>/gui-bench/bench.md`. A debug build gets the 20x keystroke-budget factor
+the other benchmarks use; the PDF row says NOT RUN without `REGOLITH_PDFIUM`.
+
 The `packaging` step runs `packaging/linux/check_packages.py`, which checks every packaging script
 against the icon generator and the licence files. It caught that `build_deb.sh` and `appimage.sh`
 were committed without their executable bit even though the script itself claimed they had it; both
