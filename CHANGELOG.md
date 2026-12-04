@@ -6,6 +6,17 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D227 (agent, owner order 2026-12-04: "did we add whole library text search?" — "add it.
+  update progress.md with that additional task"): whole-library text search was already implemented —
+  the index searches every note's body (`crates/index/src/engine.rs:819`) and `ctrl-shift-f` calls it
+  (`crates/app-ui/src/window.rs:11052`). What was missing was end-to-end proof that the wired overlay
+  searches a note other than the open one, so the new `search-vault-text` XTEST scenario types
+  `Attendees` while `blocks/Rich blocks.md` is open; that word exists only in
+  `notes/Meeting notes.md`'s body. The hit row shows that snippet and path, and the click logs
+  `ok Meeting notes.md`; `search-vault-results.png` and `search-vault-opened.png` are checked by
+  `whole_library_text_search_finds_a_body_only_word_in_another_note`. No engine or UI change was
+  needed.
+
 - Decision D226 (owner 2026-12-04: "They shouldn't exist. Remove them. Tooltips + a help page in the
   settings"): the guidance images are gone, replaced by hover labels and a Help section at the bottom
   of Settings.

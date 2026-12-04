@@ -833,6 +833,16 @@ SCENARIOS: dict[str, list[str]] = {
         "click:100,156=slash-row-clicked",
         "wait:1=block-inserted",
     ],
+    # Whole-library text search: "Attendees" is body text only in notes/Meeting notes.md, which is
+    # not the open note. Typing it must replace the empty-query list with that note as the first hit.
+    "search-vault-text": [
+        "key:ctrl+shift+f=search-open",
+        "wait:1=search-shown",
+        "type:Attendees=query-typed",
+        "wait:1=search-vault-results",
+        "click:100,156=search-vault-row",
+        "wait:1=search-vault-opened",
+    ],
     # REQ-GRPH-2: the four controls that only appear for a local graph.
     "graph-local-controls": [
         "click:1162,84=graph-open",

@@ -74,6 +74,7 @@ const SCENARIOS: &[&str] = &[
     "properties",
     "reading-mode",
     "save-button",
+    "search-vault-text",
     "settings",
     "settings-controls",
     "split",
@@ -1835,6 +1836,18 @@ fn overlay_result_rows_are_clickable() {
             "switch-row-clicked.png",
             "slash-row-clicked.png",
         ],
+    );
+}
+
+/// REQ-SRCH: search reads the whole vault, not the open note. "Attendees" is body text only in
+/// `notes/Meeting notes.md`; typing it must list that note as the hit and open it.
+#[test]
+fn whole_library_text_search_finds_a_body_only_word_in_another_note() {
+    let _turn = take_turn();
+    run_scenario(
+        "search-vault-text",
+        &["clicked Attendees", "ok Meeting notes.md"],
+        &["search-vault-results.png", "search-vault-opened.png"],
     );
 }
 
