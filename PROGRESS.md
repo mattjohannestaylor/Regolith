@@ -5,7 +5,27 @@ item below is being coded now or is next in line. Finished work and measurements
 
 ## Work queue, in order
 
-Nothing open. Items 7–15 are closed:
+### Linux release (ticket `/workspace/regolithlinuxreleaseticket.md`, plan `/workspace/regolith-linux-release-implementation.md`, 2026-12-05)
+
+The full Linux release is being implemented now, in the plan's phase order. Each phase is a
+shippable commit set that ends with a green `cargo xtask verify` gate. Nothing below is finished
+until its gate is recorded in `CHANGELOG.md` and here.
+
+- **Phase 1** — named anchors in the XTEST driver (QA-3, D249). Implemented; gate pending.
+- **Phase 2** — vault start-up, picker, recents, ignore file (VAULT-1…7, REL-1, TB-6; D250–D252). Not started.
+- **Phase 3** — CommitMono root, note-font setting, type roles, border tokens, 260 px panels (VIS-1, VIS-3, VIS-5; D253–D254). Not started.
+- **Phase 4** — one component set and the ban check (VIS-2, VIS-4, VIS-6, MENU-1, SURF-15; D255). Not started.
+- **Phase 5** — formatting toolbar: labels, borders, heading dropdown, overflow, toggles (TB-1…5; D256). Not started.
+- **Phase 6** — header merged into the menu row (HDR-1, VAULT-4; D257). Not started.
+- **Phase 7** — overlays above the layout (OVL-1; D258). Not started.
+- **Phase 8** — live-preview fixes (ED-1…8; D259). Not started.
+- **Phase 9** — right sidebar, surfaces, status bar (SURF-1…14, VIS-7; D260–D261). Not started.
+- **Phase 10** — QA: visual review on X11, reference images (QA-1, QA-2, QA-4; D262). Not started.
+- **Phase 11** — Linux release 0.4.1: packaging, AppImage and tarball (REL-2…5; D263). Not started.
+
+Previous queue, now closed:
+
+Items 7–15 are closed:
 
 - 7, 8, 9, 12, 15 — done and verified in D235–D246 (accessibility on every surface, the duplicate
   scan, the 1280×720 and 1920×1080 review, the one command registry, the pinned test clock).

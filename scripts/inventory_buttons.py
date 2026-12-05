@@ -127,7 +127,11 @@ def clicked_names(root: pathlib.Path = ROOT) -> list[str]:
     text = (root / SCENARIOS).read_text(encoding="utf-8")
     block = re.search(r'"formatting":\s*\[(.*?)\]', text, re.S)
     assert block, f"no formatting scenario in {SCENARIOS}"
-    names = re.findall(r'click(?:right)?:[0-9]+,[0-9]+=([^\s",]+)', block.group(1))
+    # D249: a click is either the old numeric form (ad-hoc runs) or an anchored one.
+    names = re.findall(
+        r'click(?:right)?:(?:[0-9]+,[0-9]+|@[a-z0-9_.-]+(?:~-?[0-9]+,-?[0-9]+)?)=([^\s",]+)',
+        block.group(1),
+    )
     assert names, f"no click actions in the formatting scenario of {SCENARIOS}"
     return names
 

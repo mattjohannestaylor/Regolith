@@ -304,7 +304,10 @@ def control_ids(root: pathlib.Path = ROOT) -> list[str]:
 
 def scenario_names(root: pathlib.Path = ROOT) -> list[str]:
     text = (root / SCENARIOS).read_text(encoding="utf-8")
-    body = text[text.index("SCENARIOS"):]
+    # Anchor on the declaration: the ANCHORS table above it is also a dict of quoted names (D249).
+    start = re.search(r"^SCENARIOS: dict", text, re.MULTILINE)
+    assert start, f"no SCENARIOS table in {SCENARIOS}"
+    body = text[start.start():]
     body = body[: body.index("\n}")]
     return re.findall(r'^\s{4}"([^"]+)":', body, re.MULTILINE)
 

@@ -33,6 +33,7 @@ import copy
 import fcntl
 import json
 import os
+import re
 import select
 import signal
 import pathlib
@@ -270,10 +271,29 @@ def sway_config() -> str:
     return "xwayland enable\noutput HEADLESS-1 mode 1280x720\n"
 
 
+# D249: `@NAME`, `@NAME~DX,DY` or (for drag) `@A>@B`. The name is looked up in ANCHORS at parse
+# time, so an unknown anchor fails before any window starts.
+ANCHOR_SPEC = re.compile(r"@([a-z0-9_.-]+)(?:~(-?\d+),(-?\d+))?")
+
+
+def anchor_point(spec: str) -> tuple[int, int]:
+    """Resolve `@NAME` or `@NAME~DX,DY` to a screen point."""
+    match = ANCHOR_SPEC.fullmatch(spec)
+    if not match:
+        raise ValueError(f"malformed anchor {spec!r}")
+    name, dx, dy = match.group(1), match.group(2), match.group(3)
+    try:
+        x, y = ANCHORS[name]
+    except KeyError:
+        raise ValueError(f"unknown anchor {name!r}") from None
+    return x + int(dx or 0), y + int(dy or 0)
+
+
 def parse_action(action: str) -> tuple:
     """Parse `click:X,Y`, `clickright:X,Y`, `drag:X1,Y1,X2,Y2`, `wheel:X,Y,N`, `key:CHORD`,
     `type:TEXT`, `wait:SECONDS`, `waitlog:MARKER|TIMEOUT`, `waitwin:NAME|TIMEOUT`,
-    `write:PATH|TEXT`.
+    `write:PATH|TEXT`, and the D249 anchored forms `click:@NAME~DX,DY`, `drag:@A>@B` and
+    `wheel:@NAME,N`.
 
     The part after the first colon is the name of the capture, so a scenario can give a
     screenshot a readable name: `click:1070,44=appearance-open`. `waitlog` waits for a marker to
@@ -311,14 +331,28 @@ def parse_action(action: str) -> tuple:
     if not sep:
         name = action.replace(":", "-").replace(",", "-")
     if verb in ("click", "clickright"):
-        x, y = (int(v) for v in payload.split(","))
+        if payload.startswith("@"):
+            x, y = anchor_point(payload)
+        else:
+            x, y = (int(v) for v in payload.split(","))
         return (verb, name, x, y)
     if verb == "drag":
-        x1, y1, x2, y2 = (int(v) for v in payload.split(","))
+        if payload.startswith("@"):
+            start, _, end = payload.partition(">")
+            if not end:
+                raise ValueError(f"drag needs @START>@END: {action!r}")
+            x1, y1 = anchor_point(start)
+            x2, y2 = anchor_point(end)
+        else:
+            x1, y1, x2, y2 = (int(v) for v in payload.split(","))
         return (verb, name, x1, y1, x2, y2)
     if verb == "wheel":
-        x, y, count = (int(v) for v in payload.split(","))
-        return (verb, name, x, y, count)
+        if payload.startswith("@"):
+            point, _, count = payload.rpartition(",")
+            x, y = anchor_point(point)
+        else:
+            x, y, count = (int(v) for v in payload.split(","))
+        return (verb, name, x, y, int(count))
     if verb in ("key", "type", "wait"):
         return (verb, name, payload)
     raise ValueError(f"unknown action {action!r}")
@@ -488,67 +522,370 @@ THEME_FILE = (
     '"focus-ring" = "#ffe0d6"\n'
 )
 
+# D249: every screen point the scenarios use, by name, at the 1280x720 harness window.
+# Measure from a capture of the named state. Comment = what is under the point.
+ANCHORS: dict[str, tuple[int, int]] = {
+    "tb.undo": (20, 127),  # format-undo (click 20,127)
+    "tb.redo": (43, 127),  # format-redo (click 43,127)
+    "tb.clear": (66, 127),  # format-clear (click 66,127)
+    "tb.bold": (90, 127),  # format-bold (click 90,127)
+    "tb.italic": (113, 127),  # format-italic (click 113,127)
+    "tb.strike": (136, 127),  # format-strike (click 136,127)
+    "tb.underline": (159, 127),  # format-underline (click 159,127)
+    "tb.highlight": (182, 127),  # format-highlight (click 182,127)
+    "tb.code": (205, 127),  # format-code (click 205,127)
+    "tb.fence": (228, 127),  # format-fence (click 228,127)
+    "tb.math": (251, 127),  # format-math (click 251,127)
+    "tb.math_block": (274, 127),  # format-math-block (click 274,127)
+    "tb.link": (297, 127),  # format-link (click 297,127)
+    "tb.wikilink": (320, 127),  # format-wikilink (click 320,127)
+    "tb.image": (343, 127),  # format-image (click 343,127)
+    "tb.footnote": (366, 127),  # format-footnote (click 366,127)
+    "tb.h1": (390, 127),  # format-h1 (click 390,127)
+    "tb.h2": (413, 127),  # format-h2 (click 413,127)
+    "tb.h3": (436, 127),  # format-h3 (click 436,127)
+    "tb.h4": (459, 127),  # format-h4 (click 459,127)
+    "tb.h5": (482, 127),  # format-h5 (click 482,127)
+    "tb.h6": (505, 127),  # format-h6 (click 505,127)
+    "tb.paragraph": (528, 127),  # format-paragraph (click 528,127)
+    "tb.bullet": (552, 127),  # format-bullet (click 552,127)
+    "tb.numbered": (575, 127),  # format-numbered (click 575,127)
+    "tb.task": (598, 127),  # format-task (click 598,127)
+    "tb.quote": (621, 127),  # format-quote (click 621,127)
+    "tb.callout": (644, 127),  # format-callout (click 644,127)
+    "tb.divider": (667, 127),  # format-divider (click 667,127)
+    "tb.indent": (690, 127),  # format-indent (click 690,127)
+    "tb.outdent": (713, 127),  # format-outdent (click 713,127)
+    "tb.table": (737, 127),  # format-table (click 737,127)
+    "tb.table_row_above": (760, 127),  # format-table-row-above (click 760,127)
+    "tb.table_row_below": (783, 127),  # format-table-row-below (click 783,127)
+    "tb.table_col_left": (806, 127),  # format-table-col-left (click 806,127)
+    "tb.table_col_right": (829, 127),  # format-table-col-right (click 829,127)
+    "tb.table_delete_row": (852, 127),  # format-table-delete-row (click 852,127)
+    "tb.table_delete_col": (875, 127),  # format-table-delete-col (click 875,127)
+    "tb.convert_table": (898, 127),  # format-convert-table (click 898,127)
+    "tb.table_move_row_up": (921, 127),  # format-table-move-row-up (click 921,127)
+    "tb.table_move_row_down": (944, 127),  # format-table-move-row-down (click 944,127)
+    "tb.table_move_col_left": (967, 127),  # format-table-move-col-left (click 967,127)
+    "tb.table_move_col_right": (990, 127),  # format-table-move-col-right (click 990,127)
+    "tb.table_align_none": (1013, 127),  # format-table-align-none (click 1013,127)
+    "tb.table_align_left": (1036, 127),  # format-table-align-left (click 1036,127)
+    "tb.table_align_center": (1059, 127),  # format-table-align-center (click 1059,127)
+    "tb.table_align_right": (1082, 127),  # format-table-align-right (click 1082,127)
+    "tb.table_sort_asc": (1105, 127),  # format-table-sort-asc (click 1105,127)
+    "tb.table_sort_desc": (1128, 127),  # format-table-sort-desc (click 1128,127)
+    "tb.table_format": (1151, 127),  # format-table-format (click 1151,127)
+    "tb.block.chart": (1175, 127),  # block-chart (click 1175,127)
+    "tb.block.query": (1198, 127),  # block-query (click 1198,127)
+    "tb.block.svg": (1221, 127),  # block-svg (click 1221,127)
+    "tb.block.html": (1244, 127),  # block-html (click 1244,127)
+    "tb.date": (1267, 127),  # format-date (click 1267,127)
+    "menu.note": (225, 41),  # menu-note (click 225,41)
+    "menurow.note.history": (288, 69),  # note-history (click 288,69)
+    "menurow.note.properties": (288, 217),  # note-properties (click 288,217)
+    "menu.settings": (372, 41),  # menu-settings (click 372,41)
+    "menurow.settings.page": (436, 69),  # settings-page (click 436,69)
+    "menu.edit": (91, 41),  # menu-edit (click 91,41)
+    "menurow.edit.formatting": (130, 180),  # edit-formatting (click 130,180)
+    "menu.file": (38, 41),  # menu-file (click 38,41)
+    "menurow.file.new_tab": (78, 69),  # file-new-tab (click 78,69)
+    "menu.view": (154, 41),  # menu-view (click 154,41)
+    "menurow.view.bases": (214, 325),  # view-bases (click 214,325)
+    "menurow.note.templates": (288, 180),  # note-templates (click 288,180)
+    "menurow.note.monthly": (288, 328),  # note-monthly (click 288,328)
+    "menurow.file.save": (78, 106),  # file-save (click 78,106)
+    "menurow.file.close_tab": (78, 180),  # file-close-tab (click 78,180)
+    "side.outline.row": (1100, 213),  # menu-copy-link (clickright 1100,213)
+    "menurow.context.copy_link": (930, 360),  # copy-link (click 930,360)
+    "menurow.context.reveal": (930, 430),  # reveal (click 930,430)
+    "menurow.context.insert_link": (930, 464),  # insert-link (click 930,464)
+    "menurow.context.copy_heading": (930, 601),  # copy-heading (click 930,601)
+    "menurow.context.open_tab": (930, 263),  # open-note-tab (click 930,263)
+    "menurow.context.fold": (930, 498),  # fold-heading (click 930,498)
+    "menurow.context.history": (930, 637),  # history (click 930,637)
+    "side.outline.row.2": (1100, 194),  # menu-jump (clickright 1100,194)
+    "menurow.context.jump": (930, 211),  # context-jump (click 930,211)
+    "menurow.context.split_right": (930, 277),  # context-split-right (click 930,277)
+    "menurow.context.split_below": (930, 310),  # context-split-below (click 930,310)
+    "menurow.context.rename": (930, 508),  # context-rename (click 930,508)
+    "menurow.context.trash": (930, 640),  # context-trash-note (click 930,640)
+    "menurow.edit.search": (130, 110),  # edit-search (click 130,110)
+    "ovl.refocus": (400, 300),  # refocus-search (click 400,300)
+    "menurow.view.graph": (214, 73),  # view-graph (click 214,73)
+    "menurow.view.split_down": (214, 143),  # view-split-down (click 214,143)
+    "menurow.note.today": (288, 254),  # note-today (click 288,254)
+    "menu.vault": (289, 41),  # menu-vault (click 289,41)
+    "menurow.vault.close": (362, 143),  # vault-close-row (click 362,143)
+    "menurow.edit.rename": (130, 72),  # rename-row (click 130,72)
+    "menurow.edit.insert_block": (130, 215),  # insert-block-row (click 130,215)
+    "menurow.view.backlinks": (222, 217),  # view-backlinks (click 222,217)
+    "menurow.view.tags": (222, 253),  # view-tags (click 222,253)
+    "menurow.view.tasks": (222, 289),  # view-tasks (click 222,289)
+    "menurow.view.canvas": (222, 361),  # view-canvas (click 222,361)
+    "menurow.view.mermaid": (222, 397),  # view-mermaid (click 222,397)
+    "menurow.view.excalidraw": (222, 433),  # view-excalidraw (click 222,433)
+    "menurow.view.drawio": (222, 469),  # view-drawio (click 222,469)
+    "menurow.note.trash_move": (288, 140),  # note-trash-move (click 288,140)
+    "menurow.note.trash": (288, 105),  # note-trash (click 288,105)
+    "menurow.note.weekly": (288, 280),  # note-weekly (click 288,280)
+    "tab.title": (340, 169),  # tab-title-clicked (click 340,169)
+    "tab.new": (441, 169),  # tab-new-for-close (click 441,169)
+    "tab.close": (513, 169),  # tab-close-clicked (click 513,169)
+    "menurow.view.split_right": (214, 106),  # split-right-again (click 214,106)
+    "tab.other_pane": (640, 169),  # other-pane-tab (click 640,169)
+    "tab.tear_off.from": (300, 169),  # tear-off-tab drag start (drag 300,169,700,500)
+    "tab.tear_off.to": (700, 500),  # tear-off-tab drag end (drag 300,169,700,500)
+    "tree.welcome": (70, 464),  # open-welcome (click 70,464)
+    "side.backlinks.row": (400, 170),  # backlinks-row (click 400,170)
+    "side.backlinks.open": (795, 230),  # panel-open (click 795,230)
+    "side.tasks.row": (400, 170),  # tasks-row (click 400,170)
+    "side.tasks.toggle": (795, 288),  # panel-task-toggle (click 795,288)
+    "tree.chevron": (14, 230),  # tree-expand (click 14,230)
+    "tree.folder": (60, 235),  # tree-folder (click 60,235)
+    "side.outline.chevron": (1054, 205),  # outline-chevron (click 1054,205)
+    "side.outline.text": (1100, 205),  # outline-text (click 1100,205)
+    "settings.autosave.2000": (405, 457),  # autosave-2000 (click 405,457)
+    "settings.autosave.15000": (405, 509),  # autosave-15000 (click 405,509)
+    "settings.scroll": (700, 500),  # settings-scrolled (wheel 700,500 x15)
+    "settings.retention.7_days": (405, 210),  # retention-7-days (click 405,210)
+    "settings.retention.1_year": (405, 255),  # retention-1-year (click 405,255)
+    "tab.note": (350, 169),  # note-tab-for-local-graph (click 350,169)
+    "graph.open": (1162, 84),  # graph-open (click 1162,84)
+    "graph.view.list": (1095, 170),  # list-view (click 1095,170)
+    "graph.row": (300, 242),  # graph-row (click 300,242)
+    "diagram.mermaid.select_start": (337, 239),  # select-start (click 337,239)
+    "diagram.mermaid.export.svg": (436, 169),  # export-svg (click 436,169)
+    "diagram.mermaid.export.png": (548, 169),  # export-png (click 548,169)
+    "diagram.mermaid.properties": (1201, 169),  # properties-open (click 1201,169)
+    "diagram.mermaid.label": (340, 665),  # label-box (click 340,665)
+    "diagram.mermaid.rename": (1213, 665),  # diagram-rename (click 1213,665)
+    "pdf.outline.toggle": (665, 207),  # outline-open (click 665,207)
+    "pdf.outline.item": (950, 343),  # outline-item (click 950,343)
+    "menurow.edit.find_pdf": (130, 145),  # find-pdf-row (click 130,145)
+    "graph.filter.orphans": (524, 170),  # orphans (click 524,170)
+    "graph.filter.attachments": (634, 170),  # attachments (click 634,170)
+    "graph.filter.unresolved": (756, 170),  # unresolved (click 756,170)
+    "graph.filter.folder": (870, 170),  # folder (click 870,170)
+    "graph.filter.tags": (968, 170),  # filters (click 968,170)
+    "graph.view.map": (1034, 170),  # map-view (click 1034,170)
+    "graph.node.point": (762, 461),  # node-press (drag 762,461,762,461)
+    "graph.scope.local": (1160, 170),  # local-scope (click 1160,170)
+    "ovl.search.row": (100, 156),  # search-row-clicked (click 100,156)
+    "ovl.palette.row": (100, 156),  # palette-row-clicked (click 100,156)
+    "ovl.switch.row": (100, 156),  # switch-row-clicked (click 100,156)
+    "ovl.slash.row": (100, 156),  # slash-row-clicked (click 100,156)
+    "graph.depth.less": (400, 170),  # less-depth (click 400,170)
+    "graph.depth.more": (541, 170),  # more-depth (click 541,170)
+    "graph.direction": (630, 170),  # direction-changed (click 630,170)
+    "graph.pin": (716, 170),  # pin-toggled (click 716,170)
+    "graph.scope.whole": (450, 210),  # whole-vault (click 450,210)
+    "graph.close": (1232, 170),  # graph-close (click 1232,170)
+    "header.appearance": (1070, 84),  # appearance-open (click 1070,84)
+    "header.appearance.settings": (1200, 130),  # appearance-settings (click 1200,130)
+    "settings.reset": (560, 326),  # settings-reset (click 560,326)
+    "header.save": (1231, 84),  # save-clicked (click 1231,84)
+    "pdf.select_text.from": (650, 470),  # select-text drag start (drag 650,470,775,470)
+    "pdf.select_text.to": (775, 470),  # select-text drag end (drag 650,470,775,470)
+    "pdf.highlight.add": (587, 207),  # highlight (click 587,207)
+    "pdf.zoom.out": (850, 170),  # zoom-out (click 850,170)
+    "pdf.zoom.in": (941, 170),  # zoom-in (click 941,170)
+    "pdf.fit_width": (1020, 170),  # fit-width (click 1020,170)
+    "pdf.page.next": (446, 207),  # next-page (click 446,207)
+    "pdf.page.prev": (332, 207),  # prev-page (click 332,207)
+    "ovl.find.toggle": (523, 207),  # find-open (click 523,207)
+    "ovl.find.box": (400, 291),  # find-box (click 400,291)
+    "ovl.find.prev": (934, 291),  # find-previous (click 934,291)
+    "ovl.find.next": (1024, 291),  # find-next (click 1024,291)
+    "pdf.highlight.remove": (1138, 415),  # remove-highlight (click 1138,415)
+    "pdf.close": (460, 204),  # pdf-close (click 460,204)
+    "menurow.vault.open": (362, 69),  # vault-open-row-click (click 362,69)
+    "portal.home": (100, 58),  # open-home (click 100,58)
+    "portal.select": (1143, 694),  # open-select (click 1143,694)
+    "menurow.vault.new": (362, 105),  # vault-new-row-click (click 362,105)
+    "img.open": (735, 514),  # edit-image (click 735,514)
+    "settings.load_theme": (373, 326),  # load-theme (click 373,326)
+    "editor.conflict": (640, 300),  # conflict-editor (click 640,300)
+    "editor.conflict.keep_mine": (618, 221),  # keep-mine (click 618,221)
+    "editor.conflict.take_theirs": (768, 221),  # take-theirs (click 768,221)
+    "editor.conflict.save_copy": (942, 221),  # save-copy (click 942,221)
+    "menurow.file.print": (78, 142),  # file-print (click 78,142)
+    "side.history.row": (400, 180),  # history-version (click 400,180)
+    "side.history.restore": (700, 240),  # history-restore (click 700,240)
+    "pdf.page.rotate": (598, 170),  # rotate-page (click 598,170)
+    "pdf.save_copy": (729, 170),  # save-copy (click 729,170)
+    "pdf.page.delete": (410, 247),  # delete-page (click 410,247)
+    "pdf.page.more": (477, 247),  # page-more (click 477,247)
+    "pdf.page.crop": (500, 309),  # crop-page (click 500,309)
+    "pdf.markup.highlight": (615, 247),  # add-highlight (click 615,247)
+    "pdf.markup.more": (690, 247),  # markup-more (click 690,247)
+    "pdf.markup.text": (713, 308),  # add-text (click 713,308)
+    "pdf.markup.ink": (713, 345),  # add-ink (click 713,345)
+    "pdf.markup.square": (713, 380),  # add-square (click 713,380)
+    "pdf.markup.underline": (713, 416),  # add-underline (click 713,416)
+    "pdf.markup.popup": (713, 452),  # add-popup (click 713,452)
+    "pdf.objects.more": (852, 247),  # objects-more (click 852,247)
+    "pdf.objects.delete": (875, 309),  # delete-annotation (click 875,309)
+    "pdf.objects.flatten": (808, 247),  # flatten (click 808,247)
+    "pdf.objects.detach": (875, 380),  # detach (click 875,380)
+    "pdf.objects.form_fields": (927, 247),  # form-fields (click 927,247)
+    "pdf.objects.attach": (875, 344),  # attach-file (click 875,344)
+    "pdf.page.copy": (500, 344),  # copy-pages (click 500,344)
+    "pdf.form.input": (500, 320),  # form-input (click 500,320)
+    "pdf.form.set": (724, 319),  # form-set-button (click 724,319)
+    "editor.crossvault.link": (320, 216),  # cv-note-click (click 320,216)
+    "attachment.extract_text": (736, 572),  # extract-text (click 736,572)
+    "img.open.2": (648, 344),  # edit-button (click 648,344)
+    "img.rotate.right": (430, 170),  # rotate-right (click 430,170)
+    "img.flip.h": (521, 170),  # flip-h (click 521,170)
+    "img.scale.double": (715, 170),  # double (click 715,170)
+    "img.tool.line": (780, 170),  # line-tool (click 780,170)
+    "img.draw.line.from": (630, 455),  # drew-line drag start (drag 630,455,670,485)
+    "img.draw.line.to": (670, 485),  # drew-line drag end (drag 630,455,670,485)
+    "img.tool.rectangle": (848, 170),  # rectangle-tool (click 848,170)
+    "img.draw.rectangle.from": (625, 445),  # drew-rectangle drag start (drag 625,445,665,475)
+    "img.draw.rectangle.to": (665, 475),  # drew-rectangle drag end (drag 625,445,665,475)
+    "img.tool.ellipse": (943, 170),  # ellipse-tool (click 943,170)
+    "img.draw.ellipse.from": (625, 490),  # drew-ellipse drag start (drag 625,490,665,515)
+    "img.draw.ellipse.to": (665, 515),  # drew-ellipse drag end (drag 625,490,665,515)
+    "img.tool.pen": (1001, 170),  # pen-tool (click 1001,170)
+    "img.draw.pen.from": (630, 445),  # drew-pen drag start (drag 630,445,670,470)
+    "img.draw.pen.to": (670, 470),  # drew-pen drag end (drag 630,445,670,470)
+    "img.tool.highlighter": (325, 208),  # highlighter-tool (click 325,208)
+    "img.draw.highlighter.from": (630, 490),  # drew-highlighter drag start (drag 630,490,670,515)
+    "img.draw.highlighter.to": (670, 515),  # drew-highlighter drag end (drag 630,490,670,515)
+    "img.tool.soften": (415, 208),  # soften-tool (click 415,208)
+    "img.draw.soften.from": (635, 450),  # drew-soften drag start (drag 635,450,665,475)
+    "img.draw.soften.to": (665, 475),  # drew-soften drag end (drag 635,450,665,475)
+    "img.tool.pixelate": (490, 208),  # pixelate-tool (click 490,208)
+    "img.draw.pixelate.from": (635, 490),  # drew-pixelate drag start (drag 635,490,665,515)
+    "img.draw.pixelate.to": (665, 515),  # drew-pixelate drag end (drag 635,490,665,515)
+    "img.tool.marker": (568, 208),  # marker-tool (click 568,208)
+    "img.draw.marker.from": (645, 480),  # drew-marker drag start (drag 645,480,655,490)
+    "img.draw.marker.to": (655, 490),  # drew-marker drag end (drag 645,480,655,490)
+    "img.rotate.left": (325, 170),  # rotate-left (click 325,170)
+    "img.flip.v": (587, 170),  # flip-v (click 587,170)
+    "img.scale.half": (648, 170),  # half (click 648,170)
+    "img.undo": (623, 208),  # undo (click 623,208)
+    "img.redo": (700, 208),  # redo (click 700,208)
+    "img.save_jxl": (926, 208),  # save-jxl (click 926,208)
+    "img.save_copy": (791, 208),  # save-copy (click 791,208)
+    "img.text.tool": (303, 247),  # text-tool (click 303,247)
+    "img.text.place": (640, 520),  # placed-text (click 640,520)
+    "img.text.select": (645, 512),  # select-text (click 645,512)
+    "img.text.drag.from": (645, 512),  # drag-text drag start (drag 645,512,655,525)
+    "img.text.drag.to": (655, 525),  # drag-text drag end (drag 645,512,655,525)
+    "img.text.bigger": (303, 293),  # text-bigger (click 303,293)
+    "img.text.smaller": (370, 293),  # text-smaller (click 370,293)
+    "img.text.white": (455, 293),  # text-white-action (click 455,293)
+    "img.text.yellow": (557, 293),  # text-yellow-action (click 557,293)
+    "img.replace": (395, 247),  # replace-image (click 395,247)
+    "canvas.add_card": (322, 172),  # add-card (click 322,172)
+    "canvas.move_card.from": (396, 293),  # move-card drag start (drag 396,293,600,400)
+    "canvas.move_card.to": (600, 400),  # move-card drag end (drag 396,293,600,400)
+    "canvas.select.first": (396, 293),  # select-first (click 396,293)
+    "canvas.link.start": (399, 172),  # link-start (click 399,172)
+    "canvas.select.second": (605, 291),  # select-second (click 605,291)
+    "canvas.link.finish": (399, 172),  # link-finish (click 399,172)
+    "canvas.delete": (489, 172),  # delete-card (click 489,172)
+    "diagram.mermaid.add_node": (655, 168),  # mermaid-add-node (click 655,168)
+    "diagram.mermaid.source.edit": (1090, 168),  # mermaid-edit-source (click 1090,168)
+    "diagram.mermaid.source.apply": (1195, 672),  # mermaid-apply-source (click 1195,672)
+    "diagram.mermaid.add_edge": (756, 169),  # add-edge (click 756,169)
+    "diagram.mermaid.delete_node": (868, 169),  # delete-node (click 868,169)
+    "diagram.mermaid.direction": (987, 169),  # direction (click 987,169)
+    "diagram.excalidraw.export.svg": (430, 168),  # excalidraw-export-svg (click 430,168)
+    "diagram.excalidraw.rectangle_tool": (530, 225),  # rectangle-tool (click 530,225)
+    "diagram.excalidraw.draw.rectangle.from": (430, 400),  # drew-rectangle drag start (drag 430,400,650,510)
+    "diagram.excalidraw.draw.rectangle.to": (650, 510),  # drew-rectangle drag end (drag 430,400,650,510)
+    "diagram.excalidraw.save_scene": (700, 168),  # save-scene (click 700,168)
+    "diagram.excalidraw.open_scene": (80, 433),  # open-saved-scene (click 80,433)
+    "diagram.excalidraw.export.png": (555, 168),  # export-png (click 555,168)
+    "diagram.drawio.export.png": (545, 168),  # drawio-export-png (click 545,168)
+    "editor.query.row": (320, 571),  # open-note-row (click 320,571)
+    "editor.query.task": (310, 352),  # toggle-task (click 310,352)
+    "menurow.view.close_split": (222, 180),  # close-split (click 222,180)
+    "graph.filter.name": (375, 210),  # name-box (click 375,210)
+    "tab.split_divider.from": (650, 400),  # divider-moved drag start (drag 650,400,750,400)
+    "tab.split_divider.to": (750, 400),  # divider-moved drag end (drag 650,400,750,400)
+    "editor.other_pane": (800, 300),  # other-pane (click 800,300)
+    "editor.own_pane": (400, 300),  # other-pane-back (click 400,300)
+    "tab.close_split": (620, 169),  # close-split (click 620,169)
+    "side.properties.row": (400, 180),  # select-property (click 400,180)
+    "tpl.row": (400, 180),  # select-template (click 400,180)
+    "tpl.insert": (815, 230),  # insert-template (click 815,230)
+    "tpl.new_note": (815, 285),  # note-created (click 815,285)
+    "tree.attachments.chevron": (14, 204),  # expand-attachments (click 14,204)
+    "tree.attachments.file": (80, 230),  # open-attachment (click 80,230)
+    "trash.row": (300, 180),  # select-trashed (click 300,180)
+    "trash.restore": (730, 240),  # restore-trashed (click 730,240)
+    "tree.readme": (70, 398),  # select-readme (click 70,398)
+    "trash.delete": (797, 285),  # delete-forever (click 797,285)
+    "menurow.context.copy_path": (930, 395),  # copy-path (click 930,395)
+    "editor.callout.header": (400, 133),  # refocus (click 400,133)
+    "editor.body": (600, 300),  # focus-editor (click 600,300)
+}
+
 SCENARIOS: dict[str, list[str]] = {
     # D192: every button on the single icon row, clicked by mouse. Each logs `click formatting <id>`.
     # The centres were measured from a real 1280x720 capture of the 55-button row: the box
     # spans y=114..131, so y=122 lands inside every button. They stay correct only while the
     # compact 18px, 4px-gap layout in `formatting_bar` is unchanged.
     "formatting": [
-        "click:20,127=format-undo",
-        "click:43,127=format-redo",
-        "click:66,127=format-clear",
-        "click:90,127=format-bold",
-        "click:113,127=format-italic",
-        "click:136,127=format-strike",
-        "click:159,127=format-underline",
-        "click:182,127=format-highlight",
-        "click:205,127=format-code",
-        "click:228,127=format-fence",
-        "click:251,127=format-math",
-        "click:274,127=format-math-block",
-        "click:297,127=format-link",
-        "click:320,127=format-wikilink",
-        "click:343,127=format-image",
-        "click:366,127=format-footnote",
-        "click:390,127=format-h1",
-        "click:413,127=format-h2",
-        "click:436,127=format-h3",
-        "click:459,127=format-h4",
-        "click:482,127=format-h5",
-        "click:505,127=format-h6",
-        "click:528,127=format-paragraph",
-        "click:552,127=format-bullet",
-        "click:575,127=format-numbered",
-        "click:598,127=format-task",
-        "click:621,127=format-quote",
-        "click:644,127=format-callout",
-        "click:667,127=format-divider",
-        "click:690,127=format-indent",
-        "click:713,127=format-outdent",
-        "click:737,127=format-table",
-        "click:760,127=format-table-row-above",
-        "click:783,127=format-table-row-below",
-        "click:806,127=format-table-col-left",
-        "click:829,127=format-table-col-right",
-        "click:852,127=format-table-delete-row",
-        "click:875,127=format-table-delete-col",
-        "click:898,127=format-convert-table",
-        "click:921,127=format-table-move-row-up",
-        "click:944,127=format-table-move-row-down",
-        "click:967,127=format-table-move-col-left",
-        "click:990,127=format-table-move-col-right",
-        "click:1013,127=format-table-align-none",
-        "click:1036,127=format-table-align-left",
-        "click:1059,127=format-table-align-center",
-        "click:1082,127=format-table-align-right",
-        "click:1105,127=format-table-sort-asc",
-        "click:1128,127=format-table-sort-desc",
-        "click:1151,127=format-table-format",
-        "click:1175,127=block-chart",
-        "click:1198,127=block-query",
-        "click:1221,127=block-svg",
-        "click:1244,127=block-html",
-        "click:1267,127=format-date",
+        "click:@tb.undo=format-undo",
+        "click:@tb.redo=format-redo",
+        "click:@tb.clear=format-clear",
+        "click:@tb.bold=format-bold",
+        "click:@tb.italic=format-italic",
+        "click:@tb.strike=format-strike",
+        "click:@tb.underline=format-underline",
+        "click:@tb.highlight=format-highlight",
+        "click:@tb.code=format-code",
+        "click:@tb.fence=format-fence",
+        "click:@tb.math=format-math",
+        "click:@tb.math_block=format-math-block",
+        "click:@tb.link=format-link",
+        "click:@tb.wikilink=format-wikilink",
+        "click:@tb.image=format-image",
+        "click:@tb.footnote=format-footnote",
+        "click:@tb.h1=format-h1",
+        "click:@tb.h2=format-h2",
+        "click:@tb.h3=format-h3",
+        "click:@tb.h4=format-h4",
+        "click:@tb.h5=format-h5",
+        "click:@tb.h6=format-h6",
+        "click:@tb.paragraph=format-paragraph",
+        "click:@tb.bullet=format-bullet",
+        "click:@tb.numbered=format-numbered",
+        "click:@tb.task=format-task",
+        "click:@tb.quote=format-quote",
+        "click:@tb.callout=format-callout",
+        "click:@tb.divider=format-divider",
+        "click:@tb.indent=format-indent",
+        "click:@tb.outdent=format-outdent",
+        "click:@tb.table=format-table",
+        "click:@tb.table_row_above=format-table-row-above",
+        "click:@tb.table_row_below=format-table-row-below",
+        "click:@tb.table_col_left=format-table-col-left",
+        "click:@tb.table_col_right=format-table-col-right",
+        "click:@tb.table_delete_row=format-table-delete-row",
+        "click:@tb.table_delete_col=format-table-delete-col",
+        "click:@tb.convert_table=format-convert-table",
+        "click:@tb.table_move_row_up=format-table-move-row-up",
+        "click:@tb.table_move_row_down=format-table-move-row-down",
+        "click:@tb.table_move_col_left=format-table-move-col-left",
+        "click:@tb.table_move_col_right=format-table-move-col-right",
+        "click:@tb.table_align_none=format-table-align-none",
+        "click:@tb.table_align_left=format-table-align-left",
+        "click:@tb.table_align_center=format-table-align-center",
+        "click:@tb.table_align_right=format-table-align-right",
+        "click:@tb.table_sort_asc=format-table-sort-asc",
+        "click:@tb.table_sort_desc=format-table-sort-desc",
+        "click:@tb.table_format=format-table-format",
+        "click:@tb.block.chart=block-chart",
+        "click:@tb.block.query=block-query",
+        "click:@tb.block.svg=block-svg",
+        "click:@tb.block.html=block-html",
+        "click:@tb.date=format-date",
         # The pointer stays on the last button; give GPUI time to show its hover label.
         "wait:8=format-tooltip",
         "wait:1=format-last",
@@ -557,152 +894,152 @@ SCENARIOS: dict[str, list[str]] = {
     # raise portal folder dialogs; they are driven by the `vault-portal` scenario below.
     "menu-rows": [
         # History first: it needs the note that is open at launch, before New tab creates an empty one.
-        "click:225,41=menu-note",
-        "click:288,69=note-history",
+        "click:@menu.note=menu-note",
+        "click:@menurow.note.history=note-history",
         "wait:1=history-tab",
-        "click:225,41=menu-note-again",
-        "click:288,217=note-properties",
+        "click:@menu.note=menu-note-again",
+        "click:@menurow.note.properties=note-properties",
         "wait:1=properties-tab",
-        "click:372,41=menu-settings",
-        "click:436,69=settings-page",
+        "click:@menu.settings=menu-settings",
+        "click:@menurow.settings.page=settings-page",
         "wait:1=settings-open",
-        "click:91,41=menu-edit",
-        "click:130,180=edit-formatting",
+        "click:@menu.edit=menu-edit",
+        "click:@menurow.edit.formatting=edit-formatting",
         "wait:1=formatting-toggled",
-        "click:38,41=menu-file",
-        "click:78,69=file-new-tab",
+        "click:@menu.file=menu-file",
+        "click:@menurow.file.new_tab=file-new-tab",
         "wait:1=new-tab",
     ],
     # GUI audit: more File/View/Note dropdown rows. The Vault rows (vault-portal) and Rename
     # (menu-edit-rest) have their own scenarios.
     "menu-rows-more": [
-        "click:154,41=menu-view",
-        "click:214,325=view-bases",
+        "click:@menu.view=menu-view",
+        "click:@menurow.view.bases=view-bases",
         "wait:1=bases-open",
-        "click:225,41=menu-note",
-        "click:288,180=note-templates",
+        "click:@menu.note=menu-note",
+        "click:@menurow.note.templates=note-templates",
         "wait:1=templates-open",
-        "click:225,41=menu-note-again",
-        "click:288,328=note-monthly",
+        "click:@menu.note=menu-note-again",
+        "click:@menurow.note.monthly=note-monthly",
         "wait:1=monthly-open",
-        "click:38,41=menu-file",
-        "click:78,106=file-save",
+        "click:@menu.file=menu-file",
+        "click:@menurow.file.save=file-save",
         "wait:1=saved",
-        "click:38,41=menu-file-again",
-        "click:78,180=file-close-tab",
+        "click:@menu.file=menu-file-again",
+        "click:@menurow.file.close_tab=file-close-tab",
         "wait:1=tab-closed",
     ],
     # GUI audit: every context action is exercised from a fresh right-click on the same Outline row.
     "context-actions": [
-        "clickright:1100,213=menu-copy-link",
-        "click:930,360=copy-link",
+        "clickright:@side.outline.row=menu-copy-link",
+        "click:@menurow.context.copy_link=copy-link",
         "wait:1=link-copied",
-        "clickright:1100,213=menu-reveal",
-        "click:930,430=reveal",
+        "clickright:@side.outline.row=menu-reveal",
+        "click:@menurow.context.reveal=reveal",
         "wait:1=revealed",
-        "clickright:1100,213=menu-insert-link",
-        "click:930,464=insert-link",
+        "clickright:@side.outline.row=menu-insert-link",
+        "click:@menurow.context.insert_link=insert-link",
         "wait:1=link-inserted",
-        "clickright:1100,213=menu-copy-heading",
-        "click:930,601=copy-heading",
+        "clickright:@side.outline.row=menu-copy-heading",
+        "click:@menurow.context.copy_heading=copy-heading",
         "wait:1=heading-copied",
-        "clickright:1100,213=menu-open-tab",
-        "click:930,263=open-note-tab",
+        "clickright:@side.outline.row=menu-open-tab",
+        "click:@menurow.context.open_tab=open-note-tab",
         "wait:1=tab-opened",
-        "clickright:1100,213=menu-fold",
-        "click:930,498=fold-heading",
+        "clickright:@side.outline.row=menu-fold",
+        "click:@menurow.context.fold=fold-heading",
         "wait:1=folded",
-        "clickright:1100,213=menu-history",
-        "click:930,637=history",
+        "clickright:@side.outline.row=menu-history",
+        "click:@menurow.context.history=history",
         "wait:1=history-open",
     ],
     # GUI audit: the context-menu rows that were still unclicked. Each needs a fresh right-click.
     # The outline row in the current test vault spans y=179..208; right-click its centre at 194.
     # The menu rows then start at 194, so each row click is 19px above the old capture's values.
     "context-actions-more": [
-        "clickright:1100,194=menu-jump",
-        "click:930,211=context-jump",
+        "clickright:@side.outline.row.2=menu-jump",
+        "click:@menurow.context.jump=context-jump",
         "wait:1=jumped",
-        "clickright:1100,194=menu-split-right",
-        "click:930,277=context-split-right",
+        "clickright:@side.outline.row.2=menu-split-right",
+        "click:@menurow.context.split_right=context-split-right",
         "wait:1=split-right-opened",
-        "clickright:1100,194=menu-split-below",
-        "click:930,310=context-split-below",
+        "clickright:@side.outline.row.2=menu-split-below",
+        "click:@menurow.context.split_below=context-split-below",
         "wait:1=split-below-opened",
-        "clickright:1100,194=menu-rename",
-        "click:930,508=context-rename",
+        "clickright:@side.outline.row.2=menu-rename",
+        "click:@menurow.context.rename=context-rename",
         "wait:1=rename-box",
-        "clickright:1100,194=menu-trash-note",
-        "click:930,640=context-trash-note",
+        "clickright:@side.outline.row.2=menu-trash-note",
+        "click:@menurow.context.trash=context-trash-note",
         "wait:1=note-trashed",
     ],
     # GUI audit: menu rows not covered by menu-rows/menu-rows-more.
     "menu-rows-final": [
-        "click:91,41=menu-edit-final",
-        "click:130,110=edit-search",
+        "click:@menu.edit=menu-edit-final",
+        "click:@menurow.edit.search=edit-search",
         "wait:1=search-opened",
-        "click:400,300=refocus-search",
-        "click:154,41=menu-view-final",
-        "click:214,73=view-graph",
+        "click:@ovl.refocus=refocus-search",
+        "click:@menu.view=menu-view-final",
+        "click:@menurow.view.graph=view-graph",
         "wait:1=graph-opened",
-        "click:154,41=menu-view-split",
-        "click:214,143=view-split-down",
+        "click:@menu.view=menu-view-split",
+        "click:@menurow.view.split_down=view-split-down",
         "wait:1=split-down",
-        "click:225,41=menu-note-final",
-        "click:288,254=note-today",
+        "click:@menu.note=menu-note-final",
+        "click:@menurow.note.today=note-today",
         "wait:1=today-opened",
-        "click:289,41=menu-vault",
-        "click:362,143=vault-close-row",
+        "click:@menu.vault=menu-vault",
+        "click:@menurow.vault.close=vault-close-row",
         "wait:1=vault-closed",
     ],
     # GUI audit: the Edit rows that need a note and no file chooser. Rename opens the rename bar and
     # Escape closes it; Insert block opens the slash menu and Escape closes it.
     "menu-edit-rest": [
-        "click:91,41=edit-menu-rest",
-        "click:130,72=rename-row",
+        "click:@menu.edit=edit-menu-rest",
+        "click:@menurow.edit.rename=rename-row",
         "wait:1=rename-box",
         "key:Escape=rename-cancelled",
-        "click:91,41=edit-menu-rest-again",
-        "click:130,215=insert-block-row",
+        "click:@menu.edit=edit-menu-rest-again",
+        "click:@menurow.edit.insert_block=insert-block-row",
         "wait:1=slash-menu",
         "key:Escape=slash-closed",
     ],
     # GUI audit: the View rows that open a panel or a tab. The menu bar stays at the top, so each
     # row can be clicked in turn; the diagram tabs need the extra second to initialise.
     "menu-views-rest": [
-        "click:154,41=view-menu-backlinks",
-        "click:222,217=view-backlinks",
+        "click:@menu.view=view-menu-backlinks",
+        "click:@menurow.view.backlinks=view-backlinks",
         "wait:1=backlinks-menu-open",
-        "click:154,41=view-menu-tags",
-        "click:222,253=view-tags",
+        "click:@menu.view=view-menu-tags",
+        "click:@menurow.view.tags=view-tags",
         "wait:1=tags-menu-open",
-        "click:154,41=view-menu-tasks",
-        "click:222,289=view-tasks",
+        "click:@menu.view=view-menu-tasks",
+        "click:@menurow.view.tasks=view-tasks",
         "wait:1=tasks-menu-open",
-        "click:154,41=view-menu-canvas",
-        "click:222,361=view-canvas",
+        "click:@menu.view=view-menu-canvas",
+        "click:@menurow.view.canvas=view-canvas",
         "wait:1=canvas-menu-open",
-        "click:154,41=view-menu-mermaid",
-        "click:222,397=view-mermaid",
+        "click:@menu.view=view-menu-mermaid",
+        "click:@menurow.view.mermaid=view-mermaid",
         "wait:2=mermaid-menu-open",
-        "click:154,41=view-menu-excalidraw",
-        "click:222,433=view-excalidraw",
+        "click:@menu.view=view-menu-excalidraw",
+        "click:@menurow.view.excalidraw=view-excalidraw",
         "wait:2=excalidraw-menu-open",
-        "click:154,41=view-menu-drawio",
-        "click:222,469=view-drawio",
+        "click:@menu.view=view-menu-drawio",
+        "click:@menurow.view.drawio=view-drawio",
         "wait:2=drawio-menu-open",
     ],
     # GUI audit: the Note rows that change the vault. The copied vault is throwaway: move the open
     # note to the trash, open the bin, then open this week's dated note.
     "menu-note-rest": [
-        "click:225,41=note-menu-rest",
-        "click:288,140=note-trash-move",
+        "click:@menu.note=note-menu-rest",
+        "click:@menurow.note.trash_move=note-trash-move",
         "wait:1=note-trashed",
-        "click:225,41=note-menu-rest-again",
-        "click:288,105=note-trash",
+        "click:@menu.note=note-menu-rest-again",
+        "click:@menurow.note.trash=note-trash",
         "wait:1=trash-open",
-        "click:225,41=note-menu-rest-final",
-        "click:288,280=note-weekly",
+        "click:@menu.note=note-menu-rest-final",
+        "click:@menurow.note.weekly=note-weekly",
         "wait:1=weekly-open",
     ],
     # GUI audit: a repeated open command focuses the existing surface instead of stacking a duplicate.
@@ -722,62 +1059,62 @@ SCENARIOS: dict[str, list[str]] = {
     ],
     # GUI audit: tab-title, tab-close, other-pane-tab and a tear-off drag.
     "tabs-controls": [
-        "click:340,169=tab-title-clicked",
+        "click:@tab.title=tab-title-clicked",
         "wait:1=title-focused",
-        "click:441,169=tab-new-for-close",
+        "click:@tab.new=tab-new-for-close",
         "wait:1=tab-added",
-        "click:513,169=tab-close-clicked",
+        "click:@tab.close=tab-close-clicked",
         "wait:1=tab-closed",
-        "click:154,41=view-menu-split",
-        "click:214,106=split-right-again",
+        "click:@menu.view=view-menu-split",
+        "click:@menurow.view.split_right=split-right-again",
         "wait:2=two-panes-again",
-        "click:640,169=other-pane-tab",
+        "click:@tab.other_pane=other-pane-tab",
         "wait:1=other-tab-focused",
-        "drag:300,169,700,500=tear-off-tab",
+        "drag:@tab.tear_off.from>@tab.tear_off.to=tear-off-tab",
         "wait:1=torn-off",
     ],
     # GUI audit: the rows and buttons of the Backlinks and Tasks panels.
     "panel-controls": [
-        "click:70,464=open-welcome",
+        "click:@tree.welcome=open-welcome",
         "wait:1=welcome-open",
         "key:ctrl+alt+k=backlinks-open",
         "wait:1=backlinks-settled",
-        "click:400,170=backlinks-row",
+        "click:@side.backlinks.row=backlinks-row",
         "wait:1=row-selected",
-        "click:795,230=panel-open",
+        "click:@side.backlinks.open=panel-open",
         "wait:1=row-opened",
         "key:ctrl+alt+j=tasks-open",
         "wait:1=tasks-settled",
-        "click:400,170=tasks-row",
-        "click:795,288=panel-task-toggle",
+        "click:@side.tasks.row=tasks-row",
+        "click:@side.tasks.toggle=panel-task-toggle",
         "wait:1=task-toggled",
     ],
     # GUI audit: tree folders, outline chevrons and outline text jumps.
     "tree-outline-clicks": [
         # The chevron sits at the left edge of the row; the first tree row starts at y=197.
-        "click:14,230=tree-expand",
-        "click:60,235=tree-folder",
+        "click:@tree.chevron=tree-expand",
+        "click:@tree.folder=tree-folder",
         "wait:1=folder-toggled",
-        "click:1054,205=outline-chevron",
+        "click:@side.outline.chevron=outline-chevron",
         "wait:1=folded-by-chevron",
-        "click:1100,205=outline-text",
+        "click:@side.outline.text=outline-text",
         "wait:1=jumped-by-text",
     ],
     # GUI audit: the Settings page's editor controls and the controls below the fold.
     "settings-controls": [
         "key:ctrl+alt+s=settings-page",
         "wait:1=settings-open",
-        "click:405,457=autosave-2000",
+        "click:@settings.autosave.2000=autosave-2000",
         "wait:1=autosave-set",
-        "click:405,509=autosave-15000",
+        "click:@settings.autosave.15000=autosave-15000",
         "wait:1=autosave-set-2",
         # The Help section makes the page taller; scroll to the clamped bottom, where the last
         # retention rows stay at fixed positions (radio pitch 25 px: y 210 for 7 days, 255 for 1 year).
-        "wheel:700,500,15=settings-scrolled",
+        "wheel:@settings.scroll,15=settings-scrolled",
         "wait:1=lower-settings",
-        "click:405,210=retention-7-days",
+        "click:@settings.retention.7_days=retention-7-days",
         "wait:1=retention-set",
-        "click:405,255=retention-1-year",
+        "click:@settings.retention.1_year=retention-1-year",
         "wait:1=retention-set-2",
     ],
     # GUI audit: keyboard commands with no prior real-window evidence.
@@ -785,111 +1122,111 @@ SCENARIOS: dict[str, list[str]] = {
     # tab before ctrl-alt-g; otherwise the command resolves and refuses ("needs an open note") and
     # the test would still pass on the action marker alone (found in the eighth-gate review).
     "keys-more": [
-        "click:441,169=tab-new-for-close",
+        "click:@tab.new=tab-new-for-close",
         "wait:1=tab-added",
-        "click:513,169=tab-closed-for-reopen",
+        "click:@tab.close=tab-closed-for-reopen",
         "wait:1=tab-closed",
         "key:ctrl+shift+t=reopen-closed",
         "wait:1=reopened",
-        "click:350,169=note-tab-for-local-graph",
+        "click:@tab.note=note-tab-for-local-graph",
         "wait:1=note-active",
         "key:ctrl+alt+g=local-graph-key",
         "wait:1=local-graph",
     ],
     # GUI audit: graph list rows are clickable.
     "graph-list-row": [
-        "click:1162,84=graph-open",
+        "click:@graph.open=graph-open",
         "wait:2=graph-canvas",
-        "click:1095,170=list-view",
+        "click:@graph.view.list=list-view",
         "wait:1=list-shown",
         # D213 follow-up: the list now starts with a labelled header row, and the map's empty
         # hover-preview band is gone in list view, so the first row is at y 240.
-        "click:300,242=graph-row",
+        "click:@graph.row=graph-row",
         "wait:1=graph-row-opened",
     ],
     # GUI audit: Mermaid export buttons and the diagram rename control.
     "mermaid-export-rename": [
         "key:ctrl+alt+shift+v=mermaid-open",
         "wait:1=mermaid-ready",
-        "click:337,239=select-start",
+        "click:@diagram.mermaid.select_start=select-start",
         "wait:1=start-selected",
-        "click:436,169=export-svg",
+        "click:@diagram.mermaid.export.svg=export-svg",
         "wait:1=svg-exported",
-        "click:548,169=export-png",
+        "click:@diagram.mermaid.export.png=export-png",
         "wait:1=png-exported",
-        "click:1201,169=properties-open",
+        "click:@diagram.mermaid.properties=properties-open",
         "wait:1=properties-shown",
-        "click:340,665=label-box",
+        "click:@diagram.mermaid.label=label-box",
         "type:Changed=label-typed",
-        "click:1213,665=diagram-rename",
+        "click:@diagram.mermaid.rename=diagram-rename",
         "wait:1=renamed",
     ],
     # GUI audit: PDF outline items jump to their page.
     "pdf-outline-click": [
         "wait:3=pdf-open",
-        "click:665,207=outline-open",
+        "click:@pdf.outline.toggle=outline-open",
         "wait:1=outline-panel",
         # The descendant bookmark points at page 2 (see fixtures/pdf-corpus/SOURCES.md), so a click
         # proves the view moved; the old click hit a page-1 bookmark that was already on screen.
-        "click:950,343=outline-item",
+        "click:@pdf.outline.item=outline-item",
         "wait:1=outline-jumped",
         # GUI audit: the Edit menu's Find in PDF row toggles the same bar the toolbar button does.
-        "click:91,41=edit-menu-pdf",
-        "click:130,145=find-pdf-row",
+        "click:@menu.edit=edit-menu-pdf",
+        "click:@menurow.edit.find_pdf=find-pdf-row",
         "wait:1=find-toggled",
     ],
     # GUI audit: graph header controls. Each click now emits a `graph ...` app-log line (REQ-GRPH-8).
     "graph-controls": [
-        "click:1162,84=graph-open",
+        "click:@graph.open=graph-open",
         "wait:2=graph-canvas",
         # The graph header is at y=170 here (no Appearance bar above it as in the appearance capture).
         # D213 hides the note outline on a graph tab, so the pane is 56 px wider and every
         # right-aligned header control moved with it; the map is centred and moved 25 px.
-        "click:524,170=orphans",
-        "click:634,170=attachments",
-        "click:756,170=unresolved",
-        "click:870,170=folder",
-        "click:968,170=filters",
+        "click:@graph.filter.orphans=orphans",
+        "click:@graph.filter.attachments=attachments",
+        "click:@graph.filter.unresolved=unresolved",
+        "click:@graph.filter.folder=folder",
+        "click:@graph.filter.tags=filters",
         "wait:1=filter-row",
-        "click:1034,170=map-view",
+        "click:@graph.view.map=map-view",
         # Opening a node closes the graph tab; do this last in this scenario.
-        "drag:762,461,762,461=node-press",
+        "drag:@graph.node.point>@graph.node.point=node-press",
         "wait:1=note-opened",
     ],
     # Small, deterministic graph scenarios: the header's button positions move when the view changes,
     # so each of these starts from a freshly opened graph instead of chaining several view switches.
     "graph-views": [
-        "click:1162,84=graph-open",
+        "click:@graph.open=graph-open",
         "wait:2=graph-canvas",
-        "click:1095,170=list-view",
+        "click:@graph.view.list=list-view",
         "wait:1=list-shown",
     ],
     "graph-local": [
-        "click:1162,84=graph-open",
+        "click:@graph.open=graph-open",
         "wait:2=graph-canvas",
-        "click:1160,170=local-scope",
+        "click:@graph.scope.local=local-scope",
         "wait:1=local-shown",
     ],
     # D121: result rows of all four overlays must be clickable, not keyboard-only.
     "overlay-click": [
         "key:ctrl+shift+f=search-open",
         "wait:1=search-shown",
-        "click:100,156=search-row-clicked",
+        "click:@ovl.search.row=search-row-clicked",
         "wait:1=search-note-opened",
-        "click:400,300=refocus-1",
+        "click:@ovl.refocus=refocus-1",
         "key:ctrl+shift+p=palette-open",
         "wait:1=palette-shown",
-        "click:100,156=palette-row-clicked",
+        "click:@ovl.palette.row=palette-row-clicked",
         "wait:1=palette-command-ran",
-        "click:400,300=refocus-2",
+        "click:@ovl.refocus=refocus-2",
         "key:ctrl+p=switch-open",
         "wait:1=switch-shown",
-        "click:100,156=switch-row-clicked",
+        "click:@ovl.switch.row=switch-row-clicked",
         "wait:1=switched",
-        "click:400,300=refocus-3",
+        "click:@ovl.refocus=refocus-3",
         "key:ctrl+alt+i=slash-open",
         "wait:1=slash-shown",
-        "click:100,156=slash-row-clicked",
+        "click:@ovl.slash.row=slash-row-clicked",
         "wait:1=block-inserted",
     ],
     # Whole-library text search: "Attendees" is body text only in notes/Meeting notes.md, which is
@@ -899,103 +1236,103 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=search-shown",
         "type:Attendees=query-typed",
         "wait:1=search-vault-results",
-        "click:100,156=search-vault-row",
+        "click:@ovl.search.row=search-vault-row",
         "wait:1=search-vault-opened",
     ],
     # REQ-GRPH-2: the four controls that only appear for a local graph.
     "graph-local-controls": [
-        "click:1162,84=graph-open",
+        "click:@graph.open=graph-open",
         "wait:2=graph-canvas",
-        "click:1160,170=local-scope",
+        "click:@graph.scope.local=local-scope",
         "wait:1=local-shown",
         # The local header wraps: Less/Depth/More/Both ways/Pin on the first row, the view
         # switches on the second. CommitMono keeps "Depth N" the same width as N changes.
-        "click:400,170=less-depth",
+        "click:@graph.depth.less=less-depth",
         "wait:1=depth-less",
-        "click:541,170=more-depth",
+        "click:@graph.depth.more=more-depth",
         "wait:1=depth-more",
-        "click:630,170=direction-changed",
+        "click:@graph.direction=direction-changed",
         "wait:1=direction-set",
-        "click:716,170=pin-toggled",
+        "click:@graph.pin=pin-toggled",
         "wait:1=pinned",
-        "click:450,210=whole-vault",
+        "click:@graph.scope.whole=whole-vault",
         "wait:1=whole-shown",
     ],
     "graph-close": [
-        "click:1162,84=graph-open",
+        "click:@graph.open=graph-open",
         "wait:2=graph-canvas",
-        "click:1232,170=graph-close",
+        "click:@graph.close=graph-close",
         "wait:1=graph-closed",
     ],
     # GUI audit: the appearance summary, its Settings shortcut, and the built-in theme reset.
     "appearance-all": [
-        "click:1070,84=appearance-open",
-        "click:1200,130=appearance-settings",
+        "click:@header.appearance=appearance-open",
+        "click:@header.appearance.settings=appearance-settings",
         "wait:1=settings-open",
-        "click:560,326=settings-reset",
+        "click:@settings.reset=settings-reset",
         "wait:1=settings-reset-done",
     ],
     # GUI audit: the Save button in the window header (not just the Ctrl+S binding).
     "save-button": [
-        "click:1231,84=save-clicked",
+        "click:@header.save=save-clicked",
         "wait:1=saved",
     ],
     # Item 5: every PDF-view tool logged. The toolbar is in the PDF tab, not an overlay.
     "pdf-tools": [
         # Coordinates from a 1280x720 capture after the two-row edit bar was added.
-        "drag:650,470,775,470=select-text",
-        "click:587,207=highlight",
+        "drag:@pdf.select_text.from>@pdf.select_text.to=select-text",
+        "click:@pdf.highlight.add=highlight",
         "wait:1=highlight-added",
-        "click:850,170=zoom-out",
-        "click:941,170=zoom-in",
-        "click:1020,170=fit-width",
+        "click:@pdf.zoom.out=zoom-out",
+        "click:@pdf.zoom.in=zoom-in",
+        "click:@pdf.fit_width=fit-width",
         # Next first: Previous on page 1 is a no-op and logs nothing. The jump settles the scroll
         # asynchronously, so give it a moment before Previous reads the visible page.
-        "click:446,207=next-page",
+        "click:@pdf.page.next=next-page",
         "wait:2=page-two",
-        "click:332,207=prev-page",
-        "click:523,207=find-open",
+        "click:@pdf.page.prev=prev-page",
+        "click:@ovl.find.toggle=find-open",
         "wait:1=find-bar",
-        "click:400,291=find-box",
+        "click:@ovl.find.box=find-box",
         "type:world=find-typed",
         "wait:1=find-results",
-        "click:934,291=find-previous",
-        "click:1024,291=find-next",
-        "click:523,207=find-close",
-        "click:665,207=outline-open",
+        "click:@ovl.find.prev=find-previous",
+        "click:@ovl.find.next=find-next",
+        "click:@ovl.find.toggle=find-close",
+        "click:@pdf.outline.toggle=outline-open",
         "wait:1=outline-panel",
-        "click:1138,415=remove-highlight",
+        "click:@pdf.highlight.remove=remove-highlight",
         "wait:1=highlight-removed",
-        "click:460,204=pdf-close",
+        "click:@pdf.close=pdf-close",
         "wait:1=pdf-closed",
     ],
     # The Vault rows. Both raise the system folder chooser; the portal harness types a folder
     # under {dest} and confirms it, so the row is exercised by a real mouse click, not a key.
     "vault-portal": [
-        "click:289,41=vault-menu-open-row",
-        "click:362,69=vault-open-row-click",
+        "click:@menu.vault=vault-menu-open-row",
+        "click:@menurow.vault.open=vault-open-row-click",
         "waitwin:vault-open-dialog|30",
-        "click:100,58=open-home",
+        "click:@portal.home=open-home",
         "key:ctrl+l=open-location",
         "type:{dest}/open-vault=open-typed",
         "key:Return=open-navigate",
-        "click:1143,694=open-select",
+        "click:@portal.select=open-select",
         "wait:2=opened-another-vault",
-        "click:289,41=vault-menu-new-row",
-        "click:362,105=vault-new-row-click",
+        "click:@menu.vault=vault-menu-new-row",
+        "click:@menurow.vault.new=vault-new-row-click",
         "waitwin:vault-new-dialog|30",
-        "click:100,58=new-home",
+        "click:@portal.home=new-home",
         "key:ctrl+l=new-location",
         "type:{dest}/new-vault=new-typed",
         "key:Return=new-navigate",
-        "click:1143,694=new-select",
+        "click:@portal.select=new-select",
         "wait:2=created-another-vault",
     ],
     # The image attachment pane's Edit image button (item 18). The OCR scenario uses the button
     # beneath it; this one proves the editor entry point itself.
     "attachment-edit": [
         "wait:2=attachment-image",
-        "click:735,514=edit-image",
+        "click:@img.open=edit-image",
         "wait:2=image-editor",
     ],
     # Load theme file... raises the system file chooser. The portal harness types the path of a valid
@@ -1003,9 +1340,9 @@ SCENARIOS: dict[str, list[str]] = {
     "theme-portal": [
         "key:ctrl+alt+s=settings-page",
         "wait:1=settings-open",
-        "click:373,326=load-theme",
+        "click:@settings.load_theme=load-theme",
         "waitwin:theme-dialog|30",
-        "click:100,58=theme-home",
+        "click:@portal.home=theme-home",
         "key:ctrl+l=theme-location",
         "type:{dest}/paper.toml=theme-typed",
         "key:Return=theme-chosen",
@@ -1018,7 +1355,7 @@ SCENARIOS: dict[str, list[str]] = {
     # each choice button is a real click.
     "conflict": [
         "wait:2=conflict-open",
-        "click:640,300=conflict-editor",
+        "click:@editor.conflict=conflict-editor",
         "type:local change=conflict-typed",
         "write:Welcome.md|# Welcome\\n\\nChanged on disk.\\n=conflict-disk",
         # The bar appears when a save meets the disk change, not when the file is written. Waiting for
@@ -1029,23 +1366,23 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:2=conflict-bar",
         # The bar wraps the message onto its own lines, so all three buttons stay on screen:
         # Keep my text, Use the file on disk, Save mine as a copy.
-        "click:618,221=keep-mine",
+        "click:@editor.conflict.keep_mine=keep-mine",
         "wait:1=mine-kept",
-        "click:640,300=conflict-editor-2",
+        "click:@editor.conflict=conflict-editor-2",
         "type:second local change=conflict-typed-2",
         "write:Welcome.md|# Welcome\\n\\nChanged again on disk.\\n=conflict-disk-2",
         "wait:1=conflict-watch-2",
         "key:ctrl+s=conflict-save-2",
         "wait:2=conflict-bar-2",
-        "click:768,221=take-theirs",
+        "click:@editor.conflict.take_theirs=take-theirs",
         "wait:1=theirs-taken",
-        "click:640,300=conflict-editor-3",
+        "click:@editor.conflict=conflict-editor-3",
         "type:third local change=conflict-typed-3",
         "write:Welcome.md|# Welcome\\n\\nChanged a third time.\\n=conflict-disk-3",
         "wait:1=conflict-watch-3",
         "key:ctrl+s=conflict-save-3",
         "wait:2=conflict-bar-3",
-        "click:942,221=save-copy",
+        "click:@editor.conflict.save_copy=save-copy",
         "wait:1=copy-saved",
     ],
     # Requires --portal: a private D-Bus session and the system's xdg-desktop-portal(-gtk).
@@ -1053,14 +1390,14 @@ SCENARIOS: dict[str, list[str]] = {
     # and the bottom-right Select button confirms the folder (the coordinates are from a 1280x720
     # capture of the real dialog). The PDF lands in {dest}/<note title>.pdf.
     "print": [
-        "click:38,41=file-menu-print",
-        "click:78,142=file-print",
+        "click:@menu.file=file-menu-print",
+        "click:@menurow.file.print=file-print",
         "waitwin:portal-dialog|30",
-        "click:100,58=home",
+        "click:@portal.home=home",
         "key:ctrl+l=location",
         "type:{dest}/=destination-typed",
         "key:Return=navigate",
-        "click:1143,694=select-folder",
+        "click:@portal.select=select-folder",
         "waitlog:print    wrote |30=printed",
     ],
     # D139: a note's ctrl-c must reach the editor, not the PDF action. xdotool's key syntax uses
@@ -1070,7 +1407,7 @@ SCENARIOS: dict[str, list[str]] = {
         "key:ctrl+alt+s=settings-page",
         "wait:1=settle",
         # The Help section sits below the retention rows; scroll to it and capture the page end.
-        "wheel:700,500,15=settings-help",
+        "wheel:@settings.scroll,15=settings-help",
         "wait:1=help-visible",
     ],
     # The per-note version history, reached with ctrl-alt-h (item 1). The setup seeds a git repo with two
@@ -1079,10 +1416,10 @@ SCENARIOS: dict[str, list[str]] = {
         "key:ctrl+alt+h=history-page",
         "wait:1=settle",
         # Select the most recent entry and preview it (the first row is at y 170..210, x 265..620).
-        "click:400,180=history-version",
+        "click:@side.history.row=history-version",
         "wait:1=previewed",
         # Restore the selected version into the note (the button is at x 646..787, y 214..280).
-        "click:700,240=history-restore",
+        "click:@side.history.restore=history-restore",
         "wait:1=restored",
     ],
     # D186: the same real repository with a configured filter must fail closed. The pane must show
@@ -1095,81 +1432,81 @@ SCENARIOS: dict[str, list[str]] = {
     "pdf-edit": [
         "wait:3=pdf-open",
         # Coordinates from the 1280x720 capture: Rotate page and Save edited copy are in the header.
-        "click:598,170=rotate-page",
+        "click:@pdf.page.rotate=rotate-page",
         "wait:2=pdf-rotated",
-        "click:729,170=save-copy",
+        "click:@pdf.save_copy=save-copy",
         "wait:2=pdf-saved",
     ],
     # D160: every button of the two-row PDF edit bar, driven by real clicks. The two file-picker
     # buttons come last so a dialog cannot swallow the other operations.
     "pdf-edit-all": [
         "wait:3=pdf-open",
-        "click:410,247=delete-page",
+        "click:@pdf.page.delete=delete-page",
         "wait:1=page-deleted",
-        "click:477,247=page-more",
-        "click:500,309=crop-page",
+        "click:@pdf.page.more=page-more",
+        "click:@pdf.page.crop=crop-page",
         "wait:1=page-cropped",
-        "click:615,247=add-highlight",
+        "click:@pdf.markup.highlight=add-highlight",
         "wait:1=highlight-added",
-        "click:690,247=markup-more",
-        "click:713,308=add-text",
+        "click:@pdf.markup.more=markup-more",
+        "click:@pdf.markup.text=add-text",
         "wait:1=text-added",
-        "click:690,247=markup-more-2",
-        "click:713,345=add-ink",
+        "click:@pdf.markup.more=markup-more-2",
+        "click:@pdf.markup.ink=add-ink",
         "wait:1=ink-added",
-        "click:690,247=markup-more-3",
-        "click:713,380=add-square",
+        "click:@pdf.markup.more=markup-more-3",
+        "click:@pdf.markup.square=add-square",
         "wait:1=square-added",
-        "click:690,247=markup-more-4",
-        "click:713,416=add-underline",
+        "click:@pdf.markup.more=markup-more-4",
+        "click:@pdf.markup.underline=add-underline",
         "wait:1=underline-added",
-        "click:690,247=markup-more-5",
-        "click:713,452=add-popup",
+        "click:@pdf.markup.more=markup-more-5",
+        "click:@pdf.markup.popup=add-popup",
         "wait:1=popup-added",
         # Delete an annotation before flattening: flatten makes the annotations part of the page.
-        "click:852,247=objects-more",
-        "click:875,309=delete-annotation",
+        "click:@pdf.objects.more=objects-more",
+        "click:@pdf.objects.delete=delete-annotation",
         "wait:1=annotation-deleted",
-        "click:808,247=flatten",
+        "click:@pdf.objects.flatten=flatten",
         "wait:1=flattened",
-        "click:852,247=objects-more-2",
-        "click:875,380=detach",
+        "click:@pdf.objects.more=objects-more-2",
+        "click:@pdf.objects.detach=detach",
         "wait:1=detach-attempted",
-        "click:927,247=form-fields",
+        "click:@pdf.objects.form_fields=form-fields",
         "wait:1=fields-listed",
-        "click:852,247=objects-more-3",
-        "click:875,344=attach-file",
+        "click:@pdf.objects.more=objects-more-3",
+        "click:@pdf.objects.attach=attach-file",
         "wait:1=attach-dialog",
-        "click:477,247=page-more-2",
-        "click:500,344=copy-pages",
+        "click:@pdf.page.more=page-more-2",
+        "click:@pdf.page.copy=copy-pages",
         "wait:1=copy-dialog",
     ],
 
     # D170: open the form-field editor on a PDF that really has a field, type a value and save a copy.
     "pdf-form": [
         "wait:3=pdf-form-open",
-        "click:927,247=form-fields",
+        "click:@pdf.objects.form_fields=form-fields",
         "wait:2=form-panel",
-        "click:500,320=form-input",
+        "click:@pdf.form.input=form-input",
         "type:Typed value=form-typed",
         "key:Return=form-submitted",
         "wait:2=form-set",
-        "click:724,319=form-set-button",
+        "click:@pdf.form.set=form-set-button",
         "wait:1=form-set-clicked",
-        "click:729,170=save-copy",
+        "click:@pdf.save_copy=save-copy",
         "wait:2=form-saved",
     ],
     # D172: an ordinary Markdown link opens a read-only note from another vault. The harness seeds
     # a note with the link and a second vault beside the copied one.
     "crossvault": [
         "wait:2=cv-before",
-        "click:320,216=cv-note-click",
+        "click:@editor.crossvault.link=cv-note-click",
         "wait:2=cv-note-open",
     ],
     # OCR (item 19): read a text fixture with the real ocrs engine; the harness sets REGOLITH_OCR_DET/REC.
     "ocr": [
         "wait:2=ocr-attachment",
-        "click:736,572=extract-text",
+        "click:@attachment.extract_text=extract-text",
         # The engine loads two ONNX models and runs detection and recognition. That took 11.2 s on
         # this machine, against a 12 s sleep, so the old wait raced it and failed under load. Wait
         # for the result line itself (the Rust test asserts the same line).
@@ -1178,76 +1515,76 @@ SCENARIOS: dict[str, list[str]] = {
     # Image editor (item 18): open a PNG attachment in the editor and apply real pixel operations.
     "image-editor": [
         "wait:2=image-attachment",
-        "click:648,344=edit-button",
+        "click:@img.open.2=edit-button",
         "wait:2=image-editor-open",
-        "click:430,170=rotate-right",
+        "click:@img.rotate.right=rotate-right",
         "wait:1=rotated",
-        "click:521,170=flip-h",
+        "click:@img.flip.h=flip-h",
         "wait:1=flipped",
-        "click:715,170=double",
+        "click:@img.scale.double=double",
         "wait:1=doubled",
         # Item 26: every drawing tool by mouse, while the image is enlarged so each drag lands on it.
-        "click:780,170=line-tool",
-        "drag:630,455,670,485=drew-line",
+        "click:@img.tool.line=line-tool",
+        "drag:@img.draw.line.from>@img.draw.line.to=drew-line",
         "wait:1=line-drawn",
-        "click:848,170=rectangle-tool",
-        "drag:625,445,665,475=drew-rectangle",
+        "click:@img.tool.rectangle=rectangle-tool",
+        "drag:@img.draw.rectangle.from>@img.draw.rectangle.to=drew-rectangle",
         "wait:1=rectangle-shown",
-        "click:943,170=ellipse-tool",
-        "drag:625,490,665,515=drew-ellipse",
+        "click:@img.tool.ellipse=ellipse-tool",
+        "drag:@img.draw.ellipse.from>@img.draw.ellipse.to=drew-ellipse",
         "wait:1=ellipse-shown",
-        "click:1001,170=pen-tool",
-        "drag:630,445,670,470=drew-pen",
+        "click:@img.tool.pen=pen-tool",
+        "drag:@img.draw.pen.from>@img.draw.pen.to=drew-pen",
         "wait:1=pen-shown",
-        "click:325,208=highlighter-tool",
-        "drag:630,490,670,515=drew-highlighter",
+        "click:@img.tool.highlighter=highlighter-tool",
+        "drag:@img.draw.highlighter.from>@img.draw.highlighter.to=drew-highlighter",
         "wait:1=highlighter-shown",
-        "click:415,208=soften-tool",
-        "drag:635,450,665,475=drew-soften",
+        "click:@img.tool.soften=soften-tool",
+        "drag:@img.draw.soften.from>@img.draw.soften.to=drew-soften",
         "wait:1=soften-shown",
-        "click:490,208=pixelate-tool",
-        "drag:635,490,665,515=drew-pixelate",
+        "click:@img.tool.pixelate=pixelate-tool",
+        "drag:@img.draw.pixelate.from>@img.draw.pixelate.to=drew-pixelate",
         "wait:1=pixelate-shown",
-        "click:568,208=marker-tool",
-        "drag:645,480,655,490=drew-marker",
+        "click:@img.tool.marker=marker-tool",
+        "drag:@img.draw.marker.from>@img.draw.marker.to=drew-marker",
         "wait:1=marker-shown",
         # The remaining transforms, history and both save paths.
-        "click:325,170=rotate-left",
+        "click:@img.rotate.left=rotate-left",
         "wait:1=rotated-left",
-        "click:587,170=flip-v",
+        "click:@img.flip.v=flip-v",
         "wait:1=flipped-v",
-        "click:648,170=half",
+        "click:@img.scale.half=half",
         "wait:1=halved",
-        "click:623,208=undo",
+        "click:@img.undo=undo",
         "wait:1=undone",
-        "click:700,208=redo",
+        "click:@img.redo=redo",
         "wait:1=redone",
         # D148: the only photo output is JPEG XL, written as a real file beside the note.
-        "click:926,208=save-jxl",
+        "click:@img.save_jxl=save-jxl",
         "wait:2=save-jxl-done",
-        "click:791,208=save-copy",
+        "click:@img.save_copy=save-copy",
         "wait:2=copy-saved",
         # D231: the text annotation. Choosing the tool opens its label box and a style row; the
         # capture after the click shows where they landed. Type the label, click the image to place
         # it, click it again to select it and drag it, restyle it, then Replace the original.
-        "click:303,247=text-tool",
+        "click:@img.text.tool=text-tool",
         "wait:1=text-tool-open",
         "type:Hi=text-typed",
-        "click:640,520=placed-text",
+        "click:@img.text.place=placed-text",
         "wait:1=text-placed",
-        "click:645,512=select-text",
+        "click:@img.text.select=select-text",
         "wait:1=text-selected",
-        "drag:645,512,655,525=drag-text",
+        "drag:@img.text.drag.from>@img.text.drag.to=drag-text",
         "wait:1=text-moved",
-        "click:303,293=text-bigger",
+        "click:@img.text.bigger=text-bigger",
         "wait:1=text-resized",
-        "click:370,293=text-smaller",
+        "click:@img.text.smaller=text-smaller",
         "wait:1=text-restored",
-        "click:455,293=text-white-action",
+        "click:@img.text.white=text-white-action",
         "wait:1=text-white",
-        "click:557,293=text-yellow-action",
+        "click:@img.text.yellow=text-yellow-action",
         "wait:1=text-yellow",
-        "click:395,247=replace-image",
+        "click:@img.replace=replace-image",
         # The snapshot and write can outlast a fixed sleep; wait for the line the Rust suite asserts.
         "waitlog:replaced attachments/swatch.png|20=replaced",
     ],
@@ -1255,18 +1592,18 @@ SCENARIOS: dict[str, list[str]] = {
     "canvas": [
         "key:ctrl+alt+shift+c=canvas-open",
         "wait:1=canvas-empty",
-        "click:322,172=add-card",
-        "click:322,172=add-card-2",
-        "click:322,172=add-card-3",
+        "click:@canvas.add_card=add-card",
+        "click:@canvas.add_card=add-card-2",
+        "click:@canvas.add_card=add-card-3",
         "wait:1=cards-added",
-        "drag:396,293,600,400=move-card",
+        "drag:@canvas.move_card.from>@canvas.move_card.to=move-card",
         "wait:1=card-moved",
-        "click:396,293=select-first",
-        "click:399,172=link-start",
-        "click:605,291=select-second",
-        "click:399,172=link-finish",
+        "click:@canvas.select.first=select-first",
+        "click:@canvas.link.start=link-start",
+        "click:@canvas.select.second=select-second",
+        "click:@canvas.link.finish=link-finish",
         "wait:1=arrow-added",
-        "click:489,172=delete-card",
+        "click:@canvas.delete=delete-card",
         "wait:1=card-deleted",
     ],
     # Bases view (item 13): a table of every note with its frontmatter properties.
@@ -1309,11 +1646,11 @@ SCENARIOS: dict[str, list[str]] = {
     "mermaid-editor": [
         "key:ctrl+alt+shift+v=mermaid-open",
         "wait:2=mermaid-canvas",
-        "click:655,168=mermaid-add-node",
+        "click:@diagram.mermaid.add_node=mermaid-add-node",
         "wait:1=mermaid-node-added",
-        "click:1090,168=mermaid-edit-source",
+        "click:@diagram.mermaid.source.edit=mermaid-edit-source",
         "wait:1=mermaid-source-box",
-        "click:1195,672=mermaid-apply-source",
+        "click:@diagram.mermaid.source.apply=mermaid-apply-source",
         "wait:1=mermaid-source-applied",
     ],
     # GUI audit: the remaining Mermaid editor controls. Node selection uses the captured positions of
@@ -1321,69 +1658,69 @@ SCENARIOS: dict[str, list[str]] = {
     "mermaid-controls": [
         "key:ctrl+alt+shift+v=mermaid-open",
         "wait:2=mermaid-canvas",
-        "click:337,239=select-start",
+        "click:@diagram.mermaid.select_start=select-start",
         "wait:1=start-selected",
-        "click:756,169=add-edge",
+        "click:@diagram.mermaid.add_edge=add-edge",
         "wait:1=edge-added",
-        "click:868,169=delete-node",
+        "click:@diagram.mermaid.delete_node=delete-node",
         "wait:1=node-deleted",
-        "click:987,169=direction",
+        "click:@diagram.mermaid.direction=direction",
         "wait:1=direction-set",
-        "click:1201,169=properties",
+        "click:@diagram.mermaid.properties=properties",
         "wait:1=properties-open",
     ],
     # D161/D165: the standalone Excalidraw view.
     "excalidraw": [
         "key:ctrl+alt+shift+e=excalidraw-open",
         "wait:2=excalidraw-canvas",
-        "click:430,168=excalidraw-export-svg",
+        "click:@diagram.excalidraw.export.svg=excalidraw-export-svg",
         "wait:1=excalidraw-exported",
     ],
     # D161: drive the real editor's rectangle tool, save its scene and export a PNG.
     "excalidraw-draw": [
         "key:ctrl+alt+shift+e=excalidraw-open",
         "wait:2=excalidraw-canvas",
-        "click:530,225=rectangle-tool",
-        "drag:430,400,650,510=drew-rectangle",
+        "click:@diagram.excalidraw.rectangle_tool=rectangle-tool",
+        "drag:@diagram.excalidraw.draw.rectangle.from>@diagram.excalidraw.draw.rectangle.to=drew-rectangle",
         "wait:1=shape-drawn",
-        "click:700,168=save-scene",
+        "click:@diagram.excalidraw.save_scene=save-scene",
         "wait:1=scene-saved",
-        "click:80,433=open-saved-scene",
+        "click:@diagram.excalidraw.open_scene=open-saved-scene",
         "wait:1=saved-scene-opened",
-        "click:555,168=export-png",
+        "click:@diagram.excalidraw.export.png=export-png",
         "wait:1=exported",
     ],
     # D163: the standalone draw.io view.
     "drawio": [
         "key:ctrl+alt+shift+x=drawio-open",
         "wait:2=drawio-canvas",
-        "click:545,168=drawio-export-png",
+        "click:@diagram.drawio.export.png=drawio-export-png",
         "wait:1=drawio-exported",
     ],
     # Query rows and task checkboxes (item 26): open a note with rg-query blocks, capture the rows, then click.
     "query-open": [
         "wait:1=rows-rendered",
-        "click:320,571=open-note-row",
+        "click:@editor.query.row=open-note-row",
         "wait:1=note-opened",
     ],
     "query-toggle": [
         "wait:1=rows-rendered",
-        "click:310,352=toggle-task",
+        "click:@editor.query.task=toggle-task",
         "wait:1=task-toggled",
     ],
     # Split page (item 10): the View menu exposes split right/down, switch and close as discoverable controls.
     "split": [
-        "click:154,41=view-menu",
+        "click:@menu.view=view-menu",
         "wait:1=menu-open",
         # "Split right" is the second item in the View dropdown (y 106).
-        "click:214,106=split-right",
+        "click:@menurow.view.split_right=split-right",
         "wait:1=two-panes",
         # Switch to the other pane, then use the same menu to close the split again.
         "key:ctrl+alt+backslash=switch-pane",
         "wait:1=switched",
-        "click:154,41=view-menu-again",
+        "click:@menu.view=view-menu-again",
         "wait:1=menu2-open",
-        "click:222,180=close-split",
+        "click:@menurow.view.close_split=close-split",
         "wait:1=one-pane",
     ],
     # GUI audit: the four one-line overlays, opened by their real keys and dismissed with Escape.
@@ -1391,58 +1728,58 @@ SCENARIOS: dict[str, list[str]] = {
         "key:ctrl+shift+f=search-open",
         "wait:1=search-shown",
         "key:Escape=search-closed",
-        "click:400,300=refocus-1",
+        "click:@ovl.refocus=refocus-1",
         "key:ctrl+shift+p=palette-open",
         "wait:1=palette-shown",
         "key:Escape=palette-closed",
-        "click:400,300=refocus-2",
+        "click:@ovl.refocus=refocus-2",
         "key:ctrl+p=switch-open",
         "wait:1=switch-shown",
         "key:Escape=switch-closed",
-        "click:400,300=refocus-3",
+        "click:@ovl.refocus=refocus-3",
         "key:ctrl+alt+i=slash-open",
         "wait:1=slash-shown",
         "key:Escape=slash-closed",
     ],
     # GUI audit: the graph filter text boxes (the name box is at 275..475 x 197..223 when Filters is open).
     "graph-filter-typing": [
-        "click:1162,84=graph-open",
+        "click:@graph.open=graph-open",
         "wait:2=graph-canvas",
-        "click:968,170=filters",
+        "click:@graph.filter.tags=filters",
         "wait:1=filter-row",
-        "click:375,210=name-box",
+        "click:@graph.filter.name=name-box",
         "type:Rich=filter-typed",
         "wait:1=filtered",
     ],
     # GUI audit: the draggable split divider.
     "divider-drag": [
-        "click:154,41=view-menu",
-        "click:214,106=split-right",
+        "click:@menu.view=view-menu",
+        "click:@menurow.view.split_right=split-right",
         "wait:2=two-panes",
-        "drag:650,400,750,400=divider-moved",
+        "drag:@tab.split_divider.from>@tab.split_divider.to=divider-moved",
         "wait:1=moved",
     ],
     # GUI audit: the tab-strip buttons, the unfocused pane and the Close split button (all now logged).
     "tabs-panes": [
-        "click:154,41=view-menu",
-        "click:214,106=split-right",
+        "click:@menu.view=view-menu",
+        "click:@menurow.view.split_right=split-right",
         "wait:2=two-panes",
         # Click inside the other pane's editor body: the strip's chart consumes pointer events.
-        "click:800,300=other-pane",
+        "click:@editor.other_pane=other-pane",
         "wait:1=switched",
-        "click:400,300=other-pane-back",
+        "click:@editor.own_pane=other-pane-back",
         "wait:1=switched-back",
         # The left strip is "tab x | + | Close split": 441 is "+", 464 is "Close split".
-        "click:441,169=tab-new",
+        "click:@tab.new=tab-new",
         "wait:1=new-tab",
-        "click:620,169=close-split",
+        "click:@tab.close_split=close-split",
         "wait:1=split-closed",
     ],
     # The Properties panel (item 23): list frontmatter, edit one value with a targeted byte-range replacement.
     "properties": [
         "key:ctrl+alt+y=properties",
         "wait:1=settle",
-        "click:400,180=select-property",
+        "click:@side.properties.row=select-property",
         "wait:1=selected",
         "key:ctrl+a=select-value",
         "type:Renamed=typed-value",
@@ -1453,15 +1790,15 @@ SCENARIOS: dict[str, list[str]] = {
     "templates": [
         "key:ctrl+alt+e=templates",
         "wait:1=settle",
-        "click:400,180=select-template",
+        "click:@tpl.row=select-template",
         "wait:1=selected",
         # Insert the selected template at the caret of the note behind the picker.
-        "click:815,230=insert-template",
+        "click:@tpl.insert=insert-template",
         "wait:1=inserted",
         "key:ctrl+alt+e=templates-again",
         "wait:1=picker-again",
-        "click:400,180=select-template-again",
-        "click:815,285=note-created",
+        "click:@tpl.row=select-template-again",
+        "click:@tpl.new_note=note-created",
         "wait:1=created",
     ],
     # Navigation panels (items 21/22/25): backlinks, tags and tasks each open in their own tab.
@@ -1475,9 +1812,9 @@ SCENARIOS: dict[str, list[str]] = {
     ],
     # Attachments open in their own tab, not as notes (item 4). Expand the attachments folder and click the SVG.
     "attachment": [
-        "click:14,204=expand-attachments",
+        "click:@tree.attachments.chevron=expand-attachments",
         "wait:1=expanded",
-        "click:80,230=open-attachment",
+        "click:@tree.attachments.file=open-attachment",
         "wait:1=attachment-tab",
     ],
     # Vault management (item 9): close the current vault, showing the empty state. Opening uses the same
@@ -1492,28 +1829,28 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=after-trash",
         "key:ctrl+alt+r=trash-page",
         "wait:1=settle",
-        "click:300,180=select-trashed",
+        "click:@trash.row=select-trashed",
         "wait:1=selected",
         # Restore is the first button in the detail pane.
-        "click:730,240=restore-trashed",
+        "click:@trash.restore=restore-trashed",
         "wait:1=restored",
         # GUI audit: purge a note that is still in the bin. The copied vault is throwaway.
-        "click:70,398=select-readme",
+        "click:@tree.readme=select-readme",
         "wait:1=readme-open",
         "key:ctrl+alt+Delete=trashed-readme",
         "wait:1=readme-trashed",
         "key:ctrl+alt+r=trash-page-again",
         "wait:1=trash-again",
-        "click:300,180=select-trashed-readme",
-        "click:797,285=delete-forever",
+        "click:@trash.row=select-trashed-readme",
+        "click:@trash.delete=delete-forever",
         "wait:1=purged",
     ],
     # Right-click an Outline row (the heading of the seeded note) to open the context menu (item 7).
     "context-menu": [
-        "clickright:1100,213=outline-context-menu",
+        "clickright:@side.outline.row=outline-context-menu",
         "wait:1=settle",
         # "Copy note path" in the menu that opened to the left of the pointer (x 860..1117).
-        "click:930,395=copy-path",
+        "click:@menurow.context.copy_path=copy-path",
         "wait:1=after-action",
     ],
     # The callout note is seeded below with the callout header on line 1, so the caret starts there
@@ -1522,12 +1859,12 @@ SCENARIOS: dict[str, list[str]] = {
         "key:ctrl+alt+o=opened",
         "wait:1=settle-opened",
         # Autosave after the first edit can leave the focus elsewhere; click back on the header.
-        "click:400,133=refocus",
+        "click:@editor.callout.header=refocus",
         "key:ctrl+alt+c=collapsed",
         "wait:1=settle-collapsed",
     ],
     "editing": [
-        "click:600,300=focus-editor",
+        "click:@editor.body=focus-editor",
         "type:XYZ=typed",
         "wait:1=settle-typed",
         "key:ctrl+z=undo",
@@ -2410,9 +2747,20 @@ def run_all(args) -> int:
     return 0
 
 
+def print_steps(names: list[str] | None = None) -> int:
+    """Print every scenario's resolved steps, one line each (D249). The output is the migration's
+    proof: the same lines before and after a numeric step becomes an anchored one."""
+    for scenario in names or list(SCENARIOS):
+        for action in SCENARIOS[scenario]:
+            print(f"{scenario}\t{parse_action(action)!r}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", required=True, help="directory for PNGs, logs and manifest.json")
+    parser.add_argument("--out", default=None,
+                        help="directory for PNGs, logs and manifest.json (not needed with "
+                             "--print-steps)")
     parser.add_argument("--vault", default=str(ROOT / "test-vault"))
     parser.add_argument("--app", default=str(ROOT / "target/debug/regolith"))
     parser.add_argument("--scenario", default="appearance-all", choices=sorted(SCENARIOS))
@@ -2439,7 +2787,13 @@ def main() -> int:
                         help="start a private D-Bus session and the XDG portals (needed for print)")
     parser.add_argument("--dest", default=None,
                         help=f"folder for the print scenario's PDF (default: {TMP_ROOT}/print-dest)")
+    parser.add_argument("--print-steps", action="store_true",
+                        help="print each scenario's resolved pointer steps and exit (D249)")
     args = parser.parse_args()
+    if args.print_steps:
+        return print_steps(sorted(args.scenarios.split(",")) if args.scenarios else None)
+    if args.out is None:
+        parser.error("--out is required unless --print-steps is given")
     if not args.all and (args.shards != 1 or args.shard != 0):
         print("x11_capture: --shards/--shard only apply to --all", file=sys.stderr)
         return 2

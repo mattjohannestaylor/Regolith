@@ -23,6 +23,7 @@ but it fails when a scenario or button can silently escape the automated run. Th
     python3 scripts/check_ui_coverage.py
 """
 
+import ast
 import pathlib
 import re
 import sys
@@ -72,6 +73,59 @@ def uncovered_buttons(root: pathlib.Path = ROOT) -> list[str]:
     return inventory_buttons.uncovered(root)
 
 
+POINTER_VERBS = ("click", "clickright", "drag", "wheel")
+ANCHOR_NAME = re.compile(r"@([a-z0-9_.-]+)")
+
+
+def harness_tables(root: pathlib.Path = ROOT) -> tuple[dict, dict]:
+    """The ANCHORS table and SCENARIOS dict, read as literals from the harness source (D249)."""
+    text = (root / HARNESS).read_text(encoding="utf-8")
+    values: dict[str, object] = {}
+    for node in ast.parse(text).body:
+        if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", None) in (
+            "ANCHORS",
+            "SCENARIOS",
+        ):
+            values[node.target.id] = ast.literal_eval(node.value)
+    return values.get("ANCHORS", {}), values.get("SCENARIOS", {})
+
+
+def window_size(root: pathlib.Path = ROOT) -> tuple[int, int]:
+    text = (root / HARNESS).read_text(encoding="utf-8")
+    match = re.search(r'^SIZE = "(\d+) (\d+)"', text, re.MULTILINE)
+    return (int(match.group(1)), int(match.group(2))) if match else (1280, 720)
+
+
+def anchor_problems(root: pathlib.Path = ROOT) -> list[str]:
+    """D249: every scenario pointer step names an anchor, and every anchor is used and on screen."""
+    anchors, scenarios = harness_tables(root)
+    width, height = window_size(root)
+    problems: list[str] = []
+    used: set[str] = set()
+    for scenario, actions in scenarios.items():
+        for action in actions:
+            verb, _, rest = action.partition(":")
+            if verb not in POINTER_VERBS:
+                continue
+            payload = rest.partition("=")[0]
+            if not payload.startswith("@"):
+                problems.append(f"NUMERIC_STEP {scenario} {action}")
+                continue
+            names = ANCHOR_NAME.findall(payload)
+            if not names:
+                problems.append(f"MISSING_ANCHOR {payload}")
+            for name in names:
+                used.add(name)
+                if name not in anchors:
+                    problems.append(f"MISSING_ANCHOR {name}")
+    for name, (x, y) in anchors.items():
+        if name not in used:
+            problems.append(f"UNUSED_ANCHOR {name}")
+        if not name.startswith("portal.") and not (0 <= x < width and 0 <= y < height):
+            problems.append(f"OFF_WINDOW {name}")
+    return problems
+
+
 def report(root: pathlib.Path = ROOT) -> list[str]:
     py = python_scenarios(root)
     rust = rust_scenarios(root)
@@ -92,6 +146,7 @@ def report(root: pathlib.Path = ROOT) -> list[str]:
         problems.append(f"UNCOVERED_MENU {problem}")
     for problem in inventory_controls.control_problems(root):
         problems.append(f"UNCOVERED_CONTROL {problem}")
+    problems.extend(anchor_problems(root))
     return problems
 
 

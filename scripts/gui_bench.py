@@ -50,12 +50,12 @@ TWO_THOUSAND = 2000
 TYPED = "benchmark typing should not rebuild the whole tree"
 
 NOTE_ACTIONS = [
-    "click:600,300=focus-editor",
+    "click:@editor.body=focus-editor",
     f"type:{TYPED}=typed",
     "wait:1=typed-settled",
-    "click:90,127=bold",
+    "click:@tb.bold=bold",
     "wait:1=bold-settled",
-    "click:1231,84=save",
+    "click:@header.save=save",
     "wait:1=saved",
     # The window writes a pacing summary every ten seconds; wait for it so the frame numbers are
     # in the log when the app stops.
@@ -83,16 +83,16 @@ CONFIGS: list[dict] = [
     {"scenario": "bench-pdf", "vault": "test", "tab": "attachments/pages.pdf",
      "marker": "pdf pages.pdf: open",
      "actions": ["waitlog:pdf pages.pdf: open|60=opened",
-                 "click:941,170=zoom-in",
+                 "click:@pdf.zoom.in=zoom-in",
                  "waitlog:zoom in to|20=zoomed",
-                 "click:446,207=next-page",
+                 "click:@pdf.page.next=next-page",
                  "waitlog:next page 2|20=page-two",
                  "wait:10=frame-summary"]},
     # An image restored into its tab opens the attachment viewer, not `open_note`.
     {"scenario": "bench-image", "vault": "test", "tab": "attachments/swatch.png",
      "marker": "attachment opened attachments/swatch.png",
      "actions": ["waitlog:attachment opened attachments/swatch.png|30=opened",
-                 "click:648,344=edit",
+                 "click:@img.open.2=edit",
                  "waitlog:editor opened attachments/swatch.png|30=editor-open",
                  "wait:10=frame-summary"]},
 ]

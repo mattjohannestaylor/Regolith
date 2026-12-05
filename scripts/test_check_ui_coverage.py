@@ -20,13 +20,19 @@ pub fn format_button_command(id: &str) -> Option<TransformCommand> { None }
 """
 
 HARNESS = """\
+ANCHORS: dict[str, tuple[int, int]] = {
+    "tb.bold": (10, 20),
+    "menu.file": (10, 20),
+    "menurow.file.new_tab": (10, 30),
+}
+
 SCENARIOS: dict[str, list[str]] = {
     "formatting": [
-        "click:10,20=format-bold",
+        "click:@tb.bold=format-bold",
     ],
     "smoke": [
-        "click:10,20=appearance-open",
-        "click:10,30=menu-new-tab",
+        "click:@menu.file=appearance-open",
+        "click:@menurow.file.new_tab=menu-new-tab",
     ],
 }
 """
@@ -97,7 +103,7 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(self.report(), [])
 
     def test_a_scenario_only_in_python_is_drift(self):
-        self.write(inv.SCENARIOS, HARNESS.replace('    "smoke": [', '    "extra": [\n        "click:1,1=x",\n    ],\n    "smoke": ['))
+        self.write(inv.SCENARIOS, HARNESS.replace('    "smoke": [', '    "extra": [\n        "click:@menu.file=x",\n    ],\n    "smoke": ['))
         self.assertIn("MISSING_FROM_RUST extra", self.report())
 
     def test_a_scenario_only_in_rust_is_drift(self):
@@ -116,8 +122,8 @@ class CoverageTests(unittest.TestCase):
         self.write(
             inv.SCENARIOS,
             HARNESS.replace(
-                '        "click:10,20=appearance-open",\n'
-                '        "click:10,30=menu-new-tab",\n',
+                '        "click:@menu.file=appearance-open",\n'
+                '        "click:@menurow.file.new_tab=menu-new-tab",\n',
                 "",
             ),
         )
@@ -132,6 +138,35 @@ class CoverageTests(unittest.TestCase):
     def test_a_formatting_button_without_a_click_is_reported(self):
         self.write(inv.CONTRACT, CONTRACT.replace('"format.bold"', '"format.italic"'))
         self.assertIn("UNCOVERED_BUTTON format.italic", self.report())
+
+    # --- D249: the anchor table --------------------------------------------------------------
+    def test_an_unused_anchor_is_reported(self):
+        self.write(inv.SCENARIOS, HARNESS.replace(
+            '    "menu.file": (10, 20),',
+            '    "menu.file": (10, 20),\n    "side.unused": (5, 5),',
+        ))
+        self.assertIn("UNUSED_ANCHOR side.unused", self.report())
+
+    def test_a_step_naming_a_missing_anchor_is_reported(self):
+        self.write(inv.SCENARIOS, HARNESS.replace("click:@menu.file=", "click:@menu.gone="))
+        self.assertIn("MISSING_ANCHOR menu.gone", self.report())
+
+    def test_a_numeric_step_inside_a_scenario_is_reported(self):
+        self.write(inv.SCENARIOS, HARNESS.replace(
+            '"click:@menu.file=appearance-open"', '"click:10,20=appearance-open"'))
+        self.assertTrue(any(problem.startswith("NUMERIC_STEP smoke")
+                            for problem in self.report()))
+
+    def test_an_anchor_outside_the_window_is_reported(self):
+        self.write(inv.SCENARIOS, HARNESS.replace(
+            '"menu.file": (10, 20)', '"menu.file": (2000, 20)'))
+        self.assertIn("OFF_WINDOW menu.file", self.report())
+
+    def test_a_portal_anchor_may_sit_outside_the_window(self):
+        self.write(inv.SCENARIOS, HARNESS.replace(
+            '"menu.file": (10, 20)', '"portal.home": (2000, 20)').replace(
+            "click:@menu.file=", "click:@portal.home="))
+        self.assertNotIn("OFF_WINDOW portal.home", self.report())
 
 
 if __name__ == "__main__":

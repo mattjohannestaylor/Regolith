@@ -6,6 +6,26 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D249 (agent, 2026-12-05: the owner chose named anchors over re-measuring every
+  coordinate; ticket QA-3): the XTEST driver addresses the screen by name.
+  - **The table**: `ANCHORS` at the top of `scripts/x11_capture.py` maps 298 names to points at
+    the 1280x720 harness window (`tb.`, `menu.`, `menurow.<menu>.<row>`, `tab.`, `tree.`,
+    `editor.`, `side.`, `settings.`, `ovl.`, `pdf.`, `img.`, `graph.`, `canvas.`, `diagram.`,
+    `trash.`, `tpl.`, `attachment.`, `header.`, `portal.`). All 372 pointer steps in the 71
+    scenarios now use a name; none is numeric.
+  - **Syntax**: `click:@NAME~DX,DY`, `clickright:@NAME`, `drag:@A>@B` (offsets allowed on either
+    end) and `wheel:@NAME,COUNT`. The `=label` is mandatory. An unknown anchor raises
+    `ValueError("unknown anchor ...")` at parse time, before a window starts. Numeric forms stay
+    legal for ad-hoc runs and for `--help` examples; `scripts/gui_bench.py` uses the same names.
+  - **Proof of no behaviour change**: `--print-steps` prints each scenario's resolved steps; its
+    output for all 71 scenarios is identical before and after the migration (empty diff, both
+    files in `/workspace/tmp/d249-steps/`).
+  - **New gate**: `anchor_problems()` in `scripts/check_ui_coverage.py` fails on an unused
+    anchor, a step naming a missing one, a numeric pointer step inside `SCENARIOS`, or an anchor
+    outside the window (except `portal.`). `scripts/test_x11_capture.py` covers each form, the
+    offset arithmetic and an unknown anchor; `scripts/test_check_ui_coverage.py` covers each
+    failure kind and the portal exception.
+
 - Decision D248 (agent, 2026-12-04: the owner asked whether the work is checked for performance,
   then for a benchmark of the real GUI doing a few edits, a few clicks and every file type): there
   is now one, driven by the XTEST suite's own harness.

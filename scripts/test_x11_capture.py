@@ -47,6 +47,35 @@ class X11CaptureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             x.parse_action("bogus:1")
 
+    def test_anchored_steps_resolve_to_the_named_point(self):
+        # D249: @NAME is ANCHORS[NAME]; ~DX,DY is a signed offset; drag takes two endpoints.
+        self.assertEqual(x.parse_action("click:@tb.bold=bold"), ("click", "bold", 90, 127))
+        self.assertEqual(x.parse_action("clickright:@tb.bold=bold-right"),
+                         ("clickright", "bold-right", 90, 127))
+        self.assertEqual(x.parse_action("click:@tb.bold~-5,3=bold-off"),
+                         ("click", "bold-off", 85, 130))
+        self.assertEqual(x.parse_action("wheel:@tb.bold,4=wheeled"),
+                         ("wheel", "wheeled", 90, 127, 4))
+        self.assertEqual(x.parse_action("drag:@tb.bold>@tb.italic=range"),
+                         ("drag", "range", 90, 127, 113, 127))
+        self.assertEqual(x.parse_action("drag:@tb.bold~1,2>@tb.italic~-3,4=range-off"),
+                         ("drag", "range-off", 91, 129, 110, 131))
+
+    def test_an_unknown_anchor_fails_at_parse_time(self):
+        with self.assertRaises(ValueError) as caught:
+            x.parse_action("click:@no.such.anchor=label")
+        self.assertIn("unknown anchor 'no.such.anchor'", str(caught.exception))
+        with self.assertRaises(ValueError):
+            x.parse_action("drag:@tb.bold>@no.such.anchor=label")
+
+    def test_every_anchor_is_inside_the_harness_window(self):
+        width, height = (int(v) for v in x.SIZE.split())
+        for name, (px, py) in x.ANCHORS.items():
+            with self.subTest(anchor=name):
+                if not name.startswith("portal."):
+                    self.assertTrue(0 <= px < width and 0 <= py < height,
+                                    f"{name} at {px},{py} is outside {width}x{height}")
+
     def test_the_display_is_the_candidate_with_the_headless_geometry(self):
         seen = []
 
