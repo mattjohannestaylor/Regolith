@@ -162,7 +162,9 @@ impl RootView {
         page = page.child(editor_section);
 
         // VAULT-5 (D251): the vault's path, with the actions that act on it, and the log's path.
-        let vault = self.vault_root.display().to_string();
+        // Paths are shortened in the middle here, not by the text system: an unbreakable long path
+        // otherwise sets the page's minimum width and pushes the right panel off the window.
+        let vault = crate::recents::middle_ellipsis(&self.vault_root, 72);
         let log_folder = self
             .log
             .path()
@@ -200,6 +202,8 @@ impl RootView {
             )
             .child(
                 div()
+                    .min_w(px(0.))
+                    .overflow_hidden()
                     .text_size(self.metrics.text(1))
                     .whitespace_nowrap()
                     .text_ellipsis_middle()
@@ -248,12 +252,13 @@ impl RootView {
                         div()
                             .flex_1()
                             .min_w(px(0.))
+                            .overflow_hidden()
                             .text_size(self.metrics.text(1))
                             .whitespace_nowrap()
                             .text_ellipsis_middle()
                             .child(self.msgf(
                                 "settings.log_path",
-                                &[("path", &log_folder.display().to_string())],
+                                &[("path", &crate::recents::middle_ellipsis(&log_folder, 64))],
                             )),
                     )
                     .child(

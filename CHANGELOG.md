@@ -55,12 +55,10 @@ search this file for `Decision D`.
     instead: the desktop portal's OpenDirectory on the local folder, no URL and no spawned program
     in the window's code. The test is unchanged. The XTEST harness sets `REGOLITH_NO_REVEAL`, which
     only logs the request, since it has no desktop.
-  - **Layout fix**: the centre column now has a zero minimum width for every view, not only the
-    graph. A long log path in Settings widened it and squeezed the right panel to ~170 px (the
-    VIS-5 symptom), which moved the log's Reveal button off its anchor. With that minimum, a wide
-    image attachment was clipped instead of widening the pane, so the raster preview now fits the
-    pane's width (`max_w_full`, part of SURF-13); `img.open` and `attachment.extract_text` were
-    re-measured.
+  - **Layout fix**: a long log path in Settings (nowrap text) widened the centre column and pushed
+    the right panel partly off the window (the VIS-5 symptom), moving the log's Reveal button. The
+    vault and log paths are now shortened in the middle before they are drawn (the picker's
+    `middle_ellipsis`), so no path can set the page's minimum width.
   - **Tests**: `req_vault_recent_1/2/3` (workspace), the stamp parser unit test, `recents.rs` unit
     tests (today, yesterday, month and year boundaries), XTEST `picker-choose`, `picker-portal`,
     `vault-recent-menu`, `vault-switch`, `settings-vault`, with eleven new `CONTROL_CLICKS`.
