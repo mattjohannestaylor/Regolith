@@ -63,6 +63,13 @@ search this file for `Decision D`.
     tests (today, yesterday, month and year boundaries), XTEST `picker-choose`, `picker-portal`,
     `vault-recent-menu`, `vault-switch`, `settings-vault`, with eleven new `CONTROL_CLICKS`.
 
+- Performance (found by this release's XTEST gate): every tab change wrote `.regolith/state.toml`
+  on the UI thread with a flush of the file and its folder. Under disk load that froze the window
+  for 4 s after a new-tab click (`tab clicked the new tab button` 24.912 → `tab new` 28.923), and
+  the next click hit the old frame. Tab changes now use the same 250 ms coalesced save as window
+  resizes (D188, `schedule_layout_save`): the new tab paints first and a burst of changes writes
+  once. Closing a window still saves at once.
+
 - XTEST harness determinism (found by this release's gates, same class as D193): the headless
   screenshot step opens `test-vault` directly and rewrites its graph layout cache, and the harness
   copied that cache into every scenario, so the map's starting positions — and whether

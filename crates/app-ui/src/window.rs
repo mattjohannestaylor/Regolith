@@ -1357,9 +1357,31 @@ impl RootView {
             self.focus.focus(window, cx);
         }
         if !self.restoring {
-            self.save_layout(false);
+            // Not on the click path: the layout write flushes the file and its folder, and under
+            // disk load that held the window for seconds after a new-tab click (found by the XTEST
+            // gate: the next click hit the old frame). The new tab paints first; the write follows.
+            self.schedule_layout_save(cx);
         }
         cx.notify();
+    }
+
+    /// Save the window layout once, 250 ms after the last request (D188). Bursts of tab changes or
+    /// bounds events write `state.toml` once, after the frame that shows them. Closing a window
+    /// still saves at once.
+    fn schedule_layout_save(&mut self, cx: &mut Context<Self>) {
+        self.layout_save_seq = self.layout_save_seq.wrapping_add(1);
+        let seq = self.layout_save_seq;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(250))
+                .await;
+            let _ = this.update(cx, |this, _| {
+                if this.layout_save_seq == seq {
+                    this.save_layout(false);
+                }
+            });
+        })
+        .detach();
     }
 
     /// Put the active tab's panes and folded outline back on the tab, before another tab is shown.
@@ -2096,19 +2118,7 @@ impl RootView {
             // D188: a maximize fires many bounds events. Each save reads and rewrites state.toml
             // and asks Git to keep it excluded, so doing it per event blocked the UI for seconds.
             // Coalesce the burst and save once with the final geometry.
-            this.layout_save_seq = this.layout_save_seq.wrapping_add(1);
-            let seq = this.layout_save_seq;
-            cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(250))
-                    .await;
-                let _ = this.update(cx, |this, _| {
-                    if this.layout_save_seq == seq {
-                        this.save_layout(false);
-                    }
-                });
-            })
-            .detach();
+            this.schedule_layout_save(cx);
         })
         .detach();
         cx.observe_window_activation(window, |this, window, _cx| {
