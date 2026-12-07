@@ -143,8 +143,35 @@ impl DiagramState {
     }
 }
 
+/// The three corners of an arrowhead `size` long at `to`, pointing from `from` (SURF-8, D260): the tip at `to`,
+/// the base `size` back along the edge, `size` wide. `None` for an edge of no length.
+pub fn arrowhead(from: (f32, f32), to: (f32, f32), size: f32) -> Option<[(f32, f32); 3]> {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < f32::EPSILON {
+        return None;
+    }
+    let (ux, uy) = (dx / len, dy / len);
+    let base = (to.0 - ux * size, to.1 - uy * size);
+    let half = size / 2.0;
+    Some([
+        to,
+        (base.0 - uy * half, base.1 + ux * half),
+        (base.0 + uy * half, base.1 - ux * half),
+    ])
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn d260_an_arrowhead_points_at_the_target_along_the_edge() {
+        let tri = super::arrowhead((0.0, 0.0), (0.0, 10.0), 8.0).expect("an edge");
+        assert_eq!(tri[0], (0.0, 10.0));
+        assert_eq!(tri[1], (-4.0, 2.0));
+        assert_eq!(tri[2], (4.0, 2.0));
+        assert!(super::arrowhead((1.0, 1.0), (1.0, 1.0), 8.0).is_none());
+    }
+
     use super::*;
     use regolith_markdown_mermaid_editor::NodeShape;
 

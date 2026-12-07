@@ -94,7 +94,10 @@ impl RootView {
         let p = self.palette;
         let mut page = div()
             .id("settings-page")
+            .track_scroll(&self.settings_scroll)
             .flex_1()
+            // In the row beside the section links the page must be allowed to shrink, or its lines do not wrap.
+            .min_w(px(0.))
             .h_full()
             .overflow_y_scroll()
             // The 1920x1080 review found the Help lines ran the full width of a 1360 px centre
@@ -383,8 +386,8 @@ impl RootView {
         for (i, (secs, label)) in [
             (3600i64, "1 hour"),
             (24 * 3600, "1 day"),
-            (7 * 24 * 3600, "7 days"),
-            (30 * 24 * 3600, "30 days"),
+            (7 * 24 * 3600, "1 week"),
+            (30 * 24 * 3600, "1 month"),
             (365 * 24 * 3600, "1 year"),
         ]
         .into_iter()
@@ -469,7 +472,58 @@ impl RootView {
             );
         }
         page = page.child(help_section);
-        page.into_any_element()
+        // SURF-12 (D260): a 160 px column of section links; a click scrolls the page to that section. The page's
+        // children are the title, then the four sections, so section `n` is child `n + 1`.
+        let links: Vec<AnyElement> = [
+            "settings.appearance_section",
+            "settings.editor_section",
+            "settings.vault_section",
+            "settings.help_section",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, key)| {
+            let name = self.msg(key);
+            let logged = name.clone();
+            self.list_row(
+                ("settings-section-link", i),
+                false,
+                false,
+                act(move |this, _window, cx| {
+                    this.log
+                        .event("settings", &format!("section link {logged}"));
+                    this.settings_scroll.scroll_to_item(i + 1);
+                    cx.notify();
+                }),
+                cx,
+            )
+            .role(Role::Link)
+            .aria_label(name.clone())
+            .child(name)
+            .into_any_element()
+        })
+        .collect();
+        div()
+            .id("settings-wrap")
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_row()
+            .child(
+                div()
+                    .w(px(160.))
+                    .flex_none()
+                    .h_full()
+                    .pt(self.metrics.space(4))
+                    .px(px(8.))
+                    .border_r_1()
+                    .border_color(rgb(p.border_subtle))
+                    .flex()
+                    .flex_col()
+                    .children(links),
+            )
+            .child(page)
+            .into_any_element()
     }
 
     /// Show the Custom… note-font box, with the current custom family in it.

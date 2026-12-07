@@ -592,6 +592,8 @@ struct RootView {
     tree_rows_cache: Option<(u64, FileTreeState, Arc<Vec<crate::filetree::TreeRow>>)>,
     /// The sidebar's own scroll handle: it lets `render` draw only the rows in the viewport (D188).
     tree_scroll: ScrollHandle,
+    /// D260: the Settings page, so a section link can scroll to its section.
+    settings_scroll: ScrollHandle,
     /// Coalesces the burst of bounds events a maximize produces into one layout save (D188).
     layout_save_seq: u64,
     /// `pump_session` runs on the 50 ms UI tick, but `Vault::poll_events` walks the whole vault and
@@ -2132,6 +2134,7 @@ impl RootView {
             link_candidates_version: None,
             tree_rows_cache: None,
             tree_scroll: ScrollHandle::new(),
+            settings_scroll: ScrollHandle::new(),
             layout_save_seq: 0,
             last_vault_poll: Instant::now(),
             session_started: Instant::now(),
@@ -2448,6 +2451,34 @@ impl RootView {
     }
 
     /// The attachment tab: images drawn at a contained size, other types described with their kind and size.
+    /// Hand an attachment to the system (D260, SURF-13): open it with its default app, or show it in the file
+    /// manager. Both go through the platform (the desktop portal on Linux), never a spawned `xdg-open`
+    /// (REQ-OFF-1). `REGOLITH_NO_REVEAL` keeps the real-window tests from opening anything.
+    fn open_attachment_externally(
+        &mut self,
+        path: &VaultPath,
+        reveal: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let absolute = self.vault_root.join(path.as_str());
+        self.log.event(
+            "attachment",
+            &format!(
+                "{} {}",
+                if reveal { "reveal" } else { "open with" },
+                path.as_str()
+            ),
+        );
+        if std::env::var_os("REGOLITH_NO_REVEAL").is_none() {
+            if reveal {
+                cx.reveal_path(&absolute);
+            } else {
+                cx.open_with_system(&absolute);
+            }
+        }
+        cx.notify();
+    }
+
     fn attachment_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let Some(att) = self.attachment.as_ref() else {
@@ -2483,10 +2514,46 @@ impl RootView {
             .gap_4()
             .p_6()
             .child(div().text_size(self.metrics.text(3)).child(name.clone()))
-            .child(div().text_color(rgb(p.muted)).child(format!(
-                "{} bytes · attachment (not a note)",
-                att.bytes.len()
-            )));
+            // SURF-13 (D260): `<human size> · <kind>`, then the two ways out to the system.
+            .child(
+                div()
+                    .text_size(TypeRole::Caption.size(&self.metrics))
+                    .text_color(rgb(p.muted))
+                    .child(format!(
+                        "{} · {}",
+                        crate::humandate::human_size(att.bytes.len() as u64),
+                        crate::humandate::file_kind(&name)
+                    )),
+            )
+            .child({
+                let (open_path, reveal_path) = (att.path.clone(), att.path.clone());
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.))
+                    .child(self.button(
+                        "attachment-open",
+                        Content::Label(self.msg("attachment.open_with")),
+                        Variant::Secondary,
+                        Size::Md,
+                        ButtonState::default(),
+                        act(move |this, _window, cx| {
+                            this.open_attachment_externally(&open_path, false, cx)
+                        }),
+                        cx,
+                    ))
+                    .child(self.button(
+                        "attachment-reveal",
+                        Content::Label(self.msg("attachment.reveal")),
+                        Variant::Secondary,
+                        Size::Md,
+                        ButtonState::default(),
+                        act(move |this, _window, cx| {
+                            this.open_attachment_externally(&reveal_path, true, cx)
+                        }),
+                        cx,
+                    ))
+            });
         if let Some(error) = error {
             view = view.child(div().text_color(rgb(p.error)).child(error));
         } else if let Some(format) = format {
@@ -2510,13 +2577,15 @@ impl RootView {
             if let Some(error) = svg_error {
                 view = view.child(div().text_color(rgb(p.error)).child(error));
             } else {
-                view = view.child(
-                    // SURF-13 (in part): the preview fits the pane's width (D254).
-                    img(Arc::new(Image::from_bytes(format, bytes)))
-                        .max_w_full()
-                        .max_h(px(600.))
-                        .object_fit(ObjectFit::Contain),
-                );
+                // SURF-13 (D260): a raster image is shown at most at 100 % and shrinks to fit; an SVG has no
+                // natural pixel size, so it scales up to fill a fitted box.
+                let picture =
+                    img(Arc::new(Image::from_bytes(format, bytes))).object_fit(ObjectFit::Contain);
+                view = view.child(if format == ImageFormat::Svg {
+                    picture.w_full().max_w(px(720.)).h(px(420.))
+                } else {
+                    picture.max_w_full().max_h(px(600.))
+                });
             }
             // Item 18: an image attachment can be opened in the editor. Only PNG is editable for now: the
             // decoder in `media` handles it losslessly; other formats stay viewable in the attachment tab.

@@ -6,6 +6,85 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D260 (plan Phase 9, tickets SURF-1…SURF-14): the right sidebar and the secondary surfaces.
+  - **Sidebar**: a 28 px row of five icon tabs (Outline, Backlinks, Tags, Properties, History; new
+    `outline`, `tag`, `properties`, `history` icons), the tab's header, then its content. It follows the
+    active tab: on a tab that shows no note it says "No note selected" (SURF-14); a note without headings
+    says "No headings in this note". The chosen tab is kept per window in `state.toml`
+    (`WindowLayout::sidebar`, older files still read). Rows are cached by (note, tab, vault event
+    position, file-list version, text length), so the index and git are not asked again every frame.
+    Logged as `sidebar  tab <name>`, `sidebar  follows <note>`, `sidebar  no note`.
+    - Backlinks (SURF-11): the linking note's title over its snippet made plain (`[[t|alias]]` reads
+      `alias`, backticks dropped) with the linked term in the accent colour; a click opens the note.
+    - Tags: the note's own tags with their vault-wide note counts; a click opens the Tags tab.
+    - Properties (SURF-10): one row per key (no repeats), key in a 120 px muted column; a double-click
+      on a value puts a one-line box over it and Enter replaces **only the value's bytes** as one
+      undoable edit (`EditorState::replace_range`, P2); Esc cancels. A block-list value is edited as
+      its raw inline text (a space is added after `key:` when needed). Logged `property edited <key>`.
+    - History (SURF-2): one row per version: `4 Dec 2026, 21:44`, then "2 hours ago · checkpoint".
+      **Deviation**: the plan's `branch:`/`tag:` prefix needs a ref name the history entries do not
+      carry; the row names the kind (checkpoint or snapshot) instead.
+  - **Backlinks, Tags and Properties no longer open as tabs.** Their menu rows and shortcuts focus the
+    sidebar tab (the menu click lines are unchanged). The Backlinks and Properties tab views and their
+    state are removed; the headless captures' `backlinks` and `properties` surfaces now show Welcome.md
+    with that sidebar tab. **Test changes for this spec change** (each assertion moved to the new
+    behaviour, none dropped): the `properties` scenario edits through the sidebar
+    (`sidebar  tab properties`, `sidebar  editing property title`, `property edited title`);
+    `panels` and `menu-views-rest` assert `sidebar  tab backlinks`/`tags` where they asserted
+    "opened a Backlinks/Tags tab"; `tabs-dedupe` shows tab focusing with Tasks (still a tab);
+    `panel-controls` opens Welcome.md from a sidebar Backlinks row.
+  - **Templates (SURF-1)**: `Session::template_folder` resolves the folder: the setting, or
+    `Templates/` when the setting is the default `.regolith/templates`, that folder holds no note and
+    `Templates/` holds one. `req_tpl_1` is unchanged and passes; new
+    `req_tpl_folder_1_templates_folder_is_found_without_setting`. `Session::is_template_path` uses
+    the resolved folder; Tasks, Bases and the graph leave template notes out (and the graph drops
+    links into the folder), through the new `surfaces` module over `&dyn Session`
+    (`req_tasks_tpl_1`, `req_bases_tpl_1`, `req_graph_tpl_1` on a real session).
+  - **List surfaces** (Tags, Tasks, Bases, Trash, Templates): a page title with the surface's actions
+    on the right, then full-width rows; the detached action column is gone.
+    - Tasks (SURF-3): a checkbox starts each row and toggles the task in its note where it is (the
+      query cards' verified one-line edit, written and saved), the row's second line is
+      `note title · line N`, and a click on the row opens the note at the line.
+    - Bases (SURF-4): a table — `Note`, then one column per frontmatter key (alphabetical); empty
+      cells where a note has no such key; 28 px rows with subtle dividers; a header click sorts
+      (`sort-asc`/`sort-desc`), a second click reverses; it scrolls sideways when wide.
+    - Trash: "deleted 7 Dec 2026, 13:02"; each row has its own Restore and Delete forever (Danger).
+      **Empty trash** (Danger, disabled when empty) needs two clicks within four seconds — the first
+      relabels it "Click again to empty" — because it deletes every trashed note for good.
+    - Templates: name over folder; Insert at the caret and New note from template in the title row,
+      disabled until a template is chosen.
+  - **Graph (SURF-5)**: labels are measured with CommitMono's advance at their real size, placed
+    most-linked first, never over a node's circle, and kept inside the map
+    (`graphview::place_labels_ranked`, replacing `place_labels`; its test now runs on the new
+    function with the same assertions). Detached edges were fixed in Phase 3.
+  - **Attachment (SURF-13)**: `288 B · SVG image` under the name; **Open with default app** and
+    **Reveal in file manager** go through GPUI's platform calls (the desktop portal), never a spawned
+    `xdg-open` (REQ-OFF-1 — the plan named `xdg-open`). An SVG preview scales up into a fitted box; a
+    raster one is shown at most at 100 %.
+  - **Mermaid (SURF-8)**: 8 px filled arrowheads at the target end of every edge
+    (`diagramtab::arrowhead`, tested); the board fills the pane.
+  - **Canvas (SURF-9)**: a 24 px dot grid; an empty canvas says "Double-click or press Add card to
+    place a card", and a double-click on empty board space adds a card. **Deviation**: the plan's hint
+    also offered dragging notes from the tree, which the canvas does not support; the hint does not
+    promise it.
+  - **Settings (SURF-12)**: a 160 px column of section links (Appearance, Editor, Vault, Help) that
+    scroll the page to the section; retention reads 1 hour, 1 day, 1 week, 1 month, 1 year (the
+    `trash retention 7 days` assertion now names `1 week`); the Help lines for Backlinks and
+    Properties describe the sidebar.
+  - **Not done in this phase, kept for review**: the PDF view does not yet open at fit width with a
+    page-number box and a fit-page button, and the image editor does not yet open fitted with a
+    zoom percentage (SURF-6, SURF-7). Both change where every page and image coordinate lands, which
+    the PDF and image-editing XTEST scenarios click; Fit width and the zoom buttons already reach those
+    views.
+- Decision D261 (plan §9.5, VIS-7): the status bar is 24 px in the Caption role. Left: the active
+  tab's own last message (each tab keeps its own; switching to a tab that said nothing clears it,
+  logged `status   cleared on switch`). On a note, a dot and a word: Saved (success), Unsaved
+  (warning), Save failed (error, the reason as tooltip), logged `status   saved`/`unsaved`; there is no
+  in-flight "Saving…" state because a save is synchronous. Right: `Ln 12, Col 4 · 1,234 words` on a
+  note, `Page 3 / 12 · 125%` on a PDF, `640 × 480 · 100%` in the image editor, nothing elsewhere (never
+  the tab's name). **Deviation**: the dot is shown on notes only; the canvas, image editor and Mermaid
+  tabs have no saved/unsaved state of their own to show yet.
+
 - Decision D259 (plan Phase 8, tickets ED-1…ED-8): live-preview fixes.
   - **ED-1 Properties card**: YAML frontmatter at the top of a note draws as one card (surface fill,
     1 px border, padding 8) with a chevron and "PROPERTIES"; collapsed (the default) it shows the

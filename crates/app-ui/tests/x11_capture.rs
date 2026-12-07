@@ -598,6 +598,16 @@ fn an_attachment_opens_in_its_own_tab() {
             .any(|log| log.contains("attachment opened attachments/diagram.svg")),
         "the attachment did not open in its own tab: {logs:?}"
     );
+    // D260 (SURF-13): both ways out to the system were clicked (the harness keeps them to a log line).
+    for marker in [
+        "attachment open with attachments/diagram.svg",
+        "attachment reveal attachments/diagram.svg",
+    ] {
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
     assert!(out.join("attachment-tab.png").is_file());
 }
 
@@ -1928,7 +1938,13 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
             ],
         ),
         ("ocr", &["ocr      run attachments/hello.png"]),
-        ("canvas", &["canvas   deleted card "]),
+        (
+            "canvas",
+            &[
+                "canvas   deleted card ",
+                "canvas   double-click on the board",
+            ],
+        ),
         ("context-actions", &["click    context "]),
         (
             "mermaid-controls",
@@ -1992,7 +2008,11 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
         ("save-button", &["click    save button"]),
         (
             "settings-controls",
-            &["settings autosave", "settings trash retention"],
+            &[
+                "settings autosave",
+                "settings trash retention",
+                "settings section link Vault",
+            ],
         ),
         (
             "trash",
@@ -2288,7 +2308,7 @@ fn settings_editor_and_lower_controls_are_reachable() {
         &[
             "autosave 2000 ms",
             "autosave 15000 ms",
-            "trash retention 7 days",
+            "trash retention 1 week",
             "trash retention 1 year",
         ],
         &[

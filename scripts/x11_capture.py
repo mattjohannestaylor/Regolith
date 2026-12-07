@@ -668,14 +668,14 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "picker.back": (400, 160),  # Switch mode: Back to <vault>
     "tab.first.flat": (330, 72),  # first tab while a non-note tab shows (no toolbar)
     "tab.second": (445, 122),  # second tab's title on a note (its close icon is at 494)
-    "settings.font.commitmono": (360, 326),  # Settings page, no toolbar on a non-note tab (D253/D257)
-    "settings.font.serif": (360, 400),  # Settings page, no toolbar on a non-note tab (D253/D257)
-    "settings.font.custom": (360, 437),  # Settings page, no toolbar on a non-note tab (D253/D257)
-    "settings.font.apply": (617, 473),  # Settings: Apply beside the Custom... box
-    "settings.vault.open_another": (400, 425),  # Settings: Vault row, page wheeled 4 steps
-    "settings.vault.reveal": (579, 425),  # Settings: Vault row, page wheeled 4 steps
-    "settings.vault.remove_recent": (760, 425),  # Settings: Vault row, page wheeled 4 steps
-    "settings.vault.reveal_log": (926, 455),  # Settings: Vault row, page wheeled 4 steps
+    "settings.font.commitmono": (494, 326),  # Settings, right of the 160 px section links (D260)
+    "settings.font.serif": (494, 400),  # Settings, right of the 160 px section links (D260)
+    "settings.font.custom": (494, 437),  # Settings, right of the 160 px section links (D260)
+    "settings.font.apply": (751, 473),  # Settings, right of the 160 px section links (D260)
+    "settings.vault.open_another": (534, 425),  # Settings, right of the 160 px section links (D260)
+    "settings.vault.reveal": (713, 425),  # Settings, right of the 160 px section links (D260)
+    "settings.vault.remove_recent": (894, 425),  # Settings, right of the 160 px section links (D260)
+    "settings.vault.reveal_log": (952, 455),  # Settings: the log's Reveal, page wheeled 4 steps (D260)
     "menurow.vault.recent0": (306, 173),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.vault.switch": (306, 208),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.edit.rename": (146, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
@@ -705,11 +705,12 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "tree.folder": (60, 183),  # tree row, note view (tree starts 52 px higher, D257)
     "side.outline.chevron": (1030, 142),  # outline row, note view (D257)
     "side.outline.text": (1076, 142),  # outline row, note view (D257)
-    "settings.autosave.2000": (360, 559),  # Settings page, no toolbar on a non-note tab (D253/D257)
-    "settings.autosave.15000": (360, 633),  # Settings page, no toolbar on a non-note tab (D253/D257)
+    "settings.autosave.2000": (494, 559),  # Settings, right of the 160 px section links (D260)
+    "settings.autosave.15000": (494, 633),  # Settings, right of the 160 px section links (D260)
+    "settings.section.vault": (298, 191),  # the Vault section link (D260)
     "settings.scroll": (700, 500),  # settings-scrolled (wheel 700,500 x15)
-    "settings.retention.7_days": (360, 172),  # 7 days, page scrolled to its bottom (no toolbar on a non-note tab)
-    "settings.retention.1_year": (360, 238),  # 1 year, page scrolled to its bottom (no toolbar on a non-note tab)
+    "settings.retention.1_week": (494, 172),  # Settings, right of the 160 px section links (D260)
+    "settings.retention.1_year": (494, 238),  # Settings, right of the 160 px section links (D260)
     "tab.note": (350, 132),  # tab strip under the toolbar on a note (D257)
     "graph.view.list": (341, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.row": (300, 309),  # first list row (Welcome)
@@ -740,7 +741,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "graph.pin": (571, 164),  # LOCAL group, second header row (D255)
     "graph.scope.whole": (398, 120),  # the Local toggle again: back to the whole vault
     "graph.close": (980, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
-    "settings.reset": (558, 253),  # Settings page, no toolbar on a non-note tab (D253/D257)
+    "settings.reset": (692, 253),  # Settings, right of the 160 px section links (D260)
     "pdf.select_text.from": (556, 315),  # just left of 'Goodbye, world!' on page 1
     "pdf.select_text.to": (690, 315),  # just right of it
     "pdf.highlight.add": (384, 164),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
@@ -760,7 +761,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "portal.select": (1143, 694),  # open-select (click 1143,694)
     "menurow.vault.new": (306, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "img.open": (639, 449),  # Edit image on hello.png, preview fitted to the pane (D254)
-    "settings.load_theme": (389, 253),  # Settings page, no toolbar on a non-note tab (D253/D257)
+    "settings.load_theme": (523, 253),  # Settings, right of the 160 px section links (D260)
     "editor.conflict": (640, 258),  # editor, note view (content starts 42 px higher, D257)
     "editor.conflict.keep_mine": (609, 181),  # conflict bar under the note tab strip (D257)
     "editor.conflict.take_theirs": (757, 181),  # conflict bar under the note tab strip (D257)
@@ -846,7 +847,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "canvas.delete": (474, 108),  # canvas toolbar (D255)
     "diagram.mermaid.add_node": (646, 105),  # Mermaid toolbar under the 32 px top row (D255/D257)
     "diagram.mermaid.source.edit": (325, 139),  # Mermaid toolbar under the 32 px top row (D255/D257)
-    "diagram.mermaid.source.apply": (942, 664),  # Apply source, bottom row of the Mermaid pane
+    "diagram.mermaid.source.apply": (950, 677),  # Apply source, at the bottom of the Mermaid pane (D260)
     "diagram.mermaid.add_edge": (735, 105),  # Mermaid toolbar under the 32 px top row (D255/D257)
     "diagram.mermaid.delete_node": (834, 105),  # Mermaid toolbar under the 32 px top row (D255/D257)
     "diagram.mermaid.direction": (949, 105),  # Mermaid toolbar under the 32 px top row (D255/D257)
@@ -881,6 +882,9 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.context.copy_path": (960, 314),  # context menu row 5, hung 17 px below the right-click
     "editor.callout.header": (520, 165),  # the callout title line, first line of the note under the toolbar (D257)
     "bases.sort.note": (300, 158),  # the Bases table's Note header, non-note tab (D260)
+    "attachment.open": (544, 205),  # Open with default app, under the attachment's caption (D260)
+    "attachment.reveal": (731, 205),  # Reveal in file manager (D260)
+    "canvas.board.empty": (900, 640),  # empty canvas space, bottom right of the board (D260)
     "sidebar.tab.outline": (1036, 116),  # sidebar tab row, note view (D260)
     "sidebar.tab.backlinks": (1062, 116),  # sidebar tab row, note view (D260)
     "sidebar.tab.tags": (1088, 116),  # sidebar tab row, note view (D260)
@@ -1226,10 +1230,13 @@ SCENARIOS: dict[str, list[str]] = {
         # retention rows stay at fixed positions (radio pitch 25 px: y 210 for 7 days, 255 for 1 year).
         "wheel:@settings.scroll,15=settings-scrolled",
         "wait:1=lower-settings",
-        "click:@settings.retention.7_days=retention-7-days",
+        "click:@settings.retention.1_week=retention-1-week",
         "wait:1=retention-set",
         "click:@settings.retention.1_year=retention-1-year",
         "wait:1=retention-set-2",
+        # D260: a section link scrolls the page to its section.
+        "click:@settings.section.vault=section-vault",
+        "wait:1=vault-section-shown",
     ],
     # GUI audit: keyboard commands with no prior real-window evidence.
     # Reopening restores the closed tab's Untitled document, which has no note, so select the note
@@ -1734,6 +1741,9 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=arrow-added",
         "click:@canvas.delete=delete-card",
         "wait:1=card-deleted",
+        # SURF-9 (D260): a double-click on empty board space adds a card.
+        "doubleclick:@canvas.board.empty=board-double-click",
+        "wait:1=card-added-by-double-click",
     ],
     # Bases view (item 13): a table of every note with its frontmatter properties.
     "bases": [
@@ -1954,6 +1964,10 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=expanded",
         "click:@tree.attachments.file=open-attachment",
         "wait:1=attachment-tab",
+        # D260 (SURF-13): the two ways out to the system (REGOLITH_NO_REVEAL keeps them to a log line).
+        "click:@attachment.open=attachment-open",
+        "click:@attachment.reveal=attachment-reveal",
+        "wait:1=attachment-handed-off",
     ],
     # D250/D251: no argument and no recent vault: the picker, nothing scanned.
     "picker-empty": [

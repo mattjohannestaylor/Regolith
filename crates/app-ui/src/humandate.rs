@@ -51,6 +51,40 @@ pub fn relative(now: i64, then: i64) -> String {
     }
 }
 
+/// A byte count as people read it (D260, SURF-13): `288 B`, `1.2 KB`, `3.4 MB` (1 KB = 1024 bytes).
+pub fn human_size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64 / 1024.0;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
+}
+
+/// What kind of file a name is, for the attachment caption: `SVG image`, `PDF document`, or `XYZ file`.
+pub fn file_kind(name: &str) -> String {
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "svg" => "SVG image".to_string(),
+        "png" => "PNG image".to_string(),
+        "jpg" | "jpeg" => "JPEG image".to_string(),
+        "webp" => "WebP image".to_string(),
+        "jxl" => "JPEG XL image".to_string(),
+        "gif" => "GIF image".to_string(),
+        "pdf" => "PDF document".to_string(),
+        "" => "File".to_string(),
+        other => format!("{} file", other.to_ascii_uppercase()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -63,6 +97,16 @@ mod tests {
             "4 Dec 2026, 21:44"
         );
         assert_eq!(human_date(i64::MAX, &TimeZone::UTC), i64::MAX.to_string());
+    }
+
+    #[test]
+    fn d260_sizes_and_kinds_read_as_words() {
+        assert_eq!(human_size(288), "288 B");
+        assert_eq!(human_size(1_229), "1.2 KB");
+        assert_eq!(human_size(3_565_158), "3.4 MB");
+        assert_eq!(file_kind("diagram.svg"), "SVG image");
+        assert_eq!(file_kind("a.tar.ZST"), "ZST file");
+        assert_eq!(file_kind("noext"), "File");
     }
 
     #[test]

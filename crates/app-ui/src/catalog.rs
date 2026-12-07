@@ -359,7 +359,13 @@ const MESSAGES: &[(&str, &str)] = &[
     // here; the i18n scan fails when one is handed straight to a widget.
     ("attachment.title", "Attachment"),
     ("attachment.none_open", "No attachment is open"),
+    ("attachment.open_with", "Open with default app"),
+    ("attachment.reveal", "Reveal in file manager"),
     ("canvas.add_card", "Add card"),
+    (
+        "canvas.empty_hint",
+        "Double-click or press Add card to place a card",
+    ),
     ("canvas.delete_card", "Delete card"),
     ("canvas.link", "Link"),
     ("canvas.link_pick_target", "Link: pick target"),
@@ -387,7 +393,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("settings.editor_section", "Editor"),
     (
         "settings.help_backlinks",
-        "Backlinks (ctrl-alt-k) lists every note that links to this one. Click a row to open that note; the panel is read-only.",
+        "Backlinks (ctrl-alt-k) is a tab of the right sidebar: every note that links to this one, with the line that links. Click a row to open that note.",
     ),
     (
         "settings.help_formatting",
@@ -399,7 +405,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ),
     (
         "settings.help_properties",
-        "Properties (ctrl-alt-y) shows the key:: value lines at the top of the note as a form. Edit a value there and it is written back as text.",
+        "Properties (ctrl-alt-y) is a tab of the right sidebar: the frontmatter keys of this note. Double-click a value to edit it; Enter writes only that value back into the text.",
     ),
     (
         "settings.help_search",

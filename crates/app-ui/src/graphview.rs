@@ -50,18 +50,36 @@ impl LabelRect {
     }
 }
 
-/// Places as many labels as possible without overlap. Each node is `(screen_x, screen_y, radius)` and each width
-/// is the measured (or estimated) text width. For every label four positions are tried — right, left, above and
-/// below the node — and the first that fits is used. A label that cannot fit is omitted: a clean dot is better
-/// than an unreadable pile of text (owner item 3). Deterministic: nodes are visited in order.
-pub fn place_labels(
+/// Places as many labels as possible without overlap (owner item 3, SURF-5, D260). For every label four positions are
+/// tried — right, left, above and below the node — and the first free one is used; a label that cannot fit is
+/// omitted. Every node's circle is an obstacle no label may cover, labels
+/// are placed in `order` (the caller passes the most-linked nodes first, so their labels win a crowded spot), and
+/// a label that would leave `bounds` (`width`, `height` of the map) is tried at its other positions, then dropped.
+/// The result is indexed like `nodes`.
+pub fn place_labels_ranked(
     nodes: &[(f32, f32, f32)],
     widths: &[f32],
     height: f32,
+    order: &[usize],
+    bounds: (f32, f32),
 ) -> Vec<Option<LabelRect>> {
-    let mut placed: Vec<LabelRect> = Vec::new();
-    let mut out = Vec::with_capacity(nodes.len());
-    for (i, &(x, y, r)) in nodes.iter().enumerate() {
+    let mut placed: Vec<LabelRect> = nodes
+        .iter()
+        .map(|&(x, y, r)| LabelRect {
+            x: x - r,
+            y: y - r,
+            w: 2.0 * r,
+            h: 2.0 * r,
+        })
+        .collect();
+    let inside = |rect: &LabelRect| {
+        rect.x >= 0.0 && rect.y >= 0.0 && rect.x + rect.w <= bounds.0 && rect.y + rect.h <= bounds.1
+    };
+    let mut out = vec![None; nodes.len()];
+    for &i in order {
+        let Some(&(x, y, r)) = nodes.get(i) else {
+            continue;
+        };
         let w = widths.get(i).copied().unwrap_or(60.0).max(1.0);
         let gap = r + 5.0;
         let candidates = [
@@ -92,11 +110,11 @@ pub fn place_labels(
         ];
         let choice = candidates
             .into_iter()
-            .find(|rect| !placed.iter().any(|other| rect.intersects(*other)));
+            .find(|rect| inside(rect) && !placed.iter().any(|other| rect.intersects(*other)));
         if let Some(rect) = choice {
             placed.push(rect);
+            out[i] = Some(rect);
         }
-        out.push(choice);
     }
     out
 }
@@ -422,6 +440,38 @@ impl Fit {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn d260_ranked_labels_avoid_circles_and_each_other_and_stay_inside() {
+        // Two nodes 30 px apart on a row. The first label's right-hand spot would cover the second node's circle and
+        // its left-hand spot leaves the map, so it goes above; the second label then takes a spot free of both.
+        let nodes = [(50.0, 50.0, 6.0), (80.0, 50.0, 6.0), (195.0, 50.0, 6.0)];
+        let widths = [40.0, 40.0, 40.0];
+        let out = super::place_labels_ranked(&nodes, &widths, 20.0, &[0, 1, 2], (200.0, 100.0));
+        let a = out[0].expect("the first label is placed");
+        assert_eq!((a.x, a.y, a.w), (30.0, 19.0, 40.0));
+        let b = out[1].expect("the second label is placed somewhere free");
+        assert!(!b.intersects(a));
+        for (k, &(x, y, r)) in nodes.iter().enumerate() {
+            let circle = super::LabelRect {
+                x: x - r,
+                y: y - r,
+                w: 2.0 * r,
+                h: 2.0 * r,
+            };
+            for (j, rect) in out.iter().enumerate() {
+                if let Some(rect) = rect {
+                    assert!(
+                        j == k || !rect.intersects(circle),
+                        "label {j} covers node {k}"
+                    );
+                }
+            }
+        }
+        // The node at the right edge puts its label on the left, inside the map.
+        let c = out[2].expect("placed");
+        assert!(c.x + c.w <= 200.0);
+    }
+
     use super::*;
 
     #[test]
@@ -433,7 +483,7 @@ mod tests {
             (400.0, 200.0, 6.0),
         ];
         let widths = [80.0, 80.0, 80.0];
-        let placed = place_labels(&nodes, &widths, 16.0);
+        let placed = place_labels_ranked(&nodes, &widths, 16.0, &[0, 1, 2], (1000.0, 1000.0));
         assert!(
             placed[2].is_some(),
             "the isolated node's label must always be drawn"

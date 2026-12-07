@@ -230,7 +230,10 @@ impl RootView {
                 regolith_markdown_vcs::HistoryKind::Checkpoint => "checkpoint",
                 regolith_markdown_vcs::HistoryKind::Snapshot => "snapshot",
             };
-            let entry_label = format!("{kind} · {when}: {summary}");
+            // SURF-2 (D260): a date people read, then how long ago and which kind, then the message.
+            let when = crate::humandate::human_date_local(when);
+            let ago = crate::humandate::relative(jiff::Timestamp::now().as_second(), entry.time);
+            let entry_label = format!("{when} · {ago} · {kind}: {summary}");
             list = list.child(
                 self.list_row(
                     format!("history-entry-{i}"),
@@ -242,7 +245,7 @@ impl RootView {
                 .role(Role::ListItem)
                 .aria_label(entry_label)
                 .aria_selected(chosen)
-                .child(self.row_text(format!("{kind} · {when}"), Some(summary))),
+                .child(self.row_text(when, Some(format!("{ago} · {kind} · {summary}")))),
             );
         }
         let preview_failed = history.preview_error.is_some();

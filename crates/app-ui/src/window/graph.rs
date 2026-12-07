@@ -874,17 +874,50 @@ impl RootView {
         // Labels are placed greedily so a dense cluster does not turn into an unreadable pile of text (item 3).
         // Widths are estimated from the text; at this font size 7.2 px per character is close enough for overlap
         // avoidance, and the labels themselves are measured by the renderer once placed.
+        // SURF-5 (D260): measured with CommitMono's advance at the label size (wide characters one em), placed
+        // most-linked first, never over a node's circle, and kept inside the map.
+        let label_size = f32::from(TypeRole::Row.size(&self.metrics));
         let label_widths: Vec<f32> = data
             .nodes
             .iter()
-            .map(|n| n.label.chars().count() as f32 * 7.2)
+            .map(|n| {
+                n.label
+                    .chars()
+                    .map(|c| if (c as u32) >= 0x2E80 { 1.0 } else { 0.56 })
+                    .sum::<f32>()
+                    * label_size
+            })
             .collect();
         let label_nodes: Vec<(f32, f32, f32)> = screen
             .iter()
             .enumerate()
-            .map(|(i, p)| (p.map_or(0.0, |q| q.0), p.map_or(0.0, |q| q.1), radii[i]))
+            .map(|(i, p)| {
+                (
+                    p.map_or(-1000.0, |q| q.0),
+                    p.map_or(-1000.0, |q| q.1),
+                    radii[i],
+                )
+            })
             .collect();
-        let label_boxes = graphview::place_labels(&label_nodes, &label_widths, 16.0);
+        let mut degree = vec![0usize; data.nodes.len()];
+        for e in &data.edges {
+            for end in [&e.from, &e.to] {
+                if let Some(k) = data.nodes.iter().position(|n| &n.id == end) {
+                    degree[k] += 1;
+                }
+            }
+        }
+        let mut order: Vec<usize> = (0..data.nodes.len())
+            .filter(|&i| screen[i].is_some())
+            .collect();
+        order.sort_by(|&a, &b| degree[b].cmp(&degree[a]).then(a.cmp(&b)));
+        let label_boxes = graphview::place_labels_ranked(
+            &label_nodes,
+            &label_widths,
+            label_size * 1.45,
+            &order,
+            (map_w, map_h),
+        );
         let hovered = view.hovered.as_deref();
         let near: std::collections::HashSet<&str> = match hovered {
             Some(h) => std::iter::once(h)
@@ -1066,6 +1099,7 @@ impl RootView {
                         .left(px(box_.x))
                         .top(px(box_.y))
                         .text_color(rgb(label_colour))
+                        .text_size(TypeRole::Row.size(&self.metrics))
                         .whitespace_nowrap()
                         .opacity(label_opacity)
                         .child(node.label.clone())

@@ -718,11 +718,14 @@ impl RootView {
                 ));
         }
 
+        // SURF-8 (D260): the board fills the pane, never smaller than the diagram needs.
         let mut board = div()
             .id("diagram-board")
             .relative()
-            .w(px(board_w))
-            .h(px(board_h))
+            .flex_1()
+            .w_full()
+            .min_w(px(board_w))
+            .min_h(px(board_h))
             .overflow_hidden()
             .bg(rgb(p.surface))
             .child(
@@ -735,6 +738,21 @@ impl RootView {
                             path.line_to(point(bounds.origin.x + px(x2), bounds.origin.y + px(y2)));
                             if let Ok(path) = path.build() {
                                 window.paint_path(path, rgb(p.accent));
+                            }
+                            // SURF-8 (D260): an 8 px filled arrowhead at the target end, along the edge.
+                            if let Some(tri) = crate::diagramtab::arrowhead((x1, y1), (x2, y2), 8.0)
+                            {
+                                let at = |(x, y): (f32, f32)| {
+                                    point(bounds.origin.x + px(x), bounds.origin.y + px(y))
+                                };
+                                let mut head = PathBuilder::fill();
+                                head.move_to(at(tri[0]));
+                                head.line_to(at(tri[1]));
+                                head.line_to(at(tri[2]));
+                                head.close();
+                                if let Ok(head) = head.build() {
+                                    window.paint_path(head, rgb(p.accent));
+                                }
                             }
                         }
                     },
@@ -955,7 +973,57 @@ impl RootView {
                         cx.notify();
                     }
                 }),
+            )
+            // SURF-9 (D260): a double-click on the board adds a card (a card's own press stops here first).
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, _window, cx| {
+                    if ev.click_count == 2 {
+                        this.log.event("canvas", "double-click on the board");
+                        this.canvas_add_card(cx);
+                    }
+                }),
             );
+        // SURF-9 (D260): a 24 px dot grid in the subtle border colour, under everything.
+        let dot = p.border_subtle;
+        board = board.child(
+            canvas(
+                |_bounds, _window, _cx| (),
+                move |bounds, _state, window, _cx| {
+                    let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                    let mut y = 12.0;
+                    while y < h {
+                        let mut x = 12.0;
+                        while x < w {
+                            window.paint_quad(gpui::fill(
+                                Bounds::new(
+                                    point(bounds.origin.x + px(x), bounds.origin.y + px(y)),
+                                    size(px(2.), px(2.)),
+                                ),
+                                rgb(dot),
+                            ));
+                            x += 24.0;
+                        }
+                        y += 24.0;
+                    }
+                },
+            )
+            .absolute()
+            .size_full(),
+        );
+        if cards.is_empty() {
+            board = board.child(
+                div()
+                    .absolute()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(TypeRole::Caption.size(&self.metrics))
+                    .text_color(rgb(p.muted))
+                    .child(self.msg("canvas.empty_hint")),
+            );
+        }
         // Arrows first, so cards paint above their ends.
         let lines: Vec<(f32, f32, f32, f32)> = arrows
             .iter()
@@ -1011,6 +1079,8 @@ impl RootView {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                            // The board's double-click-to-add is for empty space only.
+                            cx.stop_propagation();
                             let (px_, py) = window_point(ev.position);
                             this.canvas.selected = Some(id);
                             this.canvas.drag = Some((id, px_, py, x, y));
