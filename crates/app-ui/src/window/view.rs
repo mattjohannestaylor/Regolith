@@ -395,15 +395,11 @@ impl Render for RootView {
                 .children(self.conflict_bar(cx))
                 .children(self.rename_bar())
                 .child(page);
-            // A graph list row can be wider than the pane; without a real minimum the centre column
-            // grows past the window and the header controls slide off the right edge. Only the graph
-            // gets this, so every other pane keeps the geometry its measured clicks were taken on.
-            if view == TabView::Graph {
-                d.min_w(px(0.))
-            } else {
-                d
-            }
-            .into_any_element()
+            // Long unbreakable text (a graph list row, a deep log path in Settings) must not widen
+            // the centre column: without a real minimum it grows and squeezes the side panel
+            // (VIS-5; found when a long log path moved Settings' Reveal button). D249's anchor
+            // table makes this safe for every view, not only the graph.
+            d.min_w(px(0.)).into_any_element()
         };
         let middle = self.note_columns(window, focused, cx);
         let root = div()

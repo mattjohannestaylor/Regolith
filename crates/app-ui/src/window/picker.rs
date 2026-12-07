@@ -147,38 +147,24 @@ impl RootView {
         cx.notify();
     }
 
-    /// Show a folder in the desktop's file manager (`xdg-open`), fire and forget (VAULT-5). A
-    /// failure to start it is logged and shown in the status line. `REGOLITH_OPENER` replaces the
-    /// program for the real-window harness, which has no desktop to open.
+    /// Show a folder in the desktop's file manager (VAULT-5) through GPUI's `reveal_path`, which
+    /// asks the desktop portal's OpenDirectory for that local folder. No URL is built and no opener
+    /// program is spawned by the window (REQ-OFF-1, D184). `REGOLITH_NO_REVEAL` is the real-window
+    /// harness's seam: it has no desktop, so the request is only logged.
     pub(super) fn reveal_in_file_manager(
         &mut self,
         folder: &std::path::Path,
         cx: &mut Context<Self>,
     ) {
-        let opener = std::env::var("REGOLITH_OPENER")
-            .ok()
-            .filter(|o| !o.is_empty())
-            .unwrap_or_else(|| "xdg-open".to_string());
         self.log
             .event("vault", &format!("reveal {}", folder.display()));
-        match std::process::Command::new(&opener)
-            .arg(folder)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-        {
-            Ok(mut child) => {
-                // Reap it off the UI thread so no zombie is left behind.
-                std::thread::spawn(move || {
-                    let _ = child.wait();
-                });
-            }
-            Err(error) => {
-                self.log
-                    .event("error", &format!("{opener} did not start: {error}"));
-                self.status = self.msgf("status.reveal_failed", &[("reason", &error.to_string())]);
-            }
+        if !folder.is_dir() {
+            self.status = self.msgf(
+                "status.reveal_failed",
+                &[("reason", &format!("{} is not a folder", folder.display()))],
+            );
+        } else if std::env::var_os("REGOLITH_NO_REVEAL").is_none() {
+            cx.reveal_path(folder);
         }
         cx.notify();
     }

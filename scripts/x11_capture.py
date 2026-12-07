@@ -503,9 +503,9 @@ def app_environment(sway_env: dict, display: str, state_dir: pathlib.Path, pdfiu
     # D241: the dated-note scenarios name a fixed day, so a test asserts the exact file
     # instead of accepting any YYYY-MM-DD shape. 2026-12-04 12:00 UTC is ISO week 49.
     env["REGOLITH_FAKE_UNIX"] = FAKE_UNIX
-    # VAULT-5: "Reveal in file manager" runs this program on the folder. There is no desktop here,
-    # so a no-op stands in; the app still logs the reveal and any failure to start it.
-    env["REGOLITH_OPENER"] = "true"
+    # VAULT-5: "Reveal in file manager" asks the desktop portal to show a folder. There is no
+    # desktop here, so the app only logs the request.
+    env["REGOLITH_NO_REVEAL"] = "1"
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("WAYLAND_SOCKET", None)
     if pdfium:

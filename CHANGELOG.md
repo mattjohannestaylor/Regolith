@@ -48,7 +48,16 @@ search this file for `Decision D`.
     which shows the picker over the open vault with a "← Back to <vault>" button.
   - **Window**: the file panel header shows the vault's name (VAULT-4). Settings' "Vault" section
     has Open another vault…, Reveal in file manager, Remove from recents, and the log path with its
-    own Reveal (`xdg-open`; `REGOLITH_OPENER` replaces it in the XTEST harness).
+    own Reveal.
+  - **Spec deviation (rule 8, REQ-OFF-1)**: the plan named `xdg-open` for Reveal, but
+    `req_off_1_the_window_never_hands_a_url_to_an_external_application` (D184) forbids an opener in
+    the window, and the first gate on this change failed on it. Reveal uses GPUI's `reveal_path`
+    instead: the desktop portal's OpenDirectory on the local folder, no URL and no spawned program
+    in the window's code. The test is unchanged. The XTEST harness sets `REGOLITH_NO_REVEAL`, which
+    only logs the request, since it has no desktop.
+  - **Layout fix**: the centre column now has a zero minimum width for every view, not only the
+    graph. A long log path in Settings widened it and squeezed the right panel to ~170 px (the
+    VIS-5 symptom), which moved the log's Reveal button off its anchor.
   - **Tests**: `req_vault_recent_1/2/3` (workspace), the stamp parser unit test, `recents.rs` unit
     tests (today, yesterday, month and year boundaries), XTEST `picker-choose`, `picker-portal`,
     `vault-recent-menu`, `vault-switch`, `settings-vault`, with eleven new `CONTROL_CLICKS`.
