@@ -18,6 +18,16 @@ search this file for `Decision D`.
     local scenario clicks More before Less because Less is disabled at depth 1;
     `scripts/test_x11_capture.py` pins `tb.bold`/`tb.italic` at their new positions (120,84) and
     (148,84), with the same resolution checks.
+  - **Clicks through floating layers**: the menu dropdowns, the toolbar's heading and overflow
+    menus, the outline context menu and the overlay panel did not occlude what was under them, so
+    a press on a row also reached the file tree or the editor (File → Save also expanded a folder,
+    a menu row could open `sample.pdf` behind it, and Save then wrote whichever note that opened).
+    Each layer now occludes, and logs the D234 press receipt itself (`RootView::note_press`), since
+    an occluded root no longer sees the press; without it the harness took the press as lost and
+    clicked again on whatever was under the closed menu.
+  - **Harness anchors** for the context-menu rows (the menu hangs 17 px under the right-click), the
+    palette/switcher/slash first rows, the refocus click (it landed on the chart card and swallowed
+    the next shortcut), and Settings' retention radios, measured from the gate's captures.
   - **`vault-portal` under four shards**: the first gate run failed because the app took about 8 s
     to switch to the newly opened vault, and the Vault-menu clicks queued behind the switch landed
     in one frame (the row click reached the toolbar before the menu drew). The scenario now waits

@@ -638,21 +638,21 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.file.save": (94, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.file.close_tab": (94, 148),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "side.outline.row": (1096, 167),  # outline row, note view (D257)
-    "menurow.context.copy_link": (930, 360),  # copy-link (click 930,360)
-    "menurow.context.reveal": (930, 430),  # reveal (click 930,430)
-    "menurow.context.insert_link": (930, 464),  # insert-link (click 930,464)
-    "menurow.context.copy_heading": (930, 601),  # copy-heading (click 930,601)
-    "menurow.context.open_tab": (930, 263),  # open-note-tab (click 930,263)
-    "menurow.context.fold": (930, 498),  # fold-heading (click 930,498)
-    "menurow.context.history": (930, 637),  # history (click 930,637)
+    "menurow.context.copy_link": (960, 288),  # context menu row 4, hung 17 px below the right-click
+    "menurow.context.reveal": (960, 340),  # context menu row 6, hung 17 px below the right-click
+    "menurow.context.insert_link": (960, 366),  # context menu row 7, hung 17 px below the right-click
+    "menurow.context.copy_heading": (960, 470),  # context menu row 11, hung 17 px below the right-click
+    "menurow.context.open_tab": (960, 210),  # context menu row 1, hung 17 px below the right-click
+    "menurow.context.fold": (960, 392),  # context menu row 8, hung 17 px below the right-click
+    "menurow.context.history": (960, 496),  # context menu row 12, hung 17 px below the right-click
     "side.outline.row.2": (1096, 148),  # outline row, note view (D257)
-    "menurow.context.jump": (930, 211),  # context-jump (click 930,211)
-    "menurow.context.split_right": (930, 277),  # context-split-right (click 930,277)
-    "menurow.context.split_below": (930, 310),  # context-split-below (click 930,310)
-    "menurow.context.rename": (930, 508),  # context-rename (click 930,508)
-    "menurow.context.trash": (930, 640),  # context-trash-note (click 930,640)
+    "menurow.context.jump": (960, 165),  # context menu row 0, hung 17 px below the right-click
+    "menurow.context.split_right": (960, 217),  # context menu row 2, hung 17 px below the right-click
+    "menurow.context.split_below": (960, 243),  # context menu row 3, hung 17 px below the right-click
+    "menurow.context.rename": (960, 399),  # context menu row 9, hung 17 px below the right-click
+    "menurow.context.trash": (960, 503),  # context menu row 13, hung 17 px below the right-click
     "menurow.edit.search": (146, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "ovl.refocus": (400, 300),  # refocus-search (click 400,300)
+    "ovl.refocus": (600, 230),  # plain paragraph text in Rich blocks.md (the chart card starts at y 300)
     "menurow.view.graph": (214, 73),  # view-graph (click 214,73)
     "menurow.view.split_down": (198, 270),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.note.today": (250, 157),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
@@ -708,8 +708,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "settings.autosave.2000": (360, 559),  # Settings page, no toolbar on a non-note tab (D253/D257)
     "settings.autosave.15000": (360, 633),  # Settings page, no toolbar on a non-note tab (D253/D257)
     "settings.scroll": (700, 500),  # settings-scrolled (wheel 700,500 x15)
-    "settings.retention.7_days": (400, 199),  # 7 days, page scrolled to its bottom
-    "settings.retention.1_year": (400, 243),  # 1 year, page scrolled to its bottom
+    "settings.retention.7_days": (360, 172),  # 7 days, page scrolled to its bottom (no toolbar on a non-note tab)
+    "settings.retention.1_year": (360, 238),  # 1 year, page scrolled to its bottom (no toolbar on a non-note tab)
     "tab.note": (350, 132),  # tab strip under the toolbar on a note (D257)
     "graph.view.list": (341, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.row": (300, 309),  # first list row (Welcome)
@@ -731,9 +731,9 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "graph.node.point": (637, 449),  # the Welcome node after Orphans off, Filters and Map
     "graph.scope.local": (398, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "ovl.search.row": (640, 178),  # first result row in the 640 px overlay panel (D258)
-    "ovl.palette.row": (100, 156),  # palette-row-clicked (click 100,156)
-    "ovl.switch.row": (100, 156),  # switch-row-clicked (click 100,156)
-    "ovl.slash.row": (100, 156),  # slash-row-clicked (click 100,156)
+    "ovl.palette.row": (640, 172),  # first row of the 640 px overlay panel (D258)
+    "ovl.switch.row": (640, 172),  # first row of the 640 px overlay panel (D258)
+    "ovl.slash.row": (640, 172),  # first row of the 640 px overlay panel (D258)
     "graph.depth.less": (312, 164),  # LOCAL group, second header row (D255)
     "graph.depth.more": (431, 164),  # LOCAL group, second header row (D255)
     "graph.direction": (504, 164),  # LOCAL group, second header row (D255)
@@ -877,7 +877,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "trash.restore": (775, 167),  # list surface: first row / detail buttons under the title (D255/D257)
     "tree.readme": (60, 336),  # README.md in the tree on a non-note tab
     "trash.delete": (914, 167),  # list surface: first row / detail buttons under the title (D255/D257)
-    "menurow.context.copy_path": (930, 395),  # copy-path (click 930,395)
+    "menurow.context.copy_path": (960, 314),  # context menu row 5, hung 17 px below the right-click
     "editor.callout.header": (400, 91),  # editor, note view (content starts 42 px higher, D257)
     "editor.body": (600, 258),  # editor, note view (content starts 42 px higher, D257)
 }

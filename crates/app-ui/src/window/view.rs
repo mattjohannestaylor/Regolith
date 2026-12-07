@@ -373,21 +373,7 @@ impl Render for RootView {
             // that stops propagation (a graph node, a PDF page) cannot hide it. The real-window
             // harness waits for this line before it decides a click was lost.
             .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _window, _cx| {
-                this.input_at.set(Some(Instant::now()));
-                let button = match ev.button {
-                    MouseButton::Left => "left",
-                    MouseButton::Right => "right",
-                    MouseButton::Middle => "middle",
-                    _ => "other",
-                };
-                this.log.event(
-                    "pointer",
-                    &format!(
-                        "down {button} at {:.0},{:.0}",
-                        ev.position.x.as_f32(),
-                        ev.position.y.as_f32()
-                    ),
-                );
+                this.note_press(ev);
             }))
             .on_mouse_up(
                 MouseButton::Left,

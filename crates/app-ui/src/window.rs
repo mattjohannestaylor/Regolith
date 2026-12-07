@@ -969,6 +969,28 @@ impl RootView {
     /// A refreshed list that is identical to the old one keeps the version, so a change the window
     /// does not show (a log line, a file outside the tree's interest) never throws away the cached
     /// rows and re-allocates one element per file (D220).
+    /// D234: every press is acknowledged in the log; the real-window harness waits for this line before
+    /// it decides a click was lost. The root logs it in the capture phase, and each floating layer that
+    /// occludes the root (menus, the context menu, the overlay panel) logs it too, since an occluded
+    /// root never sees the press.
+    pub(super) fn note_press(&mut self, ev: &MouseDownEvent) {
+        self.input_at.set(Some(Instant::now()));
+        let button = match ev.button {
+            MouseButton::Left => "left",
+            MouseButton::Right => "right",
+            MouseButton::Middle => "middle",
+            _ => "other",
+        };
+        self.log.event(
+            "pointer",
+            &format!(
+                "down {button} at {:.0},{:.0}",
+                ev.position.x.as_f32(),
+                ev.position.y.as_f32()
+            ),
+        );
+    }
+
     fn refresh_files(&mut self) {
         let started = Instant::now();
         let files = self.with_session(|s| {
@@ -1621,6 +1643,10 @@ impl RootView {
         ];
         let mut column = div()
             .absolute()
+            .occlude()
+            .capture_any_mouse_down(
+                cx.listener(|this, ev: &MouseDownEvent, _, _| this.note_press(ev)),
+            )
             .left(px(x))
             .top(px(y))
             .min_w(px(230.))
@@ -3683,6 +3709,10 @@ impl RootView {
         let height = f32::from(window.viewport_size().height);
         let panel = div()
             .id("overlay-panel")
+            .occlude()
+            .capture_any_mouse_down(
+                cx.listener(|this, ev: &MouseDownEvent, _, _| this.note_press(ev)),
+            )
             .w(px(640.))
             .max_w_full()
             .max_h(px(height * 0.6))
@@ -3991,7 +4021,16 @@ impl RootView {
                     gpui::anchored()
                         .offset(gpui::point(px(0.), px(FORMAT_BUTTON_SIZE)))
                         .snap_to_window()
-                        .child(menu),
+                        // A floating menu takes the pointer: without occlusion a press on a row
+                        // also reached the editor or tree under it.
+                        .child(
+                            div()
+                                .occlude()
+                                .capture_any_mouse_down(cx.listener(
+                                    |this, ev: &MouseDownEvent, _, _| this.note_press(ev),
+                                ))
+                                .child(menu),
+                        ),
                 )
                 .with_priority(1),
             );
@@ -4064,7 +4103,16 @@ impl RootView {
                     gpui::anchored()
                         .offset(gpui::point(px(0.), px(FORMAT_BUTTON_SIZE)))
                         .snap_to_window()
-                        .child(menu),
+                        // A floating menu takes the pointer: without occlusion a press on a row
+                        // also reached the editor or tree under it.
+                        .child(
+                            div()
+                                .occlude()
+                                .capture_any_mouse_down(cx.listener(
+                                    |this, ev: &MouseDownEvent, _, _| this.note_press(ev),
+                                ))
+                                .child(menu),
+                        ),
                 )
                 .with_priority(1),
             );

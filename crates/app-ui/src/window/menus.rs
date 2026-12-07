@@ -227,7 +227,16 @@ impl RootView {
                         gpui::anchored()
                             .offset(gpui::point(px(0.), px(24.)))
                             .snap_to_window()
-                            .child(dropdown),
+                            // The rows take the pointer: without occlusion a press on a row also
+                            // reached the tree or editor under it (a Save row opened a folder).
+                            .child(
+                                div()
+                                    .occlude()
+                                    .capture_any_mouse_down(cx.listener(
+                                        |this, ev: &MouseDownEvent, _, _| this.note_press(ev),
+                                    ))
+                                    .child(dropdown),
+                            ),
                     )
                     .with_priority(1),
                 ),
