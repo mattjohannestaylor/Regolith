@@ -58,7 +58,18 @@ until its gate is recorded in `CHANGELOG.md` and here.
   - Seen, left for later phases: the alignment table wraps "Centre" mid-word (Phase 9/10); mixed
     one- and two-line row heights in the switcher (Phase 9); chart and HTML text in a fallback face
     and CJK names drawn lighter (Phase 8, ED-5/ED-6, diagnosed).
-- **Phase 8** — live-preview fixes (ED-1…8; D259). Not started.
+- **Phase 8** — live-preview fixes (ED-1…8; D259). **Green**: gate `Logs/20261207-142333/verification.md` on
+  `b2e9064` PASS, 1606 passed, 3 pending stubs, 0 real failures, XTEST 86/86 (new `properties-card`). Closed
+  ED-1…ED-8 (ED-7's fold triangle and ED-3's tooltip wording are recorded deviations; ED-8 needed no
+  change). Looked at:
+  - `properties-card/card-closed.png`, `card-open.png`, `properties-raw.png`: the card closed with its
+    summary, open with key/value rows, and the raw YAML after a click; the caret opens past it.
+  - `properties-card/broken-tooltip.png`: "Does not exist yet" muted with a dashed underline; the alias
+    link reads "the meeting"; the web link has no angle brackets.
+  - `callouts/settle-collapsed.png`: tinted box, 3 px blue bar, info icon, title, chevron at the right.
+  - `save-button/00-before.png`: chart and HTML card in CommitMono; "A safe HTML block with a link."
+  - The tree's `日本語のノート.md`: kana and kanji in the text colour (peak pixel measured equal to
+    Latin rows); the variable CJK face is thin.
 - **Phase 9** — right sidebar, surfaces, status bar (SURF-1…14, VIS-7; D260–D261). Not started.
 - **Phase 10** — QA: visual review on X11, reference images (QA-1, QA-2, QA-4; D262). Not started.
 - **Phase 11** — Linux release 0.4.1: packaging, AppImage and tarball (REL-2…5; D263). Not started.
