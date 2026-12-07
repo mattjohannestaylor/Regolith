@@ -1,0 +1,64 @@
+"""Tests for scripts/compare_references.py (QA-4, D262). Needs ImageMagick's `magick` and `compare`."""
+
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import compare_references as c  # noqa: E402
+
+
+def solid(path: pathlib.Path, colour: str, size: str = "100x100") -> None:
+    subprocess.run(["magick", "-size", size, f"xc:{colour}", str(path)], check=True)
+
+
+class CompareReferencesTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(dir="/workspace/tmp" if pathlib.Path("/workspace/tmp").is_dir() else None)
+        root = pathlib.Path(self.tmp.name)
+        self.refs = root / "refs"
+        self.caps = root / "caps"
+        self.refs.mkdir()
+        (self.caps / "x11-screenshots-s").mkdir(parents=True)
+        self.table = {"shot": ("s", "a.png")}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_identical_images_pass(self):
+        solid(self.refs / "shot.png", "#102030")
+        solid(self.caps / "x11-screenshots-s" / "a.png", "#102030")
+        self.assertEqual(c.check(self.caps, self.refs, self.table), ["OK shot 0"])
+
+    def test_a_one_percent_change_fails(self):
+        solid(self.refs / "shot.png", "#102030")
+        capture = self.caps / "x11-screenshots-s" / "a.png"
+        # 100 of 10,000 pixels (1 %) turn white: over the 0.5 % limit (50 pixels).
+        subprocess.run(
+            ["magick", "-size", "100x100", "xc:#102030", "(", "-size", "10x10", "xc:white", ")",
+             "-geometry", "+0+0", "-composite", str(capture)],
+            check=True,
+        )
+        lines = c.check(self.caps, self.refs, self.table)
+        self.assertEqual(lines, ["DIFFERENT shot 100 > 50"])
+        self.assertTrue(capture.with_suffix(".diff.png").is_file(), "the diff image is written beside the capture")
+
+    def test_a_shift_under_the_fuzz_passes(self):
+        solid(self.refs / "shot.png", "#102030")
+        solid(self.caps / "x11-screenshots-s" / "a.png", "#112131")
+        self.assertEqual(c.check(self.caps, self.refs, self.table), ["OK shot 0"])
+
+    def test_a_missing_reference_fails(self):
+        solid(self.caps / "x11-screenshots-s" / "a.png", "#102030")
+        self.assertEqual(c.check(self.caps, self.refs, self.table), ["MISSING_REFERENCE shot"])
+
+    def test_a_missing_capture_fails(self):
+        solid(self.refs / "shot.png", "#102030")
+        lines = c.check(self.caps, self.refs, self.table)
+        self.assertTrue(lines[0].startswith("MISSING_CAPTURE shot "), lines)
+
+
+if __name__ == "__main__":
+    unittest.main()

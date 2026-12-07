@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Compare XTEST captures with the committed reference images (QA-4, D262).
+
+    cargo xtask logged python3 scripts/compare_references.py [--captures DIR] [--references DIR]
+
+Each reference `fixtures/visual-reference/x11/<name>.png` names the capture it is compared with in
+`REFERENCES` below: a scenario's output folder and a capture inside it. The comparison is ImageMagick's
+count of pixels whose largest colour-channel difference is over 3 % (ImageMagick's difference image, thresholded;
+ImageMagick 7.1's `compare -metric AE` reports a weighted figure, not this count). A capture fails when
+more than 0.5 % of its pixels differ (4,608 of 1280 x 720); the difference image is written beside the
+capture as `<capture>.diff.png`. A missing reference or capture is a failure, never a skip.
+
+Output, one line per reference: `OK <name> <pixels>`, `DIFFERENT <name> <pixels> > <limit>`,
+`MISSING_REFERENCE <name>` or `MISSING_CAPTURE <name> <path>`; then `REFERENCES OK` or
+`REFERENCES FAILED: <n> problem(s)`. Exit 0 only when every reference matches.
+
+The references are regenerated with `python3 scripts/x11_capture.py --update-references`, which needs a
+CHANGELOG line naming the change that moved them.
+"""
+
+import argparse
+import pathlib
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+REFERENCE_DIR = ROOT / "fixtures" / "visual-reference" / "x11"
+# The share of pixels that may differ (0.5 %) and the per-pixel tolerance.
+LIMIT_SHARE = 0.005
+FUZZ = "3%"
+# reference name -> (scenario, capture file inside x11-screenshots-<scenario>/)
+REFERENCES = {
+    "main-window": ("reference-main", "main.png"),
+    "toolbar-table": ("reference-toolbar", "table-caret.png"),
+    "settings-top": ("reference-settings", "settings-top.png"),
+    "vault-picker": ("reference-picker", "picker-recents.png"),
+    "search-overlay": ("reference-search", "search-meet.png"),
+    "sidebar-backlinks": ("reference-sidebar", "backlinks.png"),
+}
+
+
+def image_size(path: pathlib.Path) -> tuple[int, int]:
+    out = subprocess.run(
+        ["identify", "-format", "%w %h", str(path)], capture_output=True, text=True, check=True
+    ).stdout.split()
+    return int(out[0]), int(out[1])
+
+
+def differing_pixels(reference: pathlib.Path, capture: pathlib.Path, diff: pathlib.Path) -> int:
+    """How many pixels differ by more than `FUZZ` in any colour channel. `compare` also writes the difference
+    image for a person to look at; it exits 1 when the images differ, which is not an error."""
+    shown = subprocess.run(
+        ["compare", "-fuzz", FUZZ, str(reference), str(capture), str(diff)],
+        capture_output=True,
+        text=True,
+    )
+    if shown.returncode not in (0, 1):
+        raise RuntimeError(f"compare failed on {capture}: {shown.stderr.strip()}")
+    counted = subprocess.run(
+        ["magick", str(reference), str(capture), "-compose", "difference", "-composite",
+         "-separate", "-evaluate-sequence", "max", "-threshold", FUZZ,
+         "-format", "%[fx:round(mean*w*h)]", "info:"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return int(counted.stdout.strip())
+
+
+def check(captures: pathlib.Path, references: pathlib.Path, table=None) -> list[str]:
+    """One line per reference, problems first-class. `captures` holds the `x11-screenshots-*` folders."""
+    lines = []
+    for name, (scenario, file) in sorted((table or REFERENCES).items()):
+        reference = references / f"{name}.png"
+        capture = captures / f"x11-screenshots-{scenario}" / file
+        if not reference.is_file():
+            lines.append(f"MISSING_REFERENCE {name}")
+            continue
+        if not capture.is_file():
+            lines.append(f"MISSING_CAPTURE {name} {capture}")
+            continue
+        w, h = image_size(reference)
+        limit = int(w * h * LIMIT_SHARE)
+        diff = capture.with_suffix(".diff.png")
+        pixels = differing_pixels(reference, capture, diff)
+        if pixels > limit:
+            lines.append(f"DIFFERENT {name} {pixels} > {limit}")
+        else:
+            lines.append(f"OK {name} {pixels}")
+    return lines
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--captures", type=pathlib.Path, required=True,
+                        help="the folder holding the x11-screenshots-<scenario> folders")
+    parser.add_argument("--references", type=pathlib.Path, default=REFERENCE_DIR)
+    args = parser.parse_args()
+    lines = check(args.captures, args.references)
+    for line in lines:
+        print(line)
+    problems = [line for line in lines if not line.startswith("OK ")]
+    if problems:
+        print(f"REFERENCES FAILED: {len(problems)} problem(s)")
+        return 1
+    print("REFERENCES OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

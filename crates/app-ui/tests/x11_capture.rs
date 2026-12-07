@@ -78,6 +78,12 @@ const SCENARIOS: &[&str] = &[
     "properties",
     "properties-card",
     "reading-mode",
+    "reference-main",
+    "reference-picker",
+    "reference-search",
+    "reference-settings",
+    "reference-sidebar",
+    "reference-toolbar",
     "save-button",
     "search-vault-text",
     "settings",
@@ -2390,6 +2396,47 @@ fn tab_and_pane_controls_are_clickable() {
             "split closed",
         ],
         &["two-panes.png", "new-tab.png", "split-closed.png"],
+    );
+}
+
+/// D262 (QA-4): the six reference surfaces look as committed in `fixtures/visual-reference/x11/`: no more than 0.5 %
+/// of the pixels differ by more than 3 % (`scripts/compare_references.py`, which writes a diff image beside a capture
+/// that differs). The picker shows two past-dated recent vaults and the pinned clock's "Today 12:00".
+#[test]
+fn reference_captures_match_the_committed_images() {
+    let _turn = take_turn();
+    ensure_batch();
+    for (scenario, png) in [
+        ("reference-main", "main.png"),
+        ("reference-toolbar", "table-caret.png"),
+        ("reference-settings", "settings-top.png"),
+        ("reference-picker", "picker-recents.png"),
+        ("reference-search", "search-meet.png"),
+        ("reference-sidebar", "backlinks.png"),
+    ] {
+        let shot = out_dir()
+            .with_file_name(format!("x11-screenshots-{scenario}"))
+            .join(png);
+        assert!(
+            shot.is_file(),
+            "{scenario} did not capture {}",
+            shot.display()
+        );
+    }
+    let captures = out_dir()
+        .parent()
+        .expect("the captures sit in a run folder")
+        .to_path_buf();
+    let done = std::process::Command::new("python3")
+        .arg(root().join("scripts/compare_references.py"))
+        .arg("--captures")
+        .arg(&captures)
+        .output()
+        .expect("run compare_references.py");
+    let report = String::from_utf8_lossy(&done.stdout);
+    assert!(
+        done.status.success(),
+        "the reference images differ:\n{report}"
     );
 }
 

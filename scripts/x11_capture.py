@@ -549,6 +549,14 @@ def recent_lines(scenario: str, scratch: pathlib.Path, work_vault: pathlib.Path)
         return [f"2026-12-03T09:00:00\t{missing}", f"2026-12-02T09:00:00\t{work_vault}"]
     if scenario == "picker-choose":
         return [f"2026-11-28T10:00:00\t{missing}"]
+    if scenario == "reference-picker":
+        lines = []
+        for name, when in (("vault-b", "2025-01-02T10:00:00"), ("vault-c", "2025-01-01T10:00:00")):
+            other = scratch / name
+            other.mkdir(parents=True, exist_ok=True)
+            (other / "Note.md").write_text("# Note\n", encoding="utf-8")
+            lines.append(f"{when}\t{other}")
+        return lines
     if scenario in ("vault-recent-menu", "vault-switch"):
         other = scratch / f"vault-b-{scenario}"
         other.mkdir(parents=True, exist_ok=True)
@@ -885,6 +893,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "attachment.open": (544, 205),  # Open with default app, under the attachment's caption (D260)
     "attachment.reveal": (731, 205),  # Reveal in file manager (D260)
     "canvas.board.empty": (900, 640),  # empty canvas space, bottom right of the board (D260)
+    "menurow.vault.switch.after_two": (296, 237),  # Switch vault… below two recent rows (D262)
     "sidebar.tab.outline": (1036, 116),  # sidebar tab row, note view (D260)
     "sidebar.tab.backlinks": (1062, 116),  # sidebar tab row, note view (D260)
     "sidebar.tab.tags": (1088, 116),  # sidebar tab row, note view (D260)
@@ -2127,6 +2136,32 @@ SCENARIOS: dict[str, list[str]] = {
         "move:@editor.broken.link=hover-broken",
         "wait:1=broken-tooltip",
     ],
+    # D262 (QA-4): the six reference surfaces. Each ends on the capture compare_references.py checks
+    # against fixtures/visual-reference/x11/; the clock is pinned, so dates read the same every run.
+    "reference-main": [
+        "wait:2=main",
+    ],
+    "reference-toolbar": [
+        "wait:2=table-caret",
+    ],
+    "reference-settings": [
+        "key:ctrl+alt+s=settings-open",
+        "wait:2=settings-top",
+    ],
+    "reference-picker": [
+        "click:@menu.vault=vault-menu",
+        "click:@menurow.vault.switch.after_two=switch-row",
+        "wait:2=picker-recents",
+    ],
+    "reference-search": [
+        "key:ctrl+shift+f=search-open",
+        "type:meet=query-typed",
+        "wait:2=search-meet",
+    ],
+    "reference-sidebar": [
+        "click:@sidebar.tab.backlinks=backlinks-tab",
+        "wait:2=backlinks",
+    ],
     "callouts": [
         "key:ctrl+alt+o=opened",
         "wait:1=settle-opened",
@@ -2249,9 +2284,18 @@ def run_capture_locked(args) -> dict:
             if args.scenario == "picker-portal":
                 (dest / "open-vault").mkdir(parents=True, exist_ok=True)
                 (dest / "new-vault").mkdir(parents=True, exist_ok=True)
-            if args.scenario in ("formatting", "toolbar-overflow"):
+            if args.scenario in ("reference-main", "reference-sidebar", "reference-search"):
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[tab]]\npath = "Welcome.md"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
+            if args.scenario in ("formatting", "toolbar-overflow", "reference-toolbar"):
                 # D256: Tables.md; the caret on line 1 (outside the tables) or in the first cell.
-                selection = "84:84" if args.scenario == "toolbar-overflow" else "0:0"
+                selection = "0:0" if args.scenario == "formatting" else "84:84"
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
@@ -3084,6 +3128,32 @@ def print_steps(names: list[str] | None = None) -> int:
     return 0
 
 
+def update_references(args) -> int:
+    """Run the reference scenarios in one session and copy each capture to its reference (D262)."""
+    import compare_references
+
+    out = pathlib.Path(args.out or (TMP_ROOT / "reference-captures" / "x11-screenshots"))
+    shutil.rmtree(out.parent, ignore_errors=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    args.out = str(out)
+    args.all = True
+    args.scenarios = ",".join(sorted({s for s, _ in compare_references.REFERENCES.values()}))
+    try:
+        run_all(args)
+    except (RuntimeError, ValueError) as error:
+        print(f"x11_capture: {error}", file=sys.stderr)
+        return 1
+    compare_references.REFERENCE_DIR.mkdir(parents=True, exist_ok=True)
+    for name, (scenario, file) in sorted(compare_references.REFERENCES.items()):
+        capture = out.parent / f"x11-screenshots-{scenario}" / file
+        if not capture.is_file():
+            print(f"x11_capture: the {name} capture is missing: {capture}", file=sys.stderr)
+            return 1
+        shutil.copy(capture, compare_references.REFERENCE_DIR / f"{name}.png")
+        print(f"reference {name} <- {capture}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", default=None,
@@ -3115,11 +3185,17 @@ def main() -> int:
                         help="start a private D-Bus session and the XDG portals (needed for print)")
     parser.add_argument("--dest", default=None,
                         help=f"folder for the print scenario's PDF (default: {TMP_ROOT}/print-dest)")
+    parser.add_argument("--update-references", action="store_true",
+                        help="run the six reference scenarios and copy their captures into "
+                             "fixtures/visual-reference/x11/ (D262); name the change that moved them "
+                             "in CHANGELOG.md")
     parser.add_argument("--print-steps", action="store_true",
                         help="print each scenario's resolved pointer steps and exit (D249)")
     args = parser.parse_args()
     if args.print_steps:
         return print_steps(sorted(args.scenarios.split(",")) if args.scenarios else None)
+    if args.update_references:
+        return update_references(args)
     if args.out is None:
         parser.error("--out is required unless --print-steps is given")
     if not args.all and (args.shards != 1 or args.shard != 0):

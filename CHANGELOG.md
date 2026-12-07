@@ -6,6 +6,30 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D262 (plan Phase 10, QA-1, QA-2, QA-4): the visual review and reference images.
+  - `docs/contributor/visual-review.md`'s verdict table is rewritten from X11 captures only, with a
+    **Closes** column, and opens with "Headless captures are layout evidence only, not visual
+    sign-off." Five rows are FAIL with the difference written out: CJK weight (ED-6), the table that
+    wraps "Centre" mid-word, the PDF and image-editor defaults (SURF-6, SURF-7), and the picker's
+    status line.
+  - Six reference images in `fixtures/visual-reference/x11/` (main window, toolbar with the caret in a
+    table, Settings, the vault picker with two past-dated recents, the search overlay on "meet", the
+    sidebar on Backlinks), captured by new `reference-*` scenarios under the pinned clock.
+    `scripts/compare_references.py` compares them on every gate through
+    `reference_captures_match_the_committed_images`: a capture fails when more than 0.5 % of its pixels
+    (4,608 at 1280x720) differ by more than 3 % in a colour channel, and the difference image is written
+    beside it. **Deviation**: the plan named `compare -metric AE -fuzz 3%`; ImageMagick 7.1.2 reports a
+    weighted figure there (87.45 for 100 changed pixels), so the script counts the pixels from the
+    difference image and keeps `compare` only to write that image. Tests:
+    `scripts/test_compare_references.py` (identical passes, a shift under the fuzz passes, 1 % fails,
+    missing reference and missing capture fail).
+  - The picker reference differs by about 1,200 pixels between runs because its rows show the
+    harness's random batch folder; that is inside the limit and noted here rather than masked.
+  - `python3 scripts/x11_capture.py --update-references` regenerates the six images; a change that
+    moves them names itself in this file.
+  - **No caret switch**: the plan asked for `REGOLITH_NO_CARET_BLINK`; neither the editor engine nor
+    the text box has a blink timer (searched), so the caret is already steady and nothing was added.
+
 - Decision D260 (plan Phase 9, tickets SURF-1…SURF-14): the right sidebar and the secondary surfaces.
   - **Sidebar**: a 28 px row of five icon tabs (Outline, Backlinks, Tags, Properties, History; new
     `outline`, `tag`, `properties`, `history` icons), the tab's header, then its content. It follows the
