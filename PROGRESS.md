@@ -82,7 +82,13 @@ until its gate is recorded in `CHANGELOG.md` and here.
   status bar (dot + word, `Ln 6, Col 1 · 100 words`) on every note capture.
   - Open from this phase (recorded in CHANGELOG): SURF-6 PDF fit-width default, page box and fit-page;
     SURF-7 image editor fit default and zoom %; the save dot on canvas/image/Mermaid tabs.
-- **Phase 10** — QA: visual review on X11, reference images (QA-1, QA-2, QA-4; D262). Not started.
+- **Phase 10** — QA: visual review on X11, reference images (QA-1, QA-2, QA-4; D262). **Green**: gate
+  `Logs/20261207-161012/verification.md` on `3be594e` PASS, 1623 passed, 3 pending stubs, 0 real failures,
+  XTEST 88/88 including `reference_captures_match_the_committed_images` (six references, five at 0 differing
+  pixels, the picker at about 1,200 of the 4,608 allowed). One earlier run failed on the templates scenario
+  pressing New note before the button redrew enabled; the scenario now settles first. The verdict table in
+  `docs/contributor/visual-review.md` names an X11 capture for every row; five rows are FAIL with the
+  difference written out (CJK weight, the "Centr/e" table column, SURF-6, SURF-7, the picker status line).
 - **Phase 11** — Linux release 0.4.1: packaging, AppImage and tarball (REL-2…5; D263). Not started.
 
 Previous queue, now closed:
