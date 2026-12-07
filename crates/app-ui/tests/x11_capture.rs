@@ -409,6 +409,13 @@ fn a_notes_ctrl_c_copies_from_the_editor_not_from_the_pdf_view() {
             .any(|log| log.contains("resolved ctrl-c -> regolith::CopyPdfSelection")),
         "ctrl-c in a note still stole the PDF binding"
     );
+    // D261: the status bar names the note's save state, and typing made it unsaved before it was saved again.
+    for marker in ["status   unsaved", "status   saved"] {
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
     let manifest = std::fs::read_to_string(out.join("manifest.json")).expect("read the manifest");
     assert!(
         manifest.contains("\"clipboard\":") && !manifest.contains("\"clipboard\": \"\""),
@@ -854,6 +861,16 @@ fn bases_view_lists_notes_and_their_properties() {
             .any(|log| log.contains("panel    opened a Bases tab")),
         "missing Bases log: {logs:?}"
     );
+    // D260 (SURF-4): the table sorts by its Note header, and a second click reverses it.
+    for marker in [
+        "bases    sorted by note ascending",
+        "bases    sorted by note descending",
+    ] {
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
     assert!(out.join("bases-open.png").is_file());
 }
 
@@ -1979,7 +1996,13 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
         ),
         (
             "trash",
-            &["selected trashed note 0", "trash    restored Welcome.md"],
+            &[
+                "selected trashed note 0",
+                "trash    restored Welcome.md",
+                // D260: Empty trash arms on the first click and empties on the second.
+                "trash    empty trash armed",
+                "trash    emptied the trash: 1 deleted, 0 failed",
+            ],
         ),
         (
             "tree-outline-clicks",
@@ -2173,7 +2196,7 @@ fn panel_rows_open_and_task_toggle_are_clickable() {
             "panel    selected row 0 in Tasks",
             "opened Daily/2026-10-23.md from a row",
             "Tasks tab became a note",
-            "toggled a task in ",
+            "tasks    toggled a task in Daily/",
         ],
         &[
             "backlinks-row.png",
@@ -2370,6 +2393,8 @@ fn sidebar_tabs_follow_the_active_note() {
             "sidebar  tab outline",
             "sidebar  follows Spaces in a name.md",
             "sidebar  no note",
+            // D261: Settings said nothing, so the message of the note tab before it is not shown there.
+            "status   cleared on switch",
         ],
         &[
             "tab-backlinks.png",

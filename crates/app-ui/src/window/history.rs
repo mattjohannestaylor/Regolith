@@ -351,6 +351,7 @@ impl RootView {
                 self.trash_state = Some(TrashState {
                     entries: entries.clone(),
                     selected: None,
+                    empty_armed: None,
                 });
             }
         }
@@ -399,6 +400,7 @@ impl RootView {
         self.trash_state = Some(TrashState {
             entries,
             selected: None,
+            empty_armed: None,
         });
         self.log.event("trash", "opened the recycle bin");
         self.focus.focus(window, cx);
@@ -433,6 +435,7 @@ impl RootView {
                 self.trash_state = Some(TrashState {
                     entries: crate::trash::list(&self.vault_root).unwrap_or_default(),
                     selected: None,
+                    empty_armed: None,
                 });
             }
             Err(e) => self.status = format!("Could not restore from the trash: {e}"),
@@ -459,6 +462,7 @@ impl RootView {
                 self.trash_state = Some(TrashState {
                     entries: crate::trash::list(&self.vault_root).unwrap_or_default(),
                     selected: None,
+                    empty_armed: None,
                 });
             }
             Err(e) => self.status = format!("Could not delete permanently: {e}"),
@@ -466,7 +470,65 @@ impl RootView {
         cx.notify();
     }
 
-    /// The Trash tab: a list of trashed notes with their deletion time and Restore / Delete forever actions.
+    /// Restore or delete one row's note (D260: the row's own buttons act on that row).
+    pub(super) fn trash_row_action(&mut self, index: usize, purge: bool, cx: &mut Context<Self>) {
+        self.select_trashed_note(index, cx);
+        if purge {
+            self.purge_trashed_note(cx);
+        } else {
+            self.restore_trashed_note(cx);
+        }
+    }
+
+    /// Empty trash: the first click arms it, a second click within four seconds deletes every trashed note for
+    /// good (D260). Nothing is deleted by one click.
+    pub(super) fn empty_trash(&mut self, cx: &mut Context<Self>) {
+        let armed = self
+            .trash_state
+            .as_ref()
+            .and_then(|s| s.empty_armed)
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(4));
+        if !armed {
+            if let Some(state) = self.trash_state.as_mut() {
+                state.empty_armed = Some(Instant::now());
+            }
+            self.log.event("trash", "empty trash armed");
+            cx.notify();
+            return;
+        }
+        let ids: Vec<String> = self
+            .trash_state
+            .as_ref()
+            .map(|s| s.entries.iter().map(|e| e.id.clone()).collect())
+            .unwrap_or_default();
+        let mut failed = 0usize;
+        for id in &ids {
+            if crate::trash::purge(&self.vault_root, id).is_err() {
+                failed += 1;
+            }
+        }
+        self.trash_state = Some(TrashState {
+            entries: crate::trash::list(&self.vault_root).unwrap_or_default(),
+            selected: None,
+            empty_armed: None,
+        });
+        self.log.event(
+            "trash",
+            &format!(
+                "emptied the trash: {} deleted, {failed} failed",
+                ids.len() - failed
+            ),
+        );
+        self.status = if failed == 0 {
+            "Emptied the trash".to_string()
+        } else {
+            format!("Could not delete {failed} trashed notes")
+        };
+        cx.notify();
+    }
+
+    /// The Trash tab (D260, plan §9.2): a title with Empty trash on the right, then one full-width row per trashed
+    /// note with its human deletion date and its own Restore and Delete forever buttons.
     pub(super) fn trash_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let Some(state) = self.trash_state.as_ref() else {
@@ -476,21 +538,48 @@ impl RootView {
                 .child(self.msg("trash.none_open"))
                 .into_any_element();
         };
+        let armed = state
+            .empty_armed
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(4));
+        let header = div()
+            .h(px(44.))
+            .flex_none()
+            .px(px(16.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .border_b_1()
+            .border_color(rgb(p.border_subtle))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(TypeRole::PageTitle.size(&self.metrics))
+                    .child(self.msg("menu.trash")),
+            )
+            .child(self.button(
+                "trash-empty",
+                Content::Label(self.msg(if armed {
+                    "trash.empty_confirm"
+                } else {
+                    "trash.empty_all"
+                })),
+                Variant::Danger,
+                Size::Sm,
+                ButtonState::disabled(state.entries.is_empty()),
+                act(|this, _window, cx| this.empty_trash(cx)),
+                cx,
+            ));
         let mut list = div()
             .id("trash-list")
-            .w(px(420.))
-            .h_full()
+            .flex_1()
             .overflow_y_scroll()
             .flex()
-            .flex_col()
-            .gap_1()
-            .border_r_1()
-            .border_color(rgb(p.border));
+            .flex_col();
         if state.entries.is_empty() {
             list = list.child(
                 div()
-                    .px(px(10.))
-                    .py(px(6.))
+                    .px(px(16.))
+                    .py(px(8.))
                     .text_color(rgb(p.muted))
                     .child(self.msg("trash.empty")),
             );
@@ -498,69 +587,62 @@ impl RootView {
         for (i, entry) in state.entries.iter().enumerate() {
             let chosen = state.selected == Some(i);
             let original = entry.original.clone();
-            let when = entry.deleted_at;
-            let deleted = self.msgf("trash.deleted_at", &[("when", &when.to_string())]);
-            list = list.child(
-                self.list_row(
-                    format!("trash-entry-{i}"),
-                    true,
-                    chosen,
-                    act(move |this, _window, cx| this.select_trashed_note(i, cx)),
-                    cx,
-                )
-                .role(Role::ListItem)
-                .aria_label(format!("{original}: {deleted}"))
-                .aria_selected(chosen)
-                .child(self.row_text(original, Some(deleted))),
+            let deleted = self.msgf(
+                "trash.deleted_at",
+                &[(
+                    "when",
+                    &crate::humandate::human_date_local(entry.deleted_at as i64),
+                )],
             );
-        }
-        let has_selection = state.selected.is_some();
-        let detail = div()
-            .id("trash-detail")
-            .flex_1()
-            .h_full()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_6()
-            .child(
+            list = list.child(
                 div()
-                    .text_size(self.metrics.text(3))
-                    .child(self.msg("menu.trash")),
-            )
-            .child(
-                // VIS-2: with nothing selected (or an empty trash) both actions look and are disabled.
-                div()
+                    .px(px(8.))
                     .flex()
                     .flex_row()
+                    .items_center()
                     .gap(px(8.))
+                    .child(
+                        self.list_row(
+                            format!("trash-entry-{i}"),
+                            true,
+                            chosen,
+                            act(move |this, _window, cx| this.select_trashed_note(i, cx)),
+                            cx,
+                        )
+                        .flex_1()
+                        .role(Role::ListItem)
+                        .aria_label(format!("{original}: {deleted}"))
+                        .aria_selected(chosen)
+                        .child(self.row_text(original, Some(deleted))),
+                    )
                     .child(self.button(
-                        "trash-restore",
+                        ("trash-restore", i),
                         Content::Label(self.msg("trash.restore")),
-                        Variant::Primary,
-                        Size::Md,
-                        ButtonState::disabled(!has_selection),
-                        act(|this, _window, cx| this.restore_trashed_note(cx)),
+                        Variant::Secondary,
+                        Size::Sm,
+                        ButtonState::default(),
+                        act(move |this, _window, cx| this.trash_row_action(i, false, cx)),
                         cx,
                     ))
                     .child(self.button(
-                        "trash-purge",
+                        ("trash-purge", i),
                         Content::Label(self.msg("trash.delete_forever")),
                         Variant::Danger,
-                        Size::Md,
-                        ButtonState::disabled(!has_selection),
-                        act(|this, _window, cx| this.purge_trashed_note(cx)),
+                        Size::Sm,
+                        ButtonState::default(),
+                        act(move |this, _window, cx| this.trash_row_action(i, true, cx)),
                         cx,
                     )),
             );
+        }
         div()
             .id("trash-pane")
             .flex_1()
             .h_full()
             .flex()
-            .flex_row()
+            .flex_col()
+            .child(header)
             .child(list)
-            .child(detail)
             .into_any_element()
     }
 }

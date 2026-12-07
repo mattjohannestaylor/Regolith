@@ -373,6 +373,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("panel.none_open", "No panel is open"),
     ("panel.open_note", "Open the note"),
     ("panel.toggle_task", "Toggle the task"),
+    ("bases.note", "Note"),
     (
         "properties.empty",
         "This note has no frontmatter properties.",
@@ -436,13 +437,15 @@ const MESSAGES: &[(&str, &str)] = &[
     ("templates.new_note", "New note from template"),
     ("templates.none_open", "No template picker is open"),
     ("trash.delete_forever", "Delete forever"),
-    ("trash.deleted_at", "Deleted at {when}"),
+    ("trash.deleted_at", "deleted {when}"),
+    ("trash.empty_all", "Empty trash"),
+    ("trash.empty_confirm", "Click again to empty"),
     (
         "trash.empty",
         "The trash is empty. Deleted notes appear here.",
     ),
     ("trash.none_open", "No trash is open"),
-    ("trash.restore", "Restore the note"),
+    ("trash.restore", "Restore"),
     // Image editor (item 18): the pixel operations live in `media`; these are the window's controls.
     ("image.soften", "Soften"),
     ("image.double", "Double"),

@@ -49,6 +49,7 @@ impl RootView {
         self.templates_panel = Some(PanelState {
             rows,
             selected: None,
+            ..Default::default()
         });
         self.log.event("templates", "opened the template picker");
         self.focus.focus(window, cx);
@@ -127,7 +128,9 @@ impl RootView {
         cx.notify();
     }
 
-    /// The template picker: a searchable list (the quick-switcher matcher) with insert and new-note actions.
+    /// The template picker (D260, plan §9.2): a title with Insert at the caret and New note from template on the
+    /// right (both disabled until a template is chosen), then one full-width row per template: its name, with its
+    /// folder as the second line.
     pub(super) fn templates_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let Some(state) = self.templates_panel.as_ref() else {
@@ -137,21 +140,53 @@ impl RootView {
                 .child(self.msg("templates.none_open"))
                 .into_any_element();
         };
+        let has_selection = state.selected.is_some();
+        let header = div()
+            .h(px(44.))
+            .flex_none()
+            .px(px(16.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.))
+            .border_b_1()
+            .border_color(rgb(p.border_subtle))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(TypeRole::PageTitle.size(&self.metrics))
+                    .child(self.msg("menu.templates")),
+            )
+            .child(self.button(
+                "template-insert",
+                Content::Label(self.msg("templates.insert")),
+                Variant::Primary,
+                Size::Sm,
+                ButtonState::disabled(!has_selection),
+                act(|this, _window, cx| this.insert_selected_template(cx)),
+                cx,
+            ))
+            .child(self.button(
+                "template-new-note",
+                Content::Label(self.msg("templates.new_note")),
+                Variant::Secondary,
+                Size::Sm,
+                ButtonState::disabled(!has_selection),
+                act(|this, _window, cx| this.new_note_from_selected_template(cx)),
+                cx,
+            ));
         let mut list = div()
             .id("template-list")
-            .w(px(420.))
-            .h_full()
+            .flex_1()
             .overflow_y_scroll()
+            .px(px(8.))
             .flex()
-            .flex_col()
-            .gap_1()
-            .border_r_1()
-            .border_color(rgb(p.border));
+            .flex_col();
         if state.rows.is_empty() {
             list = list.child(
                 div()
-                    .px(px(10.))
-                    .py(px(6.))
+                    .px(px(8.))
+                    .py(px(8.))
                     .text_color(rgb(p.muted))
                     .child(self.msg("templates.empty")),
             );
@@ -159,7 +194,10 @@ impl RootView {
         for (i, row) in state.rows.iter().enumerate() {
             let chosen = state.selected == Some(i);
             let label = row.label.clone();
-            let detail = row.detail.clone();
+            let folder = row
+                .detail
+                .rsplit_once('/')
+                .map_or(String::new(), |(folder, _)| folder.to_string());
             list = list.child(
                 self.list_row(
                     format!("template-row-{i}"),
@@ -171,56 +209,17 @@ impl RootView {
                 .role(Role::ListItem)
                 .aria_label(label.clone())
                 .aria_selected(chosen)
-                .child(self.row_text(label, Some(detail))),
+                .child(self.row_text(label, Some(folder))),
             );
         }
-        let has_selection = state.selected.is_some();
-        let detail = div()
-            .id("template-detail")
-            .flex_1()
-            .h_full()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_6()
-            .child(
-                div()
-                    .text_size(self.metrics.text(3))
-                    .child(self.msg("menu.templates")),
-            )
-            .child(
-                // Phase 4: both actions need a chosen template; without one they are disabled.
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(8.))
-                    .child(self.button(
-                        "template-insert",
-                        Content::Label(self.msg("templates.insert")),
-                        Variant::Primary,
-                        Size::Md,
-                        ButtonState::disabled(!has_selection),
-                        act(|this, _window, cx| this.insert_selected_template(cx)),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "template-new-note",
-                        Content::Label(self.msg("templates.new_note")),
-                        Variant::Secondary,
-                        Size::Md,
-                        ButtonState::disabled(!has_selection),
-                        act(|this, _window, cx| this.new_note_from_selected_template(cx)),
-                        cx,
-                    )),
-            );
         div()
             .id("template-pane")
             .flex_1()
             .h_full()
             .flex()
-            .flex_row()
+            .flex_col()
+            .child(header)
             .child(list)
-            .child(detail)
             .into_any_element()
     }
 }

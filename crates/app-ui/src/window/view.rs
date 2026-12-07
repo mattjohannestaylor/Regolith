@@ -315,6 +315,68 @@ impl Render for RootView {
         };
         let outline_panel = self.sidebar_panel(outline_children, cx);
 
+        // D261: the status bar — 24 px, Caption role; this tab's message on the left, a dot and a word on a tab
+        // that can be saved, the tab's context on the right.
+        let status_text = self.status_message();
+        let save_state = self.status_save_state();
+        let context = self.status_context(line_no, col_no, cx);
+        let caption = TypeRole::Caption.size(&self.metrics);
+        let save_cell = save_state.map(|state| {
+            use crate::statusbar::DotRole;
+            let dot = match state.dot() {
+                DotRole::Success => p.success,
+                DotRole::Warning => p.warning,
+                DotRole::Error => p.error,
+            };
+            let tip = match &state {
+                crate::statusbar::SaveState::Failed(reason) => Some(reason.clone()),
+                _ => None,
+            };
+            div()
+                .id("status-save")
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.))
+                .flex_none()
+                .when_some(tip, |d, tip| {
+                    let (hover, tip) = self.help_tip("status-save", tip, p);
+                    d.on_hover(hover).tooltip(tip)
+                })
+                .child(
+                    div()
+                        .w(px(7.))
+                        .h(px(7.))
+                        .rounded_full()
+                        .bg(rgb(dot))
+                        .flex_none(),
+                )
+                .child(state.word())
+        });
+        let status_bar = div()
+            .h(px(24.))
+            .flex_none()
+            .px(px(12.))
+            .border_t_1()
+            .border_color(rgb(p.border_subtle))
+            .bg(rgb(p.surface))
+            .text_size(caption)
+            .text_color(rgb(p.muted))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(12.))
+            .children(save_cell)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(status_text),
+            )
+            .child(div().flex_none().child(context));
         let view = self.tab().view;
         // Every view is a tab: the tab strip stays visible and the centre shows the active tab's content
         // (owner order 2026-11-23, /workspace/UNFINISHED_WORK.md A1).
@@ -644,32 +706,7 @@ impl Render for RootView {
                     .child(middle)
                     .child(outline_panel),
             )
-            .child(
-                div()
-                    .px(px(12.))
-                    .py(px(4.))
-                    .border_t_1()
-                    .border_color(rgb(p.border_subtle))
-                    .bg(rgb(p.surface))
-                    .text_color(rgb(p.muted))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .w(px(7.))
-                            .h(px(7.))
-                            .rounded_full()
-                            .bg(rgb(p.success))
-                            .flex_none(),
-                    )
-                    .child(div().flex_1().child(self.status_line()))
-                    .child(match self.surface_label() {
-                        Some(label) => label,
-                        None => format!("Ln {line_no}, Col {col_no} · {} bytes", note_len),
-                    }),
-            )
+            .child(status_bar)
             // Last, so they paint above the panes (A2 menus, A3 context menu).
             .children(self.context_menu_overlay(window, cx))
             .children(self.overlay_layer(window, cx))

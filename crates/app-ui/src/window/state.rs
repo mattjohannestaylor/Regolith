@@ -999,6 +999,9 @@ pub(super) fn property_text(value: &regolith_markdown_syntax::PropertyValue) -> 
 pub(super) struct PanelState {
     pub(super) rows: Vec<PanelRow>,
     pub(super) selected: Option<usize>,
+    /// D260: the Bases surface as a table, and its sort (`None` column = the Note column; `true` = ascending).
+    pub(super) table: Option<crate::surfaces::BasesTable>,
+    pub(super) sort: Option<(Option<usize>, bool)>,
 }
 
 /// The state of an attachment tab (item 4): a non-note file from the vault, shown on its own rather than buried
@@ -1014,6 +1017,8 @@ pub(super) struct AttachmentState {
 pub(super) struct TrashState {
     pub(super) entries: Vec<crate::trash::TrashEntry>,
     pub(super) selected: Option<usize>,
+    /// D260: when the Empty trash button was first clicked; a second click within four seconds empties it.
+    pub(super) empty_armed: Option<std::time::Instant>,
 }
 
 /// The state of an open version-history tab (item 1): the note being inspected, the view whose buffer a

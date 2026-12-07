@@ -46,6 +46,8 @@ impl RootView {
         let state = PanelState {
             rows,
             selected: None,
+            table: (view == TabView::Bases).then(|| self.bases_table()),
+            ..Default::default()
         };
         match view {
             TabView::Tags => self.tags = Some(state),
@@ -146,7 +148,16 @@ impl RootView {
                         if t.task.is_done() { "[x]" } else { "[ ]" },
                         t.task.description
                     ),
-                    detail: format!("{}:{}", t.path, t.line + 1),
+                    // D260: `note title · line N`.
+                    detail: format!(
+                        "{} · line {}",
+                        t.path
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or(&t.path)
+                            .trim_end_matches(".md"),
+                        t.line + 1
+                    ),
                     path: t.path,
                     line: t.line,
                 })
@@ -221,47 +232,86 @@ impl RootView {
         }
     }
 
-    /// Toggles the selected task with the engine's verified edit (item 25, REQ-QRY-10).
-    pub(super) fn toggle_panel_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let row = self
-            .tasks
-            .as_ref()
-            .and_then(|s| s.selected.and_then(|i| s.rows.get(i)).cloned());
-        let Some(row) = row else {
-            self.status = "Select a task first".to_string();
+    /// Open a panel row by its index: select it, then open its note (D260: a row opens on click).
+    pub(super) fn open_panel_index(
+        &mut self,
+        view: TabView,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_panel_row(view, index, cx);
+        self.open_panel_row(view, window, cx);
+    }
+
+    /// Toggle the task of a Tasks row in its note, where it is, without leaving the list (D260, SURF-3): the same
+    /// verified one-line edit as a query card's checkbox, written and saved.
+    pub(super) fn toggle_task_row(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(row) = self.tasks.as_ref().and_then(|s| s.rows.get(index)).cloned() else {
+            return;
+        };
+        let task = self
+            .with_session(|s| crate::surfaces::vault_tasks(&*s))
+            .unwrap_or_default()
+            .into_iter()
+            .find(|t| t.path == row.path && t.line == row.line);
+        let Some(task) = task else {
+            self.status = "That task moved; the list is refreshed".to_string();
+            if let Some(state) = self.tasks.as_mut() {
+                state.rows = Vec::new();
+            }
+            let rows = self.task_rows();
+            if let Some(state) = self.tasks.as_mut() {
+                state.rows = rows;
+            }
             cx.notify();
             return;
         };
-        if let Ok(path) = VaultPath::new(&row.path) {
-            self.open_note(&path, cx);
-            let text = self.editor().read(cx).text().to_string();
-            let offset = text
-                .lines()
-                .take(row.line)
-                .map(|l| l.len() + 1)
-                .sum::<usize>();
-            let end = text[offset.min(text.len())..]
-                .find('\n')
-                .map_or(text.len(), |i| offset + i);
-            let line = &text[offset.min(text.len())..end];
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0);
-            let today = Clock::from_unix(now, 0, Weekday::Monday).today;
-            if let Ok(toggled) = regolith_markdown_tasks::toggle(line, today, &Default::default()) {
-                let mut content = text.clone();
-                content.replace_range(offset..end, &toggled.lines.join("\n"));
-                self.editor().update(cx, |ed, cx| ed.set_text(content, cx));
-                self.log
-                    .event("tasks", &format!("toggled a task in {}", row.path));
-                cx.notify();
+        if self.toggle_block_task(&task, cx) {
+            self.log
+                .event("tasks", &format!("toggled a task in {}", row.path));
+            let rows = self.task_rows();
+            if let Some(state) = self.tasks.as_mut() {
+                state.rows = rows;
             }
         }
-        let _ = window;
+        cx.notify();
     }
 
-    /// Shared renderer for the navigation-panel tabs.
+    /// Sort the Bases table by a header (`None` is the Note column); a second click reverses it.
+    pub(super) fn sort_bases_by(&mut self, column: Option<usize>, cx: &mut Context<Self>) {
+        if let Some(state) = self.bases.as_mut() {
+            let ascending = !matches!(state.sort, Some((c, true)) if c == column);
+            state.sort = Some((column, ascending));
+            if let Some(table) = state.table.as_mut() {
+                crate::surfaces::sort_bases(table, column, ascending);
+            }
+            let name = column.map_or("note".to_string(), |c| {
+                state
+                    .table
+                    .as_ref()
+                    .and_then(|t| t.columns.get(c).cloned())
+                    .unwrap_or_default()
+            });
+            self.log.event(
+                "bases",
+                &format!(
+                    "sorted by {name} {}",
+                    if ascending { "ascending" } else { "descending" }
+                ),
+            );
+        }
+        cx.notify();
+    }
+
+    /// The Bases table of the vault, without template notes.
+    pub(super) fn bases_table(&self) -> crate::surfaces::BasesTable {
+        self.with_session(|s| crate::surfaces::bases_table(&crate::surfaces::base_notes(&*s)))
+            .unwrap_or_default()
+    }
+
+    /// Shared renderer for the navigation-panel tabs (D260, plan §9.2): a page title, then full-width rows that open
+    /// on a click. Tasks rows start with a checkbox that toggles the task in its note; Bases is a table.
     pub(super) fn panel_pane(&mut self, view: TabView, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let (title, state) = match view {
@@ -277,81 +327,194 @@ impl RootView {
                 .child(self.msg("panel.none_open"))
                 .into_any_element();
         };
+        let header = div()
+            .h(px(44.))
+            .flex_none()
+            .px(px(16.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .border_b_1()
+            .border_color(rgb(p.border_subtle))
+            .text_size(TypeRole::PageTitle.size(&self.metrics))
+            .child(title);
         let mut list = div()
             .id(("panel-list", view as u32))
-            .w(px(420.))
-            .h_full()
+            .flex_1()
             .overflow_y_scroll()
             .flex()
-            .flex_col()
-            .gap_1()
-            .border_r_1()
-            .border_color(rgb(p.border));
-        if state.rows.is_empty() {
+            .flex_col();
+        if view == TabView::Bases
+            && let Some(table) = state.table.as_ref()
+        {
+            list = list.child(self.bases_grid(table, state.sort, cx));
+        } else if state.rows.is_empty() {
             list = list.child(
                 div()
-                    .px(px(10.))
-                    .py(px(6.))
+                    .px(px(16.))
+                    .py(px(8.))
                     .text_color(rgb(p.muted))
                     .child(self.msg("panel.empty")),
             );
         }
-        for (i, row) in state.rows.iter().enumerate() {
-            let chosen = state.selected == Some(i);
-            let label = row.label.clone();
-            let detail = row.detail.clone();
-            list = list.child(
-                self.list_row(
-                    format!("panel-row-{i}"),
-                    true,
-                    chosen,
-                    act(move |this, _window, cx| this.select_panel_row(view, i, cx)),
-                    cx,
-                )
-                .role(Role::ListItem)
-                .aria_label(label.clone())
-                .aria_selected(chosen)
-                .child(self.row_text(label, Some(detail))),
-            );
-        }
-        let has_selection = state.selected.is_some();
-        let mut detail = div()
-            .id(("panel-detail", view as u32))
-            .flex_1()
-            .h_full()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_6()
-            .child(div().text_size(self.metrics.text(3)).child(title))
-            .child(div().flex().flex_row().child(self.button(
-                ("panel-open", view as u32 as usize),
-                Content::Label(self.msg("panel.open_note")),
-                Variant::Primary,
-                Size::Md,
-                ButtonState::disabled(!has_selection),
-                act(move |this, window, cx| this.open_panel_row(view, window, cx)),
-                cx,
-            )));
-        if view == TabView::Tasks {
-            detail = detail.child(div().flex().flex_row().child(self.button(
-                "panel-task-toggle",
-                Content::Label(self.msg("panel.toggle_task")),
-                Variant::Secondary,
-                Size::Md,
-                ButtonState::disabled(!has_selection),
-                act(move |this, window, cx| this.toggle_panel_task(window, cx)),
-                cx,
-            )));
+        if view != TabView::Bases {
+            for (i, row) in state.rows.iter().enumerate() {
+                let chosen = state.selected == Some(i);
+                let (done, label) = match view {
+                    TabView::Tasks => match (
+                        row.label.strip_prefix("[x] "),
+                        row.label.strip_prefix("[ ] "),
+                    ) {
+                        (Some(rest), _) => (Some(true), rest.to_string()),
+                        (_, Some(rest)) => (Some(false), rest.to_string()),
+                        _ => (None, row.label.clone()),
+                    },
+                    _ => (None, row.label.clone()),
+                };
+                let detail = row.detail.clone();
+                let open = self
+                    .list_row(
+                        format!("panel-row-{i}"),
+                        true,
+                        chosen,
+                        act(move |this, window, cx| this.open_panel_index(view, i, window, cx)),
+                        cx,
+                    )
+                    .flex_1()
+                    .role(Role::ListItem)
+                    .aria_label(label.clone())
+                    .aria_selected(chosen)
+                    .child(self.row_text(label.clone(), Some(detail)));
+                let line = match done {
+                    Some(done) => div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .pl(px(16.))
+                        .child(self.choice_row(
+                            ("task-check", i),
+                            String::new(),
+                            done,
+                            false,
+                            Some(self.msg("panel.toggle_task")),
+                            act(move |this, _window, cx| this.toggle_task_row(i, cx)),
+                            cx,
+                        ))
+                        .child(open)
+                        .into_any_element(),
+                    None => div().px(px(8.)).child(open).into_any_element(),
+                };
+                list = list.child(line);
+            }
         }
         div()
             .id(("panel-pane", view as u32))
             .flex_1()
             .h_full()
             .flex()
-            .flex_row()
+            .flex_col()
+            .child(header)
             .child(list)
-            .child(detail)
+            .into_any_element()
+    }
+
+    /// The Bases table (SURF-4): a header of sortable columns, 28 px rows with 1 px subtle dividers, empty cells
+    /// where a note has no such key. It scrolls sideways when it is wider than the pane.
+    fn bases_grid(
+        &self,
+        table: &crate::surfaces::BasesTable,
+        sort: Option<(Option<usize>, bool)>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
+        const NOTE_W: f32 = 220.;
+        const COL_W: f32 = 160.;
+        let arrow = |column: Option<usize>| match sort {
+            Some((c, asc)) if c == column => Some(if asc { "sort-asc" } else { "sort-desc" }),
+            _ => None,
+        };
+        let mut head_cell = |id: usize, column: Option<usize>, text: String, w: f32| {
+            self.clickable(
+                ("bases-sort", id),
+                act(move |this, _window, cx| this.sort_bases_by(column, cx)),
+                cx,
+            )
+            .w(px(w))
+            .flex_none()
+            .h(px(28.))
+            .px(px(8.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(4.))
+            .cursor_pointer()
+            .text_size(TypeRole::PanelTitle.size(&self.metrics))
+            .text_color(rgb(p.muted))
+            .child(text.to_uppercase())
+            .children(arrow(column).map(|icon| icon_element(icon, p.muted, 12.0)))
+        };
+        let mut head = div()
+            .flex()
+            .flex_row()
+            .border_b_1()
+            .border_color(rgb(p.border_subtle))
+            .child(head_cell(0, None, self.msg("bases.note"), NOTE_W));
+        for (c, name) in table.columns.iter().enumerate() {
+            head = head.child(head_cell(c + 1, Some(c), name.clone(), COL_W));
+        }
+        let mut grid = div().flex().flex_col().px(px(8.)).child(head);
+        for (i, row) in table.rows.iter().enumerate() {
+            let path = row.path.clone();
+            let mut line = self
+                .clickable(
+                    ("panel-row", i),
+                    act(move |this, _window, cx| {
+                        this.log
+                            .event("panel", &format!("opened {path} from a row"));
+                        if let Ok(vp) = VaultPath::new(&path) {
+                            this.open_note(&vp, cx);
+                        }
+                    }),
+                    cx,
+                )
+                .h(px(28.))
+                .flex()
+                .flex_row()
+                .items_center()
+                .border_b_1()
+                .border_color(rgb(p.border_subtle))
+                .cursor_pointer()
+                .hover(move |s| s.bg(rgb(p.hover_fill)))
+                .text_size(TypeRole::Row.size(&self.metrics))
+                .child(
+                    div()
+                        .w(px(NOTE_W))
+                        .flex_none()
+                        .px(px(8.))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(row.title.clone()),
+                );
+            for cell in &row.cells {
+                line = line.child(
+                    div()
+                        .w(px(COL_W))
+                        .flex_none()
+                        .px(px(8.))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_color(rgb(p.text))
+                        .child(cell.clone()),
+                );
+            }
+            grid = grid.child(line);
+        }
+        div()
+            .id("bases-scroll")
+            .overflow_x_scroll()
+            .child(grid)
             .into_any_element()
     }
 }

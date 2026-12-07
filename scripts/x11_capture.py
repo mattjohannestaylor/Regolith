@@ -700,8 +700,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "tree.spaces": (90, 414),  # "Spaces in a name.md" in the tree, note view
     "tree.welcome": (70, 444),  # Welcome.md in the tree, note view (row 10 from y 144, 30 px pitch)
     "side.backlinks.open": (764, 167),  # list surface: first row / detail buttons under the title (D255/D257)
-    "side.tasks.row": (400, 110),  # list surface: first row / detail buttons under the title (D255/D257)
-    "side.tasks.toggle": (771, 205),  # Toggle the task under Open the note
+    "side.tasks.row": (520, 154),  # first Tasks row, past its checkbox, non-note tab (D260)
+    "side.tasks.toggle": (285, 154),  # the first Tasks row's checkbox (D260)
     "tree.chevron": (14, 178),  # tree row, note view (tree starts 52 px higher, D257)
     "tree.folder": (60, 183),  # tree row, note view (tree starts 52 px higher, D257)
     "side.outline.chevron": (1030, 142),  # outline row, note view (D257)
@@ -868,17 +868,20 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "editor.other_pane": (800, 258),  # editor, note view (content starts 42 px higher, D257)
     "editor.own_pane": (400, 258),  # editor, note view (content starts 42 px higher, D257)
     "tab.close_split": (620, 132),  # tab strip under the toolbar on a note (D257)
-    "tpl.row": (400, 110),  # list surface: first row / detail buttons under the title (D255/D257)
-    "tpl.insert": (722, 167),  # list surface: first row / detail buttons under the title (D255/D257)
-    "tpl.new_note": (902, 167),  # list surface: first row / detail buttons under the title (D255/D257)
+    "tpl.row": (400, 154),  # first template row (D260)
+    "tpl.insert": (742, 111),  # Insert at the caret, Templates title row (D260)
+    "tpl.new_note": (914, 111),  # New note from template, Templates title row (D260)
     "tree.attachments.chevron": (14, 152),  # tree row, note view (tree starts 52 px higher, D257)
     "tree.attachments.file": (80, 178),  # tree row, note view (tree starts 52 px higher, D257)
-    "trash.row": (400, 110),  # list surface: first row / detail buttons under the title (D255/D257)
-    "trash.restore": (775, 167),  # list surface: first row / detail buttons under the title (D255/D257)
+    "trash.row": (400, 154),  # first Trash row (D260)
+    "trash.restore": (853, 153),  # the first row's Restore button (D260)
     "tree.readme": (60, 336),  # README.md in the tree on a non-note tab
-    "trash.delete": (914, 167),  # list surface: first row / detail buttons under the title (D255/D257)
+    "trash.empty": (954, 111),  # Empty trash in the Trash title row (D260)
+    "tree.welcome.after_purge": (60, 366),  # Welcome.md in the tree once README is gone, non-note tab
+    "trash.delete": (951, 153),  # the first row's Delete forever button (D260)
     "menurow.context.copy_path": (960, 314),  # context menu row 5, hung 17 px below the right-click
     "editor.callout.header": (520, 165),  # the callout title line, first line of the note under the toolbar (D257)
+    "bases.sort.note": (300, 158),  # the Bases table's Note header, non-note tab (D260)
     "sidebar.tab.outline": (1036, 116),  # sidebar tab row, note view (D260)
     "sidebar.tab.backlinks": (1062, 116),  # sidebar tab row, note view (D260)
     "sidebar.tab.tags": (1088, 116),  # sidebar tab row, note view (D260)
@@ -1173,15 +1176,14 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=backlinks-settled",
         "click:@sidebar.row0=backlinks-row",
         "wait:1=row-opened",
-        # A Tasks tab row, its Open the note button, then a fresh Tasks tab's toggle.
+        # D260: a Tasks row opens its note on a click; back on the Tasks tab, the first row's checkbox
+        # toggles that task where it is.
         "key:ctrl+alt+j=tasks-open",
         "wait:1=tasks-settled",
         "click:@side.tasks.row=tasks-row",
-        "click:@side.backlinks.open=panel-open",
         "wait:1=task-note-opened",
         "key:ctrl+alt+j=tasks-again",
         "wait:1=tasks-settled-again",
-        "click:@side.tasks.row=tasks-row-again",
         "click:@side.tasks.toggle=panel-task-toggle",
         "wait:1=task-toggled",
     ],
@@ -1738,6 +1740,11 @@ SCENARIOS: dict[str, list[str]] = {
     "bases": [
         "key:ctrl+alt+shift+b=bases-view",
         "wait:2=bases-open",
+        # D260: the table sorts by a column header; a second click reverses it.
+        "click:@bases.sort.note=sort-note",
+        "wait:1=sorted",
+        "click:@bases.sort.note=sort-note-again",
+        "wait:1=sorted-again",
     ],
     # Daily and weekly notes (item 15): both open a real, dated note.
     "weekly": [
@@ -2059,7 +2066,7 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=settle",
         "click:@trash.row=select-trashed",
         "wait:1=selected",
-        # Restore is the first button in the detail pane.
+        # D260: each row has its own Restore and Delete forever buttons.
         "click:@trash.restore=restore-trashed",
         "wait:1=restored",
         # GUI audit: purge a note that is still in the bin. The copied vault is throwaway.
@@ -2072,6 +2079,16 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@trash.row=select-trashed-readme",
         "click:@trash.delete=delete-forever",
         "wait:1=purged",
+        # Empty trash takes two clicks (the first arms it).
+        "click:@tree.welcome.after_purge=open-welcome-again",
+        "wait:1=welcome-again",
+        "key:ctrl+alt+Delete=trashed-welcome-again",
+        "wait:1=welcome-trashed",
+        "key:ctrl+alt+r=trash-page-third",
+        "wait:1=trash-third",
+        "click:@trash.empty=empty-armed",
+        "click:@trash.empty=emptied",
+        "wait:1=trash-emptied",
     ],
     # Right-click an Outline row (the heading of the seeded note) to open the context menu (item 7).
     "context-menu": [

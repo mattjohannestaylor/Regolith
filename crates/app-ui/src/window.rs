@@ -570,6 +570,12 @@ struct RootView {
         Vec<sidebar::SideRow>,
     )>,
     sidebar_edit: Option<sidebar::SideEdit>,
+    /// D261: each tab's own last message, the notes whose last write failed (with the reason), the save state
+    /// last logged, and the active note's word count keyed by (document, version).
+    tab_messages: crate::statusbar::TabMessages,
+    save_failures: std::collections::HashMap<String, String>,
+    logged_save_state: Option<crate::statusbar::SaveState>,
+    word_cache: Option<((DocumentId, regolith_markdown_editor_core::Version), usize)>,
     /// Work chosen in a text box that needs the window (opening a note, focusing a new box) is done on
     /// the next frame, where `render` has it.
     deferred: Vec<Deferred>,
@@ -1426,6 +1432,16 @@ impl RootView {
             TabView::Bases => Some(self.bases_rows()),
             _ => None,
         };
+        if view == TabView::Bases {
+            let table = self.bases_table();
+            if let Some(state) = self.bases.as_mut() {
+                let mut table = table;
+                if let Some((column, ascending)) = state.sort {
+                    crate::surfaces::sort_bases(&mut table, column, ascending);
+                }
+                state.table = Some(table);
+            }
+        }
         if let Some(rows) = panel_rows
             && let Some(state) = match view {
                 TabView::Tags => self.tags.as_mut(),
@@ -2085,6 +2101,10 @@ impl RootView {
             sidebar_followed: None,
             sidebar_cache: None,
             sidebar_edit: None,
+            tab_messages: crate::statusbar::TabMessages::default(),
+            save_failures: std::collections::HashMap::new(),
+            logged_save_state: None,
+            word_cache: None,
             deferred: Vec::new(),
             editor_mode: regolith_markdown_editor_core::EditorMode::LivePreview,
             markdown_style,
@@ -2333,7 +2353,9 @@ impl RootView {
             match action {
                 CardAction::Jump(offset) => self.jump_to(offset, window, cx),
                 CardAction::Open(target) => self.open_target(&target, window, cx),
-                CardAction::Toggle(task) => self.toggle_block_task(&task, cx),
+                CardAction::Toggle(task) => {
+                    self.toggle_block_task(&task, cx);
+                }
             }
         }
     }
@@ -2553,11 +2575,12 @@ impl RootView {
     /// Toggle a task from a query card, by the verified edit (REQ-TASK-6). The edit is a transaction on the note's
     /// document in the session, so a note open in a tab shows it at once, undo covers it, and the save goes through
     /// the vault's fingerprint check (a note changed on disk is never overwritten).
-    fn toggle_block_task(&mut self, task: &IndexedTask, cx: &mut Context<Self>) {
+    /// Returns whether the toggle was written.
+    fn toggle_block_task(&mut self, task: &IndexedTask, cx: &mut Context<Self>) -> bool {
         let Ok(vp) = VaultPath::new(&task.path) else {
             self.log
                 .event("task", "toggle refused: the task's note path is not valid");
-            return;
+            return false;
         };
         let open_here = self.open_ref().is_some_and(|o| o.path == vp);
         if open_here && self.is_dirty() {
@@ -2565,11 +2588,11 @@ impl RootView {
                 "task",
                 "toggle refused: the note has unsaved edits; save it, then toggle again",
             );
-            return;
+            return false;
         }
         let Some(window_id) = self.window_id else {
             self.log.event("task", "toggle refused: no vault is open");
-            return;
+            return false;
         };
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2583,7 +2606,7 @@ impl RootView {
         }) else {
             self.log
                 .event("task", "toggle refused: the note could not be opened");
-            return;
+            return false;
         };
         let old_text = self
             .with_session(|s| s.editor(doc).map(|e| e.text()))
@@ -2596,12 +2619,12 @@ impl RootView {
             Err(msg) => {
                 self.log.event("task", &msg);
                 self.release_view(view);
-                return;
+                return false;
             }
         };
         let Some(change) = change else {
             self.release_view(view);
-            return;
+            return false;
         };
         let tx = regolith_markdown_editor_core::Transaction::single(
             change.range,
@@ -2624,6 +2647,8 @@ impl RootView {
                     &format!("toggled line {} of {}", task.line + 1, task.path),
                 );
                 self.show_applied(doc, applied, Some(view), cx);
+                self.release_view(view);
+                return true;
             }
             (Some(Ok(applied)), Some(Ok(SaveResult::Conflict))) => {
                 self.log.event(
@@ -2635,6 +2660,7 @@ impl RootView {
             _ => self.log.event("task", "toggle not written"),
         }
         self.release_view(view);
+        false
     }
 
     /// Start new block drawings, create their card views, and move finished drawings into the cards.
@@ -3168,10 +3194,12 @@ impl RootView {
         );
         match self.with_session(|s| s.save(doc)) {
             Some(Ok(SaveResult::Saved | SaveResult::Unchanged)) => {
+                self.save_failures.remove(path.as_str());
                 self.log.event("save", &format!("saved {name}"));
                 self.status = self.msgf("status.saved", &[("name", &name)]);
             }
             Some(Ok(SaveResult::SavedAfterMerge)) => {
+                self.save_failures.remove(path.as_str());
                 // The document now holds the merge; every view of it, this one included, shows it.
                 self.log.event(
                     "save",
@@ -3189,6 +3217,8 @@ impl RootView {
             }
             other => {
                 let reason = format!("{:?}", other.map(|r| r.map(|_| ())));
+                self.save_failures
+                    .insert(path.as_str().to_string(), reason.clone());
                 self.log.event("error", &format!("saving {name}: {reason}"));
                 self.status = self.msgf(
                     "status.save_failed",
@@ -5592,6 +5622,83 @@ impl RootView {
             .expect("the tree rows were just built")
             .2
             .clone()
+    }
+
+    /// D261: the active tab's save state, for tabs that can be saved (notes); `None` elsewhere.
+    fn status_save_state(&self) -> Option<crate::statusbar::SaveState> {
+        use crate::statusbar::SaveState;
+        if self.tab().view != TabView::Note {
+            return None;
+        }
+        let path = self.open_ref()?.path.clone();
+        Some(match self.save_failures.get(path.as_str()) {
+            Some(reason) => SaveState::Failed(reason.clone()),
+            None if self.is_dirty() => SaveState::Unsaved,
+            None => SaveState::Saved,
+        })
+    }
+
+    /// D261: the right side of the status bar: a note's line, column and words; a PDF's page and zoom; an
+    /// image's size and zoom; nothing on other tabs (never the tab's name).
+    fn status_context(&mut self, line: usize, col: usize, cx: &mut Context<Self>) -> String {
+        match self.tab().view {
+            TabView::Note => {
+                let key = self.tab().open.as_ref().map(|o| (o.doc, o.version));
+                let words = match (key, self.word_cache) {
+                    (Some(k), Some((cached, n))) if cached == k => n,
+                    (k, _) => {
+                        let n = crate::statusbar::word_count(self.editor().read(cx).text());
+                        if let Some(k) = k {
+                            self.word_cache = Some((k, n));
+                        }
+                        n
+                    }
+                };
+                crate::statusbar::note_context(line, col, words)
+            }
+            TabView::Pdf => self
+                .pdf
+                .as_ref()
+                .map(|p| {
+                    crate::statusbar::pdf_context(
+                        p.view.current_page() + 1,
+                        p.view.page_count(),
+                        (p.view.zoom() * 100.0).round() as u32,
+                    )
+                })
+                .unwrap_or_default(),
+            TabView::ImageEditor => self
+                .image_editor
+                .as_ref()
+                .map(|e| {
+                    let r = e.session.current();
+                    crate::statusbar::image_context(
+                        r.width,
+                        r.height,
+                        (e.scale * 100.0).round() as u32,
+                    )
+                })
+                .unwrap_or_default(),
+            _ => String::new(),
+        }
+    }
+
+    /// D261: the left side of the status bar: this tab's own last message. A message said on another tab stays
+    /// with that tab; switching to a tab that said nothing clears the bar (logged once).
+    fn status_message(&mut self) -> String {
+        let id = self.tabs.active().map_or(0, |t| t.id.0);
+        let status = self.status_line();
+        if self.tab_messages.observe(id, &status) == crate::statusbar::Observed::ClearedOnSwitch {
+            self.log.event("status", "cleared on switch");
+        }
+        let state = self.status_save_state();
+        if state != self.logged_save_state {
+            if let Some(s) = &state {
+                self.log.event("status", s.log_word());
+            }
+            self.logged_save_state = state;
+        }
+        self.tab_messages.message(id).to_string()
     }
 
     /// The left side of the status bar: the last action. An editor mode belongs to a note tab, so it

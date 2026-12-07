@@ -81,3 +81,130 @@ pub fn graph_node_ids(session: &dyn Session) -> Vec<String> {
     ids.sort();
     ids
 }
+
+/// The Bases surface as a table (D260, SURF-4): a `Note` column, then one column per frontmatter key that at least one
+/// row has, in alphabetical order. A row without a key has an empty cell.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BasesTable {
+    /// The property columns, after `Note`.
+    pub columns: Vec<String>,
+    /// The rows.
+    pub rows: Vec<BasesRow>,
+}
+
+/// One note of the Bases table.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BasesRow {
+    /// The note's vault path.
+    pub path: String,
+    /// Its title.
+    pub title: String,
+    /// One cell per column of [`BasesTable::columns`]; empty when the note has no such key.
+    pub cells: Vec<String>,
+}
+
+fn value_text(value: &regolith_markdown_syntax::PropertyValue) -> String {
+    use regolith_markdown_syntax::PropertyValue as V;
+    match value {
+        V::Text(s) | V::Date(s) | V::DateTime(s) | V::Other(s) => s.clone(),
+        V::List(items) => items.join(", "),
+        V::Number(n) => n.to_string(),
+        V::Checkbox(b) => b.to_string(),
+    }
+}
+
+/// The table for `notes` (from [`base_notes`]), rows in the order given.
+pub fn bases_table(notes: &[(NoteInfo, Vec<PropertyRow>)]) -> BasesTable {
+    let mut columns: Vec<String> = notes
+        .iter()
+        .flat_map(|(_, props)| props.iter().map(|p| p.key.clone()))
+        .collect();
+    columns.sort();
+    columns.dedup();
+    let rows = notes
+        .iter()
+        .map(|(note, props)| BasesRow {
+            path: note.path.clone(),
+            title: note.title.clone(),
+            cells: columns
+                .iter()
+                .map(|c| {
+                    props
+                        .iter()
+                        .find(|p| &p.key == c)
+                        .map(|p| value_text(&p.value))
+                        .unwrap_or_default()
+                })
+                .collect(),
+        })
+        .collect();
+    BasesTable { columns, rows }
+}
+
+/// Sort the rows by a column: `None` is the `Note` column, `Some(i)` a property column. Text compares without case;
+/// empty cells go last either way.
+pub fn sort_bases(table: &mut BasesTable, column: Option<usize>, ascending: bool) {
+    let key = |r: &BasesRow| -> String {
+        match column {
+            None => r.title.to_lowercase(),
+            Some(i) => r.cells.get(i).map(|c| c.to_lowercase()).unwrap_or_default(),
+        }
+    };
+    table.rows.sort_by(|a, b| {
+        let (ka, kb) = (key(a), key(b));
+        match (ka.is_empty(), kb.is_empty()) {
+            (true, false) => std::cmp::Ordering::Greater,
+            (false, true) => std::cmp::Ordering::Less,
+            _ if ascending => ka.cmp(&kb),
+            _ => kb.cmp(&ka),
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use regolith_markdown_syntax::PropertyValue;
+
+    fn note(path: &str, props: &[(&str, &str)]) -> (NoteInfo, Vec<PropertyRow>) {
+        let info = NoteInfo {
+            path: path.to_string(),
+            size: 0,
+            mtime_ns: 0,
+            title: path.trim_end_matches(".md").to_string(),
+            aliases: Vec::new(),
+            tags: Vec::new(),
+            words: 0,
+        };
+        let rows = props
+            .iter()
+            .map(|(k, v)| PropertyRow {
+                key: k.to_string(),
+                value: PropertyValue::Text(v.to_string()),
+            })
+            .collect();
+        (info, rows)
+    }
+
+    #[test]
+    fn d260_bases_columns_are_every_key_once_and_missing_cells_are_empty() {
+        let mut t = bases_table(&[
+            note("b.md", &[("status", "done"), ("area", "x")]),
+            note("a.md", &[("status", "open")]),
+            note("c.md", &[]),
+        ]);
+        assert_eq!(t.columns, vec!["area".to_string(), "status".to_string()]);
+        assert_eq!(t.rows[1].cells, vec![String::new(), "open".to_string()]);
+        assert_eq!(t.rows[2].cells, vec![String::new(), String::new()]);
+        sort_bases(&mut t, Some(1), true);
+        let order: Vec<&str> = t.rows.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(
+            order,
+            vec!["b.md", "a.md", "c.md"],
+            "done < open, empty last"
+        );
+        sort_bases(&mut t, None, false);
+        let order: Vec<&str> = t.rows.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(order, vec!["c.md", "b.md", "a.md"]);
+    }
+}
