@@ -76,6 +76,14 @@ search this file for `Decision D`.
     zoom percentage (SURF-6, SURF-7). Both change where every page and image coordinate lands, which
     the PDF and image-editing XTEST scenarios click; Fit width and the zoom buttons already reach those
     views.
+- Fixed (Phase 9 gate): the attachment pane's new Open with / Reveal row moved Edit image and Extract
+  text 34 px down, so the image-editor and OCR scenarios clicked empty space until they ran out of
+  time; their anchors are measured again. The window's doc comment for the attachment hand-off named
+  the forbidden URL opener literally and tripped REQ-OFF-1's source scan; it no longer does.
+- Fixed: the headless captures (`capture_vault_pages`, `capture_surfaces_at`) opened the repository's
+  `test-vault` in place, so every run wrote its layout into `test-vault/.regolith/state.toml` (ignored
+  by git) and the next run restored it. They now capture a copy of the vault without its `.regolith`
+  folder, in the capture's scratch folder.
 - Decision D261 (plan §9.5, VIS-7): the status bar is 24 px in the Caption role. Left: the active
   tab's own last message (each tab keeps its own; switching to a tab that said nothing clears it,
   logged `status   cleared on switch`). On a note, a dot and a word: Saved (success), Unsaved

@@ -760,7 +760,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "portal.home": (100, 58),  # open-home (click 100,58)
     "portal.select": (1143, 694),  # open-select (click 1143,694)
     "menurow.vault.new": (306, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "img.open": (639, 449),  # Edit image on hello.png, preview fitted to the pane (D254)
+    "img.open": (639, 483),  # Edit image on hello.png, under the Open with / Reveal row (D260)
     "settings.load_theme": (523, 253),  # Settings, right of the 160 px section links (D260)
     "editor.conflict": (640, 258),  # editor, note view (content starts 42 px higher, D257)
     "editor.conflict.keep_mine": (609, 181),  # conflict bar under the note tab strip (D257)
@@ -791,8 +791,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "pdf.form.input": (570, 266),  # the form field's value box
     "pdf.form.set": (731, 266),  # its Set button
     "editor.crossvault.link": (320, 174),  # editor, note view (content starts 42 px higher, D257)
-    "attachment.extract_text": (639, 491),  # Extract text (OCR) on hello.png
-    "img.open.2": (639, 269),  # Edit image on swatch.png (non-note tab, D257)
+    "attachment.extract_text": (639, 525),  # Extract text (OCR) on hello.png (D260)
+    "img.open.2": (639, 303),  # Edit image on swatch.png, under the Open with / Reveal row (D260)
     "img.rotate.right": (432, 108),  # image editor toolbar, three rows of Md buttons (D255)
     "img.flip.h": (520, 108),  # image editor toolbar, three rows of Md buttons (D255)
     "img.scale.double": (717, 108),  # image editor toolbar, three rows of Md buttons (D255)

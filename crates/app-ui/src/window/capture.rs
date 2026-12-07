@@ -24,6 +24,29 @@ pub struct PageShot {
     pub average_luma: u8,
 }
 
+/// Copy a vault folder for a capture: every file and folder except the top-level `.regolith`.
+#[cfg(feature = "screenshots")]
+fn copy_vault(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    fn walk(from: &std::path::Path, to: &std::path::Path, top: bool) -> std::io::Result<()> {
+        std::fs::create_dir_all(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if top && name == ".regolith" {
+                continue;
+            }
+            let (src, dst) = (entry.path(), to.join(&name));
+            if entry.file_type()?.is_dir() {
+                walk(&src, &dst, false)?;
+            } else {
+                std::fs::copy(&src, &dst)?;
+            }
+        }
+        Ok(())
+    }
+    walk(from, to, true)
+}
+
 /// Every note of the vault, as vault-relative paths with `/` separators. Hidden folders (such as `.regolith`) are skipped.
 #[cfg(feature = "screenshots")]
 fn collect_notes(
@@ -137,6 +160,12 @@ fn capture_inner(
     let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(&scratch)
         .map_err(|e| format!("cannot create {}: {e}", scratch.display()))?;
+    // The capture opens a copy of the vault, without its `.regolith` folder: opening a vault writes its layout
+    // there, and a fixture vault in the repository must neither be changed by a capture nor decide the next one
+    // (a saved layout from an earlier run restored other tabs).
+    let copy = scratch.join("vault");
+    copy_vault(&vault_root, &copy).map_err(|e| format!("cannot copy the vault: {e}"))?;
+    let vault_root = copy;
     let log = Arc::new(AppLog::open(&scratch).map_err(|e| format!("cannot open the log: {e}"))?);
     let options = LaunchOptions {
         log_dir: Some(scratch.clone()),

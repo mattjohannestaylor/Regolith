@@ -2452,7 +2452,7 @@ impl RootView {
 
     /// The attachment tab: images drawn at a contained size, other types described with their kind and size.
     /// Hand an attachment to the system (D260, SURF-13): open it with its default app, or show it in the file
-    /// manager. Both go through the platform (the desktop portal on Linux), never a spawned `xdg-open`
+    /// manager. Both go through the platform (the desktop portal on Linux), never a spawned URL opener
     /// (REQ-OFF-1). `REGOLITH_NO_REVEAL` keeps the real-window tests from opening anything.
     fn open_attachment_externally(
         &mut self,
