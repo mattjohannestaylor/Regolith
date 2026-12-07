@@ -1955,6 +1955,9 @@ SCENARIOS: dict[str, list[str]] = {
         "key:ctrl+alt+e=templates-again",
         "wait:1=picker-again",
         "click:@tpl.row=select-template-again",
+        # Let the title-row buttons redraw enabled before pressing one (they are disabled until a
+        # template is chosen, D260).
+        "wait:1=selected-again",
         "click:@tpl.new_note=note-created",
         "wait:1=created",
     ],
