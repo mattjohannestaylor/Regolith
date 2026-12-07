@@ -2052,7 +2052,7 @@ fn menus_drive_file_edit_note_and_settings_rows() {
             "menu item menu.history",
             "opened the version history",
             "menu item menu.properties",
-            "properties opened the properties panel",
+            "sidebar  tab properties",
             "menu item menu.settings_page",
             "settings opened the settings page",
             "menu Edit",
@@ -2220,7 +2220,6 @@ fn panel_rows_open_and_task_toggle_are_clickable() {
         ],
         &[
             "backlinks-row.png",
-            "panel-open.png",
             "tasks-row.png",
             "task-toggled.png",
         ],

@@ -638,20 +638,20 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.note.monthly": (250, 209),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.file.save": (94, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.file.close_tab": (94, 148),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "side.outline.row": (1096, 167),  # outline row, note view (D257)
-    "menurow.context.copy_link": (960, 288),  # context menu row 4, hung 17 px below the right-click
-    "menurow.context.reveal": (960, 340),  # context menu row 6, hung 17 px below the right-click
-    "menurow.context.insert_link": (960, 366),  # context menu row 7, hung 17 px below the right-click
-    "menurow.context.copy_heading": (960, 470),  # context menu row 11, hung 17 px below the right-click
-    "menurow.context.open_tab": (960, 210),  # context menu row 1, hung 17 px below the right-click
-    "menurow.context.fold": (960, 392),  # context menu row 8, hung 17 px below the right-click
-    "menurow.context.history": (960, 496),  # context menu row 12, hung 17 px below the right-click
-    "side.outline.row.2": (1096, 148),  # outline row, note view (D257)
-    "menurow.context.jump": (960, 165),  # context menu row 0, hung 17 px below the right-click
-    "menurow.context.split_right": (960, 217),  # context menu row 2, hung 17 px below the right-click
-    "menurow.context.split_below": (960, 243),  # context menu row 3, hung 17 px below the right-click
-    "menurow.context.rename": (960, 399),  # context menu row 9, hung 17 px below the right-click
-    "menurow.context.trash": (960, 503),  # context menu row 13, hung 17 px below the right-click
+    "side.outline.row": (1096, 195),  # under the 28 px sidebar tab row (D260)
+    "menurow.context.copy_link": (960, 316),  # under the 28 px sidebar tab row (D260)
+    "menurow.context.reveal": (960, 368),  # under the 28 px sidebar tab row (D260)
+    "menurow.context.insert_link": (960, 394),  # under the 28 px sidebar tab row (D260)
+    "menurow.context.copy_heading": (960, 498),  # under the 28 px sidebar tab row (D260)
+    "menurow.context.open_tab": (960, 238),  # under the 28 px sidebar tab row (D260)
+    "menurow.context.fold": (960, 420),  # under the 28 px sidebar tab row (D260)
+    "menurow.context.history": (960, 524),  # under the 28 px sidebar tab row (D260)
+    "side.outline.row.2": (1096, 176),  # under the 28 px sidebar tab row (D260)
+    "menurow.context.jump": (960, 193),  # under the 28 px sidebar tab row (D260)
+    "menurow.context.split_right": (960, 245),  # under the 28 px sidebar tab row (D260)
+    "menurow.context.split_below": (960, 271),  # under the 28 px sidebar tab row (D260)
+    "menurow.context.rename": (960, 427),  # under the 28 px sidebar tab row (D260)
+    "menurow.context.trash": (960, 531),  # under the 28 px sidebar tab row (D260)
     "menurow.edit.search": (146, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "ovl.refocus": (600, 230),  # plain paragraph text in Rich blocks.md (the chart card starts at y 300)
     "menurow.view.graph": (214, 73),  # view-graph (click 214,73)
@@ -703,14 +703,14 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "side.tasks.toggle": (285, 154),  # the first Tasks row's checkbox (D260)
     "tree.chevron": (14, 178),  # tree row, note view (tree starts 52 px higher, D257)
     "tree.folder": (60, 183),  # tree row, note view (tree starts 52 px higher, D257)
-    "side.outline.chevron": (1030, 142),  # outline row, note view (D257)
-    "side.outline.text": (1076, 142),  # outline row, note view (D257)
+    "side.outline.chevron": (1030, 170),  # under the 28 px sidebar tab row (D260)
+    "side.outline.text": (1076, 170),  # under the 28 px sidebar tab row (D260)
     "settings.autosave.2000": (494, 559),  # Settings, right of the 160 px section links (D260)
     "settings.autosave.15000": (494, 633),  # Settings, right of the 160 px section links (D260)
     "settings.section.vault": (298, 191),  # the Vault section link (D260)
     "settings.scroll": (700, 500),  # settings-scrolled (wheel 700,500 x15)
-    "settings.retention.1_week": (494, 172),  # Settings, right of the 160 px section links (D260)
-    "settings.retention.1_year": (494, 238),  # Settings, right of the 160 px section links (D260)
+    "settings.retention.1_week": (494, 135),  # 1 week, page scrolled to its bottom (D260 layout)
+    "settings.retention.1_year": (494, 201),  # 1 year, page scrolled to its bottom (D260 layout)
     "tab.note": (350, 132),  # tab strip under the toolbar on a note (D257)
     "graph.view.list": (341, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.row": (300, 309),  # first list row (Welcome)
@@ -718,8 +718,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "diagram.mermaid.export.svg": (447, 105),  # Mermaid toolbar under the 32 px top row (D255/D257)
     "diagram.mermaid.export.png": (550, 105),  # Mermaid toolbar under the 32 px top row (D255/D257)
     "diagram.mermaid.properties": (432, 139),  # Mermaid toolbar under the 32 px top row (D255/D257)
-    "diagram.mermaid.label": (450, 664),  # the label box, bottom row of the Mermaid pane
-    "diagram.mermaid.rename": (969, 664),  # Rename, bottom row of the Mermaid pane
+    "diagram.mermaid.label": (600, 677),  # the Label box, bottom row of the Mermaid pane (D260)
+    "diagram.mermaid.rename": (972, 677),  # Rename, bottom row of the Mermaid pane (D260)
     "pdf.outline.toggle": (467, 164),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
     "pdf.outline.item": (870, 295),  # the Descendant bookmark (page 2) in the PDF outline
     "menurow.edit.find_pdf": (146, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
@@ -879,7 +879,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "trash.empty": (954, 111),  # Empty trash in the Trash title row (D260)
     "tree.welcome.after_purge": (60, 366),  # Welcome.md in the tree once README is gone, non-note tab
     "trash.delete": (951, 153),  # the first row's Delete forever button (D260)
-    "menurow.context.copy_path": (960, 314),  # context menu row 5, hung 17 px below the right-click
+    "menurow.context.copy_path": (960, 342),  # under the 28 px sidebar tab row (D260)
     "editor.callout.header": (520, 165),  # the callout title line, first line of the note under the toolbar (D257)
     "bases.sort.note": (300, 158),  # the Bases table's Note header, non-note tab (D260)
     "attachment.open": (544, 205),  # Open with default app, under the attachment's caption (D260)
