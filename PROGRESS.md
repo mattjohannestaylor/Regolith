@@ -89,7 +89,17 @@ until its gate is recorded in `CHANGELOG.md` and here.
   pressing New note before the button redrew enabled; the scenario now settles first. The verdict table in
   `docs/contributor/visual-review.md` names an X11 capture for every row; five rows are FAIL with the
   difference written out (CJK weight, the "Centr/e" table column, SURF-6, SURF-7, the picker status line).
-- **Phase 11** — Linux release 0.4.1: packaging, AppImage and tarball (REL-2…5; D263). Not started.
+- **Phase 11** — Linux release 0.4.1: packaging, AppImage and tarball (REL-2…5; D263). **Green**: final gate on
+  the release commit `aa38981`: `Logs/20261207-164344/verification.md` PASS, 1625 passed, 3 pending stubs, 0 real
+  failures, XTEST 88/88, Wayland pass, 0 changed paths. Built `Regolith-0.4.1-x86_64.tar.gz` (+ `.sha256`) from the
+  release binary with PDFium, the CommitMono and PDFium licences and a regenerated `THIRD_PARTY_NOTICES.md`
+  (872 crates); the extracted binary prints `Regolith 0.4.1`. Written to `/workspace/tmp/release/`, not committed.
+  - Not done here: the AppImage file. `appimage.sh` assembles the AppDir, but `appimagetool` is not installed in
+    this container and downloading it was refused; it has to be run where the tool exists.
+  - REL-5 is the owner's run on the reference machine (fresh state folder → picker; reopen; Dolphin double-click;
+    log location).
+  - `cargo xtask logged` keeps only the newest five run folders, so the earlier phase gate folders named above are
+    gone from `Logs/`; their results are recorded here and in CHANGELOG.
 
 Previous queue, now closed:
 
