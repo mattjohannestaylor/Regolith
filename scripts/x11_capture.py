@@ -2067,6 +2067,11 @@ def run_capture_locked(args) -> dict:
             # so copying it made a scenario's first note depend on unrelated earlier runs (D193).
             # Pin the same starting note for every scenario; explicit per-scenario layouts below
             # are written after this and still win.
+            # Same reason for derived caches: the headless screenshot test opens the source vault
+            # directly and rewrites its graph layout cache, so the map's starting positions (and
+            # every graph node anchor) depended on which test ran last. Start every scenario
+            # without one; the layout is seeded and deterministic from scratch.
+            shutil.rmtree(work_vault / ".regolith" / "cache", ignore_errors=True)
             startup_layout = work_vault / ".regolith" / "state.toml"
             startup_layout.parent.mkdir(parents=True, exist_ok=True)
             startup_layout.write_text(STARTUP_LAYOUT, encoding="utf-8")

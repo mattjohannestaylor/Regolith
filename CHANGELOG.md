@@ -63,6 +63,12 @@ search this file for `Decision D`.
     tests (today, yesterday, month and year boundaries), XTEST `picker-choose`, `picker-portal`,
     `vault-recent-menu`, `vault-switch`, `settings-vault`, with eleven new `CONTROL_CLICKS`.
 
+- XTEST harness determinism (found by this release's gates, same class as D193): the headless
+  screenshot step opens `test-vault` directly and rewrites its graph layout cache, and the harness
+  copied that cache into every scenario, so the map's starting positions — and whether
+  `graph.node.point` hit the Welcome node — depended on what ran before. `scripts/x11_capture.py`
+  now removes the copied `.regolith/cache`; the seeded layout from scratch is the same every run.
+
 - Decision D252 (plan, ticket VAULT-7): a `.regolithignore` at the vault root adds globs (one per
   line, `#` comments, blank lines skipped) to the vault's ignore list. The vault re-reads it when its
   size or time changes, on the next poll; the index walk reads it on every walk. The built-in
