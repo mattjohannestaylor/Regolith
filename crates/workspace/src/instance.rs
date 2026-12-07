@@ -228,8 +228,8 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-fn encode(request: &LaunchRequest) -> String {
-    let vault = request.vault.as_ref().map_or_else(String::new, |p| {
+fn encode_path(path: Option<&PathBuf>) -> String {
+    path.map_or_else(String::new, |p| {
         #[cfg(unix)]
         {
             hex(p.as_os_str().as_bytes())
@@ -238,14 +238,43 @@ fn encode(request: &LaunchRequest) -> String {
         {
             hex(p.to_string_lossy().as_bytes())
         }
-    });
-    format!("new_window={}\nvault={vault}\n", request.new_window)
+    })
 }
 
+fn decode_path(value: &str) -> Option<Option<PathBuf>> {
+    if value.is_empty() {
+        return Some(None);
+    }
+    let bytes = unhex(value)?;
+    #[cfg(unix)]
+    {
+        Some(Some(PathBuf::from(std::ffi::OsString::from_vec(bytes))))
+    }
+    #[cfg(windows)]
+    {
+        Some(Some(PathBuf::from(String::from_utf8(bytes).ok()?)))
+    }
+}
+
+/// Three lines: `new_window`, `vault` and `note` (D250). The note line is new; see [`decode`].
+fn encode(request: &LaunchRequest) -> String {
+    format!(
+        "new_window={}\nvault={}\nnote={}\n",
+        request.new_window,
+        encode_path(request.vault.as_ref()),
+        encode_path(request.note.as_ref())
+    )
+}
+
+/// Two lines (an older client: no note) or three. Anything else is refused.
 fn decode(text: &str) -> Option<LaunchRequest> {
     let mut lines = text.split_inclusive('\n');
     let new_window_line = lines.next()?.strip_suffix('\n')?;
     let vault_line = lines.next()?.strip_suffix('\n')?;
+    let note_line = match lines.next() {
+        Some(line) => Some(line.strip_suffix('\n')?),
+        None => None,
+    };
     if lines.next().is_some() {
         return None;
     }
@@ -258,20 +287,22 @@ fn decode(text: &str) -> Option<LaunchRequest> {
     if key != "vault" {
         return None;
     }
-    let vault = if value.is_empty() {
-        None
-    } else {
-        let bytes = unhex(value)?;
-        #[cfg(unix)]
-        {
-            Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
+    let vault = decode_path(value)?;
+    let note = match note_line {
+        Some(line) => {
+            let (key, value) = line.split_once('=')?;
+            if key != "note" {
+                return None;
+            }
+            decode_path(value)?
         }
-        #[cfg(windows)]
-        {
-            Some(PathBuf::from(String::from_utf8(bytes).ok()?))
-        }
+        None => None,
     };
-    Some(LaunchRequest { vault, new_window })
+    Some(LaunchRequest {
+        vault,
+        new_window,
+        note,
+    })
 }
 
 /// One poll services every ready handoff within this fixed budget (REQ-WIN-4 / D186). A client may not
@@ -675,13 +706,43 @@ mod tests {
         let r = LaunchRequest {
             vault: Some(PathBuf::from("/tmp/my vault\u{e9}")),
             new_window: true,
+            note: None,
         };
         assert_eq!(decode(&encode(&r)), Some(r));
         let none = LaunchRequest {
             vault: None,
             new_window: false,
+            note: None,
         };
         assert_eq!(decode(&encode(&none)), Some(none));
+    }
+
+    #[test]
+    fn an_older_two_line_request_still_decodes() {
+        let r = decode("new_window=false\nvault=2f61\n").expect("two lines");
+        assert_eq!(r.vault, Some(PathBuf::from("/a")));
+        assert_eq!(r.note, None);
+    }
+
+    #[test]
+    fn a_three_line_request_carries_its_note() {
+        let r = LaunchRequest {
+            vault: Some(PathBuf::from("/v")),
+            new_window: false,
+            note: Some(PathBuf::from("/v/notes/x.md")),
+        };
+        let text = encode(&r);
+        assert_eq!(text.lines().count(), 3);
+        assert_eq!(decode(&text), Some(r));
+        let empty = decode("new_window=true\nvault=2f76\nnote=\n").expect("empty note");
+        assert_eq!(empty.note, None);
+        assert!(empty.new_window);
+    }
+
+    #[test]
+    fn a_four_line_request_is_refused() {
+        assert_eq!(decode("new_window=false\nvault=\nnote=\nextra=1\n"), None);
+        assert_eq!(decode("new_window=false\nvault=\nbogus=\n"), None);
     }
 
     #[test]
@@ -698,6 +759,7 @@ mod tests {
         let request = LaunchRequest {
             vault: None,
             new_window: false,
+            note: None,
         };
         match acquire(&options, &request) {
             Err(WorkspaceError::Ipc(_)) => {}
@@ -820,6 +882,7 @@ mod tests {
             let request = LaunchRequest {
                 vault: None,
                 new_window: false,
+                note: None,
             };
             acquire(&options, &request)
         }

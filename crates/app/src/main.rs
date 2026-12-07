@@ -4,7 +4,9 @@
 //! `ARCHITECTURE_AND_DESIGN.md` and enforced by `scripts/check_arch.py`.
 //! Licence: GPL-3.0-or-later (D102).
 //!
-//! `regolith [FOLDER] [--dark] [--new-window] [--log-dir DIR]` opens the window on a folder (the current folder by default).
+//! `regolith [FOLDER|FILE] [--dark] [--new-window] [--log-dir DIR]` opens that vault (a file opens the vault
+//! that holds it, with the file active), otherwise the last vault, otherwise the vault picker (D250). The
+//! current folder is never opened unless it is named, for example as `.`.
 //! Every run writes its own log file (keys, actions, clicks, opens, saves, errors) to the `Logs` folder in
 //! the repository root (see `repo_logs`); the path is printed when the window opens. The
 //! window is the default build (D183): `cargo run -p regolith-markdown-app`. An explicitly headless
@@ -57,14 +59,32 @@ fn main() -> ExitCode {
             _ => {}
         }
     }
-    let root: PathBuf =
-        root.unwrap_or_else(|| std::env::current_dir().expect("the current folder is readable"));
-    let root = match regolith_markdown_app::local_vault_root(&root) {
-        Ok(root) => root,
-        Err(error) => {
-            eprintln!("regolith: refusing a non-local vault root ({error:?})");
-            return ExitCode::FAILURE;
-        }
+    // D250: no argument means no root here; the window reopens the newest recent vault or shows the
+    // picker. A file argument names its vault and the note to focus.
+    let home = std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .and_then(|h| regolith_markdown_vault_core::canonical_path(&h).ok());
+    let mut note: Option<PathBuf> = None;
+    let root: Option<PathBuf> = match root {
+        None => None,
+        Some(arg) => match regolith_markdown_app::launch_target(&arg, home.as_deref()) {
+            Ok((root, file)) => {
+                note = file;
+                let root = match regolith_markdown_app::local_vault_root(&root) {
+                    Ok(root) => root,
+                    Err(error) => {
+                        eprintln!("regolith: refusing a non-local vault root ({error:?})");
+                        return ExitCode::FAILURE;
+                    }
+                };
+                Some(root)
+            }
+            Err(error) => {
+                eprintln!("regolith: refusing a non-local vault root ({error:?})");
+                return ExitCode::FAILURE;
+            }
+        },
     };
     // Where this run's log goes: --log-dir, then REGOLITH_LOG_DIR, then `Logs` in the repository root,
     // then the platform's state folder (chosen inside the window crate).
@@ -94,12 +114,17 @@ fn main() -> ExitCode {
             runtime_dir: default_runtime_dir(&user),
             user,
         };
-        let request = LaunchRequest {
-            vault: Some(
+        let mut vault: Option<PathBuf> = None;
+        if let Some(root) = root.clone() {
+            vault = Some(
                 regolith_markdown_vault_core::canonical_path(&root)
                     .unwrap_or_else(|_| root.clone()),
-            ),
+            );
+        }
+        let request = LaunchRequest {
+            vault,
             new_window,
+            note: note.clone(),
         };
         start_instance(&options, &request, |primary| instance = primary)
     };
@@ -121,6 +146,7 @@ fn main() -> ExitCode {
     regolith_markdown_app_ui::run_window(
         regolith_markdown_app_ui::LaunchOptions {
             vault_root: root,
+            open_note: note,
             dark,
             force_dark: dark,
             theme_override: None,
@@ -133,7 +159,8 @@ fn main() -> ExitCode {
     println!(
         "Regolith {} was built without the window. Run `cargo run -p regolith-markdown-app` to open {}.",
         env!("CARGO_PKG_VERSION"),
-        root.display()
+        root.as_deref()
+            .map_or_else(|| "a vault".to_string(), |r| r.display().to_string())
     );
     ExitCode::SUCCESS
 }

@@ -53,6 +53,17 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "appearance-button": ("appearance-all", "click    appearance button"),
     "appearance-open-settings": ("appearance-all", "opened the settings page"),
     "save-button": ("save-button", "click    save button"),
+    # --- vault picker and recents (D251) ------------------------------------------------------
+    "picker-open": ("picker-portal", "click    picker open folder"),
+    "picker-create": ("picker-portal", "click    picker create vault"),
+    "picker-recent-row": ("picker-choose", "click    picker recent row 0"),
+    "picker-recent-remove": ("picker-choose", "click    picker remove 0"),
+    "picker-back": ("vault-switch", "click    picker back"),
+    "vault-recent-row": ("vault-recent-menu", "menu item vault.recent 0"),
+    "settings-open-vault": ("settings-vault", "click    settings open another vault"),
+    "settings-reveal-vault": ("settings-vault", "click    settings reveal vault"),
+    "settings-remove-recent": ("settings-vault", "click    settings remove from recents"),
+    "settings-reveal-log": ("settings-vault", "click    settings reveal log"),
     # --- menus and the quick actions ---------------------------------------------------------
     "menu": ("menu-rows", "menu Edit"),
     "menu-item": ("menu-rows", "menu item menu.new_tab"),

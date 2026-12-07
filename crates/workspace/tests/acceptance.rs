@@ -34,9 +34,9 @@ use regolith_markdown_vcs::{CommitId, SnapshotTrigger, VcsError};
 use regolith_markdown_workspace::{
     BulkKind, CalloutFold, Clock, ConflictChoice, DocumentId, EventSeq, Geometry, Instance,
     InstanceOptions, LaunchRequest, Merge3, NoteFolds, OpenedWindow, PaneLayout, PaneNode,
-    SaveResult, Session, SessionEvent, SessionId, SessionOptions, SplitDirection, TabLayout,
-    UnsavedChoice, VaultLayout, ViewClosed, ViewId, WindowClosed, WindowLayout, Workspace,
-    WorkspaceError, WorkspaceOptions, acquire_instance, endpoint_name, layout_from_toml,
+    RecentVault, SaveResult, Session, SessionEvent, SessionId, SessionOptions, SplitDirection,
+    TabLayout, UnsavedChoice, VaultLayout, ViewClosed, ViewId, WindowClosed, WindowLayout,
+    Workspace, WorkspaceError, WorkspaceOptions, acquire_instance, endpoint_name, layout_from_toml,
     layout_to_toml, merge3, new_workspace,
 };
 
@@ -324,6 +324,7 @@ fn req_win_4_handle_launch_focuses_or_opens_a_window_without_a_second_session() 
         e.ws.handle_launch(&LaunchRequest {
             vault: Some(canonical.clone()),
             new_window: false,
+            note: None,
         })
         .expect("launch");
     assert!(focus.focused_existing && !focus.created_session);
@@ -333,6 +334,7 @@ fn req_win_4_handle_launch_focuses_or_opens_a_window_without_a_second_session() 
         e.ws.handle_launch(&LaunchRequest {
             vault: Some(canonical),
             new_window: true,
+            note: None,
         })
         .expect("launch");
     assert!(!another.focused_existing && !another.created_session);
@@ -354,6 +356,7 @@ fn req_win_4_a_launch_for_a_closed_vault_opens_it() {
         e.ws.handle_launch(&LaunchRequest {
             vault: Some(canonical),
             new_window: false,
+            note: None,
         })
         .expect("launch");
     assert!(out.created_session && !out.focused_existing);
@@ -405,6 +408,7 @@ fn req_win_4_a_second_launch_is_handed_to_the_running_instance() {
     let first = LaunchRequest {
         vault: Some(canonical.clone()),
         new_window: false,
+        note: None,
     };
     let mut primary = match acquire_instance(&options, &first).expect("acquire") {
         Instance::Primary(p) => p,
@@ -439,6 +443,7 @@ fn req_win_4_a_second_launch_is_handed_to_the_running_instance() {
     let second = LaunchRequest {
         vault: Some(canonical),
         new_window: true,
+        note: None,
     };
     let (sender, receiver) = mpsc::channel();
     let mut received = Vec::new();
@@ -487,6 +492,7 @@ fn req_win_4_concurrent_first_launches_create_exactly_one_primary() {
     let request = LaunchRequest {
         vault: None,
         new_window: false,
+        note: None,
     };
     const LAUNCHES: usize = 6;
     let start = Arc::new(Barrier::new(LAUNCHES + 1));
@@ -590,6 +596,7 @@ fn req_win_4_a_rejected_token_is_not_reported_as_forwarded() {
             &LaunchRequest {
                 vault: None,
                 new_window: false,
+                note: None,
             },
         ) {
             Err(error) => error,
@@ -619,6 +626,7 @@ fn req_win_4_malformed_and_unreadable_locks_fail_closed_without_unlinking_the_li
         let request = LaunchRequest {
             vault: None,
             new_window: false,
+            note: None,
         };
         let mut primary = match acquire_instance(&options, &request).expect("first primary") {
             Instance::Primary(primary) => primary,
@@ -694,6 +702,7 @@ fn req_win_4_non_utf8_unix_vault_paths_round_trip_exactly() {
         &LaunchRequest {
             vault: None,
             new_window: false,
+            note: None,
         },
     )
     .expect("primary")
@@ -704,6 +713,7 @@ fn req_win_4_non_utf8_unix_vault_paths_round_trip_exactly() {
     let request = LaunchRequest {
         vault: Some(raw.clone()),
         new_window: true,
+        note: None,
     };
     let expected = request.clone();
     let (sender, receiver) = mpsc::channel();
@@ -746,6 +756,7 @@ fn req_win_4_poll_requests_has_one_overall_deadline() {
         &LaunchRequest {
             vault: None,
             new_window: false,
+            note: None,
         },
     )
     .expect("primary")
@@ -813,6 +824,7 @@ fn req_win_4_a_stale_valid_lock_is_still_replaced() {
             &LaunchRequest {
                 vault: None,
                 new_window: false,
+                note: None,
             },
         ),
         Ok(Instance::Primary(_))
@@ -830,6 +842,7 @@ fn req_win_4_cleanup_is_serialized_with_replacement() {
     let request = LaunchRequest {
         vault: None,
         new_window: false,
+        note: None,
     };
     let endpoint = endpoint_name("alice");
     let lock = runtime.path().join(format!("{endpoint}.lock"));
@@ -894,6 +907,7 @@ fn req_win_4_an_overlong_socket_path_is_refused_before_binding() {
         &LaunchRequest {
             vault: None,
             new_window: false,
+            note: None,
         },
     ) {
         Err(WorkspaceError::Ipc(message)) => {
@@ -1586,6 +1600,117 @@ fn req_win_6_recent_vaults_live_in_the_state_directory_not_in_a_vault() {
     assert_eq!(fresh.recent_vaults(), vec![ca, cb.clone()]);
     fresh.forget_recent(&cb).expect("forget");
     assert_eq!(fresh.recent_vaults().len(), 1);
+}
+
+// ---- D250, D251: recent vaults with their last-opened time -----------------------------------------
+
+#[test]
+fn req_vault_recent_1_every_open_path_touches_recent() {
+    let mut e = env();
+    let (a, b, c) = (
+        vault_with(&[("a.md", "alpha\n")]),
+        vault_with(&[("b.md", "beta\n")]),
+        vault_with(&[("c.md", "gamma\n")]),
+    );
+    let canonical = |d: &TempDir| std::fs::canonicalize(d.path()).expect("canonical");
+    let first = open(&mut e, &a);
+    assert_eq!(
+        e.ws.recent_vaults()[0],
+        canonical(&a),
+        "open_vault touches recent"
+    );
+    e.ws.open_vault_in_window(first.window, b.path(), &SessionOptions::default())
+        .expect("open in the window");
+    assert_eq!(
+        e.ws.recent_vaults()[0],
+        canonical(&b),
+        "open_vault_in_window touches recent"
+    );
+    e.ws.handle_launch(&LaunchRequest {
+        vault: Some(canonical(&c)),
+        new_window: false,
+        note: None,
+    })
+    .expect("a launch request");
+    assert_eq!(
+        e.ws.recent_vaults()[0],
+        canonical(&c),
+        "a launch touches recent"
+    );
+}
+
+#[test]
+fn req_vault_recent_2_last_opened_is_recorded() {
+    let mut e = env();
+    let a = vault_with(&[("a.md", "alpha\n")]);
+    open(&mut e, &a);
+    let entries = e.ws.recent_vault_entries();
+    assert_eq!(
+        entries[0],
+        RecentVault {
+            root: std::fs::canonicalize(a.path()).expect("canonical"),
+            last_opened: Some(dt(2026, 10, 15, 9, 30)),
+        }
+    );
+    assert_eq!(e.ws.recent_vaults(), vec![entries[0].root.clone()]);
+    // A new process with the same state directory reads the same time back.
+    let fresh = new_workspace(WorkspaceOptions {
+        state_dir: e.state.path().to_path_buf(),
+        clock: e.clock.clone(),
+        device: "test".to_string(),
+    })
+    .expect("a second workspace");
+    assert_eq!(fresh.recent_vault_entries(), entries);
+}
+
+#[test]
+fn req_vault_recent_3_old_recent_file_still_loads() {
+    let mut e = env();
+    let (old_a, old_b) = (
+        PathBuf::from("/nowhere/old-a"),
+        PathBuf::from("/nowhere/old-b"),
+    );
+    let file = e.state.path().join("recent.txt");
+    std::fs::write(&file, format!("{}\n{}\n", old_a.display(), old_b.display()))
+        .expect("write the old recent list");
+    let mut ws = new_workspace(WorkspaceOptions {
+        state_dir: e.state.path().to_path_buf(),
+        clock: e.clock.clone(),
+        device: "test".to_string(),
+    })
+    .expect("a workspace over the old list");
+    assert_eq!(
+        ws.recent_vault_entries(),
+        vec![
+            RecentVault {
+                root: old_a.clone(),
+                last_opened: None
+            },
+            RecentVault {
+                root: old_b.clone(),
+                last_opened: None
+            },
+        ]
+    );
+    let c = vault_with(&[("c.md", "gamma\n")]);
+    ws.open_vault(c.path(), &SessionOptions::default())
+        .expect("open a third vault");
+    let text = std::fs::read_to_string(&file).expect("read the list back");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert_eq!(
+        lines[0],
+        format!(
+            "2026-10-15T09:30:00\t{}",
+            std::fs::canonicalize(c.path())
+                .expect("canonical")
+                .display()
+        )
+    );
+    assert_eq!(lines[1], old_a.display().to_string());
+    assert_eq!(lines[2], old_b.display().to_string());
+    // The env's own workspace is untouched by the second one.
+    let _ = &mut e;
 }
 
 // ---- REQ-WIN-7: vaults are isolated --------------------------------------------------------------
@@ -3071,6 +3196,7 @@ fn req_win_4b_no_lock_file_is_written_into_a_directory_other_users_can_open() {
     let request = LaunchRequest {
         vault: None,
         new_window: false,
+        note: None,
     };
     match acquire_instance(&options, &request) {
         Err(WorkspaceError::Ipc(why)) => assert!(why.contains("open to other users"), "{why}"),
@@ -3107,6 +3233,7 @@ fn req_win_4c_the_lock_file_is_readable_by_its_user_alone_and_its_secret_is_rand
         let request = LaunchRequest {
             vault: None,
             new_window: false,
+            note: None,
         };
         let primary = match acquire_instance(&options, &request).expect("acquire") {
             Instance::Primary(p) => p,
@@ -3227,6 +3354,7 @@ fn req_off_1_workspace_refuses_non_local_roots_on_every_open_path() {
     match e.ws.handle_launch(&LaunchRequest {
         vault: Some(bad.to_path_buf()),
         new_window: false,
+        note: None,
     }) {
         Err(WorkspaceError::InvalidSetting(_)) => {}
         other => panic!("handle_launch must refuse a network root: {other:?}"),
@@ -3282,6 +3410,7 @@ fn req_off_1_launch_without_a_root_refuses_a_non_local_recent_vault() {
     match ws.handle_launch(&LaunchRequest {
         vault: None,
         new_window: false,
+        note: None,
     }) {
         Err(WorkspaceError::InvalidSetting(_)) => {}
         other => panic!("a non-local recent root must be refused: {other:?}"),

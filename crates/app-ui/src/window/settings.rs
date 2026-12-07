@@ -161,13 +161,34 @@ impl RootView {
         }
         page = page.child(editor_section);
 
+        // VAULT-5 (D251): the vault's path, with the actions that act on it, and the log's path.
         let vault = self.vault_root.display().to_string();
-        let log = self
-            .launch
-            .log_dir
-            .as_ref()
-            .map(|d| d.display().to_string())
+        let log_folder = self
+            .log
+            .path()
+            .parent()
+            .map(std::path::Path::to_path_buf)
             .unwrap_or_default();
+        let settings_button = |id: &'static str, label: String| {
+            div()
+                .id(id)
+                .role(Role::Button)
+                .aria_label(label.clone())
+                .h(px(26.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .flex_none()
+                .border_1()
+                .rounded(px(self.metrics.radius))
+                .border_color(rgb(p.border))
+                .bg(rgb(p.surface))
+                .cursor_pointer()
+                .hover(move |h| h.bg(rgb(mix(p.surface, p.text, 0.06))))
+                .child(label)
+        };
+        let vault_root = self.vault_root.clone();
+        let reveal_root = self.vault_root.clone();
         let mut vault_section = div()
             .flex()
             .flex_col()
@@ -180,18 +201,68 @@ impl RootView {
             .child(
                 div()
                     .text_size(self.metrics.text(1))
-                    .text_color(rgb(p.muted))
                     .whitespace_nowrap()
                     .text_ellipsis_middle()
-                    .child(format!("Vault: {vault}")),
+                    .child(vault),
             )
             .child(
                 div()
-                    .text_size(self.metrics.text(1))
-                    .text_color(rgb(p.muted))
-                    .whitespace_nowrap()
-                    .text_ellipsis_middle()
-                    .child(format!("Log: {log}")),
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(self.metrics.space(2))
+                    .child(
+                        settings_button("settings-open-vault", self.msg("settings.open_vault"))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.log.event("click", "settings open another vault");
+                                this.switch_vault(cx);
+                            })),
+                    )
+                    .child(
+                        settings_button("settings-reveal-vault", self.msg("settings.reveal"))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.log.event("click", "settings reveal vault");
+                                this.reveal_in_file_manager(&reveal_root, cx);
+                            })),
+                    )
+                    .child(
+                        settings_button(
+                            "settings-remove-recent",
+                            self.msg("settings.remove_recent"),
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _window, cx| {
+                                this.log.event("click", "settings remove from recents");
+                                this.forget_recent_vault(&vault_root, cx);
+                            },
+                        )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(self.metrics.space(2))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .text_size(self.metrics.text(1))
+                            .whitespace_nowrap()
+                            .text_ellipsis_middle()
+                            .child(self.msgf(
+                                "settings.log_path",
+                                &[("path", &log_folder.display().to_string())],
+                            )),
+                    )
+                    .child(
+                        settings_button("settings-reveal-log", self.msg("settings.reveal_log"))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.log.event("click", "settings reveal log");
+                                this.reveal_in_file_manager(&log_folder, cx);
+                            })),
+                    ),
             )
             .child(
                 div()

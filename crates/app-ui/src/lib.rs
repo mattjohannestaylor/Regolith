@@ -31,6 +31,7 @@ pub mod perf;
 mod print;
 pub mod printing;
 mod rasterpolicy;
+pub mod recents;
 mod shell;
 pub mod shortcuts;
 pub mod sync;

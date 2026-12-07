@@ -65,6 +65,10 @@ const SCENARIOS: &[&str] = &[
     "overlays",
     "panel-controls",
     "panels",
+    "picker-choose",
+    "picker-empty",
+    "picker-portal",
+    "picker-recent",
     "pdf-edit",
     "pdf-edit-all",
     "pdf-form",
@@ -77,6 +81,7 @@ const SCENARIOS: &[&str] = &[
     "search-vault-text",
     "settings",
     "settings-controls",
+    "settings-vault",
     "split",
     "tabs-controls",
     "tabs-dedupe",
@@ -87,6 +92,9 @@ const SCENARIOS: &[&str] = &[
     "tree-outline-clicks",
     "vault",
     "vault-portal",
+    "vault-recent-menu",
+    "vault-switch",
+    "file-arg",
     "daily",
     "drawio",
     "excalidraw",
@@ -1198,6 +1206,158 @@ fn vault_menu_rows_open_and_create_a_vault_through_the_portal() {
             "vault-new-dialog.png",
             "created-another-vault.png",
         ],
+    );
+}
+
+/// D250/D251: a launch with no argument and no recent vault shows the picker. Nothing is scanned,
+/// and neither the formatting toolbar nor an Untitled editor is drawn.
+#[test]
+fn a_launch_without_a_vault_shows_the_picker_and_scans_nothing() {
+    let _turn = take_turn();
+    run_scenario(
+        "picker-empty",
+        &["vault picker shown", "toolbar hidden: no vault"],
+        &["picker-shown.png"],
+    );
+    let logs = scenario_logs("picker-empty");
+    assert!(
+        !logs.contains("vault    opened"),
+        "the picker scanned a vault: {logs:?}"
+    );
+}
+
+/// D250: with no argument the newest recent vault that still exists reopens; a missing newer one
+/// is skipped and no picker is shown.
+#[test]
+fn a_launch_without_a_vault_reopens_the_newest_existing_recent_vault() {
+    let _turn = take_turn();
+    run_scenario("picker-recent", &["vault    opened"], &["reopened.png"]);
+    assert!(
+        !scenario_logs("picker-recent").contains("vault picker shown"),
+        "the picker was shown although a recent vault exists"
+    );
+}
+
+/// D251: a missing recent folder only says so when clicked; its Remove button takes it off the list.
+#[test]
+fn the_picker_says_a_missing_vault_is_gone_and_removes_it() {
+    let _turn = take_turn();
+    run_scenario(
+        "picker-choose",
+        &[
+            "vault picker shown",
+            "click    picker recent row 0",
+            "picker row missing",
+            "click    picker remove 0",
+            "recent removed",
+        ],
+        &["picker-row-missing.png", "picker-row-removed.png"],
+    );
+    assert!(
+        !scenario_logs("picker-choose").contains("vault    opened"),
+        "a missing vault must not open"
+    );
+}
+
+/// D251: the picker's Open and Create buttons use the real folder chooser through the portal.
+#[test]
+fn the_picker_buttons_open_and_create_a_vault_through_the_portal() {
+    let _turn = take_turn();
+    run_scenario(
+        "picker-portal",
+        &[
+            "click    picker open folder",
+            "vault    opened",
+            "click    picker create vault",
+        ],
+        &[
+            "picker-open-dialog.png",
+            "picker-opened-vault.png",
+            "picker-new-dialog.png",
+            "picker-created-vault.png",
+        ],
+    );
+    let logs = scenario_logs("picker-portal");
+    assert!(
+        logs.matches("vault    opened").count() >= 2,
+        "both the opened and the created vault must open: {logs:?}"
+    );
+}
+
+/// D251: the Vault menu lists the other recent vault with its date; its row opens it here.
+#[test]
+fn the_vault_menu_lists_recent_vaults_and_opens_one() {
+    let _turn = take_turn();
+    run_scenario(
+        "vault-recent-menu",
+        &[
+            "menu item vault.recent 0",
+            "this window shows another vault",
+        ],
+        &["recent-listed.png", "recent-opened.png"],
+    );
+    assert!(
+        scenario_logs("vault-recent-menu")
+            .matches("vault    opened")
+            .count()
+            >= 2,
+        "the recent vault did not open"
+    );
+}
+
+/// D251: Switch vault shows the picker over the open vault; Back returns to it unchanged.
+#[test]
+fn switch_vault_shows_the_picker_and_back_restores_the_window() {
+    let _turn = take_turn();
+    run_scenario(
+        "vault-switch",
+        &[
+            "menu item menu.switch_vault",
+            "vault picker shown",
+            "click    picker back",
+            "vault picker back",
+        ],
+        &["switch-picker.png", "switch-back-done.png"],
+    );
+    assert!(
+        !scenario_logs("vault-switch").contains("vault    closed"),
+        "Switch vault closed the vault before another was chosen"
+    );
+}
+
+/// VAULT-5 (D251): Settings shows the vault with Reveal, Remove from recents and Open another
+/// vault, and the log folder with its own Reveal.
+#[test]
+fn settings_vault_actions_reveal_remove_and_switch() {
+    let _turn = take_turn();
+    run_scenario(
+        "settings-vault",
+        &[
+            "click    settings reveal vault",
+            "click    settings reveal log",
+            "vault    reveal ",
+            "click    settings remove from recents",
+            "recent removed",
+            "click    settings open another vault",
+            "vault picker shown",
+            "vault picker back",
+        ],
+        &[
+            "recent-removed.png",
+            "settings-picker.png",
+            "settings-back-done.png",
+        ],
+    );
+}
+
+/// D250 / VAULT-6: a file argument opens the vault that holds it, with that note active.
+#[test]
+fn a_file_argument_opens_its_vault_with_the_note_active() {
+    let _turn = take_turn();
+    run_scenario(
+        "file-arg",
+        &["vault    opened", "tab opened notes/Tables.md"],
+        &["file-arg-open.png"],
     );
 }
 

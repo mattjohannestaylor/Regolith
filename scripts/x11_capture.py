@@ -212,7 +212,9 @@ def app_ready(app_log: pathlib.Path) -> bool:
         return False
     for entry in app_log.glob("*.log"):
         try:
-            if "mode     " in entry.read_text(encoding="utf-8", errors="replace"):
+            text = entry.read_text(encoding="utf-8", errors="replace")
+            # A window without a vault opens no note: the picker's own line is its readiness (D251).
+            if "mode     " in text or "vault picker shown" in text:
                 return True
         except OSError:
             pass
@@ -501,6 +503,9 @@ def app_environment(sway_env: dict, display: str, state_dir: pathlib.Path, pdfiu
     # D241: the dated-note scenarios name a fixed day, so a test asserts the exact file
     # instead of accepting any YYYY-MM-DD shape. 2026-12-04 12:00 UTC is ISO week 49.
     env["REGOLITH_FAKE_UNIX"] = FAKE_UNIX
+    # VAULT-5: "Reveal in file manager" runs this program on the folder. There is no desktop here,
+    # so a no-op stands in; the app still logs the reveal and any failure to start it.
+    env["REGOLITH_OPENER"] = "true"
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("WAYLAND_SOCKET", None)
     if pdfium:
@@ -521,6 +526,35 @@ THEME_FILE = (
     'selection = "#7a0f1f80"\nlink = "#ffb3b3"\nerror = "#ff8a8a"\n'
     '"focus-ring" = "#ffe0d6"\n'
 )
+
+# D250: the positional argument a scenario launches with. `None` means no argument (the app then
+# reopens the newest recent vault or shows the picker); a string is a path relative to the
+# scenario's copy of the vault. Scenarios not listed pass the vault folder, as before.
+LAUNCH_ARG: dict[str, str | None] = {
+    "picker-empty": None,
+    "picker-recent": None,
+    "picker-choose": None,
+    "picker-portal": None,
+    "file-arg": "notes/Tables.md",
+}
+
+
+def recent_lines(scenario: str, scratch: pathlib.Path, work_vault: pathlib.Path) -> list[str] | None:
+    """The `recent.txt` a scenario starts with (D251), or None for none. Paths point into the
+    scenario's scratch folder; a missing folder is never created."""
+    missing = scratch / f"missing-vault-{scenario}"
+    if scenario == "picker-recent":
+        # The newest entry is gone, so the next one, the work vault, must reopen.
+        return [f"2026-12-03T09:00:00\t{missing}", f"2026-12-02T09:00:00\t{work_vault}"]
+    if scenario == "picker-choose":
+        return [f"2026-11-28T10:00:00\t{missing}"]
+    if scenario in ("vault-recent-menu", "vault-switch"):
+        other = scratch / f"vault-b-{scenario}"
+        other.mkdir(parents=True, exist_ok=True)
+        (other / "Other.md").write_text("# Other vault\n\nA second vault.\n", encoding="utf-8")
+        return [f"2026-12-03T09:00:00\t{other}"]
+    return None
+
 
 # D249: every screen point the scenarios use, by name, at the 1280x720 harness window.
 # Measure from a capture of the named state. Comment = what is under the point.
@@ -616,6 +650,19 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.note.today": (288, 254),  # note-today (click 288,254)
     "menu.vault": (289, 41),  # menu-vault (click 289,41)
     "menurow.vault.close": (362, 143),  # vault-close-row (click 362,143)
+    # D251: the picker (no vault) and the Vault menu's Recent block. Measured from picker-empty,
+    # picker-choose and vault-recent-menu captures.
+    "picker.open": (458, 215),  # Open folder as vault...
+    "picker.create": (651, 215),  # Create new vault...
+    "picker.row0": (600, 315),  # first recent row
+    "picker.row0.remove": (903, 315),  # its Remove from list button
+    "picker.back": (400, 160),  # Switch mode: Back to <vault>
+    "settings.vault.open_another": (420, 606),  # Settings: Open another vault...
+    "settings.vault.reveal": (614, 606),  # Settings: Reveal in file manager
+    "settings.vault.remove_recent": (808, 606),  # Settings: Remove from recents
+    "settings.vault.reveal_log": (933, 636),  # Settings: the log's Reveal
+    "menurow.vault.recent0": (362, 210),  # first Recent row in the Vault menu
+    "menurow.vault.switch": (362, 255),  # Switch vault...
     "menurow.edit.rename": (130, 72),  # rename-row (click 130,72)
     "menurow.edit.insert_block": (130, 215),  # insert-block-row (click 130,215)
     "menurow.view.backlinks": (222, 217),  # view-backlinks (click 222,217)
@@ -1817,6 +1864,77 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@tree.attachments.file=open-attachment",
         "wait:1=attachment-tab",
     ],
+    # D250/D251: no argument and no recent vault: the picker, nothing scanned.
+    "picker-empty": [
+        "wait:1=picker-shown",
+    ],
+    # The newest recent vault is gone; the next one reopens without a picker.
+    "picker-recent": [
+        "wait:1=reopened",
+    ],
+    # Only a missing vault is recent: its row says so, and Remove takes it off the list.
+    "picker-choose": [
+        "wait:1=picker-missing-row",
+        "click:@picker.row0=picker-row-missing",
+        "wait:1=not-there",
+        "click:@picker.row0.remove=picker-row-removed",
+        "wait:1=removed",
+    ],
+    # The picker's two buttons drive the real folder chooser, as the Vault menu rows do.
+    "picker-portal": [
+        "wait:1=picker-before-open",
+        "click:@picker.open=picker-open-click",
+        "waitwin:picker-open-dialog|30",
+        "click:@portal.home=open-home",
+        "key:ctrl+l=open-location",
+        "type:{dest}/open-vault=open-typed",
+        "key:Return=open-navigate",
+        "click:@portal.select=open-select",
+        "wait:2=picker-opened-vault",
+        "key:ctrl+alt+q=picker-closed-again",
+        "wait:1=picker-again",
+        "click:@picker.create=picker-create-click",
+        "waitwin:picker-new-dialog|30",
+        "click:@portal.home=new-home",
+        "key:ctrl+l=new-location",
+        "type:{dest}/new-vault=new-typed",
+        "key:Return=new-navigate",
+        "click:@portal.select=new-select",
+        "wait:2=picker-created-vault",
+    ],
+    # The Vault menu lists the other recent vault; its row opens it in this window.
+    "vault-recent-menu": [
+        "click:@menu.vault=vault-menu-recent",
+        "wait:1=recent-listed",
+        "click:@menurow.vault.recent0=recent-row-click",
+        "wait:2=recent-opened",
+    ],
+    # Switch vault shows the picker over the vault; Back returns to it unchanged.
+    "vault-switch": [
+        "click:@menu.vault=vault-menu-switch",
+        "click:@menurow.vault.switch=switch-row-click",
+        "wait:1=switch-picker",
+        "click:@picker.back=switch-back",
+        "wait:1=switch-back-done",
+    ],
+    # VAULT-5: the Settings vault actions. Reveal runs the harness's no-op opener; Remove takes this
+    # vault off the recent list; Open another vault shows the picker over it, and Back returns.
+    "settings-vault": [
+        "key:ctrl+alt+s=settings-open",
+        "wait:1=settings-vault-section",
+        "click:@settings.vault.reveal=reveal-vault",
+        "click:@settings.vault.reveal_log=reveal-log",
+        "click:@settings.vault.remove_recent=remove-recent",
+        "wait:1=recent-removed",
+        "click:@settings.vault.open_another=open-another",
+        "wait:1=settings-picker",
+        "click:@picker.back=settings-picker-back",
+        "wait:1=settings-back-done",
+    ],
+    # A file argument opens its vault with that note active (VAULT-6).
+    "file-arg": [
+        "wait:1=file-arg-open",
+    ],
     # Vault management (item 9): close the current vault, showing the empty state. Opening uses the same
     # portal folder picker as Print (D140); create initialises a chosen folder.
     "vault": [
@@ -1921,7 +2039,7 @@ def run_capture_locked(args) -> dict:
                "actions": [], "shots": [], "started": time.monotonic()}
     TMP_ROOT.mkdir(parents=True, exist_ok=True)
     dest = pathlib.Path(args.dest).resolve() if args.dest else TMP_ROOT / "print-dest"
-    if args.scenario in ("print", "vault-portal", "theme-portal"):
+    if args.scenario in ("print", "vault-portal", "theme-portal", "picker-portal"):
         # Printing and the file/folder rows open a chooser; only the D-Bus portals can show one headlessly.
         args.portal = True
         dest.mkdir(parents=True, exist_ok=True)
@@ -1965,6 +2083,13 @@ def run_capture_locked(args) -> dict:
             settings = state_dir / "regolith" / "settings.toml"
             settings.parent.mkdir(parents=True)
             settings.write_text('[appearance]\ntheme = "light"\n', encoding="utf-8")
+            recent = recent_lines(args.scenario, scratch_dir, work_vault)
+            if recent is not None:
+                (settings.parent / "recent.txt").write_text(
+                    "".join(f"{line}\n" for line in recent), encoding="utf-8")
+            if args.scenario == "picker-portal":
+                (dest / "open-vault").mkdir(parents=True, exist_ok=True)
+                (dest / "new-vault").mkdir(parents=True, exist_ok=True)
             if args.scenario in ("context-menu", "context-actions"):
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
@@ -2296,8 +2421,14 @@ def run_capture_locked(args) -> dict:
                         timing("shot", time.perf_counter() - shot_started)
                         print(f"captured {name} ({entry['colours']} colours)", flush=True)
 
+                    launch = LAUNCH_ARG.get(args.scenario, ".")
+                    positional = (
+                        [] if launch is None
+                        else [str(work_vault)] if launch == "."
+                        else [str(work_vault / launch)]
+                    )
                     process = subprocess.Popen(
-                        [str(app), str(work_vault), "--log-dir", str(app_log)],
+                        [str(app), *positional, "--log-dir", str(app_log)],
                         stdin=subprocess.DEVNULL,
                         stdout=(out / "app.log").open("w", encoding="utf-8"),
                         stderr=subprocess.STDOUT,
@@ -2721,6 +2852,8 @@ def run_all(args) -> int:
                             one.dest = str(pathlib.Path(one.out) / "print-dest")
                         elif scenario == "vault-portal":
                             one.dest = str(pathlib.Path(one.out) / "vault-portal-dest")
+                        elif scenario == "picker-portal":
+                            one.dest = str(pathlib.Path(one.out) / "picker-portal-dest")
                         elif scenario == "theme-portal":
                             one.dest = str(pathlib.Path(one.out) / "theme-dest")
                         print(f"=== scenario {i}/{len(names)}: {scenario}"

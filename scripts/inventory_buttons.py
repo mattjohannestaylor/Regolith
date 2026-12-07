@@ -76,6 +76,7 @@ MENU_CLICKS = {
     "menu.open_vault": ("vault-portal", "vault-open-row-click"),
     "menu.new_vault": ("vault-portal", "vault-new-row-click"),
     "menu.close_vault": ("menu-rows-final", "vault-close-row"),
+    "menu.switch_vault": ("vault-switch", "switch-row-click"),
     "menu.settings_page": ("menu-rows", "settings-page"),
 }
 

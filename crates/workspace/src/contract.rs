@@ -174,6 +174,19 @@ pub struct LaunchRequest {
     /// Open another window even if the vault is already shown in one. Without it, the most recently
     /// focused window of an open vault is focused `[A]`.
     pub new_window: bool,
+    /// A note to make the active tab once the vault is showing (D250): the file a launch named, as an
+    /// absolute path. `None` when the launch named a folder or nothing.
+    pub note: Option<PathBuf>,
+}
+
+/// One entry of the recent-vault list (D251): the canonical root and when it was last opened.
+/// `last_opened` is `None` for an entry written before dates were recorded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecentVault {
+    /// The vault's canonical root.
+    pub root: PathBuf,
+    /// When the vault was last opened, by the workspace clock.
+    pub last_opened: Option<CivilDateTime>,
 }
 
 /// What the user chose when closing the last view of a dirty document (REQ-WIN-3).
@@ -290,6 +303,10 @@ pub trait Workspace {
     /// Recent vaults, most recent first, canonical paths, no duplicates (REQ-WIN-6). Read from the
     /// state directory, so a new `Workspace` with the same state directory sees them.
     fn recent_vaults(&self) -> Vec<PathBuf>;
+
+    /// The recent-vault list with each vault's last-opened time, most recent first (D251). The same
+    /// order and roots as [`Workspace::recent_vaults`].
+    fn recent_vault_entries(&self) -> Vec<RecentVault>;
 
     /// Remove a vault from the recent list.
     fn forget_recent(&mut self, root: &Path) -> Result<(), WorkspaceError>;

@@ -497,6 +497,9 @@ struct RootView {
     custom_theme: Option<Theme>,
     /// Whether the appearance summary is showing.
     appearance_open: bool,
+    /// The vault picker, when it is shown over a vault (Switch vault, D251). With no vault the picker
+    /// shows whatever this holds.
+    picker: Option<PickerState>,
     /// The open text-box overlay: search panel, quick switcher, command palette or slash menu.
     overlay: Option<OverlayState>,
     /// Whether the formatting toolbar is showing (REQ-CMD-2).
@@ -1930,7 +1933,8 @@ impl RootView {
             .and_then(|seconds| seconds.trim().parse::<u64>().ok())
             .map(|seconds| Instant::now() + Duration::from_secs(seconds));
         let mut view = RootView {
-            vault_root: options.vault_root.clone(),
+            vault_root: options.vault_root.clone().unwrap_or_default(),
+            picker: None,
             pdf: None,
             dark: true,
             custom_theme,
@@ -2028,7 +2032,10 @@ impl RootView {
             "start",
             &format!(
                 "vault {} theme {}",
-                options.vault_root.display(),
+                options
+                    .vault_root
+                    .as_deref()
+                    .map_or_else(|| "(picker)".to_string(), |r| r.display().to_string()),
                 if view.dark { "dark" } else { "light" }
             ),
         );
@@ -2062,84 +2069,12 @@ impl RootView {
                         view.files.len()
                     ),
                 );
-                // D191: watch the vault with the OS instead of re-statting 66k files on a timer.
-                // The queue is shared with the watcher callback; the watcher itself lives in the view.
-                let changes = Arc::new(StdMutex::new(Vec::new()));
-                let sink = Arc::clone(&changes);
-                let watch_root = view.vault_root.clone();
-                // D220: the app writes its own log while the window is open. When the log folder is
-                // inside the vault (the repository doubles as a vault during development), every
-                // line would otherwise come back as a file change and make the window re-list the
-                // whole vault and rebuild every tree row: a feedback loop of one full vault walk per
-                // keystroke. The app can never be interested in its own log.
-                let log_dir = view
-                    .log
-                    .path()
-                    .parent()
-                    .and_then(|dir| regolith_markdown_vault_core::canonical_path(dir).ok());
-                if log_dir
-                    .as_ref()
-                    .is_some_and(|dir| dir.starts_with(&view.vault_root))
-                {
-                    view.log.event(
-                        "vault",
-                        "the app's own log folder is inside the vault and is not watched",
-                    );
-                }
-                match notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
-                    if let Ok(event) = result {
-                        // inotify also reports opens, closes and reads. Treating those as changes
-                        // made the index read the file again, which produced another access event —
-                        // a feedback loop of thousands of events a second. Only real writes matter.
-                        let (removed, relevant) = match event.kind {
-                            notify::EventKind::Remove(_) => (true, true),
-                            notify::EventKind::Create(_) | notify::EventKind::Modify(_) => {
-                                (false, true)
-                            }
-                            _ => (false, false),
-                        };
-                        if !relevant {
-                            return;
-                        }
-                        let mut queue = sink.lock().expect("the file-watch queue");
-                        for path in event.paths {
-                            if log_dir.as_ref().is_some_and(|dir| path.starts_with(dir)) {
-                                continue;
-                            }
-                            let Ok(relative) = path.strip_prefix(&watch_root) else {
-                                continue;
-                            };
-                            let relative = relative.to_string_lossy().replace('\\', "/");
-                            if relative.is_empty() || relative.starts_with(".regolith/") {
-                                continue;
-                            }
-                            queue.push((relative, removed));
-                        }
-                    }
-                })
-                .and_then(|mut watcher| {
-                    notify::Watcher::watch(
-                        &mut watcher,
-                        &view.vault_root,
-                        notify::RecursiveMode::Recursive,
-                    )
-                    .map(|()| watcher)
-                }) {
-                    Ok(watcher) => {
-                        view.watch_changes = changes;
-                        view.vault_watcher = Some(watcher);
-                        view.log
-                            .event("vault", "watching files with OS notifications");
-                    }
-                    Err(error) => view.log.event(
-                        "error",
-                        &format!("file watch unavailable: {error}; using the safety poll"),
-                    ),
-                }
+                view.start_vault_services();
                 view.report_initial_vcs_refusal();
-                // The block settings (REQ-BLK-3, REQ-QRY-7): the vault's settings file and the user's, over the defaults.
-                let (timeout, query_limit) = load_block_settings(&options.vault_root, &view.log);
-                view.blocks.borrow_mut().configure(timeout, query_limit);
+            }
+            Err(_) if options.vault_root.is_none() => {
+                // D250: no argument and no recent vault that still exists. Nothing was scanned.
+                view.enter_picker(None);
             }
             Err(e) => {
                 view.log
@@ -2149,6 +2084,9 @@ impl RootView {
         }
         if let Some(saved) = shared.restore.as_ref() {
             view.apply_layout(saved, window, cx);
+        }
+        if let Some(note) = options.open_note.as_ref() {
+            view.open_launch_note(note, window, cx);
         }
         // Where the window sits is part of the layout (REQ-WIN-6); focus drives the session's blur snapshot
         // (REQ-WIN-9), which fires when no window of the vault has focus.
@@ -3913,6 +3851,7 @@ impl RootView {
             let request = LaunchRequest {
                 vault: Some(root),
                 new_window: true,
+                note: None,
             };
             let (ws, windows, layouts) =
                 (self.ws.clone(), self.windows.clone(), self.layouts.clone());
@@ -3926,6 +3865,27 @@ impl RootView {
             return;
         }
         let Some(window_id) = self.window_id else {
+            // D251: the picker's window has no vault yet. Open one the way start-up does and
+            // register this window for it, as `open_root_window` does.
+            let opened = self
+                .ws
+                .borrow_mut()
+                .open_vault(&root, &SessionOptions::default());
+            match opened {
+                Ok(opened) => {
+                    if let Some(handle) = window.window_handle().downcast::<RootView>() {
+                        self.windows.borrow_mut().insert(opened.window, handle);
+                    }
+                    self.adopt_session(opened, root, window, cx);
+                }
+                Err(e) => {
+                    self.log
+                        .event("error", &format!("the vault did not open: {e:?}"));
+                    self.status =
+                        self.msgf("vault.switch_failed", &[("reason", &format!("{e:?}"))]);
+                    cx.notify();
+                }
+            }
             return;
         };
         if !self.leave_active_tab(cx) {
@@ -4002,17 +3962,106 @@ impl RootView {
         // empty window drawing the closed vault's files (found by the empty-state capture).
         self.files_version = self.files_version.wrapping_add(1);
         self.tree = FileTreeState::default();
+        self.vault_watcher = None;
+        // VAULT-3/TB-6 (D251): the window shows the picker. One placeholder tab stays behind the
+        // picker because the window's editor accessors need a tab; it is never drawn, focused or
+        // saved, and the picker's root wires no editor or tab command.
         self.tabs = TabList::new();
         self.add_tab(window, cx);
-        self.status = match &release_error {
-            Some(error) => format!("Git history disabled on close: {error:?}"),
-            None => "No vault is open — choose Open vault to begin".to_string(),
-        };
+        // The picker draws no tree, so rebuild the tree model here: its empty rebuild is the logged
+        // proof that none of the closed vault's rows are left (D188 audit).
+        let _ = self.cached_tree_rows();
+        self.enter_picker(None);
+        if let Some(error) = &release_error {
+            self.status = format!("Git history disabled on close: {error:?}");
+        }
         if let Some(error) = &release_error {
             self.log
                 .event("error", &format!("Git release failed: {error:?}"));
         }
         cx.notify();
+    }
+
+    /// The per-vault services of this window (D191, REQ-BLK-3): the OS file watcher on the vault
+    /// folder and the block settings. Called when a vault opens in the window, whether at start or
+    /// later from the picker or a switch; the previous vault's watcher is dropped first.
+    fn start_vault_services(&mut self) {
+        self.vault_watcher = None;
+        // D191: watch the vault with the OS instead of re-statting 66k files on a timer.
+        // The queue is shared with the watcher callback; the watcher itself lives in the view.
+        let changes = Arc::new(StdMutex::new(Vec::new()));
+        let sink = Arc::clone(&changes);
+        let watch_root = self.vault_root.clone();
+        // D220: the app writes its own log while the window is open. When the log folder is
+        // inside the vault (the repository doubles as a vault during development), every
+        // line would otherwise come back as a file change and make the window re-list the
+        // whole vault and rebuild every tree row: a feedback loop of one full vault walk per
+        // keystroke. The app can never be interested in its own log.
+        let log_dir = self
+            .log
+            .path()
+            .parent()
+            .and_then(|dir| regolith_markdown_vault_core::canonical_path(dir).ok());
+        if log_dir
+            .as_ref()
+            .is_some_and(|dir| dir.starts_with(&self.vault_root))
+        {
+            self.log.event(
+                "vault",
+                "the app's own log folder is inside the vault and is not watched",
+            );
+        }
+        match notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
+            if let Ok(event) = result {
+                // inotify also reports opens, closes and reads. Treating those as changes
+                // made the index read the file again, which produced another access event —
+                // a feedback loop of thousands of events a second. Only real writes matter.
+                let (removed, relevant) = match event.kind {
+                    notify::EventKind::Remove(_) => (true, true),
+                    notify::EventKind::Create(_) | notify::EventKind::Modify(_) => (false, true),
+                    _ => (false, false),
+                };
+                if !relevant {
+                    return;
+                }
+                let mut queue = sink.lock().expect("the file-watch queue");
+                for path in event.paths {
+                    if log_dir.as_ref().is_some_and(|dir| path.starts_with(dir)) {
+                        continue;
+                    }
+                    let Ok(relative) = path.strip_prefix(&watch_root) else {
+                        continue;
+                    };
+                    let relative = relative.to_string_lossy().replace('\\', "/");
+                    if relative.is_empty() || relative.starts_with(".regolith/") {
+                        continue;
+                    }
+                    queue.push((relative, removed));
+                }
+            }
+        })
+        .and_then(|mut watcher| {
+            notify::Watcher::watch(
+                &mut watcher,
+                &self.vault_root,
+                notify::RecursiveMode::Recursive,
+            )
+            .map(|()| watcher)
+        }) {
+            Ok(watcher) => {
+                self.watch_changes = changes;
+                self.vault_watcher = Some(watcher);
+                self.log
+                    .event("vault", "watching files with OS notifications");
+            }
+            Err(error) => self.log.event(
+                "error",
+                &format!("file watch unavailable: {error}; using the safety poll"),
+            ),
+        }
+        // The block settings (REQ-BLK-3, REQ-QRY-7): the vault's settings file and the user's, over the defaults.
+        let (timeout, query_limit) = load_block_settings(&self.vault_root, &self.log);
+        self.blocks.borrow_mut().configure(timeout, query_limit);
     }
 
     /// This window now shows another vault's session: every tab, pane and per-vault state starts again, and the
@@ -4025,6 +4074,8 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         self.layouts.borrow_mut().remove(&opened.window);
+        self.picker = None;
+        self.status.clear();
         self.session_id = Some(opened.session);
         self.window_id = Some(opened.window);
         self.vault_root = root;
@@ -4046,6 +4097,9 @@ impl RootView {
             .unwrap_or_default();
         self.report_initial_vcs_refusal();
         self.refresh_files();
+        self.log
+            .event("vault", &format!("opened, {} files", self.files.len()));
+        self.start_vault_services();
         self.add_tab(window, cx);
         let saved = self
             .with_session(|s| {
@@ -5047,6 +5101,30 @@ impl RootView {
         cx.notify();
     }
 
+    /// The note a launch named (D250): opened as the active tab the way a tree click opens it. A
+    /// file outside this window's vault is logged and ignored.
+    fn open_launch_note(
+        &mut self,
+        note: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let relative = note
+            .strip_prefix(&self.vault_root)
+            .ok()
+            .map(|r| r.to_string_lossy().replace('\\', "/"))
+            .filter(|r| !r.is_empty() && self.window_id.is_some());
+        let Some(relative) = relative else {
+            self.log.event(
+                "error",
+                &format!("the launch note is not in the vault: {}", note.display()),
+            );
+            return;
+        };
+        self.log.event("launch", &format!("tab opened {relative}"));
+        self.click_file(&relative, window, cx);
+    }
+
     fn click_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(vp) = VaultPath::new(path) else {
             return;
@@ -5214,6 +5292,14 @@ impl RootView {
     }
 }
 
+/// The newest recent vault that is still a directory and passes the locality check (D250).
+fn first_existing_recent(recent: &[PathBuf]) -> Option<PathBuf> {
+    recent.iter().find_map(|root| {
+        let anchored = regolith_markdown_vault_core::validate_vault_root(root).ok()?;
+        anchored.is_dir().then_some(anchored)
+    })
+}
+
 /// Open a window on the process's workspace and remember its handle (REQ-WIN-4). The saved geometry is used when
 /// the window has one (REQ-WIN-6); the platform may place it differently.
 fn open_root_window(
@@ -5271,19 +5357,54 @@ fn handle_launch_request(
     options: &LaunchOptions,
     log: &Arc<AppLog>,
 ) {
+    // D250: a plain second launch names no vault. It brings a window forward (or opens a picker
+    // window for --new-window); it never opens a recent vault behind the user's back.
+    if request.vault.is_none() {
+        if request.new_window {
+            let mut options = options.clone();
+            options.vault_root = None;
+            options.open_note = None;
+            let shared = Shared {
+                ws: ws.clone(),
+                opened: Err(WorkspaceError::Unknown("no vault".into())),
+                restore: None,
+                layouts: layouts.clone(),
+                windows: windows.clone(),
+            };
+            open_root_window(cx, options, shared, log.clone(), windows);
+        } else {
+            let handle = windows.borrow().values().next().copied();
+            match handle {
+                Some(handle) => {
+                    let _ = handle.update(cx, |_, window, _| window.activate_window());
+                }
+                None => {
+                    if let Some(any) = cx.windows().first().copied() {
+                        let _ = any.update(cx, |_, window, _| window.activate_window());
+                    }
+                }
+            }
+        }
+        return;
+    }
     let outcome = ws.borrow_mut().handle_launch(request);
     match outcome {
         Ok(o) if o.focused_existing => {
             let handle = windows.borrow().get(&o.window).copied();
             if let Some(handle) = handle {
-                let _ = handle.update(cx, |_, window, _| window.activate_window());
+                let note = request.note.clone();
+                let _ = handle.update(cx, |root, window, cx| {
+                    window.activate_window();
+                    if let Some(note) = note {
+                        root.open_launch_note(&note, window, cx);
+                    }
+                });
             }
         }
         Ok(o) => {
             let mut options = options.clone();
-            if let Some(vault) = &request.vault {
-                options.vault_root = vault.clone();
-            }
+            options.vault_root = request.vault.clone();
+            options.open_note = request.note.clone();
             let shared = Shared {
                 ws: ws.clone(),
                 opened: Ok(OpenedWindow {
@@ -5306,15 +5427,27 @@ fn handle_launch_request(
 
 /// Open the window and run until it closes.
 pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstance>>) {
-    let options = match regolith_markdown_vault_core::validate_vault_root(&options.vault_root) {
-        Ok(vault_root) => LaunchOptions {
-            vault_root,
-            ..options
+    let options = match options.vault_root.as_deref() {
+        None => options,
+        Some(root) => match regolith_markdown_vault_core::validate_vault_root(root) {
+            Ok(vault_root) => LaunchOptions {
+                vault_root: Some(vault_root),
+                ..options
+            },
+            Err(error) => {
+                eprintln!("regolith: refusing a non-local vault root ({error})");
+                return;
+            }
         },
-        Err(error) => {
-            eprintln!("regolith: refusing a non-local vault root ({error})");
-            return;
-        }
+    };
+    // D250: without a vault the recent list is the only place to start from, and it lives in the
+    // state folder. Without one there is nothing to pick from and nowhere to remember a choice.
+    let state_dir = crate::applog::user_settings_path()
+        .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+        .or_else(|| options.vault_root.as_ref().map(|r| r.join(".regolith")));
+    let Some(state_dir) = state_dir else {
+        eprintln!("regolith: no state folder; pass a vault folder");
+        return;
     };
     let dir = options.log_dir.clone().unwrap_or_else(default_log_dir);
     let log = match AppLog::open(&dir) {
@@ -5439,9 +5572,6 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
             // The PDF binding still wins when the editor is not focused.
             regolith_markdown_editor_engine::bind_keys(cx);
             // One workspace for the process; every window is a view onto a vault session in it (REQ-WIN-1, D99).
-            let state_dir = crate::applog::user_settings_path()
-                .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
-                .unwrap_or_else(|| options.vault_root.join(".regolith"));
             let workspace = new_workspace(WorkspaceOptions {
                 state_dir,
                 clock: Arc::new(SystemClock),
@@ -5456,9 +5586,16 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
             };
             let windows: WindowRegistry = Rc::new(RefCell::new(std::collections::HashMap::new()));
             let layouts: LayoutMap = Rc::new(RefCell::new(std::collections::BTreeMap::new()));
-            let opened = ws
-                .borrow_mut()
-                .open_vault(&options.vault_root, &SessionOptions::default());
+            // D250: the named vault, else the newest recent vault that still exists, else the
+            // picker. The current folder is never a fallback.
+            let mut options = options.clone();
+            if options.vault_root.is_none() {
+                options.vault_root = first_existing_recent(&ws.borrow().recent_vaults());
+            }
+            let opened = match options.vault_root.as_ref() {
+                Some(root) => ws.borrow_mut().open_vault(root, &SessionOptions::default()),
+                None => Err(WorkspaceError::Unknown("no vault".into())),
+            };
             // The windows the vault had when it was last closed (REQ-WIN-6, AC-WIN-5): the first is this window.
             let saved: Vec<WindowLayout> = match &opened {
                 Ok(o) => ws
@@ -5543,6 +5680,7 @@ mod menus;
 mod panels;
 mod pdf;
 use pdf::*;
+mod picker;
 mod settings;
 mod state;
 use state::*;

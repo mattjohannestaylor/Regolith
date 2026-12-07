@@ -7,6 +7,10 @@ use super::*;
 
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // D251: with no vault (or during Switch vault) the window is the picker, nothing else.
+        if self.picker_active() {
+            return self.picker_root(window, cx);
+        }
         let frame_started = Instant::now();
         let input_wait = self
             .input_at
@@ -100,7 +104,8 @@ impl Render for RootView {
                     .px(px(10.))
                     .py(px(8.))
                     .text_color(rgb(p.muted))
-                    .child(self.msg("sidebar.files")),
+                    // VAULT-4: the vault's name, not a generic "Files" (D251).
+                    .child(self.vault_name()),
             )
             .child(div().h(px(before_px)).flex_none())
             .children(tree_rows[first..last].iter().enumerate().map(|(j, row)| {

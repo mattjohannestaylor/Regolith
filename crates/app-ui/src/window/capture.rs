@@ -140,7 +140,8 @@ fn capture_inner(
     let log = Arc::new(AppLog::open(&scratch).map_err(|e| format!("cannot open the log: {e}"))?);
     let options = LaunchOptions {
         log_dir: Some(scratch.clone()),
-        vault_root: vault_root.clone(),
+        vault_root: Some(vault_root.clone()),
+        open_note: None,
         // D213: captures are always dark; the launch flag has no other appearance to choose.
         dark: true,
         force_dark: true,

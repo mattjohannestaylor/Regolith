@@ -29,6 +29,7 @@ fn req_win_4_ipc_errors_never_start_a_second_primary() {
         &LaunchRequest {
             vault: None,
             new_window: false,
+            note: None,
         },
         |_| {
             starts.fetch_add(1, Ordering::SeqCst);

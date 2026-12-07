@@ -14,7 +14,7 @@ pub(crate) struct WorkspaceImpl {
     options: WorkspaceOptions,
     sessions: BTreeMap<SessionId, SessionImpl>,
     windows: BTreeMap<WindowId, SessionId>,
-    recent: Vec<PathBuf>,
+    recent: Vec<RecentVault>,
     /// Last non-fatal VCS failure raised while releasing a session (REQ-OFF-1 / D186).
     last_vcs_error: Option<VcsError>,
     next_session: u64,
@@ -25,12 +25,76 @@ fn recent_file(state_dir: &Path) -> PathBuf {
     state_dir.join("recent.txt")
 }
 
+/// `YYYY-MM-DDTHH:MM:SS`, the stamp in front of a `recent.txt` line (D251).
+fn format_stamp(t: &regolith_markdown_vault_core::CivilDateTime) -> String {
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+        t.date.year, t.date.month, t.date.day, t.hour, t.minute, t.second
+    )
+}
+
+/// The stamp at the start of a line, when the line has one: exactly 19 characters in the
+/// [`format_stamp`] form with in-range fields. Anything else is not a stamp.
+fn parse_stamp(s: &str) -> Option<regolith_markdown_vault_core::CivilDateTime> {
+    let b = s.as_bytes();
+    if b.len() != 19
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || b[10] != b'T'
+        || b[13] != b':'
+        || b[16] != b':'
+    {
+        return None;
+    }
+    let digits = |r: std::ops::Range<usize>| -> Option<&str> {
+        let part = s.get(r)?;
+        part.bytes().all(|c| c.is_ascii_digit()).then_some(part)
+    };
+    let year = digits(0..4)?.parse::<i32>().ok()?;
+    let month = digits(5..7)?.parse::<u8>().ok()?;
+    let day = digits(8..10)?.parse::<u8>().ok()?;
+    let hour = digits(11..13)?.parse::<u8>().ok()?;
+    let minute = digits(14..16)?.parse::<u8>().ok()?;
+    let second = digits(17..19)?.parse::<u8>().ok()?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour >= 24
+        || minute >= 60
+        || second >= 60
+    {
+        return None;
+    }
+    Some(regolith_markdown_vault_core::CivilDateTime {
+        date: regolith_markdown_vault_core::CivilDate { year, month, day },
+        hour,
+        minute,
+        second,
+    })
+}
+
+/// One `recent.txt` line: `<stamp>\t<path>`, or a bare path from before dates were kept (D251).
+fn parse_recent_line(line: &str) -> RecentVault {
+    if let (Some(stamp), Some(rest)) = (line.get(..19), line.get(19..))
+        && let Some(path) = rest.strip_prefix('\t')
+        && let Some(last_opened) = parse_stamp(stamp)
+    {
+        return RecentVault {
+            root: PathBuf::from(path),
+            last_opened: Some(last_opened),
+        };
+    }
+    RecentVault {
+        root: PathBuf::from(line),
+        last_opened: None,
+    }
+}
+
 pub(crate) fn create(options: WorkspaceOptions) -> Result<Box<dyn Workspace>, WorkspaceError> {
-    let recent: Vec<PathBuf> = std::fs::read_to_string(recent_file(&options.state_dir))
+    let recent: Vec<RecentVault> = std::fs::read_to_string(recent_file(&options.state_dir))
         .map(|t| {
             t.lines()
                 .filter(|l| !l.is_empty())
-                .map(PathBuf::from)
+                .map(parse_recent_line)
                 .collect()
         })
         .unwrap_or_default();
@@ -67,15 +131,24 @@ impl WorkspaceImpl {
         let text: String = self
             .recent
             .iter()
-            .map(|p| format!("{}\n", p.to_string_lossy()))
+            .map(|r| match &r.last_opened {
+                Some(t) => format!("{}\t{}\n", format_stamp(t), r.root.to_string_lossy()),
+                None => format!("{}\n", r.root.to_string_lossy()),
+            })
             .collect();
         std::fs::write(recent_file(&self.options.state_dir), text)
             .map_err(|e| WorkspaceError::Io(e.to_string()))
     }
 
     fn touch_recent(&mut self, root: &Path) {
-        self.recent.retain(|p| p != root);
-        self.recent.insert(0, root.to_path_buf());
+        self.recent.retain(|r| r.root != root);
+        self.recent.insert(
+            0,
+            RecentVault {
+                root: root.to_path_buf(),
+                last_opened: Some(self.options.clock.now()),
+            },
+        );
         self.recent.truncate(RECENT_MAX);
         let _ = self.save_recent();
     }
@@ -295,7 +368,7 @@ impl Workspace for WorkspaceImpl {
             None => self
                 .recent
                 .first()
-                .cloned()
+                .map(|r| r.root.clone())
                 .ok_or_else(|| WorkspaceError::Unknown("no vault to open".to_string()))?,
         };
         let canonical = local_canonical_root(&root)?;
@@ -367,6 +440,10 @@ impl Workspace for WorkspaceImpl {
     }
 
     fn recent_vaults(&self) -> Vec<PathBuf> {
+        self.recent.iter().map(|r| r.root.clone()).collect()
+    }
+
+    fn recent_vault_entries(&self) -> Vec<RecentVault> {
         self.recent.clone()
     }
 
@@ -380,7 +457,8 @@ impl Workspace for WorkspaceImpl {
             // original spelling. A policy refusal above never falls back to raw filesystem access.
             Err(_) => root.to_path_buf(),
         };
-        self.recent.retain(|p| p != &canonical && p != root);
+        self.recent
+            .retain(|r| r.root != canonical && r.root != root);
         self.save_recent()
     }
 }
@@ -395,5 +473,32 @@ mod tests {
         assert!(forbidden_template_folder("./.obsidian"));
         assert!(!forbidden_template_folder(".regolith/templates"));
         assert!(!forbidden_template_folder("Templates"));
+    }
+
+    #[test]
+    fn recent_lines_read_both_forms_and_reject_bad_stamps() {
+        let dated = parse_recent_line("2026-10-15T09:30:05\t/home/u/notes");
+        assert_eq!(dated.root, PathBuf::from("/home/u/notes"));
+        let t = dated.last_opened.expect("a stamp");
+        assert_eq!((t.date.year, t.date.month, t.date.day), (2026, 10, 15));
+        assert_eq!((t.hour, t.minute, t.second), (9, 30, 5));
+        assert_eq!(format_stamp(&t), "2026-10-15T09:30:05");
+        let bare = parse_recent_line("/home/u/old vault");
+        assert_eq!(bare.root, PathBuf::from("/home/u/old vault"));
+        assert_eq!(bare.last_opened, None);
+        // Out-of-range fields or a missing tab make the whole line a path.
+        for line in [
+            "2026-13-15T09:30:05\t/x",
+            "2026-10-00T09:30:05\t/x",
+            "2026-10-15T24:30:05\t/x",
+            "2026-10-15T09:60:05\t/x",
+            "2026-10-15T09:30:60\t/x",
+            "2026-10-15T09:30:05 /x",
+            "2026-1a-15T09:30:05\t/x",
+        ] {
+            let r = parse_recent_line(line);
+            assert_eq!(r.last_opened, None, "{line}");
+            assert_eq!(r.root, PathBuf::from(line), "{line}");
+        }
     }
 }

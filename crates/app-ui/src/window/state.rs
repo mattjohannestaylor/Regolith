@@ -57,8 +57,11 @@ pub(super) const SPLIT_CHROME_PX: f32 = 120.0;
 pub struct LaunchOptions {
     /// Where this run's log goes; `None` means [`default_log_dir`].
     pub log_dir: Option<PathBuf>,
-    /// The folder that is the vault.
-    pub vault_root: PathBuf,
+    /// The folder that is the vault, or `None` for the vault picker (D250).
+    pub vault_root: Option<PathBuf>,
+    /// A note to make the active tab once the vault is open (D250): an absolute path, normally inside
+    /// the vault. A note outside the vault is logged as an error and ignored.
+    pub open_note: Option<PathBuf>,
     /// Kept for the launch flags: D213 makes every run dark, so this is always true in practice.
     pub dark: bool,
     /// `--dark` was given on the command line: accepted as a no-op now that D213 makes the app dark only.
@@ -66,6 +69,16 @@ pub struct LaunchOptions {
     /// A fixed appearance for a capture: ignore the user's saved theme file so a screenshot is the
     /// same on every machine. `None` for the real window.
     pub theme_override: Option<ThemeMode>,
+}
+
+/// The vault picker (D251): shown while the window has no vault, or over a vault after Switch vault.
+#[derive(Clone, Debug, Default)]
+pub(super) struct PickerState {
+    /// The selected recent row.
+    pub(super) selected: usize,
+    /// Switch mode: the name of the vault the window still shows, restored by Back. `None` when the
+    /// window has no vault.
+    pub(super) back_to: Option<String>,
 }
 
 /// Which dated note the Note menu or a key opens (D151, item 11).
@@ -196,6 +209,25 @@ impl Drop for FormatTooltip {
             .unwrap_or_else(|| "the pointer never left the button".to_string());
         self.log
             .event("perf", &format!("tooltip hide {}: {hidden}", self.id));
+    }
+}
+
+/// A 16-grid icon from `icons.rs` drawn at `size` in `colour`; its text stand-in when the icon is
+/// glyph-only or unknown.
+pub(super) fn icon_element(name: &str, colour: u32, size: f32) -> AnyElement {
+    match crate::icons::icon_svg(name, colour) {
+        Some(data) if !crate::icons::is_glyph_only(name) => svg()
+            .data(data.as_bytes())
+            .w(px(size))
+            .h(px(size))
+            .flex_none()
+            // GPUI tints an svg with the text colour, not the stroke in its data.
+            .text_color(rgb(colour))
+            .into_any_element(),
+        _ => div()
+            .text_color(rgb(colour))
+            .child(crate::icons::icon(name).map_or("", |i| i.glyph))
+            .into_any_element(),
     }
 }
 

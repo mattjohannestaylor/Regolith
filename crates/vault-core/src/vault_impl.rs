@@ -47,6 +47,10 @@ pub(crate) struct VaultImpl {
     known: BTreeMap<String, (u64, i128)>,
     /// Aliases per note, cached by (size, mtime).
     aliases: Mutex<HashMap<String, AliasEntry>>,
+    /// The globs read from `.regolithignore` (D252), and the (size, mtime) they were read at, so a
+    /// change to the file is picked up by the next scan.
+    file_globs: Vec<String>,
+    file_globs_stamp: Option<(u64, i128)>,
 }
 
 impl VaultImpl {
@@ -76,7 +80,10 @@ impl VaultImpl {
             fs,
             known: BTreeMap::new(),
             aliases: Mutex::new(HashMap::new()),
+            file_globs: Vec::new(),
+            file_globs_stamp: None,
         };
+        vault.reload_ignore_file();
         vault.known = vault.scan_files()?;
         Ok(vault)
     }
@@ -90,7 +97,31 @@ impl VaultImpl {
     }
 
     fn ignored(&self, path: &str) -> bool {
-        default_ignored(path) || user_ignored(&self.options.ignore_globs, path)
+        default_ignored(path)
+            || user_ignored(&self.options.ignore_globs, path)
+            || user_ignored(&self.file_globs, path)
+    }
+
+    /// Read `.regolithignore` again when its size or time changed (D252). Returns whether the
+    /// globs changed.
+    fn reload_ignore_file(&mut self) -> bool {
+        let file = self.root.join(crate::IGNORE_FILE);
+        let stamp = self.fs.metadata(&file).ok().map(|m| (m.size, m.mtime_ns));
+        if stamp == self.file_globs_stamp {
+            return false;
+        }
+        self.file_globs_stamp = stamp;
+        let globs = match stamp {
+            Some(_) => self
+                .fs
+                .read(&file)
+                .map(|b| crate::parse_ignore_file(&String::from_utf8_lossy(&b)))
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let changed = globs != self.file_globs;
+        self.file_globs = globs;
+        changed
     }
 
     /// Walk the vault: every non-ignored file and folder, sorted by path.
@@ -468,6 +499,7 @@ impl Vault for VaultImpl {
     }
 
     fn poll_events(&mut self) -> Vec<VaultEvent> {
+        self.reload_ignore_file();
         let Ok(fresh) = self.scan_files() else {
             return Vec::new();
         };

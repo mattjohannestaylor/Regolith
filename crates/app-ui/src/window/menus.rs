@@ -121,6 +121,7 @@ impl RootView {
                     ("menu.open_vault", |t, w, c| t.choose_vault(true, w, c)),
                     ("menu.new_vault", |t, w, c| t.create_vault(w, c)),
                     ("menu.close_vault", |t, w, c| t.close_vault(w, c)),
+                    ("menu.switch_vault", |t, _, c| t.switch_vault(c)),
                 ],
             ),
             (
@@ -305,10 +306,16 @@ impl RootView {
             .border_1()
             .border_color(rgb(p.border))
             .bg(rgb(p.surface));
+        // D251: while the picker shows, only the rows that choose a vault do anything.
+        let picker = self.picker_active();
         for (key, (label_id, action)) in items.iter().enumerate() {
+            if open == MenuId::Vault && *label_id == "menu.switch_vault" {
+                column = self.recent_menu_block(column, cx);
+            }
             let text = self.msg(label_id);
             let label_id = *label_id;
             let a = *action;
+            let disabled = picker && !matches!(label_id, "menu.open_vault" | "menu.new_vault");
             // Destructive rows are the error colour, so a menu is readable at a glance.
             let danger = label_id == "menu.move_to_trash";
             column = column.child(
@@ -318,10 +325,18 @@ impl RootView {
                     .aria_label(text.clone())
                     .px(px(10.))
                     .py(px(5.))
-                    .cursor_pointer()
                     .text_color(rgb(if danger { p.error } else { p.text }))
-                    .hover(move |h| h.bg(rgb(if danger { p.selection } else { p.border })))
+                    .when(disabled, |row| row.opacity(0.4))
+                    .when(!disabled, |row| {
+                        row.cursor_pointer()
+                            .hover(move |h| h.bg(rgb(if danger { p.selection } else { p.border })))
+                    })
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        if disabled {
+                            this.log
+                                .event("click", &format!("click ignored disabled {label_id}"));
+                            return;
+                        }
                         // The catalog id is stable across wording changes; tests assert it.
                         this.log.event("click", &format!("menu item {label_id}"));
                         this.open_menu = None;
@@ -331,5 +346,80 @@ impl RootView {
             );
         }
         Some(column.into_any_element())
+    }
+
+    /// The Vault menu's Recent block (D251): a separator, the caption and up to ten recent vaults
+    /// other than this window's, without folders that are gone, then a separator. The rows are not
+    /// in `menu_definitions`: they change with the list, so they are not commands.
+    fn recent_menu_block(
+        &self,
+        mut column: gpui::Stateful<Div>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let p = self.palette;
+        let m = self.metrics;
+        let separator = || {
+            div()
+                .my(px(4.))
+                .h(px(1.))
+                .bg(rgb(mix(p.border, p.background, 0.55)))
+        };
+        column = column.child(separator()).child(
+            div()
+                .px(px(10.))
+                .pt(px(2.))
+                .text_size(px(m.type_scale[0]))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(p.muted))
+                .child(self.msg("menu.recent_caption").to_uppercase()),
+        );
+        for (k, row) in self
+            .recent_rows(true, true)
+            .into_iter()
+            .take(10)
+            .enumerate()
+        {
+            let root = row.root.clone();
+            column = column.child(
+                div()
+                    .id(("vault-recent-row", k))
+                    .role(Role::MenuItem)
+                    .aria_label(row.name.clone())
+                    .px(px(10.))
+                    .py(px(5.))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.))
+                    .cursor_pointer()
+                    .hover(move |h| h.bg(rgb(p.border)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.log
+                            .event("click", &format!("menu item vault.recent {k}"));
+                        this.open_menu = None;
+                        this.open_vault_at(root.clone(), true, window, cx);
+                    }))
+                    .child(div().flex_none().child(row.name))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .max_w(px(220.))
+                            .text_size(px(m.type_scale[0]))
+                            .text_color(rgb(p.muted))
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(row.path),
+                    )
+                    .children(row.opened.map(|opened| {
+                        div()
+                            .flex_none()
+                            .text_size(px(m.type_scale[0]))
+                            .text_color(rgb(p.muted))
+                            .child(opened)
+                    })),
+            );
+        }
+        column.child(separator())
     }
 }

@@ -6,6 +6,59 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D250 (owner, 2026-12-05, ticket VAULT-1, VAULT-6, REL-1): start-up never opens the
+  current folder by accident.
+  - **Resolution**: `regolith FOLDER` opens that folder (`.` still means the current one); with no
+    argument the window reopens the newest entry of `recent.txt` that is still a local directory,
+    otherwise it shows the vault picker (D251) and scans nothing. `main.rs` no longer falls back to
+    `current_dir()`, so a KDE menu launch (cwd `$HOME`) no longer indexes the home folder.
+  - **File argument** (`launch_target`, `vault_for_file` in `crates/app`): `regolith notes/x.md`
+    walks up from the file's folder to the first folder holding `.regolith/` or `.obsidian/`, only
+    strictly below `$HOME` (and stopping before `/` outside it); otherwise the file's own folder is
+    the vault. Locality is checked on the argument before any filesystem access (REQ-OFF-1), and the
+    note opens as the active tab (`launch    tab opened <path>`).
+  - **Wire format**: `LaunchRequest` gains `note`; requests are three lines (`new_window`, `vault`,
+    `note`). Two-line requests from an older client still decode; four lines are refused. A second
+    plain `regolith` brings a window forward and never opens a recent vault behind the user's back;
+    `--new-window` opens a picker window.
+  - **Fix found on the way**: switching a window to another vault (`adopt_session`) never restarted
+    the OS file watcher, so the window kept watching the old vault. The watcher and block settings
+    are now one method, `start_vault_services`, called on every open.
+  - **Tests**: `crates/app/tests/file_argument.rs` (5), the instance codec tests (2-, 3-, 4-line),
+    XTEST `file-arg`, `picker-empty`, `picker-recent`.
+
+- Decision D251 (owner, 2026-12-05, ticket VAULT-2…5, TB-6; the owner asked for the last-opened date):
+  the vault picker and recent vaults.
+  - **Storage**: `recent.txt` lines are `YYYY-MM-DDTHH:MM:SS<TAB><path>`, stamped by the workspace
+    clock; a bare-path line (every file written before this) still loads with no date.
+    `Workspace::recent_vault_entries()` returns `RecentVault { root, last_opened }`;
+    `recent_vaults()` is unchanged. Labels read `Today 14:32`, `Yesterday 09:05` or `2026-11-28`
+    (`crates/app-ui/src/recents.rs`).
+  - **Picker** (`window/picker.rs`): a 560 px column at 12% of the height — logo, Open folder as
+    vault… (primary), Create new vault…, then Recent vaults (name, middle-elided path, date; a gone
+    folder reads "· not found" and only says so when clicked; Remove from list on hover or
+    selection). Up/Down/Enter/Delete/Escape work. While it shows, the window draws only the menu
+    bar, the picker and a status line; every menu row except Open vault and New vault is drawn
+    disabled and logs `click ignored disabled <id>`. Close vault now shows the picker.
+  - **Spec deviation (rule 8)**: the plan asked Close vault not to add a tab. The window's editor
+    accessors require one, so one placeholder tab stays behind the picker; the picker's root draws
+    nothing of it and wires no editor or tab command, so it cannot be typed into or saved.
+  - **Vault menu**: Open vault, New vault, Close vault, then a Recent block (up to ten other vaults
+    that still exist, with path and date; `menu item vault.recent <n>`), then **Switch vault…**,
+    which shows the picker over the open vault with a "← Back to <vault>" button.
+  - **Window**: the file panel header shows the vault's name (VAULT-4). Settings' "Vault" section
+    has Open another vault…, Reveal in file manager, Remove from recents, and the log path with its
+    own Reveal (`xdg-open`; `REGOLITH_OPENER` replaces it in the XTEST harness).
+  - **Tests**: `req_vault_recent_1/2/3` (workspace), the stamp parser unit test, `recents.rs` unit
+    tests (today, yesterday, month and year boundaries), XTEST `picker-choose`, `picker-portal`,
+    `vault-recent-menu`, `vault-switch`, `settings-vault`, with eleven new `CONTROL_CLICKS`.
+
+- Decision D252 (plan, ticket VAULT-7): a `.regolithignore` at the vault root adds globs (one per
+  line, `#` comments, blank lines skipped) to the vault's ignore list. The vault re-reads it when its
+  size or time changes, on the next poll; the index walk reads it on every walk. The built-in
+  defaults are unchanged (`target/` is deliberately not a default). Tests
+  `req_vlt_ignore_1_regolithignore_hides_matching_paths`, `req_vlt_ignore_2_comments_and_blank_lines_are_skipped`.
+
 - Decision D249 (agent, 2026-12-05: the owner chose named anchors over re-measuring every
   coordinate; ticket QA-3): the XTEST driver addresses the screen by name.
   - **The table**: `ANCHORS` at the top of `scripts/x11_capture.py` maps 298 names to points at

@@ -38,6 +38,10 @@ pub struct FsSource {
 
 impl IndexSource for FsSource {
     fn files(&self) -> Result<Vec<SourceFile>, IndexError> {
+        // D252: the vault's `.regolithignore` is read on every walk, so an edit to it applies
+        // to the next reconcile without reopening the vault.
+        let mut globs = self.globs.clone();
+        globs.extend(regolith_markdown_vault_core::ignore_file_globs(&self.root));
         let mut out = Vec::new();
         let mut stack: Vec<String> = vec![String::new()];
         while let Some(dir) = stack.pop() {
@@ -61,7 +65,7 @@ impl IndexSource for FsSource {
                 } else {
                     format!("{dir}/{name}")
                 };
-                if path_is_ignored(&rel, &self.globs) {
+                if path_is_ignored(&rel, &globs) {
                     continue;
                 }
                 let Ok(meta) = std::fs::metadata(entry.path()) else {

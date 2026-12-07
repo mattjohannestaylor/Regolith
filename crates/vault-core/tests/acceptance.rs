@@ -548,6 +548,60 @@ fn req_vlt_9_default_ignores_and_user_globs() {
 }
 
 #[test]
+fn req_vlt_ignore_1_regolithignore_hides_matching_paths() {
+    let (dir, mut vault) = vault_with(&[
+        (".regolithignore", "build/**\n*.tmp.md\n"),
+        ("a.md", "a\n"),
+        ("build/out.md", "generated\n"),
+        ("notes/scratch.tmp.md", "scratch\n"),
+        ("notes/kept.md", "kept\n"),
+    ]);
+    let listed = paths(&vault.list().expect("list"));
+    for visible in ["a.md", "notes/kept.md"] {
+        assert!(
+            listed.contains(&visible.to_string()),
+            "{visible}: {listed:?}"
+        );
+    }
+    for hidden in ["build/out.md", "notes/scratch.tmp.md"] {
+        assert!(
+            !listed.contains(&hidden.to_string()),
+            "{hidden}: {listed:?}"
+        );
+        assert!(vault.is_ignored(&vp(hidden)), "{hidden}");
+    }
+    // An edit to the file applies on the next poll: `build/` comes back, `drafts/` goes.
+    dir.write("drafts/d.md", b"draft\n").expect("write a draft");
+    dir.write(".regolithignore", b"drafts/**\n")
+        .expect("rewrite the ignore file");
+    let _ = vault.poll_events();
+    let listed = paths(&vault.list().expect("list"));
+    assert!(listed.contains(&"build/out.md".to_string()), "{listed:?}");
+    assert!(!listed.contains(&"drafts/d.md".to_string()), "{listed:?}");
+}
+
+#[test]
+fn req_vlt_ignore_2_comments_and_blank_lines_are_skipped() {
+    assert_eq!(
+        regolith_markdown_vault_core::parse_ignore_file(
+            "# generated output\n\n  build/**  \n#not-a-glob/**\n\t\nlogs/*.md\n"
+        ),
+        vec!["build/**".to_string(), "logs/*.md".to_string()]
+    );
+    let (_dir, vault) = vault_with(&[
+        (".regolithignore", "# keep everything but logs\n\nlogs/**\n"),
+        ("#notes/a.md", "hash folder\n"),
+        ("logs/x.md", "log\n"),
+    ]);
+    let listed = paths(&vault.list().expect("list"));
+    assert!(
+        listed.contains(&"#notes/a.md".to_string()),
+        "a comment is not a glob: {listed:?}"
+    );
+    assert!(!listed.contains(&"logs/x.md".to_string()), "{listed:?}");
+}
+
+#[test]
 fn req_vlt_11_sync_conflict_copies_are_recognized_and_never_merged() {
     let files = [
         ("Note.md", "mine\n"),
