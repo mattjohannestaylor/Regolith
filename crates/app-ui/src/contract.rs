@@ -66,22 +66,44 @@ pub const FORMAT_GROUPS: &[FormatGroup] = &[
         label_key: "format.group.lists",
     },
     FormatGroup {
-        id: "table",
-        label_key: "format.group.table",
-    },
-    FormatGroup {
         id: "blocks",
         label_key: "format.group.blocks",
     },
+    FormatGroup {
+        id: "table",
+        label_key: "format.group.table",
+    },
 ];
 
-/// The button box in the formatting toolbar: 20% larger than the 18 px box it replaced (D223).
-pub const FORMAT_BUTTON_SIZE: f32 = 21.6;
-/// The vector icon inside [`FORMAT_BUTTON_SIZE`], 20% larger than the 13 px one it replaced.
-pub const FORMAT_ICON_SIZE: f32 = 15.6;
-/// The small group label's line box, in pixels. Kept tiny so the bar's total height does not move
-/// the panes below it (the XTEST scenarios click those pixels by number).
-pub const FORMAT_GROUP_LABEL_SIZE: f32 = 7.0;
+/// The button box in the formatting toolbar: the component set's `Md` button (D256, superseding
+/// D223's 21.6 px box at the owner's request, ticket TB-2).
+pub const FORMAT_BUTTON_SIZE: f32 = 26.0;
+/// The vector icon inside [`FORMAT_BUTTON_SIZE`] (D256).
+pub const FORMAT_ICON_SIZE: f32 = 16.0;
+/// The group label: the ToolbarLabel role, 11 px, centred over its group (D256, TB-1). The named
+/// anchors (D249) make the taller bar safe for the real-window scenarios.
+pub const FORMAT_GROUP_LABEL_SIZE: f32 = 11.0;
+/// The bar: 4 px padding, a 12 px label line, 2 px, a 26 px button, 4 px padding (D256).
+pub const FORMAT_BAR_HEIGHT: f32 = 48.0;
+
+/// Which toolbar groups move into the `»` overflow menu (D256, TB-4). `widths` are the groups in
+/// drawing order with their drawn width (separators included); `bar` is the room for them. Whole
+/// groups move, from the right, in the order blocks, lists, text, until the rest fits. History,
+/// the heading dropdown and an active table group never move. The result is in the order moved.
+pub fn overflow_groups<'a>(widths: &[(&'a str, f32)], bar: f32) -> Vec<&'a str> {
+    let mut total: f32 = widths.iter().map(|(_, w)| w).sum();
+    let mut moved = Vec::new();
+    for candidate in ["blocks", "lists", "text"] {
+        if total <= bar {
+            break;
+        }
+        if let Some((name, w)) = widths.iter().find(|(n, _)| *n == candidate) {
+            total -= w;
+            moved.push(*name);
+        }
+    }
+    moved
+}
 
 /// The groups in the order they are drawn.
 pub fn format_groups() -> &'static [FormatGroup] {
@@ -145,21 +167,9 @@ pub const FORMAT_BUTTONS: &[FormatButton] = &[
         group: "text",
     },
     FormatButton {
-        id: "format.fence",
-        icon: "fence",
-        label_key: "format.fence",
-        group: "text",
-    },
-    FormatButton {
         id: "format.math",
         icon: "math",
         label_key: "format.math",
-        group: "text",
-    },
-    FormatButton {
-        id: "format.math_block",
-        icon: "math-block",
-        label_key: "format.math_block",
         group: "text",
     },
     FormatButton {
@@ -185,6 +195,12 @@ pub const FORMAT_BUTTONS: &[FormatButton] = &[
         icon: "footnote",
         label_key: "format.footnote",
         group: "text",
+    },
+    FormatButton {
+        id: "format.paragraph",
+        icon: "paragraph",
+        label_key: "format.paragraph",
+        group: "headings",
     },
     FormatButton {
         id: "format.h1",
@@ -223,12 +239,6 @@ pub const FORMAT_BUTTONS: &[FormatButton] = &[
         group: "headings",
     },
     FormatButton {
-        id: "format.paragraph",
-        icon: "paragraph",
-        label_key: "format.paragraph",
-        group: "headings",
-    },
-    FormatButton {
         id: "format.bullet",
         icon: "bullet",
         label_key: "format.bullet",
@@ -259,12 +269,6 @@ pub const FORMAT_BUTTONS: &[FormatButton] = &[
         group: "lists",
     },
     FormatButton {
-        id: "format.divider",
-        icon: "divider",
-        label_key: "format.divider",
-        group: "lists",
-    },
-    FormatButton {
         id: "format.indent",
         icon: "indent",
         label_key: "format.indent",
@@ -277,10 +281,64 @@ pub const FORMAT_BUTTONS: &[FormatButton] = &[
         group: "lists",
     },
     FormatButton {
+        id: "format.fence",
+        icon: "fence",
+        label_key: "format.fence",
+        group: "blocks",
+    },
+    FormatButton {
+        id: "format.math_block",
+        icon: "math-block",
+        label_key: "format.math_block",
+        group: "blocks",
+    },
+    FormatButton {
+        id: "format.divider",
+        icon: "divider",
+        label_key: "format.divider",
+        group: "blocks",
+    },
+    FormatButton {
         id: "format.table",
         icon: "table",
         label_key: "format.table",
-        group: "table",
+        group: "blocks",
+    },
+    FormatButton {
+        id: "format.convert_table",
+        icon: "convert-table",
+        label_key: "format.convert_table",
+        group: "blocks",
+    },
+    FormatButton {
+        id: "block.chart",
+        icon: "chart",
+        label_key: "block.chart",
+        group: "blocks",
+    },
+    FormatButton {
+        id: "block.query",
+        icon: "query",
+        label_key: "block.query",
+        group: "blocks",
+    },
+    FormatButton {
+        id: "block.svg",
+        icon: "vector",
+        label_key: "block.svg",
+        group: "blocks",
+    },
+    FormatButton {
+        id: "block.html",
+        icon: "html",
+        label_key: "block.html",
+        group: "blocks",
+    },
+    FormatButton {
+        id: "format.date",
+        icon: "date",
+        label_key: "format.date",
+        group: "blocks",
     },
     FormatButton {
         id: "format.table_row_above",
@@ -316,12 +374,6 @@ pub const FORMAT_BUTTONS: &[FormatButton] = &[
         id: "format.table_delete_col",
         icon: "delete-col",
         label_key: "format.table_delete_col",
-        group: "table",
-    },
-    FormatButton {
-        id: "format.convert_table",
-        icon: "convert-table",
-        label_key: "format.convert_table",
         group: "table",
     },
     FormatButton {
@@ -389,36 +441,6 @@ pub const FORMAT_BUTTONS: &[FormatButton] = &[
         icon: "table-format",
         label_key: "format.table_format",
         group: "table",
-    },
-    FormatButton {
-        id: "block.chart",
-        icon: "chart",
-        label_key: "block.chart",
-        group: "blocks",
-    },
-    FormatButton {
-        id: "block.query",
-        icon: "query",
-        label_key: "block.query",
-        group: "blocks",
-    },
-    FormatButton {
-        id: "block.svg",
-        icon: "vector",
-        label_key: "block.svg",
-        group: "blocks",
-    },
-    FormatButton {
-        id: "block.html",
-        icon: "html",
-        label_key: "block.html",
-        group: "blocks",
-    },
-    FormatButton {
-        id: "format.date",
-        icon: "date",
-        label_key: "format.date",
-        group: "blocks",
     },
 ];
 

@@ -276,7 +276,7 @@ impl EditorState {
 
     /// Whether the caret is currently inside an editable table cell (not the
     /// separator) — so Tab navigates cells instead of indenting.
-    pub(crate) fn caret_in_table(&self) -> bool {
+    pub fn caret_in_table(&self) -> bool {
         let (row, _) = self.row_col(self.cursor_offset());
         self.table_rows
             .get(row)

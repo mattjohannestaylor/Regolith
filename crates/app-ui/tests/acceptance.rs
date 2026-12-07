@@ -180,9 +180,11 @@ fn req_cmd_2_the_toolbar_groups_have_labels_and_a_twenty_percent_larger_box() {
         FORMAT_BUTTON_SIZE, FORMAT_ICON_SIZE, ICONS, english_catalog, format_buttons, format_groups,
     };
 
-    // 18 px -> 21.6 px, and 13 px -> 15.6 px: the owner asked for 20% larger boxes (D223).
-    assert!((FORMAT_BUTTON_SIZE - 18.0 * 1.2).abs() < 0.01);
-    assert!((FORMAT_ICON_SIZE - 13.0 * 1.2).abs() < 0.01);
+    // D256 (owner decision 4, ticket TB-2) supersedes D223's 21.6 px box and 15.6 px icon: the
+    // buttons are the component set's 26 px `Md` button with a 16 px icon. Still larger than the
+    // 18 px box D223 grew from.
+    assert!((FORMAT_BUTTON_SIZE - 26.0).abs() < 0.01);
+    assert!((FORMAT_ICON_SIZE - 16.0).abs() < 0.01);
 
     let buttons = format_buttons();
     let groups = format_groups();
@@ -3848,24 +3850,41 @@ fn req_cmd_2_the_formatting_key_toggles_a_bar_the_window_actually_draws() {
 
 #[test]
 fn req_vis_4_the_formatting_row_is_one_compact_row_with_hover_labels() {
-    let render = fn_body(&window_source(), "formatting_bar");
+    // D255/D256: the row is built by `formatting_bar`, each button by `format_button` through the
+    // component set's `button`, whose icons are `icon_element`. The four requirements are checked
+    // along that chain (the test used to read them all from `formatting_bar`'s own body).
+    let source = window_source();
+    let render = fn_body(&source, "formatting_bar");
     assert!(
         render.contains("format_buttons()"),
         "the drawn row is driven by the tested button model"
     );
     assert!(!render.contains("flex_wrap"), "the buttons stay on one row");
     assert!(
-        render.contains(".tooltip("),
+        render.contains("self.format_button("),
+        "every model button is drawn by format_button"
+    );
+    let button = fn_body(&source, "format_button");
+    assert!(
+        button.contains(".tip(self.msg(b.label_key))"),
         "every icon has a mouseover label"
     );
-    // rustfmt may split the chained call across lines, so compare without whitespace.
-    let compact: String = render.chars().filter(|c| !c.is_whitespace()).collect();
     assert!(
-        compact.contains("svg().data("),
+        fn_body(&source, "button").contains(".tooltip("),
+        "the component shows that label as a tooltip"
+    );
+    // rustfmt may split the chained call across lines, so compare without whitespace.
+    let icon: String = fn_body(&source, "icon_element")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    assert!(
+        button.contains("Content::Icon(b.icon)") && icon.contains("svg().data("),
         "buttons draw vector icons, not raster images"
     );
     assert!(
-        !render.contains("self.msg(id)") && !render.contains(".child(label)"),
+        !button.contains("self.msg(b.label_key))\n")
+            && !button.contains("Content::Label(self.msg("),
         "buttons show symbols, not full text labels"
     );
 }

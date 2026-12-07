@@ -49,17 +49,17 @@ class X11CaptureTests(unittest.TestCase):
 
     def test_anchored_steps_resolve_to_the_named_point(self):
         # D249: @NAME is ANCHORS[NAME]; ~DX,DY is a signed offset; drag takes two endpoints.
-        self.assertEqual(x.parse_action("click:@tb.bold=bold"), ("click", "bold", 90, 127))
+        self.assertEqual(x.parse_action("click:@tb.bold=bold"), ("click", "bold", 120, 84))
         self.assertEqual(x.parse_action("clickright:@tb.bold=bold-right"),
-                         ("clickright", "bold-right", 90, 127))
+                         ("clickright", "bold-right", 120, 84))
         self.assertEqual(x.parse_action("click:@tb.bold~-5,3=bold-off"),
-                         ("click", "bold-off", 85, 130))
+                         ("click", "bold-off", 115, 87))
         self.assertEqual(x.parse_action("wheel:@tb.bold,4=wheeled"),
-                         ("wheel", "wheeled", 90, 127, 4))
+                         ("wheel", "wheeled", 120, 84, 4))
         self.assertEqual(x.parse_action("drag:@tb.bold>@tb.italic=range"),
-                         ("drag", "range", 90, 127, 113, 127))
+                         ("drag", "range", 120, 84, 148, 84))
         self.assertEqual(x.parse_action("drag:@tb.bold~1,2>@tb.italic~-3,4=range-off"),
-                         ("drag", "range-off", 91, 129, 110, 131))
+                         ("drag", "range-off", 121, 86, 145, 88))
 
     def test_an_unknown_anchor_fails_at_parse_time(self):
         with self.assertRaises(ValueError) as caught:

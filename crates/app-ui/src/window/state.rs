@@ -49,6 +49,9 @@ pub(super) const SIDE_PANELS_PX: f32 = 520.0;
 /// One side panel's fixed width (D254): the file tree on the left, the outline/sidebar on the right.
 /// No resizing in this release.
 pub(super) const SIDE_PANEL_PX: f32 = SIDE_PANELS_PX / 2.0;
+/// The heading dropdown's width in the toolbar's overflow sum (D256): `H6` or `¶ Paragraph` plus
+/// its chevron at the Md button's padding.
+pub(super) const HEADING_MENU_WIDTH: f32 = 130.0;
 /// The height of the tab bar, and how far past it (or past the window's edge) a dragged tab must go to leave the
 /// window (REQ-WIN-5).
 pub(super) const TAB_BAR_PX: f32 = 36.0;
@@ -294,122 +297,6 @@ pub(super) fn token(theme: &Theme, name: &str) -> u32 {
         .unwrap_or(0x80_80_80)
 }
 
-/// D232: a Settings action drawn by the shared component layer, in the app's own tokens rather than
-/// the library's defaults. The id is the constructor id, which is the element id the control
-/// inventory reports, and the tooltip is the app's measured native one (`InteractiveElement`) because
-/// the kit's own tooltip overlay needs a `gpui_component::Root` this window does not mount.
-#[derive(Clone, Copy)]
-pub(super) struct KitActionStyle {
-    pub(super) palette: Palette,
-    pub(super) pad: (f32, f32),
-    pub(super) radius: f32,
-}
-
-pub(super) fn kit_action_button(
-    id: &'static str,
-    label: String,
-    style: KitActionStyle,
-    cx: &App,
-    on_hover: impl Fn(&bool, &mut Window, &mut App) + 'static,
-    tip: Option<impl Fn(&mut Window, &mut App) -> AnyView + 'static>,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    use gpui_kit::component::button::{
-        Button as KitButton, ButtonCustomVariant, ButtonRounded, ButtonVariants as _,
-    };
-    let (p, pad) = (style.palette, style.pad);
-    let mut button = KitButton::new(id)
-        .label(label)
-        .custom(
-            ButtonCustomVariant::new(cx)
-                .color(rgb(p.border).into())
-                .foreground(rgb(p.text).into())
-                .hover(rgb(p.accent_fill).into())
-                .active(rgb(p.accent_fill).into()),
-        )
-        .rounded(ButtonRounded::Size(px(style.radius)))
-        .px(px(pad.0))
-        .py(px(pad.1))
-        .on_hover(on_hover)
-        .on_click(on_click);
-    // `Button::tooltip` takes text and routes through the kit overlay; this is GPUI's native
-    // tooltip, attached to the button's interactivity (the same seam `div().tooltip` uses).
-    if let Some(tip) = tip {
-        button.interactivity().tooltip(tip);
-    }
-    button
-}
-
-/// D232: a header action (Appearance, Graph, Save) on the shared component layer. `selected` paints
-/// the toggled appearance/graph state; `accent` is the always-filled Save action; the hover tint is
-/// the deeper accent D213 uses so the cream label stays above 7:1.
-pub(super) struct KitHeaderStyle {
-    pub(super) palette: Palette,
-    pub(super) radius: f32,
-}
-
-pub(super) fn kit_header_button(
-    id: &'static str,
-    label: String,
-    selected: bool,
-    accent: bool,
-    style: KitHeaderStyle,
-    cx: &App,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    use gpui_kit::component::button::{
-        Button as KitButton, ButtonCustomVariant, ButtonRounded, ButtonVariants as _,
-    };
-    let p = style.palette;
-    let filled = selected || accent;
-    KitButton::new(id)
-        .label(label)
-        .custom(
-            ButtonCustomVariant::new(cx)
-                .color(rgb(if filled { p.accent } else { p.border }).into())
-                .foreground(rgb(if filled { p.on_accent } else { p.text }).into())
-                .hover(
-                    rgb(if filled {
-                        mix(p.accent, p.background, 0.5)
-                    } else {
-                        p.accent_fill
-                    })
-                    .into(),
-                )
-                .active(rgb(p.accent_fill).into()),
-        )
-        .rounded(ButtonRounded::Size(px(style.radius)))
-        .px(px(10.))
-        .py(px(2.))
-        .on_click(on_click)
-}
-
-/// D232: an exclusive Settings choice drawn by the shared component layer. A kit `Radio` announces
-/// its role and checked state to assistive technology and keeps the label left-aligned at any width;
-/// the app's native tooltip is attached to its interactivity, as on the kit buttons.
-pub(super) fn kit_radio_row(
-    id: impl Into<gpui::ElementId>,
-    label: String,
-    checked: bool,
-    on_hover: impl Fn(&bool, &mut Window, &mut App) + 'static,
-    tip: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    use gpui_kit::component::radio::Radio;
-    let row = Radio::new(id)
-        .label(label)
-        .checked(checked)
-        .whitespace_nowrap()
-        .w(px(240.))
-        .on_hover(on_hover);
-    // The radio's own `on_click` only fires when the checked state changes, so clicking the chosen
-    // row would log nothing; the app applies every click (and the inventory proves each control),
-    // and the checked state still comes from the application on the next render.
-    let mut row = StatefulInteractiveElement::on_click(row, on_click);
-    row.interactivity().tooltip(tip);
-    row
-}
-
 /// D209/A.3, D233: map Regolith's palette and metrics into GPUI Kit's semantic theme, so every kit
 /// component draws in the application's colours, type, radius and motion instead of the library's
 /// defaults. Only the tokens the app actually has are set; the rest keep the kit defaults.
@@ -515,8 +402,7 @@ pub(super) fn logo_size() -> Pixels {
     px(32.)
 }
 
-/// A theme colour at an opacity, for a backdrop or a wash (D254).
-#[allow(dead_code)] // the overlay backdrop and callout washes use it (Phases 7-8, D258-D259)
+/// A theme colour at an opacity, for a scrim or a wash (D254).
 pub(super) fn with_alpha(c: u32, a: f32) -> gpui::Hsla {
     let mut colour: gpui::Hsla = rgb(c).into();
     colour.a = a.clamp(0.0, 1.0);

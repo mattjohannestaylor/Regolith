@@ -528,21 +528,16 @@ impl RootView {
         id: SharedString,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        div()
-            .id(id)
-            .role(Role::Button)
-            .flex_shrink_0()
-            .px(px(6.))
-            .py(px(2.))
-            .border_1()
-            .border_color(rgb(self.palette.border))
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.pdf_edit(op, window, cx);
-            }))
-            .aria_label(label.clone())
-            .child(label)
-            .into_any_element()
+        self.button(
+            id,
+            Content::Label(label.to_string()),
+            Variant::Secondary,
+            Size::Md,
+            ButtonState::default(),
+            act(move |this, window, cx| this.pdf_edit(op, window, cx)),
+            cx,
+        )
+        .into_any_element()
     }
 
     /// The small chevron that opens one group's dropdown (D171).
@@ -552,18 +547,13 @@ impl RootView {
         id: SharedString,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let glyph = icon("chevron-down").map_or("", |i| i.glyph);
-        div()
-            .id(id)
-            .role(Role::Button)
-            .aria_label(self.msg("pdf.more_tools"))
-            .flex_shrink_0()
-            .px(px(5.))
-            .py(px(2.))
-            .border_1()
-            .border_color(rgb(self.palette.border))
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+        self.button(
+            id,
+            Content::Icon("chevron-down"),
+            Variant::Toggle,
+            Size::Md,
+            ButtonState::on(self.pdf_tool_menu == Some(cluster)).tip(self.msg("pdf.more_tools")),
+            act(move |this, _window, cx| {
                 this.log.event("click", &format!("pdf toolbar {cluster:?}"));
                 this.open_menu = None;
                 this.context_menu = None;
@@ -573,9 +563,10 @@ impl RootView {
                     Some(cluster)
                 };
                 cx.notify();
-            }))
-            .child(glyph)
-            .into_any_element()
+            }),
+            cx,
+        )
+        .into_any_element()
     }
 
     /// A row inside a toolbar dropdown. It closes the dropdown before running the command.
@@ -586,21 +577,20 @@ impl RootView {
         id: SharedString,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        div()
-            .id(id)
-            .role(Role::MenuItem)
-            .aria_label(label.clone())
-            .px(px(10.))
-            .py(px(5.))
-            .cursor_pointer()
-            .hover(|h| h.bg(rgb(self.palette.border)))
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+        self.menu_row(
+            id,
+            label.to_string(),
+            None,
+            false,
+            false,
+            act(move |this, window, cx| {
                 this.pdf_tool_menu = None;
                 this.pdf_edit(op, window, cx);
                 cx.notify();
-            }))
-            .child(label)
-            .into_any_element()
+            }),
+            cx,
+        )
+        .into_any_element()
     }
 
     /// Write one value into the open PDF and record what happened (D170).
@@ -1044,6 +1034,293 @@ impl RootView {
             cx,
         ));
 
+        // SURF-6 / D255: the toolbar is built before the pane is borrowed: PAGE (previous, n / N,
+        // next), ZOOM (out, %, in, fit width) and DOCUMENT (find, highlight, outline, rotate,
+        // save a copy), then Close. The file name is the tab's title and is not repeated.
+        let Some((page_summary, zoom_pct, find_open, outline_open, form_inputs)) =
+            self.pdf.as_ref().map(|pane| {
+                (
+                    format_message(
+                        &page_count_label,
+                        &[
+                            ("page", &(pane.view.current_page() + 1).to_string()),
+                            ("total", &pane.view.page_count().to_string()),
+                        ],
+                    ),
+                    format!("{:.0}%", pane.view.zoom() * 100.0),
+                    pane.find_open,
+                    pane.outline_open,
+                    pane.form_inputs.clone(),
+                )
+            })
+        else {
+            return div().into_any_element();
+        };
+        let plain = |this: &Self,
+                     id: &'static str,
+                     label: String,
+                     action: OnClick,
+                     cx: &mut Context<Self>| {
+            this.button(
+                id,
+                Content::Label(label),
+                Variant::Secondary,
+                Size::Md,
+                ButtonState::default(),
+                action,
+                cx,
+            )
+            .into_any_element()
+        };
+        let toggle = |this: &Self,
+                      id: &'static str,
+                      label: String,
+                      on: bool,
+                      action: OnClick,
+                      cx: &mut Context<Self>| {
+            this.button(
+                id,
+                Content::Label(label),
+                Variant::Toggle,
+                Size::Md,
+                ButtonState::on(on),
+                action,
+                cx,
+            )
+            .into_any_element()
+        };
+        let readout = |text: String| {
+            div()
+                .h(px(26.))
+                .px(px(6.))
+                .flex()
+                .items_center()
+                .text_size(TypeRole::Row.size(&self.metrics))
+                .whitespace_nowrap()
+                .child(text)
+                .into_any_element()
+        };
+        let page_group = vec![
+            plain(
+                self,
+                "pdf-page-previous",
+                prev_page_label,
+                act(|this, _window, cx| {
+                    let page = this
+                        .pdf
+                        .as_ref()
+                        .map(|p| p.view.current_page())
+                        .unwrap_or(0);
+                    if page > 0 {
+                        this.pdf_goto_page((page - 1) as u32, cx);
+                        this.log.event("pdf", &format!("previous page {}", page));
+                    }
+                }),
+                cx,
+            ),
+            readout(page_summary),
+            plain(
+                self,
+                "pdf-page-next",
+                next_page_label,
+                act(|this, _window, cx| {
+                    let Some(pane) = this.pdf.as_ref() else {
+                        return;
+                    };
+                    let page = pane.view.current_page();
+                    if page + 1 < pane.view.page_count() {
+                        this.pdf_goto_page((page + 1) as u32, cx);
+                        this.log.event("pdf", &format!("next page {}", page + 2));
+                    }
+                }),
+                cx,
+            ),
+        ];
+        let zoom_group = vec![
+            plain(
+                self,
+                "pdf-zoom-out",
+                zoom_out_label,
+                act(|this, _window, cx| {
+                    if let Some(pane) = this.pdf.as_mut() {
+                        pane.view.zoom_out();
+                        this.log.event(
+                            "pdf",
+                            &format!("zoom out to {:.0}%", pane.view.zoom() * 100.0),
+                        );
+                    }
+                    cx.notify();
+                }),
+                cx,
+            ),
+            readout(zoom_pct),
+            plain(
+                self,
+                "pdf-zoom-in",
+                zoom_in_label,
+                act(|this, _window, cx| {
+                    if let Some(pane) = this.pdf.as_mut() {
+                        pane.view.zoom_in();
+                        this.log.event(
+                            "pdf",
+                            &format!("zoom in to {:.0}%", pane.view.zoom() * 100.0),
+                        );
+                    }
+                    cx.notify();
+                }),
+                cx,
+            ),
+            plain(
+                self,
+                "pdf-fit-width",
+                fit_label,
+                act(|this, _window, cx| {
+                    if let Some(pane) = this.pdf.as_mut() {
+                        let page = pane.view.current_page();
+                        pane.view.fit(page, FitMode::Width);
+                        this.log.event(
+                            "pdf",
+                            &format!("fit width to {:.0}%", pane.view.zoom() * 100.0),
+                        );
+                    }
+                    cx.notify();
+                }),
+                cx,
+            ),
+        ];
+        let document_group = vec![
+            toggle(
+                self,
+                "pdf-find",
+                find_label,
+                find_open,
+                act(|this, window, cx| this.pdf_toggle_find(window, cx)),
+                cx,
+            ),
+            plain(
+                self,
+                "pdf-highlight",
+                highlight_label,
+                act(|this, _window, cx| this.add_pdf_highlight(cx)),
+                cx,
+            ),
+            toggle(
+                self,
+                "pdf-outline",
+                outline_label.clone(),
+                outline_open,
+                act(|this, _window, cx| {
+                    this.log.event("pdf", "outline toggled");
+                    this.toggle_pdf_outline(cx);
+                }),
+                cx,
+            ),
+            plain(
+                self,
+                "pdf-rotate-page",
+                rotate_label,
+                act(|this, _window, cx| this.rotate_pdf_page(cx)),
+                cx,
+            ),
+            plain(
+                self,
+                "pdf-save-copy",
+                save_copy_label,
+                act(|this, _window, cx| this.save_pdf_copy(cx)),
+                cx,
+            ),
+        ];
+        let close_button = self.button(
+            "pdf-close",
+            Content::Label(close_label),
+            Variant::Ghost,
+            Size::Md,
+            ButtonState::default(),
+            act(|this, _window, cx| {
+                this.log.event("pdf", "closed the PDF tab");
+                this.pdf = None;
+                cx.notify();
+            }),
+            cx,
+        );
+        let header = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_end()
+            .gap_y(px(4.))
+            .px(px(8.))
+            .pt(px(4.))
+            .pb(px(6.))
+            .border_b_1()
+            .border_color(rgb(p.border_subtle))
+            .child(self.toolbar_group(&self.msg("pdf.group_page"), page_group, false))
+            .child(self.toolbar_group(&self.msg("pdf.group_zoom"), zoom_group, true))
+            .child(self.toolbar_group(&self.msg("pdf.group_document"), document_group, true))
+            .child(div().flex_1())
+            .child(close_button);
+        let find_previous = self.button(
+            "pdf-find-previous",
+            Content::Label(find_previous_label.clone()),
+            Variant::Secondary,
+            Size::Md,
+            ButtonState::default(),
+            act(|this, _window, cx| {
+                this.log.event("pdf", "find previous");
+                this.pdf_step_hit(false);
+                cx.notify();
+            }),
+            cx,
+        );
+        let find_next = self.button(
+            "pdf-find-next",
+            Content::Label(find_next_label.clone()),
+            Variant::Secondary,
+            Size::Md,
+            ButtonState::default(),
+            act(|this, _window, cx| {
+                this.log.event("pdf", "find next");
+                this.pdf_step_hit(true);
+                cx.notify();
+            }),
+            cx,
+        );
+        let form_rows: Vec<AnyElement> = form_inputs
+            .iter()
+            .map(|(name, input)| {
+                let field_name = name.clone();
+                let field_input = input.clone();
+                div()
+                    .id(SharedString::from(format!("pdf-form-row-{name}")))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(div().w(px(160.)).child(name.clone()))
+                    .child(
+                        div()
+                            .w(px(260.))
+                            .h(px(26.))
+                            .px(px(6.))
+                            .border_1()
+                            .border_color(rgb(p.border_strong))
+                            .child(input.clone()),
+                    )
+                    .child(self.button(
+                        SharedString::from(format!("pdf-form-set-{name}")),
+                        Content::Label(form_set_label.clone()),
+                        Variant::Secondary,
+                        Size::Md,
+                        ButtonState::default(),
+                        act(move |this, _window, cx| {
+                            let text = field_input.read(cx).text(cx);
+                            this.pdf_apply_form_field(&field_name, text, cx);
+                        }),
+                        cx,
+                    ))
+                    .into_any_element()
+            })
+            .collect();
         let Some(pane) = self.pdf.as_mut() else {
             return div().into_any_element();
         };
@@ -1051,231 +1328,6 @@ impl RootView {
             .set_viewport(f32::from(size.width) * 0.7, f32::from(size.height) - 120.0);
         // REQ-WIN-11: this window's scale factor, so a page on a HiDPI monitor is drawn sharp.
         pane.view.set_device_scale(window.scale_factor());
-        let name = pane.path.file_name().to_string();
-        let page_summary = format_message(
-            &page_count_label,
-            &[
-                ("page", &(pane.view.current_page() + 1).to_string()),
-                ("total", &pane.view.page_count().to_string()),
-            ],
-        );
-        let header = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap_1()
-            .px(px(12.))
-            .py(px(6.))
-            .border_b_1()
-            .border_color(rgb(p.border))
-            .child(div().flex_1().child(format!("{name}  {page_summary}")))
-            .child(
-                div()
-                    .id("pdf-rotate-page")
-                    .role(Role::Button)
-                    .px(px(6.))
-                    .py(px(2.))
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.rotate_pdf_page(cx);
-                    }))
-                    .aria_label(rotate_label.clone())
-                    .child(rotate_label),
-            )
-            .child(
-                div()
-                    .id("pdf-save-copy")
-                    .role(Role::Button)
-                    .px(px(6.))
-                    .py(px(2.))
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.save_pdf_copy(cx);
-                    }))
-                    .aria_label(save_copy_label.clone())
-                    .child(save_copy_label),
-            )
-            .child(
-                div()
-                    .id("pdf-zoom-out")
-                    .role(Role::Button)
-                    .px(px(6.))
-                    .py(px(2.))
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        if let Some(pane) = this.pdf.as_mut() {
-                            pane.view.zoom_out();
-                            this.log.event(
-                                "pdf",
-                                &format!("zoom out to {:.0}%", pane.view.zoom() * 100.0),
-                            );
-                        }
-                        cx.notify();
-                    }))
-                    .aria_label(zoom_out_label.clone())
-                    .child(zoom_out_label),
-            )
-            .child(
-                div()
-                    .id("pdf-zoom-in")
-                    .role(Role::Button)
-                    .px(px(6.))
-                    .py(px(2.))
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        if let Some(pane) = this.pdf.as_mut() {
-                            pane.view.zoom_in();
-                            this.log.event(
-                                "pdf",
-                                &format!("zoom in to {:.0}%", pane.view.zoom() * 100.0),
-                            );
-                        }
-                        cx.notify();
-                    }))
-                    .aria_label(zoom_in_label.clone())
-                    .child(zoom_in_label),
-            )
-            .child(
-                div()
-                    .id("pdf-fit-width")
-                    .role(Role::Button)
-                    .px(px(6.))
-                    .py(px(2.))
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        if let Some(pane) = this.pdf.as_mut() {
-                            let page = pane.view.current_page();
-                            pane.view.fit(page, FitMode::Width);
-                            this.log.event(
-                                "pdf",
-                                &format!("fit width to {:.0}%", pane.view.zoom() * 100.0),
-                            );
-                        }
-                        cx.notify();
-                    }))
-                    .aria_label(fit_label.clone())
-                    .child(fit_label),
-            )
-            // Page navigation (item 5): a dedicated PDF view needs to move through pages, not just scroll.
-            .child(
-                div()
-                    .id("pdf-page-previous")
-                    .role(Role::Button)
-                    .px(px(6.))
-                    .py(px(2.))
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        let page = this
-                            .pdf
-                            .as_ref()
-                            .map(|p| p.view.current_page())
-                            .unwrap_or(0);
-                        if page > 0 {
-                            this.pdf_goto_page((page - 1) as u32, cx);
-                            this.log.event("pdf", &format!("previous page {}", page));
-                        }
-                    }))
-                    .aria_label(prev_page_label.clone())
-                    .child(prev_page_label),
-            )
-            .child(
-                div()
-                    .id("pdf-page-next")
-                    .role(Role::Button)
-                    .px(px(6.))
-                    .py(px(2.))
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        let Some(pane) = this.pdf.as_ref() else {
-                            return;
-                        };
-                        let page = pane.view.current_page();
-                        if page + 1 < pane.view.page_count() {
-                            this.pdf_goto_page((page + 1) as u32, cx);
-                            this.log.event("pdf", &format!("next page {}", page + 2));
-                        }
-                    }))
-                    .aria_label(next_page_label.clone())
-                    .child(next_page_label),
-            )
-            .child(
-                div()
-                    .id("pdf-find")
-                    .role(Role::Button)
-                    .px(px(6.))
-                    .py(px(2.))
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.pdf_toggle_find(window, cx);
-                    }))
-                    .aria_label(find_label.clone())
-                    .child(find_label),
-            )
-            .child(
-                div()
-                    .id("pdf-highlight")
-                    .role(Role::Button)
-                    .px(px(6.))
-                    .py(px(2.))
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.add_pdf_highlight(cx);
-                    }))
-                    .aria_label(highlight_label.clone())
-                    .child(highlight_label),
-            )
-            .child(
-                div()
-                    .id("pdf-outline")
-                    .role(Role::Button)
-                    .px(px(6.))
-                    .py(px(2.))
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.log.event("pdf", "outline toggled");
-                        this.toggle_pdf_outline(cx);
-                    }))
-                    .aria_label(outline_label.clone())
-                    .child(outline_label.clone()),
-            )
-            .child(
-                div()
-                    .id("pdf-close")
-                    .role(Role::Button)
-                    .px(px(6.))
-                    .py(px(2.))
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.log.event("pdf", "closed the PDF tab");
-                        this.pdf = None;
-                        cx.notify();
-                    }))
-                    .aria_label(close_label.clone())
-                    .child(close_label),
-            );
         // The Find bar (REQ-PDF-2): the text box, how many finds there are, and the two buttons that step through them.
         let find_bar: Option<Div> = if pane.find_open {
             pane.find.clone().map(|find| {
@@ -1305,51 +1357,19 @@ impl RootView {
                     .px(px(12.))
                     .py(px(4.))
                     .border_b_1()
-                    .border_color(rgb(p.border))
+                    .border_color(rgb(p.border_subtle))
                     .child(
                         div()
                             .w(px(260.))
                             .h(px(26.))
                             .px(px(6.))
                             .border_1()
-                            .border_color(rgb(p.border))
+                            .border_color(rgb(p.border_strong))
                             .child(find),
                     )
                     .child(div().flex_1().child(summary))
-                    .child(
-                        div()
-                            .id("pdf-find-previous")
-                            .role(Role::Button)
-                            .px(px(10.))
-                            .py(px(2.))
-                            .border_1()
-                            .border_color(rgb(p.border))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.log.event("pdf", "find previous");
-                                this.pdf_step_hit(false);
-                                cx.notify();
-                            }))
-                            .aria_label(find_previous_label.clone())
-                            .child(find_previous_label.clone()),
-                    )
-                    .child(
-                        div()
-                            .id("pdf-find-next")
-                            .role(Role::Button)
-                            .px(px(10.))
-                            .py(px(2.))
-                            .border_1()
-                            .border_color(rgb(p.border))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.log.event("pdf", "find next");
-                                this.pdf_step_hit(true);
-                                cx.notify();
-                            }))
-                            .aria_label(find_next_label.clone())
-                            .child(find_next_label.clone()),
-                    )
+                    .child(find_previous)
+                    .child(find_next)
             })
         } else {
             None
@@ -1365,48 +1385,13 @@ impl RootView {
                 .px(px(12.))
                 .py(px(4.))
                 .border_b_1()
-                .border_color(rgb(p.border))
+                .border_color(rgb(p.border_subtle))
                 .child(
                     div()
                         .text_color(rgb(p.muted))
                         .child(form_hint_label.clone()),
-                );
-            for (name, input) in &pane.form_inputs {
-                let field_name = name.clone();
-                let field_input = input.clone();
-                let set_label = form_set_label.clone();
-                bar = bar.child(
-                    div()
-                        .id(SharedString::from(format!("pdf-form-row-{name}")))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(div().w(px(160.)).child(name.clone()))
-                        .child(
-                            div()
-                                .w(px(260.))
-                                .border_1()
-                                .border_color(rgb(p.border))
-                                .child(input.clone()),
-                        )
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("pdf-form-set-{name}")))
-                                .role(Role::Button)
-                                .aria_label(set_label.clone())
-                                .cursor_pointer()
-                                .px(px(6.))
-                                .border_1()
-                                .border_color(rgb(p.border))
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                    let text = field_input.read(cx).text(cx);
-                                    this.pdf_apply_form_field(&field_name, text, cx);
-                                }))
-                                .child(set_label),
-                        ),
-                );
-            }
+                )
+                .children(form_rows);
             if let Some(status) = &pane.form_status {
                 bar = bar.child(div().child(status.clone()));
             }
@@ -1604,7 +1589,7 @@ impl RootView {
                         .flex_shrink_0()
                         .p(px(8.))
                         .border_l_1()
-                        .border_color(rgb(p.border))
+                        .border_color(rgb(p.border_subtle))
                         .child(
                             div()
                                 .font_weight(gpui::FontWeight::BOLD)
@@ -1617,17 +1602,18 @@ impl RootView {
                         let page = item.page;
                         let item_label = format!("{}  p.{}", item.title, page);
                         panel = panel.child(
-                            div()
-                                .id(("pdf-outline-item", i))
-                                .role(Role::Button)
-                                .aria_label(item_label.clone())
-                                .pl(px(f32::from(item.depth) * 12.0))
-                                .py(px(2.))
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                    this.pdf_goto_page(page, cx);
-                                }))
-                                .child(item_label),
+                            click_region(
+                                ("pdf-outline-item", i),
+                                act(move |this, _window, cx| this.pdf_goto_page(page, cx)),
+                                cx,
+                            )
+                            .role(Role::Link)
+                            .aria_label(item_label.clone())
+                            .pl(px(f32::from(item.depth) * 12.0))
+                            .py(px(2.))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(rgb(p.hover_fill)))
+                            .child(item_label),
                         );
                     }
                     for (i, annotation) in pane.annotations.iter().enumerate() {
@@ -1643,17 +1629,19 @@ impl RootView {
                                 .child(format!("{} (p.{page})", annotation.id))
                                 .child(div().text_color(rgb(p.muted)).child(quote))
                                 .child(
-                                    div()
-                                        .id(("pdf-annotation-remove", i))
-                                        .role(Role::Button)
-                                        .aria_label(remove_label.clone())
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(
-                                            move |this, _: &ClickEvent, _window, cx| {
-                                                this.delete_pdf_annotation(id.clone(), cx);
-                                            },
-                                        ))
-                                        .child(remove_label.clone()),
+                                    click_region(
+                                        ("pdf-annotation-remove", i),
+                                        act(move |this, _window, cx| {
+                                            this.delete_pdf_annotation(id.clone(), cx)
+                                        }),
+                                        cx,
+                                    )
+                                    .role(Role::Link)
+                                    .aria_label(remove_label.clone())
+                                    .cursor_pointer()
+                                    .text_color(rgb(p.error))
+                                    .hover(move |s| s.underline())
+                                    .child(remove_label.clone()),
                                 ),
                         );
                     }

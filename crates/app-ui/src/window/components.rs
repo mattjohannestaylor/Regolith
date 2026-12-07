@@ -1,0 +1,785 @@
+//! The one component set of the window (D255): buttons, tabs, panel headers, list rows, radios,
+//! checkboxes, menu rows and toolbar groups. Every interactive element is built here; callers pass
+//! their content and a closure and never style a control themselves. `scripts/check_components.py`
+//! fails on `on_click(`, `Role::Button`, `text_size(px(` or a hex literal anywhere else in
+//! `window/`.
+//!
+//! Values come from `Palette` and `UiMetrics` only (D213, D254): 1 px borders everywhere, the
+//! theme radius, `toggle_fill` as the one "on" look, `selection` plus a 2 px accent bar as the one
+//! selected-row look.
+
+use super::*;
+use gpui::{ElementId, Stateful};
+
+/// What a button means (D255, plan §4.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Variant {
+    /// The filled crimson action: `accent_fill` with `on_accent` text.
+    Primary,
+    /// The ordinary action: `surface` with a strong outline.
+    Secondary,
+    /// A quiet action: no fill, a subtle outline that strengthens on hover.
+    Ghost,
+    /// A two-state button; `ButtonState::on` chooses the look.
+    Toggle,
+    /// A destructive action, outlined and lettered in `error`.
+    Danger,
+    /// A square icon button (ghost look).
+    Icon,
+}
+
+/// A button's height class: 22, 26 or 32 px.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Size {
+    Sm,
+    Md,
+    Lg,
+}
+
+impl Size {
+    pub(super) fn height(self) -> f32 {
+        match self {
+            Size::Sm => 22.0,
+            Size::Md => 26.0,
+            Size::Lg => 32.0,
+        }
+    }
+
+    fn pad(self) -> f32 {
+        match self {
+            Size::Sm => 6.0,
+            Size::Md => 10.0,
+            Size::Lg => 14.0,
+        }
+    }
+
+    fn icon(self) -> f32 {
+        match self {
+            Size::Sm => 14.0,
+            _ => 16.0,
+        }
+    }
+}
+
+/// What a button shows.
+#[derive(Clone, Debug)]
+pub(super) enum Content {
+    Label(String),
+    Icon(&'static str),
+    IconLabel(&'static str, String),
+    /// A label followed by a down chevron (a dropdown's button).
+    LabelChevron(String),
+}
+
+impl Content {
+    fn accessible(&self) -> String {
+        match self {
+            Content::Label(text) | Content::IconLabel(_, text) | Content::LabelChevron(text) => {
+                text.clone()
+            }
+            Content::Icon(name) => name.to_string(),
+        }
+    }
+}
+
+/// A button's state: disabled, on (toggles), a row action (muted icon), and its tooltip.
+#[derive(Clone, Debug, Default)]
+pub(super) struct ButtonState {
+    pub(super) disabled: bool,
+    pub(super) on: bool,
+    pub(super) row_action: bool,
+    pub(super) tooltip: Option<String>,
+}
+
+impl ButtonState {
+    pub(super) fn on(on: bool) -> Self {
+        ButtonState {
+            on,
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn disabled(disabled: bool) -> Self {
+        ButtonState {
+            disabled,
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn tip(mut self, tip: impl Into<String>) -> Self {
+        self.tooltip = Some(tip.into());
+        self
+    }
+}
+
+/// The colours of one variant in one state: fill (None = transparent), border, text, hover fill,
+/// hover border, pressed fill.
+struct Look {
+    fill: Option<u32>,
+    border: u32,
+    text: u32,
+    hover: u32,
+    hover_border: u32,
+    pressed: u32,
+}
+
+fn look(p: &Palette, variant: Variant, state: &ButtonState) -> Look {
+    let ghost = Look {
+        fill: None,
+        border: p.border_subtle,
+        text: if state.row_action { p.muted } else { p.text },
+        hover: p.hover_fill,
+        hover_border: p.border_strong,
+        pressed: p.pressed_fill,
+    };
+    match variant {
+        Variant::Primary => Look {
+            fill: Some(p.accent_fill),
+            border: p.accent,
+            text: p.on_accent,
+            hover: mix(p.accent_fill, p.accent, 0.25),
+            hover_border: p.accent,
+            pressed: mix(p.accent_fill, p.background, 0.2),
+        },
+        Variant::Secondary => Look {
+            fill: Some(p.surface),
+            border: p.border_strong,
+            text: p.text,
+            hover: p.hover_fill,
+            hover_border: p.border_strong,
+            pressed: p.pressed_fill,
+        },
+        Variant::Toggle if state.on => Look {
+            fill: Some(p.toggle_fill),
+            border: p.accent,
+            text: p.text,
+            hover: mix(p.toggle_fill, p.accent, 0.1),
+            hover_border: p.accent,
+            pressed: p.pressed_fill,
+        },
+        Variant::Danger => Look {
+            fill: Some(p.surface),
+            border: p.error,
+            text: p.error,
+            hover: mix(p.surface, p.error, 0.12),
+            hover_border: p.error,
+            pressed: mix(p.surface, p.error, 0.2),
+        },
+        Variant::Ghost | Variant::Toggle | Variant::Icon => ghost,
+    }
+}
+
+/// A press handler that needs where the press went down (a tab's drag start).
+pub(super) type OnPress = Rc<dyn Fn(&mut RootView, gpui::Point<Pixels>)>;
+/// A click handler that needs the click event itself.
+pub(super) type OnClickEvent =
+    Rc<dyn Fn(&mut RootView, &ClickEvent, &mut Window, &mut Context<RootView>)>;
+
+/// A click handler for a component: the view, the window and the view's context.
+pub(super) type OnClick = Rc<dyn Fn(&mut RootView, &mut Window, &mut Context<RootView>)>;
+
+/// `RootView::clickable` without the view, for content built while part of the view is borrowed
+/// (the PDF pane's outline and annotation rows).
+pub(super) fn click_region(
+    id: impl Into<ElementId>,
+    on_click: OnClick,
+    cx: &mut Context<RootView>,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            on_click(this, window, cx);
+        }))
+}
+
+/// Wrap a closure as a component click handler.
+pub(super) fn act(
+    f: impl Fn(&mut RootView, &mut Window, &mut Context<RootView>) + 'static,
+) -> OnClick {
+    Rc::new(f)
+}
+
+impl RootView {
+    /// A button (D255, plan §4.1). Every variant has a 1 px border; the height comes from the
+    /// size; a disabled button is drawn at 40% and its click only logs `click ignored disabled`.
+    #[allow(clippy::too_many_arguments)] // a component takes its content, look and handler
+    pub(super) fn button(
+        &self,
+        id: impl Into<ElementId>,
+        content: Content,
+        variant: Variant,
+        size: Size,
+        state: ButtonState,
+        on_click: OnClick,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        let id: ElementId = id.into();
+        let name = id.to_string();
+        let colours = look(&p, variant, &state);
+        let h = size.height();
+        let square = matches!(content, Content::Icon(_));
+        let mut el = div()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(content.accessible())
+            .h(px(h))
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .gap(px(self.metrics.spacing[1]))
+            .border_1()
+            .rounded(px(self.metrics.radius))
+            .border_color(rgb(colours.border))
+            .text_size(TypeRole::Row.size(&self.metrics))
+            .text_color(rgb(colours.text))
+            .whitespace_nowrap();
+        el = if square {
+            el.w(px(h))
+        } else {
+            el.px(px(size.pad()))
+        };
+        if let Some(fill) = colours.fill {
+            el = el.bg(rgb(fill));
+        }
+        if state.disabled {
+            el = el.opacity(0.4);
+        } else {
+            let (hover, hover_border, pressed) =
+                (colours.hover, colours.hover_border, colours.pressed);
+            el = el
+                .cursor_pointer()
+                .hover(move |s| s.bg(rgb(hover)).border_color(rgb(hover_border)))
+                .active(move |s| s.bg(rgb(pressed)));
+        }
+        if let Some(text) = state.tooltip.clone() {
+            let (hover, tip) = self.help_tip(&name, text, p);
+            el = el.on_hover(hover).tooltip(tip);
+        }
+        let disabled = state.disabled;
+        el = el.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            // A button inside a row (a row action) must not also open the row.
+            cx.stop_propagation();
+            if disabled {
+                this.log
+                    .event("click", &format!("click ignored disabled {name}"));
+                return;
+            }
+            on_click(this, window, cx);
+        }));
+        match content {
+            Content::Label(text) => el.child(text),
+            Content::Icon(icon) => el.child(icon_element(icon, colours.text, size.icon())),
+            Content::IconLabel(icon, text) => el
+                .child(icon_element(icon, colours.text, size.icon()))
+                .child(text),
+            Content::LabelChevron(text) => {
+                el.child(text)
+                    .child(icon_element("chevron-down", colours.text, 12.0))
+            }
+        }
+    }
+
+    /// A panel header (D255, plan §4.3): 28 px, the title in PanelTitle, a subtle bottom line,
+    /// and up to three icon actions on the right.
+    pub(super) fn panel_header(&self, title: &str, actions: Vec<AnyElement>) -> Div {
+        let p = self.palette;
+        div()
+            .h(px(28.))
+            .flex_none()
+            .px(px(8.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .border_b_1()
+            .border_color(rgb(p.border_subtle))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(TypeRole::PanelTitle.size(&self.metrics))
+                    .font_weight(TypeRole::PanelTitle.weight())
+                    .text_color(rgb(p.muted))
+                    .child(title.to_uppercase()),
+            )
+            .children(actions)
+    }
+
+    /// The base of every list row (D255, plan §4.4): 28 px for one line, 40 px for two, hover
+    /// fill, and the one selected look (`selection` fill with a 2 px accent bar on the left). The
+    /// caller adds the row's content; a click runs `on_open`.
+    pub(super) fn list_row(
+        &self,
+        id: impl Into<ElementId>,
+        two_lines: bool,
+        selected: bool,
+        on_open: OnClick,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        let id: ElementId = id.into();
+        div()
+            .id(id)
+            .h(px(if two_lines { 40. } else { 28. }))
+            .flex_none()
+            .px(px(8.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.))
+            .border_l_2()
+            .border_color(if selected {
+                rgb(p.accent)
+            } else {
+                alpha(p.accent, 0)
+            })
+            .when(selected, |row| row.bg(rgb(p.selection)))
+            .cursor_pointer()
+            .hover(move |s| s.bg(rgb(p.hover_fill)))
+            .text_size(TypeRole::Row.size(&self.metrics))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                on_open(this, window, cx);
+            }))
+    }
+
+    /// A row's two lines: the primary text and, below it, a caption (plan §4.4).
+    pub(super) fn row_text(&self, primary: String, secondary: Option<String>) -> Div {
+        let p = self.palette;
+        div()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_color(rgb(p.text))
+                    .child(primary),
+            )
+            .children(secondary.map(|s| {
+                div()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(TypeRole::Caption.size(&self.metrics))
+                    .text_color(rgb(p.muted))
+                    .child(s)
+            }))
+    }
+
+    /// A radio or checkbox row (D255, plan §4.5): a 14 px box with a strong 1 px outline, visible
+    /// when off; a radio's on state is an 8 px accent dot, a checkbox's a filled box with a check.
+    /// The whole row is the hit area.
+    #[allow(clippy::too_many_arguments)] // a component takes its content, look and handler
+    pub(super) fn choice_row(
+        &self,
+        id: impl Into<ElementId>,
+        label: String,
+        on: bool,
+        radio: bool,
+        tooltip: Option<String>,
+        on_click: OnClick,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        let id: ElementId = id.into();
+        let name = id.to_string();
+        let mut mark = div()
+            .w(px(14.))
+            .h(px(14.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .border_1();
+        mark = if radio {
+            mark.rounded_full()
+                .border_color(rgb(p.border_strong))
+                .when(on, |m| {
+                    m.child(div().w(px(8.)).h(px(8.)).rounded_full().bg(rgb(p.accent)))
+                })
+        } else if on {
+            mark.rounded(px(self.metrics.radius))
+                .border_color(rgb(p.accent))
+                .bg(rgb(p.accent_fill))
+                .child(icon_element("check", p.on_accent, 12.0))
+        } else {
+            mark.rounded(px(self.metrics.radius))
+                .border_color(rgb(p.border_strong))
+        };
+        let mut row = div()
+            .id(id)
+            .role(if radio {
+                Role::RadioButton
+            } else {
+                Role::CheckBox
+            })
+            .aria_label(label.clone())
+            .aria_selected(on)
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.))
+            .py(px(4.))
+            .cursor_pointer()
+            .text_size(TypeRole::Row.size(&self.metrics))
+            .child(mark)
+            .child(div().whitespace_nowrap().child(label));
+        if let Some(text) = tooltip {
+            let (hover, tip) = self.help_tip(&name, text, p);
+            row = row.on_hover(hover).tooltip(tip);
+        }
+        row.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            on_click(this, window, cx);
+        }))
+    }
+
+    /// A toolbar group (D255, plan §4.7): its label in ToolbarLabel centred over the run, a 2 px
+    /// gap between the buttons. `separator` draws the 1 px subtle line before it.
+    pub(super) fn toolbar_group(
+        &self,
+        label: &str,
+        buttons: Vec<AnyElement>,
+        separator: bool,
+    ) -> Div {
+        let p = self.palette;
+        let group = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(2.))
+            .child(
+                div()
+                    .h(px(12.))
+                    .line_height(px(12.))
+                    .text_size(TypeRole::ToolbarLabel.size(&self.metrics))
+                    .font_weight(TypeRole::ToolbarLabel.weight())
+                    .text_color(rgb(p.muted))
+                    .child(label.to_uppercase()),
+            )
+            .child(div().flex().flex_row().gap(px(2.)).children(buttons));
+        if separator {
+            div()
+                .flex()
+                .flex_row()
+                .items_end()
+                .child(
+                    div()
+                        .mx(px(8.))
+                        .w(px(1.))
+                        .h(px(26.))
+                        .bg(rgb(p.border_subtle)),
+                )
+                .child(group)
+        } else {
+            group
+        }
+    }
+
+    /// A menu separator (plan §4.6): a 1 px subtle line with 4 px above and below.
+    pub(super) fn menu_separator(&self) -> Div {
+        div()
+            .my(px(4.))
+            .h(px(1.))
+            .bg(rgb(self.palette.border_subtle))
+    }
+
+    /// A menu section caption (plan §4.6), PanelTitle style.
+    pub(super) fn menu_caption(&self, text: &str) -> Div {
+        div()
+            .px(px(10.))
+            .pt(px(2.))
+            .text_size(TypeRole::PanelTitle.size(&self.metrics))
+            .font_weight(TypeRole::PanelTitle.weight())
+            .text_color(rgb(self.palette.muted))
+            .child(text.to_uppercase())
+    }
+
+    /// A menu row (plan §4.6): 26 px, the label on the left, the shortcut hint as a caption on the
+    /// right; hover fill; disabled at 40% and only logged.
+    #[allow(clippy::too_many_arguments)] // a component takes its content, look and handler
+    pub(super) fn menu_row(
+        &self,
+        id: impl Into<ElementId>,
+        label: String,
+        hint: Option<String>,
+        danger: bool,
+        disabled: bool,
+        on_click: OnClick,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        let id: ElementId = id.into();
+        let name = id.to_string();
+        div()
+            .id(id)
+            .role(Role::MenuItem)
+            .aria_label(label.clone())
+            .h(px(26.))
+            .px(px(10.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(16.))
+            .text_size(TypeRole::Row.size(&self.metrics))
+            .text_color(rgb(if danger { p.error } else { p.text }))
+            .when(disabled, |row| row.opacity(0.4))
+            .when(!disabled, |row| {
+                row.cursor_pointer().hover(move |h| h.bg(rgb(p.hover_fill)))
+            })
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                if disabled {
+                    this.log
+                        .event("click", &format!("click ignored disabled {name}"));
+                    return;
+                }
+                on_click(this, window, cx);
+            }))
+            .child(div().flex_1().whitespace_nowrap().child(label))
+            .children(hint.map(|h| {
+                div()
+                    .text_size(TypeRole::Caption.size(&self.metrics))
+                    .text_color(rgb(p.muted))
+                    .whitespace_nowrap()
+                    .child(h)
+            }))
+    }
+
+    /// A plain clickable region that is not a button (a tree row, a map node, a tab title): the
+    /// caller builds onto it; the component set still owns the click, so the ban on `on_click(`
+    /// outside this file holds and the control inventory reads the id at the call site.
+    pub(super) fn clickable(
+        &self,
+        id: impl Into<ElementId>,
+        on_click: OnClick,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        div()
+            .id(id)
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                on_click(this, window, cx);
+            }))
+    }
+
+    /// A fold triangle for a tree or outline row: a bare 16 px chevron in `muted`, a button to a
+    /// screen reader, with its expanded state.
+    pub(super) fn disclosure(
+        &self,
+        id: impl Into<ElementId>,
+        expanded: bool,
+        visible: bool,
+        label: String,
+        on_click: OnClick,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        let glyph = if expanded {
+            "chevron-down"
+        } else {
+            "chevron-right"
+        };
+        div()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(label)
+            .aria_expanded(expanded)
+            .w(px(16.))
+            .h(px(16.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .rounded(px(self.metrics.radius))
+            .hover(move |s| s.bg(rgb(p.hover_fill)))
+            .when(visible, |d| d.child(icon_element(glyph, p.muted, 12.0)))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                on_click(this, window, cx);
+            }))
+    }
+
+    /// The one selected-row look on a row that is not a `list_row` (a tree or outline line):
+    /// `selection` fill and a 2 px accent bar on the left; others keep the bar's space.
+    pub(super) fn selected_look(&self, row: Div, selected: bool) -> Div {
+        let p = self.palette;
+        row.border_l_2()
+            .border_color(if selected {
+                rgb(p.accent)
+            } else {
+                alpha(p.accent, 0)
+            })
+            .when(selected, |r| r.bg(rgb(p.selection)))
+            .hover(move |s| s.bg(rgb(p.hover_fill)))
+    }
+
+    /// A tab (D255, plan §4.2): 30 px, at most 220 px with the title elided, in Row role.
+    /// Active in the focused pane: `surface` fill, subtle left/right/top lines and a 2 px accent bar
+    /// on top, no bottom line so it joins the pane. Active in the other pane: the same with a
+    /// neutral bar and muted text. Inactive: no fill, a subtle separator on the right, muted text.
+    /// A dirty tab shows a dot in place of its close button until hovered.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn tab_item(
+        &self,
+        index: usize,
+        title_id: &'static str,
+        label: String,
+        active: bool,
+        focused_pane: bool,
+        dirty: bool,
+        select: OnClick,
+        close: Option<OnClick>,
+        press: Option<OnPress>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        let group: SharedString = format!("{title_id}-group-{index}").into();
+        let mut title = self
+            .clickable((title_id, index), select, cx)
+            .role(Role::Tab)
+            .aria_label(label.clone())
+            .aria_selected(active)
+            .h_full()
+            .flex()
+            .items_center()
+            .pl(px(10.))
+            .pr(px(if close.is_some() { 2. } else { 10. }))
+            .min_w(px(0.))
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .cursor_pointer()
+            .child(label);
+        if let Some(press) = press {
+            title = title.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, ev: &MouseDownEvent, _window, _cx| {
+                    press(this, ev.position);
+                }),
+            );
+        }
+        let mut el = div()
+            .id((SharedString::from(format!("{title_id}-tab")), index))
+            .group(group.clone())
+            .relative()
+            .h(px(30.))
+            .max_w(px(220.))
+            .flex_shrink_0()
+            .flex()
+            .flex_row()
+            .items_center()
+            .text_size(TypeRole::Row.size(&self.metrics))
+            .text_color(rgb(if active && focused_pane {
+                p.text
+            } else {
+                p.muted
+            }))
+            .child(title);
+        el = if active {
+            el.bg(rgb(p.surface))
+                .border_l_1()
+                .border_r_1()
+                .border_t_1()
+                .border_color(rgb(p.border_subtle))
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(2.))
+                        .bg(rgb(if focused_pane {
+                            p.accent
+                        } else {
+                            p.border_strong
+                        })),
+                )
+        } else {
+            el.border_r_1()
+                .border_color(rgb(p.border_subtle))
+                .hover(move |s| s.bg(rgb(p.hover_fill)))
+        };
+        if let Some(close) = close {
+            let close_button = self
+                .button(
+                    ("tab-close", index),
+                    Content::Icon("close"),
+                    Variant::Icon,
+                    Size::Sm,
+                    ButtonState {
+                        row_action: true,
+                        ..Default::default()
+                    }
+                    .tip(self.msg("tab.close")),
+                    close,
+                    cx,
+                )
+                .border_color(alpha(p.border, 0))
+                .opacity(if active && !dirty { 1.0 } else { 0.0 })
+                .group_hover(group.clone(), |s| s.opacity(1.0));
+            let mut slot = div()
+                .relative()
+                .w(px(22.))
+                .h(px(22.))
+                .mr(px(4.))
+                .flex_none()
+                .child(close_button);
+            if dirty {
+                slot = slot.child(
+                    div()
+                        .absolute()
+                        .top(px(8.))
+                        .left(px(8.))
+                        .w(px(6.))
+                        .h(px(6.))
+                        .rounded_full()
+                        .bg(rgb(p.text))
+                        .group_hover(group, |s| s.opacity(0.0)),
+                );
+            }
+            el = el.child(slot);
+        }
+        el
+    }
+
+    /// A tab strip (plan §4.2): 36 px, `background`, a subtle line along the bottom, the tabs
+    /// standing on it, then the new-tab button and, in a split, Close split at the right end.
+    pub(super) fn tab_strip(&self, id: &'static str, tabs: Vec<AnyElement>) -> Stateful<Div> {
+        let p = self.palette;
+        div()
+            .id(id)
+            .role(Role::TabList)
+            .h(px(TAB_BAR_PX))
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_end()
+            .px(px(8.))
+            .border_b_1()
+            .border_color(rgb(p.border_subtle))
+            .bg(rgb(p.background))
+            .children(tabs)
+    }
+
+    /// `clickable`, for a region whose click needs the event itself (modifiers, where the press
+    /// went down and came up), such as a graph node that tells a click from the end of a drag.
+    pub(super) fn clickable_event(
+        &self,
+        id: impl Into<ElementId>,
+        on_click: OnClickEvent,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        div()
+            .id(id)
+            .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                on_click(this, ev, window, cx);
+            }))
+    }
+}

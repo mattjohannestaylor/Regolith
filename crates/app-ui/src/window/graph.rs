@@ -440,7 +440,6 @@ impl RootView {
         view: &GraphView,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let p = self.palette;
         let graphview::Scope::Local {
             depth,
             direction,
@@ -451,58 +450,50 @@ impl RootView {
             return None;
         };
         let (depth, direction, pinned) = (*depth, *direction, *pinned);
-        let less = div()
-            .id("graph-less")
-            .role(Role::Button)
-            .aria_label(self.msg("graph.less"))
-            .px(px(10.))
-            .py(px(2.))
-            .border_1()
-            .border_color(rgb(p.border))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+        let direction_key = match direction {
+            Direction::Both => "graph.both",
+            Direction::Outgoing => "graph.outgoing",
+            Direction::Incoming => "graph.incoming",
+        };
+        let less = self.button(
+            "graph-less",
+            Content::Label(self.msg("graph.less")),
+            Variant::Secondary,
+            Size::Md,
+            ButtonState::disabled(depth <= 1),
+            act(|this, _window, cx| {
                 this.log.event("graph", "less depth");
                 this.change_local(cx, |s| {
                     if let graphview::Scope::Local { depth, .. } = s {
                         *depth = depth.saturating_sub(1).max(1);
                     }
                 });
-            }))
-            .child(self.msg("graph.less"));
-        let more = div()
-            .id("graph-more")
-            .role(Role::Button)
-            .aria_label(self.msg("graph.more"))
-            .px(px(10.))
-            .py(px(2.))
-            .border_1()
-            .border_color(rgb(p.border))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+            }),
+            cx,
+        );
+        let more = self.button(
+            "graph-more",
+            Content::Label(self.msg("graph.more")),
+            Variant::Secondary,
+            Size::Md,
+            ButtonState::disabled(depth >= graphview::MAX_DEPTH),
+            act(|this, _window, cx| {
                 this.log.event("graph", "more depth");
                 this.change_local(cx, |s| {
                     if let graphview::Scope::Local { depth, .. } = s {
                         *depth = (*depth + 1).min(graphview::MAX_DEPTH);
                     }
                 });
-            }))
-            .child(self.msg("graph.more"));
-        let depth_label = self.msgf("graph.depth", &[("n", &depth.to_string())]);
-        let direction_key = match direction {
-            Direction::Both => "graph.both",
-            Direction::Outgoing => "graph.outgoing",
-            Direction::Incoming => "graph.incoming",
-        };
-        let direction_button = div()
-            .id("graph-direction")
-            .role(Role::Button)
-            .aria_label(self.msg(direction_key))
-            .px(px(10.))
-            .py(px(2.))
-            .border_1()
-            .border_color(rgb(p.border))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+            }),
+            cx,
+        );
+        let direction_button = self.button(
+            "graph-direction",
+            Content::Label(self.msg(direction_key)),
+            Variant::Secondary,
+            Size::Md,
+            ButtonState::default(),
+            act(|this, _window, cx| {
                 this.log.event("graph", "direction changed");
                 this.change_local(cx, |s| {
                     if let graphview::Scope::Local { direction, .. } = s {
@@ -513,38 +504,45 @@ impl RootView {
                         };
                     }
                 });
-            }))
-            .child(self.msg(direction_key));
-        let pin_button = div()
-            .id("graph-pin")
-            .role(Role::Button)
-            .aria_label(self.msg(if pinned { "graph.unpin" } else { "graph.pin" }))
-            .px(px(10.))
-            .py(px(2.))
-            .border_1()
-            .border_color(rgb(p.border))
-            .bg(rgb(if pinned { p.border } else { p.surface }))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+            }),
+            cx,
+        );
+        let pin_button = self.button(
+            "graph-pin",
+            Content::Label(self.msg("graph.pin")),
+            Variant::Toggle,
+            Size::Md,
+            ButtonState::on(pinned),
+            act(|this, _window, cx| {
                 this.log.event("graph", "pin toggled");
                 this.change_local(cx, |s| {
                     if let graphview::Scope::Local { pinned, .. } = s {
                         *pinned = !*pinned;
                     }
                 });
-            }))
-            .child(self.msg(if pinned { "graph.unpin" } else { "graph.pin" }));
+            }),
+            cx,
+        );
+        let depth_label = div()
+            .h(px(26.))
+            .px(px(6.))
+            .flex()
+            .items_center()
+            .text_size(TypeRole::Row.size(&self.metrics))
+            .child(self.msgf("graph.depth", &[("n", &depth.to_string())]));
         Some(
-            div()
-                .flex()
-                .flex_row()
-                .gap_2()
-                .child(less)
-                .child(div().px(px(6.)).child(depth_label))
-                .child(more)
-                .child(direction_button)
-                .child(pin_button)
-                .into_any_element(),
+            self.toolbar_group(
+                &self.msg("graph.group_local"),
+                vec![
+                    less.into_any_element(),
+                    depth_label.into_any_element(),
+                    more.into_any_element(),
+                    direction_button.into_any_element(),
+                    pin_button.into_any_element(),
+                ],
+                true,
+            )
+            .into_any_element(),
         )
     }
 
@@ -558,75 +556,7 @@ impl RootView {
         let list = view.list;
         let filters_open = view.filters_open;
         let filter_boxes = (view.text_box.clone(), view.tag_box.clone());
-        let map_button = div()
-            .id("graph-map")
-            .role(Role::Button)
-            .aria_label(self.msg("graph.map"))
-            .aria_selected(!list)
-            .px(px(10.))
-            .py(px(2.))
-            .border_1()
-            .border_color(rgb(p.border))
-            .bg(rgb(if list { p.surface } else { p.border }))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.log.event("graph", "map view");
-                if let Some(g) = this.graph.as_mut() {
-                    g.list = false;
-                }
-                cx.notify();
-            }))
-            .child(self.msg("graph.map"));
-        let list_button = div()
-            .id("graph-list")
-            .role(Role::Button)
-            .aria_label(self.msg("graph.list"))
-            .aria_selected(list)
-            .px(px(10.))
-            .py(px(2.))
-            .border_1()
-            .border_color(rgb(p.border))
-            .bg(rgb(if list { p.border } else { p.surface }))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.log.event("graph", "list view");
-                if let Some(g) = this.graph.as_mut() {
-                    g.list = true;
-                }
-                cx.notify();
-            }))
-            .child(self.msg("graph.list"));
-        let close_button = div()
-            .id("graph-close")
-            .role(Role::Button)
-            .aria_label(self.msg("graph.close"))
-            .px(px(10.))
-            .py(px(2.))
-            .border_1()
-            .border_color(rgb(p.border))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.log.event("graph", "closed the graph");
-                this.close_graph();
-                cx.notify();
-            }))
-            .child(self.msg("graph.close"));
         let local = matches!(view.scope, graphview::Scope::Local { .. });
-        let local_button = div()
-            .id("graph-local")
-            .role(Role::Button)
-            .aria_label(self.msg(if local { "graph.whole" } else { "graph.local" }))
-            .aria_selected(local)
-            .px(px(10.))
-            .py(px(2.))
-            .border_1()
-            .border_color(rgb(p.border))
-            .bg(rgb(if local { p.border } else { p.surface }))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.toggle_local(cx);
-            }))
-            .child(self.msg(if local { "graph.whole" } else { "graph.local" }));
         let status = if view.pending {
             self.msg("graph.laying_out")
         } else if let Some(n) = &view.notice {
@@ -635,115 +565,168 @@ impl RootView {
             String::new()
         };
         let controls = self.local_controls(view, cx);
-        let filters_button = div()
-            .id("graph-filters")
-            .role(Role::Button)
-            .px(px(10.))
-            .py(px(2.))
-            .border_1()
-            .border_color(rgb(p.border))
-            .bg(rgb(if filters_open { p.border } else { p.surface }))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.log.event("graph", "filters toggled");
-                this.toggle_graph_filters(window, cx);
-            }))
-            .aria_label(self.msg("graph.filters"))
-            .aria_expanded(filters_open)
-            .child(self.msg("graph.filters"));
         let orphans_on = view.filter.orphans;
         let attachments_on = view.filter.attachments;
         let unresolved_on = view.filter.unresolved;
         let folder_on = view.filter.folder.is_some();
-        let orphans_button = div()
-            .id("graph-filter-orphans")
-            .role(Role::Button)
-            .aria_selected(orphans_on)
-            .px(px(10.))
-            .py(px(2.))
-            .border_1()
-            .border_color(rgb(p.border))
-            .bg(rgb(if orphans_on { p.border } else { p.surface }))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.log.event("graph", "orphans filter");
-                this.edit_graph_filter(|f, _| f.orphans = !f.orphans, cx);
-            }))
-            .aria_label(self.msg("graph.filter_orphans"))
-            .child(self.msg("graph.filter_orphans"));
-        let attachments_button = div()
-            .id("graph-filter-attachments")
-            .role(Role::Button)
-            .aria_selected(attachments_on)
-            .px(px(10.))
-            .py(px(2.))
-            .border_1()
-            .border_color(rgb(p.border))
-            .bg(rgb(if attachments_on { p.border } else { p.surface }))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.log.event("graph", "attachments filter");
-                this.edit_graph_filter(|f, _| f.attachments = !f.attachments, cx);
-            }))
-            .aria_label(self.msg("graph.filter_attachments"))
-            .child(self.msg("graph.filter_attachments"));
-        let unresolved_button = div()
-            .id("graph-filter-unresolved")
-            .role(Role::Button)
-            .aria_selected(unresolved_on)
-            .px(px(10.))
-            .py(px(2.))
-            .border_1()
-            .border_color(rgb(p.border))
-            .bg(rgb(if unresolved_on { p.border } else { p.surface }))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.log.event("graph", "unresolved filter");
-                this.edit_graph_filter(|f, _| f.unresolved = !f.unresolved, cx);
-            }))
-            .aria_label(self.msg("graph.filter_unresolved"))
-            .child(self.msg("graph.filter_unresolved"));
-        let folder_button = div()
-            .id("graph-filter-folder")
-            .role(Role::Button)
-            .aria_selected(folder_on)
-            .px(px(10.))
-            .py(px(2.))
-            .border_1()
-            .border_color(rgb(p.border))
-            .bg(rgb(if folder_on { p.border } else { p.surface }))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.log.event("graph", "folder filter");
-                this.edit_graph_filter(
-                    |f, folder| f.folder = if f.folder.is_some() { None } else { folder },
-                    cx,
-                );
-            }))
-            .aria_label(self.msg("graph.filter_folder"))
-            .child(self.msg("graph.filter_folder"));
+        // SURF-5: one Toggle look for every on/off control (VIS-2 removed the pink "on" fill).
+        let toggle = |this: &Self,
+                      id: &'static str,
+                      key: &str,
+                      on: bool,
+                      action: OnClick,
+                      cx: &mut Context<Self>| {
+            this.button(
+                id,
+                Content::Label(this.msg(key)),
+                Variant::Toggle,
+                Size::Md,
+                ButtonState::on(on),
+                action,
+                cx,
+            )
+            .into_any_element()
+        };
+        let view_group = vec![
+            toggle(
+                self,
+                "graph-map",
+                "graph.map",
+                !list,
+                act(|this, _window, cx| {
+                    this.log.event("graph", "map view");
+                    if let Some(g) = this.graph.as_mut() {
+                        g.list = false;
+                    }
+                    cx.notify();
+                }),
+                cx,
+            ),
+            toggle(
+                self,
+                "graph-list",
+                "graph.list",
+                list,
+                act(|this, _window, cx| {
+                    this.log.event("graph", "list view");
+                    if let Some(g) = this.graph.as_mut() {
+                        g.list = true;
+                    }
+                    cx.notify();
+                }),
+                cx,
+            ),
+            toggle(
+                self,
+                "graph-local",
+                "graph.local",
+                local,
+                act(|this, _window, cx| this.toggle_local(cx)),
+                cx,
+            ),
+        ];
+        let filter_group = vec![
+            toggle(
+                self,
+                "graph-filter-orphans",
+                "graph.filter_orphans",
+                orphans_on,
+                act(|this, _window, cx| {
+                    this.log.event("graph", "orphans filter");
+                    this.edit_graph_filter(|f, _| f.orphans = !f.orphans, cx);
+                }),
+                cx,
+            ),
+            toggle(
+                self,
+                "graph-filter-attachments",
+                "graph.filter_attachments",
+                attachments_on,
+                act(|this, _window, cx| {
+                    this.log.event("graph", "attachments filter");
+                    this.edit_graph_filter(|f, _| f.attachments = !f.attachments, cx);
+                }),
+                cx,
+            ),
+            toggle(
+                self,
+                "graph-filter-unresolved",
+                "graph.filter_unresolved",
+                unresolved_on,
+                act(|this, _window, cx| {
+                    this.log.event("graph", "unresolved filter");
+                    this.edit_graph_filter(|f, _| f.unresolved = !f.unresolved, cx);
+                }),
+                cx,
+            ),
+            toggle(
+                self,
+                "graph-filter-folder",
+                "graph.filter_folder",
+                folder_on,
+                act(|this, _window, cx| {
+                    this.log.event("graph", "folder filter");
+                    this.edit_graph_filter(
+                        |f, folder| f.folder = if f.folder.is_some() { None } else { folder },
+                        cx,
+                    );
+                }),
+                cx,
+            ),
+            toggle(
+                self,
+                "graph-filters",
+                "graph.filters",
+                filters_open,
+                act(|this, window, cx| {
+                    this.log.event("graph", "filters toggled");
+                    this.toggle_graph_filters(window, cx);
+                }),
+                cx,
+            ),
+        ];
+        let close_button = self.button(
+            "graph-close",
+            Content::Label(self.msg("graph.close")),
+            Variant::Ghost,
+            Size::Md,
+            ButtonState::default(),
+            act(|this, _window, cx| {
+                this.log.event("graph", "closed the graph");
+                this.close_graph();
+                cx.notify();
+            }),
+            cx,
+        );
         let header = div()
             .flex()
             .flex_row()
             .flex_wrap()
-            .items_center()
-            .gap_2()
-            .px(px(12.))
-            .py(px(6.))
+            .items_end()
+            .gap_y(px(4.))
+            .px(px(8.))
+            .pt(px(4.))
+            .pb(px(6.))
             .border_b_1()
-            .border_color(rgb(p.border))
-            .child(div().flex_1().child(self.msg("graph.title")))
-            .child(div().child(status))
+            .border_color(rgb(p.border_subtle))
+            .child(self.toolbar_group(&self.msg("graph.group_view"), view_group, false))
+            .child(self.toolbar_group(&self.msg("graph.group_filter"), filter_group, true))
             .children(controls)
-            .child(orphans_button)
-            .child(attachments_button)
-            .child(unresolved_button)
-            .child(folder_button)
-            .child(filters_button)
-            .child(map_button)
-            .child(list_button)
-            .child(local_button)
-            .child(close_button);
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(TypeRole::Caption.size(&self.metrics))
+                            .text_color(rgb(p.muted))
+                            .child(status),
+                    )
+                    .child(close_button),
+            );
         let filter_row: Option<Div> = if filters_open {
             let mut row = div()
                 .flex()
@@ -994,78 +977,85 @@ impl RootView {
             let hover_id = node.id.clone();
             let down_id = node.id.clone();
             layer.push(
-                div()
-                    .id(("graph-node", i))
-                    .absolute()
-                    .left(px(sx - r))
-                    .top(px(sy - r))
-                    .w(px(2.0 * r))
-                    .h(px(2.0 * r))
-                    .rounded_full()
-                    .bg(rgb(colour))
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
-                            // A press on a node drags that node, and does not also drag the map.
-                            cx.stop_propagation();
-                            this.log
-                                .event("graph", &format!("node pressed {}", down_id));
-                            this.start_drag(GraphDrag::Node {
-                                id: down_id.clone(),
-                                last: window_point(ev.position),
-                                moved: false,
-                            });
-                            cx.notify();
-                        }),
-                    )
-                    .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _window, cx| {
-                        if this
-                            .graph
-                            .as_ref()
-                            .is_some_and(|g| g.hovered.as_deref() != Some(hover_id.as_str()))
-                        {
-                            this.set_graph_hover(hover_id.clone(), cx);
-                        }
-                    }))
-                    .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
-                        // A press that moved is the end of a drag, not a click.
-                        if let ClickEvent::Mouse(m) = ev {
-                            let (a, b) =
-                                (window_point(m.down.position), window_point(m.up.position));
-                            if (a.0 - b.0).hypot(a.1 - b.1) > 4.0 {
-                                return;
+                self.clickable_event(
+                    ("graph-node", i),
+                    Rc::new(
+                        move |this: &mut RootView,
+                              ev: &ClickEvent,
+                              window: &mut Window,
+                              cx: &mut Context<RootView>| {
+                            // A press that moved is the end of a drag, not a click.
+                            if let ClickEvent::Mouse(m) = ev {
+                                let (a, b) =
+                                    (window_point(m.down.position), window_point(m.up.position));
+                                if (a.0 - b.0).hypot(a.1 - b.1) > 4.0 {
+                                    return;
+                                }
                             }
-                        }
-                        let m = ev.modifiers();
-                        match graphnav::click_action(m.control || m.platform, m.shift, m.alt) {
-                            ClickAction::Open => this.open_graph_node(&click_id, window, cx),
-                            ClickAction::NewTab => {
-                                this.open_graph_node_in_new_tab(&click_id, window, cx)
+                            let m = ev.modifiers();
+                            match graphnav::click_action(m.control || m.platform, m.shift, m.alt) {
+                                ClickAction::Open => this.open_graph_node(&click_id, window, cx),
+                                ClickAction::NewTab => {
+                                    this.open_graph_node_in_new_tab(&click_id, window, cx)
+                                }
+                                ClickAction::Split => match this.graph_note_path(&click_id) {
+                                    Some(path) => {
+                                        this.close_graph();
+                                        this.split_active(
+                                            SplitDirection::Horizontal,
+                                            Some(path),
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                    None => {
+                                        this.log.event("graph", "node is not a note; nothing opens")
+                                    }
+                                },
+                                ClickAction::NewWindow => match this.graph_note_path(&click_id) {
+                                    Some(path) => this.open_new_window(Some(path), cx),
+                                    None => {
+                                        this.log.event("graph", "node is not a note; nothing opens")
+                                    }
+                                },
                             }
-                            ClickAction::Split => match this.graph_note_path(&click_id) {
-                                Some(path) => {
-                                    this.close_graph();
-                                    this.split_active(
-                                        SplitDirection::Horizontal,
-                                        Some(path),
-                                        window,
-                                        cx,
-                                    );
-                                }
-                                None => {
-                                    this.log.event("graph", "node is not a note; nothing opens")
-                                }
-                            },
-                            ClickAction::NewWindow => match this.graph_note_path(&click_id) {
-                                Some(path) => this.open_new_window(Some(path), cx),
-                                None => {
-                                    this.log.event("graph", "node is not a note; nothing opens")
-                                }
-                            },
-                        }
-                    }))
-                    .into_any_element(),
+                        },
+                    ),
+                    cx,
+                )
+                .absolute()
+                .left(px(sx - r))
+                .top(px(sy - r))
+                .w(px(2.0 * r))
+                .h(px(2.0 * r))
+                .rounded_full()
+                .bg(rgb(colour))
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                        // A press on a node drags that node, and does not also drag the map.
+                        cx.stop_propagation();
+                        this.log
+                            .event("graph", &format!("node pressed {}", down_id));
+                        this.start_drag(GraphDrag::Node {
+                            id: down_id.clone(),
+                            last: window_point(ev.position),
+                            moved: false,
+                        });
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _window, cx| {
+                    if this
+                        .graph
+                        .as_ref()
+                        .is_some_and(|g| g.hovered.as_deref() != Some(hover_id.as_str()))
+                    {
+                        this.set_graph_hover(hover_id.clone(), cx);
+                    }
+                }))
+                .into_any_element(),
             );
             if label_opacity > 0.0
                 && let Some(box_) = label_boxes[i]
@@ -1132,49 +1122,52 @@ impl RootView {
             .map(|(i, row)| {
                 let id = row.id.clone();
                 let neighbors = row.neighbors.join(", ");
-                div()
-                    .id(("graph-row", i))
-                    .role(Role::Button)
-                    .aria_label(row.label.clone())
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .px(px(12.))
-                    .py(px(3.))
-                    .w_full()
-                    .min_w(px(0.))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                self.clickable(
+                    ("graph-row", i),
+                    act(move |this, window, cx| {
                         this.log.event("graph", &format!("row clicked {}", id));
                         this.open_graph_node(&id, window, cx);
-                    }))
-                    // Each cell has a real width and elides: a row with many long linked paths
-                    // must not widen the pane past the window (D213 dark pass).
-                    .child(
-                        div()
-                            .w(px(200.))
-                            .flex_none()
-                            .whitespace_nowrap()
-                            .text_ellipsis_middle()
-                            .child(row.label.clone()),
-                    )
-                    .child(
-                        div()
-                            .w(px(56.))
-                            .flex_none()
-                            .text_color(rgb(p.muted))
-                            .child(row.degree.to_string()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .whitespace_nowrap()
-                            .text_ellipsis_middle()
-                            .child(neighbors),
-                    )
-                    .into_any_element()
+                    }),
+                    cx,
+                )
+                .role(Role::ListItem)
+                .aria_label(row.label.clone())
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px(px(12.))
+                .py(px(3.))
+                .w_full()
+                .min_w(px(0.))
+                .cursor_pointer()
+                .hover(move |s| s.bg(rgb(p.hover_fill)))
+                // Each cell has a real width and elides: a row with many long linked paths
+                // must not widen the pane past the window (D213 dark pass).
+                .child(
+                    div()
+                        .w(px(200.))
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .text_ellipsis_middle()
+                        .child(row.label.clone()),
+                )
+                .child(
+                    div()
+                        .w(px(56.))
+                        .flex_none()
+                        .text_color(rgb(p.muted))
+                        .child(row.degree.to_string()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .whitespace_nowrap()
+                        .text_ellipsis_middle()
+                        .child(neighbors),
+                )
+                .into_any_element()
             })
             .collect();
         // The degree column and the linked-note list are meaningless without a label; the map's

@@ -89,6 +89,7 @@ const SCENARIOS: &[&str] = &[
     "tabs-panes",
     "templates",
     "theme-portal",
+    "toolbar-overflow",
     "trash",
     "tree-outline-clicks",
     "vault",
@@ -339,6 +340,11 @@ fn xtest_clicks_open_the_appearance_bar_and_the_graph() {
     assert!(
         appearance_logs.contains("click    appearance button"),
         "the app log has no appearance click; the pointer did not reach the header"
+    );
+    // D257: the Appearance click now comes from Settings > Appearance... in the top row.
+    assert!(
+        appearance_logs.contains("menu item menu.settings_appearance"),
+        "Settings > Appearance... was not clicked"
     );
     assert!(
         appearance_logs.contains("opened the settings page"),
@@ -948,6 +954,34 @@ fn every_formatting_button_is_reachable_by_mouse() {
         );
     }
     assert!(out.join("format-last.png").is_file());
+    // D256: the heading levels are rows of one dropdown; the Table group appears in a table.
+    for marker in [
+        "toolbar heading menu toggled",
+        "formatting format.paragraph",
+        "toolbar table group shown",
+    ] {
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
+}
+
+/// D256 / TB-4: with the caret in a table at 1280 px the blocks group moves into the `»` menu,
+/// and a row there runs its command like the bar's button.
+#[test]
+fn the_toolbar_overflow_menu_holds_the_groups_that_do_not_fit() {
+    let _turn = take_turn();
+    run_scenario(
+        "toolbar-overflow",
+        &[
+            "toolbar table group shown",
+            "toolbar overflow blocks",
+            "toolbar overflow menu toggled",
+            "formatting format.date",
+        ],
+        &["overflow-menu.png", "overflow-done.png"],
+    );
 }
 
 /// D170: the form-field panel writes a real value through PDFium and the edited copy can be saved.
@@ -1317,8 +1351,13 @@ fn switch_vault_shows_the_picker_and_back_restores_the_window() {
             "vault picker shown",
             "click    picker back",
             "vault picker back",
+            "click    vault name button",
         ],
-        &["switch-picker.png", "switch-back-done.png"],
+        &[
+            "switch-picker.png",
+            "switch-back-done.png",
+            "vault-name-picker.png",
+        ],
     );
     assert!(
         !scenario_logs("vault-switch").contains("vault    closed"),
@@ -2021,8 +2060,17 @@ fn whole_library_text_search_finds_a_body_only_word_in_another_note() {
     let _turn = take_turn();
     run_scenario(
         "search-vault-text",
-        &["clicked Attendees", "ok Meeting notes.md"],
-        &["search-vault-results.png", "search-vault-opened.png"],
+        &[
+            "clicked Attendees",
+            "ok Meeting notes.md",
+            // D258: the overlay floats over the layout and its scrim closes it.
+            "overlay closed by the scrim",
+        ],
+        &[
+            "search-vault-results.png",
+            "search-vault-opened.png",
+            "overlay-closed.png",
+        ],
     );
 }
 

@@ -45,14 +45,28 @@ impl RootView {
             (
                 MenuId::View,
                 "menu.view",
+                // MENU-1 grouping (plan §4.6): views, panels, splits, diagram editors.
                 &[
                     ("menu.graph", |t, w, c| {
+                        // The header Graph button's click line moved here with it (D257).
+                        t.log.event("click", "graph button");
                         if t.tab().view == TabView::Graph {
                             t.close_graph_tab(w, c)
                         } else {
                             t.open_graph(w, c)
                         }
                     }),
+                    ("menu.canvas", |t, w, c| t.open_canvas_tab(w, c)),
+                    ("menu.tasks", |t, w, c| {
+                        t.open_panel_tab(TabView::Tasks, w, c)
+                    }),
+                    ("menu.bases", |t, w, c| {
+                        t.open_panel_tab(TabView::Bases, w, c)
+                    }),
+                    ("menu.backlinks", |t, w, c| {
+                        t.open_panel_tab(TabView::Backlinks, w, c)
+                    }),
+                    ("menu.tags", |t, w, c| t.open_panel_tab(TabView::Tags, w, c)),
                     ("menu.split_right", |t, w, c| {
                         t.split_active(SplitDirection::Horizontal, None, w, c)
                     }),
@@ -60,17 +74,6 @@ impl RootView {
                         t.split_active(SplitDirection::Vertical, None, w, c)
                     }),
                     ("menu.close_split", |t, w, c| t.close_split(w, c)),
-                    ("menu.backlinks", |t, w, c| {
-                        t.open_panel_tab(TabView::Backlinks, w, c)
-                    }),
-                    ("menu.tags", |t, w, c| t.open_panel_tab(TabView::Tags, w, c)),
-                    ("menu.tasks", |t, w, c| {
-                        t.open_panel_tab(TabView::Tasks, w, c)
-                    }),
-                    ("menu.bases", |t, w, c| {
-                        t.open_panel_tab(TabView::Bases, w, c)
-                    }),
-                    ("menu.canvas", |t, w, c| t.open_canvas_tab(w, c)),
                     ("diagram.menu_mermaid", |t, w, c| {
                         t.open_diagram_tab(DiagramDoc::Mermaid, String::new(), None, w, c)
                     }),
@@ -97,12 +100,11 @@ impl RootView {
             (
                 MenuId::Note,
                 "menu.note",
+                // MENU-1 grouping: note views, dated notes, trash.
                 &[
                     ("menu.history", |t, w, c| t.open_history_tab(w, c)),
-                    ("menu.trash", |t, w, c| t.open_trash_tab(w, c)),
-                    ("menu.move_to_trash", |t, _, c| t.trash_active_note(c)),
-                    ("menu.templates", |t, w, c| t.open_templates_tab(w, c)),
                     ("menu.properties", |t, w, c| t.open_properties_tab(w, c)),
+                    ("menu.templates", |t, w, c| t.open_templates_tab(w, c)),
                     ("menu.daily_note", |t, w, c| {
                         t.open_dated_note(w, c, DatedNote::Daily)
                     }),
@@ -112,6 +114,8 @@ impl RootView {
                     ("menu.monthly_note", |t, w, c| {
                         t.open_dated_note(w, c, DatedNote::Monthly)
                     }),
+                    ("menu.trash", |t, w, c| t.open_trash_tab(w, c)),
+                    ("menu.move_to_trash", |t, _, c| t.trash_active_note(c)),
                 ],
             ),
             (
@@ -127,9 +131,30 @@ impl RootView {
             (
                 MenuId::Settings,
                 "menu.settings",
-                &[("menu.settings_page", |t, w, c| t.open_settings_tab(w, c))],
+                &[
+                    ("menu.settings_page", |t, w, c| t.open_settings_tab(w, c)),
+                    // D257: the header's Appearance button moved here; its click line came with
+                    // it, and Appearance is the top section of the page it opens.
+                    ("menu.settings_appearance", |t, w, c| {
+                        t.log.event("click", "appearance button");
+                        t.open_settings_tab(w, c)
+                    }),
+                ],
             ),
         ]
+    }
+
+    /// The rows a separator follows (MENU-1, plan §4.6). Separators are not rows: they have no id,
+    /// no action and no command.
+    pub(super) fn menu_separator_after(row: &str) -> bool {
+        matches!(
+            row,
+            "menu.bases"
+                | "menu.tags"
+                | "menu.close_split"
+                | "menu.templates"
+                | "menu.monthly_note"
+        )
     }
 
     /// The action behind a menu row id, from the one table the menu bar and the command registry
@@ -146,42 +171,25 @@ impl RootView {
     /// `menu_dropdown` so the editor and formatting bar cannot paint over it (found by an XTEST capture).
     pub(super) fn menu_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        let mut bar = div()
+        // D257 (HDR-1): one 32 px row. The logo and the menus on the left; the note's path, Save
+        // and the vault's name on the right. It replaces the menu bar and the header row.
+        let mut menus = div()
             .id("menu-bar")
             .role(Role::MenuBar)
-            .px(px(12.))
-            .py(px(4.))
-            .border_b_1()
-            .border_color(rgb(p.border_subtle))
-            .bg(rgb(p.surface))
             .flex()
             .flex_row()
             .items_center()
-            .gap_3();
+            .gap_1();
         for (i, (id, label_id, _)) in Self::menu_definitions().iter().enumerate() {
             let open = self.open_menu == Some(*id);
             let label = self.msg(label_id);
             let menu_id = *id;
-            bar = bar.child(
-                div()
-                    .id(("menu", i))
-                    .role(Role::MenuItem)
-                    .aria_label(label.clone())
-                    .aria_expanded(open)
-                    .aria_selected(open)
-                    .px(px(8.))
-                    .py(px(2.))
-                    .border_1()
-                    .border_color(alpha(p.border, 0))
-                    .cursor_pointer()
-                    .bg(if open {
-                        alpha(p.accent, 56)
-                    } else {
-                        alpha(p.border, 0)
-                    })
-                    .hover(|h| h.bg(alpha(p.border, 102)))
-                    .text_color(if open { rgb(p.accent) } else { rgb(p.text) })
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+            // MENU-1: closed titles are plain text; open is a surface tab with a subtle outline,
+            // never red text on a red fill.
+            let title = self
+                .clickable(
+                    ("menu", i),
+                    act(move |this, _window, cx| {
                         this.log.event("click", &format!("menu {menu_id:?}"));
                         this.open_menu = if this.open_menu == Some(menu_id) {
                             None
@@ -189,11 +197,144 @@ impl RootView {
                             Some(menu_id)
                         };
                         cx.notify();
-                    }))
-                    .child(label),
-            );
+                    }),
+                    cx,
+                )
+                .role(Role::MenuItem)
+                .aria_label(label.clone())
+                .aria_expanded(open)
+                .aria_selected(open)
+                .px(px(8.))
+                .py(px(2.))
+                .border_1()
+                .rounded(px(self.metrics.radius))
+                .cursor_pointer()
+                .text_size(TypeRole::Row.size(&self.metrics))
+                .text_color(rgb(p.text))
+                .when(open, |t| {
+                    t.bg(rgb(p.background)).border_color(rgb(p.border_subtle))
+                })
+                .when(!open, |t| {
+                    t.border_color(alpha(p.border, 0))
+                        .hover(move |h| h.bg(rgb(p.hover_fill)))
+                })
+                .child(label);
+            // The open menu's rows hang under its own title and paint above everything else.
+            let title = match open.then(|| self.menu_dropdown(cx)).flatten() {
+                Some(dropdown) => div().flex().flex_col().child(title).child(
+                    // Anchored at the title's top-left; offset by the title so the rows hang below it.
+                    gpui::deferred(
+                        gpui::anchored()
+                            .offset(gpui::point(px(0.), px(24.)))
+                            .snap_to_window()
+                            .child(dropdown),
+                    )
+                    .with_priority(1),
+                ),
+                None => div().child(title),
+            };
+            menus = menus.child(title);
         }
-        bar.into_any_element()
+        let mut row = div()
+            .id("top-row")
+            .h(px(32.))
+            .flex_none()
+            .px(px(8.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.))
+            .bg(rgb(p.background))
+            .border_b_1()
+            .border_color(rgb(p.border_subtle))
+            .child(
+                div()
+                    .text_size(TypeRole::Row.size(&self.metrics))
+                    .text_color(rgb(p.accent))
+                    .child(self.msg("brand.mark")),
+            )
+            .child(menus)
+            .child(div().flex_1().min_w(px(0.)));
+        if !self.picker_active() {
+            row = row
+                .child(self.note_path_label())
+                .child(self.button(
+                    "save-button",
+                    Content::Label(self.msg("action.save")),
+                    Variant::Primary,
+                    Size::Sm,
+                    ButtonState::default().tip(self.msg("action.save_tip")),
+                    act(|this, _window, cx| {
+                        this.log.event("click", "save button");
+                        this.save(cx);
+                    }),
+                    cx,
+                ))
+                .child(self.button(
+                    "vault-name-button",
+                    Content::IconLabel("folder", self.vault_name()),
+                    Variant::Ghost,
+                    Size::Sm,
+                    ButtonState::default().tip(self.vault_root.display().to_string()),
+                    act(|this, _window, cx| {
+                        this.log.event("click", "vault name button");
+                        this.switch_vault(cx);
+                    }),
+                    cx,
+                ));
+        }
+        row.into_any_element()
+    }
+
+    /// The right side of the top row (D257): the active note's folder in Caption and its file
+    /// name in Row, cut from the left when long; a non-note tab shows its title instead.
+    fn note_path_label(&self) -> Div {
+        let p = self.palette;
+        let (folder, file) = match self.open_ref().filter(|_| self.tab().view == TabView::Note) {
+            Some(open) => {
+                let path = open.path.as_str();
+                match path.rsplit_once('/') {
+                    Some((dir, name)) => (dir.replace('/', " / ") + " / ", name.to_string()),
+                    None => (String::new(), path.to_string()),
+                }
+            }
+            None => (String::new(), self.surface_label().unwrap_or_default()),
+        };
+        // Cut from the left so the file name always shows (at most 40% of the row).
+        const FOLDER_CHARS: usize = 48;
+        let folder = if folder.chars().count() > FOLDER_CHARS {
+            let tail: String = folder
+                .chars()
+                .rev()
+                .take(FOLDER_CHARS)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            format!("\u{2026}{tail}")
+        } else {
+            folder
+        };
+        div()
+            .flex_none()
+            .max_w(gpui::relative(0.4))
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .flex()
+            .flex_row()
+            .items_center()
+            .child(
+                div()
+                    .text_size(TypeRole::Caption.size(&self.metrics))
+                    .text_color(rgb(p.muted))
+                    .child(folder),
+            )
+            .child(
+                div()
+                    .text_size(TypeRole::Row.size(&self.metrics))
+                    .text_color(rgb(p.text))
+                    .child(file),
+            )
     }
 
     /// The small dropdown of one PDF toolbar group, painted last so it sits above the panes (D171).
@@ -271,7 +412,7 @@ impl RootView {
             .id("pdf-tool-dropdown")
             .absolute()
             .left(px(left))
-            .top(px(268.))
+            .top(px(195.))
             .min_w(px(210.))
             .flex()
             .flex_col()
@@ -297,14 +438,13 @@ impl RootView {
         let mut column = div()
             .id("menu-dropdown")
             .role(Role::Menu)
-            .absolute()
-            .left(px(12. + index as f32 * 74.0))
-            .top(px(32.))
-            .min_w(px(210.))
+            .mt(px(4.))
+            .min_w(px(220.))
+            .p(px(4.))
             .flex()
             .flex_col()
             .border_1()
-            .border_color(rgb(p.border))
+            .border_color(rgb(p.border_strong))
             .bg(rgb(p.surface));
         // D251: while the picker shows, only the rows that choose a vault do anything.
         let picker = self.picker_active();
@@ -312,38 +452,27 @@ impl RootView {
             if open == MenuId::Vault && *label_id == "menu.switch_vault" {
                 column = self.recent_menu_block(column, cx);
             }
-            let text = self.msg(label_id);
             let label_id = *label_id;
             let a = *action;
             let disabled = picker && !matches!(label_id, "menu.open_vault" | "menu.new_vault");
-            // Destructive rows are the error colour, so a menu is readable at a glance.
-            let danger = label_id == "menu.move_to_trash";
-            column = column.child(
-                div()
-                    .id(format!("menu-item-{index}-{key}"))
-                    .role(Role::MenuItem)
-                    .aria_label(text.clone())
-                    .px(px(10.))
-                    .py(px(5.))
-                    .text_color(rgb(if danger { p.error } else { p.text }))
-                    .when(disabled, |row| row.opacity(0.4))
-                    .when(!disabled, |row| {
-                        row.cursor_pointer()
-                            .hover(move |h| h.bg(rgb(if danger { p.selection } else { p.border })))
-                    })
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        if disabled {
-                            this.log
-                                .event("click", &format!("click ignored disabled {label_id}"));
-                            return;
-                        }
-                        // The catalog id is stable across wording changes; tests assert it.
-                        this.log.event("click", &format!("menu item {label_id}"));
-                        this.open_menu = None;
-                        a(this, window, cx);
-                    }))
-                    .child(text),
-            );
+            column = column.child(self.menu_row(
+                format!("menu-item-{index}-{key}"),
+                self.msg(label_id),
+                crate::shortcuts::menu_shortcut(label_id).map(crate::shortcuts::display_key),
+                // Destructive rows are the error colour, so a menu is readable at a glance.
+                label_id == "menu.move_to_trash",
+                disabled,
+                act(move |this, window, cx| {
+                    // The catalog id is stable across wording changes; tests assert it.
+                    this.log.event("click", &format!("menu item {label_id}"));
+                    this.open_menu = None;
+                    a(this, window, cx);
+                }),
+                cx,
+            ));
+            if Self::menu_separator_after(label_id) {
+                column = column.child(self.menu_separator());
+            }
         }
         Some(column.into_any_element())
     }
@@ -358,16 +487,9 @@ impl RootView {
     ) -> gpui::Stateful<Div> {
         let p = self.palette;
         let m = self.metrics;
-        let separator = || div().my(px(4.)).h(px(1.)).bg(rgb(p.border_subtle));
-        column = column.child(separator()).child(
-            div()
-                .px(px(10.))
-                .pt(px(2.))
-                .text_size(TypeRole::Caption.size(&m))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(p.muted))
-                .child(self.msg("menu.recent_caption").to_uppercase()),
-        );
+        column = column
+            .child(self.menu_separator())
+            .child(self.menu_caption(&self.msg("menu.recent_caption")));
         for (k, row) in self
             .recent_rows(true, true)
             .into_iter()
@@ -376,45 +498,48 @@ impl RootView {
         {
             let root = row.root.clone();
             column = column.child(
-                div()
-                    .id(("vault-recent-row", k))
-                    .role(Role::MenuItem)
-                    .aria_label(row.name.clone())
-                    .px(px(10.))
-                    .py(px(5.))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.))
-                    .cursor_pointer()
-                    .hover(move |h| h.bg(rgb(p.border)))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                self.clickable(
+                    ("vault-recent-row", k),
+                    act(move |this, window, cx| {
                         this.log
                             .event("click", &format!("menu item vault.recent {k}"));
                         this.open_menu = None;
                         this.open_vault_at(root.clone(), true, window, cx);
-                    }))
-                    .child(div().flex_none().child(row.name))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .max_w(px(220.))
-                            .text_size(TypeRole::Caption.size(&m))
-                            .text_color(rgb(p.muted))
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(row.path),
-                    )
-                    .children(row.opened.map(|opened| {
-                        div()
-                            .flex_none()
-                            .text_size(TypeRole::Caption.size(&m))
-                            .text_color(rgb(p.muted))
-                            .child(opened)
-                    })),
+                    }),
+                    cx,
+                )
+                .role(Role::MenuItem)
+                .aria_label(row.name.clone())
+                .h(px(26.))
+                .px(px(10.))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.))
+                .cursor_pointer()
+                .text_size(TypeRole::Row.size(&m))
+                .hover(move |h| h.bg(rgb(p.hover_fill)))
+                .child(div().flex_none().child(row.name))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .max_w(px(220.))
+                        .text_size(TypeRole::Caption.size(&m))
+                        .text_color(rgb(p.muted))
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(row.path),
+                )
+                .children(row.opened.map(|opened| {
+                    div()
+                        .flex_none()
+                        .text_size(TypeRole::Caption.size(&m))
+                        .text_color(rgb(p.muted))
+                        .child(opened)
+                })),
             );
         }
-        column.child(separator())
+        column.child(self.menu_separator())
     }
 }

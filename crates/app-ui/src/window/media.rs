@@ -638,21 +638,19 @@ impl RootView {
             .py(px(6.))
             .border_b_1()
             .border_color(rgb(p.border));
-        let button = |id: &'static str, label: String, action: ImageAction| {
-            div()
-                .id(id)
-                .role(Role::Button)
-                .aria_label(label.clone())
-                .px(px(8.))
-                .py(px(3.))
-                .border_1()
-                .border_color(rgb(p.border))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, window, cx| match action {
+        let mut button = |id: &'static str, label: String, action: ImageAction| {
+            self.button(
+                id,
+                Content::Label(label),
+                Variant::Secondary,
+                Size::Md,
+                ButtonState::default(),
+                act(move |this, window, cx| match action {
                     ImageAction::Transform(k) => this.image_editor_transform(k, cx),
                     ImageAction::Tool(t) => this.image_editor_tool(t, window, cx),
-                }))
-                .child(label)
+                }),
+                cx,
+            )
         };
         bar = bar
             .child(button(

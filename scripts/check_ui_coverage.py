@@ -33,6 +33,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import inventory_buttons  # noqa: E402
 import inventory_controls  # noqa: E402
+import check_components  # noqa: E402
 
 HARNESS = "scripts/x11_capture.py"
 RUST_SUITE = "crates/app-ui/tests/x11_capture.rs"
@@ -153,6 +154,8 @@ def report(root: pathlib.Path = ROOT) -> list[str]:
 def main() -> int:
     py = python_scenarios()
     problems = report()
+    # D255: the component ban runs with the coverage gate, so `verify` runs it.
+    problems.extend(check_components.problems())
     print(f"SCENARIOS {len(py)}")
     print(f"FORMATTING_BUTTONS {len(inventory_buttons.formatting_button_ids())}")
     print(f"MENU_ROWS {len(inventory_buttons.menu_row_ids())}")

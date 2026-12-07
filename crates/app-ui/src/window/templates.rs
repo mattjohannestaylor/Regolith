@@ -163,19 +163,17 @@ impl RootView {
             let label = row.label.clone();
             let detail = row.detail.clone();
             list = list.child(
-                div()
-                    .id(format!("template-row-{i}"))
-                    .role(Role::ListItem)
-                    .aria_label(label.clone())
-                    .aria_selected(chosen)
-                    .px(px(10.))
-                    .py(px(6.))
-                    .border_1()
-                    .border_color(rgb(if chosen { p.accent } else { p.border }))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _window, cx| this.select_template(i, cx)))
-                    .child(label)
-                    .child(div().text_color(rgb(p.muted)).child(detail)),
+                self.list_row(
+                    format!("template-row-{i}"),
+                    true,
+                    chosen,
+                    act(move |this, _window, cx| this.select_template(i, cx)),
+                    cx,
+                )
+                .role(Role::ListItem)
+                .aria_label(label.clone())
+                .aria_selected(chosen)
+                .child(self.row_text(label, Some(detail))),
             );
         }
         let has_selection = state.selected.is_some();
@@ -193,36 +191,29 @@ impl RootView {
                     .child(self.msg("menu.templates")),
             )
             .child(
+                // Phase 4: both actions need a chosen template; without one they are disabled.
                 div()
-                    .id("template-insert")
-                    .role(Role::Button)
-                    .aria_label(self.msg("templates.insert"))
-                    .px(px(12.))
-                    .py(px(6.))
-                    .w(px(220.))
-                    .border_1()
-                    .border_color(rgb(if has_selection { p.accent } else { p.border }))
-                    .cursor_pointer()
-                    .on_click(
-                        cx.listener(move |this, _, _window, cx| this.insert_selected_template(cx)),
-                    )
-                    .child(self.msg("templates.insert")),
-            )
-            .child(
-                div()
-                    .id("template-new-note")
-                    .role(Role::Button)
-                    .aria_label(self.msg("templates.new_note"))
-                    .px(px(12.))
-                    .py(px(6.))
-                    .w(px(220.))
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _window, cx| {
-                        this.new_note_from_selected_template(cx)
-                    }))
-                    .child(self.msg("templates.new_note")),
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.))
+                    .child(self.button(
+                        "template-insert",
+                        Content::Label(self.msg("templates.insert")),
+                        Variant::Primary,
+                        Size::Md,
+                        ButtonState::disabled(!has_selection),
+                        act(|this, _window, cx| this.insert_selected_template(cx)),
+                        cx,
+                    ))
+                    .child(self.button(
+                        "template-new-note",
+                        Content::Label(self.msg("templates.new_note")),
+                        Variant::Secondary,
+                        Size::Md,
+                        ButtonState::disabled(!has_selection),
+                        act(|this, _window, cx| this.new_note_from_selected_template(cx)),
+                        cx,
+                    )),
             );
         div()
             .id("template-pane")
@@ -414,21 +405,17 @@ impl RootView {
             let value = row.value.clone();
             let row_label = format!("{key} · {kind}");
             list = list.child(
-                div()
-                    .id(format!("property-row-{i}"))
-                    .role(Role::ListItem)
-                    .aria_label(row_label.clone())
-                    .aria_selected(chosen)
-                    .px(px(10.))
-                    .py(px(6.))
-                    .border_1()
-                    .border_color(rgb(if chosen { p.accent } else { p.border }))
-                    .cursor_pointer()
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.select_property(i, window, cx)),
-                    )
-                    .child(row_label)
-                    .child(div().text_color(rgb(p.muted)).child(value)),
+                self.list_row(
+                    format!("property-row-{i}"),
+                    true,
+                    chosen,
+                    act(move |this, window, cx| this.select_property(i, window, cx)),
+                    cx,
+                )
+                .role(Role::ListItem)
+                .aria_label(row_label.clone())
+                .aria_selected(chosen)
+                .child(self.row_text(row_label, Some(value))),
             );
         }
         let mut detail = div()

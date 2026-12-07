@@ -459,51 +459,33 @@ impl RootView {
                         .child(self.msgf("diagram.title", &[("kind", doc.label())])),
                 );
             toolbar = toolbar
-                .child(
-                    div()
-                        .id("diagram-export-svg")
-                        .role(Role::Button)
-                        .aria_label(self.msg("diagram.export_svg"))
-                        .px(px(8.))
-                        .py(px(3.))
-                        .border_1()
-                        .border_color(rgb(p.border))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.diagram_export(false, cx)
-                        }))
-                        .child(self.msg("diagram.export_svg")),
-                )
-                .child(
-                    div()
-                        .id("diagram-export-png")
-                        .role(Role::Button)
-                        .aria_label(self.msg("diagram.export_png"))
-                        .px(px(8.))
-                        .py(px(3.))
-                        .border_1()
-                        .border_color(rgb(p.border))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.diagram_export(true, cx)
-                        }))
-                        .child(self.msg("diagram.export_png")),
-                )
-                .child(
-                    div()
-                        .id("diagram-save-scene")
-                        .role(Role::Button)
-                        .aria_label(self.msg("diagram.save_scene"))
-                        .px(px(8.))
-                        .py(px(3.))
-                        .border_1()
-                        .border_color(rgb(p.border))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.diagram_save_scene(cx)
-                        }))
-                        .child(self.msg("diagram.save_scene")),
-                );
+                .child(self.button(
+                    "diagram-export-svg",
+                    Content::Label(self.msg("diagram.export_svg").to_string()),
+                    Variant::Secondary,
+                    Size::Md,
+                    ButtonState::default(),
+                    act(move |this, _window, cx| this.diagram_export(false, cx)),
+                    cx,
+                ))
+                .child(self.button(
+                    "diagram-export-png",
+                    Content::Label(self.msg("diagram.export_png").to_string()),
+                    Variant::Secondary,
+                    Size::Md,
+                    ButtonState::default(),
+                    act(move |this, _window, cx| this.diagram_export(true, cx)),
+                    cx,
+                ))
+                .child(self.button(
+                    "diagram-save-scene",
+                    Content::Label(self.msg("diagram.save_scene").to_string()),
+                    Variant::Secondary,
+                    Size::Md,
+                    ButtonState::default(),
+                    act(move |this, _window, cx| this.diagram_save_scene(cx)),
+                    cx,
+                ));
             let body = if let Some(editor) = excalidraw_editor {
                 div()
                     .id("excalidraw-editor")
@@ -612,168 +594,128 @@ impl RootView {
                     .child(self.msgf("diagram.title", &[("kind", doc.label())])),
             );
         toolbar = toolbar
-            .child(
-                div()
-                    .id("diagram-export-svg")
-                    .role(Role::Button)
-                    .aria_label(self.msg("diagram.export_svg"))
-                    .px(px(8.))
-                    .py(px(3.))
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.diagram_export(false, cx)
-                    }))
-                    .child(self.msg("diagram.export_svg")),
-            )
-            .child(
-                div()
-                    .id("diagram-export-png")
-                    .role(Role::Button)
-                    .aria_label(self.msg("diagram.export_png"))
-                    .px(px(8.))
-                    .py(px(3.))
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.diagram_export(true, cx)
-                    }))
-                    .child(self.msg("diagram.export_png")),
-            );
+            .child(self.button(
+                "diagram-export-svg",
+                Content::Label(self.msg("diagram.export_svg").to_string()),
+                Variant::Secondary,
+                Size::Md,
+                ButtonState::default(),
+                act(move |this, _window, cx| this.diagram_export(false, cx)),
+                cx,
+            ))
+            .child(self.button(
+                "diagram-export-png",
+                Content::Label(self.msg("diagram.export_png").to_string()),
+                Variant::Secondary,
+                Size::Md,
+                ButtonState::default(),
+                act(move |this, _window, cx| this.diagram_export(true, cx)),
+                cx,
+            ));
         if is_mermaid {
             use regolith_markdown_mermaid_editor::{Direction, Edit, NodeShape};
             toolbar = toolbar
-                .child(
-                    div()
-                        .id("diagram-add-node")
-                        .role(Role::Button)
-                        .aria_label(self.msg("diagram.add_node"))
-                        .px(px(8.))
-                        .py(px(3.))
-                        .border_1()
-                        .border_color(rgb(p.border))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.diagram_apply(
-                                Edit::AddNode {
-                                    id: format!(
-                                        "n{}",
-                                        this.diagram.as_ref().map_or(0, |s| s
-                                            .diagram()
-                                            .map_or(0, |d| d.nodes.len()))
-                                    ),
-                                    label: "New node".to_string(),
-                                    shape: NodeShape::Rectangle,
-                                },
-                                cx,
-                            )
-                        }))
-                        .child(self.msg("diagram.add_node")),
-                )
-                .child(
-                    div()
-                        .id("diagram-add-edge")
-                        .role(Role::Button)
-                        .aria_label(self.msg("diagram.add_edge"))
-                        .px(px(8.))
-                        .py(px(3.))
-                        .border_1()
-                        .border_color(rgb(p.border))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            let (from, to) = this
-                                .diagram
-                                .as_ref()
-                                .and_then(|s| s.diagram().ok())
-                                .map(|d| {
-                                    (
-                                        d.nodes.first().map(|n| n.id.clone()).unwrap_or_default(),
-                                        d.nodes.last().map(|n| n.id.clone()).unwrap_or_default(),
-                                    )
-                                })
-                                .unwrap_or_default();
-                            this.diagram_apply(
-                                Edit::AddEdge {
-                                    from,
-                                    to,
-                                    label: None,
-                                },
-                                cx,
-                            )
-                        }))
-                        .child(self.msg("diagram.add_edge")),
-                )
-                .child(
-                    div()
-                        .id("diagram-delete-node")
-                        .role(Role::Button)
-                        .aria_label(self.msg("diagram.delete_node"))
-                        .px(px(8.))
-                        .py(px(3.))
-                        .border_1()
-                        .border_color(rgb(p.border))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            let Some(id) = this.diagram.as_ref().and_then(|s| s.selected.clone())
-                            else {
-                                return;
-                            };
-                            this.diagram_apply(Edit::DeleteNode { id }, cx)
-                        }))
-                        .child(self.msg("diagram.delete_node")),
-                )
-                .child(
-                    div()
-                        .id("diagram-direction")
-                        .role(Role::Button)
-                        .aria_label(self.msg("diagram.direction_lr"))
-                        .px(px(8.))
-                        .py(px(3.))
-                        .border_1()
-                        .border_color(rgb(p.border))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.diagram_apply(
-                                Edit::SetDirection {
-                                    direction: Direction::LeftRight,
-                                },
-                                cx,
-                            )
-                        }))
-                        .child(self.msg("diagram.direction_lr")),
-                )
-                .child(
-                    div()
-                        .id("diagram-source")
-                        .role(Role::Button)
-                        .aria_label(self.msg("diagram.edit_source"))
-                        .px(px(8.))
-                        .py(px(3.))
-                        .border_1()
-                        .border_color(rgb(p.border))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.diagram_open_source_input(window, cx)
-                        }))
-                        .child(self.msg("diagram.edit_source")),
-                )
-                .child(
-                    div()
-                        .id("diagram-properties")
-                        .role(Role::Button)
-                        .aria_label(self.msg("diagram.properties"))
-                        .px(px(8.))
-                        .py(px(3.))
-                        .border_1()
-                        .border_color(rgb(p.border))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.diagram_open_property_input(window, cx)
-                        }))
-                        .child(self.msg("diagram.properties")),
-                );
+                .child(self.button(
+                    "diagram-add-node",
+                    Content::Label(self.msg("diagram.add_node").to_string()),
+                    Variant::Secondary,
+                    Size::Md,
+                    ButtonState::default(),
+                    act(move |this, _window, cx| {
+                        this.diagram_apply(
+                            Edit::AddNode {
+                                id: format!(
+                                    "n{}",
+                                    this.diagram
+                                        .as_ref()
+                                        .map_or(0, |s| s.diagram().map_or(0, |d| d.nodes.len()))
+                                ),
+                                label: "New node".to_string(),
+                                shape: NodeShape::Rectangle,
+                            },
+                            cx,
+                        )
+                    }),
+                    cx,
+                ))
+                .child(self.button(
+                    "diagram-add-edge",
+                    Content::Label(self.msg("diagram.add_edge").to_string()),
+                    Variant::Secondary,
+                    Size::Md,
+                    ButtonState::default(),
+                    act(move |this, _window, cx| {
+                        let (from, to) = this
+                            .diagram
+                            .as_ref()
+                            .and_then(|s| s.diagram().ok())
+                            .map(|d| {
+                                (
+                                    d.nodes.first().map(|n| n.id.clone()).unwrap_or_default(),
+                                    d.nodes.last().map(|n| n.id.clone()).unwrap_or_default(),
+                                )
+                            })
+                            .unwrap_or_default();
+                        this.diagram_apply(
+                            Edit::AddEdge {
+                                from,
+                                to,
+                                label: None,
+                            },
+                            cx,
+                        )
+                    }),
+                    cx,
+                ))
+                .child(self.button(
+                    "diagram-delete-node",
+                    Content::Label(self.msg("diagram.delete_node").to_string()),
+                    Variant::Secondary,
+                    Size::Md,
+                    ButtonState::default(),
+                    act(move |this, _window, cx| {
+                        let Some(id) = this.diagram.as_ref().and_then(|s| s.selected.clone())
+                        else {
+                            return;
+                        };
+                        this.diagram_apply(Edit::DeleteNode { id }, cx)
+                    }),
+                    cx,
+                ))
+                .child(self.button(
+                    "diagram-direction",
+                    Content::Label(self.msg("diagram.direction_lr").to_string()),
+                    Variant::Secondary,
+                    Size::Md,
+                    ButtonState::default(),
+                    act(move |this, _window, cx| {
+                        this.diagram_apply(
+                            Edit::SetDirection {
+                                direction: Direction::LeftRight,
+                            },
+                            cx,
+                        )
+                    }),
+                    cx,
+                ))
+                .child(self.button(
+                    "diagram-source",
+                    Content::Label(self.msg("diagram.edit_source").to_string()),
+                    Variant::Secondary,
+                    Size::Md,
+                    ButtonState::default(),
+                    act(move |this, window, cx| this.diagram_open_source_input(window, cx)),
+                    cx,
+                ))
+                .child(self.button(
+                    "diagram-properties",
+                    Content::Label(self.msg("diagram.properties").to_string()),
+                    Variant::Secondary,
+                    Size::Md,
+                    ButtonState::default(),
+                    act(move |this, window, cx| this.diagram_open_property_input(window, cx)),
+                    cx,
+                ));
         }
 
         let mut board = div()
@@ -821,31 +763,34 @@ impl RootView {
         for (id, label, x, y, w, h) in nodes {
             let chosen = selected.as_deref() == Some(id.as_str());
             board = board.child(
-                div()
-                    .id(SharedString::from(format!("diagram-node-{id}")))
-                    .role(Role::Button)
-                    .aria_label(label.clone())
-                    .absolute()
-                    .left(px(x))
-                    .top(px(y))
-                    .w(px(w.max(24.0)))
-                    .h(px(h.max(18.0)))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .border_1()
-                    .border_color(rgb(if chosen { p.accent } else { p.border }))
-                    .bg(rgb(p.surface))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                self.clickable(
+                    SharedString::from(format!("diagram-node-{id}")),
+                    act(move |this, _window, cx| {
                         if let Some(state) = this.diagram.as_mut() {
                             state.selected = Some(id.clone());
                             state.message = format!("selected {}", id);
                         }
                         this.log.event("diagram", &format!("selected node {}", id));
                         cx.notify();
-                    }))
-                    .child(label),
+                    }),
+                    cx,
+                )
+                .role(Role::ListItem)
+                .aria_label(label.clone())
+                .aria_selected(chosen)
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(w.max(24.0)))
+                .h(px(h.max(18.0)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .border_1()
+                .border_color(rgb(if chosen { p.accent } else { p.border_strong }))
+                .bg(rgb(p.surface))
+                .cursor_pointer()
+                .child(label),
             );
         }
 
@@ -880,21 +825,15 @@ impl RootView {
                     .border_color(rgb(p.border))
                     .child(self.msg("diagram.source"))
                     .child(input)
-                    .child(
-                        div()
-                            .id("diagram-source-apply")
-                            .role(Role::Button)
-                            .aria_label(self.msg("diagram.apply_source"))
-                            .px(px(8.))
-                            .py(px(2.))
-                            .border_1()
-                            .border_color(rgb(p.border))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.diagram_set_source(cx)
-                            }))
-                            .child(self.msg("diagram.apply_source")),
-                    ),
+                    .child(self.button(
+                        "diagram-source-apply",
+                        Content::Label(self.msg("diagram.apply_source").to_string()),
+                        Variant::Secondary,
+                        Size::Md,
+                        ButtonState::default(),
+                        act(move |this, _window, cx| this.diagram_set_source(cx)),
+                        cx,
+                    )),
             );
         }
         if let Some(input) = property_input {
@@ -910,21 +849,15 @@ impl RootView {
                     .border_color(rgb(p.border))
                     .child(self.msg("diagram.label"))
                     .child(input)
-                    .child(
-                        div()
-                            .id("diagram-rename")
-                            .role(Role::Button)
-                            .aria_label(self.msg("diagram.rename"))
-                            .px(px(8.))
-                            .py(px(2.))
-                            .border_1()
-                            .border_color(rgb(p.border))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.diagram_rename(cx)
-                            }))
-                            .child(self.msg("diagram.rename")),
-                    ),
+                    .child(self.button(
+                        "diagram-rename",
+                        Content::Label(self.msg("diagram.rename").to_string()),
+                        Variant::Secondary,
+                        Size::Md,
+                        ButtonState::default(),
+                        act(move |this, _window, cx| this.diagram_rename(cx)),
+                        cx,
+                    )),
             );
         }
         let _ = window;
@@ -1100,55 +1033,37 @@ impl RootView {
                     .py(px(6.))
                     .border_b_1()
                     .border_color(rgb(p.border))
-                    .child(
-                        div()
-                            .id("canvas-add")
-                            .role(Role::Button)
-                            .aria_label(self.msg("canvas.add_card"))
-                            .px(px(10.))
-                            .py(px(4.))
-                            .border_1()
-                            .border_color(rgb(p.border))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _window, cx| this.canvas_add_card(cx)))
-                            .child(self.msg("canvas.add_card")),
-                    )
-                    .child(
-                        div()
-                            .id("canvas-link")
-                            .role(Role::Button)
-                            .aria_label(if linking {
-                                self.msg("canvas.link_pick_target")
-                            } else {
-                                self.msg("canvas.link")
-                            })
-                            .px(px(10.))
-                            .py(px(4.))
-                            .border_1()
-                            .border_color(rgb(if linking { 0x00aa00 } else { p.border }))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _window, cx| this.canvas_link(cx)))
-                            .child(if linking {
-                                self.msg("canvas.link_pick_target")
-                            } else {
-                                self.msg("canvas.link")
-                            }),
-                    )
-                    .child(
-                        div()
-                            .id("canvas-delete")
-                            .role(Role::Button)
-                            .aria_label(self.msg("canvas.delete_card"))
-                            .px(px(10.))
-                            .py(px(4.))
-                            .border_1()
-                            .border_color(rgb(p.border))
-                            .cursor_pointer()
-                            .on_click(
-                                cx.listener(|this, _, _window, cx| this.canvas_delete_card(cx)),
-                            )
-                            .child(self.msg("canvas.delete_card")),
-                    ),
+                    .child(self.button(
+                        "canvas-add",
+                        Content::Label(self.msg("canvas.add_card")),
+                        Variant::Secondary,
+                        Size::Md,
+                        ButtonState::default(),
+                        act(|this, _window, cx| this.canvas_add_card(cx)),
+                        cx,
+                    ))
+                    .child(self.button(
+                        "canvas-link",
+                        Content::Label(if linking {
+                            self.msg("canvas.link_pick_target")
+                        } else {
+                            self.msg("canvas.link")
+                        }),
+                        Variant::Toggle,
+                        Size::Md,
+                        ButtonState::on(linking),
+                        act(|this, _window, cx| this.canvas_link(cx)),
+                        cx,
+                    ))
+                    .child(self.button(
+                        "canvas-delete",
+                        Content::Label(self.msg("canvas.delete_card")),
+                        Variant::Danger,
+                        Size::Md,
+                        ButtonState::disabled(self.canvas.selected.is_none()),
+                        act(|this, _window, cx| this.canvas_delete_card(cx)),
+                        cx,
+                    )),
             )
             .child(board)
             .into_any_element()

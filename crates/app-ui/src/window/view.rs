@@ -74,17 +74,20 @@ impl Render for RootView {
         let last = (top + visible + overscan + 1).min(tree_rows.len());
         let before_px = first as f32 * TREE_ROW_H;
         let after_px = (tree_rows.len() - last) as f32 * TREE_ROW_H;
-        let chevron_right = icon("chevron-right").map_or("", |i| i.glyph);
-        let chevron_down = icon("chevron-down").map_or("", |i| i.glyph);
-        let current_name = self
-            .open_ref()
-            .map(|o| o.path.file_name().to_string())
-            .unwrap_or_default();
-        let title = if self.is_dirty() {
-            format!("{current_name} ({})", self.msg("title.unsaved"))
-        } else {
-            current_name
+        // D257: the OS title bar carries the note and the vault; the unsaved state is the tab's dot.
+        let window_title = match self.open_ref() {
+            Some(open) => format!(
+                "{} \u{2014} {} \u{2014} {}",
+                open.path.file_name(),
+                self.vault_name(),
+                self.msg("brand.name")
+            ),
+            None => format!("{} \u{2014} {}", self.vault_name(), self.msg("brand.name")),
         };
+        if self.last_window_title.borrow().as_str() != window_title {
+            window.set_window_title(&window_title);
+            *self.last_window_title.borrow_mut() = window_title;
+        }
 
         let tree_scroll = self.tree_scroll.clone();
         let sidebar = div()
@@ -99,30 +102,29 @@ impl Render for RootView {
             .bg(rgb(p.surface))
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .px(px(10.))
-                    .py(px(8.))
-                    .text_color(rgb(p.muted))
-                    .whitespace_nowrap()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    // VAULT-4: the vault's name, not a generic "Files" (D251).
-                    .child(self.vault_name()),
-            )
+            // D257: the vault's name moved to the top row; this panel is "FILES" again.
+            .child(self.panel_header(&self.msg("sidebar.files"), Vec::new()))
             .child(div().h(px(before_px)).flex_none())
             .children(tree_rows[first..last].iter().enumerate().map(|(j, row)| {
                 let i = first + j;
                 let indent = px(8. + 14. * row.depth as f32);
                 let path = row.path.clone();
-                let line = div()
-                    .id(("tree-row", i))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .pl(indent)
-                    .h(px(TREE_ROW_H))
-                    .flex_none();
+                let selected_file = matches!(row.kind, RowKind::File)
+                    && self
+                        .open_ref()
+                        .is_some_and(|o| o.path.as_str() == path.as_str());
+                let line = self
+                    .selected_look(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .pl(indent)
+                            .h(px(TREE_ROW_H))
+                            .flex_none(),
+                        selected_file,
+                    )
+                    .text_size(TypeRole::Row.size(&self.metrics));
                 match &row.kind {
                     RowKind::Folder { expanded, .. } => {
                         let chev_path = path.clone();
@@ -133,61 +135,56 @@ impl Render for RootView {
                         } else {
                             self.msgf("tree.expand", &[("name", &folder_name)])
                         };
-                        line.child(
-                            div()
-                                .id(("tree-chevron", i))
-                                .role(Role::Button)
-                                .aria_label(chevron_label)
-                                .aria_expanded(*expanded)
-                                .w(px(16.))
-                                .cursor_pointer()
-                                .text_color(rgb(p.muted))
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                    this.log.event("click", &format!("chevron {chev_path}"));
-                                    this.tree.click_chevron(&chev_path);
-                                    cx.notify();
-                                }))
-                                .child(if *expanded {
-                                    chevron_down
-                                } else {
-                                    chevron_right
-                                }),
-                        )
+                        line.child(self.disclosure(
+                            ("tree-chevron", i),
+                            *expanded,
+                            true,
+                            chevron_label,
+                            act(move |this, _window, cx| {
+                                this.log.event("click", &format!("chevron {chev_path}"));
+                                this.tree.click_chevron(&chev_path);
+                                cx.notify();
+                            }),
+                            cx,
+                        ))
                         .child(
-                            div()
-                                .id(("tree-folder", i))
-                                .role(Role::TreeItem)
-                                .aria_label(folder_name.clone())
-                                .aria_level(row.depth + 1)
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            self.clickable(
+                                ("tree-folder", i),
+                                act(move |this, window, cx| {
                                     this.log.event("click", &format!("folder {name_path}"));
                                     this.click_folder(&name_path, window, cx);
-                                }))
-                                .child(folder_name),
+                                }),
+                                cx,
+                            )
+                            .role(Role::TreeItem)
+                            .aria_label(folder_name.clone())
+                            .aria_level(row.depth + 1)
+                            .flex_1()
+                            .cursor_pointer()
+                            .child(folder_name),
                         )
                     }
                     RowKind::File => line.child(div().w(px(16.))).child(
-                        div()
-                            .id(("tree-file", i))
-                            .role(Role::TreeItem)
-                            .aria_label(row.name.clone())
-                            .aria_level(row.depth + 1)
-                            .aria_selected(
-                                self.open_ref()
-                                    .is_some_and(|o| o.path.as_str() == path.as_str()),
-                            )
-                            .cursor_pointer()
-                            .text_color(rgb(if path.ends_with(".md") {
-                                p.text
-                            } else {
-                                p.muted
-                            }))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        self.clickable(
+                            ("tree-file", i),
+                            act(move |this, window, cx| {
                                 this.log.event("click", &format!("file {path}"));
                                 this.click_file(&path, window, cx);
-                            }))
-                            .child(row.name.clone()),
+                            }),
+                            cx,
+                        )
+                        .role(Role::TreeItem)
+                        .aria_label(row.name.clone())
+                        .aria_level(row.depth + 1)
+                        .aria_selected(selected_file)
+                        .flex_1()
+                        .cursor_pointer()
+                        .text_color(rgb(if row.path.ends_with(".md") {
+                            p.text
+                        } else {
+                            p.muted
+                        }))
+                        .child(row.name.clone()),
                     ),
                 }
             }))
@@ -228,15 +225,7 @@ impl Render for RootView {
             .bg(rgb(p.surface))
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .px(px(10.))
-                    .py(px(8.))
-                    .text_size(TypeRole::PanelTitle.size(&self.metrics))
-                    .font_weight(TypeRole::PanelTitle.weight())
-                    .text_color(rgb(p.muted))
-                    .child(self.msg("outline.title").to_uppercase()),
-            )
+            .child(self.panel_header(&self.msg("outline.title"), Vec::new()))
             .children(if outline_rows.is_empty() {
                 vec![
                     div()
@@ -258,110 +247,86 @@ impl Render for RootView {
                             .open_ref()
                             .map(|o| o.path.as_str().to_string())
                             .unwrap_or_default();
-                        let marker = if !row.has_children {
-                            ""
-                        } else if row.collapsed {
-                            chevron_right
-                        } else {
-                            chevron_down
-                        };
                         // Named before the row's right-click closure takes `heading`.
                         let chevron_label = if row.collapsed {
                             self.msgf("outline.expand", &[("heading", &heading)])
                         } else {
                             self.msgf("outline.collapse", &[("heading", &heading)])
                         };
-                        div()
-                            .id(("outline-row", i))
-                            .role(Role::TreeItem)
-                            .aria_label(heading.clone())
-                            .aria_level(row.depth + 1)
-                            .aria_selected(row.current)
-                            .flex()
-                            .flex_row()
-                            .pl(px(8. + 12. * row.depth as f32))
-                            .py(px(2.))
-                            .bg(rgb(if row.current { p.border } else { p.surface }))
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
-                                    this.log.event("menu", "outline right-click");
-                                    this.open_menu = None;
-                                    this.context_menu = Some(ContextMenuState {
-                                        x: ev.position.x.into(),
-                                        y: ev.position.y.into(),
-                                        target: ContextTarget {
-                                            path: note_path.clone(),
-                                            heading: heading.clone(),
-                                            offset,
-                                            row: fold_path.clone(),
-                                        },
-                                    });
-                                    cx.notify();
+                        let current = row.current;
+                        let has_children = row.has_children;
+                        let collapsed = row.collapsed;
+                        self.selected_look(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .h(px(26.))
+                                .pl(px(6. + 12. * row.depth as f32))
+                                .text_size(TypeRole::Row.size(&self.metrics)),
+                            current,
+                        )
+                        .id(("outline-row", i))
+                        .role(Role::TreeItem)
+                        .aria_label(heading.clone())
+                        .aria_level(row.depth + 1)
+                        .aria_selected(current)
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                                this.log.event("menu", "outline right-click");
+                                this.open_menu = None;
+                                this.context_menu = Some(ContextMenuState {
+                                    x: ev.position.x.into(),
+                                    y: ev.position.y.into(),
+                                    target: ContextTarget {
+                                        path: note_path.clone(),
+                                        heading: heading.clone(),
+                                        offset,
+                                        row: fold_path.clone(),
+                                    },
+                                });
+                                cx.notify();
+                            }),
+                        )
+                        .child(self.disclosure(
+                            ("outline-chevron", i),
+                            !collapsed,
+                            has_children,
+                            chevron_label,
+                            act(move |this, _window, cx| {
+                                this.log.event("click", &format!("outline fold {path:?}"));
+                                toggle_collapsed(&mut this.collapsed, &path);
+                                cx.notify();
+                            }),
+                            cx,
+                        ))
+                        .child(
+                            self.clickable(
+                                ("outline-text", i),
+                                act(move |this, window, cx| {
+                                    this.log
+                                        .event("click", &format!("outline jump to {offset}"));
+                                    this.jump_to(offset, window, cx);
                                 }),
+                                cx,
                             )
-                            .child(
-                                div()
-                                    .id(("outline-chevron", i))
-                                    .role(Role::Button)
-                                    .aria_label(chevron_label)
-                                    .aria_expanded(!row.collapsed)
-                                    .w(px(16.))
-                                    .cursor_pointer()
-                                    .text_color(rgb(p.muted))
-                                    .on_click(cx.listener(
-                                        move |this, _: &ClickEvent, _window, cx| {
-                                            this.log
-                                                .event("click", &format!("outline fold {path:?}"));
-                                            toggle_collapsed(&mut this.collapsed, &path);
-                                            cx.notify();
-                                        },
-                                    ))
-                                    .child(marker),
-                            )
-                            .child(
-                                div()
-                                    .id(("outline-text", i))
-                                    .role(Role::Button)
-                                    .aria_label(row.text.clone())
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(
-                                        move |this, _: &ClickEvent, window, cx| {
-                                            this.log.event(
-                                                "click",
-                                                &format!("outline jump to {offset}"),
-                                            );
-                                            this.jump_to(offset, window, cx);
-                                        },
-                                    ))
-                                    .child(row.text),
-                            )
-                            .into_any_element()
+                            .role(Role::Link)
+                            .aria_label(row.text.clone())
+                            .flex_1()
+                            .min_w(px(0.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .cursor_pointer()
+                            .child(row.text),
+                        )
+                        .into_any_element()
                     })
                     .collect()
             });
 
         let view = self.tab().view;
-        let graph_open = view == TabView::Graph;
-        let graph_button = div().mr(px(8.)).child(kit_header_button(
-            "graph-button",
-            self.msg("action.graph"),
-            graph_open,
-            false,
-            KitHeaderStyle {
-                palette: p,
-                radius: self.metrics.radius,
-            },
-            cx,
-            cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.log.event("click", "graph button");
-                if this.tab().view == TabView::Graph {
-                    this.close_graph_tab(window, cx);
-                } else {
-                    this.open_graph(window, cx);
-                }
-            }),
-        ));
         // Every view is a tab: the tab strip stays visible and the centre shows the active tab's content
         // (owner order 2026-11-23, /workspace/UNFINISHED_WORK.md A1).
         let page: AnyElement = match view {
@@ -687,66 +652,7 @@ impl Render for RootView {
             .bg(rgb(p.background))
             .text_color(rgb(p.text))
             .child(self.menu_bar(cx))
-            .child(
-                div()
-                    .px(px(12.))
-                    .py(px(6.))
-                    .border_b_1()
-                    .border_color(rgb(p.border_subtle))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .child(
-                        div()
-                            .flex_1()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_color(rgb(p.accent))
-                                    .child(self.msg("brand.mark")),
-                            )
-                            .child(div().text_color(rgb(p.muted)).child(self.msg("brand.name")))
-                            .child(div().child(title)),
-                    )
-                    .child(kit_header_button(
-                        "appearance-button",
-                        self.msg("action.appearance"),
-                        self.appearance_open,
-                        false,
-                        KitHeaderStyle {
-                            palette: p,
-                            radius: self.metrics.radius,
-                        },
-                        cx,
-                        cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.log.event("click", "appearance button");
-                            this.appearance_open = !this.appearance_open;
-                            cx.notify();
-                        }),
-                    ))
-                    .child(graph_button)
-                    .child(kit_header_button(
-                        "save-button",
-                        self.msg("action.save"),
-                        false,
-                        true,
-                        KitHeaderStyle {
-                            palette: p,
-                            radius: self.metrics.radius,
-                        },
-                        cx,
-                        cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.log.event("click", "save button");
-                            this.save(cx);
-                        }),
-                    )),
-            )
-            .children(self.appearance_bar(cx))
-            .children(self.overlay_bar(cx))
-            .children(self.formatting_bar(cx))
+            .children(self.formatting_bar(window, cx))
             .child(
                 div()
                     .flex_1()
@@ -784,8 +690,8 @@ impl Render for RootView {
                     }),
             )
             // Last, so they paint above the panes (A2 menus, A3 context menu).
-            .children(self.menu_dropdown(cx))
             .children(self.context_menu_overlay(window, cx))
+            .children(self.overlay_layer(window, cx))
             .children(self.pdf_tool_dropdown(cx));
         let build = frame_started.elapsed();
         let info = self.perf.end(frame, build, input_wait);

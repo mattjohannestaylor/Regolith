@@ -147,7 +147,7 @@ pub const ICONS: &[Icon] = &[
     },
     Icon {
         name: "footnote",
-        path: "M 3 4 H 5 V 12 H 3 Z M 8 4 L 10 8 L 12 4 M 10 8 V 12",
+        path: "M 2 12 H 9 M 11 3 L 12 2 V 7 M 11 7 H 13",
         glyph: "[^]",
     },
     Icon {
@@ -199,7 +199,7 @@ pub const ICONS: &[Icon] = &[
     },
     Icon {
         name: "numbered",
-        path: "M 2 3 H 3 V 6 M 2 7 H 4 M 2 11 H 4 L 2 13 H 4 M 6 4 H 14 M 6 8 H 14 M 6 12 H 14",
+        path: "M 2 3 L 3 2 V 5 M 2 7 H 4 L 2 9.5 H 4 M 2 11 H 4 L 3 12.5 L 4 14 H 2 M 6 4 H 14 M 6 8 H 14 M 6 12 H 14",
         glyph: "1.",
     },
     Icon {
@@ -219,7 +219,7 @@ pub const ICONS: &[Icon] = &[
     },
     Icon {
         name: "divider",
-        path: "M 2 8 H 14 M 2 5 H 5 M 11 11 H 14",
+        path: "M 2 8 H 14",
         glyph: "\u{2014}",
     },
     Icon {
@@ -234,12 +234,12 @@ pub const ICONS: &[Icon] = &[
     },
     Icon {
         name: "math",
-        path: "M 5 3 H 8 V 6 C 6 7 6 9 8 10 V 13 H 5 M 10 5 H 12 M 11 4 V 6 M 11 10 H 13 M 12 9 V 11",
+        path: "M 12 3 H 4 L 9 8 L 4 13 H 12",
         glyph: "$",
     },
     Icon {
         name: "math-block",
-        path: "M 3 3 H 6 V 5 C 4 6 4 10 6 11 V 13 H 3 M 10 3 H 13 V 5 C 11 6 11 10 13 11 V 13 H 10",
+        path: "M 1 1 H 15 V 15 H 1 Z M 12 4 H 4 L 8 8 L 4 12 H 12",
         glyph: "$$",
     },
     Icon {
@@ -377,10 +377,6 @@ pub const GLYPH_ONLY_ICONS: &[&str] = &[
     "italic",
     "strike",
     "underline",
-    "numbered",
-    "math",
-    "math-block",
-    "footnote",
     "heading",
     "heading-1",
     "heading-2",
@@ -389,7 +385,6 @@ pub const GLYPH_ONLY_ICONS: &[&str] = &[
     "heading-5",
     "heading-6",
     "paragraph",
-    "divider",
 ];
 
 /// Whether the button draws its text stand-in rather than a stroked icon.

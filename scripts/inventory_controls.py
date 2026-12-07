@@ -48,11 +48,12 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "tab-new": ("tabs-panes", "clicked the new tab button"),
     "tab-close": ("tabs-controls", "clicked a tab close button"),
     "pane-other-tab": ("tabs-panes", "clicked the other pane"),
-    "close-split": ("tabs-panes", "clicked close split"),
-    "graph-button": ("graph-views", "click    graph button"),
-    "appearance-button": ("appearance-all", "click    appearance button"),
-    "appearance-open-settings": ("appearance-all", "opened the settings page"),
+    # Plan §4.2: Close split is an icon button now (`split-close`); the assertion moved with it.
+    "split-close": ("tabs-panes", "clicked close split"),
     "save-button": ("save-button", "click    save button"),
+    # D257: the top row's vault name opens the switcher; D258: the overlay scrim closes it.
+    "vault-name-button": ("vault-switch", "click    vault name button"),
+    "overlay-scrim": ("search-vault-text", "overlay closed by the scrim"),
     # --- vault picker and recents (D251) ------------------------------------------------------
     "picker-open": ("picker-portal", "click    picker open folder"),
     "picker-create": ("picker-portal", "click    picker create vault"),
@@ -71,6 +72,11 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     # --- overlay result rows and the formatting row ------------------------------------------
     "overlay-row": ("overlay-click", "clicked notes/Meeting notes.md"),
     "format-button": ("formatting", "formatting "),
+    # D256: the heading dropdown and its rows, and the `»` overflow and its rows.
+    "format-heading-menu": ("formatting", "toolbar heading menu toggled"),
+    "format-heading-row": ("formatting", "formatting format.paragraph"),
+    "format-overflow": ("toolbar-overflow", "toolbar overflow menu toggled"),
+    "format-overflow-row": ("toolbar-overflow", "formatting format.date"),
     # --- files, outline and tree rows --------------------------------------------------------
     "tree-chevron": ("tree-outline-clicks", "click    chevron "),
     "tree-folder": ("tree-outline-clicks", "click    folder "),
@@ -166,7 +172,10 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
 
 # Real controls that no scenario clicks yet, or that are containers rather than buttons. A reason
 # is mandatory; `scripts/inventory_controls.py` fails on an empty one.
-CONTROL_NOT_RUN: dict[str, str] = {}
+CONTROL_NOT_RUN: dict[str, str] = {
+    "overlay-panel": "not a control: its press handler only keeps a click inside the floating "
+    "overlay from reaching the scrim behind it (D258)",
+}
 
 # The image toolbar builds its buttons with a helper, so their ids are mapped here rather than in
 # the literal block above. Each button logs a distinct effect line (`image applied ..`).
@@ -293,6 +302,23 @@ def control_ids(root: pathlib.Path = ROOT) -> list[str]:
             continue  # a helper whose id is a parameter; its call sites are read below
         if _has_mouse_handler(lines, i + 1, indent):
             found.add(name)
+    # D255: the component set (`window/components.rs`) owns every click; its constructors take the
+    # id first, so read the call sites: `self.button(id, ..)`, `self.list_row(id, ..)`,
+    # `self.choice_row(id, ..)`, `self.menu_row(id, ..)` and `self.clickable(id, ..)`.
+    for match in re.finditer(
+        r"(?:\.(?:button|list_row|choice_row|menu_row|clickable|clickable_event|disclosure)|\bclick_region)\(\s*\n?\s*([^,\n]+(?:\([^)]*\))?)",
+        text,
+    ):
+        name = _control_name(match.group(1).strip().rstrip(","))
+        if name:
+            found.add(name)
+    # Local helper closures take the view first: `toggle(self, "graph-map", ..)`,
+    # `plain(self, "pdf-zoom-in", ..)`, `button(self, "conflict-mine", ..)`.
+    for match in re.finditer(r'\b(?:toggle|plain|button)\(\s*\n?\s*self,\s*\n?\s*"([^"]+)"', text):
+        found.add(match.group(1))
+    # A tab takes its index first and its title id second: `self.tab_item(i, "tab-title", ..)`.
+    for match in re.finditer(r'\.tab_item\(\s*\n?\s*[^,]+,\s*\n?\s*"([^"]+)"', text):
+        found.add(match.group(1))
     # The image toolbar builds its buttons with `button("img-...", ..)`; read those call sites.
     for match in re.finditer(r'button\(\s*\n?\s*"([^"]+)"', text):
         found.add(match.group(1))

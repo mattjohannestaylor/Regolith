@@ -309,67 +309,48 @@ impl RootView {
             let label = row.label.clone();
             let detail = row.detail.clone();
             list = list.child(
-                div()
-                    .id(format!("panel-row-{i}"))
-                    .role(Role::ListItem)
-                    .aria_label(label.clone())
-                    .aria_selected(chosen)
-                    .px(px(10.))
-                    .py(px(6.))
-                    .border_1()
-                    .border_color(rgb(if chosen { p.accent } else { p.border }))
-                    .cursor_pointer()
-                    .on_click(
-                        cx.listener(move |this, _, _window, cx| this.select_panel_row(view, i, cx)),
-                    )
-                    .child(label)
-                    .child(div().text_color(rgb(p.muted)).child(detail)),
+                self.list_row(
+                    format!("panel-row-{i}"),
+                    true,
+                    chosen,
+                    act(move |this, _window, cx| this.select_panel_row(view, i, cx)),
+                    cx,
+                )
+                .role(Role::ListItem)
+                .aria_label(label.clone())
+                .aria_selected(chosen)
+                .child(self.row_text(label, Some(detail))),
             );
         }
         let has_selection = state.selected.is_some();
-        let mut detail =
-            div()
-                .id(("panel-detail", view as u32))
-                .flex_1()
-                .h_full()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .p_6()
-                .child(div().text_size(self.metrics.text(3)).child(title))
-                .child(
-                    div()
-                        .id(("panel-open", view as u32))
-                        .role(Role::Button)
-                        .aria_label(self.msg("panel.open_note"))
-                        .px(px(12.))
-                        .py(px(6.))
-                        .w(px(180.))
-                        .border_1()
-                        .border_color(rgb(if has_selection { p.accent } else { p.border }))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.open_panel_row(view, window, cx)
-                        }))
-                        .child(self.msg("panel.open_note")),
-                );
+        let mut detail = div()
+            .id(("panel-detail", view as u32))
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_6()
+            .child(div().text_size(self.metrics.text(3)).child(title))
+            .child(div().flex().flex_row().child(self.button(
+                ("panel-open", view as u32 as usize),
+                Content::Label(self.msg("panel.open_note")),
+                Variant::Primary,
+                Size::Md,
+                ButtonState::disabled(!has_selection),
+                act(move |this, window, cx| this.open_panel_row(view, window, cx)),
+                cx,
+            )));
         if view == TabView::Tasks {
-            detail = detail.child(
-                div()
-                    .id("panel-task-toggle")
-                    .role(Role::Button)
-                    .aria_label(self.msg("panel.toggle_task"))
-                    .px(px(12.))
-                    .py(px(6.))
-                    .w(px(180.))
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .cursor_pointer()
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.toggle_panel_task(window, cx)),
-                    )
-                    .child(self.msg("panel.toggle_task")),
-            );
+            detail = detail.child(div().flex().flex_row().child(self.button(
+                "panel-task-toggle",
+                Content::Label(self.msg("panel.toggle_task")),
+                Variant::Secondary,
+                Size::Md,
+                ButtonState::disabled(!has_selection),
+                act(move |this, window, cx| this.toggle_panel_task(window, cx)),
+                cx,
+            )));
         }
         div()
             .id(("panel-pane", view as u32))

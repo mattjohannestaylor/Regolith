@@ -6,6 +6,125 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Fixed (found by the real-window sweep after D255–D258):
+  - **`.regolith` in the file tree**: a watcher event for the app's own folder itself (not a file
+    inside it) added `.regolith` as a folder row. The window's watcher handler now drops the folder
+    and everything in it.
+  - **Dropdowns over their own titles**: the menu dropdowns and the toolbar's heading and overflow
+    menus were anchored at the title's top-left, so their first row covered the title and a click
+    meant for one row landed on the next (View → Graph opened Canvas). They now hang below the
+    title (24 px for menus, the button's 26 px for the toolbar).
+  - **Harness**: every XTEST anchor was re-measured from captures of the new layout; the graph's
+    local scenario clicks More before Less because Less is disabled at depth 1;
+    `scripts/test_x11_capture.py` pins `tb.bold`/`tb.italic` at their new positions (120,84) and
+    (148,84), with the same resolution checks.
+
+- Decision D257 (owner decision 6, ticket HDR-1, VAULT-4 final): one top row.
+  - **The row**: 32 px, `background`, a subtle line below. Left: the logo and the menus. Right: the
+    active note's folder (Caption, cut from the left past 48 characters) and file name (Row), or a
+    non-note tab's title; **Save** (Primary, Sm, tooltip "Save (Ctrl+S)", id `save-button`
+    unchanged, the same handler and log line); the **vault name** (Ghost, Sm, folder icon, the full
+    path as tooltip, `vault-name-button`) which opens the vault switcher. It replaces the menu bar
+    and the header row.
+  - **Moved, with their assertions**: the header's Appearance button and the appearance bar are
+    gone; **Settings → Appearance…** (`menu.settings_appearance`) logs the legacy
+    `click appearance button` line and opens Settings, whose first section is Appearance. The
+    header's Graph button is gone; **View → Graph** logs `click graph button`. `appearance-all` and
+    the graph scenarios now go through the menus with the same step labels and captures;
+    `appearance-button`, `appearance-open-settings` and `graph-button` left `CONTROL_CLICKS` in the
+    same change that added `vault-name-button`, and the Rust test also asserts
+    `menu item menu.settings_appearance`.
+  - **Elsewhere**: the OS window title is `<note> — <vault> — Regolith`; the unsaved state is the
+    tab's dot (logged once as `tab dirty <title>`), not "(unsaved)" in a header; the file panel's
+    header is "FILES" again (PanelTitle, through `panel_header`), as is the outline's.
+
+- Decision D258 (plan, ticket OVL-1): the search, switcher, palette and slash overlays float.
+  - They are drawn last, in an absolute layer over the whole window, so nothing under them moves.
+    A dimming layer (`with_alpha(background, 0.6)`) closes them on click (`overlay closed by the
+    scrim`). The panel is 640 px wide, 64 px below the top row, `surface` with a strong 1 px border,
+    at most 60% of the window high with its list scrolling; the input row is 36 px with a search
+    icon and an `Esc` keycap.
+  - Rows are two-line list rows: a note's title (`overlays::title_and_folder`) with the characters
+    the query matched in accent and semibold (`overlays::fuzzy_positions`), over its folder (and, for
+    a search hit, the snippet); a command shows its key on the right.
+  - **Wording deviation**: the plan calls the dimming layer a "backdrop" and its log line
+    `overlay closed backdrop`. The repository's own visual audit (REQ-VIS-6,
+    `req_vis_2_4_6_this_repository_passes_its_own_audit`) rejects the word in window code because it
+    guards against backdrop blur; the audit is unchanged and the layer is called a scrim
+    (`overlay-scrim`, `ovl.scrim`). There is no blur.
+  - **Test followed a refactor**: `req_vis_4_the_formatting_row_is_one_compact_row_with_hover_labels`
+    read its four requirements (model-driven row, one row, a hover label on every icon, vector
+    icons) from `formatting_bar`'s body. After D255 the label and the icon are drawn by
+    `format_button` and the component `button`/`icon_element`; the test now checks the same four
+    things along that call chain.
+
+- Decision D255 (plan, ticket VIS-2, VIS-4, VIS-6, MENU-1, SURF-15): one component set.
+  - **`window/components.rs`** builds every interactive element: `button` (Primary, Secondary,
+    Ghost, Toggle, Danger, Icon; Sm 22 / Md 26 / Lg 32 px; a 1 px border on every variant; hover
+    and pressed fills; a disabled button is drawn at 40% and its click only logs
+    `click ignored disabled <id>`; a button inside a row never also opens the row),
+    `tab_item`/`tab_strip`, `panel_header`, `list_row` + `row_text`, `choice_row` (radio and
+    checkbox with a visible 14 px outline when off — VIS-6), `menu_row`, `menu_separator`,
+    `menu_caption`, `toolbar_group`, `disclosure`, `clickable`/`clickable_event`/`click_region`.
+    The GPUI Kit seam (`kit_action_button`, `kit_header_button`, `kit_radio_row`) is gone.
+  - **The ban**: `scripts/check_components.py` (with `scripts/test_check_components.py`, run by
+    `check_ui_coverage.py` and so by `verify`) fails on `on_click(`, `Role::Button`,
+    `text_size(px(`, a hex literal or the old kit helpers anywhere in `window/` outside
+    `components.rs` and `state.rs`. Allowed with reasons: the capture rig's test colours and the
+    example diagram scenes' element colours. 170 findings were migrated to zero.
+  - **Look**: Toggle-on (`toggle_fill` + accent border) is the only "selected" button look — the
+    graph's pink "on" fill and the header's dark-red Graph fill are gone. The one selected-row look
+    (`selection` fill + 2 px accent bar) is used by the tree, outline, picker, lists, trash, history,
+    templates, properties and search results. Tabs (plan §4.2): surface fill and a 2 px accent bar
+    on the active tab, a neutral bar on the other pane's active tab, the same chrome in both panes,
+    a dirty dot in place of the close button, icon `+` and an icon Close split (`split-close`,
+    replacing the text label `close-split`; its assertion moved with it). Menus (§4.6): plain titles,
+    an open title is a surface tab with a subtle outline (no red), each dropdown hangs under its own
+    title (`deferred` + `anchored`, replacing a fixed 74 px pitch), 26 px rows with the key hint on
+    the right (`shortcuts::menu_shortcut`, tested against the real bindings) and separators. View is
+    regrouped as graph/canvas/tasks/bases · backlinks/tags · splits · diagram editors; Note as
+    history/properties/templates · daily/weekly/monthly · trash; no row changed menu. Trash Restore
+    and Delete forever, Templates Insert and New note, the panels' Open and Toggle, and Canvas
+    Delete are disabled without a selection.
+  - **Settings** (SURF-12 in part): the retention choices read "1 hour" … "1 year", without seconds.
+
+- Decision D256 (owner decision 4, ticket TB-1…TB-5): the formatting toolbar.
+  - **Geometry**: a 48 px bar; group labels in the ToolbarLabel role (11 px, upper case, medium,
+    muted) centred over their group; 26 px bordered Toggle buttons with 16 px icons, 2 px apart; a
+    1 px subtle separator with 8 px either side between groups. `FORMAT_BUTTON_SIZE` 26,
+    `FORMAT_ICON_SIZE` 16, `FORMAT_GROUP_LABEL_SIZE` 11, new `FORMAT_BAR_HEIGHT` 48.
+  - **Spec change recorded (not a weakening)**: `req_cmd_2_the_toolbar_groups_have_labels_and_a_twenty_percent_larger_box`
+    pinned D223's 21.6 px box and 15.6 px icon; it now checks D256's 26 px and 16 px (still larger
+    than the 18 px box D223 grew from). Its group-order, label and distinct-heading checks are
+    unchanged.
+  - **Groups**: HISTORY 3, TEXT 11, HEADING (one dropdown for Paragraph and H1–H6), LISTS 7,
+    BLOCKS 10, TABLE 17 = 55, no id added or removed. `format.fence` and `format.math_block` moved
+    from text to blocks, `format.divider` from lists, `format.table` and `format.convert_table` from
+    table. The Table group shows only while `EditorState::caret_in_table()` (now public) is true;
+    the app logs `toolbar table group shown` when it appears.
+  - **Heading dropdown** (`format-heading-menu`): a fixed-width toggle showing `¶ Paragraph` or
+    `H1`…`H6`, on when the caret line is a heading; its rows preview their level, mark the current
+    one with a check, and log `formatting <id>` as the old buttons did. Fixed width so the groups to
+    its right do not move as the caret moves.
+  - **Overflow `»`** (`format-overflow`): `contract::overflow_groups` moves whole groups from the
+    right — blocks, then lists, then text; never history, headings or an active table — until the
+    rest fits; each moved group is logged once (`toolbar overflow <group>`). Its menu lists the
+    moved groups under captions. Measured at 1280 px: with the caret outside a table nothing
+    overflows; in a table, blocks and lists both move (the plan expected blocks for certain and
+    lists possibly).
+  - **Glyphs** (TB-3): `numbered`, `math`, `math-block`, `footnote` and `divider` are 16-grid
+    vector icons (the plan's designs); B, I, S, U stay letters drawn bold, italic, struck and
+    underlined.
+  - **Toggle state** (TB-5): bold, italic, strike, underline, highlight, code, math, link,
+    wikilink, bullet, numbered, task, quote and callout show the Toggle-on look at the caret.
+    **Deviation (rule 8)**: the editor's highlighting spans are internal to `editor-engine`, so the
+    state comes from `formatstate::format_state`, a read-only scan of the caret's line (nothing is
+    parsed into a tree or written back, P2), with unit tests.
+  - **XTEST**: `formatting` now starts on `notes/Tables.md`, opens the heading dropdown once per
+    row, inserts a table last and clicks the 17 table buttons in it (destructive ones last); new
+    scenario `toolbar-overflow`; new controls `format-heading-menu`, `format-heading-row`,
+    `format-overflow`, `format-overflow-row`. Anchors are computed from the spec geometry.
+
 - Security: `serde_json` 1.0.154 → 1.0.157 in `Cargo.lock` for RUSTSEC-2026-0649 (published
   2026-12-06; deserializing `RawValue` from a `Map` skipped JSON validation). The gate's licence
   and advisory step (`cargo deny check`) failed on it. A patch release of an existing dependency;

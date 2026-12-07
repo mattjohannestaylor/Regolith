@@ -232,21 +232,17 @@ impl RootView {
             };
             let entry_label = format!("{kind} · {when}: {summary}");
             list = list.child(
-                div()
-                    .id(format!("history-entry-{i}"))
-                    .role(Role::ListItem)
-                    .aria_label(entry_label)
-                    .aria_selected(chosen)
-                    .px(px(10.))
-                    .py(px(6.))
-                    .border_1()
-                    .border_color(rgb(if chosen { p.accent } else { p.border }))
-                    .cursor_pointer()
-                    .on_click(
-                        cx.listener(move |this, _, _window, cx| this.select_history_entry(i, cx)),
-                    )
-                    .child(format!("{kind} · {when}"))
-                    .child(div().text_color(rgb(p.muted)).child(summary)),
+                self.list_row(
+                    format!("history-entry-{i}"),
+                    true,
+                    chosen,
+                    act(move |this, _window, cx| this.select_history_entry(i, cx)),
+                    cx,
+                )
+                .role(Role::ListItem)
+                .aria_label(entry_label)
+                .aria_selected(chosen)
+                .child(self.row_text(format!("{kind} · {when}"), Some(summary))),
             );
         }
         let preview_failed = history.preview_error.is_some();
@@ -271,19 +267,15 @@ impl RootView {
             .gap_3()
             .child(div().text_size(self.metrics.text(3)).child(title))
             .children(selected.then(|| {
-                div()
-                    .id("history-restore")
-                    .role(Role::Button)
-                    .aria_label(self.msg("history.restore"))
-                    .px(px(12.))
-                    .py(px(6.))
-                    // Wide enough that "Restore this version" stays on one line.
-                    .w(px(180.))
-                    .border_1()
-                    .border_color(rgb(p.accent))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _window, cx| this.restore_history(cx)))
-                    .child(self.msg("history.restore"))
+                div().flex().flex_row().child(self.button(
+                    "history-restore",
+                    Content::Label(self.msg("history.restore")),
+                    Variant::Primary,
+                    Size::Md,
+                    ButtonState::default(),
+                    act(|this, _window, cx| this.restore_history(cx)),
+                    cx,
+                ))
             }))
             .child(
                 div()
@@ -509,21 +501,17 @@ impl RootView {
             let when = entry.deleted_at;
             let deleted = self.msgf("trash.deleted_at", &[("when", &when.to_string())]);
             list = list.child(
-                div()
-                    .id(format!("trash-entry-{i}"))
-                    .role(Role::ListItem)
-                    .aria_label(format!("{original}: {deleted}"))
-                    .aria_selected(chosen)
-                    .px(px(10.))
-                    .py(px(6.))
-                    .border_1()
-                    .border_color(rgb(if chosen { p.accent } else { p.border }))
-                    .cursor_pointer()
-                    .on_click(
-                        cx.listener(move |this, _, _window, cx| this.select_trashed_note(i, cx)),
-                    )
-                    .child(original)
-                    .child(div().text_color(rgb(p.muted)).child(deleted)),
+                self.list_row(
+                    format!("trash-entry-{i}"),
+                    true,
+                    chosen,
+                    act(move |this, _window, cx| this.select_trashed_note(i, cx)),
+                    cx,
+                )
+                .role(Role::ListItem)
+                .aria_label(format!("{original}: {deleted}"))
+                .aria_selected(chosen)
+                .child(self.row_text(original, Some(deleted))),
             );
         }
         let has_selection = state.selected.is_some();
@@ -541,34 +529,29 @@ impl RootView {
                     .child(self.msg("menu.trash")),
             )
             .child(
+                // VIS-2: with nothing selected (or an empty trash) both actions look and are disabled.
                 div()
-                    .id("trash-restore")
-                    .role(Role::Button)
-                    .aria_label(self.msg("trash.restore"))
-                    .px(px(12.))
-                    .py(px(6.))
-                    .w(px(180.))
-                    .border_1()
-                    .border_color(rgb(if has_selection { p.accent } else { p.border }))
-                    .cursor_pointer()
-                    .on_click(
-                        cx.listener(move |this, _, _window, cx| this.restore_trashed_note(cx)),
-                    )
-                    .child(self.msg("trash.restore")),
-            )
-            .child(
-                div()
-                    .id("trash-purge")
-                    .role(Role::Button)
-                    .aria_label(self.msg("trash.delete_forever"))
-                    .px(px(12.))
-                    .py(px(6.))
-                    .w(px(180.))
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _window, cx| this.purge_trashed_note(cx)))
-                    .child(self.msg("trash.delete_forever")),
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.))
+                    .child(self.button(
+                        "trash-restore",
+                        Content::Label(self.msg("trash.restore")),
+                        Variant::Primary,
+                        Size::Md,
+                        ButtonState::disabled(!has_selection),
+                        act(|this, _window, cx| this.restore_trashed_note(cx)),
+                        cx,
+                    ))
+                    .child(self.button(
+                        "trash-purge",
+                        Content::Label(self.msg("trash.delete_forever")),
+                        Variant::Danger,
+                        Size::Md,
+                        ButtonState::disabled(!has_selection),
+                        act(|this, _window, cx| this.purge_trashed_note(cx)),
+                        cx,
+                    )),
             );
         div()
             .id("trash-pane")

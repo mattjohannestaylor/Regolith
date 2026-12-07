@@ -228,30 +228,6 @@ impl RootView {
         let back_to = self.picker.as_ref().and_then(|s| s.back_to.clone());
         let rows = self.recent_rows(false, false);
         let top = f32::from(window.viewport_size().height) * PICKER_TOP_SHARE;
-        let picker_button = |id: &'static str, label: String, primary: bool| {
-            div()
-                .id(id)
-                .role(Role::Button)
-                .aria_label(label.clone())
-                .h(px(32.))
-                .px(px(14.))
-                .flex()
-                .items_center()
-                .border_1()
-                .rounded(px(m.radius))
-                .cursor_pointer()
-                .border_color(rgb(if primary { p.accent } else { p.border }))
-                .bg(rgb(if primary { p.accent_fill } else { p.surface }))
-                .text_color(rgb(if primary { p.on_accent } else { p.text }))
-                .hover(move |h| {
-                    h.bg(rgb(if primary {
-                        mix(p.accent_fill, p.accent, 0.25)
-                    } else {
-                        mix(p.surface, p.text, 0.06)
-                    }))
-                })
-                .child(label)
-        };
         let mut column = div()
             .id("vault-picker")
             .w(px(PICKER_WIDTH))
@@ -261,26 +237,22 @@ impl RootView {
         if let Some(name) = back_to {
             let label = self.msgf("picker.back", &[("name", &name)]);
             column = column.child(
-                div().flex().flex_row().mb(px(m.spacing[3])).child(
-                    div()
-                        .id("picker-back")
-                        .role(Role::Button)
-                        .aria_label(label.clone())
-                        .h(px(26.))
-                        .px(px(10.))
-                        .flex()
-                        .items_center()
-                        .border_1()
-                        .rounded(px(m.radius))
-                        .border_color(rgb(p.border_subtle))
-                        .cursor_pointer()
-                        .hover(move |h| h.bg(rgb(p.hover_fill)))
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                div()
+                    .flex()
+                    .flex_row()
+                    .mb(px(m.spacing[3]))
+                    .child(self.button(
+                        "picker-back",
+                        Content::Label(label),
+                        Variant::Ghost,
+                        Size::Md,
+                        ButtonState::default(),
+                        act(|this, _window, cx| {
                             this.log.event("click", "picker back");
                             this.picker_back(cx);
-                        }))
-                        .child(label),
-                ),
+                        }),
+                        cx,
+                    )),
             );
         }
         column = column
@@ -311,22 +283,30 @@ impl RootView {
                     .flex_row()
                     .flex_wrap()
                     .gap(px(m.spacing[2]))
-                    .child(
-                        picker_button("picker-open", self.msg("picker.open"), true).on_click(
-                            cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.log.event("click", "picker open folder");
-                                this.choose_vault(true, window, cx);
-                            }),
-                        ),
-                    )
-                    .child(
-                        picker_button("picker-create", self.msg("picker.create"), false).on_click(
-                            cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.log.event("click", "picker create vault");
-                                this.create_vault(window, cx);
-                            }),
-                        ),
-                    ),
+                    .child(self.button(
+                        "picker-open",
+                        Content::Label(self.msg("picker.open")),
+                        Variant::Primary,
+                        Size::Lg,
+                        ButtonState::default(),
+                        act(|this, window, cx| {
+                            this.log.event("click", "picker open folder");
+                            this.choose_vault(true, window, cx);
+                        }),
+                        cx,
+                    ))
+                    .child(self.button(
+                        "picker-create",
+                        Content::Label(self.msg("picker.create")),
+                        Variant::Secondary,
+                        Size::Lg,
+                        ButtonState::default(),
+                        act(|this, window, cx| {
+                            this.log.event("click", "picker create vault");
+                            this.create_vault(window, cx);
+                        }),
+                        cx,
+                    )),
             )
             .child(
                 div()
@@ -350,8 +330,6 @@ impl RootView {
             let is_selected = i == selected;
             let group: SharedString = format!("picker-row-{i}").into();
             let root = row.root.clone();
-            let (remove_hover, remove_tip) =
-                self.help_tip(&format!("picker-remove-{i}"), remove_label.clone(), p);
             let name_colour = if row.missing { p.muted } else { p.text };
             let mut name_line = div()
                 .flex()
@@ -383,81 +361,61 @@ impl RootView {
                         .child(opened),
                 );
             }
+            let remove = self.button(
+                ("picker-recent-remove", i),
+                Content::Icon("close"),
+                Variant::Icon,
+                Size::Sm,
+                ButtonState {
+                    row_action: true,
+                    ..Default::default()
+                }
+                .tip(remove_label.clone()),
+                act(move |this, _window, cx| {
+                    this.log.event("click", &format!("picker remove {i}"));
+                    this.forget_recent_vault(&root, cx);
+                }),
+                cx,
+            );
+            // Row actions show on hover and on the selected row (plan §4.4).
             right = right.child(
-                div()
-                    .id(("picker-recent-remove", i))
-                    .role(Role::Button)
-                    .aria_label(format!("{remove_label} {}", row.name))
-                    .w(px(22.))
-                    .h(px(22.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .border_1()
-                    .rounded(px(m.radius))
-                    .border_color(rgb(p.border_subtle))
-                    .cursor_pointer()
+                remove
                     .opacity(if is_selected { 1.0 } else { 0.0 })
-                    .group_hover(group.clone(), |s| s.opacity(1.0))
-                    .hover(move |h| h.bg(rgb(p.hover_fill)))
-                    .on_hover(remove_hover)
-                    .tooltip(remove_tip)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        // A remove click must not also open the row underneath it.
-                        cx.stop_propagation();
-                        this.log.event("click", &format!("picker remove {i}"));
-                        this.forget_recent_vault(&root, cx);
-                    }))
-                    .child(icon_element("close", p.muted, 14.0)),
+                    .group_hover(group.clone(), |s| s.opacity(1.0)),
             );
             column = column.child(
-                div()
-                    .id(("picker-recent-row", i))
-                    .group(group)
-                    .role(Role::ListItem)
-                    .aria_label(row.name.clone())
-                    .aria_selected(is_selected)
-                    .h(px(40.))
-                    .px(px(m.spacing[2]))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(m.spacing[2]))
-                    .cursor_pointer()
-                    .border_l_2()
-                    .border_color(if is_selected {
-                        rgb(p.accent)
-                    } else {
-                        alpha(p.accent, 0)
-                    })
-                    .bg(if is_selected {
-                        rgb(p.selection)
-                    } else {
-                        alpha(p.surface, 0)
-                    })
-                    .hover(move |h| h.bg(rgb(p.hover_fill)))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                self.list_row(
+                    ("picker-recent-row", i),
+                    true,
+                    is_selected,
+                    act(move |this, window, cx| {
                         this.log.event("click", &format!("picker recent row {i}"));
                         this.picker_open_row(i, window, cx);
-                    }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .flex()
-                            .flex_col()
-                            .child(name_line)
-                            .child(
-                                div()
-                                    .text_size(TypeRole::Caption.size(m))
-                                    .text_color(rgb(p.muted))
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .child(row.path),
-                            ),
-                    )
-                    .child(right),
+                    }),
+                    cx,
+                )
+                .group(group)
+                .role(Role::ListItem)
+                .aria_label(row.name.clone())
+                .aria_selected(is_selected)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .flex()
+                        .flex_col()
+                        .child(name_line)
+                        .child(
+                            div()
+                                .text_size(TypeRole::Caption.size(m))
+                                .text_color(rgb(p.muted))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(row.path),
+                        ),
+                )
+                .child(right),
             );
         }
         div()
@@ -556,6 +514,5 @@ impl RootView {
                     .text_color(rgb(p.muted))
                     .child(self.status.clone()),
             )
-            .children(self.menu_dropdown(cx))
     }
 }

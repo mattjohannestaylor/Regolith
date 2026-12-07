@@ -19,6 +19,7 @@ pub mod diagramtab;
 mod filetree;
 pub mod foldstore;
 mod fonts;
+pub mod formatstate;
 pub mod graphfilter;
 mod i18nscan;
 mod icons;

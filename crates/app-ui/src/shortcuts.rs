@@ -25,9 +25,121 @@ pub fn formatting_bar_visible(open: bool, on_a_note: bool) -> bool {
     open && on_a_note
 }
 
+/// The key bound to a menu row's command, as GPUI spells it, for the hint on the right of the row
+/// (MENU-1). `None` for a row without a key.
+pub fn menu_shortcut(row: &str) -> Option<&'static str> {
+    Some(match row {
+        "menu.new_tab" => "ctrl-t",
+        "menu.save" => "ctrl-s",
+        "menu.print" => "ctrl-alt-p",
+        "menu.close_tab" => "ctrl-w",
+        "menu.rename" => "f2",
+        "menu.search" => "ctrl-shift-f",
+        "menu.find_pdf" => "ctrl-f",
+        "menu.formatting" => "ctrl-alt-b",
+        "menu.insert_block" => "ctrl-alt-i",
+        "menu.split_right" => "ctrl-\\",
+        "menu.split_down" => "ctrl-shift-\\",
+        "menu.close_split" => CLOSE_SPLIT_KEY,
+        "menu.backlinks" => "ctrl-alt-k",
+        "menu.tags" => "ctrl-alt-l",
+        "menu.tasks" => "ctrl-alt-j",
+        "menu.bases" => "ctrl-alt-shift-b",
+        "menu.canvas" => "ctrl-alt-shift-c",
+        "diagram.menu_mermaid" => MERMAID_EDITOR_KEY,
+        "diagram.menu_excalidraw" => EXCALIDRAW_KEY,
+        "diagram.menu_drawio" => DRAWIO_KEY,
+        "menu.history" => "ctrl-alt-h",
+        "menu.trash" => "ctrl-alt-r",
+        "menu.move_to_trash" => "ctrl-alt-delete",
+        "menu.templates" => "ctrl-alt-e",
+        "menu.properties" => "ctrl-alt-y",
+        "menu.daily_note" => "ctrl-alt-d",
+        "menu.weekly_note" => "ctrl-alt-shift-d",
+        "menu.monthly_note" => MONTHLY_NOTE_KEY,
+        "menu.open_vault" => "ctrl-o",
+        "menu.new_vault" => NEW_VAULT_KEY,
+        "menu.close_vault" => "ctrl-alt-q",
+        "menu.settings_page" => "ctrl-alt-s",
+        _ => return None,
+    })
+}
+
+/// A key as people read it: `ctrl-alt-shift-b` → `Ctrl+Alt+Shift+B`.
+pub fn display_key(key: &str) -> String {
+    key.split('-')
+        .filter(|part| !part.is_empty())
+        .map(|part| match part {
+            "ctrl" => "Ctrl".to_string(),
+            "alt" => "Alt".to_string(),
+            "shift" => "Shift".to_string(),
+            "cmd" => "Cmd".to_string(),
+            "delete" => "Del".to_string(),
+            other if other.len() == 1 => other.to_uppercase(),
+            other => {
+                let mut c = other.chars();
+                c.next()
+                    .map(|f| f.to_uppercase().chain(c).collect())
+                    .unwrap_or_default()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_menu_shortcut_is_bound_in_the_window() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let window = std::fs::read_to_string(root.join("src/window.rs")).expect("window source");
+        for row in [
+            "menu.new_tab",
+            "menu.save",
+            "menu.print",
+            "menu.close_tab",
+            "menu.rename",
+            "menu.search",
+            "menu.find_pdf",
+            "menu.formatting",
+            "menu.insert_block",
+            "menu.split_right",
+            "menu.split_down",
+            "menu.backlinks",
+            "menu.tags",
+            "menu.tasks",
+            "menu.bases",
+            "menu.canvas",
+            "menu.history",
+            "menu.trash",
+            "menu.move_to_trash",
+            "menu.templates",
+            "menu.properties",
+            "menu.daily_note",
+            "menu.weekly_note",
+            "menu.open_vault",
+            "menu.close_vault",
+            "menu.settings_page",
+        ] {
+            let key = menu_shortcut(row).expect(row);
+            let literal = format!("\"{}\"", key.replace('\\', "\\\\"));
+            assert!(
+                window.contains(&literal),
+                "{row}: {key} is not bound in window.rs"
+            );
+        }
+        assert_eq!(menu_shortcut("menu.graph"), None);
+    }
+
+    #[test]
+    fn keys_read_as_people_write_them() {
+        assert_eq!(display_key("ctrl-alt-shift-b"), "Ctrl+Alt+Shift+B");
+        assert_eq!(display_key("f2"), "F2");
+        assert_eq!(display_key("ctrl-alt-delete"), "Ctrl+Alt+Del");
+        assert_eq!(display_key("ctrl-\\"), "Ctrl+\\");
+    }
 
     #[test]
     fn the_window_keys_are_distinct() {

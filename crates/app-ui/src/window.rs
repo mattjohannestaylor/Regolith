@@ -55,7 +55,7 @@ use crate::format_buttons;
 use crate::graphfilter;
 use crate::graphnav::{self, ClickAction, Viewport};
 use crate::graphview::{self, LinkTo, NoteEntry};
-use crate::icons::{icon, icon_svg, is_glyph_only};
+use crate::icons::{icon, is_glyph_only};
 use crate::outline::{Outline, build_outline, outline_rows, toggle_collapsed};
 use crate::overlays::{OverlayRow, command_rows, move_selection, search_rows, switch_rows};
 use crate::panes::{self, Panes};
@@ -71,7 +71,8 @@ use crate::shortcuts::{
 use crate::sync::{self, CrMap};
 use crate::tabs::{TabId, TabList};
 use crate::textbox::{TextBox, TextBoxEvent};
-use crate::{FORMAT_BUTTON_SIZE, FORMAT_GROUP_LABEL_SIZE, FORMAT_ICON_SIZE, format_groups};
+use crate::{FORMAT_BAR_HEIGHT, FormatButton, FormatGroup};
+use crate::{FORMAT_BUTTON_SIZE, format_groups};
 use gpui::{
     Image, ImageFormat, MouseButton, MouseDownEvent, MouseUpEvent, ObjectFit, ScrollWheelEvent, img,
 };
@@ -492,8 +493,10 @@ struct RootView {
     dark: bool,
     /// A loaded theme, used instead of the built-in (D150). It must be dark; a light file is refused.
     custom_theme: Option<Theme>,
-    /// Whether the appearance summary is showing.
-    appearance_open: bool,
+    /// The OS window title last set (D257), so it is set only when it changes.
+    last_window_title: RefCell<String>,
+    /// Tabs whose dirty dot has been logged (D257: `tab dirty <title>` when the dot appears).
+    dirty_logged: RefCell<HashSet<TabId>>,
     /// The vault picker, when it is shown over a vault (Switch vault, D251). With no vault the picker
     /// shows whatever this holds.
     picker: Option<PickerState>,
@@ -508,6 +511,12 @@ struct RootView {
     overlay: Option<OverlayState>,
     /// Whether the formatting toolbar is showing (REQ-CMD-2).
     formatting_open: bool,
+    /// D256: the toolbar's heading dropdown and `»` overflow menu, when open.
+    heading_menu_open: bool,
+    format_overflow_open: bool,
+    /// D256: what the toolbar last logged (the overflowed groups, whether the table group showed),
+    /// so each change is logged once.
+    toolbar_logged: RefCell<(Vec<&'static str>, bool)>,
     /// The top-level menu whose dropdown is open, if any (A2).
     open_menu: Option<MenuId>,
     /// The right-click menu on an Outline row, if any (A3).
@@ -1615,32 +1624,30 @@ impl RootView {
             .left(px(x))
             .top(px(y))
             .min_w(px(230.))
+            .p(px(4.))
             .flex()
             .flex_col()
             .border_1()
-            .border_color(rgb(p.border))
+            .border_color(rgb(p.border_strong))
             .bg(rgb(p.surface));
         for (i, (label, action)) in items.iter().enumerate() {
             let text = self.msg(label);
             let log_text = text.clone();
             let a = *action;
             let danger = matches!(action, ContextAction::TrashNote);
-            column = column.child(
-                div()
-                    .id(format!("context-item-{i}"))
-                    .role(Role::MenuItem)
-                    .aria_label(log_text.clone())
-                    .px(px(10.))
-                    .py(px(4.))
-                    .cursor_pointer()
-                    .text_color(rgb(if danger { p.error } else { p.text }))
-                    .hover(move |h| h.bg(rgb(if danger { p.selection } else { p.border })))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.log.event("click", &format!("context {log_text}"));
-                        this.run_context_action(a, window, cx);
-                    }))
-                    .child(text),
-            );
+            // MENU-1: context menus keep their rows and order; they only take the menu row look.
+            column = column.child(self.menu_row(
+                format!("context-item-{i}"),
+                text,
+                None,
+                danger,
+                false,
+                act(move |this, window, cx| {
+                    this.log.event("click", &format!("context {log_text}"));
+                    this.run_context_action(a, window, cx);
+                }),
+                cx,
+            ));
         }
         Some(column.into_any_element())
     }
@@ -1711,14 +1718,8 @@ impl RootView {
     }
 
     fn tab_bar(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let p = self.palette;
         let active_id = self.tabs.active().map(|t| t.id);
         let untitled = self.msg("tab.untitled");
-        let unsaved_mark = self.msg("tab.unsaved_mark");
-        let close_mark = self.msg("tab.close_mark");
-        let close_label = self.msg("tab.close");
-        let new_mark = self.msg("tab.new_mark");
-        let new_label = self.msg("tab.new");
         let graph_title = self.msg("graph.title");
         let tab_items: Vec<AnyElement> = self
             .tabs
@@ -1785,89 +1786,68 @@ impl RootView {
                         .map(|o| o.path.file_name().to_string())
                         .unwrap_or_else(|| untitled.clone()),
                 };
-                let label = if self.tab_dirty(&tab.payload) {
-                    format!("{name}{unsaved_mark}")
-                } else {
-                    name
-                };
-                let title = div()
-                    .id(("tab-title", i))
-                    .role(Role::Tab)
-                    .aria_label(label.clone())
-                    .aria_selected(is_active)
-                    .flex_shrink_0()
-                    .px(px(8.))
-                    .py(px(2.))
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, ev: &MouseDownEvent, _window, _cx| {
+                let dirty = self.tab_dirty(&tab.payload);
+                {
+                    let mut logged = self.dirty_logged.borrow_mut();
+                    if dirty && logged.insert(id) {
+                        self.log.event("tab", &format!("tab dirty {name}"));
+                    } else if !dirty {
+                        logged.remove(&id);
+                    }
+                }
+                self.tab_item(
+                    i,
+                    "tab-title",
+                    name,
+                    is_active,
+                    true,
+                    dirty,
+                    act(move |this, window, cx| {
+                        this.log.event("tab", "clicked a tab");
+                        this.switch_tab(id, window, cx)
+                    }),
+                    Some(act(move |this, window, cx| {
+                        this.log.event("tab", "clicked a tab close button");
+                        this.close_tab(id, window, cx)
+                    })),
+                    Some(Rc::new(
+                        move |this: &mut RootView, at: gpui::Point<Pixels>| {
                             this.tab_drag = Some(id);
                             // The press event's own position, not the last one the window recorded:
                             // a slow frame may have coalesced the move before this press (D247).
-                            this.tab_drag_start = Some(ev.position);
-                        }),
-                    )
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.log.event("tab", "clicked a tab");
-                        this.switch_tab(id, window, cx)
-                    }))
-                    .child(label);
-                let close = div()
-                    .id(("tab-close", i))
-                    .role(Role::Button)
-                    .flex_shrink_0()
-                    .px(px(4.))
-                    .cursor_pointer()
-                    .aria_label(close_label.clone())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.log.event("tab", "clicked a tab close button");
-                        this.close_tab(id, window, cx)
-                    }))
-                    .child(close_mark.clone());
-                div()
-                    .id(("tab", i))
-                    .flex()
-                    .flex_shrink_0()
-                    .flex_row()
-                    .items_center()
-                    .border_1()
-                    .border_color(rgb(if is_active { p.accent } else { p.border }))
-                    .bg(rgb(if is_active { p.background } else { p.surface }))
-                    .text_color(rgb(if is_active { p.text } else { p.muted }))
-                    .child(title)
-                    .child(close)
-                    .into_any_element()
+                            this.tab_drag_start = Some(at);
+                        },
+                    )),
+                    cx,
+                )
+                .into_any_element()
             })
             .collect();
-        let new_button = div()
-            .id("tab-new")
-            .role(Role::Button)
-            .flex_shrink_0()
-            .px(px(8.))
-            .py(px(2.))
-            .cursor_pointer()
-            .aria_label(new_label)
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+        let new_button = self.button(
+            "tab-new",
+            Content::Icon("plus"),
+            Variant::Icon,
+            Size::Sm,
+            ButtonState::default().tip(self.msg("tab.new_tip")),
+            act(|this, window, cx| {
                 this.log.event("tab", "clicked the new tab button");
                 this.new_tab(window, cx)
-            }))
-            .child(new_mark);
-        div()
-            .id("tab-bar")
-            .role(Role::TabList)
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_1()
-            .px(px(8.))
-            .py(px(4.))
-            .border_b_1()
-            .border_color(rgb(p.border))
-            .bg(rgb(p.surface))
-            .children(tab_items)
-            .child(new_button)
-            .children(self.close_split_button(cx))
+            }),
+            cx,
+        );
+        let mut tabs = tab_items;
+        tabs.push(
+            div()
+                .ml(px(4.))
+                .mb(px(4.))
+                .child(new_button)
+                .into_any_element(),
+        );
+        tabs.push(div().flex_1().into_any_element());
+        if let Some(close) = self.close_split_button(cx) {
+            tabs.push(div().mb(px(4.)).child(close).into_any_element());
+        }
+        self.tab_strip("tab-bar", tabs)
     }
 }
 
@@ -1968,9 +1948,13 @@ impl RootView {
             pdf: None,
             dark: true,
             custom_theme,
-            appearance_open: false,
+            last_window_title: RefCell::new(String::new()),
+            dirty_logged: RefCell::new(HashSet::new()),
             overlay: None,
             formatting_open: true,
+            heading_menu_open: false,
+            format_overflow_open: false,
+            toolbar_logged: RefCell::new((Vec::new(), false)),
             open_menu: None,
             context_menu: None,
             pdf_tool_menu: None,
@@ -2432,38 +2416,26 @@ impl RootView {
             // decoder in `media` handles it losslessly; other formats stay viewable in the attachment tab.
             if lower.ends_with(".png") {
                 let path = att.path.clone();
-                view = view.child(
-                    div()
-                        .id("attachment-edit-image")
-                        .role(Role::Button)
-                        .aria_label(self.msg("image.edit"))
-                        .px(px(10.))
-                        .py(px(4.))
-                        .border_1()
-                        .border_color(rgb(p.border))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.open_image_editor(&path, window, cx);
-                        }))
-                        .child(self.msg("image.edit")),
-                );
+                view = view.child(self.button(
+                    "attachment-edit-image",
+                    Content::Label(self.msg("image.edit")),
+                    Variant::Secondary,
+                    Size::Md,
+                    ButtonState::default(),
+                    act(move |this, window, cx| this.open_image_editor(&path, window, cx)),
+                    cx,
+                ));
                 // Item 19: OCR the attachment with the real engine when models are configured.
                 let ocr_path = att.path.clone();
-                view = view.child(
-                    div()
-                        .id("attachment-extract-text")
-                        .role(Role::Button)
-                        .aria_label(self.msg("ocr.extract"))
-                        .px(px(10.))
-                        .py(px(4.))
-                        .border_1()
-                        .border_color(rgb(p.border))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.run_ocr(&ocr_path, window, cx);
-                        }))
-                        .child(self.msg("ocr.extract")),
-                );
+                view = view.child(self.button(
+                    "attachment-extract-text",
+                    Content::Label(self.msg("ocr.extract")),
+                    Variant::Secondary,
+                    Size::Md,
+                    ButtonState::default(),
+                    act(move |this, window, cx| this.run_ocr(&ocr_path, window, cx)),
+                    cx,
+                ));
             }
         } else {
             view = view.child(
@@ -3344,48 +3316,6 @@ impl RootView {
         }
     }
 
-    /// The appearance summary. D213 makes the app dark only, so there is no mode or accent to
-    /// choose here; theme files and the reset live on the Settings page, with the other preferences.
-    fn appearance_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if !self.appearance_open {
-            return None;
-        }
-        let p = self.palette;
-        let summary = self.appearance_summary();
-        let no_tip: Option<fn(&mut Window, &mut App) -> AnyView> = None;
-        Some(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_3()
-                .px(px(12.))
-                .py(px(5.))
-                .border_b_1()
-                .border_color(rgb(p.border))
-                .bg(rgb(p.surface))
-                .child(self.msg("appearance.title"))
-                .child(div().text_color(rgb(p.text)).child(summary))
-                .child(div().flex_1())
-                .child(kit_action_button(
-                    "appearance-open-settings",
-                    self.msg("menu.settings_page"),
-                    KitActionStyle {
-                        palette: p,
-                        pad: (8., 2.),
-                        radius: self.metrics.radius,
-                    },
-                    cx,
-                    |_, _, _| {},
-                    no_tip,
-                    cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.appearance_open = false;
-                        this.open_settings_tab(window, cx);
-                    }),
-                )),
-        )
-    }
-
     // ---- text-box overlays: search, quick switcher, palette, slash menu (D121, REQ-SRCH, REQ-CMD) ----
 
     fn overlay_placeholder(&self, kind: OverlayKind) -> String {
@@ -3632,194 +3562,514 @@ impl RootView {
         });
     }
 
-    /// The list under a text box: one row per hit or command, with the chosen row marked.
-    fn overlay_bar(&mut self, cx: &mut Context<Self>) -> Option<Div> {
+    /// The text-box overlays — search, quick switcher, palette, slash menu — drawn above the layout
+    /// (D258, OVL-1): a dimming scrim that closes them on click, and a 640 px panel 64 px below the top
+    /// row. Nothing under it moves while it is open.
+    fn overlay_layer(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = self.overlay.as_ref()?;
         let p = self.palette;
+        let m = self.metrics;
+        let query = state.input.read(cx).text(cx);
         let mut list = div().flex().flex_col();
         if state.rows.is_empty() {
-            list = list.child(div().px(px(8.)).py(px(2.)).child(self.msg("overlay.empty")));
-        }
-        for (i, row) in state.rows.iter().enumerate() {
-            let label = row.label().to_string();
-            let detail = row.detail().unwrap_or("").to_string();
-            // An empty search query has no snippet, and the fallback snippet is the path. Do not
-            // draw the same path twice on one row: the detail line is only a second fact.
-            let show_detail = !detail.is_empty() && detail != label;
-            // D121: a result row is a real control; keyboard and mouse take the same path.
-            let chosen = row.clone();
             list = list.child(
                 div()
-                    .id(("overlay-row", i))
-                    .role(Role::ListItem)
-                    .aria_label(label.clone())
-                    .aria_selected(i == state.selected)
-                    .px(px(8.))
-                    .py(px(2.))
-                    .cursor_pointer()
-                    .bg(rgb(if i == state.selected {
-                        p.selection
+                    .px(px(10.))
+                    .py(px(6.))
+                    .text_color(rgb(p.muted))
+                    .child(self.msg("overlay.empty")),
+            );
+        }
+        for (i, row) in state.rows.iter().enumerate() {
+            // Notes show their title, with the matched characters marked, over their folder; a
+            // search hit adds its snippet. A command shows its key on the right.
+            let (primary, secondary, hint) = match row {
+                OverlayRow::Search { path, snippet, .. } => {
+                    let (title, folder) = crate::overlays::title_and_folder(path);
+                    let second = if folder.is_empty() {
+                        snippet.clone()
                     } else {
-                        p.background
-                    }))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        format!("{folder} \u{b7} {snippet}")
+                    };
+                    (title, Some(second), None)
+                }
+                OverlayRow::Switch { path } => {
+                    let (title, folder) = crate::overlays::title_and_folder(path);
+                    (title, (!folder.is_empty()).then_some(folder), None)
+                }
+                OverlayRow::Command {
+                    label, shortcut, ..
+                } => (
+                    label.clone(),
+                    None,
+                    shortcut.as_deref().map(crate::shortcuts::display_key),
+                ),
+            };
+            let marked = crate::overlays::fuzzy_positions(&primary, &query);
+            let mut title = div()
+                .flex()
+                .flex_row()
+                .overflow_hidden()
+                .whitespace_nowrap();
+            let mut run = String::new();
+            let mut run_marked = false;
+            let flush = |title: Div, run: &mut String, marked: bool| -> Div {
+                if run.is_empty() {
+                    return title;
+                }
+                let text = std::mem::take(run);
+                title.child(if marked {
+                    div()
+                        .text_color(rgb(p.accent))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(text)
+                } else {
+                    div().child(text)
+                })
+            };
+            for (k, c) in primary.chars().enumerate() {
+                let is_marked = marked.contains(&k);
+                if is_marked != run_marked {
+                    title = flush(title, &mut run, run_marked);
+                    run_marked = is_marked;
+                }
+                run.push(c);
+            }
+            title = flush(title, &mut run, run_marked);
+            let chosen = row.clone();
+            let label = row.label().to_string();
+            list = list.child(
+                self.list_row(
+                    ("overlay-row", i),
+                    secondary.is_some(),
+                    i == state.selected,
+                    act(move |this, _window, cx| {
                         this.log
                             .event("overlay", &format!("clicked {}", chosen.label()));
                         this.activate_overlay_row(chosen.clone());
                         cx.notify();
-                    }))
-                    .child(label)
-                    .children(show_detail.then(|| div().text_color(rgb(p.muted)).child(detail))),
+                    }),
+                    cx,
+                )
+                .role(Role::ListItem)
+                .aria_label(label)
+                .aria_selected(i == state.selected)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .flex()
+                        .flex_col()
+                        .child(title)
+                        .children(secondary.map(|s| {
+                            div()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(TypeRole::Caption.size(&m))
+                                .text_color(rgb(p.muted))
+                                .child(s)
+                        })),
+                )
+                .children(hint.map(|h| {
+                    div()
+                        .flex_none()
+                        .text_size(TypeRole::Caption.size(&m))
+                        .text_color(rgb(p.muted))
+                        .child(h)
+                })),
             );
         }
-        let mut bar = div()
+        let height = f32::from(window.viewport_size().height);
+        let panel = div()
+            .id("overlay-panel")
+            .w(px(640.))
+            .max_w_full()
+            .max_h(px(height * 0.6))
             .flex()
             .flex_col()
-            .px(px(12.))
-            .py(px(6.))
-            .border_b_1()
-            .border_color(rgb(p.border))
+            .border_1()
+            .rounded(px(m.radius))
+            .border_color(rgb(p.border_strong))
+            .bg(rgb(p.surface))
+            // A click inside the panel must not reach the scrim behind it.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
-                    .w(px(500.))
-                    .h(px(28.))
-                    .px(px(6.))
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .child(state.input.clone()),
+                    .h(px(36.))
+                    .flex_none()
+                    .px(px(10.))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.))
+                    .border_b_1()
+                    .border_color(rgb(p.border_subtle))
+                    .text_size(TypeRole::Row.size(&m))
+                    .child(icon_element("search", p.muted, 16.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .h(px(24.))
+                            .child(state.input.clone()),
+                    )
+                    .child(
+                        div()
+                            .px(px(5.))
+                            .border_1()
+                            .rounded(px(m.radius))
+                            .border_color(rgb(p.border_subtle))
+                            .text_size(TypeRole::Caption.size(&m))
+                            .text_color(rgb(p.muted))
+                            .child(self.msg("overlay.esc")),
+                    ),
+            )
+            .child(
+                div()
+                    .id("overlay-results")
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .p(px(4.))
+                    .child(list),
             );
-        bar = bar.child(
-            div()
-                .id("overlay-results")
-                .max_h(px(220.))
-                .w(px(500.))
-                .overflow_y_scroll()
-                .child(list),
-        );
-        let _ = cx;
-        Some(bar)
+        Some(
+            // The dimming layer under the panel is a "scrim": REQ-VIS-6's audit keeps the word
+            // for blur effects out of the window code, and there is no blur here.
+            self.clickable(
+                "overlay-scrim",
+                act(|this, _window, cx| {
+                    this.log.event("overlay", "overlay closed by the scrim");
+                    this.close_overlay(cx);
+                }),
+                cx,
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .bg(with_alpha(p.background, 0.6))
+            .flex()
+            .flex_col()
+            .items_center()
+            .pt(px(32. + 64.))
+            .child(panel)
+            .into_any_element(),
+        )
     }
 
     /// The formatting toolbar and the selection bubble share the same buttons (REQ-CMD-2, REQ-CMD-3).
     /// The bubble shows while text is selected; the toolbar stays when it is switched on.
-    fn formatting_bar(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
+    fn formatting_bar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
         // Visible on a note by default (item 2); `ctrl-alt-b`, the View menu and `view.formatting` toggle it.
         if !formatting_bar_visible(self.formatting_open, self.tab().view == TabView::Note) {
             return None;
         }
         let p = self.palette;
-        // D192/D223: one non-wrapping row of compact icon buttons. A small uppercase label above
-        // each run of buttons names the category, so the row reads as groups without separators or
-        // a second toolbar. The box is 20% larger; the bar keeps its old 31 px border-box height so
-        // the note, tree and outline below it stay on the pixels the XTEST scenarios click.
+        // TB-5: which buttons are on comes from the caret's line, read only (formatstate.rs).
+        let (state, in_table) = {
+            let ed = self.editor().read(cx);
+            let text = ed.text();
+            let caret = ed.cursor().min(text.len());
+            let line_start = text[..caret].rfind('\n').map_or(0, |i| i + 1);
+            let line_end = text[caret..].find('\n').map_or(text.len(), |i| caret + i);
+            (
+                crate::formatstate::format_state(&text[line_start..line_end], caret - line_start),
+                ed.caret_in_table(),
+            )
+        };
+        // TB-4: the Table group only while the caret is in a table.
+        let groups: Vec<&'static FormatGroup> = format_groups()
+            .iter()
+            .filter(|g| g.id != "table" || in_table)
+            .collect();
+        // Drawn widths, for the overflow decision: 26 px buttons with 2 px gaps, the heading
+        // dropdown, and a 17 px separator before every group but the first.
+        let step = FORMAT_BUTTON_SIZE + 2.0;
+        let widths: Vec<(&'static str, f32)> = groups
+            .iter()
+            .enumerate()
+            .map(|(k, g)| {
+                let n = format_buttons().iter().filter(|b| b.group == g.id).count() as f32;
+                let body = if g.id == "headings" {
+                    HEADING_MENU_WIDTH
+                } else {
+                    n * step - 2.0
+                };
+                (g.id, body + if k == 0 { 0.0 } else { 17.0 })
+            })
+            .collect();
+        let room = f32::from(window.viewport_size().width) - 16.0 - 40.0;
+        let moved = crate::contract::overflow_groups(&widths, room);
+        {
+            let mut logged = self.toolbar_logged.borrow_mut();
+            if logged.0 != moved {
+                for group in moved.iter().filter(|g| !logged.0.contains(g)) {
+                    self.log
+                        .event("toolbar", &format!("toolbar overflow {group}"));
+                }
+                logged.0 = moved.clone();
+            }
+            if logged.1 != in_table {
+                if in_table {
+                    self.log.event("toolbar", "toolbar table group shown");
+                }
+                logged.1 = in_table;
+            }
+        }
         let mut bar = div()
             .id("formatting-bar")
             .role(Role::Toolbar)
             .aria_label(self.msg("menu.formatting"))
+            .h(px(FORMAT_BAR_HEIGHT))
+            .flex_none()
             .flex()
             .flex_row()
-            .gap(px(2.))
-            .overflow_hidden()
+            .items_end()
             .px(px(8.))
-            .h(px(31.))
+            .pb(px(4.))
+            .bg(rgb(p.background))
             .border_b_1()
-            .border_color(rgb(p.border));
-        for group in format_groups() {
-            let mut run = div().flex().flex_row().gap(px(1.)).items_center();
-            for (i, b) in format_buttons()
-                .iter()
-                .enumerate()
-                .filter(|(_, b)| b.group == group.id)
-            {
-                let command = b.id.to_string();
-                let label = self.msg(b.label_key);
-                let name = b.icon.to_string();
-                let glyph = icon(b.icon)
-                    .map(|i| i.glyph.to_string())
-                    .unwrap_or_default();
-                let mut button = div()
-                    .id(("format-button", i))
-                    .w(px(FORMAT_BUTTON_SIZE))
-                    .h(px(FORMAT_BUTTON_SIZE))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_center()
-                    .border_1()
-                    .border_color(alpha(p.border, 0))
-                    .text_color(rgb(p.text))
-                    .bg(alpha(p.border, 77))
-                    .hover(|h| h.bg(alpha(p.accent, 71)).text_color(rgb(p.accent)))
-                    .cursor_pointer()
-                    .role(Role::Button)
-                    .aria_label(label.clone())
-                    .on_hover({
-                        let enter = Rc::clone(&self.hover);
-                        let leave = Rc::clone(&self.hover);
-                        let id = format!("format-button {i}");
-                        let id_leave = id.clone();
-                        move |hovered: &bool, _window, _cx| {
-                            let at = Instant::now();
-                            if *hovered {
-                                enter.borrow_mut().enter(&id, at);
-                            } else {
-                                leave.borrow_mut().leave(&id_leave, at);
-                            }
-                        }
-                    })
-                    .tooltip({
-                        let hover = Rc::clone(&self.hover);
-                        let log = self.log.clone();
-                        let id = format!("format-button {i}");
-                        move |_window, cx| {
-                            cx.new(|_| FormatTooltip {
-                                text: label.clone(),
-                                palette: p,
-                                id: id.clone(),
-                                log: log.clone(),
-                                hover: Rc::clone(&hover),
-                                logged_show: false,
-                            })
-                            .into()
-                        }
-                    })
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.log.event("click", &format!("formatting {command}"));
-                        this.run_palette_command(&command, window, cx);
-                    }));
-                button = if is_glyph_only(&name) {
-                    button.child(glyph)
-                } else if let Some(svg_data) = icon_svg(&name, p.text) {
-                    button.child(
-                        svg()
-                            .data(svg_data.as_bytes())
-                            .w(px(FORMAT_ICON_SIZE))
-                            .h(px(FORMAT_ICON_SIZE))
-                            .text_color(rgb(p.text)),
-                    )
-                } else {
-                    button.child(glyph)
-                };
-                run = run.child(button);
-            }
-            bar = bar.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .justify_between()
-                    .child(
-                        div()
-                            .h(px(FORMAT_GROUP_LABEL_SIZE))
-                            .line_height(px(FORMAT_GROUP_LABEL_SIZE))
-                            .text_size(px(FORMAT_GROUP_LABEL_SIZE))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(p.muted))
-                            .child(self.msg(group.label_key)),
-                    )
-                    .child(run),
-            );
+            .border_color(rgb(p.border_subtle));
+        let mut first = true;
+        for group in groups.iter().filter(|g| !moved.contains(&g.id)) {
+            let buttons: Vec<AnyElement> = if group.id == "headings" {
+                vec![self.heading_dropdown(state.heading, cx).into_any_element()]
+            } else {
+                format_buttons()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, b)| b.group == group.id)
+                    .map(|(i, b)| self.format_button(i, b, state.is_on(b.id), cx))
+                    .collect()
+            };
+            bar = bar.child(self.toolbar_group(&self.msg(group.label_key), buttons, !first));
+            first = false;
+        }
+        if !moved.is_empty() {
+            bar = bar
+                .child(div().flex_1())
+                .child(self.format_overflow(&moved, cx));
         }
         Some(bar)
+    }
+
+    /// One formatting button (D256): a 26 px toggle with its icon, or B/I/S/U drawn in their own
+    /// style. A click logs `formatting <id>` and runs the command.
+    fn format_button(
+        &self,
+        i: usize,
+        b: &'static FormatButton,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let command = b.id;
+        let glyph = icon(b.icon)
+            .map(|i| i.glyph.to_string())
+            .unwrap_or_default();
+        let content = if is_glyph_only(b.icon) {
+            Content::Label(glyph)
+        } else {
+            Content::Icon(b.icon)
+        };
+        let button = self.button(
+            ("format-button", i),
+            content,
+            Variant::Toggle,
+            Size::Md,
+            ButtonState::on(on).tip(self.msg(b.label_key)),
+            act(move |this, window, cx| {
+                this.log.event("click", &format!("formatting {command}"));
+                this.run_palette_command(command, window, cx);
+            }),
+            cx,
+        );
+        // Bold, italic, strike and underline are letters in their own style; a glyph button is
+        // square like an icon button.
+        let button = button.w(px(FORMAT_BUTTON_SIZE)).px(px(0.));
+        match b.icon {
+            "bold" => button.font_weight(gpui::FontWeight::BOLD),
+            "italic" => button.italic(),
+            "strike" => button.line_through(),
+            "underline" => button.underline(),
+            _ => button,
+        }
+        .into_any_element()
+    }
+
+    /// The heading dropdown (D256, TB-3): one toggle showing the caret line's level, opening
+    /// Paragraph and Heading 1-6. Each row logs `formatting <id>` as the old buttons did.
+    fn heading_dropdown(&self, level: u8, cx: &mut Context<Self>) -> Div {
+        let p = self.palette;
+        let current = if level == 0 {
+            self.msg("format.heading_paragraph_short")
+        } else {
+            format!("H{level}")
+        };
+        let toggle = self
+            .button(
+                "format-heading-menu",
+                Content::LabelChevron(current),
+                Variant::Toggle,
+                Size::Md,
+                ButtonState::on(level > 0).tip(self.msg("format.heading_menu")),
+                act(|this, _window, cx| {
+                    this.heading_menu_open = !this.heading_menu_open;
+                    this.format_overflow_open = false;
+                    this.log.event("toolbar", "toolbar heading menu toggled");
+                    cx.notify();
+                }),
+                cx,
+            )
+            // A fixed width: the level shown changes as the caret moves, and nothing to the
+            // right of the dropdown may move with it.
+            .w(px(HEADING_MENU_WIDTH))
+            .justify_between();
+        let mut wrap = div().flex().flex_col().child(toggle);
+        if self.heading_menu_open {
+            let mut menu = div()
+                .id("format-heading-dropdown")
+                .role(Role::Menu)
+                .mt(px(4.))
+                .min_w(px(200.))
+                .p(px(4.))
+                .flex()
+                .flex_col()
+                .border_1()
+                .border_color(rgb(p.border_strong))
+                .bg(rgb(p.surface));
+            let rows = [
+                ("format.paragraph", 0u8),
+                ("format.h1", 1),
+                ("format.h2", 2),
+                ("format.h3", 3),
+                ("format.h4", 4),
+                ("format.h5", 5),
+                ("format.h6", 6),
+            ];
+            for (k, (id, row_level)) in rows.into_iter().enumerate() {
+                let label = if row_level == 0 {
+                    self.msg("format.heading_paragraph")
+                } else {
+                    self.msgf("format.heading_n", &[("n", &row_level.to_string())])
+                };
+                // Each row previews its level, capped at the PageTitle size.
+                let size = match row_level {
+                    0 => TypeRole::Row.size(&self.metrics),
+                    1 | 2 => TypeRole::PageTitle.size(&self.metrics),
+                    3 => TypeRole::SectionTitle.size(&self.metrics),
+                    _ => TypeRole::Row.size(&self.metrics),
+                };
+                let check = (row_level == level).then(|| icon_element("check", p.text, 14.0));
+                menu = menu.child(
+                    self.menu_row(
+                        ("format-heading-row", k),
+                        label,
+                        None,
+                        false,
+                        false,
+                        act(move |this, window, cx| {
+                            this.heading_menu_open = false;
+                            this.log.event("click", &format!("formatting {id}"));
+                            this.run_palette_command(id, window, cx);
+                        }),
+                        cx,
+                    )
+                    .h(px(30.))
+                    .text_size(size)
+                    .when(row_level > 0, |r| r.font_weight(gpui::FontWeight::SEMIBOLD))
+                    .children(check),
+                );
+            }
+            wrap = wrap.child(
+                gpui::deferred(
+                    gpui::anchored()
+                        .offset(gpui::point(px(0.), px(FORMAT_BUTTON_SIZE)))
+                        .snap_to_window()
+                        .child(menu),
+                )
+                .with_priority(1),
+            );
+        }
+        wrap
+    }
+
+    /// The `»` overflow (D256, TB-4): the groups that did not fit, as menu rows under captions.
+    fn format_overflow(&self, moved: &[&'static str], cx: &mut Context<Self>) -> Div {
+        let p = self.palette;
+        let toggle = self.button(
+            "format-overflow",
+            Content::Icon("more"),
+            Variant::Icon,
+            Size::Md,
+            ButtonState::on(self.format_overflow_open).tip(self.msg("format.overflow")),
+            act(|this, _window, cx| {
+                this.format_overflow_open = !this.format_overflow_open;
+                this.heading_menu_open = false;
+                this.log.event("toolbar", "toolbar overflow menu toggled");
+                cx.notify();
+            }),
+            cx,
+        );
+        let mut wrap = div().flex().flex_col().items_end().child(toggle);
+        if self.format_overflow_open {
+            let mut menu = div()
+                .id("format-overflow-menu")
+                .role(Role::Menu)
+                .mt(px(4.))
+                .min_w(px(220.))
+                .max_h(px(520.))
+                .overflow_y_scroll()
+                .p(px(4.))
+                .flex()
+                .flex_col()
+                .border_1()
+                .border_color(rgb(p.border_strong))
+                .bg(rgb(p.surface));
+            for group in format_groups().iter().filter(|g| moved.contains(&g.id)) {
+                menu = menu.child(self.menu_caption(&self.msg(group.label_key)));
+                for (i, b) in format_buttons()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, b)| b.group == group.id)
+                {
+                    let command = b.id;
+                    let row_icon =
+                        (!is_glyph_only(b.icon)).then(|| icon_element(b.icon, p.text, 14.0));
+                    menu = menu.child(
+                        self.menu_row(
+                            ("format-overflow-row", i),
+                            self.msg(b.label_key),
+                            None,
+                            false,
+                            false,
+                            act(move |this, window, cx| {
+                                this.format_overflow_open = false;
+                                this.log.event("click", &format!("formatting {command}"));
+                                this.run_palette_command(command, window, cx);
+                            }),
+                            cx,
+                        )
+                        .children(row_icon),
+                    );
+                }
+            }
+            wrap = wrap.child(
+                gpui::deferred(
+                    gpui::anchored()
+                        .offset(gpui::point(px(0.), px(FORMAT_BUTTON_SIZE)))
+                        .snap_to_window()
+                        .child(menu),
+                )
+                .with_priority(1),
+            );
+        }
+        wrap
     }
 
     // ---- opening a vault (REQ-WIN-5) ----
@@ -4053,7 +4303,12 @@ impl RootView {
                         continue;
                     };
                     let relative = relative.to_string_lossy().replace('\\', "/");
-                    if relative.is_empty() || relative.starts_with(".regolith/") {
+                    // The app's own folder, and anything in it, is never vault content: an event
+                    // for the folder itself used to add `.regolith` to the tree.
+                    if relative.is_empty()
+                        || relative == ".regolith"
+                        || relative.starts_with(".regolith/")
+                    {
                         continue;
                     }
                     queue.push((relative, removed));
@@ -4354,21 +4609,19 @@ impl RootView {
     /// The button that closes the split, in the tab bar while the column is split.
     fn close_split_button(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
         self.other.as_ref()?;
-        let label = self.msg("pane.close_split");
-        Some(
-            div()
-                .id("close-split")
-                .role(Role::Button)
-                .flex_shrink_0()
-                .px(px(6.))
-                .cursor_pointer()
-                .aria_label(label.clone())
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.log.event("pane", "clicked close split");
-                    this.close_split(window, cx)
-                }))
-                .child(label),
-        )
+        // SURF-15: an icon button with a tooltip, not a bare text label in the strip.
+        Some(self.button(
+            "split-close",
+            Content::Icon("close"),
+            Variant::Icon,
+            Size::Sm,
+            ButtonState::default().tip(self.msg("pane.close_split")),
+            act(|this, window, cx| {
+                this.log.event("pane", "clicked close split");
+                this.close_split(window, cx)
+            }),
+            cx,
+        ))
     }
 
     /// Split the centre column and show `path` (the open note when none is given) in the new pane, which takes the
@@ -4447,7 +4700,6 @@ impl RootView {
         let active = other.tabs.active()?;
         let tab = &active.payload;
         let p = self.palette;
-        let unsaved_mark = self.msg("tab.unsaved_mark");
         let strip: Vec<AnyElement> = other
             .tabs
             .tabs()
@@ -4467,26 +4719,24 @@ impl RootView {
                             .map(|d| d.path.file_name().to_string())
                     })
                     .unwrap_or_else(|| self.msg("tab.untitled"));
-                let label = if self.tab_dirty(&t.payload) {
-                    format!("{name}{unsaved_mark}")
-                } else {
-                    name
-                };
-                div()
-                    .id(("pane-other-tab", i))
-                    .role(Role::Tab)
-                    .aria_label(label.clone())
-                    .aria_selected(id == active.id)
-                    .px(px(8.))
-                    .py(px(2.))
-                    .cursor_pointer()
-                    .text_color(rgb(if id == active.id { p.text } else { p.muted }))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                // VIS-4 / SURF-15: the unfocused pane draws the same tab chrome; only the active
+                // tab's bar and text say it is not the focused pane.
+                self.tab_item(
+                    i,
+                    "pane-other-tab",
+                    name,
+                    id == active.id,
+                    false,
+                    self.tab_dirty(&t.payload),
+                    act(move |this, window, cx| {
                         this.switch_pane(window, cx);
                         this.switch_tab(id, window, cx);
-                    }))
-                    .child(label)
-                    .into_any_element()
+                    }),
+                    None,
+                    None,
+                    cx,
+                )
+                .into_any_element()
             })
             .collect();
         let body: AnyElement = match &tab.pdf {
@@ -4536,16 +4786,7 @@ impl RootView {
                         this.switch_pane(window, cx)
                     }),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .gap_1()
-                        .border_b_1()
-                        .border_color(rgb(p.border))
-                        .bg(rgb(p.surface))
-                        .children(strip),
-                )
+                .child(self.tab_strip("pane-other-strip", strip))
                 .child(
                     div()
                         .id("note-scroll-other")
@@ -5000,23 +5241,21 @@ impl RootView {
             .map(|o| o.path.file_name().to_string())
             .unwrap_or_default();
         let message = self.msgf("conflict.message", &[("name", &name)]);
-        let button =
-            |id: &'static str, label: String, choice: ConflictChoice, cx: &mut Context<Self>| {
-                div()
-                    .id(id)
-                    .role(Role::Button)
-                    .aria_label(label.clone())
-                    .px(px(8.))
-                    .py(px(2.))
-                    .flex_shrink_0()
-                    .cursor_pointer()
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.resolve_conflict(choice.clone(), cx)
-                    }))
-                    .child(label)
-            };
+        let button = |this: &Self,
+                      id: &'static str,
+                      label: String,
+                      choice: ConflictChoice,
+                      cx: &mut Context<Self>| {
+            this.button(
+                id,
+                Content::Label(label),
+                Variant::Secondary,
+                Size::Md,
+                ButtonState::default(),
+                act(move |this, _window, cx| this.resolve_conflict(choice.clone(), cx)),
+                cx,
+            )
+        };
         let copy_path = self.open_ref().and_then(|o| {
             let stem = o
                 .path
@@ -5045,12 +5284,14 @@ impl RootView {
             // third button could not be clicked at the reference width).
             .child(div().flex_1().min_w(px(0.)).child(message))
             .child(button(
+                self,
                 "conflict-mine",
                 self.msg("conflict.keep_mine"),
                 ConflictChoice::Overwrite,
                 cx,
             ))
             .child(button(
+                self,
                 "conflict-theirs",
                 self.msg("conflict.take_theirs"),
                 ConflictChoice::Reload,
@@ -5058,6 +5299,7 @@ impl RootView {
             ));
         if let Some(copy) = copy_path {
             bar = bar.child(button(
+                self,
                 "conflict-copy",
                 self.msg("conflict.save_copy"),
                 ConflictChoice::SaveCopy(copy),
@@ -5706,6 +5948,8 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
 
 #[cfg(feature = "screenshots")]
 mod capture;
+mod components;
+use components::*;
 mod diagram;
 mod graph;
 mod history;

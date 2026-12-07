@@ -559,77 +559,85 @@ def recent_lines(scenario: str, scratch: pathlib.Path, work_vault: pathlib.Path)
 # D249: every screen point the scenarios use, by name, at the 1280x720 harness window.
 # Measure from a capture of the named state. Comment = what is under the point.
 ANCHORS: dict[str, tuple[int, int]] = {
-    "tb.undo": (20, 127),  # format-undo (click 20,127)
-    "tb.redo": (43, 127),  # format-redo (click 43,127)
-    "tb.clear": (66, 127),  # format-clear (click 66,127)
-    "tb.bold": (90, 127),  # format-bold (click 90,127)
-    "tb.italic": (113, 127),  # format-italic (click 113,127)
-    "tb.strike": (136, 127),  # format-strike (click 136,127)
-    "tb.underline": (159, 127),  # format-underline (click 159,127)
-    "tb.highlight": (182, 127),  # format-highlight (click 182,127)
-    "tb.code": (205, 127),  # format-code (click 205,127)
-    "tb.fence": (228, 127),  # format-fence (click 228,127)
-    "tb.math": (251, 127),  # format-math (click 251,127)
-    "tb.math_block": (274, 127),  # format-math-block (click 274,127)
-    "tb.link": (297, 127),  # format-link (click 297,127)
-    "tb.wikilink": (320, 127),  # format-wikilink (click 320,127)
-    "tb.image": (343, 127),  # format-image (click 343,127)
-    "tb.footnote": (366, 127),  # format-footnote (click 366,127)
-    "tb.h1": (390, 127),  # format-h1 (click 390,127)
-    "tb.h2": (413, 127),  # format-h2 (click 413,127)
-    "tb.h3": (436, 127),  # format-h3 (click 436,127)
-    "tb.h4": (459, 127),  # format-h4 (click 459,127)
-    "tb.h5": (482, 127),  # format-h5 (click 482,127)
-    "tb.h6": (505, 127),  # format-h6 (click 505,127)
-    "tb.paragraph": (528, 127),  # format-paragraph (click 528,127)
-    "tb.bullet": (552, 127),  # format-bullet (click 552,127)
-    "tb.numbered": (575, 127),  # format-numbered (click 575,127)
-    "tb.task": (598, 127),  # format-task (click 598,127)
-    "tb.quote": (621, 127),  # format-quote (click 621,127)
-    "tb.callout": (644, 127),  # format-callout (click 644,127)
-    "tb.divider": (667, 127),  # format-divider (click 667,127)
-    "tb.indent": (690, 127),  # format-indent (click 690,127)
-    "tb.outdent": (713, 127),  # format-outdent (click 713,127)
-    "tb.table": (737, 127),  # format-table (click 737,127)
-    "tb.table_row_above": (760, 127),  # format-table-row-above (click 760,127)
-    "tb.table_row_below": (783, 127),  # format-table-row-below (click 783,127)
-    "tb.table_col_left": (806, 127),  # format-table-col-left (click 806,127)
-    "tb.table_col_right": (829, 127),  # format-table-col-right (click 829,127)
-    "tb.table_delete_row": (852, 127),  # format-table-delete-row (click 852,127)
-    "tb.table_delete_col": (875, 127),  # format-table-delete-col (click 875,127)
-    "tb.convert_table": (898, 127),  # format-convert-table (click 898,127)
-    "tb.table_move_row_up": (921, 127),  # format-table-move-row-up (click 921,127)
-    "tb.table_move_row_down": (944, 127),  # format-table-move-row-down (click 944,127)
-    "tb.table_move_col_left": (967, 127),  # format-table-move-col-left (click 967,127)
-    "tb.table_move_col_right": (990, 127),  # format-table-move-col-right (click 990,127)
-    "tb.table_align_none": (1013, 127),  # format-table-align-none (click 1013,127)
-    "tb.table_align_left": (1036, 127),  # format-table-align-left (click 1036,127)
-    "tb.table_align_center": (1059, 127),  # format-table-align-center (click 1059,127)
-    "tb.table_align_right": (1082, 127),  # format-table-align-right (click 1082,127)
-    "tb.table_sort_asc": (1105, 127),  # format-table-sort-asc (click 1105,127)
-    "tb.table_sort_desc": (1128, 127),  # format-table-sort-desc (click 1128,127)
-    "tb.table_format": (1151, 127),  # format-table-format (click 1151,127)
-    "tb.block.chart": (1175, 127),  # block-chart (click 1175,127)
-    "tb.block.query": (1198, 127),  # block-query (click 1198,127)
-    "tb.block.svg": (1221, 127),  # block-svg (click 1221,127)
-    "tb.block.html": (1244, 127),  # block-html (click 1244,127)
-    "tb.date": (1267, 127),  # format-date (click 1267,127)
-    "menu.note": (238, 41),  # menu title, CommitMono (D253)
-    "menurow.note.history": (288, 69),  # note-history (click 288,69)
-    "menurow.note.properties": (288, 217),  # note-properties (click 288,217)
-    "menu.settings": (397, 41),  # menu title, CommitMono (D253)
-    "menurow.settings.page": (436, 69),  # settings-page (click 436,69)
-    "menu.edit": (106, 41),  # menu title, CommitMono (D253)
-    "menurow.edit.formatting": (130, 180),  # edit-formatting (click 130,180)
-    "menu.file": (41, 41),  # menu title, CommitMono (D253)
-    "menurow.file.new_tab": (78, 69),  # file-new-tab (click 78,69)
-    "menu.view": (172, 41),  # menu title, CommitMono (D253)
-    "menurow.view.bases": (214, 325),  # view-bases (click 214,325)
-    "menurow.note.templates": (288, 180),  # note-templates (click 288,180)
-    "menurow.note.monthly": (288, 328),  # note-monthly (click 288,328)
-    "menurow.file.save": (78, 106),  # file-save (click 78,106)
-    "menurow.file.close_tab": (78, 180),  # file-close-tab (click 78,180)
-    "side.outline.row": (1100, 213),  # menu-copy-link (clickright 1100,213)
+    "menu.note": (205, 37),  # menu title in the 32 px top row (D257)
+    "menurow.note.history": (250, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.properties": (250, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menu.settings": (331, 37),  # menu title in the 32 px top row (D257)
+    "menurow.settings.page": (376, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menu.edit": (101, 37),  # menu title in the 32 px top row (D257)
+    "menurow.edit.formatting": (146, 148),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "tb.undo": (21, 84),  # D256 toolbar under the 32 px top row
+    "tb.redo": (49, 84),  # D256 toolbar under the 32 px top row
+    "tb.clear": (77, 84),  # D256 toolbar under the 32 px top row
+    "tb.bold": (120, 84),  # D256 toolbar under the 32 px top row
+    "tb.italic": (148, 84),  # D256 toolbar under the 32 px top row
+    "tb.strike": (176, 84),  # D256 toolbar under the 32 px top row
+    "tb.underline": (204, 84),  # D256 toolbar under the 32 px top row
+    "tb.highlight": (232, 84),  # D256 toolbar under the 32 px top row
+    "tb.code": (260, 84),  # D256 toolbar under the 32 px top row
+    "tb.math": (288, 84),  # D256 toolbar under the 32 px top row
+    "tb.link": (316, 84),  # D256 toolbar under the 32 px top row
+    "tb.wikilink": (344, 84),  # D256 toolbar under the 32 px top row
+    "tb.image": (372, 84),  # D256 toolbar under the 32 px top row
+    "tb.footnote": (400, 84),  # D256 toolbar under the 32 px top row
+    "tb.heading_menu": (495, 84),  # D256 toolbar under the 32 px top row
+    "tb.heading_row.0": (520, 121),  # heading dropdown row under the button (D256)
+    "tb.heading_row.1": (520, 151),  # heading dropdown row under the button (D256)
+    "tb.heading_row.2": (520, 181),  # heading dropdown row under the button (D256)
+    "tb.heading_row.3": (520, 211),  # heading dropdown row under the button (D256)
+    "tb.heading_row.4": (520, 241),  # heading dropdown row under the button (D256)
+    "tb.heading_row.5": (520, 271),  # heading dropdown row under the button (D256)
+    "tb.heading_row.6": (520, 301),  # heading dropdown row under the button (D256)
+    "tb.bullet": (590, 84),  # D256 toolbar under the 32 px top row
+    "tb.numbered": (618, 84),  # D256 toolbar under the 32 px top row
+    "tb.task": (646, 84),  # D256 toolbar under the 32 px top row
+    "tb.quote": (674, 84),  # D256 toolbar under the 32 px top row
+    "tb.callout": (702, 84),  # D256 toolbar under the 32 px top row
+    "tb.indent": (730, 84),  # D256 toolbar under the 32 px top row
+    "tb.outdent": (758, 84),  # D256 toolbar under the 32 px top row
+    "tb.fence": (801, 84),  # D256 toolbar under the 32 px top row
+    "tb.math_block": (829, 84),  # D256 toolbar under the 32 px top row
+    "tb.divider": (857, 84),  # D256 toolbar under the 32 px top row
+    "tb.table": (885, 84),  # D256 toolbar under the 32 px top row
+    "tb.convert_table": (913, 84),  # D256 toolbar under the 32 px top row
+    "tb.block.chart": (941, 84),  # D256 toolbar under the 32 px top row
+    "tb.block.query": (969, 84),  # D256 toolbar under the 32 px top row
+    "tb.block.svg": (997, 84),  # D256 toolbar under the 32 px top row
+    "tb.block.html": (1025, 84),  # D256 toolbar under the 32 px top row
+    "tb.date": (1053, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.row_above": (590, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.row_below": (618, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.col_left": (646, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.col_right": (674, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.delete_row": (702, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.delete_col": (730, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.move_row_up": (758, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.move_row_down": (786, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.move_col_left": (814, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.move_col_right": (842, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.align_none": (870, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.align_left": (898, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.align_center": (926, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.align_right": (954, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.sort_asc": (982, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.sort_desc": (1010, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.format": (1038, 84),  # D256 toolbar under the 32 px top row
+    "tb.overflow": (1257, 84),  # D256 toolbar under the 32 px top row
+    "tb.overflow.date": (1100, 567),  # Insert today's date, last row of BLOCKS in the overflow menu
+    "row.save": (1083, 37),  # Save in the top row (D257)
+    "row.vault_name": (1192, 37),  # the vault-name button in the top row (D257)
+    "menurow.settings.appearance": (376, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.graph": (214, 74),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "ovl.scrim": (640, 650),  # D258: the dimming scrim below the overlay panel
+    "menu.file": (49, 37),  # menu title in the 32 px top row (D257)
+    "menurow.file.new_tab": (94, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menu.view": (153, 37),  # menu title in the 32 px top row (D257)
+    "menurow.view.bases": (198, 148),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.templates": (250, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.monthly": (250, 209),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.file.save": (94, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.file.close_tab": (94, 148),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "side.outline.row": (1096, 167),  # outline row, note view (D257)
     "menurow.context.copy_link": (930, 360),  # copy-link (click 930,360)
     "menurow.context.reveal": (930, 430),  # reveal (click 930,430)
     "menurow.context.insert_link": (930, 464),  # insert-link (click 930,464)
@@ -637,19 +645,19 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.context.open_tab": (930, 263),  # open-note-tab (click 930,263)
     "menurow.context.fold": (930, 498),  # fold-heading (click 930,498)
     "menurow.context.history": (930, 637),  # history (click 930,637)
-    "side.outline.row.2": (1100, 194),  # menu-jump (clickright 1100,194)
+    "side.outline.row.2": (1096, 148),  # outline row, note view (D257)
     "menurow.context.jump": (930, 211),  # context-jump (click 930,211)
     "menurow.context.split_right": (930, 277),  # context-split-right (click 930,277)
     "menurow.context.split_below": (930, 310),  # context-split-below (click 930,310)
     "menurow.context.rename": (930, 508),  # context-rename (click 930,508)
     "menurow.context.trash": (930, 640),  # context-trash-note (click 930,640)
-    "menurow.edit.search": (130, 110),  # edit-search (click 130,110)
+    "menurow.edit.search": (146, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "ovl.refocus": (400, 300),  # refocus-search (click 400,300)
     "menurow.view.graph": (214, 73),  # view-graph (click 214,73)
-    "menurow.view.split_down": (214, 143),  # view-split-down (click 214,143)
-    "menurow.note.today": (288, 254),  # note-today (click 288,254)
-    "menu.vault": (308, 41),  # menu title, CommitMono (D253)
-    "menurow.vault.close": (362, 143),  # vault-close-row (click 362,143)
+    "menurow.view.split_down": (198, 270),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.today": (250, 157),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menu.vault": (261, 37),  # menu title in the 32 px top row (D257)
+    "menurow.vault.close": (306, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     # D251: the picker (no vault) and the Vault menu's Recent block. Measured from picker-empty,
     # picker-choose and vault-recent-menu captures.
     "picker.open": (458, 215),  # Open folder as vault...
@@ -657,225 +665,221 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "picker.row0": (600, 315),  # first recent row
     "picker.row0.remove": (903, 315),  # its Remove from list button
     "picker.back": (400, 160),  # Switch mode: Back to <vault>
-    "tab.first.flat": (340, 128),  # first tab while a non-note tab shows (no toolbar)
-    "tab.second": (488, 159),  # second tab while a note shows (toolbar above the strip)
-    "settings.font.commitmono": (420, 385),  # Settings: CommitMono (default) radio
-    "settings.font.serif": (420, 437),  # Settings: System serif radio
-    "settings.font.custom": (420, 463),  # Settings: Custom... radio
-    "settings.font.apply": (617, 496),  # Settings: Apply beside the Custom... box
-    "settings.vault.open_another": (416, 403),  # Settings: Open another vault..., page wheeled 4 steps
-    "settings.vault.reveal": (630, 403),  # Settings: Reveal in file manager, page wheeled 4 steps
-    "settings.vault.remove_recent": (845, 403),  # Settings: Remove from recents, page wheeled 4 steps
-    "settings.vault.reveal_log": (921, 433),  # Settings: the log's Reveal, page wheeled 4 steps
-    "menurow.vault.recent0": (362, 210),  # first Recent row in the Vault menu
-    "menurow.vault.switch": (362, 255),  # Switch vault...
-    "menurow.edit.rename": (130, 72),  # rename-row (click 130,72)
-    "menurow.edit.insert_block": (130, 215),  # insert-block-row (click 130,215)
-    "menurow.view.backlinks": (222, 217),  # view-backlinks (click 222,217)
-    "menurow.view.tags": (222, 253),  # view-tags (click 222,253)
-    "menurow.view.tasks": (222, 289),  # view-tasks (click 222,289)
-    "menurow.view.canvas": (222, 361),  # view-canvas (click 222,361)
-    "menurow.view.mermaid": (222, 397),  # view-mermaid (click 222,397)
-    "menurow.view.excalidraw": (222, 433),  # view-excalidraw (click 222,433)
-    "menurow.view.drawio": (222, 469),  # view-drawio (click 222,469)
-    "menurow.note.trash_move": (288, 140),  # note-trash-move (click 288,140)
-    "menurow.note.trash": (288, 105),  # note-trash (click 288,105)
-    "menurow.note.weekly": (288, 280),  # note-weekly (click 288,280)
-    "tab.title": (340, 169),  # tab-title-clicked (click 340,169)
-    "tab.new": (441, 169),  # tab-new-for-close (click 441,169)
-    "tab.close": (532, 159),  # close on the second tab (Untitled), CommitMono widths
-    "menurow.view.split_right": (214, 106),  # split-right-again (click 214,106)
-    "tab.other_pane": (330, 154),  # the left (unfocused) pane's first tab after Split right
-    "tab.tear_off.from": (330, 159),  # the left pane's first tab once it has focus
+    "tab.first.flat": (330, 72),  # first tab while a non-note tab shows (no toolbar)
+    "tab.second": (445, 122),  # second tab's title on a note (its close icon is at 494)
+    "settings.font.commitmono": (360, 326),  # Settings page, no toolbar on a non-note tab (D253/D257)
+    "settings.font.serif": (360, 400),  # Settings page, no toolbar on a non-note tab (D253/D257)
+    "settings.font.custom": (360, 437),  # Settings page, no toolbar on a non-note tab (D253/D257)
+    "settings.font.apply": (617, 473),  # Settings: Apply beside the Custom... box
+    "settings.vault.open_another": (400, 425),  # Settings: Vault row, page wheeled 4 steps
+    "settings.vault.reveal": (579, 425),  # Settings: Vault row, page wheeled 4 steps
+    "settings.vault.remove_recent": (760, 425),  # Settings: Vault row, page wheeled 4 steps
+    "settings.vault.reveal_log": (926, 455),  # Settings: Vault row, page wheeled 4 steps
+    "menurow.vault.recent0": (306, 173),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.vault.switch": (306, 208),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.edit.rename": (146, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.edit.insert_block": (146, 174),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.backlinks": (198, 183),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.tags": (198, 209),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.tasks": (198, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.canvas": (198, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.mermaid": (198, 331),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.excalidraw": (198, 357),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.drawio": (198, 383),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.trash_move": (250, 270),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.trash": (250, 244),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.weekly": (250, 183),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "tab.title": (340, 132),  # tab strip under the toolbar on a note (D257)
+    "tab.new": (427, 122),  # the + icon button after the first tab (D255)
+    "tab.close": (493, 122),  # the new Untitled tab's close icon on a note (D257)
+    "menurow.view.split_right": (198, 244),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "tab.other_pane": (330, 117),  # tab strip under the toolbar on a note (D257)
+    "tab.tear_off.from": (330, 122),  # tab strip under the toolbar on a note (D257)
     "tab.tear_off.to": (700, 500),  # tear-off-tab drag end (drag 300,169,700,500)
-    "tree.welcome": (70, 464),  # open-welcome (click 70,464)
-    "side.backlinks.row": (400, 170),  # backlinks-row (click 400,170)
-    "side.backlinks.open": (795, 230),  # panel-open (click 795,230)
-    "side.tasks.row": (400, 170),  # tasks-row (click 400,170)
-    "side.tasks.toggle": (795, 288),  # panel-task-toggle (click 795,288)
-    "tree.chevron": (14, 230),  # tree-expand (click 14,230)
-    "tree.folder": (60, 235),  # tree-folder (click 60,235)
-    "side.outline.chevron": (1034, 188),  # outline row chevron, 260 px panel and PanelTitle header (D254)
-    "side.outline.text": (1080, 188),  # outline row text
-    "settings.autosave.2000": (420, 563),  # Autosave after 2000 ms (D253 layout)
-    "settings.autosave.15000": (420, 615),  # Autosave after 15000 ms (D253 layout)
+    "tree.welcome": (70, 412),  # tree row, note view (tree starts 52 px higher, D257)
+    "side.backlinks.row": (400, 110),  # list surface: first row / detail buttons under the title (D255/D257)
+    "side.backlinks.open": (764, 167),  # list surface: first row / detail buttons under the title (D255/D257)
+    "side.tasks.row": (400, 110),  # list surface: first row / detail buttons under the title (D255/D257)
+    "side.tasks.toggle": (771, 205),  # Toggle the task under Open the note
+    "tree.chevron": (14, 178),  # tree row, note view (tree starts 52 px higher, D257)
+    "tree.folder": (60, 183),  # tree row, note view (tree starts 52 px higher, D257)
+    "side.outline.chevron": (1030, 142),  # outline row, note view (D257)
+    "side.outline.text": (1076, 142),  # outline row, note view (D257)
+    "settings.autosave.2000": (360, 559),  # Settings page, no toolbar on a non-note tab (D253/D257)
+    "settings.autosave.15000": (360, 633),  # Settings page, no toolbar on a non-note tab (D253/D257)
     "settings.scroll": (700, 500),  # settings-scrolled (wheel 700,500 x15)
     "settings.retention.7_days": (400, 199),  # 7 days, page scrolled to its bottom
     "settings.retention.1_year": (400, 243),  # 1 year, page scrolled to its bottom
-    "tab.note": (350, 169),  # note-tab-for-local-graph (click 350,169)
-    "graph.open": (1162, 84),  # graph-open (click 1162,84)
-    "graph.view.list": (303, 211),  # graph header, 260 px right panel (D254); wraps to two rows until Phase 9
+    "tab.note": (350, 132),  # tab strip under the toolbar on a note (D257)
+    "graph.view.list": (341, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.row": (300, 309),  # first list row (Welcome)
-    "diagram.mermaid.select_start": (337, 281),  # the Start node, below the two toolbar rows
-    "diagram.mermaid.export.svg": (454, 169),  # Mermaid toolbar, wrapped to two rows beside the 260 px sidebar (D254)
-    "diagram.mermaid.export.png": (570, 169),  # Mermaid toolbar, wrapped to two rows beside the 260 px sidebar (D254)
-    "diagram.mermaid.properties": (587, 211),  # Mermaid toolbar, wrapped to two rows beside the 260 px sidebar (D254)
+    "diagram.mermaid.select_start": (337, 206),  # the Start node
+    "diagram.mermaid.export.svg": (447, 105),  # Mermaid toolbar under the 32 px top row (D255/D257)
+    "diagram.mermaid.export.png": (550, 105),  # Mermaid toolbar under the 32 px top row (D255/D257)
+    "diagram.mermaid.properties": (432, 139),  # Mermaid toolbar under the 32 px top row (D255/D257)
     "diagram.mermaid.label": (450, 664),  # the label box, bottom row of the Mermaid pane
     "diagram.mermaid.rename": (969, 664),  # Rename, bottom row of the Mermaid pane
-    "pdf.outline.toggle": (798, 207),  # PDF toolbar beside the 260 px sidebar, CommitMono (D253/D254); Phase 9 regroups it
-    "pdf.outline.item": (950, 343),  # outline-item (click 950,343)
-    "menurow.edit.find_pdf": (130, 145),  # find-pdf-row (click 130,145)
-    "graph.filter.orphans": (435, 171),  # graph header, 260 px right panel (D254); wraps to two rows until Phase 9
-    "graph.filter.attachments": (546, 171),  # graph header, 260 px right panel (D254); wraps to two rows until Phase 9
-    "graph.filter.unresolved": (670, 171),  # graph header, 260 px right panel (D254); wraps to two rows until Phase 9
-    "graph.filter.folder": (795, 171),  # graph header, 260 px right panel (D254); wraps to two rows until Phase 9
-    "graph.filter.tags": (906, 171),  # graph header, 260 px right panel (D254); wraps to two rows until Phase 9
-    "graph.view.map": (981, 171),  # graph header, 260 px right panel (D254); wraps to two rows until Phase 9
-    "graph.node.point": (638, 501),  # the Welcome node after Orphans off, Filters and Map
-    "graph.scope.local": (373, 211),  # graph header, 260 px right panel (D254); wraps to two rows until Phase 9
-    "ovl.search.row": (100, 156),  # search-row-clicked (click 100,156)
+    "pdf.outline.toggle": (467, 164),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
+    "pdf.outline.item": (870, 295),  # the Descendant bookmark (page 2) in the PDF outline
+    "menurow.edit.find_pdf": (146, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "graph.filter.orphans": (482, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
+    "graph.filter.attachments": (571, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
+    "graph.filter.unresolved": (673, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
+    "graph.filter.folder": (774, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
+    "graph.filter.tags": (864, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
+    "graph.view.map": (292, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
+    "graph.node.point": (637, 449),  # the Welcome node after Orphans off, Filters and Map
+    "graph.scope.local": (398, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
+    "ovl.search.row": (640, 178),  # first result row in the 640 px overlay panel (D258)
     "ovl.palette.row": (100, 156),  # palette-row-clicked (click 100,156)
     "ovl.switch.row": (100, 156),  # switch-row-clicked (click 100,156)
     "ovl.slash.row": (100, 156),  # slash-row-clicked (click 100,156)
-    "graph.depth.less": (438, 171),  # local-graph header row (D254 layout)
-    "graph.depth.more": (586, 171),  # local-graph header row (D254 layout)
-    "graph.direction": (675, 171),  # local-graph header row (D254 layout)
-    "graph.pin": (759, 171),  # local-graph header row (D254 layout)
-    "graph.scope.whole": (798, 211),  # local-graph header row (D254 layout)
-    "graph.close": (448, 211),  # graph header, 260 px right panel (D254); wraps to two rows until Phase 9
-    "header.appearance": (1070, 84),  # appearance-open (click 1070,84)
-    "header.appearance.settings": (1200, 130),  # appearance-settings (click 1200,130)
-    "settings.reset": (560, 326),  # settings-reset (click 560,326)
-    "header.save": (1231, 84),  # save-clicked (click 1231,84)
-    "pdf.select_text.from": (560, 402),  # just left of "Goodbye, world!" on page 1
-    "pdf.select_text.to": (690, 402),  # just right of it
-    "pdf.highlight.add": (708, 207),  # PDF toolbar beside the 260 px sidebar, CommitMono (D253/D254); Phase 9 regroups it
-    "pdf.zoom.out": (881, 171),  # PDF toolbar beside the 260 px sidebar, CommitMono (D253/D254); Phase 9 regroups it
-    "pdf.zoom.in": (967, 171),  # PDF toolbar beside the 260 px sidebar, CommitMono (D253/D254); Phase 9 regroups it
-    "pdf.fit_width": (321, 207),  # PDF toolbar beside the 260 px sidebar, CommitMono (D253/D254); Phase 9 regroups it
-    "pdf.page.next": (555, 207),  # PDF toolbar beside the 260 px sidebar, CommitMono (D253/D254); Phase 9 regroups it
-    "pdf.page.prev": (437, 207),  # PDF toolbar beside the 260 px sidebar, CommitMono (D253/D254); Phase 9 regroups it
-    "ovl.find.toggle": (632, 207),  # PDF toolbar beside the 260 px sidebar, CommitMono (D253/D254); Phase 9 regroups it
-    "ovl.find.box": (404, 327),  # PDF find box, below the edit row
-    "ovl.find.prev": (892, 327),  # PDF find Previous
-    "ovl.find.next": (976, 327),  # PDF find Next
-    "pdf.highlight.remove": (878, 479),  # Remove highlight in the PDF side column (D254 layout)
-    "pdf.close": (870, 207),  # PDF toolbar beside the 260 px sidebar, CommitMono (D253/D254); Phase 9 regroups it
-    "menurow.vault.open": (362, 69),  # vault-open-row-click (click 362,69)
+    "graph.depth.less": (312, 164),  # LOCAL group, second header row (D255)
+    "graph.depth.more": (431, 164),  # LOCAL group, second header row (D255)
+    "graph.direction": (504, 164),  # LOCAL group, second header row (D255)
+    "graph.pin": (571, 164),  # LOCAL group, second header row (D255)
+    "graph.scope.whole": (398, 120),  # the Local toggle again: back to the whole vault
+    "graph.close": (980, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
+    "settings.reset": (558, 253),  # Settings page, no toolbar on a non-note tab (D253/D257)
+    "pdf.select_text.from": (556, 315),  # just left of 'Goodbye, world!' on page 1
+    "pdf.select_text.to": (690, 315),  # just right of it
+    "pdf.highlight.add": (384, 164),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
+    "pdf.zoom.out": (628, 120),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
+    "pdf.zoom.in": (752, 120),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
+    "pdf.fit_width": (834, 120),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
+    "pdf.page.next": (528, 120),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
+    "pdf.page.prev": (328, 120),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
+    "ovl.find.toggle": (312, 164),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
+    "ovl.find.box": (404, 236),  # PDF find box under the edit row
+    "ovl.find.prev": (905, 236),  # PDF find Previous
+    "ovl.find.next": (979, 236),  # PDF find Next
+    "pdf.highlight.remove": (878, 392),  # Remove highlight in the PDF side column
+    "pdf.close": (980, 164),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
+    "menurow.vault.open": (306, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "portal.home": (100, 58),  # open-home (click 100,58)
     "portal.select": (1143, 694),  # open-select (click 1143,694)
-    "menurow.vault.new": (362, 105),  # vault-new-row-click (click 362,105)
-    "img.open": (649, 514),  # Edit image on hello.png, preview fitted to the pane (D254)
-    "settings.load_theme": (373, 326),  # load-theme (click 373,326)
-    "editor.conflict": (640, 300),  # conflict-editor (click 640,300)
-    "editor.conflict.keep_mine": (543, 236),  # Keep my text, conflict bar wrapped in CommitMono (D253)
-    "editor.conflict.take_theirs": (713, 236),  # Use the file on disk
-    "editor.conflict.save_copy": (915, 236),  # Save mine as a copy
-    "menurow.file.print": (78, 142),  # file-print (click 78,142)
-    "side.history.row": (400, 180),  # history-version (click 400,180)
-    "side.history.restore": (700, 240),  # history-restore (click 700,240)
-    "pdf.page.rotate": (616, 171),  # PDF toolbar beside the 260 px sidebar, CommitMono (D253/D254); Phase 9 regroups it
-    "pdf.save_copy": (755, 171),  # PDF toolbar beside the 260 px sidebar, CommitMono (D253/D254); Phase 9 regroups it
-    "pdf.page.delete": (422, 250),  # PDF toolbar beside the 260 px sidebar, CommitMono (D253/D254); Phase 9 regroups it
-    "pdf.page.more": (491, 250),  # PDF toolbar beside the 260 px sidebar, CommitMono (D253/D254); Phase 9 regroups it
-    "pdf.page.crop": (500, 309),  # crop-page (click 500,309)
-    "pdf.markup.highlight": (637, 250),  # PDF toolbar beside the 260 px sidebar, CommitMono (D253/D254); Phase 9 regroups it
-    "pdf.markup.more": (715, 250),  # PDF toolbar beside the 260 px sidebar, CommitMono (D253/D254); Phase 9 regroups it
-    "pdf.markup.text": (713, 308),  # add-text (click 713,308)
-    "pdf.markup.ink": (713, 345),  # add-ink (click 713,345)
-    "pdf.markup.square": (713, 380),  # add-square (click 713,380)
-    "pdf.markup.underline": (713, 416),  # add-underline (click 713,416)
-    "pdf.markup.popup": (713, 452),  # add-popup (click 713,452)
-    "pdf.objects.more": (894, 250),  # PDF toolbar beside the 260 px sidebar, CommitMono (D253/D254); Phase 9 regroups it
-    "pdf.objects.delete": (875, 309),  # delete-annotation (click 875,309)
-    "pdf.objects.flatten": (843, 250),  # PDF toolbar beside the 260 px sidebar, CommitMono (D253/D254); Phase 9 regroups it
-    "pdf.objects.detach": (875, 380),  # detach (click 875,380)
-    "pdf.objects.form_fields": (330, 287),  # PDF toolbar beside the 260 px sidebar, CommitMono (D253/D254); Phase 9 regroups it
-    "pdf.objects.attach": (875, 344),  # attach-file (click 875,344)
-    "pdf.page.copy": (500, 344),  # copy-pages (click 500,344)
-    "pdf.form.input": (570, 355),  # the form field's value box under the edit rows (D254)
-    "pdf.form.set": (730, 355),  # its Set button
-    "editor.crossvault.link": (320, 216),  # cv-note-click (click 320,216)
-    "attachment.extract_text": (649, 566),  # Extract text (OCR) on hello.png (D254)
-    "img.open.2": (648, 344),  # edit-button (click 648,344)
-    "img.rotate.right": (452, 172),  # image editor toolbar, three rows beside the 260 px sidebar (D254)
-    "img.flip.h": (551, 172),  # image editor toolbar, three rows beside the 260 px sidebar (D254)
-    "img.scale.double": (761, 172),  # image editor toolbar, three rows beside the 260 px sidebar (D254)
-    "img.tool.line": (829, 172),  # image editor toolbar, three rows beside the 260 px sidebar (D254)
-    "img.draw.line.from": (632, 486),  # stroke on the image, now centred near (640,494)
-    "img.draw.line.to": (648, 502),  # stroke on the image, now centred near (640,494)
-    "img.tool.rectangle": (909, 172),  # image editor toolbar, three rows beside the 260 px sidebar (D254)
-    "img.draw.rectangle.from": (630, 484),  # stroke on the image, now centred near (640,494)
-    "img.draw.rectangle.to": (650, 504),  # stroke on the image, now centred near (640,494)
-    "img.tool.ellipse": (314, 210),  # image editor toolbar, three rows beside the 260 px sidebar (D254)
-    "img.draw.ellipse.from": (630, 486),  # stroke on the image, now centred near (640,494)
-    "img.draw.ellipse.to": (650, 504),  # stroke on the image, now centred near (640,494)
-    "img.tool.pen": (381, 210),  # image editor toolbar, three rows beside the 260 px sidebar (D254)
-    "img.draw.pen.from": (632, 486),  # stroke on the image, now centred near (640,494)
-    "img.draw.pen.to": (648, 500),  # stroke on the image, now centred near (640,494)
-    "img.tool.highlighter": (466, 210),  # image editor toolbar, three rows beside the 260 px sidebar (D254)
-    "img.draw.highlighter.from": (632, 500),  # stroke on the image, now centred near (640,494)
-    "img.draw.highlighter.to": (648, 504),  # stroke on the image, now centred near (640,494)
-    "img.tool.soften": (564, 210),  # image editor toolbar, three rows beside the 260 px sidebar (D254)
-    "img.draw.soften.from": (634, 488),  # stroke on the image, now centred near (640,494)
-    "img.draw.soften.to": (648, 500),  # stroke on the image, now centred near (640,494)
-    "img.tool.pixelate": (649, 210),  # image editor toolbar, three rows beside the 260 px sidebar (D254)
-    "img.draw.pixelate.from": (634, 496),  # stroke on the image, now centred near (640,494)
-    "img.draw.pixelate.to": (648, 504),  # stroke on the image, now centred near (640,494)
-    "img.tool.marker": (734, 210),  # image editor toolbar, three rows beside the 260 px sidebar (D254)
-    "img.draw.marker.from": (638, 492),  # stroke on the image, now centred near (640,494)
-    "img.draw.marker.to": (642, 496),  # stroke on the image, now centred near (640,494)
-    "img.rotate.left": (331, 172),  # image editor toolbar, three rows beside the 260 px sidebar (D254)
-    "img.flip.v": (627, 172),  # image editor toolbar, three rows beside the 260 px sidebar (D254)
-    "img.scale.half": (694, 172),  # image editor toolbar, three rows beside the 260 px sidebar (D254)
-    "img.undo": (801, 210),  # image editor toolbar, three rows beside the 260 px sidebar (D254)
-    "img.redo": (859, 210),  # image editor toolbar, three rows beside the 260 px sidebar (D254)
-    "img.save_jxl": (470, 248),  # image editor toolbar, three rows beside the 260 px sidebar (D254)
-    "img.save_copy": (331, 248),  # image editor toolbar, three rows beside the 260 px sidebar (D254)
-    "img.text.tool": (578, 248),  # image editor toolbar, three rows beside the 260 px sidebar (D254)
-    "img.text.place": (640, 520),  # placed-text (click 640,520)
-    "img.text.select": (645, 512),  # select-text (click 645,512)
-    "img.text.drag.from": (645, 512),  # drag-text drag start (drag 645,512,655,525)
-    "img.text.drag.to": (655, 525),  # drag-text drag end (drag 645,512,655,525)
-    "img.text.bigger": (303, 293),  # text-bigger (click 303,293)
-    "img.text.smaller": (370, 293),  # text-smaller (click 370,293)
-    "img.text.white": (455, 293),  # text-white-action (click 455,293)
-    "img.text.yellow": (557, 293),  # text-yellow-action (click 557,293)
-    "img.replace": (690, 248),  # image editor toolbar, three rows beside the 260 px sidebar (D254)
-    "canvas.add_card": (322, 172),  # add-card (click 322,172)
-    "canvas.move_card.from": (396, 293),  # move-card drag start (drag 396,293,600,400)
-    "canvas.move_card.to": (600, 400),  # move-card drag end (drag 396,293,600,400)
-    "canvas.select.first": (396, 293),  # select-first (click 396,293)
-    "canvas.link.start": (399, 172),  # link-start (click 399,172)
-    "canvas.select.second": (605, 291),  # select-second (click 605,291)
-    "canvas.link.finish": (399, 172),  # link-finish (click 399,172)
-    "canvas.delete": (489, 172),  # delete-card (click 489,172)
-    "diagram.mermaid.add_node": (677, 169),  # Mermaid toolbar, wrapped to two rows beside the 260 px sidebar (D254)
-    "diagram.mermaid.source.edit": (466, 211),  # Mermaid toolbar, wrapped to two rows beside the 260 px sidebar (D254)
+    "menurow.vault.new": (306, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "img.open": (639, 449),  # Edit image on hello.png, preview fitted to the pane (D254)
+    "settings.load_theme": (389, 253),  # Settings page, no toolbar on a non-note tab (D253/D257)
+    "editor.conflict": (640, 258),  # editor, note view (content starts 42 px higher, D257)
+    "editor.conflict.keep_mine": (609, 181),  # conflict bar under the note tab strip (D257)
+    "editor.conflict.take_theirs": (757, 181),  # conflict bar under the note tab strip (D257)
+    "editor.conflict.save_copy": (929, 181),  # conflict bar under the note tab strip (D257)
+    "menurow.file.print": (94, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "side.history.row": (350, 110),  # list surface: first row / detail buttons under the title (D255/D257)
+    "side.history.restore": (729, 167),  # Restore this version under the history title
+    "pdf.page.rotate": (557, 164),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
+    "pdf.save_copy": (680, 164),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
+    "pdf.page.delete": (417, 201),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
+    "pdf.page.more": (484, 201),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
+    "pdf.page.crop": (500, 231),  # PDF tool dropdown row, under the edit row (top 195, 26 px rows)
+    "pdf.markup.highlight": (625, 201),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
+    "pdf.markup.more": (698, 201),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
+    "pdf.markup.text": (713, 231),  # PDF tool dropdown row, under the edit row (top 195, 26 px rows)
+    "pdf.markup.ink": (713, 257),  # PDF tool dropdown row, under the edit row (top 195, 26 px rows)
+    "pdf.markup.square": (713, 283),  # PDF tool dropdown row, under the edit row (top 195, 26 px rows)
+    "pdf.markup.underline": (713, 309),  # PDF tool dropdown row, under the edit row (top 195, 26 px rows)
+    "pdf.markup.popup": (713, 335),  # PDF tool dropdown row, under the edit row (top 195, 26 px rows)
+    "pdf.objects.more": (878, 201),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
+    "pdf.objects.delete": (875, 231),  # PDF tool dropdown row, under the edit row (top 195, 26 px rows)
+    "pdf.objects.flatten": (827, 201),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
+    "pdf.objects.detach": (875, 283),  # PDF tool dropdown row, under the edit row (top 195, 26 px rows)
+    "pdf.objects.form_fields": (952, 201),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
+    "pdf.objects.attach": (875, 257),  # PDF tool dropdown row, under the edit row (top 195, 26 px rows)
+    "pdf.page.copy": (500, 257),  # PDF tool dropdown row, under the edit row (top 195, 26 px rows)
+    "pdf.form.input": (570, 266),  # the form field's value box
+    "pdf.form.set": (731, 266),  # its Set button
+    "editor.crossvault.link": (320, 174),  # editor, note view (content starts 42 px higher, D257)
+    "attachment.extract_text": (639, 491),  # Extract text (OCR) on hello.png
+    "img.open.2": (639, 269),  # Edit image on swatch.png (non-note tab, D257)
+    "img.rotate.right": (432, 108),  # image editor toolbar, three rows of Md buttons (D255)
+    "img.flip.h": (520, 108),  # image editor toolbar, three rows of Md buttons (D255)
+    "img.scale.double": (717, 108),  # image editor toolbar, three rows of Md buttons (D255)
+    "img.tool.line": (779, 108),  # image editor toolbar, three rows of Md buttons (D255)
+    "img.draw.line.from": (632, 445),  # on the image, now centred near (640,453)
+    "img.draw.line.to": (648, 461),  # on the image, now centred near (640,453)
+    "img.tool.rectangle": (853, 108),  # image editor toolbar, three rows of Md buttons (D255)
+    "img.draw.rectangle.from": (630, 443),  # on the image, now centred near (640,453)
+    "img.draw.rectangle.to": (650, 463),  # on the image, now centred near (640,453)
+    "img.tool.ellipse": (938, 108),  # image editor toolbar, three rows of Md buttons (D255)
+    "img.draw.ellipse.from": (630, 445),  # on the image, now centred near (640,453)
+    "img.draw.ellipse.to": (650, 463),  # on the image, now centred near (640,453)
+    "img.tool.pen": (296, 138),  # image editor toolbar, three rows of Md buttons (D255)
+    "img.draw.pen.from": (632, 445),  # on the image, now centred near (640,453)
+    "img.draw.pen.to": (648, 459),  # on the image, now centred near (640,453)
+    "img.tool.highlighter": (372, 138),  # image editor toolbar, three rows of Md buttons (D255)
+    "img.draw.highlighter.from": (632, 459),  # on the image, now centred near (640,453)
+    "img.draw.highlighter.to": (648, 463),  # on the image, now centred near (640,453)
+    "img.tool.soften": (461, 138),  # image editor toolbar, three rows of Md buttons (D255)
+    "img.draw.soften.from": (634, 447),  # on the image, now centred near (640,453)
+    "img.draw.soften.to": (648, 459),  # on the image, now centred near (640,453)
+    "img.tool.pixelate": (539, 138),  # image editor toolbar, three rows of Md buttons (D255)
+    "img.draw.pixelate.from": (634, 455),  # on the image, now centred near (640,453)
+    "img.draw.pixelate.to": (648, 463),  # on the image, now centred near (640,453)
+    "img.tool.marker": (616, 138),  # image editor toolbar, three rows of Md buttons (D255)
+    "img.draw.marker.from": (638, 451),  # on the image, now centred near (640,453)
+    "img.draw.marker.to": (642, 455),  # on the image, now centred near (640,453)
+    "img.rotate.left": (324, 108),  # image editor toolbar, three rows of Md buttons (D255)
+    "img.flip.v": (591, 108),  # image editor toolbar, three rows of Md buttons (D255)
+    "img.scale.half": (652, 108),  # image editor toolbar, three rows of Md buttons (D255)
+    "img.undo": (679, 138),  # image editor toolbar, three rows of Md buttons (D255)
+    "img.redo": (735, 138),  # image editor toolbar, three rows of Md buttons (D255)
+    "img.save_jxl": (938, 138),  # image editor toolbar, three rows of Md buttons (D255)
+    "img.save_copy": (817, 138),  # image editor toolbar, three rows of Md buttons (D255)
+    "img.text.tool": (299, 168),  # image editor toolbar, three rows of Md buttons (D255)
+    "img.text.place": (640, 479),  # on the image, now centred near (640,453)
+    "img.text.select": (645, 471),  # on the image, now centred near (640,453)
+    "img.text.drag.from": (645, 471),  # on the image, now centred near (640,453)
+    "img.text.drag.to": (655, 484),  # on the image, now centred near (640,453)
+    "img.text.bigger": (307, 205),  # text tool options row (D255)
+    "img.text.smaller": (377, 205),  # text tool options row (D255)
+    "img.text.white": (461, 205),  # text tool options row (D255)
+    "img.text.yellow": (564, 205),  # text tool options row (D255)
+    "img.replace": (399, 168),  # image editor toolbar, three rows of Md buttons (D255)
+    "canvas.add_card": (314, 108),  # canvas toolbar (D255)
+    "canvas.move_card.from": (396, 227),  # canvas card, board 66 px higher (D257)
+    "canvas.move_card.to": (600, 334),  # canvas card, board 66 px higher (D257)
+    "canvas.select.first": (396, 227),  # canvas card, board 66 px higher (D257)
+    "canvas.link.start": (388, 108),  # canvas toolbar (D255)
+    "canvas.select.second": (605, 225),  # canvas card, board 66 px higher (D257)
+    "canvas.link.finish": (388, 108),  # canvas toolbar (D255)
+    "canvas.delete": (474, 108),  # canvas toolbar (D255)
+    "diagram.mermaid.add_node": (646, 105),  # Mermaid toolbar under the 32 px top row (D255/D257)
+    "diagram.mermaid.source.edit": (325, 139),  # Mermaid toolbar under the 32 px top row (D255/D257)
     "diagram.mermaid.source.apply": (942, 664),  # Apply source, bottom row of the Mermaid pane
-    "diagram.mermaid.add_edge": (775, 169),  # Mermaid toolbar, wrapped to two rows beside the 260 px sidebar (D254)
-    "diagram.mermaid.delete_node": (886, 169),  # Mermaid toolbar, wrapped to two rows beside the 260 px sidebar (D254)
-    "diagram.mermaid.direction": (337, 211),  # Mermaid toolbar, wrapped to two rows beside the 260 px sidebar (D254)
-    "diagram.excalidraw.export.svg": (430, 168),  # excalidraw-export-svg (click 430,168)
-    "diagram.excalidraw.rectangle_tool": (530, 225),  # rectangle-tool (click 530,225)
-    "diagram.excalidraw.draw.rectangle.from": (430, 400),  # drew-rectangle drag start (drag 430,400,650,510)
-    "diagram.excalidraw.draw.rectangle.to": (650, 510),  # drew-rectangle drag end (drag 430,400,650,510)
-    "diagram.excalidraw.save_scene": (700, 168),  # save-scene (click 700,168)
-    "diagram.excalidraw.open_scene": (80, 433),  # open-saved-scene (click 80,433)
-    "diagram.excalidraw.export.png": (555, 168),  # export-png (click 555,168)
-    "diagram.drawio.export.png": (545, 168),  # drawio-export-png (click 545,168)
-    "editor.query.row": (325, 561),  # the Welcome row of the notes table
-    "editor.query.task": (301, 342),  # the first task's box in the query list (CommitMono line height)
-    "menurow.view.close_split": (222, 180),  # close-split (click 222,180)
-    "graph.filter.name": (375, 251),  # Filter by name box, under the two header rows
+    "diagram.mermaid.add_edge": (735, 105),  # Mermaid toolbar under the 32 px top row (D255/D257)
+    "diagram.mermaid.delete_node": (834, 105),  # Mermaid toolbar under the 32 px top row (D255/D257)
+    "diagram.mermaid.direction": (949, 105),  # Mermaid toolbar under the 32 px top row (D255/D257)
+    "diagram.excalidraw.export.svg": (472, 105),  # Excalidraw toolbar (D255/D257)
+    "diagram.excalidraw.rectangle_tool": (519, 160),  # Excalidraw toolbar (D255/D257)
+    "diagram.excalidraw.draw.rectangle.from": (700, 450),  # Excalidraw toolbar (D255/D257)
+    "diagram.excalidraw.draw.rectangle.to": (900, 560),  # Excalidraw toolbar (D255/D257)
+    "diagram.excalidraw.save_scene": (700, 105),  # Excalidraw toolbar (D255/D257)
+    "diagram.excalidraw.open_scene": (80, 366),  # scene.excalidraw in the tree (row 9, non-note tab)
+    "diagram.excalidraw.export.png": (575, 105),  # Excalidraw toolbar (D255/D257)
+    "diagram.drawio.export.png": (550, 105),  # draw.io Export PNG
+    "editor.query.row": (325, 519),  # editor, note view (content starts 42 px higher, D257)
+    "editor.query.task": (301, 300),  # editor, note view (content starts 42 px higher, D257)
+    "menurow.view.close_split": (198, 296),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "graph.filter.name": (373, 157),  # Filter by name box under the header
     "tab.split_divider.from": (643, 400),  # the 1 px divider in its 6 px hit area, centre of the panes
     "tab.split_divider.to": (743, 400),  # 100 px to the right
-    "editor.other_pane": (800, 300),  # other-pane (click 800,300)
-    "editor.own_pane": (400, 300),  # other-pane-back (click 400,300)
-    "tab.close_split": (620, 169),  # close-split (click 620,169)
-    "side.properties.row": (400, 180),  # select-property (click 400,180)
-    "tpl.row": (400, 180),  # select-template (click 400,180)
-    "tpl.insert": (815, 230),  # insert-template (click 815,230)
-    "tpl.new_note": (815, 285),  # note-created (click 815,285)
-    "tree.attachments.chevron": (14, 204),  # expand-attachments (click 14,204)
-    "tree.attachments.file": (80, 230),  # open-attachment (click 80,230)
-    "trash.row": (300, 180),  # select-trashed (click 300,180)
-    "trash.restore": (730, 240),  # restore-trashed (click 730,240)
-    "tree.readme": (70, 398),  # select-readme (click 70,398)
-    "trash.delete": (797, 285),  # delete-forever (click 797,285)
+    "editor.other_pane": (800, 258),  # editor, note view (content starts 42 px higher, D257)
+    "editor.own_pane": (400, 258),  # editor, note view (content starts 42 px higher, D257)
+    "tab.close_split": (620, 132),  # tab strip under the toolbar on a note (D257)
+    "side.properties.row": (400, 110),  # list surface: first row / detail buttons under the title (D255/D257)
+    "tpl.row": (400, 110),  # list surface: first row / detail buttons under the title (D255/D257)
+    "tpl.insert": (722, 167),  # list surface: first row / detail buttons under the title (D255/D257)
+    "tpl.new_note": (902, 167),  # list surface: first row / detail buttons under the title (D255/D257)
+    "tree.attachments.chevron": (14, 152),  # tree row, note view (tree starts 52 px higher, D257)
+    "tree.attachments.file": (80, 178),  # tree row, note view (tree starts 52 px higher, D257)
+    "trash.row": (400, 110),  # list surface: first row / detail buttons under the title (D255/D257)
+    "trash.restore": (775, 167),  # list surface: first row / detail buttons under the title (D255/D257)
+    "tree.readme": (60, 336),  # README.md in the tree on a non-note tab
+    "trash.delete": (914, 167),  # list surface: first row / detail buttons under the title (D255/D257)
     "menurow.context.copy_path": (930, 395),  # copy-path (click 930,395)
-    "editor.callout.header": (400, 133),  # refocus (click 400,133)
-    "editor.body": (600, 300),  # focus-editor (click 600,300)
+    "editor.callout.header": (400, 91),  # editor, note view (content starts 42 px higher, D257)
+    "editor.body": (600, 258),  # editor, note view (content starts 42 px higher, D257)
 }
 
 SCENARIOS: dict[str, list[str]] = {
@@ -884,6 +888,8 @@ SCENARIOS: dict[str, list[str]] = {
     # spans y=114..131, so y=122 lands inside every button. They stay correct only while the
     # compact 18px, 4px-gap layout in `formatting_bar` is unchanged.
     "formatting": [
+        # D256: Tables.md with the caret on line 1, outside every table. History, text,
+        # the heading dropdown (opened once per row), lists, then blocks.
         "click:@tb.undo=format-undo",
         "click:@tb.redo=format-redo",
         "click:@tb.clear=format-clear",
@@ -893,55 +899,75 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@tb.underline=format-underline",
         "click:@tb.highlight=format-highlight",
         "click:@tb.code=format-code",
-        "click:@tb.fence=format-fence",
         "click:@tb.math=format-math",
-        "click:@tb.math_block=format-math-block",
         "click:@tb.link=format-link",
         "click:@tb.wikilink=format-wikilink",
         "click:@tb.image=format-image",
         "click:@tb.footnote=format-footnote",
-        "click:@tb.h1=format-h1",
-        "click:@tb.h2=format-h2",
-        "click:@tb.h3=format-h3",
-        "click:@tb.h4=format-h4",
-        "click:@tb.h5=format-h5",
-        "click:@tb.h6=format-h6",
-        "click:@tb.paragraph=format-paragraph",
+        "click:@tb.heading_menu=heading-menu-0",
+        "click:@tb.heading_row.0=format-paragraph",
+        "click:@tb.heading_menu=heading-menu-1",
+        "click:@tb.heading_row.1=format-h1",
+        "click:@tb.heading_menu=heading-menu-2",
+        "click:@tb.heading_row.2=format-h2",
+        "click:@tb.heading_menu=heading-menu-3",
+        "click:@tb.heading_row.3=format-h3",
+        "click:@tb.heading_menu=heading-menu-4",
+        "click:@tb.heading_row.4=format-h4",
+        "click:@tb.heading_menu=heading-menu-5",
+        "click:@tb.heading_row.5=format-h5",
+        "click:@tb.heading_menu=heading-menu-6",
+        "click:@tb.heading_row.6=format-h6",
         "click:@tb.bullet=format-bullet",
         "click:@tb.numbered=format-numbered",
         "click:@tb.task=format-task",
         "click:@tb.quote=format-quote",
         "click:@tb.callout=format-callout",
-        "click:@tb.divider=format-divider",
         "click:@tb.indent=format-indent",
         "click:@tb.outdent=format-outdent",
-        "click:@tb.table=format-table",
-        "click:@tb.table_row_above=format-table-row-above",
-        "click:@tb.table_row_below=format-table-row-below",
-        "click:@tb.table_col_left=format-table-col-left",
-        "click:@tb.table_col_right=format-table-col-right",
-        "click:@tb.table_delete_row=format-table-delete-row",
-        "click:@tb.table_delete_col=format-table-delete-col",
+        "click:@tb.fence=format-fence",
+        "click:@tb.math_block=format-math-block",
+        "click:@tb.divider=format-divider",
         "click:@tb.convert_table=format-convert-table",
-        "click:@tb.table_move_row_up=format-table-move-row-up",
-        "click:@tb.table_move_row_down=format-table-move-row-down",
-        "click:@tb.table_move_col_left=format-table-move-col-left",
-        "click:@tb.table_move_col_right=format-table-move-col-right",
-        "click:@tb.table_align_none=format-table-align-none",
-        "click:@tb.table_align_left=format-table-align-left",
-        "click:@tb.table_align_center=format-table-align-center",
-        "click:@tb.table_align_right=format-table-align-right",
-        "click:@tb.table_sort_asc=format-table-sort-asc",
-        "click:@tb.table_sort_desc=format-table-sort-desc",
-        "click:@tb.table_format=format-table-format",
         "click:@tb.block.chart=block-chart",
         "click:@tb.block.query=block-query",
         "click:@tb.block.svg=block-svg",
         "click:@tb.block.html=block-html",
         "click:@tb.date=format-date",
+        # Insert table leaves the caret in the new table: the Table group appears and the blocks
+        # and lists groups move into the overflow at 1280 px (D256). The 17 table buttons follow,
+        # the destructive ones last.
+        "click:@tb.table=format-table",
+        "wait:1=table-group",
+        "click:@tb.in_table.row_above=format-table-row-above",
+        "click:@tb.in_table.row_below=format-table-row-below",
+        "click:@tb.in_table.col_left=format-table-col-left",
+        "click:@tb.in_table.col_right=format-table-col-right",
+        "click:@tb.in_table.move_row_up=format-table-move-row-up",
+        "click:@tb.in_table.move_row_down=format-table-move-row-down",
+        "click:@tb.in_table.move_col_left=format-table-move-col-left",
+        "click:@tb.in_table.move_col_right=format-table-move-col-right",
+        "click:@tb.in_table.align_none=format-table-align-none",
+        "click:@tb.in_table.align_left=format-table-align-left",
+        "click:@tb.in_table.align_center=format-table-align-center",
+        "click:@tb.in_table.align_right=format-table-align-right",
+        "click:@tb.in_table.sort_asc=format-table-sort-asc",
+        "click:@tb.in_table.sort_desc=format-table-sort-desc",
+        "click:@tb.in_table.format=format-table-format",
+        "click:@tb.in_table.delete_row=format-table-delete-row",
+        "click:@tb.in_table.delete_col=format-table-delete-col",
         # The pointer stays on the last button; give GPUI time to show its hover label.
         "wait:8=format-tooltip",
         "wait:1=format-last",
+    ],
+    # D256 / TB-4: with the caret in a table at 1280 px the blocks group is in the `»` menu, and
+    # its rows run their commands.
+    "toolbar-overflow": [
+        "wait:1=overflow-start",
+        "click:@tb.overflow=overflow-open",
+        "wait:1=overflow-menu",
+        "click:@tb.overflow.date=overflow-date",
+        "wait:1=overflow-done",
     ],
     # GUI audit: the remaining visible menu rows, all driven by real mouse clicks. The Vault rows
     # raise portal folder dialogs; they are driven by the `vault-portal` scenario below.
@@ -1188,7 +1214,8 @@ SCENARIOS: dict[str, list[str]] = {
     ],
     # GUI audit: graph list rows are clickable.
     "graph-list-row": [
-        "click:@graph.open=graph-open",
+        "click:@menu.view=graph-menu",
+        "click:@menurow.view.graph=graph-open",
         "wait:2=graph-canvas",
         "click:@graph.view.list=list-view",
         "wait:1=list-shown",
@@ -1230,7 +1257,8 @@ SCENARIOS: dict[str, list[str]] = {
     ],
     # GUI audit: graph header controls. Each click now emits a `graph ...` app-log line (REQ-GRPH-8).
     "graph-controls": [
-        "click:@graph.open=graph-open",
+        "click:@menu.view=graph-menu",
+        "click:@menurow.view.graph=graph-open",
         "wait:2=graph-canvas",
         # The graph header is at y=170 here (no Appearance bar above it as in the appearance capture).
         # D213 hides the note outline on a graph tab, so the pane is 56 px wider and every
@@ -1249,13 +1277,15 @@ SCENARIOS: dict[str, list[str]] = {
     # Small, deterministic graph scenarios: the header's button positions move when the view changes,
     # so each of these starts from a freshly opened graph instead of chaining several view switches.
     "graph-views": [
-        "click:@graph.open=graph-open",
+        "click:@menu.view=graph-menu",
+        "click:@menurow.view.graph=graph-open",
         "wait:2=graph-canvas",
         "click:@graph.view.list=list-view",
         "wait:1=list-shown",
     ],
     "graph-local": [
-        "click:@graph.open=graph-open",
+        "click:@menu.view=graph-menu",
+        "click:@menurow.view.graph=graph-open",
         "wait:2=graph-canvas",
         "click:@graph.scope.local=local-scope",
         "wait:1=local-shown",
@@ -1291,19 +1321,25 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=search-vault-results",
         "click:@ovl.search.row=search-vault-row",
         "wait:1=search-vault-opened",
+        # D258: the overlay floats over the layout; a click on its scrim closes it.
+        "key:ctrl+shift+f=search-again",
+        "wait:1=search-again-shown",
+        "click:@ovl.scrim=overlay-scrim",
+        "wait:1=overlay-closed",
     ],
     # REQ-GRPH-2: the four controls that only appear for a local graph.
     "graph-local-controls": [
-        "click:@graph.open=graph-open",
+        "click:@menu.view=graph-menu",
+        "click:@menurow.view.graph=graph-open",
         "wait:2=graph-canvas",
         "click:@graph.scope.local=local-scope",
         "wait:1=local-shown",
-        # The local header wraps: Less/Depth/More/Both ways/Pin on the first row, the view
-        # switches on the second. CommitMono keeps "Depth N" the same width as N changes.
-        "click:@graph.depth.less=less-depth",
-        "wait:1=depth-less",
+        # The LOCAL group sits on a second row. Less is disabled at depth 1 (D255), so More goes
+        # first and Less then steps back. CommitMono keeps "Depth N" the same width as N changes.
         "click:@graph.depth.more=more-depth",
         "wait:1=depth-more",
+        "click:@graph.depth.less=less-depth",
+        "wait:1=depth-less",
         "click:@graph.direction=direction-changed",
         "wait:1=direction-set",
         "click:@graph.pin=pin-toggled",
@@ -1312,22 +1348,25 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=whole-shown",
     ],
     "graph-close": [
-        "click:@graph.open=graph-open",
+        "click:@menu.view=graph-menu",
+        "click:@menurow.view.graph=graph-open",
         "wait:2=graph-canvas",
         "click:@graph.close=graph-close",
         "wait:1=graph-closed",
     ],
     # GUI audit: the appearance summary, its Settings shortcut, and the built-in theme reset.
     "appearance-all": [
-        "click:@header.appearance=appearance-open",
-        "click:@header.appearance.settings=appearance-settings",
+        # D257: the header's Appearance button moved to Settings > Appearance...; the step labels
+        # (and so the capture names the Rust test compares) are unchanged.
+        "click:@menu.settings=appearance-open",
+        "click:@menurow.settings.appearance=appearance-settings",
         "wait:1=settings-open",
         "click:@settings.reset=settings-reset",
         "wait:1=settings-reset-done",
     ],
-    # GUI audit: the Save button in the window header (not just the Ctrl+S binding).
+    # GUI audit: the Save button in the top row (D257; not just the Ctrl+S binding).
     "save-button": [
-        "click:@header.save=save-clicked",
+        "click:@row.save=save-clicked",
         "wait:1=saved",
     ],
     # Item 5: every PDF-view tool logged. The toolbar is in the PDF tab, not an overlay.
@@ -1796,7 +1835,8 @@ SCENARIOS: dict[str, list[str]] = {
     ],
     # GUI audit: the graph filter text boxes (the name box is at 275..475 x 197..223 when Filters is open).
     "graph-filter-typing": [
-        "click:@graph.open=graph-open",
+        "click:@menu.view=graph-menu",
+        "click:@menurow.view.graph=graph-open",
         "wait:2=graph-canvas",
         "click:@graph.filter.tags=filters",
         "wait:1=filter-row",
@@ -1922,6 +1962,11 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=switch-picker",
         "click:@picker.back=switch-back",
         "wait:1=switch-back-done",
+        # D257: the vault's name in the top row opens the same switcher.
+        "click:@row.vault_name=vault-name-switch",
+        "wait:1=vault-name-picker",
+        "click:@picker.back=vault-name-back",
+        "wait:1=vault-name-back-done",
     ],
     # VAULT-5: the Settings vault actions. Reveal runs the harness's no-op opener; Remove takes this
     # vault off the recent list; Open another vault shows the picker over it, and Back returns.
@@ -2121,6 +2166,17 @@ def run_capture_locked(args) -> dict:
             if args.scenario == "picker-portal":
                 (dest / "open-vault").mkdir(parents=True, exist_ok=True)
                 (dest / "new-vault").mkdir(parents=True, exist_ok=True)
+            if args.scenario in ("formatting", "toolbar-overflow"):
+                # D256: Tables.md; the caret on line 1 (outside the tables) or in the first cell.
+                selection = "84:84" if args.scenario == "toolbar-overflow" else "0:0"
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[tab]]\npath = "notes/Tables.md"\nmode = "live"\n'
+                    f'selections = "{selection}"\nscroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
             if args.scenario in ("context-menu", "context-actions"):
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)

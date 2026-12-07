@@ -96,6 +96,40 @@ pub fn move_selection(selected: usize, delta: isize, len: usize) -> usize {
     next.clamp(0, max as isize) as usize
 }
 
+/// A row's two lines for a note (D258): the note's title (its file name without `.md`) and its
+/// folder, `""` at the vault root.
+pub fn title_and_folder(path: &str) -> (String, String) {
+    let (folder, file) = path.rsplit_once('/').unwrap_or(("", path));
+    let title = file.strip_suffix(".md").unwrap_or(file);
+    (title.to_string(), folder.to_string())
+}
+
+/// Which characters of `text` a fuzzy `query` matched (D258): each query character in order,
+/// case-insensitively, the earliest it can be. Character indices; empty when it does not match.
+pub fn fuzzy_positions(text: &str, query: &str) -> Vec<usize> {
+    let wanted: Vec<char> = query
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect();
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    let mut positions = Vec::new();
+    let mut next = 0;
+    for (i, c) in text.chars().enumerate() {
+        if next < wanted.len() && c.to_lowercase().eq(std::iter::once(wanted[next])) {
+            positions.push(i);
+            next += 1;
+        }
+    }
+    if next == wanted.len() {
+        positions
+    } else {
+        Vec::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,5 +181,21 @@ mod tests {
         assert_eq!(move_selection(0, 1, 3), 1);
         assert_eq!(move_selection(2, 1, 3), 2);
         assert_eq!(move_selection(5, 1, 0), 0);
+    }
+
+    #[test]
+    fn d258_rows_split_title_and_folder_and_mark_matches() {
+        assert_eq!(
+            title_and_folder("notes/Meeting notes.md"),
+            ("Meeting notes".to_string(), "notes".to_string())
+        );
+        assert_eq!(
+            title_and_folder("Welcome.md"),
+            ("Welcome".to_string(), String::new())
+        );
+        assert_eq!(fuzzy_positions("Meeting notes", "meet"), vec![0, 1, 2, 3]);
+        assert_eq!(fuzzy_positions("Meeting notes", "mtn"), vec![0, 3, 5]);
+        assert!(fuzzy_positions("Welcome", "xyz").is_empty());
+        assert!(fuzzy_positions("Welcome", "").is_empty());
     }
 }

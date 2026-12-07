@@ -114,18 +114,10 @@ impl RootView {
                     .child(self.msg("settings.title")),
             );
 
-        // D232: the Settings page is on the shared component seam. The group is GPUI Kit's
-        // `GroupBox`; its actions are `kit_action_button`; the exclusive rows below are
-        // `kit_radio_row`. All of them take the constructor id, which the control inventory reads
-        // from the helper call sites, and carry the app's native measured tooltip, attached to the
-        // element's interactivity (the kit's own tooltip overlay would need a `gpui_component::Root`
-        // this window does not mount). Regolith's palette reaches them through `sync_kit_theme` and
-        // the explicit `KitActionStyle` colours.
+        // D255: every control on this page comes from the component set (`components.rs`): the
+        // actions are Secondary buttons, the exclusive choices are radio rows whose circle shows
+        // when off (VIS-6). Each takes its id first, which the control inventory reads.
         let summary = self.appearance_summary();
-        let (load_hover, load_tip) =
-            self.help_tip("settings-load-theme", self.msg("settings.load_theme"), p);
-        let (reset_hover, reset_tip) =
-            self.help_tip("settings-reset-theme", self.msg("settings.reset_theme"), p);
         // D254: sections are titled, not boxed, and separated by space alone.
         let mut appearance = div()
             .id("settings-appearance")
@@ -150,33 +142,23 @@ impl RootView {
                             .flex()
                             .flex_row()
                             .gap(self.metrics.space(2))
-                            .child(kit_action_button(
+                            .child(self.button(
                                 "settings-load-theme",
-                                self.msg("settings.load_theme"),
-                                KitActionStyle {
-                                    palette: p,
-                                    pad: (10., 4.),
-                                    radius: self.metrics.radius,
-                                },
+                                Content::Label(self.msg("settings.load_theme")),
+                                Variant::Secondary,
+                                Size::Md,
+                                ButtonState::default().tip(self.msg("settings.load_theme")),
+                                act(|this, window, cx| this.load_theme_file(window, cx)),
                                 cx,
-                                load_hover,
-                                Some(load_tip),
-                                cx.listener(|this, _: &ClickEvent, window, cx| {
-                                    this.load_theme_file(window, cx);
-                                }),
                             ))
-                            .child(kit_action_button(
+                            .child(self.button(
                                 "settings-reset-theme",
-                                self.msg("settings.reset_theme"),
-                                KitActionStyle {
-                                    palette: p,
-                                    pad: (10., 4.),
-                                    radius: self.metrics.radius,
-                                },
+                                Content::Label(self.msg("settings.reset_theme")),
+                                Variant::Secondary,
+                                Size::Md,
+                                ButtonState::default().tip(self.msg("settings.reset_theme")),
+                                act(|this, _window, cx| this.reset_theme(cx)),
                                 cx,
-                                reset_hover,
-                                Some(reset_tip),
-                                cx.listener(|this, _, _window, cx| this.reset_theme(cx)),
                             )),
                     ),
             );
@@ -203,14 +185,13 @@ impl RootView {
                 !custom_chosen && self.prose_font == value
             };
             let label = self.msg(key);
-            let (hover, tip) = self.help_tip(&format!("settings-font-{i}"), label.clone(), p);
-            appearance = appearance.child(kit_radio_row(
+            appearance = appearance.child(self.choice_row(
                 ("settings-font", i),
-                label,
+                label.clone(),
                 chosen,
-                hover,
-                tip,
-                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                true,
+                Some(label),
+                act(move |this, window, cx| {
                     if value == "custom" {
                         this.prose_font_custom = true;
                         this.log.event("settings", "note font custom chosen");
@@ -222,11 +203,10 @@ impl RootView {
                     }
                     cx.notify();
                 }),
+                cx,
             ));
         }
         if custom_chosen && let Some(input) = self.prose_font_input.clone() {
-            let (apply_hover, apply_tip) =
-                self.help_tip("settings-font-apply", self.msg("settings.font_apply"), p);
             appearance = appearance.child(
                 div()
                     .flex()
@@ -243,20 +223,14 @@ impl RootView {
                             .bg(rgb(p.surface))
                             .child(input),
                     )
-                    .child(kit_action_button(
+                    .child(self.button(
                         "settings-font-apply",
-                        self.msg("settings.font_apply"),
-                        KitActionStyle {
-                            palette: p,
-                            pad: (10., 4.),
-                            radius: self.metrics.radius,
-                        },
+                        Content::Label(self.msg("settings.font_apply")),
+                        Variant::Secondary,
+                        Size::Md,
+                        ButtonState::default().tip(self.msg("settings.font_apply")),
+                        act(|this, _window, cx| this.apply_custom_prose_font(cx)),
                         cx,
-                        apply_hover,
-                        Some(apply_tip),
-                        cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.apply_custom_prose_font(cx);
-                        }),
                     )),
             );
         }
@@ -271,14 +245,13 @@ impl RootView {
         for (i, ms) in [500u64, 2000, 5000, 15_000].into_iter().enumerate() {
             let chosen = self.autosave_ms == ms;
             let label = format!("Autosave after {ms} ms");
-            let (hover, tip) = self.help_tip(&format!("settings-autosave-{i}"), label.clone(), p);
-            editor_section = editor_section.child(kit_radio_row(
+            editor_section = editor_section.child(self.choice_row(
                 ("settings-autosave", i),
-                label,
+                label.clone(),
                 chosen,
-                hover,
-                tip,
-                cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                true,
+                Some(label),
+                act(move |this, _window, cx| {
                     match crate::themepref::set_autosave_ms(ms) {
                         Ok(()) => {
                             this.autosave_ms = ms;
@@ -291,6 +264,7 @@ impl RootView {
                     this.log.event("settings", &format!("autosave {ms} ms"));
                     cx.notify();
                 }),
+                cx,
             ));
         }
         page = page.child(editor_section);
@@ -305,24 +279,6 @@ impl RootView {
             .parent()
             .map(std::path::Path::to_path_buf)
             .unwrap_or_default();
-        let settings_button = |id: &'static str, label: String| {
-            div()
-                .id(id)
-                .role(Role::Button)
-                .aria_label(label.clone())
-                .h(px(26.))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .flex_none()
-                .border_1()
-                .rounded(px(self.metrics.radius))
-                .border_color(rgb(p.border))
-                .bg(rgb(p.surface))
-                .cursor_pointer()
-                .hover(move |h| h.bg(rgb(mix(p.surface, p.text, 0.06))))
-                .child(label)
-        };
         let vault_root = self.vault_root.clone();
         let reveal_root = self.vault_root.clone();
         let mut vault_section = div()
@@ -350,32 +306,42 @@ impl RootView {
                     .flex_row()
                     .flex_wrap()
                     .gap(self.metrics.space(2))
-                    .child(
-                        settings_button("settings-open-vault", self.msg("settings.open_vault"))
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.log.event("click", "settings open another vault");
-                                this.switch_vault(cx);
-                            })),
-                    )
-                    .child(
-                        settings_button("settings-reveal-vault", self.msg("settings.reveal"))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                this.log.event("click", "settings reveal vault");
-                                this.reveal_in_file_manager(&reveal_root, cx);
-                            })),
-                    )
-                    .child(
-                        settings_button(
-                            "settings-remove-recent",
-                            self.msg("settings.remove_recent"),
-                        )
-                        .on_click(cx.listener(
-                            move |this, _: &ClickEvent, _window, cx| {
-                                this.log.event("click", "settings remove from recents");
-                                this.forget_recent_vault(&vault_root, cx);
-                            },
-                        )),
-                    ),
+                    .child(self.button(
+                        "settings-open-vault",
+                        Content::Label(self.msg("settings.open_vault")),
+                        Variant::Secondary,
+                        Size::Md,
+                        ButtonState::default(),
+                        act(|this, _window, cx| {
+                            this.log.event("click", "settings open another vault");
+                            this.switch_vault(cx);
+                        }),
+                        cx,
+                    ))
+                    .child(self.button(
+                        "settings-reveal-vault",
+                        Content::Label(self.msg("settings.reveal")),
+                        Variant::Secondary,
+                        Size::Md,
+                        ButtonState::default(),
+                        act(move |this, _window, cx| {
+                            this.log.event("click", "settings reveal vault");
+                            this.reveal_in_file_manager(&reveal_root, cx);
+                        }),
+                        cx,
+                    ))
+                    .child(self.button(
+                        "settings-remove-recent",
+                        Content::Label(self.msg("settings.remove_recent")),
+                        Variant::Secondary,
+                        Size::Md,
+                        ButtonState::default(),
+                        act(move |this, _window, cx| {
+                            this.log.event("click", "settings remove from recents");
+                            this.forget_recent_vault(&vault_root, cx);
+                        }),
+                        cx,
+                    )),
             )
             .child(
                 div()
@@ -396,13 +362,18 @@ impl RootView {
                                 &[("path", &crate::recents::middle_ellipsis(&log_folder, 64))],
                             )),
                     )
-                    .child(
-                        settings_button("settings-reveal-log", self.msg("settings.reveal_log"))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                this.log.event("click", "settings reveal log");
-                                this.reveal_in_file_manager(&log_folder, cx);
-                            })),
-                    ),
+                    .child(self.button(
+                        "settings-reveal-log",
+                        Content::Label(self.msg("settings.reveal_log")),
+                        Variant::Secondary,
+                        Size::Md,
+                        ButtonState::default(),
+                        act(move |this, _window, cx| {
+                            this.log.event("click", "settings reveal log");
+                            this.reveal_in_file_manager(&log_folder, cx);
+                        }),
+                        cx,
+                    )),
             )
             .child(
                 div()
@@ -420,19 +391,14 @@ impl RootView {
         .enumerate()
         {
             let chosen = crate::themepref::trash_ttl_secs() == secs;
-            let text = format!("{label} ({secs} s)");
-            let (hover, tip) = self.help_tip(
-                &format!("settings-trash-ttl-{i}"),
-                format!("{} {label}", self.msg("settings.trash_retention")),
-                p,
-            );
-            vault_section = vault_section.child(kit_radio_row(
+            // SURF-12: the period people read, not its length in seconds.
+            vault_section = vault_section.child(self.choice_row(
                 ("settings-trash-ttl", i),
-                text,
+                label.to_string(),
                 chosen,
-                hover,
-                tip,
-                cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                true,
+                Some(format!("{} {label}", self.msg("settings.trash_retention"))),
+                act(move |this, _window, cx| {
                     match crate::themepref::set_trash_ttl_secs(secs) {
                         Ok(()) => {
                             this.status = format!("Deleted notes now kept for {label}");
@@ -462,6 +428,7 @@ impl RootView {
                     }
                     cx.notify();
                 }),
+                cx,
             ));
         }
         page = page.child(vault_section);
