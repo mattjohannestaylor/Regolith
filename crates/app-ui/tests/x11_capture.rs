@@ -81,6 +81,7 @@ const SCENARIOS: &[&str] = &[
     "search-vault-text",
     "settings",
     "settings-controls",
+    "settings-font",
     "settings-vault",
     "split",
     "tabs-controls",
@@ -1322,6 +1323,28 @@ fn switch_vault_shows_the_picker_and_back_restores_the_window() {
     assert!(
         !scenario_logs("vault-switch").contains("vault    closed"),
         "Switch vault closed the vault before another was chosen"
+    );
+}
+
+/// D253: Settings → Note text font. System serif and CommitMono are saved as `fonts.prose`; a
+/// typed Custom family is applied with Apply. The chrome stays CommitMono (looked at in the PNGs).
+#[test]
+fn settings_note_font_choices_are_saved_and_applied() {
+    let _turn = take_turn();
+    run_scenario(
+        "settings-font",
+        &[
+            "setting fonts.prose = serif",
+            "setting fonts.prose = \n",
+            "note font custom chosen",
+            "click    settings font apply",
+            "setting fonts.prose = DejaVu Sans",
+        ],
+        &[
+            "note-serif.png",
+            "font-default-set.png",
+            "custom-applied.png",
+        ],
     );
 }
 

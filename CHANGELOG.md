@@ -6,6 +6,62 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D253 (owner, 2026-12-05, ticket VIS-1): CommitMono is the window's font, and the note
+  text has its own font setting.
+  - **Root**: the root element (and the picker's root) sets `font_family("CommitMono")`, so every
+    hand-built element inherits it instead of GPUI's default sans. Before, only GPUI Kit components
+    got CommitMono, through the kit theme.
+  - **Note font**: Settings → Appearance → Note text font: CommitMono (default, stored as `""`),
+    System sans (`sans-serif`), System serif (`serif`), or Custom… (a text box and Apply). The value
+    is `fonts.prose` in `settings.toml` (`themepref::prose_font`, `set_prose_font`) and applies at
+    once to every window; only the editor's container takes it.
+  - **Spec gap found (rule 8)**: GPUI matches a family by its exact name, so `serif` and
+    `sans-serif` are not families it can load. `fonts::resolve_prose_family` maps them to the first
+    installed family of a short list (Noto Serif, DejaVu Serif, … / Noto Sans, Inter, Cantarell, …);
+    a family that is not installed falls back to CommitMono and is logged once as
+    `font fallback <name>`.
+  - **Tests**: the settings round trip (`the_note_font_round_trips_and_defaults_to_commitmono`), the
+    resolver (`d253_note_fonts_resolve_to_installed_families`), XTEST `settings-font`.
+
+- Decision D254 (plan, ticket VIS-3, VIS-5, SURF-5 in part): type roles, border tokens, fixed side
+  panels.
+  - **Type roles** (`TypeRole` in `window/state.rs`): Caption, ToolbarLabel, PanelTitle (11),
+    Row, Body (13), SectionTitle (15), PageTitle (18), Editor (16). The window's
+    `text_size(px(…))` literals are gone except the formatting toolbar's 7 px group label, which
+    Phase 5 (D256) replaces. Settings sections are titled "Appearance", "Editor", "Vault", "Help"
+    (no colon, no box) and separated by 24 px; the outline header is "OUTLINE" in PanelTitle.
+  - **Tokens** on `Palette`: `border_subtle` (dividers), `border_strong` (control outlines, checked
+    ≥ 3:1 against the background by `d254_control_borders_meet_three_to_one_and_tokens_are_ordered`),
+    `hover_fill`, `pressed_fill`, `toggle_fill`; `with_alpha` for washes. Panel, menu-bar, header and
+    status dividers are 1 px `border_subtle`; the split divider is a 1 px line in a 6 px hit area
+    with a resize cursor instead of a 5 px maroon bar.
+  - **Panels**: both side panels are 260 px (`SIDE_PANEL_PX`). The right column is shown on every
+    tab, the graph included, and the centre column has a zero minimum width, so wide content (a
+    graph list row, an image, a long path) no longer pushes the right panel off the window.
+  - **Graph map (SURF-5, root cause)**: the map surface was a fixed 960×640 box that shrank inside
+    the pane; links were scaled to the shrunken box and painted without the box's screen origin,
+    while node circles kept unscaled positions — the "spoke cluster at the top-left". The surface
+    now fills the pane; the size it was laid out at is measured each frame (`GraphView::map_size`),
+    and nodes, links, drag and zoom all use that one pixel space. Links are painted at the
+    surface's origin.
+  - **Narrower panes, found by re-running every scenario**: with the 260 px sidebar on every tab,
+    the Mermaid toolbar ran off the pane (it now wraps), its canvas pushed the source and label
+    rows below the window (the canvas column now has a zero minimum height), and a zoomed PDF page
+    pushed the PDF's outline/annotation column off the pane (the page column now has a zero
+    minimum width). The graph list's "Links" column is 56 px so its header fits in CommitMono, and
+    the vault name in the file header ellipsizes. The Settings help no longer says the sidebar
+    can be resized.
+  - **Anchors re-measured** (D249 table) for the menu titles, Settings, the graph header (which
+    wraps to two rows until Phase 9 regroups it), the Mermaid toolbar and bottom rows, and the
+    PDF toolbar, find bar, selection and side column.
+
+- XTEST delivery receipt (D234, strengthened): the window now logs every press in the capture
+  phase (`capture_any_mouse_down` on the root and the picker root), so a child that stops
+  propagation can no longer hide one, and the harness treats that `pointer  down <button>` line —
+  not any log growth or pixel change — as the receipt of a click. A PDF still painting changed
+  both while its first click had been swallowed, so the lost click was never resent. Drags now
+  get the same receipt and one resend (`retrying lost press`).
+
 - Decision D250 (owner, 2026-12-05, ticket VAULT-1, VAULT-6, REL-1): start-up never opens the
   current folder by accident.
   - **Resolution**: `regolith FOLDER` opens that folder (`.` still means the current one); with no

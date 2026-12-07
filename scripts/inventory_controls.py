@@ -89,6 +89,8 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "settings-reset-theme": ("appearance-all", "reset to the built-in theme"),
     "settings-autosave": ("settings-controls", "settings autosave"),
     "settings-trash-ttl": ("settings-controls", "settings trash retention"),
+    "settings-font": ("settings-font", "setting fonts.prose = serif"),
+    "settings-font-apply": ("settings-font", "click    settings font apply"),
     # --- history, trash, attachments, panels ------------------------------------------------
     "history-entry": ("history", "previewed version 0"),
     "history-restore": ("history", "restored a version"),

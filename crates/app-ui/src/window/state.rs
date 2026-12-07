@@ -46,6 +46,9 @@ pub(super) type MenuDef = (MenuId, &'static str, &'static [(&'static str, MenuAc
 /// column gives up, used to turn a divider drag in pixels into a share of the column (REQ-WIN-5). Approximate: the
 /// divider follows the pointer to within a few percent.
 pub(super) const SIDE_PANELS_PX: f32 = 520.0;
+/// One side panel's fixed width (D254): the file tree on the left, the outline/sidebar on the right.
+/// No resizing in this release.
+pub(super) const SIDE_PANEL_PX: f32 = SIDE_PANELS_PX / 2.0;
 /// The height of the tab bar, and how far past it (or past the window's edge) a dragged tab must go to leave the
 /// window (REQ-WIN-5).
 pub(super) const TAB_BAR_PX: f32 = 36.0;
@@ -113,6 +116,19 @@ pub(super) struct Palette {
     pub(super) info: u32,
     /// The focus ring: cream, so it is never confused with the red accent.
     pub(super) focus: u32,
+    /// D254: decorative lines — panel dividers, separators, list dividers, inactive tab outlines.
+    pub(super) border_subtle: u32,
+    /// D254: every control's outline (buttons, inputs, radios, checkboxes); 3:1 against the
+    /// background (D213 audit).
+    pub(super) border_strong: u32,
+    /// D254: hover on rows, ghost buttons and menu rows.
+    pub(super) hover_fill: u32,
+    /// D254: the pressed state.
+    #[allow(dead_code)] // read by the component set (Phase 4, D255)
+    pub(super) pressed_fill: u32,
+    /// D254: the one "on" fill of a toggle (a dark crimson wash).
+    #[allow(dead_code)] // read by the component set (Phase 4, D255)
+    pub(super) toggle_fill: u32,
 }
 
 /// D233: the theme's type, spacing, radius and motion, derived from the token file. One place draws
@@ -463,6 +479,8 @@ pub(super) fn palette_of(theme: &Theme) -> Palette {
     // The foreground is whichever of the theme's own text and background reads better on it, so a
     // custom accent cannot produce unreadable button text and no colour is written here.
     let accent_fill = mix(accent, background, 0.6);
+    let surface = token(theme, "surface");
+    let border = token(theme, "border");
     let on_accent = if contrast(text, accent_fill) >= contrast(background, accent_fill) {
         text
     } else {
@@ -470,11 +488,11 @@ pub(super) fn palette_of(theme: &Theme) -> Palette {
     };
     Palette {
         background,
-        surface: token(theme, "surface"),
+        surface,
         text,
         muted: token(theme, "text-muted"),
         accent,
-        border: token(theme, "border"),
+        border,
         link: token(theme, "link"),
         error: token(theme, "error"),
         accent_fill,
@@ -484,6 +502,73 @@ pub(super) fn palette_of(theme: &Theme) -> Palette {
         warning: token(theme, "ansi-3"),
         info: token(theme, "ansi-4"),
         focus: token(theme, "focus-ring"),
+        border_subtle: mix(border, background, 0.55),
+        border_strong: border,
+        hover_fill: mix(surface, text, 0.06),
+        pressed_fill: mix(surface, text, 0.10),
+        toggle_fill: mix(accent, background, 0.82),
+    }
+}
+
+/// The brand mark's size on the vault picker: a logo, not text in the type hierarchy.
+pub(super) fn logo_size() -> Pixels {
+    px(32.)
+}
+
+/// A theme colour at an opacity, for a backdrop or a wash (D254).
+#[allow(dead_code)] // the overlay backdrop and callout washes use it (Phases 7-8, D258-D259)
+pub(super) fn with_alpha(c: u32, a: f32) -> gpui::Hsla {
+    let mut colour: gpui::Hsla = rgb(c).into();
+    colour.a = a.clamp(0.0, 1.0);
+    colour
+}
+
+/// The type roles of the chrome (D254). Every text size in the window comes from one of these, so
+/// panel titles, section titles, rows and captions keep one hierarchy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TypeRole {
+    /// Paths, secondary lines, hints, shortcut hints.
+    Caption,
+    /// Toolbar group labels (upper case, medium).
+    #[allow(dead_code)] // the formatting toolbar moves to it in Phase 5 (D256)
+    ToolbarLabel,
+    /// Side-panel headers (upper case, semibold).
+    PanelTitle,
+    /// List rows, tree rows, menu rows, tabs, buttons.
+    Row,
+    /// Settings and dialog text.
+    Body,
+    /// Settings sections, the picker's "Recent vaults".
+    SectionTitle,
+    /// The picker title, surface titles.
+    PageTitle,
+    /// Note text.
+    Editor,
+}
+
+impl TypeRole {
+    /// The role's size from the theme's type scale; the note text keeps its own 16 px.
+    pub(super) fn size(self, m: &UiMetrics) -> Pixels {
+        match self {
+            TypeRole::Caption | TypeRole::ToolbarLabel | TypeRole::PanelTitle => {
+                px(m.type_scale[0])
+            }
+            TypeRole::Row | TypeRole::Body => px(m.type_scale[1]),
+            TypeRole::SectionTitle => px(m.type_scale[2]),
+            TypeRole::PageTitle => px(m.type_scale[3]),
+            TypeRole::Editor => px(16.),
+        }
+    }
+
+    /// The role's weight.
+    pub(super) fn weight(self) -> gpui::FontWeight {
+        match self {
+            TypeRole::ToolbarLabel => gpui::FontWeight::MEDIUM,
+            TypeRole::PanelTitle | TypeRole::SectionTitle | TypeRole::PageTitle => {
+                gpui::FontWeight::SEMIBOLD
+            }
+            _ => gpui::FontWeight::NORMAL,
+        }
     }
 }
 
@@ -1272,6 +1357,10 @@ pub(super) struct GraphView {
     pub(super) drag: Option<GraphDrag>,
     /// The index version the graph was last built from (REQ-GRPH-4).
     pub(super) index_version: u64,
+    /// The map surface's size as last laid out (D254, SURF-5). The surface fills the pane; nodes,
+    /// links, pan and zoom all work in these pixels, so a link always ends on its node. Starts at
+    /// `MAP_WIDTH` x `MAP_HEIGHT` until the first frame measures it.
+    pub(super) map_size: Rc<Cell<(f32, f32)>>,
     /// What the user chose to show (REQ-GRPH-1).
     pub(super) filter: graphfilter::FilterState,
     /// The large-graph default, when it applied to the last build (REQ-GRPH-7).

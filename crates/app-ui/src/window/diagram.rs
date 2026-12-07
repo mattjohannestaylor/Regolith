@@ -444,6 +444,8 @@ impl RootView {
                 .id("diagram-toolbar")
                 .flex()
                 .flex_row()
+                // D254: the pane is narrower beside the 260 px sidebar; wrap rather than clip.
+                .flex_wrap()
                 .items_center()
                 .gap_2()
                 .px(px(12.))
@@ -595,12 +597,14 @@ impl RootView {
             .id("diagram-toolbar")
             .flex()
             .flex_row()
+            // D254: the pane is narrower beside the 260 px sidebar; wrap rather than clip.
+            .flex_wrap()
             .items_center()
             .gap_2()
             .px(px(12.))
             .py(px(3.))
             .border_b_1()
-            .border_color(rgb(p.border))
+            .border_color(rgb(p.border_subtle))
             .child(
                 div()
                     .text_size(self.metrics.text(2))
@@ -845,11 +849,20 @@ impl RootView {
             );
         }
 
-        let mut column = div().flex_1().h_full().flex().flex_col().child(toolbar);
+        let mut column = div()
+            .flex_1()
+            .h_full()
+            .min_h(px(0.))
+            .flex()
+            .flex_col()
+            .child(toolbar);
         column = column.child(
             div()
                 .id("diagram-canvas-scroll")
                 .flex_1()
+                // The board keeps its size and scrolls; the source and label rows below must stay
+                // on screen (found once the 260 px sidebar showed on this tab, D254).
+                .min_h(px(0.))
                 .overflow_scroll()
                 .p_4()
                 .child(board),

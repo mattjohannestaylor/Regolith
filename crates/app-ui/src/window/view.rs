@@ -89,13 +89,13 @@ impl Render for RootView {
         let tree_scroll = self.tree_scroll.clone();
         let sidebar = div()
             .id("sidebar")
-            .w(px(260.))
+            .w(px(SIDE_PANEL_PX))
             .h_full()
             .flex_none()
             .track_scroll(&tree_scroll)
             .overflow_y_scroll()
             .border_r_1()
-            .border_color(rgb(p.border))
+            .border_color(rgb(p.border_subtle))
             .bg(rgb(p.surface))
             .flex()
             .flex_col()
@@ -104,6 +104,9 @@ impl Render for RootView {
                     .px(px(10.))
                     .py(px(8.))
                     .text_color(rgb(p.muted))
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_ellipsis()
                     // VAULT-4: the vault's name, not a generic "Files" (D251).
                     .child(self.vault_name()),
             )
@@ -206,140 +209,137 @@ impl Render for RootView {
                     .py(px(16.))
                     // The note body keeps its own reading size; the chrome around it takes the
                     // theme's type scale (D233).
-                    .text_size(px(16.))
+                    .text_size(TypeRole::Editor.size(&self.metrics))
+                    // D253: the note text takes the chosen note font; the chrome stays CommitMono.
+                    .font_family(self.prose_family.clone())
                     .text_color(rgb(p.text))
                     .child(self.editor()),
             );
 
-        // The outline belongs to a note. A graph gets the full column: the map is 960 px wide and
-        // the 240 px outline would otherwise be clipped by the 1280 px window (and the list header
-        // pushed off screen). Hiding it does not move the map, which keeps its own width.
-        let show_outline = self.tab().view != TabView::Graph;
-        let outline_panel = show_outline.then(|| {
-            div()
-                .id("outline")
-                .w(px(240.))
-                .h_full()
-                .flex_none()
-                .overflow_y_scroll()
-                .border_l_1()
-                .border_color(rgb(p.border))
-                .bg(rgb(p.surface))
-                .flex()
-                .flex_col()
-                .child(
+        // D254 (VIS-5): the right column is 260 px on every tab, the graph and diagrams included.
+        let outline_panel = div()
+            .id("outline")
+            .w(px(SIDE_PANEL_PX))
+            .h_full()
+            .flex_none()
+            .overflow_y_scroll()
+            .border_l_1()
+            .border_color(rgb(p.border_subtle))
+            .bg(rgb(p.surface))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .px(px(10.))
+                    .py(px(8.))
+                    .text_size(TypeRole::PanelTitle.size(&self.metrics))
+                    .font_weight(TypeRole::PanelTitle.weight())
+                    .text_color(rgb(p.muted))
+                    .child(self.msg("outline.title").to_uppercase()),
+            )
+            .children(if outline_rows.is_empty() {
+                vec![
                     div()
                         .px(px(10.))
-                        .py(px(8.))
                         .text_color(rgb(p.muted))
-                        .child(self.msg("outline.title")),
-                )
-                .children(if outline_rows.is_empty() {
-                    vec![
+                        .child(self.msg("outline.empty"))
+                        .into_any_element(),
+                ]
+            } else {
+                outline_rows
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, row)| {
+                        let path = row.path.clone();
+                        let fold_path = path.clone();
+                        let offset = row.jump_to;
+                        let heading = row.text.clone();
+                        let note_path = self
+                            .open_ref()
+                            .map(|o| o.path.as_str().to_string())
+                            .unwrap_or_default();
+                        let marker = if !row.has_children {
+                            ""
+                        } else if row.collapsed {
+                            chevron_right
+                        } else {
+                            chevron_down
+                        };
+                        // Named before the row's right-click closure takes `heading`.
+                        let chevron_label = if row.collapsed {
+                            self.msgf("outline.expand", &[("heading", &heading)])
+                        } else {
+                            self.msgf("outline.collapse", &[("heading", &heading)])
+                        };
                         div()
-                            .px(px(10.))
-                            .text_color(rgb(p.muted))
-                            .child(self.msg("outline.empty"))
-                            .into_any_element(),
-                    ]
-                } else {
-                    outline_rows
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, row)| {
-                            let path = row.path.clone();
-                            let fold_path = path.clone();
-                            let offset = row.jump_to;
-                            let heading = row.text.clone();
-                            let note_path = self
-                                .open_ref()
-                                .map(|o| o.path.as_str().to_string())
-                                .unwrap_or_default();
-                            let marker = if !row.has_children {
-                                ""
-                            } else if row.collapsed {
-                                chevron_right
-                            } else {
-                                chevron_down
-                            };
-                            // Named before the row's right-click closure takes `heading`.
-                            let chevron_label = if row.collapsed {
-                                self.msgf("outline.expand", &[("heading", &heading)])
-                            } else {
-                                self.msgf("outline.collapse", &[("heading", &heading)])
-                            };
-                            div()
-                                .id(("outline-row", i))
-                                .role(Role::TreeItem)
-                                .aria_label(heading.clone())
-                                .aria_level(row.depth + 1)
-                                .aria_selected(row.current)
-                                .flex()
-                                .flex_row()
-                                .pl(px(8. + 12. * row.depth as f32))
-                                .py(px(2.))
-                                .bg(rgb(if row.current { p.border } else { p.surface }))
-                                .on_mouse_down(
-                                    MouseButton::Right,
-                                    cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
-                                        this.log.event("menu", "outline right-click");
-                                        this.open_menu = None;
-                                        this.context_menu = Some(ContextMenuState {
-                                            x: ev.position.x.into(),
-                                            y: ev.position.y.into(),
-                                            target: ContextTarget {
-                                                path: note_path.clone(),
-                                                heading: heading.clone(),
-                                                offset,
-                                                row: fold_path.clone(),
-                                            },
-                                        });
-                                        cx.notify();
-                                    }),
-                                )
-                                .child(
-                                    div()
-                                        .id(("outline-chevron", i))
-                                        .role(Role::Button)
-                                        .aria_label(chevron_label)
-                                        .aria_expanded(!row.collapsed)
-                                        .w(px(16.))
-                                        .cursor_pointer()
-                                        .text_color(rgb(p.muted))
-                                        .on_click(cx.listener(
-                                            move |this, _: &ClickEvent, _window, cx| {
-                                                this.log.event(
-                                                    "click",
-                                                    &format!("outline fold {path:?}"),
-                                                );
-                                                toggle_collapsed(&mut this.collapsed, &path);
-                                                cx.notify();
-                                            },
-                                        ))
-                                        .child(marker),
-                                )
-                                .child(
-                                    div()
-                                        .id(("outline-text", i))
-                                        .role(Role::Button)
-                                        .aria_label(row.text.clone())
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(
-                                            move |this, _: &ClickEvent, window, cx| {
-                                                this.log.event(
-                                                    "click",
-                                                    &format!("outline jump to {offset}"),
-                                                );
-                                                this.jump_to(offset, window, cx);
-                                            },
-                                        ))
-                                        .child(row.text),
-                                )
-                                .into_any_element()
-                        })
-                        .collect()
-                })
-        });
+                            .id(("outline-row", i))
+                            .role(Role::TreeItem)
+                            .aria_label(heading.clone())
+                            .aria_level(row.depth + 1)
+                            .aria_selected(row.current)
+                            .flex()
+                            .flex_row()
+                            .pl(px(8. + 12. * row.depth as f32))
+                            .py(px(2.))
+                            .bg(rgb(if row.current { p.border } else { p.surface }))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                                    this.log.event("menu", "outline right-click");
+                                    this.open_menu = None;
+                                    this.context_menu = Some(ContextMenuState {
+                                        x: ev.position.x.into(),
+                                        y: ev.position.y.into(),
+                                        target: ContextTarget {
+                                            path: note_path.clone(),
+                                            heading: heading.clone(),
+                                            offset,
+                                            row: fold_path.clone(),
+                                        },
+                                    });
+                                    cx.notify();
+                                }),
+                            )
+                            .child(
+                                div()
+                                    .id(("outline-chevron", i))
+                                    .role(Role::Button)
+                                    .aria_label(chevron_label)
+                                    .aria_expanded(!row.collapsed)
+                                    .w(px(16.))
+                                    .cursor_pointer()
+                                    .text_color(rgb(p.muted))
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, _window, cx| {
+                                            this.log
+                                                .event("click", &format!("outline fold {path:?}"));
+                                            toggle_collapsed(&mut this.collapsed, &path);
+                                            cx.notify();
+                                        },
+                                    ))
+                                    .child(marker),
+                            )
+                            .child(
+                                div()
+                                    .id(("outline-text", i))
+                                    .role(Role::Button)
+                                    .aria_label(row.text.clone())
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, window, cx| {
+                                            this.log.event(
+                                                "click",
+                                                &format!("outline jump to {offset}"),
+                                            );
+                                            this.jump_to(offset, window, cx);
+                                        },
+                                    ))
+                                    .child(row.text),
+                            )
+                            .into_any_element()
+                    })
+                    .collect()
+            });
 
         let view = self.tab().view;
         let graph_open = view == TabView::Graph;
@@ -395,51 +395,35 @@ impl Render for RootView {
                 .children(self.conflict_bar(cx))
                 .children(self.rename_bar())
                 .child(page);
-            // A graph list row can be wider than the pane; without a real minimum the centre column
-            // grows past the window and the header controls slide off the right edge. Phase 3
-            // (fixed side panels, VIS-5) extends this to every view with re-measured anchors.
-            if view == TabView::Graph {
-                d.min_w(px(0.))
-            } else {
-                d
-            }
-            .into_any_element()
+            // D254 (VIS-5): long unbreakable content (a graph list row, a wide image, a long path)
+            // must not widen the centre column; without a zero minimum it grew and pushed the right
+            // panel off the window.
+            d.min_w(px(0.)).into_any_element()
         };
         let middle = self.note_columns(window, focused, cx);
         let root = div()
             .key_context("Root")
             .track_focus(&self.focus)
-            // D234: the window acknowledges every press it receives, so the real-window harness can
-            // wait for the input to arrive instead of guessing and repeating a click that was only
-            // late (a repeat toggles a menu shut). Coordinates identify a double delivery.
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, _window, _cx| {
-                    this.input_at.set(Some(Instant::now()));
-                    this.log.event(
-                        "pointer",
-                        &format!(
-                            "down left at {:.0},{:.0}",
-                            ev.position.x.as_f32(),
-                            ev.position.y.as_f32()
-                        ),
-                    );
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, ev: &MouseDownEvent, _window, _cx| {
-                    this.input_at.set(Some(Instant::now()));
-                    this.log.event(
-                        "pointer",
-                        &format!(
-                            "down right at {:.0},{:.0}",
-                            ev.position.x.as_f32(),
-                            ev.position.y.as_f32()
-                        ),
-                    );
-                }),
-            )
+            // D234: every press is acknowledged in the log, in the capture phase so a child
+            // that stops propagation (a graph node, a PDF page) cannot hide it. The real-window
+            // harness waits for this line before it decides a click was lost.
+            .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _window, _cx| {
+                this.input_at.set(Some(Instant::now()));
+                let button = match ev.button {
+                    MouseButton::Left => "left",
+                    MouseButton::Right => "right",
+                    MouseButton::Middle => "middle",
+                    _ => "other",
+                };
+                this.log.event(
+                    "pointer",
+                    &format!(
+                        "down {button} at {:.0},{:.0}",
+                        ev.position.x.as_f32(),
+                        ev.position.y.as_f32()
+                    ),
+                );
+            }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseUpEvent, window, cx| {
@@ -698,6 +682,8 @@ impl Render for RootView {
             .relative()
             .flex()
             .flex_col()
+            // D253 (VIS-1): CommitMono is the window's font; hand-built divs inherit it.
+            .font_family(crate::fonts::BUNDLED_FONT_FAMILY)
             .bg(rgb(p.background))
             .text_color(rgb(p.text))
             .child(self.menu_bar(cx))
@@ -706,7 +692,7 @@ impl Render for RootView {
                     .px(px(12.))
                     .py(px(6.))
                     .border_b_1()
-                    .border_color(rgb(p.border))
+                    .border_color(rgb(p.border_subtle))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -769,14 +755,14 @@ impl Render for RootView {
                     .overflow_hidden()
                     .child(sidebar)
                     .child(middle)
-                    .children(outline_panel),
+                    .child(outline_panel),
             )
             .child(
                 div()
                     .px(px(12.))
                     .py(px(4.))
                     .border_t_1()
-                    .border_color(rgb(p.border))
+                    .border_color(rgb(p.border_subtle))
                     .bg(rgb(p.surface))
                     .text_color(rgb(p.muted))
                     .flex()

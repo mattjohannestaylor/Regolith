@@ -52,3 +52,86 @@ pub fn line_length_chars(setting: i64) -> Option<u32> {
         Some(setting.min(400) as u32)
     }
 }
+
+/// Installed families tried, in order, for the generic note fonts (D253). GPUI matches a family by
+/// its exact name, so `serif` and `sans-serif` are resolved here to something on the machine.
+const SERIF_CANDIDATES: [&str; 6] = [
+    "Noto Serif",
+    "DejaVu Serif",
+    "Liberation Serif",
+    "Source Serif 4",
+    "FreeSerif",
+    "C059",
+];
+const SANS_CANDIDATES: [&str; 7] = [
+    "Noto Sans",
+    "Inter",
+    "Cantarell",
+    "DejaVu Sans",
+    "Liberation Sans",
+    "Adwaita Sans",
+    "FreeSans",
+];
+
+/// The family the note text is drawn in for the `fonts.prose` setting (D253): `""` is CommitMono,
+/// `serif` and `sans-serif` become the first installed family of their kind, anything else is that
+/// family if it is installed. The second value is `true` when the choice was not installed and
+/// CommitMono was used instead (logged once as `font fallback <name>`).
+pub fn resolve_prose_family(setting: &str, installed: &[String]) -> (String, bool) {
+    let chosen = setting.trim();
+    let has = |name: &str| installed.iter().any(|f| f == name);
+    let found = match chosen {
+        "" => return (BUNDLED_FONT_FAMILY.to_string(), false),
+        "serif" => SERIF_CANDIDATES
+            .iter()
+            .find(|f| has(f))
+            .map(|f| f.to_string()),
+        "sans-serif" => SANS_CANDIDATES
+            .iter()
+            .find(|f| has(f))
+            .map(|f| f.to_string()),
+        name if has(name) => Some(name.to_string()),
+        _ => None,
+    };
+    match found {
+        Some(family) => (family, false),
+        None => (BUNDLED_FONT_FAMILY.to_string(), true),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn d253_note_fonts_resolve_to_installed_families() {
+        let installed: Vec<String> = ["CommitMono", "DejaVu Serif", "Cantarell", "My Face"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            resolve_prose_family("", &installed),
+            ("CommitMono".to_string(), false)
+        );
+        assert_eq!(
+            resolve_prose_family("serif", &installed),
+            ("DejaVu Serif".to_string(), false)
+        );
+        assert_eq!(
+            resolve_prose_family("sans-serif", &installed),
+            ("Cantarell".to_string(), false)
+        );
+        assert_eq!(
+            resolve_prose_family(" My Face ", &installed),
+            ("My Face".to_string(), false)
+        );
+        assert_eq!(
+            resolve_prose_family("Nope Sans", &installed),
+            ("CommitMono".to_string(), true)
+        );
+        assert_eq!(
+            resolve_prose_family("serif", &[]),
+            ("CommitMono".to_string(), true)
+        );
+    }
+}

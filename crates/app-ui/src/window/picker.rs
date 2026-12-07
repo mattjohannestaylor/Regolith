@@ -272,9 +272,9 @@ impl RootView {
                         .items_center()
                         .border_1()
                         .rounded(px(m.radius))
-                        .border_color(rgb(mix(p.border, p.background, 0.55)))
+                        .border_color(rgb(p.border_subtle))
                         .cursor_pointer()
-                        .hover(move |h| h.bg(rgb(mix(p.surface, p.text, 0.06))))
+                        .hover(move |h| h.bg(rgb(p.hover_fill)))
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                             this.log.event("click", "picker back");
                             this.picker_back(cx);
@@ -292,14 +292,14 @@ impl RootView {
                     .gap(px(m.spacing[2]))
                     .child(
                         div()
-                            .text_size(px(32.))
+                            .text_size(logo_size())
                             .line_height(px(36.))
                             .text_color(rgb(p.accent))
                             .child(self.msg("brand.mark")),
                     )
                     .child(
                         div()
-                            .text_size(px(m.type_scale[3]))
+                            .text_size(TypeRole::PageTitle.size(m))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(self.msg("brand.name")),
                     ),
@@ -332,14 +332,14 @@ impl RootView {
                 div()
                     .mt(px(m.spacing[4]))
                     .mb(px(m.spacing[2]))
-                    .text_size(px(m.type_scale[2]))
+                    .text_size(TypeRole::SectionTitle.size(m))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(self.msg("picker.recent")),
             );
         if rows.is_empty() {
             column = column.child(
                 div()
-                    .text_size(px(m.type_scale[1]))
+                    .text_size(TypeRole::Row.size(m))
                     .text_color(rgb(p.muted))
                     .child(self.msg("picker.no_recent")),
             );
@@ -358,13 +358,13 @@ impl RootView {
                 .flex_row()
                 .items_center()
                 .gap(px(m.spacing[1]))
-                .text_size(px(m.type_scale[1]))
+                .text_size(TypeRole::Row.size(m))
                 .text_color(rgb(name_colour))
                 .child(row.name.clone());
             if row.missing {
                 name_line = name_line.child(
                     div()
-                        .text_size(px(m.type_scale[0]))
+                        .text_size(TypeRole::Caption.size(m))
                         .text_color(rgb(p.muted))
                         .child(not_found.clone()),
                 );
@@ -378,7 +378,7 @@ impl RootView {
             if let Some(opened) = row.opened.clone() {
                 right = right.child(
                     div()
-                        .text_size(px(m.type_scale[0]))
+                        .text_size(TypeRole::Caption.size(m))
                         .text_color(rgb(p.muted))
                         .child(opened),
                 );
@@ -395,11 +395,11 @@ impl RootView {
                     .justify_center()
                     .border_1()
                     .rounded(px(m.radius))
-                    .border_color(rgb(mix(p.border, p.background, 0.55)))
+                    .border_color(rgb(p.border_subtle))
                     .cursor_pointer()
                     .opacity(if is_selected { 1.0 } else { 0.0 })
                     .group_hover(group.clone(), |s| s.opacity(1.0))
-                    .hover(move |h| h.bg(rgb(mix(p.surface, p.text, 0.06))))
+                    .hover(move |h| h.bg(rgb(p.hover_fill)))
                     .on_hover(remove_hover)
                     .tooltip(remove_tip)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -435,7 +435,7 @@ impl RootView {
                     } else {
                         alpha(p.surface, 0)
                     })
-                    .hover(move |h| h.bg(rgb(mix(p.surface, p.text, 0.06))))
+                    .hover(move |h| h.bg(rgb(p.hover_fill)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.log.event("click", &format!("picker recent row {i}"));
                         this.picker_open_row(i, window, cx);
@@ -449,7 +449,7 @@ impl RootView {
                             .child(name_line)
                             .child(
                                 div()
-                                    .text_size(px(m.type_scale[0]))
+                                    .text_size(TypeRole::Caption.size(m))
                                     .text_color(rgb(p.muted))
                                     .overflow_hidden()
                                     .whitespace_nowrap()
@@ -484,34 +484,26 @@ impl RootView {
             .key_context("Root")
             .track_focus(&self.focus)
             // D234: the harness waits for the window to acknowledge each press.
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, _window, _cx| {
-                    this.input_at.set(Some(Instant::now()));
-                    this.log.event(
-                        "pointer",
-                        &format!(
-                            "down left at {:.0},{:.0}",
-                            ev.position.x.as_f32(),
-                            ev.position.y.as_f32()
-                        ),
-                    );
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, ev: &MouseDownEvent, _window, _cx| {
-                    this.input_at.set(Some(Instant::now()));
-                    this.log.event(
-                        "pointer",
-                        &format!(
-                            "down right at {:.0},{:.0}",
-                            ev.position.x.as_f32(),
-                            ev.position.y.as_f32()
-                        ),
-                    );
-                }),
-            )
+            // D234: every press is acknowledged in the log, in the capture phase so a child
+            // that stops propagation (a graph node, a PDF page) cannot hide it. The real-window
+            // harness waits for this line before it decides a click was lost.
+            .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _window, _cx| {
+                this.input_at.set(Some(Instant::now()));
+                let button = match ev.button {
+                    MouseButton::Left => "left",
+                    MouseButton::Right => "right",
+                    MouseButton::Middle => "middle",
+                    _ => "other",
+                };
+                this.log.event(
+                    "pointer",
+                    &format!(
+                        "down {button} at {:.0},{:.0}",
+                        ev.position.x.as_f32(),
+                        ev.position.y.as_f32()
+                    ),
+                );
+            }))
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 this.input_at.set(Some(Instant::now()));
                 let k = &ev.keystroke;
@@ -549,6 +541,7 @@ impl RootView {
             .relative()
             .flex()
             .flex_col()
+            .font_family(crate::fonts::BUNDLED_FONT_FAMILY)
             .bg(rgb(p.background))
             .text_color(rgb(p.text))
             .child(self.menu_bar(cx))
@@ -558,7 +551,7 @@ impl RootView {
                     .px(px(12.))
                     .py(px(4.))
                     .border_t_1()
-                    .border_color(rgb(p.border))
+                    .border_color(rgb(p.border_subtle))
                     .bg(rgb(p.surface))
                     .text_color(rgb(p.muted))
                     .child(self.status.clone()),

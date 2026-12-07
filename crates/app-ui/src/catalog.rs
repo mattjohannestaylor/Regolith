@@ -387,7 +387,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("settings.help_section", "Help"),
     (
         "settings.help_sidebar",
-        "The sidebar lists folders and notes. Click a note to open it, right-click for its actions, and drag the divider to resize the sidebar.",
+        "The sidebar lists folders and notes. Click a note to open it, right-click for its actions.",
     ),
     (
         "settings.help_tags",
@@ -400,6 +400,14 @@ const MESSAGES: &[(&str, &str)] = &[
         "Keep deleted notes in the trash for:",
     ),
     ("settings.vault_section", "Vault"),
+    ("settings.appearance_section", "Appearance"),
+    ("settings.note_font", "Note text font"),
+    ("settings.font_commitmono", "CommitMono (default)"),
+    ("settings.font_sans", "System sans"),
+    ("settings.font_serif", "System serif"),
+    ("settings.font_custom", "Custom\u{2026}"),
+    ("settings.font_apply", "Apply"),
+    ("settings.font_placeholder", "Font family name"),
     (
         "templates.empty",
         "No templates found. Add notes to the template folder to see them here.",

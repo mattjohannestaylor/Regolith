@@ -1666,7 +1666,10 @@ impl RootView {
                     .flex_row()
                     .flex_1()
                     .min_h_0()
-                    .child(column.flex_1())
+                    // A zoomed page must scroll inside its column, never push the outline and
+                    // annotation column off the pane (found once the sidebar showed here, D254).
+                    .min_w(px(0.))
+                    .child(column.flex_1().min_w(px(0.)))
                     .children(side)
                     .into_any_element()
             }

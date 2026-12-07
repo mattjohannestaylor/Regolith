@@ -37,6 +37,54 @@ impl RootView {
         cx.notify();
     }
 
+    /// Read `fonts.prose` and resolve it to an installed family (D253). An unknown family falls
+    /// back to CommitMono and is logged once as `font fallback <name>`.
+    pub(super) fn load_prose_font(&mut self, cx: &mut Context<Self>) {
+        let setting = crate::themepref::prose_font();
+        self.apply_prose_font(&setting, cx);
+        self.prose_font_custom = !matches!(setting.as_str(), "" | "serif" | "sans-serif");
+    }
+
+    fn apply_prose_font(&mut self, setting: &str, cx: &mut Context<Self>) {
+        let installed = cx.text_system().all_font_names();
+        let (family, fell_back) = crate::fonts::resolve_prose_family(setting, &installed);
+        if fell_back {
+            self.log.event("fonts", &format!("font fallback {setting}"));
+        }
+        self.prose_font = setting.trim().to_string();
+        self.prose_family = family.into();
+        cx.notify();
+    }
+
+    /// Choose the note-text font (D253): saved to `settings.toml` and applied to every window now.
+    pub(super) fn set_note_font(&mut self, setting: &str, cx: &mut Context<Self>) {
+        let setting = setting.trim().to_string();
+        match crate::themepref::set_prose_font(&setting) {
+            Ok(()) => {
+                self.log
+                    .event("settings", &format!("setting fonts.prose = {setting}"));
+                self.apply_prose_font(&setting, cx);
+                let own = self.window_id;
+                let others: Vec<_> = self
+                    .windows
+                    .borrow()
+                    .iter()
+                    .filter(|(id, _)| Some(**id) != own)
+                    .map(|(_, handle)| *handle)
+                    .collect();
+                for handle in others {
+                    let _ = handle.update(cx, |view, _window, cx| view.load_prose_font(cx));
+                }
+            }
+            Err(reason) => {
+                self.status = format!("Could not save the setting: {reason}");
+                self.log
+                    .event("error", &format!("fonts.prose not saved: {reason}"));
+            }
+        }
+        cx.notify();
+    }
+
     /// The settings page: appearance, editor and vault sections with controls that write through to settings.toml.
     pub(super) fn settings_pane(
         &mut self,
@@ -57,10 +105,12 @@ impl RootView {
             .p(self.metrics.space(4))
             .flex()
             .flex_col()
-            .gap(self.metrics.space(3))
+            // D254: 24 px between sections, no boxes.
+            .gap(px(24.))
             .child(
                 div()
-                    .text_size(self.metrics.text(4))
+                    .text_size(TypeRole::PageTitle.size(&self.metrics))
+                    .font_weight(TypeRole::PageTitle.weight())
                     .child(self.msg("settings.title")),
             );
 
@@ -71,20 +121,23 @@ impl RootView {
         // element's interactivity (the kit's own tooltip overlay would need a `gpui_component::Root`
         // this window does not mount). Regolith's palette reaches them through `sync_kit_theme` and
         // the explicit `KitActionStyle` colours.
-        use gpui_kit::component::group_box::{GroupBox, GroupBoxVariants as _};
         let summary = self.appearance_summary();
         let (load_hover, load_tip) =
             self.help_tip("settings-load-theme", self.msg("settings.load_theme"), p);
         let (reset_hover, reset_tip) =
             self.help_tip("settings-reset-theme", self.msg("settings.reset_theme"), p);
-        let appearance = GroupBox::new()
+        // D254: sections are titled, not boxed, and separated by space alone.
+        let mut appearance = div()
             .id("settings-appearance")
-            .outline()
-            .title(
+            .flex()
+            .flex_col()
+            .gap(self.metrics.space(2))
+            .child(
                 div()
-                    .text_size(self.metrics.text(3))
+                    .text_size(TypeRole::SectionTitle.size(&self.metrics))
+                    .font_weight(TypeRole::SectionTitle.weight())
                     .text_color(rgb(p.text))
-                    .child(self.msg("appearance.title")),
+                    .child(self.msg("settings.appearance_section")),
             )
             .child(
                 div()
@@ -127,11 +180,92 @@ impl RootView {
                             )),
                     ),
             );
+        // D253: the note-text font. The chrome stays CommitMono whatever is chosen here.
+        appearance = appearance.child(
+            div()
+                .mt(self.metrics.space(2))
+                .text_size(TypeRole::Body.size(&self.metrics))
+                .child(self.msg("settings.note_font")),
+        );
+        let custom_chosen = self.prose_font_custom;
+        for (i, (value, key)) in [
+            ("", "settings.font_commitmono"),
+            ("sans-serif", "settings.font_sans"),
+            ("serif", "settings.font_serif"),
+            ("custom", "settings.font_custom"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let chosen = if value == "custom" {
+                custom_chosen
+            } else {
+                !custom_chosen && self.prose_font == value
+            };
+            let label = self.msg(key);
+            let (hover, tip) = self.help_tip(&format!("settings-font-{i}"), label.clone(), p);
+            appearance = appearance.child(kit_radio_row(
+                ("settings-font", i),
+                label,
+                chosen,
+                hover,
+                tip,
+                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    if value == "custom" {
+                        this.prose_font_custom = true;
+                        this.log.event("settings", "note font custom chosen");
+                        this.open_prose_font_input(window, cx);
+                    } else {
+                        this.prose_font_custom = false;
+                        this.prose_font_input = None;
+                        this.set_note_font(value, cx);
+                    }
+                    cx.notify();
+                }),
+            ));
+        }
+        if custom_chosen && let Some(input) = self.prose_font_input.clone() {
+            let (apply_hover, apply_tip) =
+                self.help_tip("settings-font-apply", self.msg("settings.font_apply"), p);
+            appearance = appearance.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(self.metrics.space(2))
+                    .child(
+                        div()
+                            .w(px(260.))
+                            .h(px(26.))
+                            .px(px(6.))
+                            .border_1()
+                            .border_color(rgb(p.border_strong))
+                            .bg(rgb(p.surface))
+                            .child(input),
+                    )
+                    .child(kit_action_button(
+                        "settings-font-apply",
+                        self.msg("settings.font_apply"),
+                        KitActionStyle {
+                            palette: p,
+                            pad: (10., 4.),
+                            radius: self.metrics.radius,
+                        },
+                        cx,
+                        apply_hover,
+                        Some(apply_tip),
+                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.apply_custom_prose_font(cx);
+                        }),
+                    )),
+            );
+        }
         page = page.child(appearance);
 
         let mut editor_section = div().flex().flex_col().gap(self.metrics.space(2)).child(
             div()
-                .text_size(self.metrics.text(3))
+                .text_size(TypeRole::SectionTitle.size(&self.metrics))
+                .font_weight(TypeRole::SectionTitle.weight())
                 .child(self.msg("settings.editor_section")),
         );
         for (i, ms) in [500u64, 2000, 5000, 15_000].into_iter().enumerate() {
@@ -197,7 +331,8 @@ impl RootView {
             .gap(self.metrics.space(1))
             .child(
                 div()
-                    .text_size(self.metrics.text(3))
+                    .text_size(TypeRole::SectionTitle.size(&self.metrics))
+                    .font_weight(TypeRole::SectionTitle.weight())
                     .child(self.msg("settings.vault_section")),
             )
             .child(
@@ -339,7 +474,8 @@ impl RootView {
             .gap(self.metrics.space(2))
             .child(
                 div()
-                    .text_size(self.metrics.text(3))
+                    .text_size(TypeRole::SectionTitle.size(&self.metrics))
+                    .font_weight(TypeRole::SectionTitle.weight())
                     .child(self.msg("settings.help_section")),
             )
             .child(
@@ -367,5 +503,40 @@ impl RootView {
         }
         page = page.child(help_section);
         page.into_any_element()
+    }
+
+    /// Show the Custom… note-font box, with the current custom family in it.
+    fn open_prose_font_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = if matches!(self.prose_font.as_str(), "" | "serif" | "sans-serif") {
+            String::new()
+        } else {
+            self.prose_font.clone()
+        };
+        let input = cx.new(|cx| TextBox::new(self.msg("settings.font_placeholder"), window, cx));
+        input.update(cx, |box_, cx| box_.set_text(&current, cx));
+        cx.subscribe(
+            &input,
+            move |this: &mut RootView, _source, event: &TextBoxEvent, cx| {
+                if matches!(event, TextBoxEvent::Submit) {
+                    this.apply_custom_prose_font(cx);
+                }
+            },
+        )
+        .detach();
+        input.update(cx, |box_, cx| box_.focus(window, cx));
+        self.prose_font_input = Some(input);
+    }
+
+    /// Apply the family typed in the Custom… box (Apply or Enter).
+    fn apply_custom_prose_font(&mut self, cx: &mut Context<Self>) {
+        let Some(input) = self.prose_font_input.as_ref() else {
+            return;
+        };
+        let family = input.read(cx).text(cx);
+        self.log.event("click", "settings font apply");
+        if family.trim().is_empty() {
+            return;
+        }
+        self.set_note_font(&family, cx);
     }
 }

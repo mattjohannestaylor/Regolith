@@ -25,6 +25,8 @@ pub const HIGH_CONTRAST_KEY: &str = "appearance.high_contrast";
 pub const AUTOSAVE_KEY: &str = "editor.autosave_ms";
 /// The default autosave delay (D60).
 pub const DEFAULT_AUTOSAVE_MS: u64 = 2000;
+/// The settings key for the note-text font (D253). `""` (the default) is CommitMono.
+pub const PROSE_FONT_KEY: &str = "fonts.prose";
 /// The settings key that holds the recycle-bin retention period in seconds (item 8).
 pub const TRASH_TTL_KEY: &str = "vault.trash_retention_secs";
 /// Default retention: 30 days.
@@ -127,6 +129,45 @@ pub fn set_autosave_ms(ms: u64) -> Result<(), String> {
     doc.set(AUTOSAVE_KEY, Value::Int(ms as i64));
     let tmp = path.with_extension("toml.tmp");
     std::fs::write(&tmp, doc.to_toml()).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The note-text font in a settings file's text: the stored family, or `""` for CommitMono (D253).
+pub fn prose_font_in(text: &str) -> String {
+    match parse_settings(text)
+        .ok()
+        .and_then(|doc| doc.get(PROSE_FONT_KEY))
+    {
+        Some(Value::Str(family)) => family.trim().to_string(),
+        _ => String::new(),
+    }
+}
+
+/// A settings file's text with the note-text font set, every other setting kept (D253).
+pub fn settings_with_prose_font(text: &str, family: &str) -> Result<String, String> {
+    let mut doc = parse_settings(text).map_err(|e| format!("{e:?}"))?;
+    doc.set(PROSE_FONT_KEY, Value::Str(family.trim().to_string()));
+    Ok(doc.to_toml())
+}
+
+/// The note-text font from `settings.toml`: a family name, or `""` for CommitMono (D253).
+pub fn prose_font() -> String {
+    user_settings_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|text| prose_font_in(&text))
+        .unwrap_or_default()
+}
+
+/// Writes the note-text font, preserving every other setting (D253).
+pub fn set_prose_font(family: &str) -> Result<(), String> {
+    let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let text = settings_with_prose_font(&existing, family)?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -545,6 +586,20 @@ mod tests {
         assert!(dark_for(ThemeMode::Dark, false));
         assert!(dark_for(ThemeMode::Auto, true));
         assert!(dark_for(ThemeMode::Auto, false));
+    }
+
+    #[test]
+    fn the_note_font_round_trips_and_defaults_to_commitmono() {
+        assert_eq!(prose_font_in(""), "");
+        assert_eq!(prose_font_in("[editor]\nautosave_ms = 2000\n"), "");
+        let original = "[editor]\nautosave_ms = 5000\n";
+        let serif = settings_with_prose_font(original, "serif").expect("set");
+        assert_eq!(prose_font_in(&serif), "serif");
+        assert!(serif.contains("autosave_ms = 5000"), "{serif}");
+        let custom = settings_with_prose_font(&serif, "  Noto Serif  ").expect("set");
+        assert_eq!(prose_font_in(&custom), "Noto Serif");
+        let back = settings_with_prose_font(&custom, "").expect("reset");
+        assert_eq!(prose_font_in(&back), "");
     }
 
     #[test]

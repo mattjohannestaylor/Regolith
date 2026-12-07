@@ -152,7 +152,7 @@ impl RootView {
             .px(px(12.))
             .py(px(4.))
             .border_b_1()
-            .border_color(rgb(p.border))
+            .border_color(rgb(p.border_subtle))
             .bg(rgb(p.surface))
             .flex()
             .flex_row()
@@ -358,17 +358,12 @@ impl RootView {
     ) -> gpui::Stateful<Div> {
         let p = self.palette;
         let m = self.metrics;
-        let separator = || {
-            div()
-                .my(px(4.))
-                .h(px(1.))
-                .bg(rgb(mix(p.border, p.background, 0.55)))
-        };
+        let separator = || div().my(px(4.)).h(px(1.)).bg(rgb(p.border_subtle));
         column = column.child(separator()).child(
             div()
                 .px(px(10.))
                 .pt(px(2.))
-                .text_size(px(m.type_scale[0]))
+                .text_size(TypeRole::Caption.size(&m))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(p.muted))
                 .child(self.msg("menu.recent_caption").to_uppercase()),
@@ -405,7 +400,7 @@ impl RootView {
                             .flex_1()
                             .min_w(px(0.))
                             .max_w(px(220.))
-                            .text_size(px(m.type_scale[0]))
+                            .text_size(TypeRole::Caption.size(&m))
                             .text_color(rgb(p.muted))
                             .whitespace_nowrap()
                             .text_ellipsis()
@@ -414,7 +409,7 @@ impl RootView {
                     .children(row.opened.map(|opened| {
                         div()
                             .flex_none()
-                            .text_size(px(m.type_scale[0]))
+                            .text_size(TypeRole::Caption.size(&m))
                             .text_color(rgb(p.muted))
                             .child(opened)
                     })),

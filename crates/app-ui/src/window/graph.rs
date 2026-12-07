@@ -50,6 +50,7 @@ impl RootView {
             focus: None,
             drag: None,
             index_version: 0,
+            map_size: Rc::new(Cell::new((MAP_WIDTH, MAP_HEIGHT))),
             filter: graphfilter::FilterState::new(),
             notice: None,
             preview: None,
@@ -823,12 +824,15 @@ impl RootView {
             return div().into_any_element();
         };
         let data = &view.data;
+        let (map_w, map_h) = view.map_size.get();
+        let map_size = Rc::clone(&view.map_size);
+        let me = cx.entity_id();
         let positions: &Positions = &view.positions;
         let at: std::collections::HashMap<&str, Point> = positions
             .iter()
             .map(|(id, pt)| (id.as_str(), *pt))
             .collect();
-        let fit = graphview::fit(positions, MAP_WIDTH, MAP_HEIGHT, MAP_MARGIN);
+        let fit = graphview::fit(positions, map_w, map_h, MAP_MARGIN);
         let vp = view.viewport;
         // Where every node is on the map, after the pan and zoom (REQ-GRPH-6). None for a node with no position.
         let mut screen: Vec<Option<(f32, f32)>> = data
@@ -837,7 +841,7 @@ impl RootView {
             .map(|n| {
                 at.get(n.id.as_str()).map(|pt| {
                     let (x, y) = fit.to_view(*pt);
-                    vp.to_screen(x, y, MAP_WIDTH, MAP_HEIGHT)
+                    vp.to_screen(x, y, map_w, map_h)
                 })
             })
             .collect();
@@ -880,7 +884,7 @@ impl RootView {
         let placed_pts: Vec<(f32, f32)> = placed.iter().filter_map(|&i| screen[i]).collect();
         let pad = radii.iter().copied().fold(0.0_f32, f32::max) + 4.0;
         let shown: std::collections::HashSet<usize> =
-            graphnav::visible_indices(&placed_pts, MAP_WIDTH, MAP_HEIGHT, pad)
+            graphnav::visible_indices(&placed_pts, map_w, map_h, pad)
                 .into_iter()
                 .map(|k| placed[k])
                 .collect();
@@ -923,23 +927,35 @@ impl RootView {
             let (Some(a), Some(b)) = (screen[*ia], screen[*ib]) else {
                 continue;
             };
-            if !graphnav::segment_may_be_visible(a, b, MAP_WIDTH, MAP_HEIGHT, 0.0) {
+            if !graphnav::segment_may_be_visible(a, b, map_w, map_h, 0.0) {
                 continue;
             }
             let lit = hovered.is_some_and(|h| e.from == h || e.to == h);
             lines.push((a.0, a.1, b.0, b.1, if lit { p.accent } else { p.border }));
         }
         let links = canvas(
-            |_bounds, _window, _cx| (),
+            move |bounds, _window, cx| {
+                // SURF-5: the surface fills the pane. Nodes are placed in the size measured here
+                // on the previous frame; when it changes, render the view again so both agree.
+                let measured = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
+                let known = map_size.get();
+                if measured.0 > 1.0
+                    && measured.1 > 1.0
+                    && ((measured.0 - known.0).abs() > 0.5 || (measured.1 - known.1).abs() > 0.5)
+                {
+                    map_size.set(measured);
+                    cx.notify(me);
+                }
+            },
             move |bounds, _state, window, _cx| {
-                // The links live in the fixed-size map surface; scale to its actual bounds so the
-                // line ends stay on their nodes if the surface is ever resized.
-                let scale_x = bounds.size.width.as_f32() / MAP_WIDTH;
-                let scale_y = bounds.size.height.as_f32() / MAP_HEIGHT;
+                // The links are in the same pixels as the node circles, offset by the surface's
+                // origin on screen (SURF-5: they used to be scaled to the surface while the
+                // circles were not, so a shrunken surface pulled every link away from its node).
+                let (ox, oy) = (bounds.origin.x.as_f32(), bounds.origin.y.as_f32());
                 for (x1, y1, x2, y2, colour) in lines {
                     let mut path = PathBuilder::stroke(px(1.));
-                    path.move_to(point(px(x1 * scale_x), px(y1 * scale_y)));
-                    path.line_to(point(px(x2 * scale_x), px(y2 * scale_y)));
+                    path.move_to(point(px(ox + x1), px(oy + y1)));
+                    path.line_to(point(px(ox + x2), px(oy + y2)));
                     if let Ok(path) = path.build() {
                         window.paint_path(path, rgb(colour));
                     }
@@ -1069,13 +1085,10 @@ impl RootView {
         }
         div()
             .flex_1()
+            .min_w(px(0.))
+            .min_h(px(0.))
             .overflow_hidden()
-            // The map is MAP_WIDTH x MAP_HEIGHT whatever the panel's size. Centre it so the middle of
-            // the layout is the middle of what the user can see; otherwise a one-note graph draws its
-            // single node at (480, 320), below a short panel, and the canvas looks empty.
             .flex()
-            .items_center()
-            .justify_center()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, _window, _cx| {
@@ -1103,13 +1116,7 @@ impl RootView {
                 let dy = f32::from(ev.delta.pixel_delta(px(16.)).y);
                 this.graph_zoom((1.0 + dy * 0.002).clamp(0.5, 2.0), cx);
             }))
-            .child(
-                div()
-                    .relative()
-                    .w(px(MAP_WIDTH))
-                    .h(px(MAP_HEIGHT))
-                    .children(layer),
-            )
+            .child(div().relative().size_full().children(layer))
             .into_any_element()
     }
 
@@ -1154,7 +1161,7 @@ impl RootView {
                     )
                     .child(
                         div()
-                            .w(px(44.))
+                            .w(px(56.))
                             .flex_none()
                             .text_color(rgb(p.muted))
                             .child(row.degree.to_string()),
@@ -1190,7 +1197,7 @@ impl RootView {
             )
             .child(
                 div()
-                    .w(px(44.))
+                    .w(px(56.))
                     .flex_none()
                     .child(self.msg("graph.column_links")),
             )

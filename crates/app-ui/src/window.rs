@@ -182,7 +182,8 @@ impl RootView {
                 }
             }
             GraphDrag::Node { id, last, moved } => {
-                let fit = graphview::fit(&g.positions, MAP_WIDTH, MAP_HEIGHT, MAP_MARGIN);
+                let (map_w, map_h) = g.map_size.get();
+                let fit = graphview::fit(&g.positions, map_w, map_h, MAP_MARGIN);
                 let scale = fit.scale() * g.viewport.zoom;
                 let (dx, dy) = ((at.0 - last.0) / scale, (at.1 - last.1) / scale);
                 if let Some(slot) = g.positions.iter_mut().find(|(i, _)| *i == id) {
@@ -412,13 +413,9 @@ impl RootView {
     fn graph_zoom(&mut self, factor: f32, cx: &mut Context<Self>) {
         self.log.event("graph", &format!("zoom {factor}"));
         if let Some(g) = self.graph.as_mut() {
-            g.viewport.zoom_at(
-                factor,
-                MAP_WIDTH / 2.0,
-                MAP_HEIGHT / 2.0,
-                MAP_WIDTH,
-                MAP_HEIGHT,
-            );
+            let (map_w, map_h) = g.map_size.get();
+            g.viewport
+                .zoom_at(factor, map_w / 2.0, map_h / 2.0, map_w, map_h);
         }
         cx.notify();
     }
@@ -500,6 +497,13 @@ struct RootView {
     /// The vault picker, when it is shown over a vault (Switch vault, D251). With no vault the picker
     /// shows whatever this holds.
     picker: Option<PickerState>,
+    /// D253: the `fonts.prose` setting, and the family the note text is drawn in for it.
+    prose_font: String,
+    prose_family: SharedString,
+    /// The Custom… note-font box in Settings, while it is shown.
+    prose_font_input: Option<Entity<TextBox>>,
+    /// Custom… is chosen in Settings (the box shows even before anything was applied).
+    prose_font_custom: bool,
     /// The open text-box overlay: search panel, quick switcher, command palette or slash menu.
     overlay: Option<OverlayState>,
     /// Whether the formatting toolbar is showing (REQ-CMD-2).
@@ -1957,6 +1961,10 @@ impl RootView {
         let mut view = RootView {
             vault_root: options.vault_root.clone().unwrap_or_default(),
             picker: None,
+            prose_font: String::new(),
+            prose_family: crate::fonts::BUNDLED_FONT_FAMILY.into(),
+            prose_font_input: None,
+            prose_font_custom: false,
             pdf: None,
             dark: true,
             custom_theme,
@@ -2048,6 +2056,7 @@ impl RootView {
             cards: HashMap::new(),
             block_actions: block_actions.clone(),
         };
+        view.load_prose_font(cx);
         view.add_tab(window, cx);
         view.status = view.msg("status.ready");
         view.log.event(
@@ -2412,8 +2421,9 @@ impl RootView {
                 view = view.child(div().text_color(rgb(p.error)).child(error));
             } else {
                 view = view.child(
+                    // SURF-13 (in part): the preview fits the pane's width (D254).
                     img(Arc::new(Image::from_bytes(format, bytes)))
-                        .max_w(px(900.))
+                        .max_w_full()
                         .max_h(px(600.))
                         .object_fit(ObjectFit::Contain),
                 );
@@ -4504,7 +4514,7 @@ impl RootView {
                 .py(px(16.))
                 // The note body keeps its own reading size; the chrome around it takes the
                 // theme's type scale (D233).
-                .text_size(px(16.))
+                .text_size(TypeRole::Editor.size(&self.metrics))
                 .text_color(rgb(p.text))
                 .child(tab.editor.clone())
                 .into_any_element(),
@@ -4580,7 +4590,15 @@ impl RootView {
         let divider = div()
             .id("split-divider")
             .flex_none()
-            .bg(rgb(p.border))
+            // D254 (SURF-15): a 1 px subtle line in a 6 px hit area, not a thick bar.
+            .flex()
+            .justify_center()
+            .items_center()
+            .cursor(if vertical {
+                gpui::CursorStyle::ResizeUpDown
+            } else {
+                gpui::CursorStyle::ResizeLeftRight
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
@@ -4605,7 +4623,10 @@ impl RootView {
                     .flex()
                     .flex_col()
                     .child(first),
-                divider.h(px(5.)).w_full(),
+                divider
+                    .h(px(6.))
+                    .w_full()
+                    .child(div().h(px(1.)).w_full().bg(rgb(p.border_subtle))),
                 div().w_full().flex_1().flex().flex_col().child(second),
             )
         } else {
@@ -4616,7 +4637,10 @@ impl RootView {
                     .flex()
                     .flex_col()
                     .child(first),
-                divider.w(px(5.)).h_full(),
+                divider
+                    .w(px(6.))
+                    .h_full()
+                    .child(div().w(px(1.)).h_full().bg(rgb(p.border_subtle))),
                 div().h_full().flex_1().flex().flex_col().child(second),
             )
         };
@@ -5706,6 +5730,36 @@ pub use capture::{
 #[cfg(test)]
 mod vault_management_tests {
     use super::*;
+
+    #[test]
+    fn d254_control_borders_meet_three_to_one_and_tokens_are_ordered() {
+        for theme in available_themes(None) {
+            let p = palette_of(&theme);
+            assert!(
+                contrast(p.border_strong, p.background) >= 3.0,
+                "{}: border_strong {:.2}:1",
+                theme.id,
+                contrast(p.border_strong, p.background)
+            );
+            // The subtle line sits between the strong line and the ground.
+            assert!(
+                contrast(p.border_subtle, p.background) < contrast(p.border_strong, p.background)
+            );
+            assert_ne!(p.hover_fill, p.surface);
+            assert_ne!(p.pressed_fill, p.hover_fill);
+        }
+    }
+
+    #[test]
+    fn d254_type_roles_follow_the_scale() {
+        let m = UiMetrics::from_theme(&available_themes(None)[0]);
+        assert_eq!(TypeRole::Caption.size(&m), px(m.type_scale[0]));
+        assert_eq!(TypeRole::PanelTitle.size(&m), px(m.type_scale[0]));
+        assert_eq!(TypeRole::Row.size(&m), px(m.type_scale[1]));
+        assert_eq!(TypeRole::SectionTitle.size(&m), px(m.type_scale[2]));
+        assert_eq!(TypeRole::PageTitle.size(&m), px(m.type_scale[3]));
+        assert_eq!(TypeRole::Editor.size(&m), px(16.));
+    }
 
     #[test]
     fn req_win_23_new_vault_creates_state_and_a_starter_note_without_overwriting() {
