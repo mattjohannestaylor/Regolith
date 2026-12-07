@@ -11,8 +11,29 @@ The full Linux release is being implemented now, in the plan's phase order. Each
 shippable commit set that ends with a green `cargo xtask verify` gate. Nothing below is finished
 until its gate is recorded in `CHANGELOG.md` and here.
 
-- **Phase 1** — named anchors in the XTEST driver (QA-3, D249). Implemented and committed (`1f4562b`): `scripts/x11_capture.py` has the 298-entry `ANCHORS` table and anchored step syntax; `anchor_problems()` added to `scripts/check_ui_coverage.py`; `scripts/gui_bench.py` migrated; `--print-steps` before/after diff is empty (`/workspace/tmp/d249-steps/`). Local Python tests for the changed scripts passed (`test_x11_capture.py`, `test_check_ui_coverage.py`, `test_inventory_buttons.py`, `test_inventory_controls.py`, `check_ui_coverage.py`). **Gate not confirmed:** `cargo xtask verify` was started but its result was not captured before stop; rerun it (needs `XDOTOOL_BIN=/workspace/tmp/xdotool-3.20160805.1/xdotool`, `LD_LIBRARY_PATH=/workspace/tmp/xdotool-3.20160805.1`, `REGOLITH_PDFIUM=/workspace/tmp/lib/libpdfium.so`, sway on PATH from `~/.local/share/regolith-sway/usr/bin`). Do not mark Phase 1 green until `verify` exits 0 with no blocked layer.
-- **Phase 2** — vault start-up, picker, recents, ignore file (VAULT-1…7, REL-1, TB-6; D250–D252). Not started.
+- **Phase 1** — named anchors (QA-3, D249). **Green**: full gate `Logs/20261207-065926/verification.md`
+  on `022085b` PASS (the tree that also holds Phase 2), 1588 passed, 3 pending stubs, 0 real failures,
+  XTEST 83/83, Wayland pass. The earlier standalone run on `40b2432` failed only on missing tools
+  (rustfmt, clippy, cargo-deny, OCR models), all since installed.
+- **Phase 2** — vault start-up, picker, recents, ignore file (VAULT-1…7, REL-1, TB-6; D250–D252). **Green**,
+  same gate. Closed: VAULT-1, VAULT-2, VAULT-3, VAULT-4 (Files header; Phase 6 moves it), VAULT-5,
+  VAULT-6, VAULT-7, REL-1, TB-6. Looked at:
+  - `x11-screenshots-picker-empty/picker-shown.png`: menu bar, logo, Open/Create, "No recent vaults
+    yet.", status "Choose a vault to begin"; no toolbar, tabs, tree or editor.
+  - `x11-screenshots-picker-choose/picker-row-missing.png`: one selected row with "· not found",
+    date 2026-11-28, remove button with its × icon, status "That folder is not there any more".
+  - `x11-screenshots-vault-recent-menu/recent-listed.png`: Vault menu with RECENT caption, the
+    other vault with elided path and "Yesterday 09:00", separator, Switch vault….
+  - `x11-screenshots-vault-switch/switch-picker.png`: "← Back to <vault>", two rows dated
+    "Today 12:00" and "Yesterday 09:00".
+  - Not verified: REL-1 from a real KDE menu launch (Phase 11, owner's machine).
+  - Deviations recorded in CHANGELOG: a hidden placeholder tab behind the picker (rule 8); Reveal via
+    the portal, not `xdg-open` (REQ-OFF-1). Gate findings fixed on the way: layout save off the
+    click path (4 s freeze), graph cache copied into XTEST scenarios, watcher not restarted on vault
+    switch.
+- Environment for this container (not project changes): `/workspace/tmp/bin` (an `ld` symlink) on
+  PATH, sway in `~/.local/share/regolith-sway`, xdotool and PDFium under `/workspace/tmp`; see
+  `/workspace/tmp/gate-env.sh`.
 - **Phase 3** — CommitMono root, note-font setting, type roles, border tokens, 260 px panels (VIS-1, VIS-3, VIS-5; D253–D254). Not started.
 - **Phase 4** — one component set and the ban check (VIS-2, VIS-4, VIS-6, MENU-1, SURF-15; D255). Not started.
 - **Phase 5** — formatting toolbar: labels, borders, heading dropdown, overflow, toggles (TB-1…5; D256). Not started.
