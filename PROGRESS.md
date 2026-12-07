@@ -41,10 +41,23 @@ until its gate is recorded in `CHANGELOG.md` and here.
   - `graph-controls/map-view.png`: every link ends on its node.
   - Not met yet: the toolbar's 7 px group label keeps one `text_size(px(` (allowed until Phase 5).
   - Process finds recorded in CHANGELOG: press receipt in the capture phase (D234 strengthened), serde_json advisory.
-- **Phase 4** — one component set and the ban check (VIS-2, VIS-4, VIS-6, MENU-1, SURF-15; D255). Not started.
-- **Phase 5** — formatting toolbar: labels, borders, heading dropdown, overflow, toggles (TB-1…5; D256). Not started.
-- **Phase 6** — header merged into the menu row (HDR-1, VAULT-4; D257). Not started.
-- **Phase 7** — overlays above the layout (OVL-1; D258). Not started.
+- **Phases 4–7** — one component set and its ban check (D255), the grouped formatting toolbar (D256),
+  one 32 px top row (D257), floating overlays (D258); closes VIS-2, VIS-4, VIS-6, MENU-1, SURF-15,
+  TB-1…5, HDR-1, VAULT-4, OVL-1. **Green**: gate `Logs/20261207-132250/verification.md` on `3d8a1ce`
+  PASS, 1599 passed, 3 pending stubs, 0 real failures, XTEST 85/85, Wayland pass. Two earlier gate
+  runs failed only in the XTEST layer; their finds are fixed and in CHANGELOG (floating layers let
+  presses through to the tree and editor; the vault switch under four shards). Looked at:
+  - `toolbar-overflow/overflow-open.png`: HISTORY/TEXT/HEADING/TABLE groups with labels, the `…`
+    overflow listing LISTS and BLOCKS with icons right-aligned.
+  - `graph-controls/graph-canvas.png`, `graph-local-controls/local-shown.png`: VIEW/FILTER and
+    LOCAL groups as toggle buttons, Less disabled at depth 1.
+  - `pdf-tools/find-bar.png`: PAGE/ZOOM/DOCUMENT groups; the find bar under the edit row.
+  - `overlay-click/switch-shown.png`: 640 px panel over a dimmed window, Esc keycap, two-line rows.
+  - `context-menu/outline-context-menu.png`, `image-editor/text-selected.png`, Settings, Trash,
+    Templates, History, Mermaid, canvas, Excalidraw and draw.io pages under the new top row.
+  - Seen, left for later phases: the alignment table wraps "Centre" mid-word (Phase 9/10); mixed
+    one- and two-line row heights in the switcher (Phase 9); chart and HTML text in a fallback face
+    and CJK names drawn lighter (Phase 8, ED-5/ED-6, diagnosed).
 - **Phase 8** — live-preview fixes (ED-1…8; D259). Not started.
 - **Phase 9** — right sidebar, surfaces, status bar (SURF-1…14, VIS-7; D260–D261). Not started.
 - **Phase 10** — QA: visual review on X11, reference images (QA-1, QA-2, QA-4; D262). Not started.
