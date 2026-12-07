@@ -17,6 +17,7 @@ impl Render for RootView {
             .take()
             .map(|at| frame_started.saturating_duration_since(at));
         let frame = self.perf.begin(frame_started);
+        self.refresh_link_candidates(cx);
         // A new frame: the blocks the editor asks for in it are the ones on the page now.
         self.blocks.borrow_mut().next_frame();
         self.perform_block_actions(window, cx);
@@ -209,6 +210,10 @@ impl Render for RootView {
                     .text_size(TypeRole::Editor.size(&self.metrics))
                     // D253: the note text takes the chosen note font; the chrome stays CommitMono.
                     .font_family(self.prose_family.clone())
+                    .when_some(self.font_fallbacks.clone(), |mut body, fallbacks| {
+                        body.text_style().font_fallbacks = Some(fallbacks);
+                        body
+                    })
                     .text_color(rgb(p.text))
                     .child(self.editor()),
             );
@@ -635,6 +640,10 @@ impl Render for RootView {
             .flex_col()
             // D253 (VIS-1): CommitMono is the window's font; hand-built divs inherit it.
             .font_family(crate::fonts::BUNDLED_FONT_FAMILY)
+            .when_some(self.font_fallbacks.clone(), |mut root, fallbacks| {
+                root.text_style().font_fallbacks = Some(fallbacks);
+                root
+            })
             .bg(rgb(p.background))
             .text_color(rgb(p.text))
             .child(self.menu_bar(cx))

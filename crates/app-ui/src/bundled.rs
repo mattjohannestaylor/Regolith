@@ -25,6 +25,9 @@ pub(crate) const BOLD: &[u8] = include_bytes!("../assets/fonts/CommitMono-Bold.o
 pub(crate) const ITALIC: &[u8] = include_bytes!("../assets/fonts/CommitMono-Italic.otf");
 pub(crate) const BOLD_ITALIC: &[u8] = include_bytes!("../assets/fonts/CommitMono-BoldItalic.otf");
 
+/// Where the editor's callout icons are served (ED-4): `<prefix><icon name>.svg`, drawn from `icons.rs`.
+pub(crate) const ICON_PREFIX: &str = "regolith-icons/";
+
 /// The path GPUI's SVG renderer loads its proportional font from.
 const SVG_SANS_PATH: &str = "fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf";
 /// The path GPUI's SVG renderer loads its monospace font from; CommitMono Bold is served here.
@@ -51,7 +54,11 @@ impl AssetSource for BundledAssets {
             Ok(match p {
                 SVG_SANS_PATH => Some(Cow::Borrowed(REGULAR)),
                 SVG_MONO_PATH => Some(Cow::Borrowed(BOLD)),
-                _ => None,
+                _ => p
+                    .strip_prefix(ICON_PREFIX)
+                    .and_then(|n| n.strip_suffix(".svg"))
+                    .and_then(|n| crate::icons::icon_svg(n, 0xffffff))
+                    .map(|svg| Cow::Owned(svg.into_bytes())),
             })
         })
     }

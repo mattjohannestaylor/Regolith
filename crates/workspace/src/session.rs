@@ -1624,6 +1624,10 @@ impl Session for SessionImpl {
         regolith_markdown_vault_core::resolve_wikilink(&*self.vault, from, target)
     }
 
+    fn link_candidates(&self) -> Vec<regolith_markdown_vault_core::LinkCandidate> {
+        self.vault.link_candidates().unwrap_or_default()
+    }
+
     fn has_vcs(&self) -> bool {
         self.vcs.is_some()
     }

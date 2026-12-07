@@ -341,7 +341,9 @@ impl BlockColors {
             foreground: self.foreground.clone(),
             muted: self.muted.clone(),
             grid: self.grid.clone(),
-            font_family: base.font_family,
+            // ED-5 (D259): by name, so the SVG renderer finds the bundled face; the generic
+            // `sans-serif` resolved to the first face the system lists.
+            font_family: crate::fonts::BUNDLED_FONT_FAMILY.to_string(),
             series: base.series,
         }
     }

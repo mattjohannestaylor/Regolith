@@ -10,6 +10,27 @@ pub const BUNDLED_FONT_FAMILY: &str = "CommitMono";
 /// Families tried in order when the user chose no UI or prose font (D181).
 pub const DEFAULT_STACK: [&str; 4] = [BUNDLED_FONT_FAMILY, "Noto Sans", "system-ui", "sans-serif"];
 
+/// CJK families tried after CommitMono, which has no CJK glyphs (ED-6, D259). Each covers kana and
+/// kanji with plain outline glyphs, so the text colour applies to every character alike; without a
+/// named fallback the platform picked a different face per script and they drew in different tones.
+pub const CJK_FALLBACKS: [&str; 5] = [
+    "Noto Sans CJK JP",
+    "Noto Sans CJK SC",
+    "Source Han Sans",
+    "Noto Sans JP",
+    "Droid Sans Fallback",
+];
+
+/// The [`CJK_FALLBACKS`] that are installed, in order. Only installed families are named: GPUI loads
+/// every fallback family it is given.
+pub fn installed_fallbacks(installed: &[String]) -> Vec<String> {
+    CJK_FALLBACKS
+        .iter()
+        .filter(|f| installed.iter().any(|i| i == *f))
+        .map(|f| f.to_string())
+        .collect()
+}
+
 /// Families tried in order when the user chose no code font (D181).
 pub const MONOSPACE_STACK: [&str; 4] = [
     BUNDLED_FONT_FAMILY,
@@ -102,6 +123,22 @@ pub fn resolve_prose_family(setting: &str, installed: &[String]) -> (String, boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ed6_cjk_fallbacks_name_only_installed_families_in_order() {
+        let installed: Vec<String> = ["Droid Sans Fallback", "CommitMono", "Noto Sans CJK JP"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            installed_fallbacks(&installed),
+            vec![
+                "Noto Sans CJK JP".to_string(),
+                "Droid Sans Fallback".to_string()
+            ]
+        );
+        assert!(installed_fallbacks(&[]).is_empty());
+    }
 
     #[test]
     fn d253_note_fonts_resolve_to_installed_families() {

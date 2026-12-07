@@ -208,6 +208,16 @@ pub const ICONS: &[Icon] = &[
         glyph: "\u{2611}",
     },
     Icon {
+        name: "info",
+        path: "M 8 2 C 11.3 2 14 4.7 14 8 C 14 11.3 11.3 14 8 14 C 4.7 14 2 11.3 2 8 C 2 4.7 4.7 2 8 2 Z M 8 7.5 V 11 M 8 5 V 5.2",
+        glyph: "\u{2139}",
+    },
+    Icon {
+        name: "warning",
+        path: "M 8 2 L 14.5 13.5 H 1.5 Z M 8 6.5 V 9.5 M 8 11.5 V 11.7",
+        glyph: "!",
+    },
+    Icon {
         name: "quote",
         path: "M 4 4 H 8 V 8 H 4 Z M 9 4 H 13 V 8 H 9 Z M 4 12 H 13",
         glyph: "\u{201c}",

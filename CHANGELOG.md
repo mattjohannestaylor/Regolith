@@ -6,6 +6,64 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D259 (plan Phase 8, tickets ED-1…ED-8): live-preview fixes.
+  - **ED-1 Properties card**: YAML frontmatter at the top of a note draws as one card (surface fill,
+    1 px border, padding 8) with a chevron and "PROPERTIES"; collapsed (the default) it shows the
+    first three keys (`title · aliases · tags`, then `+N`), open it shows one `key  value` line per
+    property (key muted at a 120 px column, lists joined with `, `). The state rides the host's
+    callout fold store under the key `properties`, so it is kept per note like a callout's. A click
+    on the card seats the caret in the frontmatter, which reveals the raw YAML (logged once as
+    `editor   properties revealed`). Nothing is serialized back: the card is a view of the text (P2).
+    A loaded note parks its caret past the frontmatter (the existing passive-parking rule), and the
+    window no longer re-applies a stored selection that is only the default `0..0` (both the reload
+    and the saved-layout paths), or every note would open with its YAML revealed.
+  - **ED-2**: `[[target|alias]]` shows only the alias with the caret outside it.
+  - **ED-3 Unresolved links**: a wiki link whose page names no file draws muted with a 1 px dashed
+    underline (GPUI's dashed border) and a tooltip on hover. The editor asks the host through the new
+    `SyntaxStyle::link_exists`; the window answers in memory from the vault's link candidates
+    (new `Vault::link_candidates` / `Session::link_candidates`, the list `resolve_link` already
+    reads), taken again when the file list changes, and restyles every editor then.
+    **Deviation**: the plan's tooltip says "Not created yet — click to create", but a click on such a
+    link only reports "No note matches the link …" and the plan keeps click behaviour unchanged; the
+    tooltip says "Not created yet" so it promises nothing the app does not do.
+  - **ED-4 Callouts**: Obsidian's types in any case, in five colour groups (info, success, warning,
+    error, muted; an unknown type is muted) taken from the palette's `info`/`success`/`warning`/
+    `error`/`muted`. The callout is a tinted box (8 % of its colour) with a 3 px bar; the title line
+    shows a 16-grid icon per group (new `info` and `warning` icons, served to the editor from
+    `icons.rs`), then the title in semibold at body size, or the type capitalized when there is no
+    title; a foldable callout's chevron sits at the box's right edge. The editor reports
+    `editor   callout rendered <type>` the first time it draws one, asserted by the callouts XTEST.
+    **Spec change**: the engine's unit tests asserted that `[!note]` (lower case) and `[!NOTEXT]` are
+    not callouts — GitHub's rule. The project's own acceptance tests (`md-syntax`) already treat
+    `[!note]` as a callout and the plan maps unknown types to muted, so those assertions now say so.
+  - **ED-5 Chart and HTML text**: diagnosed — the chart named `sans-serif` and the HTML layout
+    `Inter, sans-serif`; GPUI's SVG font database resolves neither here (fontconfig gives it no
+    generic families, Inter is not installed), so both fell back to the first face it lists
+    (Comfortaa), whose widths are not Inter's: words of different runs collided ("HTMLblock"). Both
+    now name `CommitMono`, which `bundled.rs` already serves to that database. The HTML layout
+    measures CommitMono's fixed 0.56 em (one em for a wide character), as the PDF writer already did,
+    replacing D125's Inter metrics for layout (`glyph_em` and its tests remain; the Inter files are
+    still packaged — cleanup belongs to Phase 11). Words of one style on a line are now one text
+    operation that carries its spaces (`xml:space="preserve"`); at a style boundary the space goes to
+    the side without an underline. New `req_blocks_html_1_run_boundary_keeps_spaces`; three layout
+    unit tests that assumed one operation per word now check the same rules on runs (exact run texts
+    and positions, `1.` starting its run, the cap reached with one word per line).
+  - **ED-6 CJK colours**: the font stacks in `fonts.rs` were never applied. The window's, the
+    picker's and the note body's text styles now carry GPUI font fallbacks: the installed families of
+    `CJK_FALLBACKS` (Noto Sans CJK JP first). Kana and kanji now draw in the text colour alike
+    (measured: the same peak colour as Latin text). Seen, not changed: the installed Noto Sans CJK is
+    the variable font and draws thin.
+  - **ED-7**: autolink `<https://…>` hides its angle brackets with the caret outside. The drag handle
+    already shows only over its block (the fade is not added). **Deviation**: the heading fold
+    triangle stays after the heading text, shown on hover and when folded; the plan's place (16 px
+    left of the first glyph) is where the block drag handle is drawn.
+  - **ED-8**: no change needed — the headless capture of `Welcome.md` already draws the `[TOC]`.
+  - **Harness**: a `move:` step (the pointer only, no press) for hovers; scenario `properties-card`
+    and its Rust test; `tree.welcome` measured again (it opened "Spaces in a name.md"); the callout
+    refocus click (it pressed the footnote button). `panel-controls` asserted that its Backlinks row
+    opens Welcome.md, which only held because that stale anchor opened "Spaces in a name"; the step
+    now says so (`tree.spaces`, `open-spaces`) and the assertion is unchanged.
+
 - Fixed (found by the real-window sweep after D255–D258):
   - **`.regolith` in the file tree**: a watcher event for the app's own folder itself (not a file
     inside it) added `.regolith` as a folder row. The window's watcher handler now drops the folder

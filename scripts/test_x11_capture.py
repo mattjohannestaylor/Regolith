@@ -133,8 +133,16 @@ class X11CaptureTests(unittest.TestCase):
                             "waitlog",
                             "waitwin",
                             "write",
+                            "move",
                         },
                     )
+
+    def test_move_is_a_hover_with_no_press(self):
+        # D259: `move` names a point like a click does, and the runner only moves the pointer there.
+        self.assertEqual(x.parse_action("move:10,20=hover"), ("move", "hover", 10, 20))
+        self.assertEqual(
+            x.parse_action("move:@tb.bold=hover-bold"), ("move", "hover-bold", 120, 84)
+        )
 
     def test_batch_output_directories_match_the_single_run_layout(self):
         base = "/workspace/tmp/Logs/run/x11-screenshots"

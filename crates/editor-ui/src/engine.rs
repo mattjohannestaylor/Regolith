@@ -20,11 +20,11 @@ pub fn syntax_style(p: &EditorPalette, mono_family: &str) -> SyntaxStyle {
         link: hsla(p.link),
         tag: hsla(p.accent),
         quote: hsla(p.muted),
-        alert_note: hsla(p.accent),
-        alert_tip: hsla(p.accent),
-        alert_important: hsla(p.accent),
-        alert_warning: hsla(p.error),
-        alert_caution: hsla(p.error),
+        alert_info: hsla(p.info),
+        alert_success: hsla(p.success),
+        alert_warning: hsla(p.warning),
+        alert_error: hsla(p.error),
+        alert_muted: hsla(p.muted),
         alert_icons: None,
         rule: hsla(p.border),
         mark_bg: hsla(p.surface),
@@ -39,5 +39,6 @@ pub fn syntax_style(p: &EditorPalette, mono_family: &str) -> SyntaxStyle {
         block_label: None,
         block_label_gen: 0,
         block_ref_count: None,
+        link_exists: None,
     }
 }

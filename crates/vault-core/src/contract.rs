@@ -381,6 +381,11 @@ pub trait Vault {
     /// Resolve a link as written in `from` (REQ-LNK-1). Delegates to [`resolve_link_among`].
     fn resolve_link(&self, from: &VaultPath, link: &LinkRef) -> Resolution;
 
+    /// Every file a link can resolve to, with each note's frontmatter aliases: the list
+    /// [`Vault::resolve_link`] reads. A caller that resolves many links (the editor's unresolved-link
+    /// styling, D259) takes it once and uses [`resolve_link_among`] in memory.
+    fn link_candidates(&self) -> Result<Vec<LinkCandidate>, VaultError>;
+
     /// Links in `path`, resolved.
     fn links_from(&self, path: &VaultPath) -> Result<Vec<LinkRecord>, VaultError>;
 

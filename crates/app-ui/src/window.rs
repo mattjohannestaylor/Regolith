@@ -321,9 +321,13 @@ impl RootView {
                 border: palette.border,
                 link: palette.link,
                 error: palette.error,
+                success: palette.success,
+                warning: palette.warning,
+                info: palette.info,
             },
             "monospace",
         );
+        let style = with_callout_icons(style);
         let theme_id = theme.id.clone();
         self.dark = true;
         self.palette = palette;
@@ -503,6 +507,8 @@ struct RootView {
     /// D253: the `fonts.prose` setting, and the family the note text is drawn in for it.
     prose_font: String,
     prose_family: SharedString,
+    /// ED-6: installed CJK families after CommitMono, for the whole window (None when none is installed).
+    font_fallbacks: Option<gpui::FontFallbacks>,
     /// The Custom… note-font box in Settings, while it is shown.
     prose_font_input: Option<Entity<TextBox>>,
     /// Custom… is chosen in Settings (the box shows even before anything was applied).
@@ -569,6 +575,9 @@ struct RootView {
     /// The file tree is rebuilt only when the file list or the tree state changes, never on every
     /// frame (D188). The version guards against the list being replaced with a different vault.
     files_version: u64,
+    /// The vault's link candidates (D259, ED-3), and the file-list version they were taken at.
+    link_candidates: Rc<RefCell<Vec<regolith_markdown_vault_core::LinkCandidate>>>,
+    link_candidates_version: Option<u64>,
     tree_rows_cache: Option<(u64, FileTreeState, Arc<Vec<crate::filetree::TreeRow>>)>,
     /// The sidebar's own scroll handle: it lets `render` draw only the rows in the viewport (D188).
     tree_scroll: ScrollHandle,
@@ -778,7 +787,10 @@ impl RootView {
                 ed.set_a11y_provider(provider);
             }
             ed.set_text(editor_text, cx);
-            if let Some((anchor, head)) = selection {
+            // A selection still at the very start is the default, not a place the user chose:
+            // keep where `set_text` parked the caret (past the frontmatter, so the properties
+            // card shows closed, ED-1).
+            if let Some((anchor, head)) = selection.filter(|s| *s != (0, 0)) {
                 ed.set_selection(anchor, head, cx);
             }
         });
@@ -989,6 +1001,45 @@ impl RootView {
                 ev.position.y.as_f32()
             ),
         );
+    }
+
+    /// Take the vault's link candidates again when the file list changed, and restyle every editor so
+    /// a link to a note that now exists (or no longer does) redraws (ED-3, D259).
+    fn refresh_link_candidates(&mut self, cx: &mut Context<Self>) {
+        if self.link_candidates_version == Some(self.files_version) || self.session_id.is_none() {
+            return;
+        }
+        self.link_candidates_version = Some(self.files_version);
+        let list = self
+            .with_session(|s| s.link_candidates())
+            .unwrap_or_default();
+        *self.link_candidates.borrow_mut() = list;
+        let candidates = self.link_candidates.clone();
+        let from = VaultPath::new("index.md").ok();
+        self.markdown_style.link_exists = Some(Rc::new(move |page: &str| {
+            let Some(from) = from.as_ref() else {
+                return true;
+            };
+            let scanned = regolith_markdown_syntax::scan(&format!("[[{page}]]"));
+            let Some(link) = scanned.links.first() else {
+                return true;
+            };
+            !matches!(
+                regolith_markdown_vault_core::resolve_link_among(from, link, &candidates.borrow()),
+                Resolution::Unresolved
+            )
+        }));
+        self.markdown_style.block_label_gen = self.markdown_style.block_label_gen.wrapping_add(1);
+        let styled = self.editor_mode != regolith_markdown_editor_core::EditorMode::Source;
+        if styled {
+            let style = self.markdown_style.clone();
+            for tab in self.tabs.tabs() {
+                let style = style.clone();
+                tab.payload
+                    .editor
+                    .update(cx, |ed, cx| ed.set_markdown_style(style, cx));
+            }
+        }
     }
 
     fn refresh_files(&mut self) {
@@ -1273,6 +1324,7 @@ impl RootView {
                     EditorEvent::UndoRequested => this.host_undo_redo(&source, false, cx),
                     EditorEvent::RedoRequested => this.host_undo_redo(&source, true, cx),
                     EditorEvent::OpenWikiLink(target) => this.follow_wiki_link(target.as_ref(), cx),
+                    EditorEvent::Rendered(fact) => this.log.event("editor", fact.as_ref()),
                     EditorEvent::OpenLink(url) => {
                         // D184: this offline app never hands a web address to a browser or mail client.
                         // Every other link is a path to a Markdown file: inside this vault it opens normally,
@@ -1877,6 +1929,22 @@ impl RootView {
     }
 }
 
+/// The callout title icons (ED-4, D259), served by [`crate::bundled::BundledAssets`] from `icons.rs`.
+fn with_callout_icons(
+    mut style: regolith_markdown_editor_engine::SyntaxStyle,
+) -> regolith_markdown_editor_engine::SyntaxStyle {
+    let path =
+        |name: &str| SharedString::from(format!("{}{name}.svg", crate::bundled::ICON_PREFIX));
+    style.alert_icons = Some(regolith_markdown_editor_engine::AlertIcons {
+        info: path("info"),
+        success: path("check"),
+        warning: path("warning"),
+        error: path("close"),
+        muted: path("quote"),
+    });
+    style
+}
+
 fn event_name(event: &EditorEvent) -> &'static str {
     match event {
         EditorEvent::Changed => "Changed",
@@ -1932,9 +2000,13 @@ impl RootView {
                 border: palette.border,
                 link: palette.link,
                 error: palette.error,
+                success: palette.success,
+                warning: palette.warning,
+                info: palette.info,
             },
             "monospace",
         );
+        let style = with_callout_icons(style);
         let markdown_style = style;
 
         // The editor asks for block views while it lays out; the first request queues the drawing and
@@ -1969,6 +2041,10 @@ impl RootView {
             picker: None,
             prose_font: String::new(),
             prose_family: crate::fonts::BUNDLED_FONT_FAMILY.into(),
+            font_fallbacks: {
+                let found = crate::fonts::installed_fallbacks(&cx.text_system().all_font_names());
+                (!found.is_empty()).then(|| gpui::FontFallbacks::from_fonts(found))
+            },
             prose_font_input: None,
             prose_font_custom: false,
             pdf: None,
@@ -2031,6 +2107,8 @@ impl RootView {
             files: Vec::new(),
             tree: FileTreeState::default(),
             files_version: 0,
+            link_candidates: Rc::new(RefCell::new(Vec::new())),
+            link_candidates_version: None,
             tree_rows_cache: None,
             tree_scroll: ScrollHandle::new(),
             layout_save_seq: 0,
@@ -5193,9 +5271,13 @@ impl RootView {
         };
         if let Some(sel) = saved.selections.first() {
             let (anchor, head) = map.selection_to_editor(sel);
-            self.editor()
-                .update(cx, |ed, cx| ed.set_selection(anchor, head, cx));
-            self.with_session(|s| s.set_view_selections(view, saved.selections.clone()));
+            // The very start is the default, not a chosen place: keep the caret `set_text` parked
+            // past the frontmatter (ED-1).
+            if (anchor, head) != (0, 0) {
+                self.editor()
+                    .update(cx, |ed, cx| ed.set_selection(anchor, head, cx));
+                self.with_session(|s| s.set_view_selections(view, saved.selections.clone()));
+            }
         }
         self.scroll().set_offset(point(px(0.), px(-saved.scroll)));
         Some(id)

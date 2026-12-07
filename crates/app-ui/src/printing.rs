@@ -177,7 +177,9 @@ pub fn html_ops(layout: &HtmlLayout) -> Vec<PdfOp> {
                 strike,
             } => {
                 let color = rgb(*color);
-                let glyph = if *face == Face::Mono { 0.6 } else { GLYPH };
+                // Every face is CommitMono now (ED-5), monospace included.
+                let _ = face;
+                let glyph = GLYPH;
                 let width = text.chars().count() as f32 * size * glyph;
                 out.push(PdfOp::Text {
                     x: *x,

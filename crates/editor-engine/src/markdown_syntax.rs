@@ -38,12 +38,12 @@ pub struct SyntaxStyle {
     pub tag: Hsla,
     /// Blockquote text + left-border color (a muted tone).
     pub quote: Hsla,
-    /// GitHub-style alert (`> [!NOTE]` …) border + marker colors, per kind.
-    pub alert_note: Hsla,
-    pub alert_tip: Hsla,
-    pub alert_important: Hsla,
+    /// Callout (`> [!note]` …) bar, fill and title colors, per colour group (D259, ED-4).
+    pub alert_info: Hsla,
+    pub alert_success: Hsla,
     pub alert_warning: Hsla,
-    pub alert_caution: Hsla,
+    pub alert_error: Hsla,
+    pub alert_muted: Hsla,
     /// SVG asset paths for the alert title icons, resolved through the host's
     /// `AssetSource`. `None` (the default host choice) paints the bold label
     /// alone, keeping the crate asset-free.
@@ -65,6 +65,11 @@ pub struct SyntaxStyle {
     /// emits `OpenWikiLink("refs:^id")` for the host to list the referencers).
     /// Count changes ride `block_label_gen` for cache re-keying.
     pub block_ref_count: Option<BlockRefCountFn>,
+    /// Whether a wiki link's page part (the text before any `#` or `|`) names a
+    /// file of the vault. `false` draws the link muted with a dashed underline
+    /// (ED-3, D259). `None` treats every link as resolved. Answer changes ride
+    /// `block_label_gen` for cache re-keying.
+    pub link_exists: Option<LinkExistsFn>,
     /// Popover/menu surface background (e.g. the right-click table menu).
     pub popover_bg: Hsla,
     /// Popover/menu border.
@@ -95,6 +100,7 @@ impl Style {
         self.strike |= base.strike;
         self.underline |= base.underline;
         self.mono |= base.mono;
+        self.unresolved |= base.unresolved;
         if self.color.is_none() {
             self.color = base.color;
         }
@@ -108,6 +114,9 @@ impl Style {
 /// Maps a property key to an icon asset path the host serves, or `None` for no
 /// icon. Host-provided so the crate makes no assumption about which assets exist.
 pub type PropertyIconFn = std::rc::Rc<dyn Fn(&str) -> Option<gpui::SharedString>>;
+
+/// Whether a wiki link's page target names a file of the vault.
+pub type LinkExistsFn = std::rc::Rc<dyn Fn(&str) -> bool>;
 
 /// Maps a block id to how many pages reference it (0 = no badge).
 pub type BlockRefCountFn = std::rc::Rc<dyn Fn(&str) -> usize>;
@@ -139,6 +148,9 @@ struct Style {
     /// shows ` → `): every replacement byte maps back to the span's start, so
     /// the display↔source maps stay consistent. `None` = plain removal.
     replace: Option<SharedString>,
+    /// A wiki link whose target names no file (ED-3): drawn muted, with a dashed
+    /// underline painted by the element.
+    unresolved: bool,
 }
 
 struct Span {
@@ -619,6 +631,15 @@ fn scan_line(text: &str, start: usize, end: usize, st: &SyntaxStyle, out: &mut V
         // the paint draws a bold colored label in its place (LineMark::Alert).
         if let Some((_, mlen, _)) = alert_prefix(&text[p..end]) {
             p += mlen;
+            marker(out, start..p, st.marker);
+            // ED-4 (D259): the title after the marker reads as a title, at body size.
+            let mut next_id = 1u16;
+            let title = Style {
+                bold: true,
+                ..Default::default()
+            };
+            scan_styled_body(text, p, end, st, out, title, 0, &mut next_id);
+            return;
         }
         marker(out, start..p, st.marker);
         i = p;
@@ -969,8 +990,10 @@ fn scan_inline(
             && let Some(close) = find2(b, i + 2, end, b']', b']')
         {
             marker(out, i..i + 2, st.marker);
+            let unresolved = !link_target_exists(st, &text[i + 2..close]);
             let link = Style {
-                color: Some(st.link),
+                color: Some(if unresolved { st.marker } else { st.link }),
+                unresolved,
                 ..Default::default()
             }
             .over(base);
@@ -1005,7 +1028,18 @@ fn scan_inline(
                     .and_then(|f| f(&inner[..a], &inner[a + 2..target_end])),
                 _ => None,
             };
+            // ED-2 (D259): `[[target|alias]]` shows only the alias. `target|` is
+            // hidden with the brackets and comes back with them on caret.
+            let alias = inner
+                .find('|')
+                .filter(|&p| p + 1 < inner.len())
+                .map(|p| i + 2 + p);
             match (resolved, anchor) {
+                _ if alias.is_some() => {
+                    let bar = alias.unwrap_or(i + 1);
+                    marker(out, i + 2..bar + 1, st.marker);
+                    push(out, bar + 1..close, link);
+                }
                 (Some(label), _) => {
                     out.push(Span {
                         range: i + 2..close,
@@ -1127,6 +1161,28 @@ fn scan_inline(
             i = close + close_len;
             continue;
         }
+        // Autolink `<https://…>` (ED-7, D259): the angle brackets are markers,
+        // hidden with the caret outside like any other; the URL is a link.
+        if c == b'<'
+            && !is_backslash_escaped(b, i)
+            && (b[i + 1..end].starts_with(b"http://") || b[i + 1..end].starts_with(b"https://"))
+            && let Some(gt) = find1(b, i + 1, end, b'>')
+            && !text[i + 1..gt].contains(char::is_whitespace)
+        {
+            marker(out, i..i + 1, st.marker);
+            push(
+                out,
+                i + 1..gt,
+                Style {
+                    color: Some(st.link),
+                    ..Default::default()
+                }
+                .over(base),
+            );
+            marker(out, gt..gt + 1, st.marker);
+            i = gt + 1;
+            continue;
+        }
         // Bare URL: colored like a link (it clicks like one — see the shared
         // `links()` grammar; `url_end` keeps styling and hit-tests identical).
         // Compare BYTES: `i` walks bytes, so a str slice here would panic
@@ -1171,6 +1227,14 @@ fn scan_inline(
         }
         i += 1;
     }
+}
+
+/// Whether the page part of a wiki link's inner text (`Page#anchor|alias`) names a
+/// file, by the host's `link_exists`. A link inside the same note (`#Heading`,
+/// `#^id`) and a style with no resolver count as resolved.
+pub(crate) fn link_target_exists(st: &SyntaxStyle, inner: &str) -> bool {
+    let page = inner.split(['|', '#']).next().unwrap_or("").trim();
+    page.is_empty() || st.link_exists.as_ref().is_none_or(|f| f(page))
 }
 
 fn push(out: &mut Vec<Span>, range: Range<usize>, style: Style) {
@@ -1367,22 +1431,22 @@ pub(crate) use crate::syntax::{AlertKind, alert_prefix};
 /// Per-kind SVG asset paths for the alert title icons.
 #[derive(Clone)]
 pub struct AlertIcons {
-    pub note: SharedString,
-    pub tip: SharedString,
-    pub important: SharedString,
+    pub info: SharedString,
+    pub success: SharedString,
     pub warning: SharedString,
-    pub caution: SharedString,
+    pub error: SharedString,
+    pub muted: SharedString,
 }
 
 impl AlertIcons {
     /// The icon path for one alert kind.
     pub(crate) fn get(&self, kind: AlertKind) -> SharedString {
         match kind {
-            AlertKind::Note => self.note.clone(),
-            AlertKind::Tip => self.tip.clone(),
-            AlertKind::Important => self.important.clone(),
+            AlertKind::Info => self.info.clone(),
+            AlertKind::Success => self.success.clone(),
             AlertKind::Warning => self.warning.clone(),
-            AlertKind::Caution => self.caution.clone(),
+            AlertKind::Error => self.error.clone(),
+            AlertKind::Muted => self.muted.clone(),
         }
     }
 }
@@ -1391,11 +1455,11 @@ impl SyntaxStyle {
     /// The themed color for one alert kind.
     pub(crate) fn alert_color(&self, kind: AlertKind) -> Hsla {
         match kind {
-            AlertKind::Note => self.alert_note,
-            AlertKind::Tip => self.alert_tip,
-            AlertKind::Important => self.alert_important,
+            AlertKind::Info => self.alert_info,
+            AlertKind::Success => self.alert_success,
             AlertKind::Warning => self.alert_warning,
-            AlertKind::Caution => self.alert_caution,
+            AlertKind::Error => self.alert_error,
+            AlertKind::Muted => self.alert_muted,
         }
     }
 }
@@ -2179,6 +2243,99 @@ pub(crate) fn property_regions(content: &str) -> Vec<Range<usize>> {
     out
 }
 
+/// The YAML frontmatter block at the very top of a note (`---` on line 0 up to the
+/// next `---` or `...` line), as a line range that includes both fences. `None` when
+/// the note has no closed frontmatter (ED-1, D259).
+pub(crate) fn frontmatter_lines(content: &str) -> Option<Range<usize>> {
+    let mut lines = content.split('\n');
+    if lines.next()?.trim_end() != "---" {
+        return None;
+    }
+    for (i, line) in lines.enumerate() {
+        let t = line.trim_end();
+        if t == "---" || t == "..." {
+            return Some(0..i + 2);
+        }
+    }
+    None
+}
+
+/// The properties a frontmatter block shows on its card: each top-level `key: value`
+/// line, in order, with the value as display text. A flow list `[a, b]` and a block
+/// list (`- a` lines under an empty value) both read `a, b`; quotes are dropped. This
+/// is a view of the text only: nothing is written back (P2).
+pub(crate) fn frontmatter_entries(lines: &[&str]) -> Vec<(String, String)> {
+    let unquote = |v: &str| -> String {
+        let v = v.trim();
+        let b = v.as_bytes();
+        if v.len() >= 2
+            && ((b[0] == b'"' && b[v.len() - 1] == b'"')
+                || (b[0] == b'\'' && b[v.len() - 1] == b'\''))
+        {
+            v[1..v.len() - 1].to_string()
+        } else {
+            v.to_string()
+        }
+    };
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut list_for: Option<usize> = None;
+    for line in lines {
+        if line.trim().is_empty() || line.trim_start().starts_with('#') {
+            continue;
+        }
+        let indented = line.starts_with(' ') || line.starts_with('\t');
+        if indented {
+            // A `- item` under a key whose value was empty.
+            if let (Some(k), Some(item)) = (list_for, line.trim_start().strip_prefix("- ")) {
+                let value = &mut out[k].1;
+                if !value.is_empty() {
+                    value.push_str(", ");
+                }
+                value.push_str(&unquote(item));
+            }
+            continue;
+        }
+        list_for = None;
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let key = key.trim();
+        if key.is_empty() {
+            continue;
+        }
+        let value = value.trim();
+        let shown = match value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+            Some(items) => items
+                .split(',')
+                .map(unquote)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(", "),
+            None => unquote(value),
+        };
+        if value.is_empty() {
+            list_for = Some(out.len());
+        }
+        out.push((key.to_string(), shown));
+    }
+    out
+}
+
+/// The collapsed card's one-line summary: the first three keys joined by ` · `,
+/// then `+N` for the rest.
+pub(crate) fn frontmatter_summary(entries: &[(String, String)]) -> String {
+    let mut s = entries
+        .iter()
+        .take(3)
+        .map(|(k, _)| k.as_str())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    if entries.len() > 3 {
+        s.push_str(&format!(" +{}", entries.len() - 3));
+    }
+    s
+}
+
 /// Split a `| a | b |` row into trimmed cell strings (the bounding pipes drop the
 /// empty leading/trailing cells they'd otherwise create).
 pub(crate) fn table_cells(line: &str) -> Vec<&str> {
@@ -2799,17 +2956,18 @@ mod tests {
             block_label: None,
             block_label_gen: 0,
             block_ref_count: None,
+            link_exists: None,
             marker: c,
             code: c,
             code_bg: c,
             link: c,
             tag: c,
             quote: c,
-            alert_note: c,
-            alert_tip: c,
-            alert_important: c,
+            alert_info: c,
+            alert_success: c,
             alert_warning: c,
-            alert_caution: c,
+            alert_error: c,
+            alert_muted: c,
             alert_icons: None,
             rule: c,
             mark_bg: c,
@@ -2873,6 +3031,115 @@ mod tests {
         let (disp, _, map) = hidden_runs("plain text", &font, c, &[], None, 0, 0, false, &st);
         assert_eq!(disp, "plain text");
         assert_eq!(map, (0..=10).collect::<Vec<_>>());
+    }
+
+    /// The text left on screen once `line`'s hidden markers are removed (caret elsewhere).
+    fn visible(line: &str) -> String {
+        let st = test_style();
+        let mut hidden = vec![false; line.len()];
+        for sp in scan(line, &st) {
+            if sp.style.hide {
+                for h in &mut hidden[sp.range] {
+                    *h = true;
+                }
+            }
+        }
+        line.char_indices()
+            .filter(|(i, _)| !hidden[*i])
+            .map(|(_, c)| c)
+            .collect()
+    }
+
+    #[test]
+    fn unresolved_wiki_links_are_flagged_and_muted() {
+        let mut st = test_style();
+        st.link_exists = Some(std::rc::Rc::new(|page: &str| page == "Meeting notes"));
+        let flagged = |line: &str| -> Vec<(String, bool)> {
+            scan(line, &st)
+                .into_iter()
+                .filter(|sp| !sp.style.hide)
+                .map(|sp| (line[sp.range].to_string(), sp.style.unresolved))
+                .collect()
+        };
+        assert_eq!(
+            flagged("[[Meeting notes]]"),
+            vec![("Meeting notes".into(), false)]
+        );
+        assert_eq!(
+            flagged("[[Does not exist yet]]"),
+            vec![("Does not exist yet".into(), true)]
+        );
+        // The alias and the anchor follow the page part.
+        assert_eq!(flagged("[[Nowhere|go]]"), vec![("go".into(), true)]);
+        assert!(flagged("[[#Same note]]").iter().all(|(_, u)| !u));
+        let spans = scan("[[Nowhere]]", &st);
+        let body = spans
+            .iter()
+            .find(|sp| !sp.style.hide)
+            .expect("the link text");
+        assert_eq!(body.style.color, Some(st.marker));
+    }
+
+    #[test]
+    fn frontmatter_is_the_fenced_block_at_the_top() {
+        let note = "---\ntitle: Welcome\naliases: [Home, \"Start here\"]\ntags:\n  - demo\n  - a\n---\n# Welcome\n";
+        assert_eq!(frontmatter_lines(note), Some(0..7));
+        assert_eq!(frontmatter_lines("# No front\n---\nx\n---\n"), None);
+        assert_eq!(frontmatter_lines("---\nunclosed: yes\n"), None);
+        let lines: Vec<&str> = note.split('\n').collect();
+        let entries = frontmatter_entries(&lines[1..6]);
+        assert_eq!(
+            entries,
+            vec![
+                ("title".to_string(), "Welcome".to_string()),
+                ("aliases".to_string(), "Home, Start here".to_string()),
+                ("tags".to_string(), "demo, a".to_string()),
+            ]
+        );
+        assert_eq!(frontmatter_summary(&entries), "title · aliases · tags");
+        let more = [entries.clone(), entries].concat();
+        assert_eq!(frontmatter_summary(&more), "title · aliases · tags +3");
+    }
+
+    #[test]
+    fn a_callout_title_is_bold_and_its_marker_hidden() {
+        let st = test_style();
+        let line = "> [!NOTE]+ A **callout** title";
+        let spans = scan(line, &st);
+        assert_eq!(visible(line), "A callout title");
+        for sp in spans.iter().filter(|sp| !sp.style.hide) {
+            assert!(sp.style.bold, "{:?} is not bold", &line[sp.range.clone()]);
+        }
+        // Every visible byte of the title is covered by a styled span.
+        let covered: usize = spans
+            .iter()
+            .filter(|sp| !sp.style.hide)
+            .map(|sp| sp.range.len())
+            .sum();
+        assert_eq!(covered, "A callout title".len());
+    }
+
+    #[test]
+    fn autolinks_hide_their_angle_brackets() {
+        assert_eq!(
+            visible("A web link: <https://example.com>."),
+            "A web link: https://example.com."
+        );
+        // Not an autolink: a space inside, or no scheme.
+        assert_eq!(visible("<https://a b>"), "<https://a b>");
+        assert_eq!(visible("a <b> c"), "a <b> c");
+    }
+
+    #[test]
+    fn alias_wiki_links_show_only_the_alias() {
+        assert_eq!(visible("[[Meeting notes|the meeting]]"), "the meeting");
+        assert_eq!(
+            visible("see [[notes/Meeting notes|the meeting]]."),
+            "see the meeting."
+        );
+        // No alias, or an empty one: the target stays.
+        assert_eq!(visible("[[Meeting notes]]"), "Meeting notes");
+        assert_eq!(visible("[[Meeting notes|]]"), "Meeting notes|");
     }
 
     #[test]
@@ -2975,11 +3242,14 @@ mod tests {
 
     #[test]
     fn alert_kinds_detected() {
-        assert_eq!(alert_kind("[!NOTE]"), Some(AlertKind::Note));
-        assert_eq!(alert_kind(" [!CAUTION] "), Some(AlertKind::Caution));
+        assert_eq!(alert_kind("[!NOTE]"), Some(AlertKind::Info));
+        assert_eq!(alert_kind(" [!CAUTION] "), Some(AlertKind::Warning));
         // Lenient form: body text on the marker line.
-        assert_eq!(alert_kind("[!NOTE] text after"), Some(AlertKind::Note));
-        for s in ["[!note]", "[!NOTEXT]", "note", ""] {
+        assert_eq!(alert_kind("[!NOTE] text after"), Some(AlertKind::Info));
+        // D259 (ED-4): any case, and unknown types are muted callouts.
+        assert_eq!(alert_kind("[!note]"), Some(AlertKind::Info));
+        assert_eq!(alert_kind("[!NOTEXT]"), Some(AlertKind::Muted));
+        for s in ["note", "", "[!]", "[note]"] {
             assert_eq!(alert_kind(s), None, "{s:?}");
         }
     }

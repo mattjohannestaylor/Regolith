@@ -6,90 +6,122 @@
 //! share *what counts as a construct and what's its payload*; each keeps its
 //! own rendering. Everything here is engine-neutral and gpui-free.
 
-/// The five GitHub alert kinds (`> [!NOTE]` …).
+/// A callout's colour group (D259, ED-4). Every Obsidian type maps to one;
+/// an unknown type is `Muted`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AlertKind {
-    Note,
-    Tip,
-    Important,
+    /// `note`, `info`, `abstract`, `summary`, `tldr`, `todo`.
+    Info,
+    /// `tip`, `hint`, `important`, `success`, `check`, `done`.
+    Success,
+    /// `warning`, `caution`, `attention`, `question`, `help`, `faq`.
     Warning,
-    Caution,
+    /// `danger`, `error`, `bug`, `failure`, `fail`, `missing`.
+    Error,
+    /// `quote`, `cite`, `example`, and any other type.
+    Muted,
 }
 
-/// `(kind, marker text)` for each alert, in matching order.
-pub const ALERT_MARKERS: [(AlertKind, &str); 5] = [
-    (AlertKind::Note, "[!NOTE]"),
-    (AlertKind::Tip, "[!TIP]"),
-    (AlertKind::Important, "[!IMPORTANT]"),
-    (AlertKind::Warning, "[!WARNING]"),
-    (AlertKind::Caution, "[!CAUTION]"),
-];
-
 impl AlertKind {
-    /// The title rendered in place of the marker ("Note", "Tip", …).
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Note => "Note",
-            Self::Tip => "Tip",
-            Self::Important => "Important",
-            Self::Warning => "Warning",
-            Self::Caution => "Caution",
+    /// The colour group of a callout type, matched without regard to case.
+    pub fn of_type(kind: &str) -> Self {
+        match kind.to_ascii_lowercase().as_str() {
+            "note" | "info" | "abstract" | "summary" | "tldr" | "todo" => Self::Info,
+            "tip" | "hint" | "important" | "success" | "check" | "done" => Self::Success,
+            "warning" | "caution" | "attention" | "question" | "help" | "faq" => Self::Warning,
+            "danger" | "error" | "bug" | "failure" | "fail" | "missing" => Self::Error,
+            _ => Self::Muted,
         }
     }
 }
 
-/// Match an alert marker at the start of a blockquote's text content: the
-/// marker must be uppercase and either alone on its first line (GitHub's
-/// form) or followed by a space and the body (`[!NOTE] like so` — the way
-/// people naturally type it). An Obsidian-style fold char directly after the
-/// `]` makes the callout foldable: `[!NOTE]-` = folded by default, `[!NOTE]+`
-/// = open (`None` = not foldable). Returns the kind, how many bytes to strip
-/// (marker, fold char, and the newline/space separator), and the fold state.
+/// `[!type]` at the start of `value`, plus an optional fold char: the type, the
+/// bytes consumed (marker and fold char) and the fold state. A type is one or
+/// more ASCII letters, digits, `-` or `_`, in any case (Obsidian's rule).
+fn callout_marker(value: &str) -> Option<(&str, usize, Option<bool>)> {
+    let rest = value.strip_prefix("[!")?;
+    let close = rest.find(']')?;
+    let kind = &rest[..close];
+    if kind.is_empty()
+        || !kind
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+    {
+        return None;
+    }
+    let after = &rest[close + 1..];
+    let (fold, flen) = match after.as_bytes().first() {
+        Some(b'-') => (Some(true), 1),
+        Some(b'+') => (Some(false), 1),
+        _ => (None, 0),
+    };
+    Some((kind, 2 + close + 1 + flen, fold))
+}
+
+/// Match a callout marker at the start of a blockquote's text content, either
+/// alone on its first line or followed by a space and a title (`[!note] Title`).
+/// An Obsidian-style fold char directly after the `]` makes the callout
+/// foldable: `-` = folded by default, `+` = open (`None` = not foldable).
+/// Returns the colour group, how many bytes to strip (marker, fold char, and the
+/// newline/space separator), and the fold state.
 pub fn alert_marker(value: &str) -> Option<(AlertKind, usize, Option<bool>)> {
-    for (kind, m) in ALERT_MARKERS {
-        if let Some(rest) = value.strip_prefix(m) {
-            let (fold, flen) = match rest.as_bytes().first() {
-                Some(b'-') => (Some(true), 1),
-                Some(b'+') => (Some(false), 1),
-                _ => (None, 0),
-            };
-            let rest = &rest[flen..];
-            if rest.is_empty() {
-                return Some((kind, m.len() + flen, fold));
-            }
-            if rest.starts_with('\n') || rest.starts_with(' ') {
-                return Some((kind, m.len() + flen + 1, fold));
-            }
-        }
+    let (kind, len, fold) = callout_marker(value)?;
+    let rest = &value[len..];
+    if rest.is_empty() {
+        return Some((AlertKind::of_type(kind), len, fold));
+    }
+    if rest.starts_with('\n') || rest.starts_with(' ') {
+        return Some((AlertKind::of_type(kind), len + 1, fold));
     }
     None
 }
 
 /// [`alert_marker`] for a single line's body (text after a blockquote's `>`
-/// prefix): tolerates leading spaces and returns the kind, the byte length
-/// consumed within `body` (spaces, marker, fold char, one separator space) —
-/// what a line-oriented editor hides before painting the label — and the fold
-/// state (`Some(true)` = folded).
+/// prefix): tolerates leading spaces and returns the colour group, the byte
+/// length consumed within `body` (spaces, marker, fold char, one separator
+/// space) — what a line-oriented editor hides before painting the title — and
+/// the fold state (`Some(true)` = folded).
 pub fn alert_prefix(body: &str) -> Option<(AlertKind, usize, Option<bool>)> {
     let trimmed = body.trim_start();
     let ws = body.len() - trimmed.len();
-    for (kind, m) in ALERT_MARKERS {
-        if let Some(rest) = trimmed.strip_prefix(m) {
-            let (fold, flen) = match rest.as_bytes().first() {
-                Some(b'-') => (Some(true), 1),
-                Some(b'+') => (Some(false), 1),
-                _ => (None, 0),
-            };
-            let rest = &rest[flen..];
-            if rest.is_empty() {
-                return Some((kind, ws + m.len() + flen, fold));
-            }
-            if rest.starts_with(' ') {
-                return Some((kind, ws + m.len() + flen + 1, fold));
-            }
-        }
+    let (kind, len, fold) = callout_marker(trimmed)?;
+    let rest = &trimmed[len..];
+    if rest.is_empty() {
+        return Some((AlertKind::of_type(kind), ws + len, fold));
+    }
+    if rest.starts_with(' ') {
+        return Some((AlertKind::of_type(kind), ws + len + 1, fold));
     }
     None
+}
+
+/// The title a callout's first line shows when it has no title text of its own:
+/// its type, capitalized (`[!faq]` → `Faq`). Interned, so a painted line can hold
+/// it by reference; past a few hundred distinct types the generic "Callout" is used.
+pub fn alert_type_label(body: &str) -> &'static str {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static NAMES: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+    let Some((kind, ..)) = callout_marker(body.trim_start()) else {
+        return "Callout";
+    };
+    let mut label = kind.to_ascii_lowercase();
+    if let Some(first) = label.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    let names = NAMES.get_or_init(|| Mutex::new(HashSet::new()));
+    let Ok(mut names) = names.lock() else {
+        return "Callout";
+    };
+    if let Some(&known) = names.get(label.as_str()) {
+        return known;
+    }
+    if names.len() >= 256 {
+        return "Callout";
+    }
+    let leaked: &'static str = Box::leak(label.into_boxed_str());
+    names.insert(leaked);
+    leaked
 }
 
 /// The fold char of the alert marker on `line` (a full source line, `>` prefix
@@ -1446,20 +1478,35 @@ mod tests {
     fn alert_recognition_both_forms() {
         assert!(matches!(
             alert_marker("[!NOTE]\nbody"),
-            Some((AlertKind::Note, 8, None))
+            Some((AlertKind::Info, 8, None))
         ));
         assert!(matches!(
             alert_marker("[!NOTE] inline"),
-            Some((AlertKind::Note, 8, None))
+            Some((AlertKind::Info, 8, None))
         ));
-        assert!(alert_marker("[!note] no").is_none());
-        assert!(alert_marker("[!NOTEXT]").is_none());
+        // D259 (ED-4): Obsidian's types, in any case; an unknown type is a muted callout.
+        assert!(matches!(
+            alert_marker("[!note] no"),
+            Some((AlertKind::Info, 8, None))
+        ));
+        assert!(matches!(
+            alert_marker("[!NOTEXT]"),
+            Some((AlertKind::Muted, 9, None))
+        ));
+        assert!(matches!(
+            alert_marker("[!bug]"),
+            Some((AlertKind::Error, 6, None))
+        ));
+        assert!(alert_marker("[!]").is_none());
+        assert!(alert_marker("[!two words]").is_none());
 
         assert!(matches!(
             alert_prefix("  [!TIP] x"),
-            Some((AlertKind::Tip, 9, None))
+            Some((AlertKind::Success, 9, None))
         ));
-        assert_eq!(AlertKind::Caution.label(), "Caution");
+        assert_eq!(AlertKind::of_type("Caution"), AlertKind::Warning);
+        assert_eq!(alert_type_label("[!faq]- Why"), "Faq");
+        assert_eq!(alert_type_label(" [!NOTE]"), "Note");
     }
 
     #[test]
@@ -1467,20 +1514,20 @@ mod tests {
         // `-` = folded, `+` = open; the strip consumes the fold char.
         assert!(matches!(
             alert_marker("[!NOTE]-\nbody"),
-            Some((AlertKind::Note, 9, Some(true)))
+            Some((AlertKind::Info, 9, Some(true)))
         ));
         assert!(matches!(
             alert_marker("[!NOTE]+ inline"),
-            Some((AlertKind::Note, 9, Some(false)))
+            Some((AlertKind::Info, 9, Some(false)))
         ));
         assert!(matches!(
             alert_prefix(" [!TIP]- x"),
-            Some((AlertKind::Tip, 9, Some(true)))
+            Some((AlertKind::Success, 9, Some(true)))
         ));
         // A `-` not directly after `]` is body text, not a fold marker.
         assert!(matches!(
             alert_marker("[!NOTE] - item"),
-            Some((AlertKind::Note, 8, None))
+            Some((AlertKind::Info, 8, None))
         ));
 
         // The fold char locates + flips within a full source line.

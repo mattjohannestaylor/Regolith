@@ -214,4 +214,8 @@ pub struct EditorPalette {
     pub link: u32,
     /// Errors and destructive actions.
     pub error: u32,
+    /// Callout colour groups (D259, ED-4).
+    pub success: u32,
+    pub warning: u32,
+    pub info: u32,
 }

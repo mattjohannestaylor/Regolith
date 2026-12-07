@@ -294,7 +294,7 @@ def anchor_point(spec: str) -> tuple[int, int]:
 def parse_action(action: str) -> tuple:
     """Parse `click:X,Y`, `clickright:X,Y`, `drag:X1,Y1,X2,Y2`, `wheel:X,Y,N`, `key:CHORD`,
     `type:TEXT`, `wait:SECONDS`, `waitlog:MARKER|TIMEOUT`, `waitwin:NAME|TIMEOUT`,
-    `write:PATH|TEXT`, and the D249 anchored forms `click:@NAME~DX,DY`, `drag:@A>@B` and
+    `write:PATH|TEXT`, `move:X,Y` (the pointer only, no press: a hover), and the D249 anchored forms `click:@NAME~DX,DY`, `drag:@A>@B` and
     `wheel:@NAME,N`.
 
     The part after the first colon is the name of the capture, so a scenario can give a
@@ -332,7 +332,7 @@ def parse_action(action: str) -> tuple:
     payload, sep, name = rest.partition("=")
     if not sep:
         name = action.replace(":", "-").replace(",", "-")
-    if verb in ("click", "clickright"):
+    if verb in ("click", "clickright", "move"):
         if payload.startswith("@"):
             x, y = anchor_point(payload)
         else:
@@ -696,7 +696,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "tab.other_pane": (330, 117),  # tab strip under the toolbar on a note (D257)
     "tab.tear_off.from": (330, 122),  # tab strip under the toolbar on a note (D257)
     "tab.tear_off.to": (700, 500),  # tear-off-tab drag end (drag 300,169,700,500)
-    "tree.welcome": (70, 412),  # tree row, note view (tree starts 52 px higher, D257)
+    "tree.spaces": (90, 414),  # "Spaces in a name.md" in the tree, note view
+    "tree.welcome": (70, 444),  # Welcome.md in the tree, note view (row 10 from y 144, 30 px pitch)
     "side.backlinks.row": (400, 110),  # list surface: first row / detail buttons under the title (D255/D257)
     "side.backlinks.open": (764, 167),  # list surface: first row / detail buttons under the title (D255/D257)
     "side.tasks.row": (400, 110),  # list surface: first row / detail buttons under the title (D255/D257)
@@ -878,7 +879,10 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "tree.readme": (60, 336),  # README.md in the tree on a non-note tab
     "trash.delete": (914, 167),  # list surface: first row / detail buttons under the title (D255/D257)
     "menurow.context.copy_path": (960, 314),  # context menu row 5, hung 17 px below the right-click
-    "editor.callout.header": (400, 91),  # editor, note view (content starts 42 px higher, D257)
+    "editor.callout.header": (520, 165),  # the callout title line, first line of the note under the toolbar (D257)
+    "editor.properties.chevron": (300, 173),  # the properties card's chevron, first line of Welcome (D259)
+    "editor.properties.card": (760, 173),  # the card's header right of "PROPERTIES" (not the chevron)
+    "editor.broken.link": (366, 616),  # [[Does not exist yet]] after three wheel steps (dashed, muted)
     "editor.body": (600, 258),  # editor, note view (content starts 42 px higher, D257)
 }
 
@@ -1154,8 +1158,9 @@ SCENARIOS: dict[str, list[str]] = {
     ],
     # GUI audit: the rows and buttons of the Backlinks and Tasks panels.
     "panel-controls": [
-        "click:@tree.welcome=open-welcome",
-        "wait:1=welcome-open",
+        # "Spaces in a name" is linked from Welcome, so its Backlinks row opens Welcome.md.
+        "click:@tree.spaces=open-spaces",
+        "wait:1=spaces-open",
         "key:ctrl+alt+k=backlinks-open",
         "wait:1=backlinks-settled",
         "click:@side.backlinks.row=backlinks-row",
@@ -2046,6 +2051,20 @@ SCENARIOS: dict[str, list[str]] = {
     ],
     # The callout note is seeded below with the callout header on line 1, so the caret starts there
     # (selections = "0:0") and the fold keys act on it without a click.
+    # D259 (ED-1, ED-3): Welcome opens with its properties card closed; the chevron opens it, a
+    # click on the card reveals the YAML; hovering the link to a missing note shows its tooltip.
+    "properties-card": [
+        "click:@tree.welcome=open-welcome",
+        "wait:1=card-closed",
+        "click:@editor.properties.chevron=card-chevron",
+        "wait:1=card-open",
+        "click:@editor.properties.card=card-click",
+        "wait:1=properties-raw",
+        "click:@tree.welcome=reopen-welcome",
+        "wheel:@editor.body,3=scrolled-to-broken",
+        "move:@editor.broken.link=hover-broken",
+        "wait:1=broken-tooltip",
+    ],
     "callouts": [
         "key:ctrl+alt+o=opened",
         "wait:1=settle-opened",
@@ -2662,6 +2681,11 @@ def run_capture_locked(args) -> dict:
                                 move(x2, y2)
                                 time.sleep(0.15)
                                 run([xdotool, "mouseup", "1"])
+                                settle_app(app_log)
+                            elif verb == "move":
+                                # A hover: the pointer moves and nothing is pressed (D259).
+                                _, name, x, y = action
+                                move(x, y)
                                 settle_app(app_log)
                             elif verb == "wheel":
                                 _, name, x, y, count = action

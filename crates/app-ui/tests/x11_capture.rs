@@ -76,6 +76,7 @@ const SCENARIOS: &[&str] = &[
     "pdf-tools",
     "print",
     "properties",
+    "properties-card",
     "reading-mode",
     "save-button",
     "search-vault-text",
@@ -1656,6 +1657,8 @@ fn callout_fold_keys_write_the_marker_into_the_note() {
         "resolved ctrl-alt-c -> regolith::CalloutCollapsed",
         "callout  default open",
         "callout  default collapsed",
+        // D259 (ED-4): the editor drew the callout's title line as a callout.
+        "editor   callout rendered note",
     ] {
         assert!(
             logs.iter().any(|log| log.contains(marker)),
@@ -2346,6 +2349,23 @@ fn tab_and_pane_controls_are_clickable() {
             "split closed",
         ],
         &["two-panes.png", "new-tab.png", "split-closed.png"],
+    );
+}
+
+/// D259 (ED-1, ED-3): a note opens with its frontmatter as a closed properties card; the chevron opens it and a
+/// click on the card reveals the YAML for editing. A link to a missing note is drawn as such and hovered.
+#[test]
+fn properties_card_opens_and_reveals_the_frontmatter() {
+    let _turn = take_turn();
+    run_scenario(
+        "properties-card",
+        &["open     ok Welcome.md", "editor   properties revealed"],
+        &[
+            "card-closed.png",
+            "card-open.png",
+            "properties-raw.png",
+            "broken-tooltip.png",
+        ],
     );
 }
 

@@ -25,8 +25,9 @@ use regolith_markdown_editor_core::{
 use regolith_markdown_index::Index;
 use regolith_markdown_media::BatchOp;
 use regolith_markdown_vault_core::{
-    CivilDate, CivilDateTime, DailySettings, DayDirection, FileEntry, Fingerprint, NoteFile,
-    RecoveryEntry, RenamePlan, RenameReport, Resolution, VaultError, VaultOptions, VaultPath,
+    CivilDate, CivilDateTime, DailySettings, DayDirection, FileEntry, Fingerprint, LinkCandidate,
+    NoteFile, RecoveryEntry, RenamePlan, RenameReport, Resolution, VaultError, VaultOptions,
+    VaultPath,
 };
 use regolith_markdown_vcs::{
     CommitId, HistoryEntry, Snapshot, SnapshotTrigger, VcsError, VcsOptions,
@@ -680,6 +681,10 @@ pub trait Session {
     /// Resolve a wiki link target (the text inside `[[...]]`, as the editor gives it) written in `from` to a vault
     /// file, by the vault's rules (REQ-LNK-1). Never guesses between matches.
     fn resolve_link(&self, from: &VaultPath, target: &str) -> Resolution;
+
+    /// The vault's link candidates (every file, with each note's aliases), for resolving many links in memory with
+    /// `regolith_markdown_vault_core::resolve_link_among` (D259). Empty when the vault cannot be listed.
+    fn link_candidates(&self) -> Vec<LinkCandidate>;
 
     /// Whether this session currently has an enabled Git service. A vault outside Git, a session with
     /// Git switched off, and a service disabled by an offline-policy refusal all return `false`.

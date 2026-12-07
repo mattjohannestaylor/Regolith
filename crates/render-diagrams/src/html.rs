@@ -5,12 +5,13 @@
 //! here, [`OwnLayout`], is a minimal block-and-inline flow with no new dependency: paragraphs,
 //! headings, lists, tables with grid lines, quotes, rules, and the text styles of the subset.
 //!
-//! Text is measured with the advance widths of Inter, the font the app ships (D125, `inter_widths.rs`, made from the
-//! font files by `scripts/gen_inter_widths.py`): each character has its own width, bold has its own, a wide character
-//! (Chinese, Japanese, Korean, emoji) is one em and a character the table does not know is 0.6 em. The monospace face
-//! is 0.6 em a character. That makes the layout deterministic across machines, so it can be golden-tested, and it
-//! matches the drawn text when the window draws with Inter, which it does (the SVG names `Inter` first). The window and
-//! the PDF writer draw the operations as they are given.
+//! Text is drawn in CommitMono, the font the app ships and bundles into the SVG renderer's font database (D181,
+//! D259), and measured with its fixed advance: [`COMMIT_EM`] of an em for every character in every face, one em for a
+//! wide character (Chinese, Japanese, Korean, emoji). That makes the layout deterministic across machines, so it can
+//! be golden-tested, and it matches the drawn text in the window and in the PDF writer, which measures the same
+//! advance. Words of one style on one line are emitted as one text operation with their spaces, so a run boundary
+//! (`a <b>bold</b> word`) never loses the space next to it (ED-5). [`glyph_em`] still reports Inter's advances
+//! (D125) for callers that draw with Inter.
 //!
 //! The input types here are plain data, so this crate keeps no dependency on `blocks`
 //! (`docs/contributor/crate-graph.toml`). The conversion from the sanitizer's tree is in `blocks`.
@@ -40,6 +41,9 @@ pub fn glyph_em(c: char, bold: bool) -> f32 {
         Err(_) => 0.6,
     }
 }
+
+/// CommitMono's advance, in em: every glyph of every face is 560 units of 1000 (D181).
+pub const COMMIT_EM: f32 = 0.56;
 
 /// Font size of text with no size of its own, in layout units (1 unit is 1 px at 100 %).
 pub const BASE_SIZE: f32 = 14.0;
@@ -264,12 +268,14 @@ impl HtmlLayout {
                     n(*width)
                 )),
                 DrawOp::Text { x, y, size, face, color, text, underline, strike } => {
+                    // ED-5 (D259): CommitMono by name, which the window's SVG font database
+                    // holds (`app-ui/src/bundled.rs`); a generic family there resolves to
+                    // whatever face the system lists first.
                     let (family, weight, style) = match face {
-                        Face::Regular => ("Inter, sans-serif", "normal", "normal"),
-                        Face::Bold => ("Inter, sans-serif", "bold", "normal"),
-                        Face::Italic => ("Inter, sans-serif", "normal", "italic"),
-                        Face::BoldItalic => ("Inter, sans-serif", "bold", "italic"),
-                        Face::Mono => ("monospace", "normal", "normal"),
+                        Face::Regular | Face::Mono => ("CommitMono", "normal", "normal"),
+                        Face::Bold => ("CommitMono", "bold", "normal"),
+                        Face::Italic => ("CommitMono", "normal", "italic"),
+                        Face::BoldItalic => ("CommitMono", "bold", "italic"),
                     };
                     let deco = match (underline, strike) {
                         (true, true) => "underline line-through",
@@ -278,7 +284,7 @@ impl HtmlLayout {
                         _ => "none",
                     };
                     out.push_str(&format!(
-                        "<text x=\"{}\" y=\"{}\" font-size=\"{}\" font-family=\"{}\" font-weight=\"{}\" font-style=\"{}\" text-decoration=\"{}\" fill=\"{}\">{}</text>",
+                        "<text xml:space=\"preserve\" x=\"{}\" y=\"{}\" font-size=\"{}\" font-family=\"{}\" font-weight=\"{}\" font-style=\"{}\" text-decoration=\"{}\" fill=\"{}\">{}</text>",
                         n(*x),
                         n(*y),
                         n(*size),
@@ -399,22 +405,26 @@ impl Style {
         }
     }
 
-    /// The width of `text` at this style's size: Inter's advances in the proportional face, 0.6 em a character in the
-    /// monospace face.
+    /// The width of `text` at this style's size, in CommitMono: [`COMMIT_EM`] a character, one em for a wide one.
     fn text_w(&self, text: &str) -> f32 {
-        if self.mono {
-            return text.chars().count() as f32 * 0.6 * self.size;
-        }
-        text.chars().map(|c| glyph_em(c, self.bold)).sum::<f32>() * self.size
+        text.chars()
+            .map(|c| if is_wide(c) { 1.0 } else { COMMIT_EM })
+            .sum::<f32>()
+            * self.size
     }
 
     /// The width of the space between two words.
     fn space_w(&self) -> f32 {
-        if self.mono {
-            0.6 * self.size
-        } else {
-            glyph_em(' ', self.bold) * self.size
-        }
+        COMMIT_EM * self.size
+    }
+
+    /// Whether `other` draws exactly like `self`, so the two can share one text operation.
+    fn same_run(&self, other: &Style) -> bool {
+        self.face() == other.face()
+            && self.size == other.size
+            && self.color == other.color
+            && self.underline == other.underline
+            && self.strike == other.strike
     }
 }
 
@@ -802,16 +812,43 @@ fn flow(ctx: &mut Ctx, pieces: Vec<Piece>, x: f32, y: f32, w: f32, style: Style)
             Align::Right => (w - line.width).max(0.0),
         };
         let baseline = cy + line.size;
+        // ED-5: words of one style join into one run with their spaces. At a style
+        // boundary the space goes to the side without an underline or strike line,
+        // so it is drawn but never decorated.
+        let mut runs: Vec<(f32, Style, String, f32)> = Vec::new();
         for it in line.items {
+            let end = it.x + it.style.text_w(&it.text);
+            let gap = runs.last().is_some_and(|r| it.x > r.3 + 0.001);
+            match runs.last_mut() {
+                Some(r) if r.1.same_run(&it.style) => {
+                    if gap {
+                        r.2.push(' ');
+                    }
+                    r.2.push_str(&it.text);
+                    r.3 = end;
+                }
+                Some(r) if gap && !r.1.underline && !r.1.strike => {
+                    r.2.push(' ');
+                    r.3 += r.1.space_w();
+                    runs.push((it.x, it.style, it.text, end));
+                }
+                Some(r) if gap => {
+                    let at = r.3;
+                    runs.push((at, it.style, format!(" {}", it.text), end));
+                }
+                _ => runs.push((it.x, it.style, it.text, end)),
+            }
+        }
+        for (at, s, text, _) in runs {
             ctx.push(DrawOp::Text {
-                x: x + shift + it.x,
+                x: x + shift + at,
                 y: baseline,
-                size: it.style.size,
-                face: it.style.face(),
-                color: it.style.color,
-                text: it.text,
-                underline: it.style.underline,
-                strike: it.style.strike,
+                size: s.size,
+                face: s.face(),
+                color: s.color,
+                text,
+                underline: s.underline,
+                strike: s.strike,
             });
         }
         cy += line.size * LINE_GAP;
@@ -1312,7 +1349,9 @@ mod tests {
             )],
         };
         let l = OwnLayout.layout(&doc, 500.0, &theme());
-        assert_eq!(texts(&l), vec!["a", "b", "c", "d"]);
+        // ED-5 (D259): one run per style, spaces kept in the text exactly where HTML puts them:
+        // after `a`, none between `b` and `c`, one inside `c d`.
+        assert_eq!(texts(&l), vec!["a ", "b", "c d"]);
         let faces: Vec<Face> = l
             .ops
             .iter()
@@ -1324,10 +1363,7 @@ mod tests {
                 }
             })
             .collect();
-        assert_eq!(
-            faces,
-            vec![Face::Regular, Face::Bold, Face::Regular, Face::Regular]
-        );
+        assert_eq!(faces, vec![Face::Regular, Face::Bold, Face::Regular]);
         let xs: Vec<f32> = l
             .ops
             .iter()
@@ -1339,9 +1375,14 @@ mod tests {
                 }
             })
             .collect();
+        let em = COMMIT_EM * BASE_SIZE;
         assert!(
-            xs[1] > xs[0] && xs[2] > xs[1],
-            "b comes after a, c right after b with no space"
+            (xs[1] - (xs[0] + 2.0 * em)).abs() < 0.01,
+            "b starts after `a ` (two advances)"
+        );
+        assert!(
+            (xs[2] - (xs[1] + em)).abs() < 0.01,
+            "c starts right where b ends: no space"
         );
     }
 
@@ -1364,8 +1405,9 @@ mod tests {
         };
         let l = OwnLayout.layout(&doc, 400.0, &theme());
         let t = texts(&l);
+        // ED-5: the marker and its item text are one run (`1. first`).
         assert!(
-            t.contains(&"1.".to_string()) && t.contains(&"2.".to_string()),
+            t.iter().any(|s| s.starts_with("1.")) && t.iter().any(|s| s.starts_with("2.")),
             "{t:?}"
         );
         assert!(t.contains(&"h".to_string()) && t.contains(&"v".to_string()));
@@ -1427,7 +1469,8 @@ mod tests {
         let doc = HtmlDocument {
             nodes: vec![el("p", "", vec![txt(&words)])],
         };
-        let l = OwnLayout.layout(&doc, 100_000.0, &theme());
+        // One word per line, so every word is its own operation (ED-5 joins words on a line).
+        let l = OwnLayout.layout(&doc, 1.0, &theme());
         assert!(l.ops.len() <= MAX_OPS);
         assert!(l.truncated);
     }

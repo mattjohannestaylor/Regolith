@@ -393,6 +393,13 @@ fn caret_off_marker_line(content: &str, offset: usize) -> usize {
     {
         return line_start(t.lines.start);
     }
+    // A note opens with its properties card closed (ED-1, D259): a caret parked
+    // inside the frontmatter would reveal the raw YAML before anyone touched it.
+    if let Some(front) = markdown_syntax::frontmatter_lines(content)
+        && front.contains(&row)
+    {
+        return line_start(front.end).min(content.len());
+    }
     if let Some(m) = markdown_syntax::math_regions(content)
         .iter()
         .find(|m| m.marker_line == Some(row))
@@ -534,6 +541,10 @@ pub enum EditorEvent {
     /// An inline `![](src)` image was left-clicked — the host opens a full-size
     /// preview. The text is untouched.
     PreviewImage(SharedString),
+    /// A fact about what the editor drew, reported once per note (D259): `callout rendered
+    /// <type>` the first time a callout's title line paints, `properties revealed` when a click
+    /// on the properties card opens the frontmatter for editing. The host logs it.
+    Rendered(SharedString),
     /// The selection menu's "custom color…" (`…`) swatch was clicked, on the
     /// highlight row (`highlight`) or the text-color row; `position` is the
     /// menu's window-space top-left, to anchor a picker at. The host shows its
@@ -720,6 +731,8 @@ pub struct Labels {
     pub delete_table: SharedString,
     /// Property-panel menu.
     pub edit_properties: SharedString,
+    /// The tooltip over a link to a page that does not exist (ED-3).
+    pub link_not_created: SharedString,
     pub delete_property: SharedString,
     /// Image menu.
     pub delete_image: SharedString,
@@ -762,6 +775,7 @@ impl Default for Labels {
             delete_column: "Delete column".into(),
             delete_table: "Delete table".into(),
             edit_properties: "Edit properties".into(),
+            link_not_created: "Not created yet".into(),
             delete_property: "Delete property".into(),
             delete_image: "Delete image".into(),
         }
@@ -965,6 +979,11 @@ pub struct EditorState {
     /// Painted chevron bounds of foldable callouts (`(line, rect)`, from the
     /// last paint) — a click flips the marker's `-`/`+` fold char.
     alert_fold_rects: Vec<(usize, Bounds<Pixels>)>,
+    /// The properties card's header chevron and whole card, from the last paint (ED-1).
+    front_chevron_rect: Option<Bounds<Pixels>>,
+    front_card_rect: Option<Bounds<Pixels>>,
+    /// `Rendered` facts already reported for this text (cleared by `set_text`).
+    rendered_reported: std::collections::HashSet<String>,
     /// The in-progress corner-grip drag, if any (see [`ImageResize`]). While set,
     /// that image paints at the live width and other mouse handling is suppressed.
     image_resize: Option<ImageResize>,
@@ -1169,6 +1188,9 @@ impl EditorState {
             code_lang_scroll: ScrollHandle::new(),
             code_langs: Vec::new(),
             alert_fold_rects: Vec::new(),
+            front_chevron_rect: None,
+            front_card_rect: None,
+            rendered_reported: std::collections::HashSet::new(),
             image_resize: None,
             table_col_resize: None,
             table_col_resize_rects: Vec::new(),
@@ -1505,6 +1527,7 @@ impl EditorState {
         // deliberate placement (which SHOULD reveal markers for editing).
         let caret = caret_off_marker_line(&self.content, 0);
         self.selected_range = caret..caret;
+        self.rendered_reported.clear();
         self.selection_reversed = false;
         self.marked_range = None;
         self.composition_reveal = None;
@@ -2136,6 +2159,14 @@ impl EditorState {
             mermaid: markdown_syntax::mermaid_blocks(&self.content),
             math: markdown_syntax::math_regions(&self.content),
             props: markdown_syntax::property_regions(&self.content),
+            front: markdown_syntax::frontmatter_lines(&self.content).map(|r| {
+                let collapsed = self
+                    .callout_folds
+                    .get(FRONTMATTER_FOLD_KEY)
+                    .copied()
+                    .unwrap_or(true);
+                (r, collapsed)
+            }),
             alert_folds: self.alert_fold_states(),
             fence_odd,
         });
@@ -3657,6 +3688,30 @@ impl EditorState {
         // toggle-in-source model as the task checkbox.
         // D92: the chevron changes the host's state for this callout. The note's text is not edited, and folding
         // works in reading mode too, because it is view state.
+        // ED-1: the card's chevron opens or closes it (view state the host keeps,
+        // like a callout's); a click anywhere else on it falls through and seats
+        // the caret, which reveals the raw YAML.
+        if self
+            .front_chevron_rect
+            .is_some_and(|b| b.contains(&event.position))
+        {
+            let collapsed = self
+                .callout_folds
+                .get(FRONTMATTER_FOLD_KEY)
+                .copied()
+                .unwrap_or(true);
+            self.callout_folds
+                .insert(FRONTMATTER_FOLD_KEY.to_string(), !collapsed);
+            self.content_gen += 1;
+            cx.notify();
+            return;
+        }
+        if self
+            .front_card_rect
+            .is_some_and(|b| b.contains(&event.position))
+        {
+            cx.emit(EditorEvent::Rendered("properties revealed".into()));
+        }
         if let Some(row) = self.alert_fold_at(event.position) {
             let line = self.line_str(row).to_string();
             if let Some((at, folded)) = crate::syntax::alert_fold_char(&line) {
@@ -6783,6 +6838,32 @@ enum Block {
     /// rest of the region's lines collapse. The caret entering the region
     /// reveals the raw source (like a math block).
     Properties(PropPanel),
+    /// The YAML frontmatter as a properties card (ED-1, D259): painted on the
+    /// frontmatter's first line, the rest of its lines collapse; the caret
+    /// entering it reveals the raw YAML.
+    Front(FrontCard),
+}
+
+/// The key under which the properties card's collapsed state rides the host's
+/// callout fold store (ED-1): `true` = collapsed, the default.
+pub const FRONTMATTER_FOLD_KEY: &str = "properties";
+
+/// Layout for the properties card: what it shows and its colours.
+#[derive(Clone)]
+struct FrontCard {
+    /// `(key, value)` per top-level property, in order.
+    rows: Vec<(SharedString, SharedString)>,
+    /// The collapsed card's summary (`title · aliases · tags +N`).
+    summary: SharedString,
+    collapsed: bool,
+    height: Pixels,
+    pad: Pixels,
+    row_h: Pixels,
+    bg: Hsla,
+    border: Hsla,
+    title: Hsla,
+    key: Hsla,
+    value: Hsla,
 }
 
 /// A rendered piece of a property value in the panel: plain text, or a colored
@@ -6827,6 +6908,7 @@ impl Block {
             Block::Image(i) => i.height,
             Block::Chip { height, .. } => *height,
             Block::Properties(p) => p.height,
+            Block::Front(c) => c.height,
         }
     }
 }
@@ -6918,7 +7000,10 @@ enum LineMark {
     /// alert's bar color.
     Alert {
         bar: Hsla,
+        /// The callout's type, capitalized (`Note`, `Faq`): painted as the title
+        /// when the line has no title text of its own (`titled` false).
         label: &'static str,
+        titled: bool,
         kind: markdown_syntax::AlertKind,
         text_inset: Pixels,
         /// Foldable callout (`[!NOTE]-`/`+`): `Some(true)` = folded. A chevron
@@ -7445,6 +7530,9 @@ pub(crate) struct ScanData {
     mermaid: Vec<(Range<usize>, String)>,
     math: Vec<markdown_syntax::MathRegion>,
     props: Vec<Range<usize>>,
+    /// The frontmatter's lines (both fences included) and whether its card is
+    /// collapsed (ED-1). The state is the host's, under [`FRONTMATTER_FOLD_KEY`].
+    front: Option<(Range<usize>, bool)>,
     alert_folds: Vec<(Range<usize>, bool)>,
     /// Whether each line STARTS inside a fenced code block (odd count of ```
     /// fences above it).

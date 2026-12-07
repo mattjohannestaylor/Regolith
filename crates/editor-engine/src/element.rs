@@ -67,6 +67,9 @@ pub(crate) struct PrepaintState {
     link_grips: Vec<Hitbox>,
     /// The links' boxes + targets, committed to the editor for hover → `HoverLink`.
     link_rects: Vec<(Bounds<Pixels>, crate::syntax::LinkHit)>,
+    /// The boxes of wiki links whose page does not exist (ED-3): a dashed
+    /// underline under each, and a tooltip while the pointer is over one.
+    unresolved_rects: Vec<Bounds<Pixels>>,
     /// Pointer-cursor hitboxes over clickable property-panel pills, so hovering
     /// a pill shows a hand (like `link_grips`).
     prop_pill_grips: Vec<Hitbox>,
@@ -789,6 +792,16 @@ impl Element for EditorElement {
         // links (images and chips have their own machinery).
         let mut link_grips = Vec::new();
         let mut link_rects: Vec<(Bounds<Pixels>, crate::syntax::LinkHit)> = Vec::new();
+        let mut unresolved_rects: Vec<Bounds<Pixels>> = Vec::new();
+        // ED-3: whether a link box belongs to a page that does not exist.
+        let missing = |hit: &Option<crate::syntax::LinkHit>| -> bool {
+            match (hit, editor.markdown_style.as_ref()) {
+                (Some(crate::syntax::LinkHit::Page(t)), Some(st)) => {
+                    !markdown_syntax::link_target_exists(st, t)
+                }
+                _ => false,
+            }
+        };
         let mut inline_image_grips = Vec::new();
         if editor.markdown_style.is_some() && !editor.content.is_empty() {
             let starts = editor.line_starts();
@@ -845,6 +858,9 @@ impl Element for EditorElement {
                             size((p2.x - p1.x).abs(), *lh),
                         );
                         link_grips.push(window.insert_hitbox(hit, HitboxBehavior::Normal));
+                        if missing(&hit_ref) {
+                            unresolved_rects.push(hit);
+                        }
                         if let Some(h) = hit_target(&hit_ref) {
                             link_rects.push((hit, h));
                         }
@@ -857,6 +873,10 @@ impl Element for EditorElement {
                         let tail = Bounds::new(point(origin.x, origin.y + p2.y), size(p2.x, *lh));
                         link_grips.push(window.insert_hitbox(head, HitboxBehavior::Normal));
                         link_grips.push(window.insert_hitbox(tail, HitboxBehavior::Normal));
+                        if missing(&hit_ref) {
+                            unresolved_rects.push(head);
+                            unresolved_rects.push(tail);
+                        }
                         if let Some(h) = hit_target(&hit_ref) {
                             link_rects.push((head, h.clone()));
                             link_rects.push((tail, h));
@@ -1496,6 +1516,7 @@ impl Element for EditorElement {
             heading_row_rects,
             link_grips,
             link_rects,
+            unresolved_rects,
             prop_pill_grips,
             inline_image_grips,
             alert_icons: editor
@@ -1566,6 +1587,8 @@ impl Element for EditorElement {
         // (hover change-detection), committed for the next frame's handlers.
         let mut prop_pill_rects: Vec<(Bounds<Pixels>, crate::syntax::LinkHit)> = Vec::new();
         let mut prop_row_rects: Vec<(Bounds<Pixels>, usize)> = Vec::new();
+        let mut front_chevron_rect: Option<Bounds<Pixels>> = None;
+        let mut front_card_rect: Option<Bounds<Pixels>> = None;
         // The span being structurally edited (if any): skip painting its raster — the seated
         // editor overlays its spot.
         let editing_inline = self
@@ -1668,14 +1691,22 @@ impl Element for EditorElement {
             }
             // Blockquote: a muted 2px left border down the line (the body is inset
             // past it by QUOTE_INSET).
-            if let Some(LineMark::Quote { bar, .. }) = prepaint.marks.get(i).copied().flatten() {
+            if let Some(LineMark::Quote { bar, text }) = prepaint.marks.get(i).copied().flatten() {
+                // A callout's body line (no muted text colour) is tinted like its title
+                // line and gets the callout's 3 px bar (ED-4); a plain quote keeps 2 px.
+                let w = if text.is_none() { px(3.) } else { px(2.) };
+                if text.is_none() {
+                    let mut tint = bar;
+                    tint.a *= 0.08;
+                    window.paint_quad(fill(
+                        Bounds::new(point(origin.x, origin.y), size(content_w, *lh)),
+                        tint,
+                    ));
+                }
                 // RTL: the rule belongs on the right, where the text starts —
                 // the reader's `border_r_2` (see `zorite-markdown`'s blockquote).
-                let bx = origin.x + rtl.map_or(px(0.), |_| content_w - px(2.));
-                window.paint_quad(fill(
-                    Bounds::new(point(bx, origin.y), size(px(2.), *lh)),
-                    bar,
-                ));
+                let bx = origin.x + rtl.map_or(px(0.), |_| content_w - w);
+                window.paint_quad(fill(Bounds::new(point(bx, origin.y), size(w, *lh)), bar));
             }
             // Heading fold chevron (hovered or folded headings only): painted
             // past the heading text, muted; clicking toggles the fold (rects
@@ -1723,6 +1754,7 @@ impl Element for EditorElement {
             if let Some(LineMark::Alert {
                 bar,
                 label,
+                titled,
                 kind,
                 fold,
                 chevron_x,
@@ -1740,10 +1772,24 @@ impl Element for EditorElement {
                         x
                     }
                 };
+                let mut tint = bar;
+                tint.a *= 0.08;
+                window.paint_quad(
+                    fill(
+                        Bounds::new(point(origin.x, origin.y), size(content_w, *lh)),
+                        tint,
+                    )
+                    .corner_radii(Corners {
+                        top_left: px(2.),
+                        top_right: px(2.),
+                        bottom_left: px(0.),
+                        bottom_right: px(0.),
+                    }),
+                );
                 window.paint_quad(fill(
                     Bounds::new(
-                        point(amirror(origin.x, px(2.)), origin.y),
-                        size(px(2.), *lh),
+                        point(amirror(origin.x, px(3.)), origin.y),
+                        size(px(3.), *lh),
                     ),
                     bar,
                 ));
@@ -1805,6 +1851,7 @@ impl Element for EditorElement {
                     weight: FontWeight::BOLD,
                     ..font.clone()
                 };
+                let label = if titled { " " } else { label };
                 let run = TextRun {
                     len: label.len(),
                     font: label_font,
@@ -2048,6 +2095,11 @@ impl Element for EditorElement {
                 {
                     window.set_cursor_style(CursorStyle::PointingHand, hb);
                 }
+            } else if let Some(Block::Front(c)) = prepaint.widgets.get(i).and_then(Option::as_ref) {
+                let (chevron, card) =
+                    paint_front_card(c, origin, content_w, &font, font_size, window, cx);
+                front_chevron_rect = Some(chevron);
+                front_card_rect = Some(card);
             } else if let Some(Block::Properties(p)) =
                 prepaint.widgets.get(i).and_then(Option::as_ref)
             {
@@ -2437,7 +2489,78 @@ impl Element for EditorElement {
         for hb in &prepaint.inline_image_grips {
             window.set_cursor_style(CursorStyle::PointingHand, hb);
         }
-        self.editor.update(cx, |editor, _| {
+        // ED-3 (D259): a link to a page that does not exist gets a 1 px dashed
+        // underline in the muted colour, and says so while the pointer is over it.
+        if let Some(st) = self.editor.read(cx).markdown_style.clone() {
+            let tip = self.editor.read(cx).labels.link_not_created.clone();
+            let mouse = window.mouse_position();
+            for r in &prepaint.unresolved_rects {
+                window.paint_quad(PaintQuad {
+                    bounds: Bounds::new(
+                        point(r.origin.x, r.origin.y + r.size.height - px(3.)),
+                        size(r.size.width, px(1.)),
+                    ),
+                    corner_radii: Corners::default(),
+                    background: gpui::transparent_black().into(),
+                    border_widths: Edges {
+                        bottom: px(1.),
+                        ..Default::default()
+                    },
+                    border_color: st.marker,
+                    border_style: BorderStyle::Dashed,
+                });
+            }
+            if let Some(r) = prepaint
+                .unresolved_rects
+                .iter()
+                .find(|r| r.contains(&mouse))
+            {
+                let run = TextRun {
+                    len: tip.len(),
+                    font: font.clone(),
+                    color: st.popover_fg,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let small = font_size * 0.85;
+                let shaped = window.text_system().shape_line(tip, small, &[run], None);
+                let h = small * LINE_HEIGHT_RATIO + px(8.);
+                let at = point(r.origin.x, (r.origin.y - h - px(4.)).max(bounds.origin.y));
+                window.paint_quad(PaintQuad {
+                    bounds: Bounds::new(at, size(shaped.width() + px(16.), h)),
+                    corner_radii: Corners::all(px(4.)),
+                    background: st.popover_bg.into(),
+                    border_widths: Edges::all(px(1.)),
+                    border_color: st.popover_border,
+                    border_style: BorderStyle::Solid,
+                });
+                let _ = shaped.paint(
+                    point(at.x + px(8.), at.y + px(4.)),
+                    small * LINE_HEIGHT_RATIO,
+                    gpui::TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
+            }
+        }
+        let painted_callouts: Vec<String> = prepaint
+            .marks
+            .iter()
+            .flatten()
+            .filter_map(|m| match m {
+                LineMark::Alert { label, .. } => Some(label.to_lowercase()),
+                _ => None,
+            })
+            .collect();
+        self.editor.update(cx, |editor, cx| {
+            for kind in painted_callouts {
+                let fact = format!("callout rendered {kind}");
+                if editor.rendered_reported.insert(fact.clone()) {
+                    cx.emit(EditorEvent::Rendered(fact.into()));
+                }
+            }
             editor.wrapped = wrapped;
             editor.line_tops = line_tops;
             editor.line_heights = line_heights;
@@ -2453,6 +2576,8 @@ impl Element for EditorElement {
             editor.prop_pill_rects = prop_pill_rects;
             editor.link_rects = std::mem::take(&mut prepaint.link_rects);
             editor.prop_row_rects = prop_row_rects;
+            editor.front_chevron_rect = front_chevron_rect;
+            editor.front_card_rect = front_card_rect;
             editor.checkbox_rects = checkbox_rects;
             editor.table_thumbs = prepaint.table_thumbs.iter().map(|(t, _)| *t).collect();
             editor.code_chip_rects = code_chip_rects;
@@ -3027,6 +3152,40 @@ fn shape_document(
             .collect(),
         None => Vec::new(),
     };
+    // The YAML frontmatter as a properties card (ED-1, D259), unless the caret or
+    // a selection is inside it: then the raw YAML shows for editing.
+    let front: Option<(Range<usize>, FrontCard)> = match (md, scan.front.as_ref()) {
+        (Some(st), Some((r, collapsed)))
+            if caret_row.is_none_or(|cr| !r.contains(&cr)) && !sel_hits(r) =>
+        {
+            let body = &lines[(r.start + 1).min(r.end)..r.end.saturating_sub(1).max(r.start + 1)];
+            let entries = markdown_syntax::frontmatter_entries(body);
+            let summary = markdown_syntax::frontmatter_summary(&entries);
+            let row_h = base_font_size * LINE_HEIGHT_RATIO;
+            let pad = px(8.);
+            let shown = if *collapsed { 0 } else { entries.len() };
+            Some((
+                r.clone(),
+                FrontCard {
+                    rows: entries
+                        .into_iter()
+                        .map(|(k, v)| (SharedString::from(k), SharedString::from(v)))
+                        .collect(),
+                    summary: summary.into(),
+                    collapsed: *collapsed,
+                    height: pad * 2. + row_h * (1 + shown) as f32,
+                    pad,
+                    row_h,
+                    bg: st.popover_bg,
+                    border: st.popover_divider,
+                    title: st.marker,
+                    key: st.marker,
+                    value: base_color,
+                },
+            ))
+        }
+        _ => None,
+    };
     // Folded callouts (`> [!NOTE]-`): each region's BODY lines collapse (the
     // marker line stays, painting the label + chevron) unless the caret is
     // inside the region — reveal-on-caret, so arrowing in unfolds for editing.
@@ -3296,6 +3455,19 @@ fn shape_document(
             continue;
         }
 
+        // The properties card paints on the frontmatter's first line; the rest collapse.
+        if let Some((range, card)) = front.as_ref().filter(|(r, _)| r.contains(&idx)) {
+            let (h, widget) = if idx == range.start {
+                (card.height, Some(Block::Front(card.clone())))
+            } else {
+                (px(0.), None)
+            };
+            out.push_placeholder(window, base_font_size, wrap_width, h, widget, None, 1);
+            line_start = line_end + 1;
+            alert_run = None;
+            continue;
+        }
+
         // A property panel renders on the region's first line; the rest collapse.
         // (Like math, the region is filtered out above when the caret is inside,
         // so the raw `key:: value` lines show for editing.)
@@ -3550,7 +3722,15 @@ fn shape_document(
                         weight: FontWeight::BOLD,
                         ..base_font.clone()
                     };
-                    let label_w = measure_width(window, kind.label(), &label_font, base_font_size);
+                    // ED-4: a callout with title text shows the title (styled by the scan);
+                    // one without shows its type, capitalized.
+                    let titled = !line[plen + mlen..].trim().is_empty();
+                    let label: &'static str = crate::syntax::alert_type_label(&line[plen..]);
+                    let label_w = if titled {
+                        px(0.)
+                    } else {
+                        measure_width(window, label, &label_font, base_font_size)
+                    };
                     // The icon (when the host supplies paths) sits before the
                     // label; both shift the same-line body's inset.
                     let icon_w = if st.alert_icons.is_some() {
@@ -3560,19 +3740,24 @@ fn shape_document(
                     };
                     // A foldable callout's chevron sits after the label and
                     // pushes any same-line body further right.
-                    let chevron_x = px(QUOTE_INSET) + icon_w + label_w + px(8.);
                     let chevron_w = if fold.is_some() {
                         measure_width(window, "▾", base_font, base_font_size) + px(8.)
                     } else {
                         px(0.)
                     };
+                    // The chevron sits at the box's right edge (ED-4).
+                    let after_title = px(QUOTE_INSET) + icon_w + label_w + px(8.);
+                    // With no wrap width (an unbounded row) it follows the title instead.
+                    let chevron_x =
+                        wrap_width.map_or(after_title, |w| (w - chevron_w).max(after_title));
                     Some((
                         plen + mlen,
                         LineMark::Alert {
                             bar: color,
-                            label: kind.label(),
+                            label,
+                            titled,
                             kind,
-                            text_inset: chevron_x + chevron_w,
+                            text_inset: px(QUOTE_INSET) + icon_w + label_w,
                             fold,
                             chevron_x,
                         },
@@ -4276,6 +4461,73 @@ fn build_prop_panel(
         value_color,
         hover_border: key_color,
     }
+}
+
+/// Paint the properties card (ED-1, D259) at `origin`, `content_w` wide: a
+/// bordered surface with a chevron and "PROPERTIES" on its header line, then
+/// either the summary (collapsed) or one `key  value` line per property.
+/// Returns the chevron's click box (the header's left part) and the card.
+fn paint_front_card(
+    c: &FrontCard,
+    origin: Point<Pixels>,
+    content_w: Pixels,
+    font: &Font,
+    font_size: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Bounds<Pixels>, Bounds<Pixels>) {
+    let card = Bounds::new(origin, size(content_w, c.height));
+    window.paint_quad(PaintQuad {
+        bounds: card,
+        corner_radii: Corners::all(px(4.)),
+        background: c.bg.into(),
+        border_widths: Edges::all(px(1.)),
+        border_color: c.border,
+        border_style: BorderStyle::Solid,
+    });
+    let caption = font_size * 0.8;
+    let bold = Font {
+        weight: FontWeight::BOLD,
+        ..font.clone()
+    };
+    let mut text = |s: &str, x: Pixels, y: Pixels, f: &Font, size: Pixels, color: Hsla| {
+        let s: SharedString = s.to_string().into();
+        let run = TextRun {
+            len: s.len(),
+            font: f.clone(),
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let shaped = window.text_system().shape_line(s, size, &[run], None);
+        let w = shaped.width();
+        let _ = shaped.paint(
+            point(x, y),
+            c.row_h,
+            gpui::TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
+        w
+    };
+    let top = origin.y + c.pad;
+    let mut x = origin.x + c.pad;
+    let glyph = if c.collapsed { "▸" } else { "▾" };
+    x += text(glyph, x, top, font, font_size, c.title) + px(6.);
+    x += text("PROPERTIES", x, top, &bold, caption, c.title) + px(12.);
+    let chevron = Bounds::new(origin, size(x - origin.x, c.pad * 2. + c.row_h));
+    if c.collapsed {
+        text(&c.summary, x, top, font, caption, c.key);
+    } else {
+        for (i, (k, v)) in c.rows.iter().enumerate() {
+            let y = top + c.row_h * (i + 1) as f32;
+            text(k, origin.x + c.pad, y, font, caption, c.key);
+            text(v, origin.x + c.pad + px(120.), y, font, font_size, c.value);
+        }
+    }
+    (chevron, card)
 }
 
 /// Horizontal padding inside a value pill, and the gap after it.

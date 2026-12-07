@@ -549,6 +549,10 @@ impl Vault for VaultImpl {
         Ok(out)
     }
 
+    fn link_candidates(&self) -> Result<Vec<LinkCandidate>, VaultError> {
+        self.candidates()
+    }
+
     fn resolve_link(&self, from: &VaultPath, link: &LinkRef) -> Resolution {
         match self.candidates() {
             Ok(c) => resolve(from, link, &c),
