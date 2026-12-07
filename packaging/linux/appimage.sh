@@ -9,7 +9,7 @@
 #     python3 scripts/gen_icons.py
 #     python3 scripts/gen_notices.py
 #     REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-#         packaging/linux/appimage.sh target/release 0.4.0 [output.AppImage]
+#         packaging/linux/appimage.sh target/release 0.4.1 [output.AppImage]
 #
 # Nothing is downloaded. Put libpdfium.so in the binary directory or set REGOLITH_PDFIUM_LIB;
 # REGOLITH_PDFIUM_LICENSE overrides the licence file copied from fixtures/pdf-corpus.
@@ -65,7 +65,7 @@ PDFIUM_LICENSE="${REGOLITH_PDFIUM_LICENSE:-$ROOT/fixtures/pdf-corpus/PDFIUM-LICE
 for required in \
     "$HERE/regolith.desktop" \
     "$ROOT/LICENSE-GPL-3.0-or-later" \
-    "$ROOT/crates/app-ui/assets/fonts/LICENSE-Inter.txt" \
+    "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" \
     "$ROOT/THIRD_PARTY_NOTICES.md" \
     "$PDFIUM_LICENSE"
 do
@@ -111,7 +111,7 @@ install -Dm 0644 \
     "$APPDIR/usr/share/icons/hicolor/scalable/apps/regolith.svg"
 
 install -Dm 0644 "$ROOT/LICENSE-GPL-3.0-or-later" "$APPDIR/usr/share/doc/regolith/copyright"
-install -Dm 0644 "$ROOT/crates/app-ui/assets/fonts/LICENSE-Inter.txt" "$APPDIR/usr/share/doc/regolith/LICENSE-Inter.txt"
+install -Dm 0644 "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" "$APPDIR/usr/share/doc/regolith/LICENSE-CommitMono.txt"
 install -Dm 0644 "$ROOT/THIRD_PARTY_NOTICES.md" "$APPDIR/usr/share/doc/regolith/THIRD_PARTY_NOTICES.md"
 
 # AppRun exports the library path because the binary is in usr/bin and the bundled library is in

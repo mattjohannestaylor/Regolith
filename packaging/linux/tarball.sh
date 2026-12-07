@@ -10,7 +10,7 @@
 #     python3 scripts/gen_icons.py
 #     python3 scripts/gen_notices.py
 #     REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-#         packaging/linux/tarball.sh target/release 0.4.0 [output.tar.gz]
+#         packaging/linux/tarball.sh target/release 0.4.1 [output.tar.gz]
 #
 # Nothing is downloaded. Put libpdfium.so in the binary directory or set REGOLITH_PDFIUM_LIB;
 # REGOLITH_PDFIUM_LICENSE overrides the licence file copied from fixtures/pdf-corpus.
@@ -66,7 +66,7 @@ PDFIUM_LICENSE="${REGOLITH_PDFIUM_LICENSE:-$ROOT/fixtures/pdf-corpus/PDFIUM-LICE
 for required in \
     "$HERE/regolith.desktop" \
     "$ROOT/LICENSE-GPL-3.0-or-later" \
-    "$ROOT/crates/app-ui/assets/fonts/LICENSE-Inter.txt" \
+    "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" \
     "$ROOT/THIRD_PARTY_NOTICES.md" \
     "$PDFIUM_LICENSE"
 do
@@ -94,7 +94,7 @@ install -Dm 0755 "$PDFIUM_LIB" "$STAGE/$PKG/libpdfium.so"
 
 install -Dm 0644 "$PDFIUM_LICENSE" "$STAGE/$PKG/PDFIUM-LICENSE.txt"
 install -Dm 0644 "$ROOT/LICENSE-GPL-3.0-or-later" "$STAGE/$PKG/LICENSE-GPL-3.0-or-later"
-install -Dm 0644 "$ROOT/crates/app-ui/assets/fonts/LICENSE-Inter.txt" "$STAGE/$PKG/LICENSE-Inter.txt"
+install -Dm 0644 "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" "$STAGE/$PKG/LICENSE-CommitMono.txt"
 install -Dm 0644 "$ROOT/THIRD_PARTY_NOTICES.md" "$STAGE/$PKG/THIRD_PARTY_NOTICES.md"
 
 install -Dm 0644 "$HERE/regolith.desktop" "$STAGE/$PKG/share/applications/regolith.desktop"
@@ -124,7 +124,7 @@ Optional desktop integration: copy share/applications/regolith.desktop to
 the desktop file to the absolute path of this directory's regolith binary.
 
 Licences: GPL-3.0-or-later (the app), PDFIUM-LICENSE.txt (the bundled PDF engine), and
-LICENSE-Inter.txt; THIRD_PARTY_NOTICES.md lists the rest.
+LICENSE-CommitMono.txt; THIRD_PARTY_NOTICES.md lists the rest.
 README
 
 # Reproducible archive: sorted member names, zero owner, fixed timestamp. `gzip -n` keeps the

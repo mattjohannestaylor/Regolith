@@ -6,6 +6,29 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+## 0.4.1 — 2026-12-07
+
+The Linux release (plan `/workspace/regolith-linux-release-implementation.md`, Phases 1–11). Each phase ended
+on a green `cargo xtask verify`; the run folders are in PROGRESS.md.
+
+- Decision D263 (plan Phase 11, REL-2…REL-5): the release.
+  - **REL-2**: the packages ship `LICENSE-CommitMono.txt`, the licence of the one font the binary embeds
+    (`include_bytes!` in `app-ui/src/bundled.rs`; no Inter file is embedded), in place of
+    `LICENSE-Inter.txt`: AppImage, tarball, deb, rpm, the Nix flake, `check_packages.py` (67 checks
+    pass) and the README; `gen_notices.py` names CommitMono as the bundled font. The stray characters
+    at the end of the packaging README's third line are gone. The Inter files stay in
+    `assets/fonts/` for `glyph_em` and its generator, unshipped.
+  - **REL-3**: `regolith_markdown_app::repo_logs_at(manifest_dir)` holds the "is the source tree still
+    there" rule the binary uses to choose its log folder; `req_rel_3_a_binary_whose_source_tree_is_gone_has_no_repo_logs`
+    covers both a missing tree (the state folder is used) and a present one.
+  - **REL-4**: PDFium is looked for in `REGOLITH_PDFIUM`, then `/usr/lib/regolith/`, `/usr/lib64/regolith/`,
+    then beside the binary, `../lib`, and the current folder, before the system search
+    (`library_candidates_from`, unit-tested for the order).
+  - **Version 0.4.1**: `Cargo.toml`, the 26 `regolith-markdown-*` entries of `Cargo.lock`, the rpm spec
+    (with a changelog line), the flake and the packaging scripts' usage lines.
+  - **REL-5** is the owner's run on the reference machine (KDE menu launch with a fresh state folder,
+    reopen, Dolphin double-click, log location); the steps are in the hand-off.
+
 - Decision D262 (plan Phase 10, QA-1, QA-2, QA-4): the visual review and reference images.
   - `docs/contributor/visual-review.md`'s verdict table is rewritten from X11 captures only, with a
     **Closes** column, and opens with "Headless captures are layout evidence only, not visual

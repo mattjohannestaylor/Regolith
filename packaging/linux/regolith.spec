@@ -19,7 +19,7 @@
 %global pdfiumdir /usr/lib/regolith
 
 Name:           regolith
-Version:        0.4.0
+Version:        0.4.1
 Release:        1%{?dist}
 Summary:        A local-first Markdown notebook with live blocks
 
@@ -74,7 +74,7 @@ install -Dpm 0644 packaging/linux/icons/hicolor/scalable/apps/regolith.svg \
     %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/regolith.svg
 
 install -Dpm 0644 LICENSE-GPL-3.0-or-later %{buildroot}%{_datadir}/doc/regolith/LICENSE-GPL-3.0-or-later
-install -Dpm 0644 crates/app-ui/assets/fonts/LICENSE-Inter.txt %{buildroot}%{_datadir}/doc/regolith/LICENSE-Inter.txt
+install -Dpm 0644 crates/app-ui/assets/fonts/LICENSE-CommitMono.txt %{buildroot}%{_datadir}/doc/regolith/LICENSE-CommitMono.txt
 install -Dpm 0644 THIRD_PARTY_NOTICES.md %{buildroot}%{_datadir}/doc/regolith/THIRD_PARTY_NOTICES.md
 
 %post
@@ -87,7 +87,7 @@ gtk-update-icon-cache -q -t -f %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
 
 %files
 %license %{_datadir}/doc/regolith/LICENSE-GPL-3.0-or-later
-%license %{_datadir}/doc/regolith/LICENSE-Inter.txt
+%license %{_datadir}/doc/regolith/LICENSE-CommitMono.txt
 %license %{_datadir}/doc/regolith/THIRD_PARTY_NOTICES.md
 %license %{pdfiumdir}/PDFIUM-LICENSE.txt
 %{_bindir}/regolith
@@ -99,5 +99,8 @@ gtk-update-icon-cache -q -t -f %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
 %{pdfiumdir}/libpdfium.so
 
 %changelog
+* Mon Dec 07 2026 Blended Sigmoid - 0.4.1-1
+- Release 0.4.1: see CHANGELOG.md.
+
 * Sun Nov 22 2026 Blended Sigmoid - 0.4.0-1
 - Linux package: built binary, desktop entry, icons, licences and PDFium library.

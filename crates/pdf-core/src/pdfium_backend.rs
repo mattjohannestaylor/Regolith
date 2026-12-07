@@ -38,13 +38,28 @@ const MAX_OUTLINE_DEPTH: u8 = 16;
 static LIBRARY: OnceLock<Result<Pdfium, String>> = OnceLock::new();
 
 fn library_candidates() -> Vec<PathBuf> {
+    let exe = std::env::current_exe().ok();
+    library_candidates_from(
+        std::env::var_os("REGOLITH_PDFIUM").map(PathBuf::from),
+        exe.as_deref().and_then(std::path::Path::parent),
+    )
+}
+
+/// Where PDFium is looked for, in order (REL-4): the `REGOLITH_PDFIUM` path, the folders the rpm and deb packages
+/// install it in (`/usr/lib/regolith`, `/usr/lib64/regolith`), the executable's folder and `../lib` beside it (the
+/// AppImage and the tarball), then the current folder. The system's own search comes after all of them.
+fn library_candidates_from(
+    env: Option<PathBuf>,
+    exe_dir: Option<&std::path::Path>,
+) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    if let Some(path) = std::env::var_os("REGOLITH_PDFIUM") {
-        out.push(PathBuf::from(path));
+    if let Some(path) = env {
+        out.push(path);
     }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
+    for dir in ["/usr/lib/regolith/", "/usr/lib64/regolith/"] {
+        out.push(Pdfium::pdfium_platform_library_name_at_path(dir));
+    }
+    if let Some(dir) = exe_dir {
         out.push(Pdfium::pdfium_platform_library_name_at_path(dir));
         // A package may keep the library one level up in `lib` (for example /usr/bin with
         // /usr/lib); the AppImage and tarball put it next to the binary instead.
@@ -595,6 +610,26 @@ impl PdfDocument for PdfiumDocument {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn rel4_the_package_folders_come_after_the_variable_and_before_the_binary_folder() {
+        let got = super::library_candidates_from(
+            Some(PathBuf::from("/opt/x/libpdfium.so")),
+            Some(std::path::Path::new("/app/bin")),
+        );
+        let names: Vec<String> = got.iter().map(|p| p.display().to_string()).collect();
+        assert_eq!(names[0], "/opt/x/libpdfium.so");
+        assert!(names[1].starts_with("/usr/lib/regolith/"), "{names:?}");
+        assert!(names[2].starts_with("/usr/lib64/regolith/"), "{names:?}");
+        assert!(names[3].starts_with("/app/bin"), "{names:?}");
+        assert!(
+            names.last().is_some_and(|n| n.starts_with("./")),
+            "{names:?}"
+        );
+        // Without the variable the package folders come first.
+        let bare = super::library_candidates_from(None, None);
+        assert!(bare[0].starts_with("/usr/lib/regolith/"), "{bare:?}");
+    }
     use super::*;
 
     #[test]

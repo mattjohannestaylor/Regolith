@@ -11,6 +11,16 @@ use regolith_markdown_workspace::{
 };
 
 /// Validate and anchor a launch vault before IPC, logging or window I/O (REQ-OFF-1 / D184).
+/// The `Logs` folder at the root of the source tree `manifest_dir` (a crate's `CARGO_MANIFEST_DIR`, two levels
+/// below the root) if that tree is still there: a `Cargo.toml` and a `crates` folder at the root. A binary that has
+/// left its source tree — an installed one, or one whose tree was removed — gets `None` and logs to the platform's
+/// state folder instead (REL-3).
+pub fn repo_logs_at(manifest_dir: &Path) -> Option<PathBuf> {
+    let repo =
+        regolith_markdown_vault_core::canonical_path(manifest_dir.join("..").join("..")).ok()?;
+    (repo.join("Cargo.toml").is_file() && repo.join("crates").is_dir()).then(|| repo.join("Logs"))
+}
+
 pub fn local_vault_root(root: &Path) -> Result<PathBuf, WorkspaceError> {
     regolith_markdown_vault_core::validate_vault_root(root)
         .map_err(|error| WorkspaceError::InvalidSetting(error.to_string()))

@@ -31,14 +31,14 @@ SIZE_DECL = re.compile(
 # THIRD_PARTY_NOTICES.md and libpdfium.so are generated or supplied by the packager.
 LICENSE_NAMES = (
     "LICENSE-GPL-3.0-or-later",
-    "LICENSE-Inter.txt",
+    "LICENSE-CommitMono.txt",
     "PDFIUM-LICENSE.txt",
     "THIRD_PARTY_NOTICES.md",
     "libpdfium.so",
 )
 LICENSE_SOURCES = {
     "LICENSE-GPL-3.0-or-later": ROOT / "LICENSE-GPL-3.0-or-later",
-    "LICENSE-Inter.txt": ROOT / "crates" / "app-ui" / "assets" / "fonts" / "LICENSE-Inter.txt",
+    "LICENSE-CommitMono.txt": ROOT / "crates" / "app-ui" / "assets" / "fonts" / "LICENSE-CommitMono.txt",
     "PDFIUM-LICENSE.txt": ROOT / "fixtures" / "pdf-corpus" / "PDFIUM-LICENSE.txt",
 }
 

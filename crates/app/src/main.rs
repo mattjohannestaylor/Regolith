@@ -23,11 +23,7 @@ use std::path::Path;
 /// platform's state folder instead.
 #[cfg(feature = "window")]
 fn repo_logs() -> Option<PathBuf> {
-    let repo = regolith_markdown_vault_core::canonical_path(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(".."),
-    )
-    .ok()?;
-    (repo.join("Cargo.toml").is_file() && repo.join("crates").is_dir()).then(|| repo.join("Logs"))
+    regolith_markdown_app::repo_logs_at(Path::new(env!("CARGO_MANIFEST_DIR")))
 }
 
 // Without the window the flags are parsed and then ignored (the headless binary only prints a message), so

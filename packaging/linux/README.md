@@ -1,6 +1,6 @@
 # Linux packages
 
-`regolith.desktop` is the desktop entry every Linux package installs. Its `Icon=regolith` matches the icons that asdfasdfasfdas
+`regolith.desktop` is the desktop entry every Linux package installs. Its `Icon=regolith` matches the icons that
 `scripts/gen_icons.py` makes from the logo, `assets/icon/regolith.svg` (REQ-VIS-7c). The generator writes these PNG
 sizes into `hicolor/<size>x<size>/apps/regolith.png` — **16, 24, 32, 48, 64, 128, 256, 512** — plus
 `hicolor/scalable/apps/regolith.svg`. The generated files are not committed.
@@ -49,8 +49,8 @@ python3 scripts/gen_notices.py
 ## deb
 
 ```
-bash packaging/linux/build_deb.sh target/release 0.4.0 /tmp/regolith_0.4.0_amd64.deb
-sudo dpkg -i /tmp/regolith_0.4.0_amd64.deb
+bash packaging/linux/build_deb.sh target/release 0.4.1 /tmp/regolith_0.4.1_amd64.deb
+sudo dpkg -i /tmp/regolith_0.4.1_amd64.deb
 sudo dpkg -r regolith
 ```
 
@@ -61,7 +61,7 @@ useful message when the binary, icons, notices or PDFium library are missing.
 
 Installed layout: `/usr/bin/regolith`, `/usr/bin/libpdfium.so` (a symlink), all eight PNG sizes and the scalable SVG
 under `/usr/share/icons/hicolor`, the desktop entry in `/usr/share/applications`, the GPL text as
-`/usr/share/doc/regolith/copyright`, `LICENSE-Inter.txt` and `THIRD_PARTY_NOTICES.md` beside it, and
+`/usr/share/doc/regolith/copyright`, `LICENSE-CommitMono.txt` and `THIRD_PARTY_NOTICES.md` beside it, and
 `/usr/lib/regolith/libpdfium.so` plus `PDFIUM-LICENSE.txt`. The symlink exists because the loader
 (`crates/pdf-core/src/pdfium_backend.rs`) checks the executable's own directory for `libpdfium.so`; this keeps the real
 binary at `/usr/bin/regolith` without a wrapper. Maintainer fields can be overridden with `DEBFULLNAME` and
@@ -71,12 +71,12 @@ binary at `/usr/bin/regolith` without a wrapper. Maintainer fields can be overri
 
 ```
 mkdir -p "$HOME/rpmbuild/SOURCES"
-tar -czf "$HOME/rpmbuild/SOURCES/regolith-0.4.0.tar.gz" \
+tar -czf "$HOME/rpmbuild/SOURCES/regolith-0.4.1.tar.gz" \
     --exclude=.git --exclude=target --exclude=Logs \
-    --transform='s,^,regolith-0.4.0/,' .
+    --transform='s,^,regolith-0.4.1/,' .
 cp /path/to/libpdfium.so "$HOME/rpmbuild/SOURCES/libpdfium.so"
 rpmbuild -ba packaging/linux/regolith.spec
-sudo rpm -i "$HOME/rpmbuild/RPMS/$(uname -m)/regolith-0.4.0-1."*.rpm
+sudo rpm -i "$HOME/rpmbuild/RPMS/$(uname -m)/regolith-0.4.1-1."*.rpm
 sudo rpm -e regolith
 ```
 
@@ -90,7 +90,7 @@ is not. `ExclusiveArch` is `x86_64` and `aarch64`: supply a PDFium library for t
 
 ```
 REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-    bash packaging/linux/appimage.sh target/release 0.4.0
+    bash packaging/linux/appimage.sh target/release 0.4.1
 ```
 
 The script builds `AppDir/usr/bin`, `AppDir/usr/share/applications`, `AppDir/usr/share/icons/hicolor`,
@@ -98,23 +98,23 @@ The script builds `AppDir/usr/bin`, `AppDir/usr/share/applications`, `AppDir/usr
 `REGOLITH_PDFIUM=$APPDIR/usr/lib/regolith/libpdfium.so` before execing the binary. `.DirIcon` points at the 256-pixel
 PNG. It then calls `appimagetool "$APPDIR" "$OUT"` when that tool is on `PATH`; otherwise it prints how to obtain it
 and exits 1 without writing an AppImage. Set `APPIMAGE_KEEP=1` to keep the staging AppDir for inspection; otherwise it
-is removed on exit. Output defaults to `./Regolith-0.4.0-<arch>.AppImage`. AppImage files install by running them, so
+is removed on exit. Output defaults to `./Regolith-0.4.1-<arch>.AppImage`. AppImage files install by running them, so
 there is no system uninstall step; delete the file (and any desktop integration made by your AppImage launcher).
 
 ## tarball
 
 ```
 REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-    bash packaging/linux/tarball.sh target/release 0.4.0
+    bash packaging/linux/tarball.sh target/release 0.4.1
 ```
 
-The archive holds one top-level directory, `Regolith-0.4.0-<arch>/`, with `regolith` and `libpdfium.so` **side by
+The archive holds one top-level directory, `Regolith-0.4.1-<arch>/`, with `regolith` and `libpdfium.so` **side by
 side** (the loader checks the executable's directory), the three licence files, `THIRD_PARTY_NOTICES.md`, the desktop
 entry and all eight PNG sizes plus the SVG under `share/icons/hicolor`. `README.txt` inside the directory repeats the
 run and desktop-integration steps. The script verifies that `regolith`, `libpdfium.so` and `PDFIUM-LICENSE.txt` are in
 the archive before reporting success, and writes `<archive>.sha256` beside it. The archive is reproducible (sorted
 members, zero owner, fixed timestamp); set `TARBALL_KEEP=1` to keep the staging directory. Output defaults to
-`./Regolith-0.4.0-<arch>.tar.gz`.
+`./Regolith-0.4.1-<arch>.tar.gz`.
 
 ## Nix
 
@@ -139,7 +139,8 @@ exact set of GPUI linkage libraries in `buildInputs` is a best effort and has no
 
 - **GPL-3.0-or-later** (`LICENSE-GPL-3.0-or-later`): deb/AppImage install it as `copyright`; rpm/Nix keep the original
   name in the doc directory.
-- **Inter, OFL-1.1** (`crates/app-ui/assets/fonts/LICENSE-Inter.txt`): installed as `LICENSE-Inter.txt` in
+- **CommitMono, OFL-1.1** (`crates/app-ui/assets/fonts/LICENSE-CommitMono.txt`): the one font the binary embeds
+  (`crates/app-ui/src/bundled.rs`); installed as `LICENSE-CommitMono.txt` in
   `/usr/share/doc/regolith` by deb, rpm and AppImage, and in `$out/share/doc/regolith` by Nix.
 - **PDFium, BSD-3-Clause and Apache-2.0**: the library is installed into `/usr/lib/regolith/libpdfium.so` (deb, rpm,
   AppImage) together with `PDFIUM-LICENSE.txt` from `fixtures/pdf-corpus`. Nix does not bundle either file.

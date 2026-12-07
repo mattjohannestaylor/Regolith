@@ -51,10 +51,10 @@ SPDX_TEXT = RAW + "/spdx/license-list-data/main/text/{}.txt"
 # Things that ship with the app and are not crates: (name, license, where it comes from, license file in the repository).
 BUNDLED = (
     (
-        "Inter 4.1 (the fonts in crates/app-ui/assets/fonts)",
+        "CommitMonoV143 (the font embedded in the app, crates/app-ui/assets/fonts)",
         "SIL Open Font License 1.1",
-        "https://github.com/rsms/inter",
-        "crates/app-ui/assets/fonts/LICENSE-Inter.txt",
+        "https://github.com/eigilnikolajsen/commit-mono",
+        "crates/app-ui/assets/fonts/LICENSE-CommitMono.txt",
     ),
 )
 EXPRESSION_WORDS = {"OR", "AND", "WITH"}

@@ -9,7 +9,7 @@
 #     python3 scripts/gen_icons.py
 #     python3 scripts/gen_notices.py                     # generates THIRD_PARTY_NOTICES.md
 #     REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-#         packaging/linux/build_deb.sh target/release 0.4.0 [output.deb]
+#         packaging/linux/build_deb.sh target/release 0.4.1 [output.deb]
 #
 # Nothing is downloaded. PDFium's shared library must be supplied: either put `libpdfium.so` in the binary
 # directory or set REGOLITH_PDFIUM_LIB. Set REGOLITH_PDFIUM_LICENSE to override the licence file shipped
@@ -32,7 +32,7 @@ usage() {
     cat >&2 <<'USAGE'
 Usage: build_deb.sh BIN_DIR VERSION [OUTPUT.deb]
   BIN_DIR   directory holding the built `regolith` binary (and optionally libpdfium.so)
-  VERSION   package version, e.g. 0.4.0
+  VERSION   package version, e.g. 0.4.1
   OUTPUT    output .deb (default ./regolith_VERSION_ARCH.deb)
 Environment: REGOLITH_PDFIUM_LIB, REGOLITH_PDFIUM_LICENSE, DEBFULLNAME, DEBEMAIL
 USAGE
@@ -73,7 +73,7 @@ PDFIUM_LICENSE="${REGOLITH_PDFIUM_LICENSE:-$ROOT/fixtures/pdf-corpus/PDFIUM-LICE
 for required in \
     "$HERE/regolith.desktop" \
     "$ROOT/LICENSE-GPL-3.0-or-later" \
-    "$ROOT/crates/app-ui/assets/fonts/LICENSE-Inter.txt" \
+    "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" \
     "$ROOT/THIRD_PARTY_NOTICES.md" \
     "$PDFIUM_LICENSE"
 do
@@ -115,7 +115,7 @@ install -Dm 0644 \
 
 # Debian puts the package licence in `copyright`; the other notices keep their own names.
 install -Dm 0644 "$ROOT/LICENSE-GPL-3.0-or-later" "$PKG/usr/share/doc/regolith/copyright"
-install -Dm 0644 "$ROOT/crates/app-ui/assets/fonts/LICENSE-Inter.txt" "$PKG/usr/share/doc/regolith/LICENSE-Inter.txt"
+install -Dm 0644 "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" "$PKG/usr/share/doc/regolith/LICENSE-CommitMono.txt"
 install -Dm 0644 "$ROOT/THIRD_PARTY_NOTICES.md" "$PKG/usr/share/doc/regolith/THIRD_PARTY_NOTICES.md"
 
 INSTALLED_SIZE="$(du -sk "$PKG" | cut -f1)"
@@ -134,7 +134,7 @@ Description: a local-first Markdown notebook with live blocks
  Regolith keeps plain .md files in a folder and adds live-preview editing,
  links, tasks, search, git-backed history, PDFs and images, with a
  terminal-inspired, vector-only interface.
-X-License: GPL-3.0-or-later (app), OFL-1.1 (Inter), BSD-3-Clause/Apache-2.0 (PDFium)
+X-License: GPL-3.0-or-later (app), OFL-1.1 (CommitMono), BSD-3-Clause/Apache-2.0 (PDFium)
 EOF
 
 dpkg-deb --root-owner-group --build "$PKG" "$OUT"
