@@ -2218,11 +2218,7 @@ fn panel_rows_open_and_task_toggle_are_clickable() {
             "Tasks tab became a note",
             "tasks    toggled a task in Daily/",
         ],
-        &[
-            "backlinks-row.png",
-            "tasks-row.png",
-            "task-toggled.png",
-        ],
+        &["backlinks-row.png", "tasks-row.png", "task-toggled.png"],
     );
 }
 
