@@ -699,7 +699,6 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "tab.tear_off.to": (700, 500),  # tear-off-tab drag end (drag 300,169,700,500)
     "tree.spaces": (90, 414),  # "Spaces in a name.md" in the tree, note view
     "tree.welcome": (70, 444),  # Welcome.md in the tree, note view (row 10 from y 144, 30 px pitch)
-    "side.backlinks.open": (764, 167),  # list surface: first row / detail buttons under the title (D255/D257)
     "side.tasks.row": (520, 154),  # first Tasks row, past its checkbox, non-note tab (D260)
     "side.tasks.toggle": (285, 154),  # the first Tasks row's checkbox (D260)
     "tree.chevron": (14, 178),  # tree row, note view (tree starts 52 px higher, D257)

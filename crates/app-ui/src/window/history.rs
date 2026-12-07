@@ -591,7 +591,7 @@ impl RootView {
                 "trash.deleted_at",
                 &[(
                     "when",
-                    &crate::humandate::human_date_local(entry.deleted_at as i64),
+                    &crate::humandate::human_date_local(entry.deleted_at),
                 )],
             );
             list = list.child(
