@@ -1409,7 +1409,9 @@ SCENARIOS: dict[str, list[str]] = {
         "type:{dest}/open-vault=open-typed",
         "key:Return=open-navigate",
         "click:@portal.select=open-select",
-        "wait:2=opened-another-vault",
+        # Wait for the switch itself, not a fixed time: under four shards the app can take
+        # seconds, and a menu click queued behind the switch lands before the menu draws.
+        "waitlog:this window shows another vault|60=opened-another-vault",
         "click:@menu.vault=vault-menu-new-row",
         "click:@menurow.vault.new=vault-new-row-click",
         "waitwin:vault-new-dialog|30",

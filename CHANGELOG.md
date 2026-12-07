@@ -18,6 +18,10 @@ search this file for `Decision D`.
     local scenario clicks More before Less because Less is disabled at depth 1;
     `scripts/test_x11_capture.py` pins `tb.bold`/`tb.italic` at their new positions (120,84) and
     (148,84), with the same resolution checks.
+  - **`vault-portal` under four shards**: the first gate run failed because the app took about 8 s
+    to switch to the newly opened vault, and the Vault-menu clicks queued behind the switch landed
+    in one frame (the row click reached the toolbar before the menu drew). The scenario now waits
+    for the app's own `this window shows another vault` line instead of a fixed 2 s.
 
 - Decision D257 (owner decision 6, ticket HDR-1, VAULT-4 final): one top row.
   - **The row**: 32 px, `background`, a subtle line below. Left: the logo and the menus. Right: the
