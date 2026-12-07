@@ -34,7 +34,13 @@ until its gate is recorded in `CHANGELOG.md` and here.
 - Environment for this container (not project changes): `/workspace/tmp/bin` (an `ld` symlink) on
   PATH, sway in `~/.local/share/regolith-sway`, xdotool and PDFium under `/workspace/tmp`; see
   `/workspace/tmp/gate-env.sh`.
-- **Phase 3** — CommitMono root, note-font setting, type roles, border tokens, 260 px panels (VIS-1, VIS-3, VIS-5; D253–D254). Not started.
+- **Phase 3** — CommitMono root, note-font setting, type roles, border tokens, 260 px panels (VIS-1, VIS-3, VIS-5; D253–D254). **Green**: gate `Logs/20261207-091702/verification.md` on `b7e45fe` PASS, 1592 passed, 3 pending stubs, 0 real failures, XTEST 84/84. Closed VIS-1, VIS-3, VIS-5; SURF-5's detached edges fixed at the root (labels and grouping remain for Phase 9). Looked at:
+  - `save-button/00-before.png` (and every later capture): menus, tree, tabs, toolbar labels and editor are CommitMono (the slashed-free 0 and the single-storey g of CommitMono in "Rich blocks", "2026"; was a proportional sans).
+  - `settings-font/note-serif.png`: with System serif the note body is serif, the chrome stays CommitMono.
+  - Right panel 260 px measured in the PNGs: x 1018→1278 on a note, PDF, Mermaid, image editor and the graph (it used to vanish on the graph).
+  - `graph-controls/map-view.png`: every link ends on its node.
+  - Not met yet: the toolbar's 7 px group label keeps one `text_size(px(` (allowed until Phase 5).
+  - Process finds recorded in CHANGELOG: press receipt in the capture phase (D234 strengthened), serde_json advisory.
 - **Phase 4** — one component set and the ban check (VIS-2, VIS-4, VIS-6, MENU-1, SURF-15; D255). Not started.
 - **Phase 5** — formatting toolbar: labels, borders, heading dropdown, overflow, toggles (TB-1…5; D256). Not started.
 - **Phase 6** — header merged into the menu row (HDR-1, VAULT-4; D257). Not started.
