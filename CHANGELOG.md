@@ -57,7 +57,10 @@ search this file for `Decision D`.
     only logs the request, since it has no desktop.
   - **Layout fix**: the centre column now has a zero minimum width for every view, not only the
     graph. A long log path in Settings widened it and squeezed the right panel to ~170 px (the
-    VIS-5 symptom), which moved the log's Reveal button off its anchor.
+    VIS-5 symptom), which moved the log's Reveal button off its anchor. With that minimum, a wide
+    image attachment was clipped instead of widening the pane, so the raster preview now fits the
+    pane's width (`max_w_full`, part of SURF-13); `img.open` and `attachment.extract_text` were
+    re-measured.
   - **Tests**: `req_vault_recent_1/2/3` (workspace), the stamp parser unit test, `recents.rs` unit
     tests (today, yesterday, month and year boundaries), XTEST `picker-choose`, `picker-portal`,
     `vault-recent-menu`, `vault-switch`, `settings-vault`, with eleven new `CONTROL_CLICKS`.

@@ -2402,8 +2402,9 @@ impl RootView {
                 view = view.child(div().text_color(rgb(p.error)).child(error));
             } else {
                 view = view.child(
+                    // SURF-13: the preview fits the pane's width instead of widening it.
                     img(Arc::new(Image::from_bytes(format, bytes)))
-                        .max_w(px(900.))
+                        .max_w_full()
                         .max_h(px(600.))
                         .object_fit(ObjectFit::Contain),
                 );
