@@ -414,7 +414,8 @@ fn capture_inner(
                     headless
                         .update(|cx| {
                             root_window.update(cx, |root, window, cx| {
-                                root.open_properties_tab(window, cx);
+                                let _ = window;
+                                root.set_sidebar_tab(super::sidebar::SidebarTab::Properties, cx);
                             })
                         })
                         .map_err(|e| format!("cannot open properties: {e:#}"))
@@ -441,7 +442,8 @@ fn capture_inner(
                     headless
                         .update(|cx| {
                             root_window.update(cx, |root, window, cx| {
-                                root.open_panel_tab(TabView::Backlinks, window, cx);
+                                let _ = window;
+                                root.set_sidebar_tab(super::sidebar::SidebarTab::Backlinks, cx);
                             })
                         })
                         .map_err(|e| format!("cannot open backlinks: {e:#}"))

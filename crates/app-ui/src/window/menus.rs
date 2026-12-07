@@ -63,10 +63,13 @@ impl RootView {
                     ("menu.bases", |t, w, c| {
                         t.open_panel_tab(TabView::Bases, w, c)
                     }),
-                    ("menu.backlinks", |t, w, c| {
-                        t.open_panel_tab(TabView::Backlinks, w, c)
+                    ("menu.backlinks", |t, _, c| {
+                        // D260: Backlinks, Tags and Properties are sidebar tabs now.
+                        t.set_sidebar_tab(super::sidebar::SidebarTab::Backlinks, c)
                     }),
-                    ("menu.tags", |t, w, c| t.open_panel_tab(TabView::Tags, w, c)),
+                    ("menu.tags", |t, _, c| {
+                        t.set_sidebar_tab(super::sidebar::SidebarTab::Tags, c)
+                    }),
                     ("menu.split_right", |t, w, c| {
                         t.split_active(SplitDirection::Horizontal, None, w, c)
                     }),
@@ -103,7 +106,9 @@ impl RootView {
                 // MENU-1 grouping: note views, dated notes, trash.
                 &[
                     ("menu.history", |t, w, c| t.open_history_tab(w, c)),
-                    ("menu.properties", |t, w, c| t.open_properties_tab(w, c)),
+                    ("menu.properties", |t, _, c| {
+                        t.set_sidebar_tab(super::sidebar::SidebarTab::Properties, c)
+                    }),
                     ("menu.templates", |t, w, c| t.open_templates_tab(w, c)),
                     ("menu.daily_note", |t, w, c| {
                         t.open_dated_note(w, c, DatedNote::Daily)

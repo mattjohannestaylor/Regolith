@@ -128,13 +128,20 @@ pub struct SessionOptions {
     pub idle_snapshot_ms: u64,
 }
 
+/// The default template folder (REQ-TPL-1).
+pub const DEFAULT_TEMPLATE_FOLDER: &str = ".regolith/templates";
+
+/// The folder read instead of the default one when the default holds no note (D260, SURF-1): the
+/// `Templates/` folder most vaults already have. A configured folder is never replaced.
+pub const FALLBACK_TEMPLATE_FOLDER: &str = "Templates";
+
 impl Default for SessionOptions {
     fn default() -> Self {
         SessionOptions {
             vault: VaultOptions::default(),
             daily: DailySettings::default(),
             daily_template: None,
-            template_folder: ".regolith/templates".to_string(),
+            template_folder: DEFAULT_TEMPLATE_FOLDER.to_string(),
             use_git: true,
             blur_debounce_ms: 500,
             idle_snapshot_ms: 20_000,
@@ -640,7 +647,25 @@ pub trait Session {
     ) -> Result<OpenedNote, WorkspaceError>;
 
     /// The notes in the template folder, sorted by path (REQ-TPL-1). A missing folder is an empty list.
+    /// With the default setting and no note in `.regolith/templates`, the vault's `Templates/` is read
+    /// instead (D260); see [`Session::template_folder`].
     fn templates(&self) -> Result<Vec<VaultPath>, WorkspaceError>;
+
+    /// The template folder this session reads, vault-relative without slashes: the setting, or
+    /// [`FALLBACK_TEMPLATE_FOLDER`] when the setting is the default, the default folder holds no
+    /// note, and `Templates/` holds one (D260).
+    fn template_folder(&self) -> String;
+
+    /// Whether `path` is a note in the resolved template folder or below it (D260). Tasks, Bases and
+    /// the graph leave such notes out: a template's tasks and fields are not real ones.
+    fn is_template_path(&self, path: &VaultPath) -> bool {
+        let folder = self.template_folder();
+        !folder.is_empty()
+            && path
+                .as_str()
+                .strip_prefix(folder.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+    }
 
     /// "Insert template" (REQ-TPL-3): expand the variables once and insert at the view's caret, in one
     /// undoable transaction. A template with frontmatter merged into a note that has frontmatter
@@ -798,6 +823,9 @@ pub struct WindowLayout {
     pub geometry: Option<Geometry>,
     /// Its panes.
     pub root: PaneNode,
+    /// The right sidebar's active tab (`outline`, `backlinks`, `tags`, `properties`, `history`), if one was
+    /// chosen (D260). The window ignores a name it does not know.
+    pub sidebar: Option<String>,
 }
 
 /// The folded headings of one note (REQ-ED-13). A heading is kept by its trimmed line text, so a fold survives

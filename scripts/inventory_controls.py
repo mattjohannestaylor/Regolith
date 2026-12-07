@@ -105,14 +105,17 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "trash-purge": ("trash", "permanently deleted a note"),
     "attachment-edit-image": ("attachment-edit", "editor opened attachments/hello.png"),
     "attachment-extract-text": ("ocr", "ocr      run attachments/hello.png"),
-    "panel-open": ("panel-controls", "opened a Backlinks tab"),
-    "panel-row": ("panel-controls", "panel    opened Welcome.md from a row"),
+    "panel-open": ("panel-controls", "panel    opened Daily/2026-10-23.md from a row"),
+    "panel-row": ("panel-controls", "panel    selected row 0 in Tasks"),
+    # --- the right sidebar (D260) -----------------------------------------------------------
+    "sidebar-tab": ("sidebar", "sidebar  tab history"),
+    "sidebar-row": ("panel-controls", "sidebar  row opens Welcome.md"),
+    "property-value": ("properties", "property edited title"),
     "panel-task-toggle": ("panel-controls", "toggled a task in Daily/"),
     # --- templates and properties -----------------------------------------------------------
     "template-row": ("templates", "selected template 0"),
     "template-insert": ("templates", "templates inserted"),
     "template-new-note": ("templates", "created a note from"),
-    "property-row": ("properties", "properties selected "),
     # --- diagram editor and canvas ----------------------------------------------------------
     "diagram-export-svg": ("excalidraw", "exported "),
     "diagram-export-png": ("drawio", "exported "),

@@ -84,6 +84,7 @@ const SCENARIOS: &[&str] = &[
     "settings-controls",
     "settings-font",
     "settings-vault",
+    "sidebar",
     "split",
     "tabs-controls",
     "tabs-dedupe",
@@ -457,8 +458,9 @@ fn view_menu_splits_switches_and_closes_a_pane() {
     assert!(out.join("one-pane.png").is_file());
 }
 
-/// The Properties panel lists frontmatter and applies a targeted edit (item 23). The capture selects the `title`
-/// property, replaces its value and submits with Enter; the app log shows exactly that property was edited.
+/// The Properties tab of the sidebar lists frontmatter and applies a targeted edit (item 23, D260). The capture
+/// double-clicks the `title` value, replaces it and submits with Enter; the app log shows exactly that property was
+/// edited.
 #[test]
 fn properties_panel_edits_one_frontmatter_value() {
     // One compositor and one X seat: parallel captures click into each other's windows.
@@ -479,8 +481,9 @@ fn properties_panel_edits_one_frontmatter_value() {
         .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
         .collect();
     for marker in [
-        "properties opened the properties panel",
-        "properties edited title",
+        "sidebar  tab properties",
+        "sidebar  editing property title",
+        "property edited title",
     ] {
         assert!(
             logs.iter().any(|log| log.contains(marker)),
@@ -524,7 +527,8 @@ fn template_picker_lists_and_inserts_a_template() {
     assert!(out.join("inserted.png").is_file());
 }
 
-/// The navigation panels list real vault data (items 21/22/25): backlinks, tags and tasks open as their own tabs.
+/// The navigation panels list real vault data (items 21/22/25): backlinks and tags in the sidebar (D260), tasks in
+/// a tab of its own.
 #[test]
 fn navigation_panels_show_real_vault_data() {
     // One compositor and one X seat: parallel captures click into each other's windows.
@@ -545,8 +549,8 @@ fn navigation_panels_show_real_vault_data() {
         .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
         .collect();
     for marker in [
-        "opened a Backlinks tab",
-        "opened a Tags tab",
+        "sidebar  tab backlinks",
+        "sidebar  tab tags",
         "opened a Tasks tab",
     ] {
         assert!(
@@ -1950,8 +1954,8 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
         (
             "panel-controls",
             &[
-                "panel    opened Welcome.md from a row",
-                "Backlinks tab became a note",
+                "sidebar  row opens Welcome.md",
+                "panel    opened Daily/2026-10-23.md from a row",
                 "toggled a task in Daily/",
             ],
         ),
@@ -1967,7 +1971,7 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
             ],
         ),
         ("pdf-outline-click", &["pdf      jumped to page"]),
-        ("properties", &["properties selected "]),
+        ("properties", &["sidebar  editing property title"]),
         ("save-button", &["click    save button"]),
         (
             "settings-controls",
@@ -2129,12 +2133,12 @@ fn repeated_open_commands_focus_existing_tabs() {
         "tabs-dedupe",
         &[
             "focused the existing Settings tab",
-            "focused the existing Backlinks tab",
+            "focused the existing Tasks tab",
         ],
         &[
             "settings-opened.png",
             "settings-focused.png",
-            "backlinks-focused.png",
+            "tasks-focused.png",
         ],
     );
 }
@@ -2165,12 +2169,11 @@ fn panel_rows_open_and_task_toggle_are_clickable() {
     run_scenario(
         "panel-controls",
         &[
-            "selected row 0 in Backlinks",
-            "opened ",
-            "Backlinks tab became a note",
-            "selected row 0 in Tasks",
-            "toggled a task in ",
+            "sidebar  row opens Welcome.md",
+            "panel    selected row 0 in Tasks",
+            "opened Daily/2026-10-23.md from a row",
             "Tasks tab became a note",
+            "toggled a task in ",
         ],
         &[
             "backlinks-row.png",
@@ -2352,6 +2355,31 @@ fn tab_and_pane_controls_are_clickable() {
     );
 }
 
+/// D260: the right sidebar's five tabs follow the active note, and say so on a tab that shows none.
+#[test]
+fn sidebar_tabs_follow_the_active_note() {
+    let _turn = take_turn();
+    run_scenario(
+        "sidebar",
+        &[
+            "sidebar  follows Welcome.md",
+            "sidebar  tab backlinks",
+            "sidebar  tab tags",
+            "sidebar  tab properties",
+            "sidebar  tab history",
+            "sidebar  tab outline",
+            "sidebar  follows Spaces in a name.md",
+            "sidebar  no note",
+        ],
+        &[
+            "tab-backlinks.png",
+            "tab-properties.png",
+            "other-backlinks-shown.png",
+            "no-note.png",
+        ],
+    );
+}
+
 /// D259 (ED-1, ED-3): a note opens with its frontmatter as a closed properties card; the chevron opens it and a
 /// click on the card reveals the YAML for editing. A link to a missing note is drawn as such and hovered.
 #[test]
@@ -2425,9 +2453,9 @@ fn view_menu_rest_rows_open_every_surface() {
         "menu-views-rest",
         &[
             "menu item menu.backlinks",
-            "opened a Backlinks tab",
+            "sidebar  tab backlinks",
             "menu item menu.tags",
-            "opened a Tags tab",
+            "sidebar  tab tags",
             "menu item menu.tasks",
             "opened a Tasks tab",
             "menu item menu.canvas",

@@ -1482,8 +1482,31 @@ impl Session for SessionImpl {
         self.open_dated_note(window, path, now)
     }
 
+    fn template_folder(&self) -> String {
+        let configured = self.options.template_folder.trim_matches('/');
+        let has_note = |folder: &str| {
+            std::fs::read_dir(self.root.join(folder)).is_ok_and(|entries| {
+                entries.flatten().any(|e| {
+                    e.path().is_file()
+                        && e.file_name()
+                            .to_string_lossy()
+                            .to_lowercase()
+                            .ends_with(".md")
+                })
+            })
+        };
+        if configured == crate::contract::DEFAULT_TEMPLATE_FOLDER.trim_matches('/')
+            && !has_note(configured)
+            && has_note(crate::contract::FALLBACK_TEMPLATE_FOLDER)
+        {
+            return crate::contract::FALLBACK_TEMPLATE_FOLDER.to_string();
+        }
+        configured.to_string()
+    }
+
     fn templates(&self) -> Result<Vec<VaultPath>, WorkspaceError> {
-        let folder = self.options.template_folder.trim_matches('/');
+        let resolved = self.template_folder();
+        let folder = resolved.as_str();
         let dir = self.root.join(folder);
         let entries = match std::fs::read_dir(&dir) {
             Ok(e) => e,

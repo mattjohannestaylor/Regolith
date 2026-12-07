@@ -1421,6 +1421,7 @@ fn sample_layout() -> VaultLayout {
                     first: Box::new(left),
                     second: Box::new(right),
                 },
+                sidebar: None,
             },
             WindowLayout {
                 geometry: None,
@@ -1428,6 +1429,7 @@ fn sample_layout() -> VaultLayout {
                     tabs: vec![],
                     active: 0,
                 }),
+                sidebar: None,
             },
         ],
     }
@@ -2815,6 +2817,37 @@ fn req_daily_2_previous_and_next_cross_gaps_in_the_dates() {
 }
 
 // ---- REQ-TPL ---------------------------------------------------------------------------------------
+
+#[test]
+fn req_tpl_folder_1_templates_folder_is_found_without_setting() {
+    // D260 (SURF-1): with the default setting and no note in `.regolith/templates`, the vault's own
+    // `Templates/` is the template folder; its notes are template paths, other notes are not.
+    let mut e = env();
+    let dir = vault_with(&[
+        ("Templates/Daily.md", "# {{date}}\n- [ ] plan\n"),
+        ("Templates/Meeting.md", "# Meeting\n"),
+        ("Templates/readme.txt", "not a template\n"),
+        ("notes/a.md", "- [ ] real\n"),
+    ]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    assert_eq!(s.template_folder(), "Templates");
+    assert_eq!(
+        s.templates(),
+        Ok(vec![vp("Templates/Daily.md"), vp("Templates/Meeting.md")])
+    );
+    assert!(s.is_template_path(&vp("Templates/Daily.md")));
+    assert!(!s.is_template_path(&vp("notes/a.md")));
+    assert!(!s.is_template_path(&vp("TemplatesX/a.md")));
+    // An empty default folder still gives way to `Templates/`.
+    let dir2 = vault_with(&[
+        (".regolith/templates/readme.txt", "x\n"),
+        ("Templates/t.md", "t\n"),
+    ]);
+    let mut e2 = env();
+    let w2 = open(&mut e2, &dir2);
+    assert_eq!(sess(&mut *e2.ws, w2.session).template_folder(), "Templates");
+}
 
 #[test]
 fn req_tpl_1_the_template_folder_is_a_setting_and_obsidian_is_never_read() {

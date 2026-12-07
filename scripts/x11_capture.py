@@ -294,7 +294,8 @@ def anchor_point(spec: str) -> tuple[int, int]:
 def parse_action(action: str) -> tuple:
     """Parse `click:X,Y`, `clickright:X,Y`, `drag:X1,Y1,X2,Y2`, `wheel:X,Y,N`, `key:CHORD`,
     `type:TEXT`, `wait:SECONDS`, `waitlog:MARKER|TIMEOUT`, `waitwin:NAME|TIMEOUT`,
-    `write:PATH|TEXT`, `move:X,Y` (the pointer only, no press: a hover), and the D249 anchored forms `click:@NAME~DX,DY`, `drag:@A>@B` and
+    `write:PATH|TEXT`, `move:X,Y` (the pointer only, no press: a hover), `doubleclick:X,Y`, and the D249
+    anchored forms `click:@NAME~DX,DY`, `drag:@A>@B` and
     `wheel:@NAME,N`.
 
     The part after the first colon is the name of the capture, so a scenario can give a
@@ -332,7 +333,7 @@ def parse_action(action: str) -> tuple:
     payload, sep, name = rest.partition("=")
     if not sep:
         name = action.replace(":", "-").replace(",", "-")
-    if verb in ("click", "clickright", "move"):
+    if verb in ("click", "clickright", "move", "doubleclick"):
         if payload.startswith("@"):
             x, y = anchor_point(payload)
         else:
@@ -698,7 +699,6 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "tab.tear_off.to": (700, 500),  # tear-off-tab drag end (drag 300,169,700,500)
     "tree.spaces": (90, 414),  # "Spaces in a name.md" in the tree, note view
     "tree.welcome": (70, 444),  # Welcome.md in the tree, note view (row 10 from y 144, 30 px pitch)
-    "side.backlinks.row": (400, 110),  # list surface: first row / detail buttons under the title (D255/D257)
     "side.backlinks.open": (764, 167),  # list surface: first row / detail buttons under the title (D255/D257)
     "side.tasks.row": (400, 110),  # list surface: first row / detail buttons under the title (D255/D257)
     "side.tasks.toggle": (771, 205),  # Toggle the task under Open the note
@@ -868,7 +868,6 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "editor.other_pane": (800, 258),  # editor, note view (content starts 42 px higher, D257)
     "editor.own_pane": (400, 258),  # editor, note view (content starts 42 px higher, D257)
     "tab.close_split": (620, 132),  # tab strip under the toolbar on a note (D257)
-    "side.properties.row": (400, 110),  # list surface: first row / detail buttons under the title (D255/D257)
     "tpl.row": (400, 110),  # list surface: first row / detail buttons under the title (D255/D257)
     "tpl.insert": (722, 167),  # list surface: first row / detail buttons under the title (D255/D257)
     "tpl.new_note": (902, 167),  # list surface: first row / detail buttons under the title (D255/D257)
@@ -880,6 +879,13 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "trash.delete": (914, 167),  # list surface: first row / detail buttons under the title (D255/D257)
     "menurow.context.copy_path": (960, 314),  # context menu row 5, hung 17 px below the right-click
     "editor.callout.header": (520, 165),  # the callout title line, first line of the note under the toolbar (D257)
+    "sidebar.tab.outline": (1036, 116),  # sidebar tab row, note view (D260)
+    "sidebar.tab.backlinks": (1062, 116),  # sidebar tab row, note view (D260)
+    "sidebar.tab.tags": (1088, 116),  # sidebar tab row, note view (D260)
+    "sidebar.tab.properties": (1114, 116),  # sidebar tab row, note view (D260)
+    "sidebar.tab.history": (1140, 116),  # sidebar tab row, note view (D260)
+    "sidebar.row0": (1140, 175),  # first sidebar list row, note view (D260)
+    "sidebar.property.value0": (1200, 171),  # the first property's value (title), note view (D260)
     "editor.properties.chevron": (300, 173),  # the properties card's chevron, first line of Welcome (D259)
     "editor.properties.card": (760, 173),  # the card's header right of "PROPERTIES" (not the chevron)
     "editor.broken.link": (366, 616),  # [[Does not exist yet]] after three wheel steps (dashed, muted)
@@ -1133,12 +1139,13 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=note-active",
         "key:ctrl+alt+s=settings-again",
         "wait:1=settings-focused",
-        "key:ctrl+alt+k=backlinks-open",
-        "wait:1=backlinks-opened",
+        # D260: Backlinks is a sidebar tab; Tasks is still a tab, so it shows the focusing.
+        "key:ctrl+alt+j=tasks-open",
+        "wait:1=tasks-opened",
         "key:ctrl+t=note-tab-back-2",
         "wait:1=note-active-2",
-        "key:ctrl+alt+k=backlinks-again",
-        "wait:1=backlinks-focused",
+        "key:ctrl+alt+j=tasks-again",
+        "wait:1=tasks-focused",
     ],
     # GUI audit: tab-title, tab-close, other-pane-tab and a tear-off drag.
     "tabs-controls": [
@@ -1158,20 +1165,42 @@ SCENARIOS: dict[str, list[str]] = {
     ],
     # GUI audit: the rows and buttons of the Backlinks and Tasks panels.
     "panel-controls": [
-        # "Spaces in a name" is linked from Welcome, so its Backlinks row opens Welcome.md.
+        # "Spaces in a name" is linked from Welcome, so its Backlinks row (now in the sidebar, D260)
+        # opens Welcome.md.
         "click:@tree.spaces=open-spaces",
         "wait:1=spaces-open",
         "key:ctrl+alt+k=backlinks-open",
         "wait:1=backlinks-settled",
-        "click:@side.backlinks.row=backlinks-row",
-        "wait:1=row-selected",
-        "click:@side.backlinks.open=panel-open",
+        "click:@sidebar.row0=backlinks-row",
         "wait:1=row-opened",
+        # A Tasks tab row, its Open the note button, then a fresh Tasks tab's toggle.
         "key:ctrl+alt+j=tasks-open",
         "wait:1=tasks-settled",
         "click:@side.tasks.row=tasks-row",
+        "click:@side.backlinks.open=panel-open",
+        "wait:1=task-note-opened",
+        "key:ctrl+alt+j=tasks-again",
+        "wait:1=tasks-settled-again",
+        "click:@side.tasks.row=tasks-row-again",
         "click:@side.tasks.toggle=panel-task-toggle",
         "wait:1=task-toggled",
+    ],
+    # D260: the right sidebar's five tabs on Welcome.md, then another note, then a tab with no note.
+    "sidebar": [
+        "click:@tree.welcome=open-welcome",
+        "wait:1=welcome-open",
+        "click:@sidebar.tab.backlinks=tab-backlinks",
+        "click:@sidebar.tab.tags=tab-tags",
+        "click:@sidebar.tab.properties=tab-properties",
+        "click:@sidebar.tab.history=tab-history",
+        "click:@sidebar.tab.outline=tab-outline",
+        "wait:1=outline-again",
+        "click:@tree.spaces=other-note",
+        "wait:1=follows-other",
+        "click:@sidebar.tab.backlinks=other-backlinks",
+        "wait:1=other-backlinks-shown",
+        "key:ctrl+alt+s=settings",
+        "wait:1=no-note",
     ],
     # GUI audit: tree folders, outline chevrons and outline text jumps.
     "tree-outline-clicks": [
@@ -1876,10 +1905,13 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=split-closed",
     ],
     # The Properties panel (item 23): list frontmatter, edit one value with a targeted byte-range replacement.
+    # D260: the sidebar's Properties tab edits a value in place; Enter replaces only that value.
     "properties": [
+        "click:@tree.welcome=open-welcome",
+        "wait:1=welcome-open",
         "key:ctrl+alt+y=properties",
         "wait:1=settle",
-        "click:@side.properties.row=select-property",
+        "doubleclick:@sidebar.property.value0=select-property",
         "wait:1=selected",
         "key:ctrl+a=select-value",
         "type:Renamed=typed-value",
@@ -2681,6 +2713,12 @@ def run_capture_locked(args) -> dict:
                                 move(x2, y2)
                                 time.sleep(0.15)
                                 run([xdotool, "mouseup", "1"])
+                                settle_app(app_log)
+                            elif verb == "doubleclick":
+                                # Two presses inside the double-click interval (D260: a property value).
+                                _, name, x, y = action
+                                move(x, y)
+                                run([xdotool, "click", "--repeat", "2", "--delay", "90", "1"])
                                 settle_app(app_log)
                             elif verb == "move":
                                 # A hover: the pointer moves and nothing is pressed (D259).

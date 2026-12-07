@@ -54,7 +54,7 @@ use crate::foldstore;
 use crate::format_buttons;
 use crate::graphfilter;
 use crate::graphnav::{self, ClickAction, Viewport};
-use crate::graphview::{self, LinkTo, NoteEntry};
+use crate::graphview;
 use crate::icons::{icon, is_glyph_only};
 use crate::outline::{Outline, build_outline, outline_rows, toggle_collapsed};
 use crate::overlays::{OverlayRow, command_rows, move_selection, search_rows, switch_rows};
@@ -537,9 +537,8 @@ struct RootView {
     trash_state: Option<TrashState>,
     /// The open attachment tab, while it is active (item 4).
     attachment: Option<AttachmentState>,
-    /// Navigation-panel state: backlinks (21), tags (22), tasks (25). Panels are transient views; their state
+    /// Navigation-panel state: tags (22), tasks (25), bases (13); backlinks are in the sidebar (D260). Panels are transient views; their state
     /// lives here rather than in the tab payload and is kept while switching tabs.
-    backlinks: Option<PanelState>,
     tags: Option<PanelState>,
     tasks: Option<PanelState>,
     bases: Option<PanelState>,
@@ -561,10 +560,16 @@ struct RootView {
     templates_panel: Option<PanelState>,
     /// The view to insert a chosen template into; captured when the picker opens (item 24).
     template_target_view: Option<ViewId>,
-    /// The Properties panel state (item 23).
-    properties: Option<PropertyState>,
-    /// The note whose frontmatter the Properties panel edits (item 23).
-    property_target_view: Option<ViewId>,
+    /// D260: the right sidebar's active tab, the note it last followed (for the log), its row cache keyed by
+    /// (note, tab, vault event position, file-list version, text length), and the open property editor.
+    sidebar_tab: sidebar::SidebarTab,
+    sidebar_followed: Option<String>,
+    #[allow(clippy::type_complexity)]
+    sidebar_cache: Option<(
+        (String, sidebar::SidebarTab, EventSeq, u64, usize),
+        Vec<sidebar::SideRow>,
+    )>,
+    sidebar_edit: Option<sidebar::SideEdit>,
     /// Work chosen in a text box that needs the window (opening a note, focusing a new box) is done on
     /// the next frame, where `render` has it.
     deferred: Vec<Deferred>,
@@ -1416,8 +1421,6 @@ impl RootView {
         // The index may have changed while the tab was away: rebuild its rows before taking the
         // mutable borrow of the panel state.
         let panel_rows = match view {
-            // Backlinks rows need the note the panel was opened for, which is not active now; keep them.
-            TabView::Backlinks => None,
             TabView::Tags => Some(self.tag_rows()),
             TabView::Tasks => Some(self.task_rows()),
             TabView::Bases => Some(self.bases_rows()),
@@ -1425,7 +1428,6 @@ impl RootView {
         };
         if let Some(rows) = panel_rows
             && let Some(state) = match view {
-                TabView::Backlinks => self.backlinks.as_mut(),
                 TabView::Tags => self.tags.as_mut(),
                 TabView::Tasks => self.tasks.as_mut(),
                 TabView::Bases => self.bases.as_mut(),
@@ -1825,7 +1827,6 @@ impl RootView {
                         )
                     }
                     TabView::Trash => self.msg("menu.trash"),
-                    TabView::Backlinks => self.msg("menu.backlinks"),
                     TabView::Tags => self.msg("menu.tags"),
                     TabView::Tasks => self.msg("menu.tasks"),
                     TabView::Bases => self.msg("menu.bases"),
@@ -1837,7 +1838,6 @@ impl RootView {
                     TabView::Excalidraw => self.msg("diagram.menu_excalidraw"),
                     TabView::Drawio => self.msg("diagram.menu_drawio"),
                     TabView::Templates => self.msg("menu.templates"),
-                    TabView::Properties => self.msg("menu.properties"),
                     TabView::Attachment => {
                         let state = if is_active {
                             self.attachment.as_ref()
@@ -2064,7 +2064,6 @@ impl RootView {
             history: None,
             trash_state: None,
             attachment: None,
-            backlinks: None,
             tags: None,
             tasks: None,
             bases: None,
@@ -2082,8 +2081,10 @@ impl RootView {
             },
             templates_panel: None,
             template_target_view: None,
-            properties: None,
-            property_target_view: None,
+            sidebar_tab: sidebar::SidebarTab::default(),
+            sidebar_followed: None,
+            sidebar_cache: None,
+            sidebar_edit: None,
             deferred: Vec::new(),
             editor_mode: regolith_markdown_editor_core::EditorMode::LivePreview,
             markdown_style,
@@ -2342,30 +2343,9 @@ impl RootView {
     /// The whole graph of the index, with every kind of node. The view applies its scope and its filter, so the
     /// default still shows notes only (REQ-GRPH-1).
     fn graph_from_index(&self) -> GraphData {
+        // D260: the template folder's notes are not part of the graph.
         self.with_session(|session| {
-            let index = session.index();
-            let notes: Vec<NoteEntry> = index
-                .notes()
-                .into_iter()
-                .map(|info| {
-                    let links = index
-                        .links_from(&info.path)
-                        .into_iter()
-                        .map(|row| LinkTo {
-                            target: row.target,
-                            target_text: row.target_text,
-                            kind: row.kind,
-                        })
-                        .collect();
-                    NoteEntry {
-                        path: info.path,
-                        title: info.title,
-                        tags: info.tags,
-                        links,
-                    }
-                })
-                .collect();
-            graphview::graph_from_notes(&notes)
+            graphview::graph_from_notes(&crate::surfaces::graph_entries(&*session))
         })
         .unwrap_or_default()
     }
@@ -5150,11 +5130,9 @@ impl RootView {
                 | TabView::Settings
                 | TabView::History
                 | TabView::Trash
-                | TabView::Backlinks
                 | TabView::Tags
                 | TabView::Tasks
                 | TabView::Templates
-                | TabView::Properties
                 | TabView::Bases
                 | TabView::Canvas
                 | TabView::ImageEditor
@@ -5207,7 +5185,8 @@ impl RootView {
                 second: None,
             },
         };
-        let layout = panes::to_window_layout(&panes, self.geometry);
+        let mut layout = panes::to_window_layout(&panes, self.geometry);
+        layout.sidebar = Some(self.sidebar_tab.name().to_string());
         if !remove_this_window && self.last_layout.as_ref() == Some(&layout) {
             return;
         }
@@ -5298,6 +5277,13 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(tab) = layout
+            .sidebar
+            .as_deref()
+            .and_then(sidebar::SidebarTab::from_name)
+        {
+            self.sidebar_tab = tab;
+        }
         let panes = panes::from_node(&layout.root);
         let initial = self.tabs.tabs().first().map(|t| t.id);
         let mut restored = Vec::new();
@@ -5638,11 +5624,9 @@ impl RootView {
             TabView::History => Some(self.msg("menu.history")),
             TabView::Trash => Some(self.msg("menu.trash")),
             TabView::Attachment => Some(self.msg("attachment.title")),
-            TabView::Backlinks => Some(self.msg("menu.backlinks")),
             TabView::Tags => Some(self.msg("menu.tags")),
             TabView::Tasks => Some(self.msg("menu.tasks")),
             TabView::Templates => Some(self.msg("menu.templates")),
-            TabView::Properties => Some(self.msg("menu.properties")),
             TabView::Bases => Some(self.msg("menu.bases")),
             TabView::Canvas => Some(self.msg("menu.canvas")),
             TabView::ImageEditor => Some(self.msg("image.editor")),
@@ -6090,6 +6074,7 @@ mod pdf;
 use pdf::*;
 mod picker;
 mod settings;
+mod sidebar;
 mod state;
 use state::*;
 pub use state::{LaunchOptions, accessible_role};

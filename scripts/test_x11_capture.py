@@ -134,8 +134,14 @@ class X11CaptureTests(unittest.TestCase):
                             "waitwin",
                             "write",
                             "move",
+                            "doubleclick",
                         },
                     )
+
+    def test_doubleclick_names_a_point_like_a_click(self):
+        self.assertEqual(
+            x.parse_action("doubleclick:@tb.bold=twice"), ("doubleclick", "twice", 120, 84)
+        )
 
     def test_move_is_a_hover_with_no_press(self):
         # D259: `move` names a point like a click does, and the runner only moves the pointer there.

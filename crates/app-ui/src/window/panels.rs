@@ -21,7 +21,6 @@ impl RootView {
             return;
         }
         let rows = match view {
-            TabView::Backlinks => self.backlinks_rows(),
             TabView::Tags => self.tag_rows(),
             TabView::Tasks => self.task_rows(),
             TabView::Bases => self.bases_rows(),
@@ -49,7 +48,6 @@ impl RootView {
             selected: None,
         };
         match view {
-            TabView::Backlinks => self.backlinks = Some(state),
             TabView::Tags => self.tags = Some(state),
             TabView::Tasks => self.tasks = Some(state),
             TabView::Bases => self.bases = Some(state),
@@ -110,12 +108,10 @@ impl RootView {
     /// index copies is enough; no note is parsed here and nothing is written.
     pub(super) fn bases_rows(&self) -> Vec<PanelRow> {
         self.with_session(|s| {
-            let index = s.index();
-            index
-                .notes()
+            // D260: the template folder's notes are left out.
+            crate::surfaces::base_notes(&*s)
                 .into_iter()
-                .map(|note| {
-                    let props = index.properties(&note.path);
+                .map(|(note, props)| {
                     let detail = if props.is_empty() {
                         "no frontmatter".to_string()
                     } else {
@@ -141,7 +137,8 @@ impl RootView {
     /// All tasks in the vault, from the index's task rows through the tasks engine (item 25).
     pub(super) fn task_rows(&self) -> Vec<PanelRow> {
         self.with_session(|s| {
-            regolith_markdown_tasks::tasks_from_rows(&s.index().tasks())
+            // D260: the template folder's tasks are left out.
+            crate::surfaces::vault_tasks(&*s)
                 .into_iter()
                 .map(|t| PanelRow {
                     label: format!(
@@ -162,7 +159,6 @@ impl RootView {
     /// a Backlinks/Tags/Tasks/Bases tab from showing another tab's rows (items 21/22/25, D179 audit).
     pub(super) fn take_panel(&mut self, view: TabView) -> Option<PanelState> {
         match view {
-            TabView::Backlinks => self.backlinks.take(),
             TabView::Tags => self.tags.take(),
             TabView::Tasks => self.tasks.take(),
             TabView::Bases => self.bases.take(),
@@ -172,7 +168,6 @@ impl RootView {
 
     pub(super) fn put_panel(&mut self, view: TabView, state: Option<PanelState>) {
         match view {
-            TabView::Backlinks => self.backlinks = state,
             TabView::Tags => self.tags = state,
             TabView::Tasks => self.tasks = state,
             TabView::Bases => self.bases = state,
@@ -182,7 +177,6 @@ impl RootView {
 
     pub(super) fn select_panel_row(&mut self, view: TabView, index: usize, cx: &mut Context<Self>) {
         let changed = match view {
-            TabView::Backlinks => self.backlinks.as_mut(),
             TabView::Tags => self.tags.as_mut(),
             TabView::Tasks => self.tasks.as_mut(),
             TabView::Bases => self.bases.as_mut(),
@@ -204,7 +198,6 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         let row = match view {
-            TabView::Backlinks => self.backlinks.as_ref(),
             TabView::Tags => self.tags.as_ref(),
             TabView::Tasks => self.tasks.as_ref(),
             TabView::Bases => self.bases.as_ref(),
@@ -272,7 +265,6 @@ impl RootView {
     pub(super) fn panel_pane(&mut self, view: TabView, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let (title, state) = match view {
-            TabView::Backlinks => (self.msg("menu.backlinks"), self.backlinks.as_ref()),
             TabView::Tags => (self.msg("menu.tags"), self.tags.as_ref()),
             TabView::Tasks => (self.msg("menu.tasks"), self.tasks.as_ref()),
             TabView::Bases => (self.msg("menu.bases"), self.bases.as_ref()),

@@ -208,6 +208,26 @@ pub const ICONS: &[Icon] = &[
         glyph: "\u{2611}",
     },
     Icon {
+        name: "outline",
+        path: "M 3 4 H 13 M 5 8 H 13 M 7 12 H 13",
+        glyph: "\u{2261}",
+    },
+    Icon {
+        name: "tag",
+        path: "M 2 2 H 8 L 14 8 L 8 14 L 2 8 Z M 5 5 V 5.2",
+        glyph: "#",
+    },
+    Icon {
+        name: "properties",
+        path: "M 3 4 V 4.2 M 6 4 H 13 M 3 8 V 8.2 M 6 8 H 13 M 3 12 V 12.2 M 6 12 H 13",
+        glyph: "\u{2630}",
+    },
+    Icon {
+        name: "history",
+        path: "M 8 2 C 11.3 2 14 4.7 14 8 C 14 11.3 11.3 14 8 14 C 4.7 14 2 11.3 2 8 C 2 4.7 4.7 2 8 2 Z M 8 5 V 8 L 10.5 10",
+        glyph: "\u{21ba}",
+    },
+    Icon {
         name: "info",
         path: "M 8 2 C 11.3 2 14 4.7 14 8 C 14 11.3 11.3 14 8 14 C 4.7 14 2 11.3 2 8 C 2 4.7 4.7 2 8 2 Z M 8 7.5 V 11 M 8 5 V 5.2",
         glyph: "\u{2139}",

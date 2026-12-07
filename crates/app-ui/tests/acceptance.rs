@@ -4234,3 +4234,79 @@ fn req_perf_2_the_window_records_frames_input_memory_and_tooltip_times() {
     );
     assert!(text.contains("action command format.bold in "), "{text}");
 }
+
+/// A workspace on a fresh state folder, with the template folder resolved to `Templates/` (D260).
+fn d260_session(
+    files: &[(&str, &str)],
+) -> (
+    regolith_markdown_testkit::tempdir::TempDir,
+    regolith_markdown_testkit::tempdir::TempDir,
+    Box<dyn regolith_markdown_workspace::Workspace>,
+    regolith_markdown_workspace::SessionId,
+) {
+    use regolith_markdown_workspace::{SessionOptions, WorkspaceOptions, new_workspace};
+    let state = regolith_markdown_testkit::tempdir::TempDir::new("d260-state").expect("temp dir");
+    let vault = regolith_markdown_testkit::tempdir::TempDir::new("d260-vault").expect("temp dir");
+    for (path, text) in files {
+        vault.write(path, text.as_bytes()).expect("write a fixture");
+    }
+    let mut ws = new_workspace(WorkspaceOptions {
+        state_dir: state.path().to_path_buf(),
+        clock: std::sync::Arc::new(regolith_markdown_app_ui::clock::SystemClock),
+        device: "test".to_string(),
+    })
+    .expect("a workspace");
+    let opened = ws
+        .open_vault(vault.path(), &SessionOptions::default())
+        .expect("open the vault");
+    (state, vault, ws, opened.session)
+}
+
+const D260_VAULT: &[(&str, &str)] = &[
+    (
+        "Templates/Daily.md",
+        "---\nstatus: draft\n---\n# Daily\n- [ ] template task\n[[notes/a]]\n",
+    ),
+    (
+        "notes/a.md",
+        "---\nstatus: done\n---\n# A\n- [ ] real task\n[[b]] [[Templates/Daily]]\n",
+    ),
+    ("notes/b.md", "# B\n"),
+];
+
+#[test]
+fn req_tasks_tpl_1_template_tasks_are_excluded() {
+    let (_s, _v, mut ws, id) = d260_session(D260_VAULT);
+    let session = ws.session_mut(id).expect("session");
+    let tasks = regolith_markdown_app_ui::surfaces::vault_tasks(&*session);
+    let texts: Vec<&str> = tasks.iter().map(|t| t.text.trim()).collect();
+    assert_eq!(texts, vec!["- [ ] real task"], "{tasks:?}");
+}
+
+#[test]
+fn req_bases_tpl_1_template_notes_are_not_rows() {
+    let (_s, _v, mut ws, id) = d260_session(D260_VAULT);
+    let session = ws.session_mut(id).expect("session");
+    let mut paths: Vec<String> = regolith_markdown_app_ui::surfaces::base_notes(&*session)
+        .into_iter()
+        .map(|(n, _)| n.path)
+        .collect();
+    paths.sort();
+    assert_eq!(
+        paths,
+        vec!["notes/a.md".to_string(), "notes/b.md".to_string()]
+    );
+}
+
+#[test]
+fn req_graph_tpl_1_template_notes_are_not_nodes() {
+    let (_s, _v, mut ws, id) = d260_session(D260_VAULT);
+    let session = ws.session_mut(id).expect("session");
+    let ids = regolith_markdown_app_ui::surfaces::graph_node_ids(&*session);
+    assert!(ids.contains(&"notes/a.md".to_string()), "{ids:?}");
+    assert!(ids.contains(&"notes/b.md".to_string()), "{ids:?}");
+    assert!(
+        !ids.iter().any(|id| id.contains("Templates")),
+        "no template node, not even as a link target: {ids:?}"
+    );
+}

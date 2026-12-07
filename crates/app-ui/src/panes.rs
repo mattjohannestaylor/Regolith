@@ -47,6 +47,7 @@ pub fn to_window_layout(panes: &Panes, geometry: Option<Geometry>) -> WindowLayo
     WindowLayout {
         geometry,
         root: to_node(panes),
+        sidebar: None,
     }
 }
 

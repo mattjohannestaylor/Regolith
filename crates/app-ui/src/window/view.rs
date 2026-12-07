@@ -219,117 +219,101 @@ impl Render for RootView {
             );
 
         // D254 (VIS-5): the right column is 260 px on every tab, the graph and diagrams included.
-        let outline_panel = div()
-            .id("outline")
-            .w(px(SIDE_PANEL_PX))
-            .h_full()
-            .flex_none()
-            .overflow_y_scroll()
-            .border_l_1()
-            .border_color(rgb(p.border_subtle))
-            .bg(rgb(p.surface))
-            .flex()
-            .flex_col()
-            .child(self.panel_header(&self.msg("outline.title"), Vec::new()))
-            .children(if outline_rows.is_empty() {
-                vec![
-                    div()
-                        .px(px(10.))
-                        .text_color(rgb(p.muted))
-                        .child(self.msg("outline.empty"))
-                        .into_any_element(),
-                ]
-            } else {
-                outline_rows
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, row)| {
-                        let path = row.path.clone();
-                        let fold_path = path.clone();
-                        let offset = row.jump_to;
-                        let heading = row.text.clone();
-                        let note_path = self
-                            .open_ref()
-                            .map(|o| o.path.as_str().to_string())
-                            .unwrap_or_default();
-                        // Named before the row's right-click closure takes `heading`.
-                        let chevron_label = if row.collapsed {
-                            self.msgf("outline.expand", &[("heading", &heading)])
-                        } else {
-                            self.msgf("outline.collapse", &[("heading", &heading)])
-                        };
-                        let current = row.current;
-                        let has_children = row.has_children;
-                        let collapsed = row.collapsed;
-                        self.selected_look(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .h(px(26.))
-                                .pl(px(6. + 12. * row.depth as f32))
-                                .text_size(TypeRole::Row.size(&self.metrics)),
-                            current,
-                        )
-                        .id(("outline-row", i))
-                        .role(Role::TreeItem)
-                        .aria_label(heading.clone())
-                        .aria_level(row.depth + 1)
-                        .aria_selected(current)
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
-                                this.log.event("menu", "outline right-click");
-                                this.open_menu = None;
-                                this.context_menu = Some(ContextMenuState {
-                                    x: ev.position.x.into(),
-                                    y: ev.position.y.into(),
-                                    target: ContextTarget {
-                                        path: note_path.clone(),
-                                        heading: heading.clone(),
-                                        offset,
-                                        row: fold_path.clone(),
-                                    },
-                                });
-                                cx.notify();
-                            }),
-                        )
-                        .child(self.disclosure(
-                            ("outline-chevron", i),
-                            !collapsed,
-                            has_children,
-                            chevron_label,
-                            act(move |this, _window, cx| {
-                                this.log.event("click", &format!("outline fold {path:?}"));
-                                toggle_collapsed(&mut this.collapsed, &path);
-                                cx.notify();
+        // D260: it is the sidebar; the outline rows are its Outline tab.
+        let outline_children: Vec<AnyElement> = if outline_rows.is_empty() {
+            Vec::new()
+        } else {
+            outline_rows
+                .into_iter()
+                .enumerate()
+                .map(|(i, row)| {
+                    let path = row.path.clone();
+                    let fold_path = path.clone();
+                    let offset = row.jump_to;
+                    let heading = row.text.clone();
+                    let note_path = self
+                        .open_ref()
+                        .map(|o| o.path.as_str().to_string())
+                        .unwrap_or_default();
+                    // Named before the row's right-click closure takes `heading`.
+                    let chevron_label = if row.collapsed {
+                        self.msgf("outline.expand", &[("heading", &heading)])
+                    } else {
+                        self.msgf("outline.collapse", &[("heading", &heading)])
+                    };
+                    let current = row.current;
+                    let has_children = row.has_children;
+                    let collapsed = row.collapsed;
+                    self.selected_look(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .h(px(26.))
+                            .pl(px(6. + 12. * row.depth as f32))
+                            .text_size(TypeRole::Row.size(&self.metrics)),
+                        current,
+                    )
+                    .id(("outline-row", i))
+                    .role(Role::TreeItem)
+                    .aria_label(heading.clone())
+                    .aria_level(row.depth + 1)
+                    .aria_selected(current)
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                            this.log.event("menu", "outline right-click");
+                            this.open_menu = None;
+                            this.context_menu = Some(ContextMenuState {
+                                x: ev.position.x.into(),
+                                y: ev.position.y.into(),
+                                target: ContextTarget {
+                                    path: note_path.clone(),
+                                    heading: heading.clone(),
+                                    offset,
+                                    row: fold_path.clone(),
+                                },
+                            });
+                            cx.notify();
+                        }),
+                    )
+                    .child(self.disclosure(
+                        ("outline-chevron", i),
+                        !collapsed,
+                        has_children,
+                        chevron_label,
+                        act(move |this, _window, cx| {
+                            this.log.event("click", &format!("outline fold {path:?}"));
+                            toggle_collapsed(&mut this.collapsed, &path);
+                            cx.notify();
+                        }),
+                        cx,
+                    ))
+                    .child(
+                        self.clickable(
+                            ("outline-text", i),
+                            act(move |this, window, cx| {
+                                this.log
+                                    .event("click", &format!("outline jump to {offset}"));
+                                this.jump_to(offset, window, cx);
                             }),
                             cx,
-                        ))
-                        .child(
-                            self.clickable(
-                                ("outline-text", i),
-                                act(move |this, window, cx| {
-                                    this.log
-                                        .event("click", &format!("outline jump to {offset}"));
-                                    this.jump_to(offset, window, cx);
-                                }),
-                                cx,
-                            )
-                            .role(Role::Link)
-                            .aria_label(row.text.clone())
-                            .flex_1()
-                            .min_w(px(0.))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .cursor_pointer()
-                            .child(row.text),
                         )
-                        .into_any_element()
-                    })
-                    .collect()
-            });
+                        .role(Role::Link)
+                        .aria_label(row.text.clone())
+                        .flex_1()
+                        .min_w(px(0.))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .cursor_pointer()
+                        .child(row.text),
+                    )
+                    .into_any_element()
+                })
+                .collect()
+        };
+        let outline_panel = self.sidebar_panel(outline_children, cx);
 
         let view = self.tab().view;
         // Every view is a tab: the tab strip stays visible and the centre shows the active tab's content
@@ -341,11 +325,8 @@ impl Render for RootView {
             TabView::History => self.history_pane(cx),
             TabView::Trash => self.trash_pane(cx),
             TabView::Attachment => self.attachment_pane(cx),
-            TabView::Backlinks | TabView::Tags | TabView::Tasks | TabView::Bases => {
-                self.panel_pane(view, cx)
-            }
+            TabView::Tags | TabView::Tasks | TabView::Bases => self.panel_pane(view, cx),
             TabView::Templates => self.templates_pane(cx),
-            TabView::Properties => self.properties_pane(cx),
             TabView::Canvas => self.canvas_pane(cx),
             TabView::ImageEditor => self.image_editor_pane(cx),
             TabView::Ocr => self.ocr_pane(cx),
@@ -574,10 +555,14 @@ impl Render for RootView {
                 this.open_trash_tab(window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenBacklinks, window, cx| {
-                this.open_panel_tab(TabView::Backlinks, window, cx);
+                // D260: Backlinks is a sidebar tab.
+                let _ = window;
+                this.set_sidebar_tab(sidebar::SidebarTab::Backlinks, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenTags, window, cx| {
-                this.open_panel_tab(TabView::Tags, window, cx);
+                // D260: Tags is a sidebar tab.
+                let _ = window;
+                this.set_sidebar_tab(sidebar::SidebarTab::Tags, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenCanvas, window, cx| {
                 this.open_canvas_tab(window, cx);
@@ -600,8 +585,9 @@ impl Render for RootView {
             .on_action(cx.listener(|this, _: &OpenMonthlyNote, window, cx| {
                 this.open_dated_note(window, cx, DatedNote::Monthly);
             }))
-            .on_action(cx.listener(|this, _: &OpenProperties, window, cx| {
-                this.open_properties_tab(window, cx);
+            .on_action(cx.listener(|this, _: &OpenProperties, _window, cx| {
+                // D260: Properties is a sidebar tab.
+                this.set_sidebar_tab(sidebar::SidebarTab::Properties, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenMermaidEditor, window, cx| {
                 this.open_diagram_tab(DiagramDoc::Mermaid, String::new(), None, window, cx);

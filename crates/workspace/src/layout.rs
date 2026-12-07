@@ -106,6 +106,9 @@ pub(crate) fn to_toml(layout: &VaultLayout) -> String {
                 g.x, g.y, g.width, g.height, g.maximized
             ));
         }
+        if let Some(tab) = &w.sidebar {
+            out.push_str(&format!("sidebar = {}\n", quote(tab)));
+        }
         write_node(&w.root, &mut out);
     }
     for note in &layout.note_folds {
@@ -226,6 +229,7 @@ struct RawNode {
 #[derive(Default)]
 struct RawWindow {
     geometry: Option<Geometry>,
+    sidebar: Option<String>,
     nodes: Vec<RawNode>,
 }
 
@@ -381,6 +385,9 @@ pub(crate) fn from_toml(text: &str) -> Result<VaultLayout, WorkspaceError> {
                 if key == "geometry" {
                     windows.last_mut().ok_or_else(|| err("no window"))?.geometry =
                         Some(parse_geometry(value)?);
+                } else if key == "sidebar" {
+                    windows.last_mut().ok_or_else(|| err("no window"))?.sidebar =
+                        Some(unquote(value)?);
                 }
             }
             In::Node => {
@@ -430,6 +437,7 @@ pub(crate) fn from_toml(text: &str) -> Result<VaultLayout, WorkspaceError> {
         out.windows.push(WindowLayout {
             geometry: w.geometry,
             root,
+            sidebar: w.sidebar.clone(),
         });
     }
     for f in raw_folds {
@@ -527,6 +535,33 @@ impl VaultLayout {
 }
 
 #[cfg(test)]
+mod d260_tests {
+    use super::*;
+
+    #[test]
+    fn d260_the_sidebar_tab_round_trips_and_old_files_still_read() {
+        let mut layout = VaultLayout {
+            windows: vec![WindowLayout {
+                geometry: None,
+                root: PaneNode::Leaf(PaneLayout {
+                    tabs: vec![],
+                    active: 0,
+                }),
+                sidebar: None,
+            }],
+            note_folds: vec![],
+        };
+        // A file written before D260 has no `sidebar` line and still reads, with no tab chosen.
+        let old = to_toml(&layout);
+        assert!(!old.contains("sidebar"));
+        assert_eq!(from_toml(&old).expect("read").windows[0].sidebar, None);
+        layout.windows[0].sidebar = Some("backlinks".to_string());
+        let again = from_toml(&to_toml(&layout)).expect("read back");
+        assert_eq!(again.windows[0].sidebar.as_deref(), Some("backlinks"));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -546,6 +581,7 @@ mod tests {
                     tabs: vec![],
                     active: 0,
                 }),
+                sidebar: None,
             }],
             note_folds: vec![],
         };
@@ -588,6 +624,7 @@ mod tests {
                     }],
                     active: 0,
                 }),
+                sidebar: None,
             }],
             note_folds: vec![],
         };

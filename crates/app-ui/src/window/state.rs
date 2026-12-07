@@ -806,22 +806,6 @@ pub(super) enum ContextAction {
     TrashNote,
 }
 
-/// One frontmatter property shown in the Properties panel (item 23). `lines` is the exact byte range a targeted
-/// edit replaces, from the syntax scanner, so changing one value never rewrites the rest of the note (P2, INV-NOWRITE).
-pub(super) struct PropertyRow {
-    pub(super) key: String,
-    pub(super) kind: String,
-    pub(super) value: String,
-    pub(super) lines: std::ops::Range<usize>,
-}
-
-/// The state of the Properties panel, including the single-line editor for the selected value.
-pub(super) struct PropertyState {
-    pub(super) rows: Vec<PropertyRow>,
-    pub(super) selected: Option<usize>,
-    pub(super) input: Option<Entity<crate::textbox::TextBox>>,
-}
-
 /// One row of a navigation panel (backlinks, tags, tasks). Clicking it opens `path` at `line` (items 21/22/25).
 #[derive(Clone, Debug)]
 pub(super) struct PanelRow {
@@ -1082,11 +1066,9 @@ pub(super) enum TabView {
     History,
     Trash,
     Attachment,
-    Backlinks,
     Tags,
     Tasks,
     Templates,
-    Properties,
     Bases,
     Canvas,
     ImageEditor,
