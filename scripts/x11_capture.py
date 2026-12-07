@@ -758,9 +758,9 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "img.open": (649, 514),  # Edit image on hello.png, preview fitted to the pane (D254)
     "settings.load_theme": (373, 326),  # load-theme (click 373,326)
     "editor.conflict": (640, 300),  # conflict-editor (click 640,300)
-    "editor.conflict.keep_mine": (618, 221),  # keep-mine (click 618,221)
-    "editor.conflict.take_theirs": (768, 221),  # take-theirs (click 768,221)
-    "editor.conflict.save_copy": (942, 221),  # save-copy (click 942,221)
+    "editor.conflict.keep_mine": (543, 236),  # Keep my text, conflict bar wrapped in CommitMono (D253)
+    "editor.conflict.take_theirs": (713, 236),  # Use the file on disk
+    "editor.conflict.save_copy": (915, 236),  # Save mine as a copy
     "menurow.file.print": (78, 142),  # file-print (click 78,142)
     "side.history.row": (400, 180),  # history-version (click 400,180)
     "side.history.restore": (700, 240),  # history-restore (click 700,240)
@@ -854,8 +854,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "diagram.excalidraw.open_scene": (80, 433),  # open-saved-scene (click 80,433)
     "diagram.excalidraw.export.png": (555, 168),  # export-png (click 555,168)
     "diagram.drawio.export.png": (545, 168),  # drawio-export-png (click 545,168)
-    "editor.query.row": (320, 571),  # open-note-row (click 320,571)
-    "editor.query.task": (310, 352),  # toggle-task (click 310,352)
+    "editor.query.row": (325, 561),  # the Welcome row of the notes table
+    "editor.query.task": (301, 342),  # the first task's box in the query list (CommitMono line height)
     "menurow.view.close_split": (222, 180),  # close-split (click 222,180)
     "graph.filter.name": (375, 251),  # Filter by name box, under the two header rows
     "tab.split_divider.from": (643, 400),  # the 1 px divider in its 6 px hit area, centre of the panes

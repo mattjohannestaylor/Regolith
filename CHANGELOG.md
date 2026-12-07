@@ -6,6 +6,11 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Security: `serde_json` 1.0.154 → 1.0.157 in `Cargo.lock` for RUSTSEC-2026-0649 (published
+  2026-12-06; deserializing `RawValue` from a `Map` skipped JSON validation). The gate's licence
+  and advisory step (`cargo deny check`) failed on it. A patch release of an existing dependency;
+  no new crate.
+
 - Decision D253 (owner, 2026-12-05, ticket VIS-1): CommitMono is the window's font, and the note
   text has its own font setting.
   - **Root**: the root element (and the picker's root) sets `font_family("CommitMono")`, so every
