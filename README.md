@@ -10,7 +10,7 @@ Terminal-inspired look, vector-only interface.
 ```
 ARCHITECTURE_AND_DESIGN.md   the specification
 CHANGELOG.md                 release notes with decisions attached to each change
-PROGRESS.md                  live work log for the 31-item fix ticket
+PROGRESS.md                  open work only; finished work and measurements are in CHANGELOG.md
 AGENTS.md                    context file for people and coding tools
 crates/                      26 crates (short directory names; packages are regolith-markdown-<name>)
 third_party/                 pinned upstream dependencies with Regolith patches and provenance
@@ -56,8 +56,9 @@ test; both are opt-in features so the normal workspace suite stays headless.
 ## Acceptance tests
 Acceptance tests are named `req_<area>_<n>_<what>` in `crates/<crate>/tests/`. A small set of
 `acceptance_pending.rs` stubs still fail on purpose because their interface (a real OCR engine,
-cross-platform path tests, measured performance budgets) is not yet present; `PROGRESS.md` tracks
-them. They are never weakened or ignored to make a run green. When a contract lands, the real test
+cross-platform path tests, measured performance budgets) is not yet present; they are named in
+`docs/contributor/feature_inventory.md` and in the test files themselves. They are never weakened or
+ignored to make a run green. When a contract lands, the real test
 is written in `acceptance.rs` and the stub is deleted.
 
 ## Licences

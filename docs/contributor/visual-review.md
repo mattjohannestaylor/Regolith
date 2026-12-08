@@ -32,7 +32,8 @@ Headless captures are layout evidence only, not visual sign-off.
 D262 (QA-1, QA-2): every verdict below reads a real 1280x720 X11 capture from the gate run
 `Logs/20261207-155022/` (`x11-screenshots-<scenario>/<file>.png`), against the Linux release plan's spec for that
 surface (CommitMono, the D254 type roles and border tokens, the D255 components). PASS means the capture matches the
-spec; a difference is a FAIL with the difference written out. The six surfaces with committed reference images
+spec; a difference is a FAIL with the difference written out; ACCEPTED means the owner has accepted that difference
+as a deviation and the decision is named in the row. The six surfaces with committed reference images
 (`fixtures/visual-reference/x11/`) are also checked pixel by pixel on every gate (QA-4).
 
 | Surface | Verdict | Closes | Evidence |
@@ -43,7 +44,7 @@ spec; a difference is a FAIL with the difference written out. The six surfaces w
 | Search / switcher / palette / slash overlays | PASS | OVL-1 | reference `search-overlay.png`, `overlay-click/switch-shown.png`: 640 px panel over a dimmed window, Esc keycap, query match in accent |
 | Note: properties card, links, callouts | PASS | ED-1, ED-2, ED-3, ED-4, ED-7 | `properties-card/card-closed.png`, `card-open.png`, `broken-tooltip.png`, `callouts/settle-collapsed.png`: card closed with summary, alias-only link, muted dashed unresolved link, tinted callout with icon and right chevron, autolink without brackets |
 | Note: chart and HTML card | PASS | ED-5 | `save-button/00-before.png`: CommitMono titles, axes and card text; "A safe HTML block with a link." keeps its spaces |
-| CJK file and note names | FAIL (weight) | ED-6 | `sidebar/tab-properties.png`: kana and kanji now share the text colour (peak pixel equal to Latin rows); the installed Noto Sans CJK is the variable face and draws visibly thinner than CommitMono |
+| CJK file and note names | ACCEPTED as a deviation (D264) | ED-6 | `sidebar/tab-properties.png`: kana and kanji share the text colour (peak pixel equal to Latin rows); the installed Noto Sans CJK is the variable face and draws visibly thinner than CommitMono. The owner accepted the weight difference on 2026-12-08 (D264); no font is bundled |
 | Note: tables | FAIL | — | reference `toolbar-table.png`: the Alignment table wraps "Centre" mid-word into "Centr / e"; the column is narrower than its header word |
 | Right sidebar | PASS | SURF-2, SURF-10, SURF-11, SURF-14 | reference `sidebar-backlinks.png`, `sidebar/tab-properties.png`, `tab-history.png`, `sidebar/no-note.png`: five icon tabs, header, plain snippets with the term in accent, key column, "No note selected" off a note |
 | Status bar | PASS | VIS-7 | `editing/settle-typed.png`: `● Unsaved`, the tab's message, `Ln 1, Col 4 · 77 words`; empty on Trash and Settings |

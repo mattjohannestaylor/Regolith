@@ -41,8 +41,8 @@ is a test in `crates/app-ui/tests/x11_capture.rs` that drives the real window.
 
 ## Scope added by the owner's 2026-11-24 decisions (D145–D167)
 
-These are not in the original 31-item ticket. They are tracked in `PROGRESS.md` item A and here so
-"finished" cannot be claimed without them.
+These are not in the original 31-item ticket. They are tracked here and in `CHANGELOG.md`
+(D145–D167) so "finished" cannot be claimed without them.
 
 | Decision | Scope | State |
 |---|---|---|

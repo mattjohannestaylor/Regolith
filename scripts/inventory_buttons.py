@@ -10,8 +10,7 @@ below, which the gate checks against the scenario table. The real-window asserti
 `crates/app-ui/tests/x11_capture.rs`, which asserts each click's `menu item <id>` app-log line.
 
 The remaining app surfaces (PDF toolbar, graph, settings, side panels, image editor) are asserted
-per scenario; their structural inventory is still open Phase 2 work in `PROGRESS.md`. Do not
-describe this script as a whole-app inventory.
+per scenario. Do not describe this script as a whole-app inventory.
 
     python3 scripts/inventory_buttons.py
     python3 scripts/test_inventory_buttons.py

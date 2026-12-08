@@ -6,10 +6,45 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D264 (owner, 2026-12-08): the CJK glyph weight is accepted as a deviation. The installed Noto
+  Sans CJK is the variable face and draws visibly thinner than CommitMono (ED-6); bundling a static CJK
+  face is not worth the effort. No code change, and no font is added. The review row changes from FAIL to
+  ACCEPTED in `docs/contributor/visual-review.md`. The same review's other four FAIL rows — the table that
+  wraps "Centre", the vault picker's old status-line text role, SURF-6's PDF defaults and SURF-7's
+  image-editor defaults — are queued fixes in `PROGRESS.md`, not accepted deviations.
+- Records moved out of `PROGRESS.md` when it was emptied (2026-12-08), because finished work and
+  measurements belong here:
+  - Owner-dispositioned, not to be done: the runtime control manifest (D247); package install/uninstall
+    testing ("not ours"); a 14-day daily-driver review (not specified by the owner); blocked items needing
+    Windows, other hosts or the owner's desktop. Closed queue items 7, 8, 9, 12 and 15 were verified in
+    D235–D246; item 13 is the manifest above; item 14 is the `window.rs` split into twelve modules (D247).
+  - Container environment used for the 0.4.1 gates (not project changes): `/workspace/tmp/bin` (an `ld`
+    symlink) on `PATH`, sway in `~/.local/share/regolith-sway`, xdotool and PDFium under `/workspace/tmp`;
+    the setup script was `/workspace/tmp/gate-env.sh`. `/workspace/tmp` is scratch and may be empty later.
+  - The per-phase gate runs and the measurement floors are in the 0.4.1 section below.
+
 ## 0.4.1 — 2026-12-07
 
 The Linux release (plan `/workspace/regolith-linux-release-implementation.md`, Phases 1–11). Each phase ended
-on a green `cargo xtask verify`; the run folders are in PROGRESS.md.
+on a green `cargo xtask verify`. The gate runs, moved here from `PROGRESS.md` when it was emptied
+(2026-12-08), are: Phases 1–2 `Logs/20261207-065926` on `022085b` (1588 passed, 3 pending stubs, 0 real
+failures, XTEST 83/83, Wayland pass); Phase 3 `Logs/20261207-091702` on `b7e45fe` (1592, XTEST 84/84);
+Phases 4–7 `Logs/20261207-132250` on `3d8a1ce` (1599, XTEST 85/85, Wayland pass); Phase 8
+`Logs/20261207-142333` on `b2e9064` (1606, XTEST 86/86); Phase 9 `Logs/20261207-155022` on `d77fb58`
+(1623, XTEST 87/87); Phase 10 `Logs/20261207-161012` on `3be594e` (1623, XTEST 88/88); Phase 11
+`Logs/20261207-164344` on `aa38981` (1625, XTEST 88/88, Wayland pass). `cargo xtask logged` keeps only the
+newest five run folders, so the earlier folders named here are gone from disk; these lines are their record.
+
+**Floors (moved from `PROGRESS.md`, 2026-12-08; nothing below may regress).** The Phase 11 gate above is the
+current floor: PASS, 1625 passed, 3 pending stubs, 0 real failures, 0 build errors. Earlier full gate on
+`9d628dd` (`Logs/20261204-220533`): PASS, 1571 passed, 3 pending stubs, 0 real failures, 0 build errors;
+XTEST 201.6 s, Wayland 15.7 s, headless screenshots 52.8 s. Editor: one shape per edit, ~6 ms per keystroke
+at 10k lines in a dev build; re-measured after the split on `be7314d`, 9 edits one shape each, median 6.5 ms
+(max 10.6 ms), first frame 9 ms. GUI benchmark (`scripts/gui_bench.py`, D248; run with `REGOLITH_BENCH=1`):
+50 edits shape once each, shape median 0.5 ms (rich note) / 5.7 ms (60-line note); the 2,000-note vault is
+5.6 ms, so typing does not rescan the vault; every file type loads, `slow 0`, 122.7 s. Actions: 204 measured,
+median 0.1 ms, p95 3.4 ms. Gate `perf` lines on `be7314d`: frame build avg 0.2–2.0 ms, `slow 0` against the
+16 ms budget, rss 241–271 MB.
 
 - Decision D263 (plan Phase 11, REL-2…REL-5): the release.
   - **REL-2**: the packages ship `LICENSE-CommitMono.txt`, the licence of the one font the binary embeds
@@ -536,8 +571,8 @@ on a green `cargo xtask verify`; the run folders are in PROGRESS.md.
     in the full gate.
   - **Item 13 is declined by the owner**, not deferred: the click suite asserts the app's own marker
     for every click, so a stale coordinate fails rather than passing silently, and a manifest would
-    need a GPUI patch or 116 probe divs for a robustness gain only. `PROGRESS.md` keeps the reason
-    under "Do not do".
+    need a GPUI patch or 116 probe divs for a robustness gain only. The reason is kept with this
+    decision (it left `PROGRESS.md`'s "Do not do" when that file was emptied on 2026-12-08).
   - **Performance after the split**: re-ran `/workspace/tmp/perfprobe.py` on the `be7314d` binary
     (dev build, headless sway, software GL, 10k-line note): **9 edits, one shape each, median 6.5 ms
     (max 10.6 ms)** — the ~6 ms/keystroke floor holds, and the first frame was 9 ms. The gate's own
@@ -571,8 +606,8 @@ on a green `cargo xtask verify`; the run folders are in PROGRESS.md.
   - **Item 13 (runtime control manifest) is blocked, not done**: GPUI exposes no public rectangle for
     an `ElementId` (`Window::hitboxes`/`inspector_hitboxes` are `pub(crate)`, `Hitbox` is not
     exported). Faking a manifest from layout constants would not be the rect the test clicks.
-    `PROGRESS.md` records the two ways out (patch/vendor GPUI, or a probe-div harness that writes the
-    rects to a file) and that either needs an owner licence/vendoring call.
+    Either way out (patch/vendor GPUI, or a probe-div harness that writes the rects to a file) needs
+    an owner licence/vendoring call.
   - **Item 14 continues**: D245 moved the capture rig to `window/capture.rs`. Further splits and the
     scanner generalisation stay in `PROGRESS.md` item 14.
 
