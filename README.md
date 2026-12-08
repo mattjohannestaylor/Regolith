@@ -39,17 +39,19 @@ the deliberately failing acceptance stubs from real failures and build errors.
 
 ## Release gate
 One command, from the repository root, runs the whole matrix — the headless checks, a window build and
-the real-window XTEST and Wayland suites — and logs every step itself under `Logs/<run>/` (no `logged`
-wrapper needed):
+the real-window XTEST and Wayland suites — and keeps its logs in `Logs/<run>/`:
 ```
-export REGOLITH_PDFIUM=/path/to/libpdfium.so
-cargo xtask verify --pdfium "$REGOLITH_PDFIUM"
+cargo xtask logged cargo xtask verify
 ```
-It writes `verification.md` and `verification.json` and exits 0 only when there are no real failures and
-no blocked layer. `cargo xtask verify --list` prints the steps this checkout would run; `--headless`
+`verify` writes `verification.md` and `verification.json` and exits 0 only when there are no real failures
+and no blocked layer. `cargo xtask verify --list` prints the steps this checkout would run; `--headless`
 skips the window and reports the run INCOMPLETE, so it is not a validated app; `--release` additionally
-demands a clean tree and no remaining stubs. The window layers need sway, `xdotool`, `grim`, `wtype` and
-ImageMagick — the commands that install them are in `AGENTS.md`.
+demands a clean tree and no remaining stubs.
+
+The PDF backend is found without a flag: `REGOLITH_PDFIUM`, then `libpdfium.so` in the repository root,
+`target/debug/` or `../tmp/lib/`. Somewhere else, add `--pdfium /path/to/libpdfium.so`; without it that
+layer is reported blocked and the run fails, it is not skipped. The window layers need sway, `xdotool`,
+`grim`, `wtype` and ImageMagick — the commands that install them are in `AGENTS.md`.
 
 ## Running the window
 The window needs a vault directory and PDFium for PDF pages:
