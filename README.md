@@ -37,6 +37,20 @@ The full logged check block (keeps its output in `Logs/`) is in `AGENTS.md`. `ca
 records each command with the toolchain, tree and exit code. `scripts/test_summary.py` separates
 the deliberately failing acceptance stubs from real failures and build errors.
 
+## Release gate
+One command, from the repository root, runs the whole matrix — the headless checks, a window build and
+the real-window XTEST and Wayland suites — and logs every step itself under `Logs/<run>/` (no `logged`
+wrapper needed):
+```
+export REGOLITH_PDFIUM=/path/to/libpdfium.so
+cargo xtask verify --pdfium "$REGOLITH_PDFIUM"
+```
+It writes `verification.md` and `verification.json` and exits 0 only when there are no real failures and
+no blocked layer. `cargo xtask verify --list` prints the steps this checkout would run; `--headless`
+skips the window and reports the run INCOMPLETE, so it is not a validated app; `--release` additionally
+demands a clean tree and no remaining stubs. The window layers need sway, `xdotool`, `grim`, `wtype` and
+ImageMagick — the commands that install them are in `AGENTS.md`.
+
 ## Running the window
 The window needs a vault directory and PDFium for PDF pages:
 ```

@@ -43,6 +43,10 @@ search this file for `Decision D`.
     — PASS, 1627 passed, 3 pending stubs, 0 real failures, 0 build errors; XTEST 88/88 including the
     six reference images, Wayland pass.
 
+- The README documents the release gate as the one command it is (`cargo xtask verify --pdfium …`),
+  with `--list`, `--headless` and `--release`, and names the window harness tools it needs; the owner
+  asked for it there.
+
 - Decision D264 (owner, 2026-12-08): the CJK glyph weight is accepted as a deviation. The installed Noto
   Sans CJK is the variable face and draws visibly thinner than CommitMono (ED-6); bundling a static CJK
   face is not worth the effort. No code change, and no font is added. The review row changes from FAIL to
