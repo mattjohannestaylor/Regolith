@@ -4322,6 +4322,19 @@ impl RootView {
             }
         };
         let root = regolith_markdown_vault_core::canonical_path(&root).unwrap_or(root);
+        // D266: the repository's fixture vault is never opened in place.
+        let root = match crate::fixture::open_path_in_state(&root) {
+            Ok(root) => root,
+            Err(error) => {
+                self.log.event(
+                    "error",
+                    &format!("the repository's test vault could not be copied: {error}"),
+                );
+                self.status = format!("Could not open the vault: {error}");
+                cx.notify();
+                return;
+            }
+        };
         if !here {
             let request = LaunchRequest {
                 vault: Some(root),
@@ -5953,7 +5966,30 @@ fn handle_launch_request(
         }
         return;
     }
-    let outcome = ws.borrow_mut().handle_launch(request);
+    let mut request = request.clone();
+    // D266: a launch that names the repository's fixture vault opens a copy of it. The note follows
+    // the folder, or it would point at a file the vault copy does not hold.
+    if let Some(root) = request.vault.clone() {
+        match crate::fixture::open_path_in_state(&root) {
+            Ok(copy) if copy != root => {
+                log.event(
+                    "vault",
+                    &format!("opened a copy of the fixture vault at {}", copy.display()),
+                );
+                request.note = crate::fixture::map_note(request.note.as_deref(), &root, &copy);
+                request.vault = Some(copy);
+            }
+            Ok(_) => {}
+            Err(error) => {
+                log.event(
+                    "error",
+                    &format!("the repository's test vault could not be copied: {error}"),
+                );
+                return;
+            }
+        }
+    }
+    let outcome = ws.borrow_mut().handle_launch(&request);
     match outcome {
         Ok(o) if o.focused_existing => {
             let handle = windows.borrow().get(&o.window).copied();
@@ -6157,6 +6193,35 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
             let mut options = options.clone();
             if options.vault_root.is_none() {
                 options.vault_root = first_existing_recent(&ws.borrow().recent_vaults());
+            }
+            // D266: the repository's fixture vault is opened as a copy, from the command line and
+            // from the recent list alike; a manual run must never edit the committed notes.
+            if let Some(root) = options.vault_root.clone() {
+                match crate::fixture::open_path_in_state(&root) {
+                    Ok(copy) if copy != root => {
+                        log.event(
+                            "vault",
+                            &format!(
+                                "opened a copy of the fixture vault at {}",
+                                copy.display()
+                            ),
+                        );
+                        options.open_note =
+                            crate::fixture::map_note(options.open_note.as_deref(), &root, &copy);
+                        options.vault_root = Some(copy);
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        log.event(
+                            "error",
+                            &format!("the repository's test vault could not be copied: {error}"),
+                        );
+                        eprintln!(
+                            "regolith: refusing to open the repository's test vault in place ({error})"
+                        );
+                        return;
+                    }
+                }
             }
             let opened = match options.vault_root.as_ref() {
                 Some(root) => ws.borrow_mut().open_vault(root, &SessionOptions::default()),

@@ -65,6 +65,9 @@ STARTUP_LAYOUT = (
 # own app process, vault copy and state directory, so no scenario can see another's changes.
 BATCH = None
 PACE = 1.0
+# D266: the scenarios the harness hands the repository's own vault, so the application's own guard
+# (not this harness) makes the copy they edit. Every other scenario gets a disposable copy up front.
+IN_PLACE_VAULTS = {"fixture-vault"}
 # A scenario that stops making progress must fail by name instead of leaving the batch silent for
 # as long as the caller waits: that silence is indistinguishable from a hung gate (D221).
 SCENARIO_BUDGET = 240.0
@@ -205,7 +208,7 @@ def wait_input(app_log: pathlib.Path, needle: str, seen: int, timeout: float) ->
     return log_count(app_log, needle) > seen
 
 
-def app_ready(app_log: pathlib.Path) -> bool:
+def app_ready(app_log: pathlib.Path, scenario: str = "") -> bool:
     """The app has opened a note and can answer clicks. Xwayland maps a window before GPUI paints
     its first frame; clicks and captures in that gap are swallowed and leave a black PNG (D193)."""
     if not app_log.is_dir():
@@ -215,6 +218,10 @@ def app_ready(app_log: pathlib.Path) -> bool:
             text = entry.read_text(encoding="utf-8", errors="replace")
             # A window without a vault opens no note: the picker's own line is its readiness (D251).
             if "mode     " in text or "vault picker shown" in text:
+                return True
+            # D266: an in-place scenario is handed a vault with no seeded layout, so no note opens;
+            # the vault line is readiness and the colour probe below still waits for the frame.
+            if scenario in IN_PLACE_VAULTS and "vault    opened," in text:
                 return True
         except OSError:
             pass
@@ -1422,6 +1429,18 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@row.save=save-clicked",
         "wait:1=saved",
     ],
+    # D266: the one scenario the harness hands the repository's own `test-vault`, not a copy of it.
+    # The app must open a copy and the save must land there; the Rust test asserts the committed
+    # vault's digest is unchanged afterwards.
+    "fixture-vault": [
+        "click:@tree.welcome=open-welcome",
+        "wait:1=welcome-open",
+        "click:@editor.body=focus-editor",
+        "type:edited-in-the-copy=typed",
+        "wait:1=typed-settled",
+        "key:ctrl+s=save-pressed",
+        "wait:1=saved",
+    ],
     # Item 5: every PDF-view tool logged. The toolbar is in the PDF tab, not an overlay.
     "pdf-tools": [
         # Coordinates from a 1280x720 capture after the two-row edit bar was added.
@@ -2263,29 +2282,34 @@ def run_capture_locked(args) -> dict:
             copy_started = time.perf_counter()
             scratch_dir = pathlib.Path(scratch)
             suffix = f"-{args.scenario}" if BATCH is not None else ""
-            work_vault = scratch_dir / f"vault{suffix}"
-            shutil.copytree(vault, work_vault)
-            # The source vault's .regolith/state.toml is written by whichever test last opened it,
-            # so copying it made a scenario's first note depend on unrelated earlier runs (D193).
-            # Pin the same starting note for every scenario; explicit per-scenario layouts below
-            # are written after this and still win.
-            # Same reason for derived caches: the headless screenshot test opens the source vault
-            # directly and rewrites its graph layout cache, so the map's starting positions (and
-            # every graph node anchor) depended on which test ran last. Start every scenario
-            # without one; the layout is seeded and deterministic from scratch.
-            shutil.rmtree(work_vault / ".regolith" / "cache", ignore_errors=True)
-            startup_layout = work_vault / ".regolith" / "state.toml"
-            startup_layout.parent.mkdir(parents=True, exist_ok=True)
-            startup_layout.write_text(STARTUP_LAYOUT, encoding="utf-8")
-            # A benchmark opens one file per run instead of navigating to it (D248). No normal
-            # scenario passes `tab`, so the per-scenario layouts below still win where they apply.
-            if getattr(args, "tab", None):
-                startup_layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
-                    f'[[tab]]\npath = "{args.tab}"\nmode = "live"\nselections = "0:0"\n'
-                    'scroll = 0.0\nfolds = ""\n',
-                    encoding="utf-8",
-                )
+            if args.scenario in IN_PLACE_VAULTS:
+                # D266: the scenario is handed the repository's own vault, case untouched, so the
+                # app's own guard (not the harness) makes the copy. Nothing may be seeded into it.
+                work_vault = vault
+            else:
+                work_vault = scratch_dir / f"vault{suffix}"
+                shutil.copytree(vault, work_vault)
+                # The source vault's .regolith/state.toml is written by whichever test last opened it,
+                # so copying it made a scenario's first note depend on unrelated earlier runs (D193).
+                # Pin the same starting note for every scenario; explicit per-scenario layouts below
+                # are written after this and still win.
+                # Same reason for derived caches: the headless screenshot test opens the source vault
+                # directly and rewrites its graph layout cache, so the map's starting positions (and
+                # every graph node anchor) depended on which test ran last. Start every scenario
+                # without one; the layout is seeded and deterministic from scratch.
+                shutil.rmtree(work_vault / ".regolith" / "cache", ignore_errors=True)
+                startup_layout = work_vault / ".regolith" / "state.toml"
+                startup_layout.parent.mkdir(parents=True, exist_ok=True)
+                startup_layout.write_text(STARTUP_LAYOUT, encoding="utf-8")
+                # A benchmark opens one file per run instead of navigating to it (D248). No normal
+                # scenario passes `tab`, so the per-scenario layouts below still win where they apply.
+                if getattr(args, "tab", None):
+                    startup_layout.write_text(
+                        '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                        f'[[tab]]\npath = "{args.tab}"\nmode = "live"\nselections = "0:0"\n'
+                        'scroll = 0.0\nfolds = ""\n',
+                        encoding="utf-8",
+                    )
             state_dir = scratch_dir / f"state{suffix}"
             settings = state_dir / "regolith" / "settings.toml"
             settings.parent.mkdir(parents=True)
@@ -2690,7 +2714,7 @@ def run_capture_locked(args) -> dict:
                         probe = out / "_ready.png"
                         deadline = time.monotonic() + 20
                         while time.monotonic() < deadline:
-                            if app_ready(app_log):
+                            if app_ready(app_log, args.scenario):
                                 sway.capture(probe)
                                 colours = wayland.colour_count(probe, identify, graphicsmagick)
                                 if colours > 1 or colours == -1:

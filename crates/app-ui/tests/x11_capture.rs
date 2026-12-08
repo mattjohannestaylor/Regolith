@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
+use regolith_markdown_testkit::tempdir::tree_digest;
+
 static CAPTURE: Mutex<()> = Mutex::new(());
 
 /// The scenarios the assertions below read. The harness runs all of them in one process and one
@@ -105,6 +107,7 @@ const SCENARIOS: &[&str] = &[
     "vault-recent-menu",
     "vault-switch",
     "file-arg",
+    "fixture-vault",
     "daily",
     "drawio",
     "excalidraw",
@@ -116,6 +119,10 @@ const SCENARIOS: &[&str] = &[
 ];
 
 static BATCH: OnceLock<Result<(), String>> = OnceLock::new();
+
+/// The fixture vault's digest taken before the batch starts (D266): the `fixture-vault` scenario is
+/// handed the repository's own vault, and this is what the test compares the tree against afterwards.
+static FIXTURE_BEFORE: OnceLock<u64> = OnceLock::new();
 
 /// The two OCR model files: the `REGOLITH_OCR_*` paths, or the folder
 /// `scripts/fetch_ocr_models.py` installs them into when those variables are unset. The app looks in
@@ -214,6 +221,9 @@ fn ensure_batch() {
                 "build the window binary first: cargo build -p regolith-markdown-app --features window"
             );
             let out = out_dir();
+            let _ = FIXTURE_BEFORE.set(
+                tree_digest(&root.join("test-vault")).expect("digest the repository's test vault"),
+            );
             // A named subset lets a failed scenario be re-run alone without weakening any
             // assertion; the full suite still uses every scenario when this is unset.
             let scenarios = std::env::var("REGOLITH_X11_SCENARIOS")
@@ -2760,6 +2770,33 @@ fn save_button_writes_the_open_note() {
         "save-button",
         &["save button", "saved Rich blocks.md"],
         &["saved.png"],
+    );
+}
+
+/// D266: the harness hands the application the repository's own `test-vault`, and the application
+/// must open a copy of it. The save shown here has to land in that copy: this compares the committed
+/// tree with the digest taken before the batch started, so a write into the fixture fails the gate.
+#[test]
+fn req_vault_11_the_real_window_opens_the_fixture_vault_as_a_copy() {
+    let _turn = take_turn();
+    run_scenario(
+        "fixture-vault",
+        &["opened a copy of the fixture vault", "saved Welcome.md"],
+        &["saved.png"],
+    );
+    let before = FIXTURE_BEFORE
+        .get()
+        .expect("the batch digests the repository's test vault before it runs");
+    let vault = root().join("test-vault");
+    assert_eq!(
+        tree_digest(&vault).expect("digest the repository's test vault"),
+        *before,
+        "the real window wrote into the repository's test vault"
+    );
+    let welcome = std::fs::read_to_string(vault.join("Welcome.md")).expect("the fixture note");
+    assert!(
+        !welcome.contains("edited-in-the-copy"),
+        "the typed line reached the committed note instead of the copy"
     );
 }
 

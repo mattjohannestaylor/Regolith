@@ -64,12 +64,12 @@ pub struct AppLog {
 }
 
 #[cfg(target_os = "windows")]
-fn state_dir() -> Option<PathBuf> {
+pub(crate) fn state_dir() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Regolith"))
 }
 
 #[cfg(target_os = "macos")]
-fn state_dir() -> Option<PathBuf> {
+pub(crate) fn state_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(|h| {
         PathBuf::from(h)
             .join("Library")
@@ -79,7 +79,7 @@ fn state_dir() -> Option<PathBuf> {
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-fn state_dir() -> Option<PathBuf> {
+pub(crate) fn state_dir() -> Option<PathBuf> {
     std::env::var_os("XDG_STATE_HOME")
         .filter(|d| !d.is_empty())
         .map(|d| PathBuf::from(d).join("regolith"))

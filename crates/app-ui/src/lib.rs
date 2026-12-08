@@ -17,6 +17,7 @@ pub mod contract;
 pub mod crossvault;
 pub mod diagramtab;
 mod filetree;
+pub mod fixture;
 pub mod foldstore;
 mod fonts;
 pub mod formatstate;

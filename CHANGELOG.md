@@ -6,6 +6,38 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D266 (owner's order, 2026-12-08): a manual run can no longer edit the repository's fixture
+  vault. `cargo run --bin regolith -- test-vault` handed `test-vault/` to the window in place
+  (`crates/app/src/main.rs` resolved the argument and `run_window` opened it) and the editor autosaves,
+  so a note typed into that session landed in a tracked file. `git status` did not warn because the
+  other thing the app wrote there, `.regolith/`, is ignored (`.gitignore:28`). Every automated harness
+  copied the vault (`crates/app-ui/src/window/capture.rs`, `scripts/x11_capture.py`,
+  `scripts/wayland_capture.py`), so no test ever exercised the in-place path.
+  - Every vault open now goes through `crate::fixture` (`crates/app-ui/src/fixture.rs`): the command
+    line and the recent list in `run_window`, a second launch in `handle_launch_request`, and the
+    picker or vault switch in `open_vault_at`. A vault that is the repository's fixture is copied once
+    into `<state>/vault-copies/test-vault-<key>` and that copy is opened; anything else opens where it
+    is. The fixture is recognised by three things together: the folder is named `test-vault`, it sits
+    beside `Cargo.toml` and `crates/`, and its README's first line is `# Regolith test vault` — so a
+    user's own `test-vault` folder, and the copy itself, are opened in place. `.regolith/` and `.git/`
+    are left out of the copy (a saved layout must not decide the copied session), a launch note is
+    moved onto the copy, and the copy is reused so a manual session's edits survive a restart; deleting
+    it starts again from the committed files.
+  - Tests: `crates/app/tests/fixture_vault.rs` (`req_vault_6`–`req_vault_10`) builds a source tree with
+    a fixture vault, saves into the opened copy and compares the fixture's `tree_digest` with the
+    committed tree; it also covers copy reuse, the marker, the source-tree condition and the note
+    remap. The real window is covered end to end by
+    `req_vault_11_the_real_window_opens_the_fixture_vault_as_a_copy`: the new XTEST `fixture-vault`
+    scenario is the one case where the harness hands the app the repository's own vault
+    (`IN_PLACE_VAULTS` in `scripts/x11_capture.py`) instead of a copy; it types into `Welcome.md` and
+    saves, and the test requires the app's copy log line, the fixture's digest to equal the one taken
+    before the batch, and the committed note not to hold the typed line.
+  - `test-vault/README.md` says the app opens a copy. No version bump (D157).
+  - Gate: `cargo xtask logged cargo xtask verify` on this tree, `Logs/20261208-222446` —
+    **PASS**, 1635 passed, 3 pending stubs, 0 real failures, 0 build errors. XTEST 89/89 (the new
+    `fixture-vault` scenario at 8/23 in its shard, `req_vault_11` ok) and Wayland PASS; the fixture
+    tree is unchanged afterwards, which is what `git status` shows.
+
 - Decision D265 (owner's order, 2026-12-08): the four remaining FAIL rows of the visual review are fixed,
   so every row of `docs/contributor/visual-review.md` is PASS or ACCEPTED. No version bump (D157).
   - **Table, "Centre" wrapped mid-word.** Cause (CONFIRMED by reading the paint path): the column is
@@ -43,9 +75,9 @@ search this file for `Decision D`.
     — PASS, 1627 passed, 3 pending stubs, 0 real failures, 0 build errors; XTEST 88/88 including the
     six reference images, Wayland pass.
 
-- The README documents the release gate as the one command it is (`cargo xtask verify --pdfium …`),
-  with `--list`, `--headless` and `--release`, and names the window harness tools it needs; the owner
-  asked for it there.
+- The README documents the release gate as the one command it is
+  (`cargo xtask logged cargo xtask verify`), with `--list`, `--headless` and `--release`, how PDFium is
+  found without a flag, and the window harness tools it needs; the owner asked for it there.
 
 - Decision D264 (owner, 2026-12-08): the CJK glyph weight is accepted as a deviation. The installed Noto
   Sans CJK is the variable face and draws visibly thinner than CommitMono (ED-6); bundling a static CJK
