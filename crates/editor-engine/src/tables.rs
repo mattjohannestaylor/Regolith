@@ -999,6 +999,11 @@ impl EditorState {
 /// Content-fit column widths for a table region (W4c): each column sized to its
 /// widest cell (header measured bold) + padding, with a minimum. A table wider
 /// than the viewport is NOT scaled down — it scrolls horizontally in place.
+///
+/// The +1 px is deliberate: [`paint_table_row`] breaks a line that reaches the
+/// cell's width, so a column measured to the glyph exactly (SURF-6/table review:
+/// "Centre" became "Centr / e") wrapped on floating-point noise. One pixel of
+/// slack keeps the natural word on one line without a visible gap.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn table_column_widths(
     lines: &[&str],
@@ -1057,7 +1062,7 @@ pub(crate) fn table_column_widths(
                     None,
                 )
                 .width();
-            widths[c] = widths[c].max(w + pad * 2.);
+            widths[c] = widths[c].max(w + pad * 2. + px(1.));
         }
     }
     for w in &mut widths {

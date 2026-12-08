@@ -941,7 +941,14 @@ pub(super) struct ImageEditorState {
     /// Where the drawn image starts in window coordinates and how much it is scaled, captured each frame by a
     /// canvas so a click can be mapped back to a raster pixel.
     pub(super) origin: std::rc::Rc<std::cell::RefCell<(f32, f32)>>,
+    /// Screen pixels per raster pixel of the drawn image (its zoom), so a click can be mapped
+    /// back to a raster pixel. Written every frame from the fit zoom.
     pub(super) scale: f32,
+    /// The zoom the image is drawn at: 1.0 is 100 %. The default is fit, never above 400 % (SURF-7).
+    pub(super) zoom: f32,
+    /// The board's size in the last frame, recorded by a canvas, so fit can be computed from the
+    /// area the image is actually drawn in.
+    pub(super) board: std::rc::Rc<std::cell::RefCell<(f32, f32)>>,
     /// The label the text tool can still move or restyle, if placing it is still the last step.
     pub(super) text_anchor: Option<TextAnchor>,
     /// While the pointer drags a placed label: its offset from the label's baseline start.

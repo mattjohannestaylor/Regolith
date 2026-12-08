@@ -156,9 +156,10 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     # --- PDF viewer and toolbar -------------------------------------------------------------
     "pdf-rotate-page": ("pdf-edit", "rotated page 1 by 90"),
     "pdf-save-copy": ("pdf-edit", "saved edited copy"),
-    "pdf-zoom-out": ("pdf-tools", "zoom out to 80%"),
-    "pdf-zoom-in": ("pdf-tools", "zoom in to 100%"),
-    "pdf-fit-width": ("pdf-tools", "fit width to 400%"),
+    "pdf-zoom-out": ("pdf-tools", "zoom out to"),
+    "pdf-zoom-in": ("pdf-tools", "zoom in to"),
+    "pdf-fit-width": ("pdf-tools", "fit width to"),
+    "pdf-fit-page": ("pdf-tools", "fit page to"),
     "pdf-page-previous": ("pdf-tools", "pdf      previous page"),
     "pdf-page-next": ("pdf-tools", "pdf      next page 2"),
     "pdf-find": ("pdf-tools", "pdf      find toggled"),

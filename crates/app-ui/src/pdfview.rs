@@ -25,6 +25,9 @@ pub const MAX_ZOOM: f32 = 4.0;
 pub const ZOOM_STEP: f32 = 1.25;
 /// The page cache's capacity, in bytes of RGBA `[A]`. Pages outside the cache are rendered again when they scroll back.
 pub const CACHE_BYTES: usize = 256 * 1024 * 1024;
+/// The margin around a fitted page, in layout units (SURF-6): fit width and fit page leave this much
+/// space on each side, so the page never touches the pane's edge.
+pub const PAGE_MARGIN: f32 = 16.0;
 
 /// Why a file is not open (REQ-PDF-1). A password prompt is not a failure that offers the system viewer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -381,7 +384,8 @@ impl PdfView {
         self.set_zoom(self.zoom / ZOOM_STEP);
     }
 
-    /// Fits page `page` to the viewport by width or by whole page (REQ-PDF-1 fit modes).
+    /// Fits page `page` to the viewport by width or by whole page (REQ-PDF-1 fit modes, SURF-6). The
+    /// page keeps [`PAGE_MARGIN`] on every side, so the fit area is the viewport less twice the margin.
     pub fn fit(&mut self, page: usize, mode: FitMode) {
         let Some(&(w, h)) = self.sizes.get(page) else {
             return;
@@ -390,7 +394,13 @@ impl PdfView {
         if vw <= 0.0 || vh <= 0.0 {
             return;
         }
-        self.set_zoom(fit_zoom(w, h, vw, vh, mode));
+        self.set_zoom(fit_zoom(
+            w,
+            h,
+            (vw - PAGE_MARGIN * 2.0).max(1.0),
+            (vh - PAGE_MARGIN * 2.0).max(1.0),
+            mode,
+        ));
     }
 
     /// The size of the area the pages are drawn in.

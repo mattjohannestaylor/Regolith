@@ -161,10 +161,10 @@ const MESSAGES: &[(&str, &str)] = &[
         "pdf.failed",
         "This PDF cannot be shown. The reason is below.",
     ),
+    ("pdf.fit_page", "Fit page"),
     ("pdf.fit_width", "Fit width"),
     ("pdf.page_previous", "Previous page"),
     ("pdf.page_next", "Next page"),
-    ("pdf.page_count", "Page {page} of {total}"),
     ("pdf.highlight", "Highlight"),
     (
         "pdf.highlight_added",

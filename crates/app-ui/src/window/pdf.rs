@@ -43,6 +43,19 @@ pub(super) struct PdfPane {
     pub(super) form_inputs: Vec<(String, Entity<TextBox>)>,
     /// What the last field write did, shown beside the boxes.
     pub(super) form_status: Option<String>,
+    /// The size of the pages area in the last frame, recorded by a canvas, so fit width uses the real
+    /// pane width rather than an estimate (SURF-6).
+    pub(super) area: Rc<RefCell<(f32, f32)>>,
+    /// Whether zoom follows the pane width: SURF-6's default zoom is fit width, and it stays
+    /// fitted while the pane's layout settles and the window is resized, until the user picks a
+    /// zoom (the +/− buttons or fit page) or fit width is pressed again.
+    pub(super) fit_width: bool,
+    /// The area the last fitted frame measured, so the fit is only redone when it changes.
+    pub(super) area_last: Option<(f32, f32)>,
+    /// The page-number box in the toolbar (SURF-6), made the first time the pane is drawn, and the
+    /// page number its text was last set from, so typing is not overwritten every frame.
+    pub(super) page_input: Option<Entity<TextBox>>,
+    pub(super) page_input_page: usize,
 }
 
 impl PdfPane {
@@ -64,6 +77,11 @@ impl PdfPane {
             form_open: false,
             form_inputs: Vec::new(),
             form_status: None,
+            area: Rc::new(RefCell::new((0.0, 0.0))),
+            fit_width: true,
+            area_last: None,
+            page_input: None,
+            page_input_page: 0,
         }
     }
 }
@@ -452,6 +470,32 @@ impl RootView {
                 .event("pdf", &format!("jumped to page {}", page + 1));
         }
         cx.notify();
+    }
+
+    /// The page-number box's Enter (SURF-6): jump to the number before the slash when it is in
+    /// range. Anything else leaves the page on screen and puts the box back to `n / N`.
+    pub(super) fn on_page_box_submit(&mut self, source: &Entity<TextBox>, cx: &mut Context<Self>) {
+        let text = source.read(cx).text(cx);
+        let Some((count, current)) = self
+            .pdf
+            .as_ref()
+            .map(|pane| (pane.view.page_count(), pane.view.current_page()))
+        else {
+            return;
+        };
+        let target = parse_page_number(&text)
+            .filter(|number| *number >= 1 && *number <= count)
+            .map(|number| number - 1);
+        if let Some(page) = target {
+            self.pdf_goto_page(page as u32, cx);
+        }
+        let page = target.unwrap_or(current);
+        source.update(cx, |input, cx| {
+            input.set_text(&format!("{} / {}", page + 1, count), cx)
+        });
+        if let Some(pane) = self.pdf.as_mut() {
+            pane.page_input_page = page;
+        }
     }
 
     /// Whether the open PDF is waiting for a password (REQ-PDF-1).
@@ -914,9 +958,9 @@ impl RootView {
         let zoom_out_label = self.msg("pdf.zoom_out");
         let zoom_in_label = self.msg("pdf.zoom_in");
         let fit_label = self.msg("pdf.fit_width");
+        let fit_page_label = self.msg("pdf.fit_page");
         let prev_page_label = self.msg("pdf.page_previous");
         let next_page_label = self.msg("pdf.page_next");
-        let page_count_label = self.msg("pdf.page_count");
         let close_label = self.msg("pdf.close");
         let rotate_label = self.msg("pdf.rotate_page");
         let save_copy_label = self.msg("pdf.save_copy");
@@ -1034,19 +1078,62 @@ impl RootView {
             cx,
         ));
 
-        // SURF-6 / D255: the toolbar is built before the pane is borrowed: PAGE (previous, n / N,
-        // next), ZOOM (out, %, in, fit width) and DOCUMENT (find, highlight, outline, rotate,
-        // save a copy), then Close. The file name is the tab's title and is not repeated.
-        let Some((page_summary, zoom_pct, find_open, outline_open, form_inputs)) =
+        // SURF-6: the page-number box shows `n / N` and is editable. It is made once; its text
+        // follows the page the pane is showing, except while it has the cursor (so typing is never
+        // overwritten). Enter jumps to the number before the slash.
+        if self
+            .pdf
+            .as_ref()
+            .is_some_and(|pane| pane.page_input.is_none())
+        {
+            let (page, total) = self
+                .pdf
+                .as_ref()
+                .map(|pane| (pane.view.current_page(), pane.view.page_count()))
+                .unwrap_or((0, 0));
+            let input = cx.new(|cx| TextBox::new("n / N", window, cx));
+            input.update(cx, |input, cx| {
+                input.set_text(&format!("{} / {}", page + 1, total), cx)
+            });
+            cx.subscribe(
+                &input,
+                |this: &mut RootView, source, event: &TextBoxEvent, cx| {
+                    if matches!(event, TextBoxEvent::Submit) {
+                        this.on_page_box_submit(&source, cx);
+                    }
+                },
+            )
+            .detach();
+            if let Some(pane) = self.pdf.as_mut() {
+                pane.page_input = Some(input);
+                pane.page_input_page = page;
+            }
+        }
+        let (current_page, page_count) = self
+            .pdf
+            .as_ref()
+            .map(|pane| (pane.view.current_page(), pane.view.page_count()))
+            .unwrap_or((0, 0));
+        let sync = self.pdf.as_ref().and_then(|pane| {
+            pane.page_input.clone().filter(|input| {
+                pane.page_input_page != current_page && !input.read(cx).is_focused(window, cx)
+            })
+        });
+        if let Some(input) = sync {
+            let text = format!("{} / {}", current_page + 1, page_count);
+            input.update(cx, |input, cx| input.set_text(&text, cx));
+            if let Some(pane) = self.pdf.as_mut() {
+                pane.page_input_page = current_page;
+            }
+        }
+
+        // SURF-6 / D255: the toolbar is built before the pane is borrowed: PAGE (previous, page box,
+        // next), ZOOM (out, %, in, fit width, fit page) and DOCUMENT (find, highlight, outline,
+        // rotate, save a copy), then Close. The file name is the tab's title and is not repeated.
+        let Some((page_input, zoom_pct, find_open, outline_open, form_inputs)) =
             self.pdf.as_ref().map(|pane| {
                 (
-                    format_message(
-                        &page_count_label,
-                        &[
-                            ("page", &(pane.view.current_page() + 1).to_string()),
-                            ("total", &pane.view.page_count().to_string()),
-                        ],
-                    ),
+                    pane.page_input.clone(),
                     format!("{:.0}%", pane.view.zoom() * 100.0),
                     pane.find_open,
                     pane.outline_open,
@@ -1100,6 +1187,18 @@ impl RootView {
                 .child(text)
                 .into_any_element()
         };
+        let page_box = page_input
+            .map(|input| {
+                div()
+                    .w(px(98.))
+                    .h(px(26.))
+                    .px(px(6.))
+                    .border_1()
+                    .border_color(rgb(p.border_strong))
+                    .child(input)
+                    .into_any_element()
+            })
+            .unwrap_or_else(|| readout(String::new()));
         let page_group = vec![
             plain(
                 self,
@@ -1118,7 +1217,7 @@ impl RootView {
                 }),
                 cx,
             ),
-            readout(page_summary),
+            page_box,
             plain(
                 self,
                 "pdf-page-next",
@@ -1144,6 +1243,7 @@ impl RootView {
                 act(|this, _window, cx| {
                     if let Some(pane) = this.pdf.as_mut() {
                         pane.view.zoom_out();
+                        pane.fit_width = false;
                         this.log.event(
                             "pdf",
                             &format!("zoom out to {:.0}%", pane.view.zoom() * 100.0),
@@ -1161,6 +1261,7 @@ impl RootView {
                 act(|this, _window, cx| {
                     if let Some(pane) = this.pdf.as_mut() {
                         pane.view.zoom_in();
+                        pane.fit_width = false;
                         this.log.event(
                             "pdf",
                             &format!("zoom in to {:.0}%", pane.view.zoom() * 100.0),
@@ -1178,9 +1279,29 @@ impl RootView {
                     if let Some(pane) = this.pdf.as_mut() {
                         let page = pane.view.current_page();
                         pane.view.fit(page, FitMode::Width);
+                        pane.fit_width = true;
+                        pane.area_last = None;
                         this.log.event(
                             "pdf",
                             &format!("fit width to {:.0}%", pane.view.zoom() * 100.0),
+                        );
+                    }
+                    cx.notify();
+                }),
+                cx,
+            ),
+            plain(
+                self,
+                "pdf-fit-page",
+                fit_page_label,
+                act(|this, _window, cx| {
+                    if let Some(pane) = this.pdf.as_mut() {
+                        let page = pane.view.current_page();
+                        pane.view.fit(page, FitMode::Page);
+                        pane.fit_width = false;
+                        this.log.event(
+                            "pdf",
+                            &format!("fit page to {:.0}%", pane.view.zoom() * 100.0),
                         );
                     }
                     cx.notify();
@@ -1324,8 +1445,21 @@ impl RootView {
         let Some(pane) = self.pdf.as_mut() else {
             return div().into_any_element();
         };
-        pane.view
-            .set_viewport(f32::from(size.width) * 0.7, f32::from(size.height) - 120.0);
+        // SURF-6: fit width uses the real pages area, recorded by a canvas at the end of the pages
+        // column. The first frame has no measurement yet, so it uses the estimate and the page is
+        // fitted on the next one.
+        let (area_w, area_h) = *pane.area.borrow();
+        if area_w > 1.0 && area_h > 1.0 {
+            pane.view.set_viewport(area_w, area_h);
+            if pane.fit_width && pane.area_last != Some((area_w, area_h)) {
+                let page = pane.view.current_page();
+                pane.view.fit(page, FitMode::Width);
+                pane.area_last = Some((area_w, area_h));
+            }
+        } else {
+            pane.view
+                .set_viewport(f32::from(size.width) * 0.7, f32::from(size.height) - 120.0);
+        }
         // REQ-WIN-11: this window's scale factor, so a page on a HiDPI monitor is drawn sharp.
         pane.view.set_device_scale(window.scale_factor());
         // The Find bar (REQ-PDF-2): the text box, how many finds there are, and the two buttons that step through them.
@@ -1649,6 +1783,31 @@ impl RootView {
                 } else {
                     None
                 };
+                // SURF-6: the pages area's size, recorded for the next frame's fit width. A canvas
+                // has no pointer hitbox, so it cannot swallow a click on a page. A measurement
+                // that changes asks for one more frame, so the fit follows the settled layout even
+                // when nothing else would repaint the window.
+                let area_store = pane.area.clone();
+                let pages_area = div()
+                    .relative()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(column.size_full())
+                    .child(
+                        canvas(
+                            move |bounds, window, _cx| {
+                                let was = *area_store.borrow();
+                                let now = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
+                                *area_store.borrow_mut() = now;
+                                if was != now && now.0 > 1.0 {
+                                    window.request_animation_frame();
+                                }
+                            },
+                            |_bounds, _state, _window, _cx| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    );
                 div()
                     .flex()
                     .flex_row()
@@ -1657,7 +1816,7 @@ impl RootView {
                     // A zoomed page must scroll inside its column, never push the outline and
                     // annotation column off the pane (found once the sidebar showed here, D254).
                     .min_w(px(0.))
-                    .child(column.flex_1().min_w(px(0.)))
+                    .child(pages_area)
                     .children(side)
                     .into_any_element()
             }
@@ -1675,5 +1834,25 @@ impl RootView {
             .children(form_bar)
             .child(body)
             .into_any_element()
+    }
+}
+
+/// The page number in the toolbar box (SURF-6): the part before the slash of `n / N`. Anything
+/// that is not a number there is not a jump.
+pub(super) fn parse_page_number(text: &str) -> Option<usize> {
+    text.split('/').next()?.trim().parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_page_number;
+
+    #[test]
+    fn the_page_box_reads_the_number_before_the_slash() {
+        assert_eq!(parse_page_number("2 / 3"), Some(2));
+        assert_eq!(parse_page_number(" 12/12 "), Some(12));
+        assert_eq!(parse_page_number("7"), Some(7));
+        assert_eq!(parse_page_number(""), None);
+        assert_eq!(parse_page_number("two / 3"), None);
     }
 }

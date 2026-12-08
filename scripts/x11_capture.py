@@ -756,6 +756,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "pdf.zoom.out": (628, 120),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
     "pdf.zoom.in": (752, 120),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
     "pdf.fit_width": (834, 120),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
+    "pdf.fit_page": (924, 120),  # Fit page, right of Fit width in the ZOOM group (SURF-6)
+    "pdf.page.box": (385, 120),  # the n / N page-number box between Previous page and Next page
     "pdf.page.next": (528, 120),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
     "pdf.page.prev": (328, 120),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
     "ovl.find.toggle": (312, 164),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
@@ -1434,6 +1436,14 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@pdf.page.next=next-page",
         "wait:2=page-two",
         "click:@pdf.page.prev=prev-page",
+        # SURF-6: the page-number box. Select the number, type 2, press Enter: the view jumps and
+        # the box keeps the typed page. Then Fit page.
+        "click:@pdf.page.box=page-box",
+        "key:ctrl+a=page-number-selected",
+        "type:2=page-number-typed",
+        "key:Return=page-submit",
+        "wait:1=page-jumped",
+        "click:@pdf.fit_page=fit-page",
         "click:@ovl.find.toggle=find-open",
         "wait:1=find-bar",
         "click:@ovl.find.box=find-box",

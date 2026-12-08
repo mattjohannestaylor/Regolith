@@ -278,6 +278,8 @@ impl RootView {
             points: Vec::new(),
             origin: std::rc::Rc::new(std::cell::RefCell::new((0.0, 0.0))),
             scale: 1.0,
+            zoom: 1.0,
+            board: std::rc::Rc::new(std::cell::RefCell::new((0.0, 0.0))),
             text_anchor: None,
             text_drag: None,
             text_input: None,
@@ -600,6 +602,19 @@ impl RootView {
     /// The image editor tab: a toolbar of real operations and the current raster drawn as a PNG (item 18).
     pub(super) fn image_editor_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
+        // SURF-7: the default zoom is fit, capped at 400 %. The board's size comes from the previous
+        // frame (recorded by the canvas below), so the first frame draws at 100 % and the next fits.
+        if let Some(ed) = self.image_editor.as_mut() {
+            let (bw, bh) = *ed.board.borrow();
+            let (rw, rh) = {
+                let raster = ed.session.current();
+                (raster.width, raster.height)
+            };
+            let zoom = image_fit_zoom(rw, rh, bw, bh);
+            ed.zoom = zoom;
+            // One raster pixel is `zoom` screen pixels, and `image_point` divides by this.
+            ed.scale = zoom;
+        }
         let Some(ed) = self.image_editor.as_ref() else {
             return div()
                 .flex_1()
@@ -609,9 +624,10 @@ impl RootView {
         };
         let raster = ed.session.current();
         let (rw, rh) = (raster.width, raster.height);
-        let display_w = rw.clamp(1, 900) as f32;
-        let display_h = (rh as f32 * display_w / rw as f32).max(1.0);
-        let scale = rw as f32 / display_w;
+        let zoom = ed.zoom;
+        let display_w = (rw as f32 * zoom).max(1.0);
+        let display_h = (rh as f32 * zoom).max(1.0);
+        let scale = zoom;
         let origin = ed.origin.clone();
         let bytes = std::sync::Arc::new(Image::from_bytes(ImageFormat::Png, encode_png(raster)));
         let tool = ed.tool;
@@ -794,7 +810,7 @@ impl RootView {
             None
         };
         // `scale` is captured by value: the canvas records where the image starts so clicks map to pixels.
-        let canvas = canvas(
+        let paint_canvas = canvas(
             move |bounds, _window, _cx| {
                 *origin.borrow_mut() = (bounds.origin.x.as_f32(), bounds.origin.y.as_f32());
                 scale
@@ -802,6 +818,23 @@ impl RootView {
             move |_bounds, scale, _window, _cx| {
                 let _ = scale;
             },
+        )
+        .absolute()
+        .size_full();
+        // SURF-7: the board's size, recorded for the next frame's fit zoom. A measurement that
+        // changes asks for one more frame, so a newly opened image is fitted even when nothing
+        // else would repaint the window.
+        let board_store = ed.board.clone();
+        let board_canvas = canvas(
+            move |bounds, window, _cx| {
+                let was = *board_store.borrow();
+                let now = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
+                *board_store.borrow_mut() = now;
+                if was != now && now.0 > 1.0 {
+                    window.request_animation_frame();
+                }
+            },
+            |_bounds, _state, _window, _cx| {},
         )
         .absolute()
         .size_full();
@@ -814,6 +847,7 @@ impl RootView {
             .flex()
             .items_center()
             .justify_center()
+            .child(board_canvas)
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _window, cx| {
                 let p = this.image_point(window_point(ev.position));
                 let Some(ed) = this.image_editor.as_mut() else {
@@ -851,7 +885,7 @@ impl RootView {
                             this.image_editor_up(window_point(ev.position), cx);
                         }),
                     )
-                    .child(canvas)
+                    .child(paint_canvas)
                     .child(img(bytes).size_full().object_fit(ObjectFit::Fill)),
             );
         let mut column = div().flex().flex_col().size_full().child(bar);
@@ -860,10 +894,41 @@ impl RootView {
         }
         column = column
             .child(div().px(px(12.)).py(px(4.)).child(match tool_label {
-                Some(tool) => format!("{name}  {rw}x{rh}  {tool}"),
-                None => format!("{name}  {rw}x{rh}"),
+                Some(tool) => format!("{name}  {rw}x{rh}  {:.0}%  {tool}", zoom * 100.0),
+                None => format!("{name}  {rw}x{rh}  {:.0}%", zoom * 100.0),
             }))
             .child(board);
         column.into_any_element()
+    }
+}
+
+/// The image editor's largest zoom (SURF-7: never above 400 %).
+pub(super) const MAX_IMAGE_ZOOM: f32 = 4.0;
+
+/// The zoom that fits a `width`x`height` image into a `board_w`x`board_h` area: the smaller ratio,
+/// floored at 1 % and capped at [`MAX_IMAGE_ZOOM`]. `1.0` until the board has been measured.
+fn image_fit_zoom(width: u32, height: u32, board_w: f32, board_h: f32) -> f32 {
+    if width == 0 || height == 0 || board_w <= 1.0 || board_h <= 1.0 {
+        return 1.0;
+    }
+    (board_w / width as f32)
+        .min(board_h / height as f32)
+        .clamp(0.01, MAX_IMAGE_ZOOM)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_IMAGE_ZOOM, image_fit_zoom};
+
+    #[test]
+    fn a_new_image_fits_the_board_and_never_goes_above_400_percent() {
+        // SURF-7: fit is the default; 1000x500 in an 800x800 board is 80 %.
+        assert!((image_fit_zoom(1000, 500, 800.0, 800.0) - 0.8).abs() < 1e-6);
+        // The short side decides: 1000x200 is 80 % by width, 400 % by height.
+        assert!((image_fit_zoom(1000, 200, 800.0, 800.0) - 0.8).abs() < 1e-6);
+        // A tiny image is not blown up past 400 % (the plan's ceiling).
+        assert_eq!(image_fit_zoom(40, 40, 800.0, 800.0), MAX_IMAGE_ZOOM);
+        // Before the board is measured there is nothing to fit to: 100 %.
+        assert_eq!(image_fit_zoom(40, 40, 0.0, 0.0), 1.0);
     }
 }

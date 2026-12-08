@@ -13,8 +13,8 @@
 //! border and the background.
 
 use gpui::{
-    App, AppContext, Context, Entity, EventEmitter, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, Styled, Window, div,
+    App, AppContext, Context, Entity, EventEmitter, Focusable, InteractiveElement, IntoElement,
+    ParentElement, Render, SharedString, Styled, Window, div,
 };
 use regolith_markdown_editor_engine::{Dismiss, Down, EditorEvent, EditorState, Newline, Up};
 
@@ -84,6 +84,12 @@ impl TextBox {
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.editor
             .update(cx, |editor, cx| editor.focus(window, cx));
+    }
+
+    /// Whether the cursor is in the box. A caller that rewrites the text every frame uses this so it
+    /// does not overwrite what is being typed (the PDF page-number box, SURF-6).
+    pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.editor.read(cx).focus_handle(cx).is_focused(window)
     }
 }
 

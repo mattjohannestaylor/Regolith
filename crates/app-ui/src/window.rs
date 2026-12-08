@@ -5744,7 +5744,7 @@ impl RootView {
                     crate::statusbar::image_context(
                         r.width,
                         r.height,
-                        (e.scale * 100.0).round() as u32,
+                        (e.zoom * 100.0).round() as u32,
                     )
                 })
                 .unwrap_or_default(),

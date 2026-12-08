@@ -509,12 +509,19 @@ impl RootView {
             .child(self.menu_bar(cx))
             .child(self.picker_pane(window, cx))
             .child(
+                // D261: the status line is the same 24 px Caption bar as the main window's, not the
+                // old larger body text (SURF-6 review row, VAULT-1…5).
                 div()
+                    .h(px(24.))
+                    .flex_none()
+                    .flex()
+                    .flex_row()
+                    .items_center()
                     .px(px(12.))
-                    .py(px(4.))
                     .border_t_1()
                     .border_color(rgb(p.border_subtle))
                     .bg(rgb(p.surface))
+                    .text_size(TypeRole::Caption.size(&self.metrics))
                     .text_color(rgb(p.muted))
                     .child(self.status.clone()),
             )

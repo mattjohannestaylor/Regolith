@@ -45,7 +45,7 @@ as a deviation and the decision is named in the row. The six surfaces with commi
 | Note: properties card, links, callouts | PASS | ED-1, ED-2, ED-3, ED-4, ED-7 | `properties-card/card-closed.png`, `card-open.png`, `broken-tooltip.png`, `callouts/settle-collapsed.png`: card closed with summary, alias-only link, muted dashed unresolved link, tinted callout with icon and right chevron, autolink without brackets |
 | Note: chart and HTML card | PASS | ED-5 | `save-button/00-before.png`: CommitMono titles, axes and card text; "A safe HTML block with a link." keeps its spaces |
 | CJK file and note names | ACCEPTED as a deviation (D264) | ED-6 | `sidebar/tab-properties.png`: kana and kanji share the text colour (peak pixel equal to Latin rows); the installed Noto Sans CJK is the variable face and draws visibly thinner than CommitMono. The owner accepted the weight difference on 2026-12-08 (D264); no font is bundled |
-| Note: tables | FAIL | — | reference `toolbar-table.png`: the Alignment table wraps "Centre" mid-word into "Centr / e"; the column is narrower than its header word |
+| Note: tables | PASS | — | reference `toolbar-table.png` (regenerated in D265): the Alignment table draws "Centre" on one line in its own column, `Left`/`Centre`/`Right` headers each wider than their word; `notes__Tables.md.dark.png` of the headless capture shows the same |
 | Right sidebar | PASS | SURF-2, SURF-10, SURF-11, SURF-14 | reference `sidebar-backlinks.png`, `sidebar/tab-properties.png`, `tab-history.png`, `sidebar/no-note.png`: five icon tabs, header, plain snippets with the term in accent, key column, "No note selected" off a note |
 | Status bar | PASS | VIS-7 | `editing/settle-typed.png`: `● Unsaved`, the tab's message, `Ln 1, Col 4 · 77 words`; empty on Trash and Settings |
 | Tasks | PASS | SURF-3 | `panel-controls/task-toggled.png`: checkbox rows, `note · line N`, no template task |
@@ -53,13 +53,13 @@ as a deviation and the decision is named in the row. The six surfaces with commi
 | Templates | PASS | SURF-1 | `templates/selected.png`: Daily and Meeting rows, both actions in the title row, disabled until a row is chosen |
 | Trash | PASS | — | `trash/settle.png`: "deleted 7 Dec 2026, 14:55", per-row Restore and Delete forever, Empty trash in the title row |
 | Graph | PASS | SURF-5 | `graph-controls/map-view.png`: VIEW/FILTER/LOCAL groups as toggles, every edge on its nodes, no label over another label or a node |
-| PDF | FAIL | SURF-6 | `pdf-tools/find-bar.png`: PAGE/ZOOM/DOCUMENT groups and split buttons match; the plan's fit-width default, page-number box and fit-page button are not done (the page opens at 100 %) |
-| Image editor | FAIL | SURF-7 | `image-editor/double.png`: the tool rows match; the plan's fit default and zoom percentage are not done (a 40 px image shows at 100 %) |
+| PDF | PASS | SURF-6 | `pdf-tools/fit-width.png`, `fit-page.png` of `Logs/20261208-214014/` (D265): PAGE is Previous page · `1 / 2` box · Next page, ZOOM is Zoom out · % · Zoom in · Fit width · Fit page, and the file opens fitted to the pane's width with 16 px margins (`362%` at 1280x720 with both sidebars); the page box takes a typed number and Enter jumps |
+| Image editor | PASS | SURF-7 | `image-editor/double.png` of `Logs/20261208-214014/` (D265): the tool rows match; `swatch.png 98x98 400%`, the fitted zoom capped at 400 % with the same percentage in the status bar (`98 × 98 · 400%`), and a drag lands where the pointer is |
 | Mermaid editor | PASS | SURF-8 | `mermaid-editor/mermaid-source-box.png`: arrowheads at the target ends, the board fills the pane, the sidebar stays |
 | Canvas | PASS | SURF-9 | `canvas/canvas-empty.png`: 24 px dot grid and the centred hint |
 | Attachment | PASS | SURF-13 | `attachment/attachment-handed-off.png`: `288 B · SVG image`, Open with default app and Reveal in file manager, SVG scaled to its box |
 | Settings | PASS | SURF-12 | reference `settings-top.png`, `settings-controls/vault-section-shown.png`: section links, retention in words, wrapped Help |
-| Vault picker | FAIL (status line) | VAULT-1…VAULT-5 | reference `vault-picker.png`: Back button, logo, Open/Create, recents with dates; its status line still uses the old larger text (not the D261 Caption bar) |
+| Vault picker | PASS | VAULT-1…VAULT-5 | reference `vault-picker.png` (regenerated in D265): Back button, logo, Open/Create, recents with dates; the status line "Choose a vault to begin" is the main window's 24 px Caption bar (D261), not the old larger text |
 
 ## 1920x1080 pass (D242, item 9)
 

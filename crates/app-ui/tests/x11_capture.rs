@@ -1178,6 +1178,8 @@ fn pdf_view_has_navigation_zoom_find_outline_and_highlight() {
         "pdf      zoom out to",
         "pdf      zoom in to",
         "pdf      fit width to",
+        "pdf      fit page to",
+        "pdf      jumped to page 2",
         "pdf      next page 2",
         "pdf      find toggled",
         "pdf      outline toggled",
@@ -2003,10 +2005,12 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
             &[
                 "pdf      find next",
                 "pdf      find previous",
-                "fit width to 400%",
+                // The zoom markers are values because the default is now fit width (SURF-6), so
+                // the numbers depend on the pane; the prefix is what proves the click arrived.
+                "fit width to ",
                 "pdf      previous page",
-                "zoom in to 100%",
-                "zoom out to 80%",
+                "zoom in to ",
+                "zoom out to ",
             ],
         ),
         ("pdf-outline-click", &["pdf      jumped to page"]),

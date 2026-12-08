@@ -6,12 +6,48 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D265 (owner's order, 2026-12-08): the four remaining FAIL rows of the visual review are fixed,
+  so every row of `docs/contributor/visual-review.md` is PASS or ACCEPTED. No version bump (D157).
+  - **Table, "Centre" wrapped mid-word.** Cause (CONFIRMED by reading the paint path): the column is
+    measured to the cell's shaped width plus `TABLE_CELL_PAD * 2` and the cell is then shaped again at
+    `column - pad * 2`, i.e. exactly the measured width, so a rounding difference in GPUI's wrap decision
+    broke the word. `table_column_widths` (`crates/editor-engine/src/tables.rs`) now adds 1 px of slack
+    per measured column; nothing else changes (a drag-narrowed column still wraps as before, because the
+    slack is only in the content-fit measurement).
+  - **Vault picker status line.** It was built without a type role; it is now the main window's 24 px
+    Caption bar (`window/picker.rs`), the same as D261.
+  - **PDF (SURF-6).** `PdfView::fit` fits the page inside the viewport less `PAGE_MARGIN` (16 px) on each
+    side. The pane measures its real pages area with a canvas and, while the user has not picked a zoom,
+    keeps the page fitted to the width: the default is Fit width, and it follows the pane as the window
+    resizes. The toolbar's PAGE group is Previous page · an `n / N` page-number box · Next page (the box
+    follows the visible page unless it has the cursor; Enter jumps to the number before the slash), and
+    the ZOOM group gained Fit page beside Fit width. The old "Page n of N" text readout is gone with its
+    catalog string.
+  - **Image editor (SURF-7).** The zoom is the fit of the raster in the board, capped at 400 %, with the
+    percentage shown in the tab's own line and the status bar (`98 × 98 · 400%`). This also fixed a real
+    bug: `scale` was fixed at 1.0 while the image was drawn up to 900 px wide, so every drawing tool
+    mapped the pointer to the wrong raster pixel; the zoom is now written every frame and the pointer
+    maps correctly.
+  - **References.** `toolbar-table.png`, `vault-picker.png` and `main-window.png` in
+    `fixtures/visual-reference/x11/` are regenerated (`scripts/x11_capture.py --update-references`); the
+    first two encoded the reviewed bugs. The XTEST `pdf-tools` scenario gained the page box, the Enter
+    jump and Fit page, with anchors re-measured for the wider toolbar, and asserts the new log markers.
+  - Tests: `req_pdf_1_zoom_is_clamped_and_fit_uses_the_viewport` now checks the 16 px margin and both fit
+    modes; new unit tests cover the page box's number parsing and the image fit zoom's 400 % ceiling.
+    The control inventory's PDF zoom markers and the Rust assertions now name the action (`zoom in to `)
+    rather than a value, because the default zoom is no longer 100 %.
+  - Container tooling this gate needed and the previous one did not (not project changes): the `rustfmt`
+    and `clippy` rustup components and `cargo deny` (0.22.3) are not in this image; `/workspace/tmp/bin/ld`
+    is the `ld.bfd` symlink the earlier gates used.
+  - Gate: `cargo xtask verify --pdfium /workspace/tmp/lib/libpdfium.so` on this tree, `Logs/20261208-214014`
+    — PASS, 1627 passed, 3 pending stubs, 0 real failures, 0 build errors; XTEST 88/88 including the
+    six reference images, Wayland pass.
+
 - Decision D264 (owner, 2026-12-08): the CJK glyph weight is accepted as a deviation. The installed Noto
   Sans CJK is the variable face and draws visibly thinner than CommitMono (ED-6); bundling a static CJK
   face is not worth the effort. No code change, and no font is added. The review row changes from FAIL to
-  ACCEPTED in `docs/contributor/visual-review.md`. The same review's other four FAIL rows — the table that
-  wraps "Centre", the vault picker's old status-line text role, SURF-6's PDF defaults and SURF-7's
-  image-editor defaults — are queued fixes in `PROGRESS.md`, not accepted deviations.
+  ACCEPTED in `docs/contributor/visual-review.md`. The same review's other four FAIL rows were fixed in
+  D265 below.
 - Records moved out of `PROGRESS.md` when it was emptied (2026-12-08), because finished work and
   measurements belong here:
   - Owner-dispositioned, not to be done: the runtime control manifest (D247); package install/uninstall

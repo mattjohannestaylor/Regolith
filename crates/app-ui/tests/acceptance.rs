@@ -2468,9 +2468,31 @@ fn req_pdf_1_zoom_is_clamped_and_fit_uses_the_viewport() {
     assert_eq!(view.zoom(), regolith_markdown_app_ui::pdfview::MIN_ZOOM);
     view.set_viewport(300.0, 800.0);
     view.fit(0, regolith_markdown_pdf_core::FitMode::Width);
+    // SURF-6 (D265): a fitted page keeps a 16 px margin on each side, so a 600 pt page in a
+    // 300 px viewport fits into 268 px, not 300.
+    let expected = (300.0 - 2.0 * regolith_markdown_app_ui::pdfview::PAGE_MARGIN) / 600.0;
     assert!(
-        (view.zoom() - 0.5).abs() < 1e-6,
-        "a 600 pt page fitted to 300 px width is 50 %"
+        (view.zoom() - expected).abs() < 1e-6,
+        "a 600 pt page fitted to the 268 px between the margins is {expected}, got {}",
+        view.zoom()
+    );
+    // Fit page takes the smaller of the two ratios, inside the same margins: a tall viewport
+    // fits the page's height.
+    view.set_viewport(1000.0, 800.0);
+    view.fit(0, regolith_markdown_pdf_core::FitMode::Page);
+    let by_height = (800.0 - 2.0 * regolith_markdown_app_ui::pdfview::PAGE_MARGIN) / 800.0;
+    assert!(
+        (view.zoom() - by_height).abs() < 1e-6,
+        "the whole page fits by height inside the margins, got {}",
+        view.zoom()
+    );
+    // In a narrow viewport the width is the binding side, exactly as fit width.
+    view.set_viewport(300.0, 800.0);
+    view.fit(0, regolith_markdown_pdf_core::FitMode::Page);
+    assert!(
+        (view.zoom() - expected).abs() < 1e-6,
+        "fit page in a narrow pane is limited by the width, got {}",
+        view.zoom()
     );
 }
 
