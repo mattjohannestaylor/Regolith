@@ -471,6 +471,12 @@ struct RootView {
     /// The unfocused pane, when the centre column is split (REQ-WIN-5).
     other: Option<OtherPane>,
     divider_drag: Option<DividerDrag>,
+    /// A side pane's width being dragged (D277), and the widths and rails the two panes open with.
+    panel_drag: Option<PanelDrag>,
+    files_width: f32,
+    files_collapsed: bool,
+    outline_width: f32,
+    outline_collapsed: bool,
     /// The tab whose title the pointer went down on; released far from the bar, it becomes a window (REQ-WIN-5).
     tab_drag: Option<crate::tabs::TabId>,
     /// Where the pointer went down on the tab strip. A plain click must not tear a tab into a window;
@@ -2221,6 +2227,11 @@ impl RootView {
             closed_views: Vec::new(),
             other: None,
             divider_drag: None,
+            panel_drag: None,
+            files_width: panes::DEFAULT_PANEL_PX,
+            files_collapsed: false,
+            outline_width: panes::DEFAULT_PANEL_PX,
+            outline_collapsed: false,
             tab_drag: None,
             tab_drag_start: None,
             rename: None,
@@ -5128,6 +5139,158 @@ impl RootView {
             .into_any_element()
     }
 
+    /// The width one side pane takes in one frame (D277): its rail when collapsed, otherwise its stored width
+    /// clamped to the live window, so a window that shrank never draws a pane wider than its share of it.
+    fn panel_px(&self, side: PanelSide, viewport_width: f32) -> f32 {
+        match side {
+            PanelSide::Files if self.files_collapsed => PANEL_RAIL_PX,
+            PanelSide::Outline if self.outline_collapsed => PANEL_RAIL_PX,
+            PanelSide::Files => panes::clamp_panel_width(self.files_width, viewport_width),
+            PanelSide::Outline => panes::clamp_panel_width(self.outline_width, viewport_width),
+        }
+    }
+
+    /// What both side panes take from the centre column, rails included: the horizontal split divider divides the
+    /// column that is left (D277, replacing the fixed `SIDE_PANELS_PX`).
+    fn side_panels_px(&self, viewport_width: f32) -> f32 {
+        self.panel_px(PanelSide::Files, viewport_width)
+            + self.panel_px(PanelSide::Outline, viewport_width)
+    }
+
+    /// A side pane's stored width, even while it is a rail: collapsing never overwrites it.
+    fn panel_width(&self, side: PanelSide) -> f32 {
+        match side {
+            PanelSide::Files => self.files_width,
+            PanelSide::Outline => self.outline_width,
+        }
+    }
+
+    fn set_panel_width(&mut self, side: PanelSide, width: f32) {
+        match side {
+            PanelSide::Files => self.files_width = width,
+            PanelSide::Outline => self.outline_width = width,
+        }
+    }
+
+    /// A pane's resize handle went down: remember which pane, its width and where the pointer was (D277). A
+    /// double-click on the handle puts the pane back to its default width.
+    fn start_panel_drag(
+        &mut self,
+        side: PanelSide,
+        ev: &MouseDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let viewport = f32::from(window.viewport_size().width);
+        if ev.click_count >= 2 {
+            let width = panes::clamp_panel_width(panes::DEFAULT_PANEL_PX, viewport);
+            self.set_panel_width(side, width);
+            self.log.event(
+                "pane",
+                &format!(
+                    "reset {} pane to {width:.0} px",
+                    match side {
+                        PanelSide::Files => "files",
+                        PanelSide::Outline => "outline",
+                    }
+                ),
+            );
+            self.save_layout(false);
+            cx.notify();
+            return;
+        }
+        let width = panes::clamp_panel_width(self.panel_width(side), viewport);
+        self.log.event(
+            "pane",
+            match side {
+                PanelSide::Files => "started a files pane drag",
+                PanelSide::Outline => "started an outline pane drag",
+            },
+        );
+        self.panel_drag = Some(PanelDrag {
+            side,
+            start_width: width,
+            start_pos: f32::from(ev.position.x),
+        });
+        cx.notify();
+    }
+
+    /// Move one side pane's edge with the pointer while the button is down. The Files pane widens as the pointer
+    /// moves right, the Outline pane as it moves left, so both follow the handle under the pointer.
+    fn drag_pane_width(&mut self, ev: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
+        let Some(drag) = self.panel_drag else {
+            return;
+        };
+        if ev.pressed_button != Some(MouseButton::Left) {
+            self.end_pane_drag(cx);
+            return;
+        }
+        let viewport = f32::from(window.viewport_size().width);
+        let pos = f32::from(ev.position.x);
+        let delta = match drag.side {
+            PanelSide::Files => pos - drag.start_pos,
+            PanelSide::Outline => drag.start_pos - pos,
+        };
+        let width = panes::panel_width_from_drag(drag.start_width, delta, viewport);
+        self.set_panel_width(drag.side, width);
+        cx.notify();
+    }
+
+    /// A side pane's handle was let go: the new width is part of the layout (D277).
+    fn end_pane_drag(&mut self, cx: &mut Context<Self>) {
+        let Some(drag) = self.panel_drag.take() else {
+            return;
+        };
+        let width = self.panel_width(drag.side);
+        self.log.event(
+            "pane",
+            &format!(
+                "{} pane {width:.0} px",
+                match drag.side {
+                    PanelSide::Files => "files",
+                    PanelSide::Outline => "outline",
+                }
+            ),
+        );
+        self.save_layout(false);
+        cx.notify();
+    }
+
+    /// Put one side pane away as a rail. Its stored width and its sidebar tab are kept, so expanding brings the
+    /// same pane back (D277).
+    fn collapse_pane(&mut self, side: PanelSide, cx: &mut Context<Self>) {
+        match side {
+            PanelSide::Files => self.files_collapsed = true,
+            PanelSide::Outline => self.outline_collapsed = true,
+        }
+        self.log.event(
+            "pane",
+            match side {
+                PanelSide::Files => "collapse files",
+                PanelSide::Outline => "collapse outline",
+            },
+        );
+        self.schedule_layout_save(cx);
+        cx.notify();
+    }
+
+    /// Bring a collapsed rail back at its stored width.
+    fn expand_pane(&mut self, side: PanelSide, cx: &mut Context<Self>) {
+        match side {
+            PanelSide::Files => self.files_collapsed = false,
+            PanelSide::Outline => self.outline_collapsed = false,
+        }
+        self.log.event(
+            "pane",
+            match side {
+                PanelSide::Files => "expand files",
+                PanelSide::Outline => "expand outline",
+            },
+        );
+        self.schedule_layout_save(cx);
+        cx.notify();
+    }
+
     /// Move the divider with the pointer while the button is down. A move with the button up ends the drag (the
     /// release happened outside the window).
     fn drag_divider(
@@ -5151,10 +5314,10 @@ impl RootView {
                 f32::from(viewport.height) - SPLIT_CHROME_PX,
             )
         } else {
-            (
-                f32::from(ev.position.x),
-                f32::from(viewport.width) - SIDE_PANELS_PX,
-            )
+            // D277: the side panes are no longer a fixed 520 px, so the column the divider divides is measured from
+            // the widths of this frame, rails included.
+            let width = f32::from(viewport.width);
+            (f32::from(ev.position.x), width - self.side_panels_px(width))
         };
         let ratio = panes::ratio_from_drag(drag.start_ratio, pos - drag.start_pos, total);
         if let Some(other) = self.other.as_mut() {
@@ -5304,6 +5467,10 @@ impl RootView {
         };
         let mut layout = panes::to_window_layout(&panes, self.geometry);
         layout.sidebar = Some(self.sidebar_tab.name().to_string());
+        layout.files_width = self.files_width;
+        layout.files_collapsed = self.files_collapsed;
+        layout.outline_width = self.outline_width;
+        layout.outline_collapsed = self.outline_collapsed;
         if !remove_this_window && self.last_layout.as_ref() == Some(&layout) {
             return;
         }
@@ -5401,6 +5568,12 @@ impl RootView {
         {
             self.sidebar_tab = tab;
         }
+        // D277: sanitise a stored width before it becomes live state: a damaged value becomes the default and an
+        // out-of-range one is clamped. The live viewport caps it again when it is drawn.
+        self.files_width = panes::clamp_panel_width(layout.files_width, 0.0);
+        self.files_collapsed = layout.files_collapsed;
+        self.outline_width = panes::clamp_panel_width(layout.outline_width, 0.0);
+        self.outline_collapsed = layout.outline_collapsed;
         let panes = panes::from_node(&layout.root);
         let initial = self.tabs.tabs().first().map(|t| t.id);
         let mut restored = Vec::new();

@@ -34,6 +34,11 @@ pub const ICONS: &[Icon] = &[
         glyph: "\u{25b8}",
     },
     Icon {
+        name: "chevron-left",
+        path: "M 10 3 L 5 8 L 10 13",
+        glyph: "\u{25c2}",
+    },
+    Icon {
         name: "chevron-down",
         path: "M 3 6 L 8 11 L 13 6",
         glyph: "\u{25be}",

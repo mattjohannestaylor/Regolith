@@ -47,17 +47,14 @@ pub(super) type MenuDef = (MenuId, &'static str, &'static [MenuRow]);
 /// once, on its row in `menu_definitions`, so the two cannot disagree.
 pub(super) type SubmenuDef = (&'static str, &'static [MenuRow]);
 
-/// The width of the file tree and the outline together, and the height of the bars above a split: what the centre
-/// column gives up, used to turn a divider drag in pixels into a share of the column (REQ-WIN-5). Approximate: the
-/// divider follows the pointer to within a few percent.
-pub(super) const SIDE_PANELS_PX: f32 = 520.0;
-/// One side panel's fixed width (D254): the file tree on the left, the outline/sidebar on the right.
-/// No resizing in this release.
-pub(super) const SIDE_PANEL_PX: f32 = SIDE_PANELS_PX / 2.0;
 /// The height of the tab bar, and how far past it (or past the window's edge) a dragged tab must go to leave the
 /// window (REQ-WIN-5).
 pub(super) const TAB_BAR_PX: f32 = 36.0;
 pub(super) const TEAR_OFF_PX: f32 = 100.0;
+/// The width of a collapsed side pane's rail (D277): one 28 px row holding its reopen button.
+pub(super) const PANEL_RAIL_PX: f32 = 28.0;
+/// The hit area of a side pane's resize handle (D277), the same 6 px the split divider uses around its 1 px line.
+pub(super) const PANEL_HANDLE_PX: f32 = 6.0;
 pub(super) const SPLIT_CHROME_PX: f32 = 120.0;
 
 /// What the window needs to start.
@@ -732,6 +729,23 @@ pub(super) struct Shared {
 #[derive(Clone, Copy)]
 pub(super) struct DividerDrag {
     pub(super) start_ratio: f32,
+    pub(super) start_pos: f32,
+}
+
+/// Which side pane a resize drag or a collapse acts on (D277).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PanelSide {
+    /// The file tree on the left.
+    Files,
+    /// The outline/sidebar on the right.
+    Outline,
+}
+
+/// A side pane's handle drag in progress: which pane, its width when the press began, and the pointer's x then.
+#[derive(Clone, Copy)]
+pub(super) struct PanelDrag {
+    pub(super) side: PanelSide,
+    pub(super) start_width: f32,
     pub(super) start_pos: f32,
 }
 

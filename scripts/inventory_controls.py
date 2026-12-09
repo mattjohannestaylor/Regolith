@@ -46,6 +46,11 @@ RUST_SUITE = "crates/app-ui/tests/x11_capture.rs"
 CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     # --- window frame and tabs ---------------------------------------------------------------
     "tab-new": ("tabs-panes", "clicked the new tab button"),
+    # D277: one button per pane header (or rail) collapses it and brings it back.
+    "files-pane-collapse": ("panes-resize", "collapse files"),
+    "files-pane-expand": ("panes-resize", "expand files"),
+    "sidebar-pane-collapse": ("panes-resize", "collapse outline"),
+    "sidebar-pane-expand": ("panes-resize", "expand outline"),
     "tab-close": ("tabs-controls", "clicked a tab close button"),
     "pane-other-tab": ("tabs-panes", "clicked the other pane"),
     # Plan §4.2: Close split is an icon button now (`split-close`); the assertion moved with it.
@@ -91,6 +96,9 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "tab-title": ("tabs-controls", "tear-off drag started"),
     "pane-other": ("tabs-panes", "clicked the other pane"),
     "split-divider": ("divider-drag", "started a divider drag"),
+    # D277: the side panes' resize handles are press-only surfaces like the split divider.
+    "files-pane-handle": ("panes-resize", "started a files pane drag"),
+    "sidebar-pane-handle": ("panes-resize", "started an outline pane drag"),
     "canvas-card": ("canvas", "canvas   card moved"),
     # --- settings ---------------------------------------------------------------------------
     "settings-close": ("settings", "settings closed"),

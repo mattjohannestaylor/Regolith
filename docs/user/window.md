@@ -48,6 +48,14 @@ Linux/Windows chord. macOS is not an officially supported platform.
 Use **View → Split right** or **View → Split down** (or the keys above) to show two views at once.
 `Ctrl+Alt+\` moves focus between panes. **View → Close split** or `Ctrl+Alt+X` closes the split.
 
+## Resizing the side panes
+The Files pane on the left and the Outline pane on the right can each be widened or narrowed: drag
+the thin line on the pane's inner edge. Double-click that line to put the pane back to its default
+260 px. A pane is never narrower than 160 px or wider than 480 px, and never takes more than 35 % of
+the window. The arrows in each pane's header collapse it to a narrow rail with its own reopen button;
+the pane comes back at the width it had, and the Outline keeps the tab it was showing. Widths and
+collapsed panes are saved per window, so they survive a restart (D277).
+
 ## Editing
 Notes open in live preview: plain markdown on the left and its rendered form in place. The
 formatting bar offers bold, italic, strikethrough, code, links, headings, lists, task, quote,

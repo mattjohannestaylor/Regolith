@@ -71,6 +71,7 @@ const SCENARIOS: &[&str] = &[
     "overlays",
     "panel-controls",
     "panels",
+    "panes-resize",
     "picker-choose",
     "picker-empty",
     "picker-portal",
@@ -486,6 +487,34 @@ fn view_menu_splits_switches_and_closes_a_pane() {
     }
     assert!(out.join("two-panes.png").is_file());
     assert!(out.join("one-pane.png").is_file());
+}
+
+/// D277: each side pane collapses to a rail with its own button, comes back at its stored width, and drags its inner
+/// edge to a new width. The markers prove each press reached its handler and the commit recorded the width.
+#[test]
+fn side_panes_resize_collapse_and_keep_their_widths() {
+    let _turn = take_turn();
+    run_scenario(
+        "panes-resize",
+        &[
+            "started a files pane drag",
+            "files pane 340 px",
+            "collapse files",
+            "expand files",
+            "started an outline pane drag",
+            "outline pane 340 px",
+            "collapse outline",
+            "expand outline",
+        ],
+        &[
+            "files-collapsed-shot.png",
+            "files-expanded-shot.png",
+            "files-dragged-shot.png",
+            "sidebar-collapsed-shot.png",
+            "sidebar-expanded-shot.png",
+            "sidebar-dragged-shot.png",
+        ],
+    );
 }
 
 /// The Properties tab of the sidebar lists frontmatter and applies a targeted edit (item 23, D260). The capture

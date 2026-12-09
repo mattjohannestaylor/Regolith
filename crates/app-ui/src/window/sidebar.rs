@@ -395,11 +395,16 @@ impl RootView {
     pub(super) fn sidebar_panel(
         &mut self,
         outline: Vec<AnyElement>,
+        width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.palette;
         let note = self.sidebar_note();
         self.note_sidebar_follow(note.as_ref());
+        // D277: a collapsed pane is the rail, and its tab and rows come back on expand.
+        if self.outline_collapsed {
+            return self.panel_rail(PanelSide::Outline, cx);
+        }
         let tabs: Vec<AnyElement> = SidebarTab::ALL
             .into_iter()
             .enumerate()
@@ -464,8 +469,8 @@ impl RootView {
             }
         };
         div()
-            .id("sidebar")
-            .w(px(SIDE_PANEL_PX))
+            .id("sidebar-pane")
+            .w(px(width))
             .h_full()
             .flex_none()
             .overflow_y_scroll()
@@ -475,7 +480,21 @@ impl RootView {
             .flex()
             .flex_col()
             .child(tab_row)
-            .child(self.panel_header(&title, Vec::new()))
+            .child(self.panel_header(
+                &title,
+                vec![
+                    self.button(
+                        "sidebar-pane-collapse",
+                        Content::Icon("chevron-right"),
+                        Variant::Icon,
+                        Size::Sm,
+                        ButtonState::default().tip(self.msg("pane.outline.collapse")),
+                        act(|this, _window, cx| this.collapse_pane(PanelSide::Outline, cx)),
+                        cx,
+                    )
+                    .into_any_element(),
+                ],
+            ))
             .children(body)
             .into_any_element()
     }

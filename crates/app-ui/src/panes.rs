@@ -5,11 +5,21 @@
 //! The window never builds more than two panes. A saved tree with more leaves is folded: the first leaf is the first
 //! pane, and the tabs of every other leaf follow in the second, in order, so no tab is lost.
 
-use regolith_markdown_workspace::{Geometry, PaneLayout, PaneNode, SplitDirection, WindowLayout};
+use regolith_markdown_workspace::{
+    DEFAULT_PANEL_WIDTH, Geometry, PaneLayout, PaneNode, SplitDirection, WindowLayout,
+};
 
 /// A pane may take at most this share of the column, and at least `1 - MAX_RATIO`.
 pub const MIN_RATIO: f32 = 0.15;
 pub const MAX_RATIO: f32 = 0.85;
+
+/// A side pane's width limits and its share of the window (D277). The default is the fixed width D254 gave both
+/// panes, so a window that never dragged one opens exactly as before.
+pub const MIN_PANEL_PX: f32 = 160.0;
+pub const MAX_PANEL_PX: f32 = 480.0;
+pub const DEFAULT_PANEL_PX: f32 = DEFAULT_PANEL_WIDTH;
+/// No pane takes more than this share of the live viewport, so the centre keeps room on a narrow window.
+pub const MAX_PANEL_SHARE: f32 = 0.35;
 
 /// A split ratio kept inside the allowed range; a value that is not a number becomes one half.
 pub fn clamp_ratio(ratio: f32) -> f32 {
@@ -48,6 +58,10 @@ pub fn to_window_layout(panes: &Panes, geometry: Option<Geometry>) -> WindowLayo
         geometry,
         root: to_node(panes),
         sidebar: None,
+        files_width: DEFAULT_PANEL_PX,
+        files_collapsed: false,
+        outline_width: DEFAULT_PANEL_PX,
+        outline_collapsed: false,
     }
 }
 
@@ -123,6 +137,32 @@ pub fn ratio_from_drag(start_ratio: f32, delta: f32, total: f32) -> f32 {
     clamp_ratio(start_ratio + delta / total)
 }
 
+/// A side pane's width kept inside its limits for a window `viewport` pixels wide (D277). The 35 % share caps a
+/// wide pane on a narrow window; where the cap falls below the 160 px minimum the cap wins, because a window too
+/// narrow for two minimum panes still has to lay them out. A width that is not a finite number becomes the
+/// default, so a damaged saved value cannot produce a NaN layout.
+pub fn clamp_panel_width(width: f32, viewport: f32) -> f32 {
+    if !width.is_finite() {
+        return DEFAULT_PANEL_PX;
+    }
+    let cap = if viewport.is_finite() && viewport > 0.0 {
+        (viewport * MAX_PANEL_SHARE).min(MAX_PANEL_PX)
+    } else {
+        MAX_PANEL_PX
+    };
+    width.clamp(MIN_PANEL_PX.min(cap), cap)
+}
+
+/// A side pane's width after its handle was dragged `delta` logical pixels (positive: towards the centre of the
+/// window) from `start_width`, in a window `viewport` pixels wide. A drag that is not a number changes nothing, and
+/// the result is clamped like a saved width.
+pub fn panel_width_from_drag(start_width: f32, delta: f32, viewport: f32) -> f32 {
+    if !delta.is_finite() {
+        return clamp_panel_width(start_width, viewport);
+    }
+    clamp_panel_width(start_width + delta, viewport)
+}
+
 /// Where a tab goes when the split is closed: the second pane's tabs follow the first's, and the tab that was active
 /// in the pane being closed stays active. Returns the merged tabs' active index.
 pub fn merged_active(first_len: usize, second_active: usize) -> usize {
@@ -161,6 +201,46 @@ mod tests {
         assert_eq!(clamp_ratio(0.0), MIN_RATIO);
         assert_eq!(clamp_ratio(2.0), MAX_RATIO);
         assert_eq!(clamp_ratio(f32::NAN), 0.5);
+    }
+
+    #[test]
+    fn a_panel_width_stays_inside_its_limits() {
+        // Inside the range, the width is kept.
+        assert_eq!(clamp_panel_width(260.0, 1280.0), 260.0);
+        // Both bounds, and the default width is inside them.
+        assert_eq!(clamp_panel_width(20.0, 1280.0), MIN_PANEL_PX);
+        assert_eq!(clamp_panel_width(900.0, 1600.0), MAX_PANEL_PX);
+        assert!((MIN_PANEL_PX..=MAX_PANEL_PX).contains(&DEFAULT_PANEL_PX));
+        // A narrow window caps the pane at 35 % of it, before the 480 px limit is reached.
+        assert_eq!(clamp_panel_width(900.0, 1280.0), 448.0);
+        assert_eq!(clamp_panel_width(400.0, 800.0), 280.0);
+        // A viewport no wider than the cap falling under the minimum keeps both panes layoutable.
+        assert_eq!(clamp_panel_width(400.0, 400.0), 140.0);
+        // A width or viewport that is not a number cannot leak into the layout.
+        assert_eq!(clamp_panel_width(f32::NAN, 1280.0), DEFAULT_PANEL_PX);
+        assert_eq!(clamp_panel_width(260.0, f32::NAN), 260.0);
+        assert_eq!(clamp_panel_width(260.0, 0.0), 260.0);
+    }
+
+    #[test]
+    fn a_panel_drag_moves_the_width_and_clamps_at_the_ends() {
+        // Dragging towards the centre widens the pane, away from it narrows it.
+        assert_eq!(panel_width_from_drag(260.0, 60.0, 1280.0), 320.0);
+        assert_eq!(panel_width_from_drag(260.0, -60.0, 1280.0), 200.0);
+        // Both ends stop at the limit rather than running away.
+        assert_eq!(
+            panel_width_from_drag(MIN_PANEL_PX, -500.0, 1280.0),
+            MIN_PANEL_PX
+        );
+        assert_eq!(
+            panel_width_from_drag(MAX_PANEL_PX, 500.0, 1600.0),
+            MAX_PANEL_PX
+        );
+        // A drag that is not a number leaves the width where it was.
+        assert_eq!(
+            panel_width_from_drag(260.0, f32::NAN, 1280.0),
+            clamp_panel_width(260.0, 1280.0)
+        );
     }
 
     #[test]

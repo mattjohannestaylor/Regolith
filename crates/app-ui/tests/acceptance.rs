@@ -2737,6 +2737,65 @@ fn req_win_5_a_layout_with_a_split_survives_the_save_and_load_conversion() {
 }
 
 #[test]
+fn req_win_5_the_side_panes_resize_and_clamp_to_the_window() {
+    use regolith_markdown_app_ui::panes::{
+        DEFAULT_PANEL_PX, MAX_PANEL_PX, MIN_PANEL_PX, clamp_panel_width, panel_width_from_drag,
+    };
+    // The default is the old fixed 260 px, so an untouched window draws exactly as it did.
+    assert_eq!(DEFAULT_PANEL_PX, 260.0);
+    // A drag widens or narrows the pane, and the four sides clamp at the limits.
+    assert_eq!(panel_width_from_drag(260.0, 80.0, 1280.0), 340.0);
+    assert_eq!(panel_width_from_drag(260.0, -80.0, 1280.0), 180.0);
+    assert_eq!(
+        panel_width_from_drag(260.0, 1000.0, 1280.0),
+        448.0,
+        "the 35 % cap holds"
+    );
+    assert_eq!(
+        panel_width_from_drag(260.0, 1000.0, 1600.0),
+        MAX_PANEL_PX,
+        "the upper limit holds before the share cap does"
+    );
+    assert_eq!(
+        panel_width_from_drag(260.0, -1000.0, 1280.0),
+        MIN_PANEL_PX,
+        "the lower limit holds"
+    );
+    // No pane takes more than 35 % of the window, and a narrow window still lays both out.
+    assert_eq!(clamp_panel_width(400.0, 900.0), 315.0);
+    assert_eq!(clamp_panel_width(400.0, 400.0), 140.0);
+}
+
+#[test]
+fn req_win_5_a_collapsed_pane_keeps_its_width_and_its_sidebar_tab() {
+    // D277: collapsing only flips the flag. The width it comes back to and the sidebar's active tab are stored
+    // elsewhere and must not be touched by collapse or expand.
+    let source = window_source();
+    let collapse = fn_body(&source, "collapse_pane");
+    assert!(collapse.contains("self.files_collapsed = true"));
+    assert!(collapse.contains("self.outline_collapsed = true"));
+    for kept in ["files_width", "outline_width", "sidebar_tab"] {
+        assert!(
+            !collapse.contains(kept),
+            "collapse_pane must not change {kept}"
+        );
+    }
+    let expand = fn_body(&source, "expand_pane");
+    assert!(expand.contains("self.files_collapsed = false"));
+    assert!(expand.contains("self.outline_collapsed = false"));
+    for kept in ["files_width", "outline_width", "sidebar_tab"] {
+        assert!(!expand.contains(kept), "expand_pane must not change {kept}");
+    }
+    // Both are saved with the window, so a restart brings the same pane back.
+    let save = fn_body(&source, "save_layout");
+    assert!(save.contains("layout.files_width = self.files_width"));
+    assert!(save.contains("layout.outline_collapsed = self.outline_collapsed"));
+    let restore = fn_body(&source, "apply_layout_inner");
+    assert!(restore.contains("panes::clamp_panel_width(layout.files_width"));
+    assert!(restore.contains("self.outline_collapsed = layout.outline_collapsed"));
+}
+
+#[test]
 fn req_win_5_an_edit_in_one_view_reaches_the_other_view_of_the_note_exactly() {
     use regolith_markdown_app_ui::sync::{
         CrMap, applied_to_editor_edits, editor_text, edits_to_transaction,

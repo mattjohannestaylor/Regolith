@@ -908,7 +908,18 @@ pub struct WindowLayout {
     /// The right sidebar's active tab (`outline`, `backlinks`, `tags`, `properties`, `history`), if one was
     /// chosen (D260). The window ignores a name it does not know.
     pub sidebar: Option<String>,
+    /// The Files pane's width in logical pixels (D277). The window clamps it to the live viewport.
+    pub files_width: f32,
+    /// Whether the Files pane is a rail.
+    pub files_collapsed: bool,
+    /// The Outline pane's width in logical pixels (D277).
+    pub outline_width: f32,
+    /// Whether the Outline pane is a rail.
+    pub outline_collapsed: bool,
 }
+
+/// The width a side pane has until the user drags it (D277), in logical pixels.
+pub const DEFAULT_PANEL_WIDTH: f32 = 260.0;
 
 /// The folded headings of one note (REQ-ED-13). A heading is kept by its trimmed line text, so a fold survives
 /// edits above it, and it lives in `state.toml`, never in the note. Stored per note, not per tab, so a note keeps

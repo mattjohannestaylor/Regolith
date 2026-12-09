@@ -3,6 +3,11 @@
 //! ```text
 //! [[window]]
 //! geometry = "x,y,width,height,maximized"
+//! sidebar = "outline"
+//! files_width = 260.0
+//! files_collapsed = false
+//! outline_width = 260.0
+//! outline_collapsed = false
 //!
 //! [[node]]            nodes of the pane tree in pre-order: a split is followed by its two children
 //! kind = "split"
@@ -26,8 +31,8 @@ use regolith_markdown_editor_core::{EditorMode, Selection};
 use regolith_markdown_vault_core::VaultPath;
 
 use crate::contract::{
-    CalloutFold, Geometry, NoteFolds, PaneLayout, PaneNode, SplitDirection, TabLayout, VaultLayout,
-    WindowLayout, WorkspaceError,
+    CalloutFold, DEFAULT_PANEL_WIDTH, Geometry, NoteFolds, PaneLayout, PaneNode, SplitDirection,
+    TabLayout, VaultLayout, WindowLayout, WorkspaceError,
 };
 
 fn quote(s: &str) -> String {
@@ -109,6 +114,11 @@ pub(crate) fn to_toml(layout: &VaultLayout) -> String {
         if let Some(tab) = &w.sidebar {
             out.push_str(&format!("sidebar = {}\n", quote(tab)));
         }
+        // D277: the side panes' widths and rails, always written so a restored window opens the same.
+        out.push_str(&format!("files_width = {:?}\n", w.files_width));
+        out.push_str(&format!("files_collapsed = {}\n", w.files_collapsed));
+        out.push_str(&format!("outline_width = {:?}\n", w.outline_width));
+        out.push_str(&format!("outline_collapsed = {}\n", w.outline_collapsed));
         write_node(&w.root, &mut out);
     }
     for note in &layout.note_folds {
@@ -230,6 +240,10 @@ struct RawNode {
 struct RawWindow {
     geometry: Option<Geometry>,
     sidebar: Option<String>,
+    files_width: Option<f32>,
+    files_collapsed: Option<bool>,
+    outline_width: Option<f32>,
+    outline_collapsed: Option<bool>,
     nodes: Vec<RawNode>,
 }
 
@@ -388,6 +402,28 @@ pub(crate) fn from_toml(text: &str) -> Result<VaultLayout, WorkspaceError> {
                 } else if key == "sidebar" {
                     windows.last_mut().ok_or_else(|| err("no window"))?.sidebar =
                         Some(unquote(value)?);
+                } else if key == "files_width" {
+                    windows
+                        .last_mut()
+                        .ok_or_else(|| err("no window"))?
+                        .files_width = Some(value.parse().map_err(|_| err("bad files width"))?);
+                } else if key == "files_collapsed" {
+                    windows
+                        .last_mut()
+                        .ok_or_else(|| err("no window"))?
+                        .files_collapsed =
+                        Some(value.parse().map_err(|_| err("bad files collapsed"))?);
+                } else if key == "outline_width" {
+                    windows
+                        .last_mut()
+                        .ok_or_else(|| err("no window"))?
+                        .outline_width = Some(value.parse().map_err(|_| err("bad outline width"))?);
+                } else if key == "outline_collapsed" {
+                    windows
+                        .last_mut()
+                        .ok_or_else(|| err("no window"))?
+                        .outline_collapsed =
+                        Some(value.parse().map_err(|_| err("bad outline collapsed"))?);
                 }
             }
             In::Node => {
@@ -438,6 +474,10 @@ pub(crate) fn from_toml(text: &str) -> Result<VaultLayout, WorkspaceError> {
             geometry: w.geometry,
             root,
             sidebar: w.sidebar.clone(),
+            files_width: w.files_width.unwrap_or(DEFAULT_PANEL_WIDTH),
+            files_collapsed: w.files_collapsed.unwrap_or(false),
+            outline_width: w.outline_width.unwrap_or(DEFAULT_PANEL_WIDTH),
+            outline_collapsed: w.outline_collapsed.unwrap_or(false),
         });
     }
     for f in raw_folds {
@@ -548,6 +588,10 @@ mod d260_tests {
                     active: 0,
                 }),
                 sidebar: None,
+                files_width: DEFAULT_PANEL_WIDTH,
+                files_collapsed: false,
+                outline_width: DEFAULT_PANEL_WIDTH,
+                outline_collapsed: false,
             }],
             note_folds: vec![],
         };
@@ -582,10 +626,64 @@ mod tests {
                     active: 0,
                 }),
                 sidebar: None,
+                files_width: DEFAULT_PANEL_WIDTH,
+                files_collapsed: false,
+                outline_width: DEFAULT_PANEL_WIDTH,
+                outline_collapsed: false,
             }],
             note_folds: vec![],
         };
         assert_eq!(from_toml(&to_toml(&layout)), Ok(layout));
+    }
+
+    #[test]
+    fn d277_panel_widths_round_trip_and_old_files_get_the_default() {
+        let mut layout = VaultLayout {
+            windows: vec![WindowLayout {
+                geometry: None,
+                root: PaneNode::Leaf(PaneLayout {
+                    tabs: vec![],
+                    active: 0,
+                }),
+                sidebar: None,
+                files_width: DEFAULT_PANEL_WIDTH,
+                files_collapsed: false,
+                outline_width: DEFAULT_PANEL_WIDTH,
+                outline_collapsed: false,
+            }],
+            note_folds: vec![],
+        };
+        // A file written before D277 has none of the four lines and reads with the defaults.
+        let old = "[[window]]\n\n[[node]]\nkind = \"leaf\"\nactive = 0\n";
+        let read = from_toml(old).expect("an old file reads");
+        assert_eq!(read.windows[0].files_width, DEFAULT_PANEL_WIDTH);
+        assert!(!read.windows[0].files_collapsed);
+        assert_eq!(read.windows[0].outline_width, DEFAULT_PANEL_WIDTH);
+        assert!(!read.windows[0].outline_collapsed);
+        // The four values survive a write and read.
+        layout.windows[0].files_width = 340.0;
+        layout.windows[0].files_collapsed = true;
+        layout.windows[0].outline_width = 410.0;
+        layout.windows[0].outline_collapsed = true;
+        let text = to_toml(&layout);
+        let back = from_toml(&text).expect("read back");
+        assert_eq!(back, layout);
+        assert_eq!(
+            (back.windows[0].files_width, back.windows[0].files_collapsed),
+            (340.0, true)
+        );
+        assert_eq!(
+            (
+                back.windows[0].outline_width,
+                back.windows[0].outline_collapsed
+            ),
+            (410.0, true)
+        );
+        // A known key with a value of the wrong type is an error, never a silent default.
+        let bad = text.replace("files_width = 340.0", "files_width = wide");
+        assert!(matches!(from_toml(&bad), Err(WorkspaceError::Layout(_))));
+        let bad = text.replace("outline_collapsed = true", "outline_collapsed = maybe");
+        assert!(matches!(from_toml(&bad), Err(WorkspaceError::Layout(_))));
     }
 
     #[test]
@@ -625,6 +723,10 @@ mod tests {
                     active: 0,
                 }),
                 sidebar: None,
+                files_width: DEFAULT_PANEL_WIDTH,
+                files_collapsed: false,
+                outline_width: DEFAULT_PANEL_WIDTH,
+                outline_collapsed: false,
             }],
             note_folds: vec![],
         };

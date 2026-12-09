@@ -1432,6 +1432,10 @@ fn sample_layout() -> VaultLayout {
                     second: Box::new(right),
                 },
                 sidebar: None,
+                files_width: 300.0,
+                files_collapsed: true,
+                outline_width: 240.0,
+                outline_collapsed: false,
             },
             WindowLayout {
                 geometry: None,
@@ -1440,6 +1444,10 @@ fn sample_layout() -> VaultLayout {
                     active: 0,
                 }),
                 sidebar: None,
+                files_width: regolith_markdown_workspace::DEFAULT_PANEL_WIDTH,
+                files_collapsed: false,
+                outline_width: regolith_markdown_workspace::DEFAULT_PANEL_WIDTH,
+                outline_collapsed: false,
             },
         ],
     }
@@ -1489,6 +1497,39 @@ fn req_ed_13_heading_folds_are_kept_per_note_in_state_toml_and_survive_a_round_t
         layout.note_folds.is_empty(),
         "an empty list removes the entry, so the file holds no fold table"
     );
+}
+
+#[test]
+fn req_win_6_the_panel_widths_and_collapsed_flags_round_trip() {
+    // D277: the four window-level pane values are written and read back exactly, and an older file that has none
+    // of them still reads with the default width and both panes open.
+    let mut layout = sample_layout();
+    layout.windows[0].files_width = 340.0;
+    layout.windows[0].files_collapsed = true;
+    layout.windows[0].outline_width = 410.0;
+    layout.windows[0].outline_collapsed = true;
+    let back = layout_from_toml(&layout_to_toml(&layout)).expect("read back");
+    assert_eq!(
+        (
+            back.windows[0].files_width,
+            back.windows[0].files_collapsed,
+            back.windows[0].outline_width,
+            back.windows[0].outline_collapsed,
+        ),
+        (340.0, true, 410.0, true)
+    );
+    let old = "[[window]]\n\n[[node]]\nkind = \"leaf\"\nactive = 0\n";
+    let read = layout_from_toml(old).expect("an old file reads");
+    assert_eq!(
+        read.windows[0].files_width,
+        regolith_markdown_workspace::DEFAULT_PANEL_WIDTH
+    );
+    assert!(!read.windows[0].files_collapsed);
+    assert_eq!(
+        read.windows[0].outline_width,
+        regolith_markdown_workspace::DEFAULT_PANEL_WIDTH
+    );
+    assert!(!read.windows[0].outline_collapsed);
 }
 
 #[test]

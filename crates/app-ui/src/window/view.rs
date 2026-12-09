@@ -90,106 +90,126 @@ impl Render for RootView {
             *self.last_window_title.borrow_mut() = window_title;
         }
 
+        let viewport_width = f32::from(window.viewport_size().width);
+        let files_px = self.panel_px(PanelSide::Files, viewport_width);
+        let outline_px = self.panel_px(PanelSide::Outline, viewport_width);
+
         let tree_scroll = self.tree_scroll.clone();
-        let sidebar = div()
-            .id("sidebar")
-            .w(px(SIDE_PANEL_PX))
-            .h_full()
-            .flex_none()
-            .track_scroll(&tree_scroll)
-            .overflow_y_scroll()
-            .border_r_1()
-            .border_color(rgb(p.border_subtle))
-            .bg(rgb(p.surface))
-            .flex()
-            .flex_col()
-            // D257: the vault's name moved to the top row; this panel is "FILES" again.
-            .child(self.panel_header(&self.msg("sidebar.files"), Vec::new()))
-            .child(div().h(px(before_px)).flex_none())
-            .children(tree_rows[first..last].iter().enumerate().map(|(j, row)| {
-                let i = first + j;
-                let indent = px(8. + 14. * row.depth as f32);
-                let path = row.path.clone();
-                let selected_file = matches!(row.kind, RowKind::File)
-                    && self
-                        .open_ref()
-                        .is_some_and(|o| o.path.as_str() == path.as_str());
-                let line = self
-                    .selected_look(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .pl(indent)
-                            .h(px(TREE_ROW_H))
-                            .flex_none(),
-                        selected_file,
-                    )
-                    .text_size(TypeRole::Row.size(&self.metrics));
-                match &row.kind {
-                    RowKind::Folder { expanded, .. } => {
-                        let chev_path = path.clone();
-                        let name_path = path.clone();
-                        let folder_name = row.name.clone();
-                        let chevron_label = if *expanded {
-                            self.msgf("tree.collapse", &[("name", &folder_name)])
-                        } else {
-                            self.msgf("tree.expand", &[("name", &folder_name)])
-                        };
-                        line.child(self.disclosure(
-                            ("tree-chevron", i),
-                            *expanded,
-                            true,
-                            chevron_label,
-                            act(move |this, _window, cx| {
-                                this.log.event("click", &format!("chevron {chev_path}"));
-                                this.tree.click_chevron(&chev_path);
-                                cx.notify();
-                            }),
-                            cx,
-                        ))
-                        .child(
+        let files_collapse: AnyElement = self
+            .button(
+                "files-pane-collapse",
+                Content::Icon("chevron-left"),
+                Variant::Icon,
+                Size::Sm,
+                ButtonState::default().tip(self.msg("pane.files.collapse")),
+                act(|this, _window, cx| this.collapse_pane(PanelSide::Files, cx)),
+                cx,
+            )
+            .into_any_element();
+        let sidebar = if self.files_collapsed {
+            self.panel_rail(PanelSide::Files, cx)
+        } else {
+            div()
+                .id("files-pane")
+                .w(px(files_px))
+                .h_full()
+                .flex_none()
+                .track_scroll(&tree_scroll)
+                .overflow_y_scroll()
+                .border_r_1()
+                .border_color(rgb(p.border_subtle))
+                .bg(rgb(p.surface))
+                .flex()
+                .flex_col()
+                // D257: the vault's name moved to the top row; this panel is "FILES" again.
+                .child(self.panel_header(&self.msg("sidebar.files"), vec![files_collapse]))
+                .child(div().h(px(before_px)).flex_none())
+                .children(tree_rows[first..last].iter().enumerate().map(|(j, row)| {
+                    let i = first + j;
+                    let indent = px(8. + 14. * row.depth as f32);
+                    let path = row.path.clone();
+                    let selected_file = matches!(row.kind, RowKind::File)
+                        && self
+                            .open_ref()
+                            .is_some_and(|o| o.path.as_str() == path.as_str());
+                    let line = self
+                        .selected_look(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .pl(indent)
+                                .h(px(TREE_ROW_H))
+                                .flex_none(),
+                            selected_file,
+                        )
+                        .text_size(TypeRole::Row.size(&self.metrics));
+                    match &row.kind {
+                        RowKind::Folder { expanded, .. } => {
+                            let chev_path = path.clone();
+                            let name_path = path.clone();
+                            let folder_name = row.name.clone();
+                            let chevron_label = if *expanded {
+                                self.msgf("tree.collapse", &[("name", &folder_name)])
+                            } else {
+                                self.msgf("tree.expand", &[("name", &folder_name)])
+                            };
+                            line.child(self.disclosure(
+                                ("tree-chevron", i),
+                                *expanded,
+                                true,
+                                chevron_label,
+                                act(move |this, _window, cx| {
+                                    this.log.event("click", &format!("chevron {chev_path}"));
+                                    this.tree.click_chevron(&chev_path);
+                                    cx.notify();
+                                }),
+                                cx,
+                            ))
+                            .child(
+                                self.clickable(
+                                    ("tree-folder", i),
+                                    act(move |this, window, cx| {
+                                        this.log.event("click", &format!("folder {name_path}"));
+                                        this.click_folder(&name_path, window, cx);
+                                    }),
+                                    cx,
+                                )
+                                .role(Role::TreeItem)
+                                .aria_label(folder_name.clone())
+                                .aria_level(row.depth + 1)
+                                .flex_1()
+                                .cursor_pointer()
+                                .child(folder_name),
+                            )
+                        }
+                        RowKind::File => line.child(div().w(px(16.))).child(
                             self.clickable(
-                                ("tree-folder", i),
+                                ("tree-file", i),
                                 act(move |this, window, cx| {
-                                    this.log.event("click", &format!("folder {name_path}"));
-                                    this.click_folder(&name_path, window, cx);
+                                    this.log.event("click", &format!("file {path}"));
+                                    this.click_file(&path, window, cx);
                                 }),
                                 cx,
                             )
                             .role(Role::TreeItem)
-                            .aria_label(folder_name.clone())
+                            .aria_label(row.name.clone())
                             .aria_level(row.depth + 1)
+                            .aria_selected(selected_file)
                             .flex_1()
                             .cursor_pointer()
-                            .child(folder_name),
-                        )
+                            .text_color(rgb(if row.path.ends_with(".md") {
+                                p.text
+                            } else {
+                                p.muted
+                            }))
+                            .child(row.name.clone()),
+                        ),
                     }
-                    RowKind::File => line.child(div().w(px(16.))).child(
-                        self.clickable(
-                            ("tree-file", i),
-                            act(move |this, window, cx| {
-                                this.log.event("click", &format!("file {path}"));
-                                this.click_file(&path, window, cx);
-                            }),
-                            cx,
-                        )
-                        .role(Role::TreeItem)
-                        .aria_label(row.name.clone())
-                        .aria_level(row.depth + 1)
-                        .aria_selected(selected_file)
-                        .flex_1()
-                        .cursor_pointer()
-                        .text_color(rgb(if row.path.ends_with(".md") {
-                            p.text
-                        } else {
-                            p.muted
-                        }))
-                        .child(row.name.clone()),
-                    ),
-                }
-            }))
-            .child(div().h(px(after_px)).flex_none());
+                }))
+                .child(div().h(px(after_px)).flex_none())
+                .into_any_element()
+        };
 
         let scroll = self.scroll();
         let tab_bar = self.tab_bar(cx);
@@ -314,7 +334,7 @@ impl Render for RootView {
                 })
                 .collect()
         };
-        let outline_panel = self.sidebar_panel(outline_children, cx);
+        let outline_panel = self.sidebar_panel(outline_children, outline_px, cx);
 
         // D261: the status bar — 24 px, Caption role; this tab's message on the left, a dot and a word on a tab
         // that can be saved, the tab's context on the right.
@@ -415,6 +435,12 @@ impl Render for RootView {
             d.min_w(px(0.)).into_any_element()
         };
         let middle = self.note_columns(window, focused, cx);
+        let files_handle =
+            (!self.files_collapsed).then(|| self.panel_handle(PanelSide::Files, files_px, cx));
+        let outline_handle = (!self.outline_collapsed)
+            .then(|| self.panel_handle(PanelSide::Outline, outline_px, cx));
+        // D277: while a handle is dragged, a transparent layer over the row catches the moves above the editor.
+        let drag_layer = self.panel_drag.map(|_| self.pane_drag_layer(cx));
         let root = div()
             .key_context("Root")
             .track_focus(&self.focus)
@@ -736,13 +762,29 @@ impl Render for RootView {
             .children(self.formatting_bar(window, cx))
             .child(
                 div()
+                    .id("pane-row")
                     .flex_1()
                     .flex()
                     .flex_row()
                     .overflow_hidden()
+                    // D277: the pane row is the coordinate space for the two absolutely positioned resize handles.
+                    // The motion itself is caught by the drag layer, which must sit above the editor.
+                    .relative()
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseUpEvent, _window, cx| this.end_pane_drag(cx)),
+                    )
+                    // A release outside the window leaves no in-window mouse-up; end the drag there too.
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseUpEvent, _window, cx| this.end_pane_drag(cx)),
+                    )
                     .child(sidebar)
                     .child(middle)
-                    .child(outline_panel),
+                    .child(outline_panel)
+                    .children(files_handle)
+                    .children(outline_handle)
+                    .children(drag_layer),
             )
             .child(status_bar)
             // Last, so they paint above the panes (A2 menus, A3 context menu).
@@ -769,6 +811,133 @@ impl Render for RootView {
 }
 
 impl RootView {
+    /// A collapsed side pane's 28 px rail (D277): the pane's fill and inner-edge border, one 28 px row holding the
+    /// button that brings it back at its stored width. The Files rail's button faces right, into the centre; the
+    /// Outline rail's faces left.
+    pub(super) fn panel_rail(&self, side: PanelSide, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let button = match side {
+            PanelSide::Files => self.button(
+                "files-pane-expand",
+                Content::Icon("chevron-right"),
+                Variant::Icon,
+                Size::Sm,
+                ButtonState::default().tip(self.msg("pane.files.expand")),
+                act(|this, _window, cx| this.expand_pane(PanelSide::Files, cx)),
+                cx,
+            ),
+            PanelSide::Outline => self.button(
+                "sidebar-pane-expand",
+                Content::Icon("chevron-left"),
+                Variant::Icon,
+                Size::Sm,
+                ButtonState::default().tip(self.msg("pane.outline.expand")),
+                act(|this, _window, cx| this.expand_pane(PanelSide::Outline, cx)),
+                cx,
+            ),
+        };
+        let rail = div()
+            .id(match side {
+                PanelSide::Files => "files-pane-rail",
+                PanelSide::Outline => "sidebar-pane-rail",
+            })
+            .w(px(PANEL_RAIL_PX))
+            .h_full()
+            .flex_none()
+            .bg(rgb(p.surface))
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(
+                div()
+                    .h(px(28.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(button),
+            );
+        let rail = match side {
+            PanelSide::Files => rail.border_r_1(),
+            PanelSide::Outline => rail.border_l_1(),
+        };
+        rail.border_color(rgb(p.border_subtle)).into_any_element()
+    }
+
+    /// A full-row transparent layer that exists only while a side pane's handle is dragged (D277). Motion must be
+    /// caught above the note editor, which blocks mouse hit testing to its ancestors while the pointer is over it, so
+    /// the row itself cannot receive the moves; this layer is drawn last and occludes what is under it.
+    fn pane_drag_layer(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("pane-drag-layer")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .cursor(gpui::CursorStyle::ResizeLeftRight)
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
+                this.drag_pane_width(ev, window, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _window, cx| this.end_pane_drag(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _window, cx| this.end_pane_drag(cx)),
+            )
+            .into_any_element()
+    }
+
+    /// One side pane's resize handle (D277): a 1 px subtle line in a 6 px hit area on the pane's inner edge, the
+    /// same control as the split divider. It is absolutely positioned inside the pane row, so it takes no width
+    /// from the centre and every existing pane coordinate stays where it was.
+    fn panel_handle(&self, side: PanelSide, width: f32, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let line = || div().w(px(1.)).h_full().bg(rgb(p.border_subtle));
+        match side {
+            PanelSide::Files => div()
+                .id("files-pane-handle")
+                .absolute()
+                .left(px(width - PANEL_HANDLE_PX))
+                .top_0()
+                .h_full()
+                .w(px(PANEL_HANDLE_PX))
+                .flex()
+                .justify_center()
+                .items_center()
+                .cursor(gpui::CursorStyle::ResizeLeftRight)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                        this.start_panel_drag(PanelSide::Files, ev, window, cx);
+                    }),
+                )
+                .child(line())
+                .into_any_element(),
+            PanelSide::Outline => div()
+                .id("sidebar-pane-handle")
+                .absolute()
+                .right(px(width - PANEL_HANDLE_PX))
+                .top_0()
+                .h_full()
+                .w(px(PANEL_HANDLE_PX))
+                .flex()
+                .justify_center()
+                .items_center()
+                .cursor(gpui::CursorStyle::ResizeLeftRight)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                        this.start_panel_drag(PanelSide::Outline, ev, window, cx);
+                    }),
+                )
+                .child(line())
+                .into_any_element(),
+        }
+    }
+
     /// The start surface (TABS-1): shown when the last tab has closed. The tab strip has no row for
     /// the standing start tab, so this is the only content in the centre.
     pub(super) fn start_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {

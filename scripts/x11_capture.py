@@ -768,6 +768,17 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "settings.history.throttle.60": (494, 519),  # the History page wheeled to its end
     "settings.retention.1_week": (494, 367),  # Vault page
     "settings.retention.1_year": (494, 439),  # Vault page
+    # D277: the side panes' collapse buttons and the two 6 px resize handles. The Files header has
+    # no tab row above it; the Outline tab row sits above its header. The handles are at y 400,
+    # inside the tree and outline bodies; the drag points move 80 px towards the centre.
+    "panes.files.collapse": (241, 117),
+    "panes.files.expand": (14, 117),
+    "panes.files.handle": (257, 400),
+    "panes.files.handle.right": (337, 400),
+    "panes.sidebar.collapse": (1261, 145),
+    "panes.sidebar.expand": (1266, 117),
+    "panes.sidebar.handle": (1023, 400),
+    "panes.sidebar.handle.left": (943, 400),
     "tab.note": (350, 132),  # tab strip under the toolbar on a note (D257)
     "graph.view.list": (341, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.row": (300, 309),  # first list row (Welcome)
@@ -2161,6 +2172,21 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@graph.filter.name=name-box",
         "type:Rich=filter-typed",
         "wait:1=filtered",
+    ],
+    # D277: the two side panes resize, collapse to a rail and come back at their stored width.
+    "panes-resize": [
+        "click:@panes.files.collapse=files-collapsed",
+        "wait:1=files-collapsed-shot",
+        "click:@panes.files.expand=files-expanded",
+        "wait:1=files-expanded-shot",
+        "drag:@panes.files.handle>@panes.files.handle.right=files-dragged",
+        "wait:1=files-dragged-shot",
+        "click:@panes.sidebar.collapse=sidebar-collapsed",
+        "wait:1=sidebar-collapsed-shot",
+        "click:@panes.sidebar.expand=sidebar-expanded",
+        "wait:1=sidebar-expanded-shot",
+        "drag:@panes.sidebar.handle>@panes.sidebar.handle.left=sidebar-dragged",
+        "wait:1=sidebar-dragged-shot",
     ],
     # GUI audit: the draggable split divider.
     "divider-drag": [
