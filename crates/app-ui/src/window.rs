@@ -95,10 +95,10 @@ use regolith_markdown_pdf_core::{
 use regolith_markdown_tasks::{IndexedTask, Weekday};
 use regolith_markdown_workspace::CalloutFold;
 use regolith_markdown_workspace::{
-    ConflictChoice, DocumentId, EventSeq, Geometry, LaunchRequest, OpenedWindow, PrimaryInstance,
-    SaveResult, Session, SessionEvent, SessionId, SessionOptions, SplitDirection, TabLayout,
-    UnsavedChoice, VaultLayout, ViewId, WindowId, WindowLayout, Workspace, WorkspaceError,
-    WorkspaceOptions, new_workspace,
+    ConflictChoice, DocumentId, EventSeq, Geometry, HistoryOptions, LaunchRequest, OpenedWindow,
+    PrimaryInstance, SaveResult, Session, SessionEvent, SessionId, SessionOptions, SplitDirection,
+    TabLayout, UnsavedChoice, VaultLayout, VersionTrigger, ViewId, WindowId, WindowLayout,
+    Workspace, WorkspaceError, WorkspaceOptions, new_workspace,
 };
 
 actions!(
@@ -517,8 +517,7 @@ struct RootView {
     overlay: Option<OverlayState>,
     /// Whether the formatting toolbar is showing (REQ-CMD-2).
     formatting_open: bool,
-    /// D256: the toolbar's heading dropdown and `»` overflow menu, when open.
-    heading_menu_open: bool,
+    /// D256: the toolbar's `»` overflow menu, when open.
     format_overflow_open: bool,
     /// D256: what the toolbar last logged (the overflowed groups, whether the table group showed),
     /// so each change is logged once.
@@ -599,6 +598,8 @@ struct RootView {
     /// `pump_session` runs on the 50 ms UI tick, but `Vault::poll_events` walks the whole vault and
     /// The next 30 s safety scan (D191); OS notifications handle ordinary change detection.
     last_vault_poll: Instant,
+    /// D268: thinning runs once per session, after the first frame, not at vault open.
+    history_maintained: bool,
 
     /// Startup and slow-path timings go to the app log, so a lag is visible without a profiler (D190).
     session_started: Instant,
@@ -1164,8 +1165,10 @@ impl RootView {
             self.last_vault_poll = now;
             let scan_started = Instant::now();
             self.with_session(|s| {
-                // Snapshots whose time has come (REQ-WIN-9: per vault, not per window).
+                // Snapshots whose time has come (REQ-WIN-9: per vault, not per window), then the
+                // version timer (D268).
                 let _ = s.run_due_snapshots(now_ms());
+                let _ = s.run_due_versions(now_ms());
                 s.pump();
             });
             let scan_ms = scan_started.elapsed();
@@ -1187,7 +1190,24 @@ impl RootView {
         } else {
             self.with_session(|s| {
                 let _ = s.run_due_snapshots(now_ms());
+                let _ = s.run_due_versions(now_ms());
             });
+        }
+        // D268 §9: thinning once per session, on the first tick rather than at vault open, so the
+        // first frame is not delayed. It is itself limited to once a day per vault on disk.
+        if !self.history_maintained {
+            self.history_maintained = true;
+            let started = Instant::now();
+            self.with_session(|s| {
+                let _ = s.run_history_maintenance(now_ms());
+            });
+            let elapsed = started.elapsed();
+            if elapsed >= Duration::from_millis(50) {
+                self.log.event(
+                    "perf",
+                    &format!("history maintenance {} ms", elapsed.as_millis()),
+                );
+            }
         }
         let Some(events) = self.with_session(|s| s.events_after(cursor)) else {
             return;
@@ -1204,6 +1224,8 @@ impl RootView {
         let mut conflicted: Option<DocumentId> = None;
         let mut vcs_refused: Option<VcsError> = None;
         let mut vcs_failed: Option<VcsError> = None;
+        let mut version_created: Option<(VersionTrigger, usize)> = None;
+        let mut history_notice: Option<String> = None;
         for (_, event) in &events {
             match event {
                 SessionEvent::FileChanged(path) => list_changes.push(path.clone()),
@@ -1213,6 +1235,10 @@ impl RootView {
                 SessionEvent::DocumentConflict(d) => conflicted = Some(*d),
                 SessionEvent::VcsRefused(error) => vcs_refused = Some(error.clone()),
                 SessionEvent::VcsFailed(error) => vcs_failed = Some(error.clone()),
+                SessionEvent::VersionCreated { trigger, changed } => {
+                    version_created = Some((*trigger, *changed));
+                }
+                SessionEvent::HistoryNotice(text) => history_notice = Some(text.clone()),
                 _ => {}
             }
         }
@@ -1281,6 +1307,26 @@ impl RootView {
             self.status = format!("Git is unavailable: {error:?}");
             self.log
                 .event("error", &format!("Git operation failed: {error:?}"));
+        }
+        if let Some((trigger, changed)) = version_created {
+            let name = match trigger {
+                VersionTrigger::Idle => "idle",
+                VersionTrigger::Pinned => "pinned",
+                VersionTrigger::Close => "close",
+            };
+            self.status = format!("Version saved: {changed} notes changed");
+            self.log.event(
+                "history",
+                &format!("version created ({name}, {changed} files)"),
+            );
+            // An open History pane shows the new row without being reopened.
+            if self.history.is_some() {
+                self.reload_history(cx);
+            }
+        }
+        if let Some(notice) = history_notice {
+            self.log.event("history", &notice);
+            self.status = notice;
         }
         cx.notify();
     }
@@ -2072,7 +2118,6 @@ impl RootView {
             dirty_logged: RefCell::new(HashSet::new()),
             overlay: None,
             formatting_open: true,
-            heading_menu_open: false,
             format_overflow_open: false,
             toolbar_logged: RefCell::new((Vec::new(), false)),
             open_menu: None,
@@ -2137,6 +2182,7 @@ impl RootView {
             settings_scroll: ScrollHandle::new(),
             layout_save_seq: 0,
             last_vault_poll: Instant::now(),
+            history_maintained: false,
             session_started: Instant::now(),
             last_perf_log: Instant::now(),
             perf: FrameStats::new(Instant::now()),
@@ -3975,20 +4021,15 @@ impl RootView {
             .iter()
             .filter(|g| g.id != "table" || in_table)
             .collect();
-        // Drawn widths, for the overflow decision: 26 px buttons with 2 px gaps, the heading
-        // dropdown, and a 17 px separator before every group but the first.
+        // Drawn widths, for the overflow decision: 26 px buttons with 2 px gaps, and a 17 px
+        // separator before every group but the first.
         let step = FORMAT_BUTTON_SIZE + 2.0;
         let widths: Vec<(&'static str, f32)> = groups
             .iter()
             .enumerate()
             .map(|(k, g)| {
                 let n = format_buttons().iter().filter(|b| b.group == g.id).count() as f32;
-                let body = if g.id == "headings" {
-                    HEADING_MENU_WIDTH
-                } else {
-                    n * step - 2.0
-                };
-                (g.id, body + if k == 0 { 0.0 } else { 17.0 })
+                (g.id, n * step - 2.0 + if k == 0 { 0.0 } else { 17.0 })
             })
             .collect();
         let room = f32::from(window.viewport_size().width) - 16.0 - 40.0;
@@ -4025,16 +4066,12 @@ impl RootView {
             .border_color(rgb(p.border_subtle));
         let mut first = true;
         for group in groups.iter().filter(|g| !moved.contains(&g.id)) {
-            let buttons: Vec<AnyElement> = if group.id == "headings" {
-                vec![self.heading_dropdown(state.heading, cx).into_any_element()]
-            } else {
-                format_buttons()
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, b)| b.group == group.id)
-                    .map(|(i, b)| self.format_button(i, b, state.is_on(b.id), cx))
-                    .collect()
-            };
+            let buttons: Vec<AnyElement> = format_buttons()
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| b.group == group.id)
+                .map(|(i, b)| self.format_button(i, b, state.is_on(b.id), cx))
+                .collect();
             bar = bar.child(self.toolbar_group(&self.msg(group.label_key), buttons, !first));
             first = false;
         }
@@ -4089,112 +4126,6 @@ impl RootView {
         .into_any_element()
     }
 
-    /// The heading dropdown (D256, TB-3): one toggle showing the caret line's level, opening
-    /// Paragraph and Heading 1-6. Each row logs `formatting <id>` as the old buttons did.
-    fn heading_dropdown(&self, level: u8, cx: &mut Context<Self>) -> Div {
-        let p = self.palette;
-        let current = if level == 0 {
-            self.msg("format.heading_paragraph_short")
-        } else {
-            format!("H{level}")
-        };
-        let toggle = self
-            .button(
-                "format-heading-menu",
-                Content::LabelChevron(current),
-                Variant::Toggle,
-                Size::Md,
-                ButtonState::on(level > 0).tip(self.msg("format.heading_menu")),
-                act(|this, _window, cx| {
-                    this.heading_menu_open = !this.heading_menu_open;
-                    this.format_overflow_open = false;
-                    this.log.event("toolbar", "toolbar heading menu toggled");
-                    cx.notify();
-                }),
-                cx,
-            )
-            // A fixed width: the level shown changes as the caret moves, and nothing to the
-            // right of the dropdown may move with it.
-            .w(px(HEADING_MENU_WIDTH))
-            .justify_between();
-        let mut wrap = div().flex().flex_col().child(toggle);
-        if self.heading_menu_open {
-            let mut menu = div()
-                .id("format-heading-dropdown")
-                .role(Role::Menu)
-                .mt(px(4.))
-                .min_w(px(200.))
-                .p(px(4.))
-                .flex()
-                .flex_col()
-                .border_1()
-                .border_color(rgb(p.border_strong))
-                .bg(rgb(p.surface));
-            let rows = [
-                ("format.paragraph", 0u8),
-                ("format.h1", 1),
-                ("format.h2", 2),
-                ("format.h3", 3),
-                ("format.h4", 4),
-                ("format.h5", 5),
-                ("format.h6", 6),
-            ];
-            for (k, (id, row_level)) in rows.into_iter().enumerate() {
-                let label = if row_level == 0 {
-                    self.msg("format.heading_paragraph")
-                } else {
-                    self.msgf("format.heading_n", &[("n", &row_level.to_string())])
-                };
-                // Each row previews its level, capped at the PageTitle size.
-                let size = match row_level {
-                    0 => TypeRole::Row.size(&self.metrics),
-                    1 | 2 => TypeRole::PageTitle.size(&self.metrics),
-                    3 => TypeRole::SectionTitle.size(&self.metrics),
-                    _ => TypeRole::Row.size(&self.metrics),
-                };
-                let check = (row_level == level).then(|| icon_element("check", p.text, 14.0));
-                menu = menu.child(
-                    self.menu_row(
-                        ("format-heading-row", k),
-                        label,
-                        None,
-                        false,
-                        false,
-                        act(move |this, window, cx| {
-                            this.heading_menu_open = false;
-                            this.log.event("click", &format!("formatting {id}"));
-                            this.run_palette_command(id, window, cx);
-                        }),
-                        cx,
-                    )
-                    .h(px(30.))
-                    .text_size(size)
-                    .when(row_level > 0, |r| r.font_weight(gpui::FontWeight::SEMIBOLD))
-                    .children(check),
-                );
-            }
-            wrap = wrap.child(
-                gpui::deferred(
-                    gpui::anchored()
-                        .offset(gpui::point(px(0.), px(FORMAT_BUTTON_SIZE)))
-                        .snap_to_window()
-                        // A floating menu takes the pointer: without occlusion a press on a row
-                        // also reached the editor or tree under it.
-                        .child(
-                            div()
-                                .occlude()
-                                .capture_any_mouse_down(cx.listener(
-                                    |this, ev: &MouseDownEvent, _, _| this.note_press(ev),
-                                ))
-                                .child(menu),
-                        ),
-                )
-                .with_priority(1),
-            );
-        }
-        wrap
-    }
-
     /// The `»` overflow (D256, TB-4): the groups that did not fit, as menu rows under captions.
     fn format_overflow(&self, moved: &[&'static str], cx: &mut Context<Self>) -> Div {
         let p = self.palette;
@@ -4206,7 +4137,6 @@ impl RootView {
             ButtonState::on(self.format_overflow_open).tip(self.msg("format.overflow")),
             act(|this, _window, cx| {
                 this.format_overflow_open = !this.format_overflow_open;
-                this.heading_menu_open = false;
                 this.log.event("toolbar", "toolbar overflow menu toggled");
                 cx.notify();
             }),
@@ -4355,10 +4285,7 @@ impl RootView {
         let Some(window_id) = self.window_id else {
             // D251: the picker's window has no vault yet. Open one the way start-up does and
             // register this window for it, as `open_root_window` does.
-            let opened = self
-                .ws
-                .borrow_mut()
-                .open_vault(&root, &SessionOptions::default());
+            let opened = self.ws.borrow_mut().open_vault(&root, &session_options());
             match opened {
                 Ok(opened) => {
                     if let Some(handle) = window.window_handle().downcast::<RootView>() {
@@ -4382,7 +4309,7 @@ impl RootView {
         let opened =
             self.ws
                 .borrow_mut()
-                .open_vault_in_window(window_id, &root, &SessionOptions::default());
+                .open_vault_in_window(window_id, &root, &session_options());
         match opened {
             Ok(opened) => self.adopt_session(opened, root, window, cx),
             Err(e) => {
@@ -5881,6 +5808,26 @@ fn first_existing_recent(recent: &[PathBuf]) -> Option<PathBuf> {
 
 /// Open a window on the process's workspace and remember its handle (REQ-WIN-4). The saved geometry is used when
 /// the window has one (REQ-WIN-6); the platform may place it differently.
+/// The Version history options from `settings.toml` (D268).
+fn history_options() -> HistoryOptions {
+    let history = crate::themepref::history_settings();
+    HistoryOptions {
+        enabled: history.enabled,
+        versions: history.versions,
+        saves: history.saves,
+        save_throttle_ms: history.save_coalesce_seconds.saturating_mul(1000),
+        version_idle_ms: history.version_idle_minutes.saturating_mul(60_000),
+    }
+}
+
+/// The session options every vault is opened with, read from `settings.toml` (D268).
+fn session_options() -> SessionOptions {
+    SessionOptions {
+        history: history_options(),
+        ..SessionOptions::default()
+    }
+}
+
 fn open_root_window(
     cx: &mut App,
     options: LaunchOptions,
@@ -6224,7 +6171,7 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
                 }
             }
             let opened = match options.vault_root.as_ref() {
-                Some(root) => ws.borrow_mut().open_vault(root, &SessionOptions::default()),
+                Some(root) => ws.borrow_mut().open_vault(root, &session_options()),
                 None => Err(WorkspaceError::Unknown("no vault".into())),
             };
             // The windows the vault had when it was last closed (REQ-WIN-6, AC-WIN-5): the first is this window.

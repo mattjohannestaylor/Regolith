@@ -65,6 +65,7 @@ MENU_CLICKS = {
     "diagram.menu_excalidraw": ("menu-views-rest", "view-excalidraw"),
     "diagram.menu_drawio": ("menu-views-rest", "view-drawio"),
     "menu.history": ("menu-rows", "note-history"),
+    "menu.pin_version": ("menu-rows", "note-pin-version"),
     "menu.trash": ("menu-note-rest", "note-trash"),
     "menu.move_to_trash": ("menu-note-rest", "note-trash-move"),
     "menu.templates": ("menu-rows-more", "note-templates"),

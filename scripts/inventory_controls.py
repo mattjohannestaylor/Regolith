@@ -72,9 +72,8 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     # --- overlay result rows and the formatting row ------------------------------------------
     "overlay-row": ("overlay-click", "clicked notes/Meeting notes.md"),
     "format-button": ("formatting", "formatting "),
-    # D256: the heading dropdown and its rows, and the `»` overflow and its rows.
-    "format-heading-menu": ("formatting", "toolbar heading menu toggled"),
-    "format-heading-row": ("formatting", "formatting format.paragraph"),
+    # D267: the headings are direct buttons (covered by `format-button`); only the `»` overflow
+    # and its rows remain as separate controls.
     "format-overflow": ("toolbar-overflow", "toolbar overflow menu toggled"),
     "format-overflow-row": ("toolbar-overflow", "formatting format.date"),
     # --- files, outline and tree rows --------------------------------------------------------
@@ -97,9 +96,20 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "settings-trash-ttl": ("settings-controls", "settings trash retention"),
     "settings-font": ("settings-font", "setting fonts.prose = serif"),
     "settings-font-apply": ("settings-font", "click    settings font apply"),
+    # D268: the Version history section.
+    "settings-history-enabled": ("settings-controls", "history enabled"),
+    "settings-history-versions": ("settings-controls", "history flag set"),
+    "settings-history-saves": ("settings-controls", "history flag set"),
+    "settings-history-interval": ("settings-controls", "history interval"),
+    "settings-history-throttle": ("settings-controls", "history save throttle"),
     # --- history, trash, attachments, panels ------------------------------------------------
     "history-entry": ("history", "previewed version 0"),
     "history-restore": ("history", "restored a version"),
+    "history-show-saves": ("history", "showing recent saves"),
+    "history-pin": ("history", "pinned a version"),
+    "history-enable": ("history-ask-decline", "turned version history on"),
+    "history-card-enable": ("history-ask", "turned version history on"),
+    "history-card-decline": ("history-ask-decline", "history not now"),
     "trash-entry": ("trash", "selected trashed note 0"),
     "trash-restore": ("trash", "trash    restored Welcome.md"),
     "trash-purge": ("trash", "permanently deleted a note"),
@@ -241,6 +251,8 @@ def _family(name: str) -> str:
         "outline-text",
         "settings-autosave",
         "settings-trash-ttl",
+        "settings-history-interval",
+        "settings-history-throttle",
         "panel-open",
     ):
         if name.startswith(family):

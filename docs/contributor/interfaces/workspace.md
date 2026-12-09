@@ -48,7 +48,15 @@ is not a network exception (D184).
   **The title of a daily note is its file name** for `{{title}}`. "New note from template" writes at
   once and refuses to overwrite.
 - **Template folder** defaults to `.regolith/templates`; a folder at or below `.obsidian` is refused.
-- **Focus**: a blur snapshot fires only after every window of the vault has been unfocused for 500 ms.
+- **Focus**: a blur save fires only after every window of the vault has been unfocused for 500 ms.
+- **Version history (D268)**: `SessionOptions.history` carries `enabled`, `versions`, `saves`,
+  `save_throttle_ms` (default 30 s) and `version_idle_ms` (default 10 min). `run_due_snapshots` takes
+  an automatic save when one is due and the throttle allows it; `run_due_versions` makes a version
+  after `version_idle_ms` without an edit, with the timer reset by every edit (`change_serial`).
+  `pin_version`, `history_state` (`On`, `Off`, `NeedsAsk`, `Declined`), `enable_history`,
+  `decline_history`, `set_history_options` and `run_history_maintenance` complete the surface. The
+  per-vault answer lives in `.regolith/history.toml` (`asked`, `declined`, `last_thinned_secs`), never
+  in `state.toml`; the timers and maintenance do nothing while the service is off.
 - **Layout** is `.regolith/state.toml`, written only by `save_layout`; the recent-vault list lives in
   the platform state directory. Unknown keys in `state.toml` are ignored.
 - **Contract change D49**: `editor-core` re-exports the buffer types and `Editor` gains `to_bytes`,

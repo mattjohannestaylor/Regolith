@@ -32,6 +32,129 @@ pub const TRASH_TTL_KEY: &str = "vault.trash_retention_secs";
 /// Default retention: 30 days.
 pub const DEFAULT_TRASH_TTL_SECS: i64 = 30 * 24 * 3600;
 
+/// Version history settings (D268). Stored as `history.*`; the per-vault turn-on answer is not a
+/// setting and lives in the vault's `.regolith/history.toml`.
+pub const HISTORY_ENABLED_KEY: &str = "history.enabled";
+pub const HISTORY_VERSIONS_KEY: &str = "history.versions";
+pub const HISTORY_SAVES_KEY: &str = "history.saves";
+pub const HISTORY_VERSION_IDLE_KEY: &str = "history.version_idle_minutes";
+pub const HISTORY_SAVE_COALESCE_KEY: &str = "history.save_coalesce_seconds";
+/// The approved defaults (2026-12-09): a version after ten minutes without an edit, and at most one
+/// automatic save per thirty seconds.
+pub const DEFAULT_HISTORY_VERSION_IDLE_MINUTES: u64 = 10;
+pub const DEFAULT_HISTORY_SAVE_COALESCE_SECONDS: u64 = 30;
+
+/// The Version history section of Settings, read from `settings.toml`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HistorySettings {
+    /// Version history is on.
+    pub enabled: bool,
+    /// Make versions.
+    pub versions: bool,
+    /// Take automatic saves.
+    pub saves: bool,
+    /// Minutes without an edit before a version, 1–120.
+    pub version_idle_minutes: u64,
+    /// Seconds between automatic saves, 10–300.
+    pub save_coalesce_seconds: u64,
+}
+
+impl Default for HistorySettings {
+    fn default() -> Self {
+        HistorySettings {
+            enabled: true,
+            versions: true,
+            saves: true,
+            version_idle_minutes: DEFAULT_HISTORY_VERSION_IDLE_MINUTES,
+            save_coalesce_seconds: DEFAULT_HISTORY_SAVE_COALESCE_SECONDS,
+        }
+    }
+}
+
+/// The Version history settings in a settings file's text. A missing or out-of-range value uses the
+/// default for that key, like every other setting.
+pub fn history_settings_in(text: &str) -> HistorySettings {
+    let mut out = HistorySettings::default();
+    let Ok(doc) = parse_settings(text) else {
+        return out;
+    };
+    if let Some(Value::Bool(b)) = doc.get(HISTORY_ENABLED_KEY) {
+        out.enabled = b;
+    }
+    if let Some(Value::Bool(b)) = doc.get(HISTORY_VERSIONS_KEY) {
+        out.versions = b;
+    }
+    if let Some(Value::Bool(b)) = doc.get(HISTORY_SAVES_KEY) {
+        out.saves = b;
+    }
+    if let Some(Value::Int(m)) = doc.get(HISTORY_VERSION_IDLE_KEY)
+        && (1..=120).contains(&m)
+    {
+        out.version_idle_minutes = m as u64;
+    }
+    if let Some(Value::Int(s)) = doc.get(HISTORY_SAVE_COALESCE_KEY)
+        && (10..=300).contains(&s)
+    {
+        out.save_coalesce_seconds = s as u64;
+    }
+    out
+}
+
+/// The settings file's text with one history key set, every other setting kept.
+fn settings_with_history_value(text: &str, key: &str, value: Value) -> Result<String, String> {
+    let mut doc = parse_settings(text).map_err(|e| format!("{e:?}"))?;
+    doc.set(key, value);
+    Ok(doc.to_toml())
+}
+
+/// Write one history key into the user's settings file, preserving every other setting.
+pub fn set_history_value(key: &str, value: Value) -> Result<(), String> {
+    let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let text = settings_with_history_value(&existing, key, value)?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The Version history settings from the user's settings file.
+pub fn history_settings() -> HistorySettings {
+    let Some(path) = user_settings_path() else {
+        return HistorySettings::default();
+    };
+    match std::fs::read_to_string(path) {
+        Ok(text) => history_settings_in(&text),
+        Err(_) => HistorySettings::default(),
+    }
+}
+
+pub fn set_history_enabled(on: bool) -> Result<(), String> {
+    set_history_value(HISTORY_ENABLED_KEY, Value::Bool(on))
+}
+
+pub fn set_history_versions(on: bool) -> Result<(), String> {
+    set_history_value(HISTORY_VERSIONS_KEY, Value::Bool(on))
+}
+
+pub fn set_history_saves(on: bool) -> Result<(), String> {
+    set_history_value(HISTORY_SAVES_KEY, Value::Bool(on))
+}
+
+/// Write the version interval in minutes, clamped to the approved 1–120 range.
+pub fn set_history_version_idle_minutes(minutes: u64) -> Result<(), String> {
+    let minutes = minutes.clamp(1, 120);
+    set_history_value(HISTORY_VERSION_IDLE_KEY, Value::Int(minutes as i64))
+}
+
+/// Write the save throttle in seconds, clamped to the approved 10–300 range.
+pub fn set_history_save_coalesce_seconds(seconds: u64) -> Result<(), String> {
+    let seconds = seconds.clamp(10, 300);
+    set_history_value(HISTORY_SAVE_COALESCE_KEY, Value::Int(seconds as i64))
+}
+
 /// Where the two `ocrs` model files live (item 19). A missing path falls back to the matching environment
 /// variable, which the headless harness sets; no model is shipped with the application.
 pub const OCR_DETECTION_KEY: &str = "ocr.detection_model";
@@ -574,6 +697,37 @@ pub fn save_accent(accent: Option<Rgba>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_settings_default_and_round_trip() {
+        let defaults = HistorySettings::default();
+        assert!(defaults.enabled && defaults.versions && defaults.saves);
+        assert_eq!(defaults.version_idle_minutes, 10);
+        assert_eq!(defaults.save_coalesce_seconds, 30);
+        let text = "history.enabled = false\nhistory.version_idle_minutes = 45\nhistory.save_coalesce_seconds = 120\n";
+        let read = history_settings_in(text);
+        assert!(!read.enabled);
+        assert!(read.versions && read.saves);
+        assert_eq!(read.version_idle_minutes, 45);
+        assert_eq!(read.save_coalesce_seconds, 120);
+        // Out-of-range values fall back to the default for that key, not to zero.
+        let odd = history_settings_in(
+            "history.version_idle_minutes = 0\nhistory.save_coalesce_seconds = 9999\n",
+        );
+        assert_eq!(odd.version_idle_minutes, 10);
+        assert_eq!(odd.save_coalesce_seconds, 30);
+    }
+
+    #[test]
+    fn a_history_key_is_written_without_losing_the_others() {
+        let original = "appearance.theme = \"dark\"\nhistory.enabled = true\n";
+        let text = settings_with_history_value(original, HISTORY_VERSIONS_KEY, Value::Bool(false))
+            .expect("write");
+        let read = history_settings_in(&text);
+        assert!(!read.versions);
+        assert!(read.enabled);
+        assert_eq!(theme_setting(&text).as_deref(), Some("dark"));
+    }
 
     #[test]
     fn a_missing_or_legacy_setting_is_dark() {

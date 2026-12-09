@@ -675,7 +675,7 @@ fn req_off_1_external_diff_textconv_editors_and_signing_are_disabled() {
     v.status().expect("status");
     v.snapshot(&request(None)).expect("snapshot");
     let history = v.note_history(&vp("n.md")).expect("history");
-    assert!(history.iter().any(|h| h.kind == HistoryKind::Checkpoint));
+    assert!(history.iter().any(|h| h.kind == HistoryKind::Version));
     assert_eq!(
         v.file_at(&head, &vp("n.md")).expect("file").as_deref(),
         Some(&b"base\n"[..])

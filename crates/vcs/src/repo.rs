@@ -124,21 +124,20 @@ fn validate_root_path(path: &Path) -> Result<PathBuf, VcsError> {
     Ok(absolute)
 }
 
+/// The vault's own repository (D268): only `<vault>/.git` counts. A repository above the vault is
+/// never adopted, so the vault folder is always the repository root.
 fn find_repo_root(start: &Path) -> Result<Option<PathBuf>, VcsError> {
-    let mut dir = match regolith_markdown_vault_core::canonical_path(start) {
+    let dir = match regolith_markdown_vault_core::canonical_path(start) {
         Ok(path) => path,
         Err(_) => return Ok(None),
     };
-    loop {
-        ensure_local_path(&dir, "repository root")?;
-        let marker = dir.join(".git");
-        ensure_local_path(&marker, "repository root")?;
-        if marker.exists() {
-            return Ok(Some(dir));
-        }
-        if !dir.pop() {
-            return Ok(None);
-        }
+    ensure_local_path(&dir, "repository root")?;
+    let marker = dir.join(".git");
+    ensure_local_path(&marker, "repository root")?;
+    if marker.exists() {
+        Ok(Some(dir))
+    } else {
+        Ok(None)
     }
 }
 
@@ -248,20 +247,9 @@ pub(crate) fn detect(
     let Some(root) = find_repo_root(&vault_root)? else {
         return Ok(None);
     };
-    let vault = regolith_markdown_vault_core::canonical_path(&vault_root)
-        .map_err(|e| VcsError::Io(e.to_string()))?;
-    ensure_local_path(&vault, "repository root")?;
+    ensure_local_path(&root, "repository root")?;
     let (info_bin, local) = binaries(options)?;
     let local = local.ok_or_else(|| VcsError::GitBinaryMissing(missing_hint()))?;
-    let prefix = vault
-        .strip_prefix(&root)
-        .map(|p| {
-            p.components()
-                .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join("/")
-        })
-        .unwrap_or_default();
     ensure_git_config_safe(&local, &root)?;
     let git_dir_out = Git::local(&local, &root)
         .work_tree(&root)
@@ -273,7 +261,6 @@ pub(crate) fn detect(
     let mut repo = Repo {
         info: RepoInfo {
             root,
-            vault_prefix: prefix,
             branch: None,
             head: None,
             git_binary: info_bin,
@@ -639,22 +626,11 @@ impl Repo {
     }
 
     fn repo_path(&self, path: &VaultPath) -> String {
-        if self.info.vault_prefix.is_empty() {
-            path.as_str().to_string()
-        } else {
-            format!("{}/{}", self.info.vault_prefix, path.as_str())
-        }
+        path.as_str().to_string()
     }
 
     fn vault_path(&self, repo_path: &str) -> Option<VaultPath> {
-        let rel = if self.info.vault_prefix.is_empty() {
-            repo_path
-        } else {
-            repo_path
-                .strip_prefix(&self.info.vault_prefix)?
-                .strip_prefix('/')?
-        };
-        VaultPath::new(rel).ok()
+        VaultPath::new(repo_path).ok()
     }
 
     fn refresh_info(&mut self) -> Result<(), VcsError> {
@@ -1135,30 +1111,41 @@ impl Vcs for Repo {
                 }
             }
         }
-        let mut tree_of: Vec<String> = Vec::with_capacity(chain.len());
-        for s in &chain {
-            let spec = format!("{}^{{tree}}", s.commit.0);
-            let tree = self
-                .git()
-                .run(&["rev-parse", "--verify", &spec])
-                .map(|o| o.text().trim().to_string())
-                .unwrap_or_default();
-            tree_of.push(tree);
+        // One `git log` for every save's tree instead of one `rev-parse` per save: a 30-day chain
+        // holds thousands of commits and the per-commit spawn dominated the cost (D268).
+        let trees = self
+            .git()
+            .run(&["log", "--format=%H%x1f%T", &self.hidden_ref()])?;
+        if !trees.ok {
+            return Err(failure(&trees, "log"));
         }
+        let mut tree_by_commit: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        for line in trees.text().lines() {
+            if let Some((commit, tree)) = line.split_once('\u{1f}') {
+                tree_by_commit.insert(commit.to_string(), tree.to_string());
+            }
+        }
+        let tree_of: Vec<String> = chain
+            .iter()
+            .map(|s| tree_by_commit.get(&s.commit.0).cloned().unwrap_or_default())
+            .collect();
         let keep_all = i64::from(policy.keep_all_days) * 86_400;
         let hourly_until = keep_all + i64::from(policy.hourly_days) * 86_400;
         let mut seen: HashSet<(u8, i64)> = HashSet::new();
         let mut keep = vec![false; chain.len()];
         let mut protected = 0;
+        let mut dropped_so_far = 0usize;
         for (i, s) in chain.iter().enumerate() {
             let age = now - s.time;
+            // D268: rolling age buckets, so coverage does not bunch at clock boundaries.
             let bucket = if age < keep_all {
                 keep[i] = true;
                 continue;
             } else if age < hourly_until {
-                (1u8, s.time.div_euclid(3600))
+                (1u8, age.div_euclid(3600))
             } else {
-                (2u8, s.time.div_euclid(86_400))
+                (2u8, age.div_euclid(86_400))
             };
             if seen.insert(bucket) {
                 keep[i] = true;
@@ -1167,6 +1154,11 @@ impl Vcs for Repo {
             {
                 keep[i] = true;
                 protected += 1;
+            } else if policy.max_drops != 0 && dropped_so_far >= policy.max_drops {
+                // Deferred to the next run: keep the save rather than rewrite a huge span at once.
+                keep[i] = true;
+            } else {
+                dropped_so_far += 1;
             }
         }
         let kept = keep.iter().filter(|k| **k).count();
@@ -1319,9 +1311,13 @@ impl Vcs for Repo {
             _ => {
                 let shown: Vec<&str> = names.iter().take(3).map(String::as_str).collect();
                 if names.len() > 3 {
-                    format!("Update {} and {} more", shown.join(", "), names.len() - 3)
+                    format!(
+                        "Version — {} and {} more",
+                        shown.join(", "),
+                        names.len() - 3
+                    )
                 } else {
-                    format!("Update {}", shown.join(", "))
+                    format!("Version — {}", shown.join(", "))
                 }
             }
         };
@@ -1333,9 +1329,11 @@ impl Vcs for Repo {
         };
         let commit = self.commit_tree(&tree, head.as_deref(), &body, &env)?;
         self.update_ref("HEAD", &commit, head.as_deref())?;
-        // Bring the index in line with what was committed; the working tree is not touched.
-        let reset = match paths {
-            None => self.git().run(&["reset", "-q"])?,
+        // Bring the index in line with what was committed; the working tree is not touched. A
+        // whole-tree version uses `read-tree`, which also works with an unborn HEAD where
+        // `reset -q` fails (D268). Path mode keeps `reset -q -- <paths>`.
+        let settle = match paths {
+            None => self.git().run(&["read-tree", &commit])?,
             Some(paths) => {
                 let rps: Vec<String> = paths.iter().map(|p| self.repo_path(p)).collect();
                 let mut args: Vec<&str> = vec!["reset", "-q", "--"];
@@ -1343,8 +1341,8 @@ impl Vcs for Repo {
                 self.git().run(&args)?
             }
         };
-        if !reset.ok {
-            return Err(failure(&reset, "reset"));
+        if !settle.ok {
+            return Err(failure(&settle, "read-tree"));
         }
         self.refresh_info()?;
         Ok(CommitId(commit))
@@ -1387,6 +1385,26 @@ impl Vcs for Repo {
         Ok(v)
     }
 
+    fn index_is_clean(&self) -> Result<bool, VcsError> {
+        // An unborn HEAD has no tree to compare against; anything in the index would be swept into
+        // the first version, so "clean" means the index is empty.
+        if self.rev("HEAD^{commit}")?.is_none() {
+            let out = self.git().run(&["ls-files", "--cached"])?;
+            if !out.ok {
+                return Err(failure(&out, "ls-files"));
+            }
+            return Ok(out.text().trim().is_empty());
+        }
+        let out = self
+            .git()
+            .run(&["diff-index", "--cached", "--quiet", "HEAD", "--"])?;
+        match out.code {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(failure(&out, "diff-index")),
+        }
+    }
+
     fn divergence(&self) -> Result<Option<Divergence>, VcsError> {
         let up = self.git().run(&[
             "rev-parse",
@@ -1407,12 +1425,12 @@ impl Vcs for Repo {
         let sources: [(Option<String>, HistoryKind); 2] = [
             (
                 self.rev("HEAD^{commit}")?.map(|_| "HEAD".to_string()),
-                HistoryKind::Checkpoint,
+                HistoryKind::Version,
             ),
             (
                 self.rev(&format!("{}^{{commit}}", self.hidden_ref()))?
                     .map(|_| self.hidden_ref()),
-                HistoryKind::Snapshot,
+                HistoryKind::Save,
             ),
         ];
         for (rev, kind) in sources {
@@ -1446,14 +1464,14 @@ impl Vcs for Repo {
         entries.sort_by(|a, b| {
             b.0.time
                 .cmp(&a.0.time)
-                .then((a.0.kind == HistoryKind::Snapshot).cmp(&(b.0.kind == HistoryKind::Snapshot)))
+                .then((a.0.kind == HistoryKind::Save).cmp(&(b.0.kind == HistoryKind::Save)))
         });
         let mut out: Vec<(HistoryEntry, String)> = Vec::new();
         for (entry, blob) in entries {
             if let Some((last, last_blob)) = out.last_mut()
                 && *last_blob == blob
             {
-                if last.kind == HistoryKind::Snapshot && entry.kind == HistoryKind::Checkpoint {
+                if last.kind == HistoryKind::Save && entry.kind == HistoryKind::Version {
                     *last = entry;
                 }
                 continue;

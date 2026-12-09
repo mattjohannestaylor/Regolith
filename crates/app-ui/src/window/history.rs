@@ -4,6 +4,7 @@
 //! deleted note, and both restore into the vault through the same view methods.
 
 use super::*;
+use regolith_markdown_workspace::HistoryState as HistoryAvailability;
 
 impl RootView {
     /// Opens the version history of the active note in its own tab (item 1). Reachable from the Note menu and
@@ -67,6 +68,7 @@ impl RootView {
             path,
             source_view,
             entries,
+            show_saves: false,
             load_error,
             selected: None,
             preview: None,
@@ -179,8 +181,9 @@ impl RootView {
         cx.notify();
     }
 
-    /// The history tab: a list of dated versions on the left and a read-only preview with Restore on the right
-    /// (item 1). Every entry is real data from the VCS, sorted newest first.
+    /// The history tab: versions on the left and a read-only preview with Restore on the right
+    /// (D268). Automatic saves are hidden behind **Show recent saves**, because a save every thirty
+    /// seconds would bury the versions people actually read.
     pub(super) fn history_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let Some(history) = self.history.as_ref() else {
@@ -195,6 +198,11 @@ impl RootView {
             self.msg("menu.history"),
             history.path.file_name()
         );
+        let (state, has_vcs) = self
+            .with_session(|s| (s.history_state(), s.has_vcs()))
+            .unwrap_or((HistoryAvailability::Off, false));
+        let show_saves = history.show_saves;
+        let load_error = history.load_error.clone();
         let mut list = div()
             .id("history-list")
             .w(px(360.))
@@ -205,7 +213,36 @@ impl RootView {
             .gap_1()
             .border_r_1()
             .border_color(rgb(p.border));
-        if let Some(error) = &history.load_error {
+        // D268: the pane header. `Show recent saves` expands the same list; Pin makes a version now.
+        let mut header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.))
+            .px(px(10.))
+            .py(px(6.));
+        if has_vcs {
+            header = header.child(self.choice_row(
+                "history-show-saves",
+                self.msg("history.show_saves"),
+                show_saves,
+                false,
+                Some(self.msg("history.show_saves_tip")),
+                act(|this, _window, cx| this.toggle_history_saves(cx)),
+                cx,
+            ));
+            header = header.child(div().flex_1()).child(self.button(
+                "history-pin",
+                Content::Label(self.msg("history.pin")),
+                Variant::Secondary,
+                Size::Sm,
+                ButtonState::default().tip(self.msg("history.pin_tip")),
+                act(|this, _window, cx| this.pin_version(cx)),
+                cx,
+            ));
+        }
+        list = list.child(header);
+        if let Some(error) = &load_error {
             list = list.child(
                 div()
                     .px(px(10.))
@@ -213,33 +250,71 @@ impl RootView {
                     .text_color(rgb(p.error))
                     .child(error.clone()),
             );
-        } else if history.entries.is_empty() {
+            // No repository: offer the turn-on from the empty state (D268 §6.2, §8.6).
+            if !has_vcs
+                && matches!(
+                    state,
+                    HistoryAvailability::NeedsAsk
+                        | HistoryAvailability::Declined
+                        | HistoryAvailability::Off
+                )
+            {
+                list = list.child(self.button(
+                    "history-enable",
+                    Content::Label(self.msg("history.enable")),
+                    Variant::Primary,
+                    Size::Md,
+                    ButtonState::default(),
+                    act(|this, _window, cx| this.enable_history_from_pane(cx)),
+                    cx,
+                ));
+            }
+        }
+        let visible: Vec<usize> = history
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                show_saves || entry.kind == regolith_markdown_vcs::HistoryKind::Version
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if load_error.is_none() && visible.is_empty() {
+            let text = if show_saves || history.entries.is_empty() {
+                if history.entries.is_empty() {
+                    self.msg("history.empty_versions")
+                } else {
+                    self.msg("history.empty")
+                }
+            } else {
+                self.msg("history.empty_versions")
+            };
             list = list.child(
                 div()
                     .px(px(10.))
                     .py(px(6.))
                     .text_color(rgb(p.muted))
-                    .child(self.msg("history.empty")),
+                    .child(text),
             );
         }
-        for (i, entry) in history.entries.iter().enumerate() {
-            let chosen = history.selected == Some(i);
+        for index in visible {
+            let entry = &history.entries[index];
+            let chosen = history.selected == Some(index);
             let when = entry.time;
             let summary = entry.summary.clone();
             let kind = match entry.kind {
-                regolith_markdown_vcs::HistoryKind::Checkpoint => "checkpoint",
-                regolith_markdown_vcs::HistoryKind::Snapshot => "snapshot",
+                regolith_markdown_vcs::HistoryKind::Version => self.msg("history.kind_version"),
+                regolith_markdown_vcs::HistoryKind::Save => self.msg("history.kind_save"),
             };
-            // SURF-2 (D260): a date people read, then how long ago and which kind, then the message.
             let when = crate::humandate::human_date_local(when);
             let ago = crate::humandate::relative(jiff::Timestamp::now().as_second(), entry.time);
             let entry_label = format!("{when} · {ago} · {kind}: {summary}");
             list = list.child(
                 self.list_row(
-                    format!("history-entry-{i}"),
+                    format!("history-entry-{index}"),
                     true,
                     chosen,
-                    act(move |this, _window, cx| this.select_history_entry(i, cx)),
+                    act(move |this, _window, cx| this.select_history_entry(index, cx)),
                     cx,
                 )
                 .role(Role::ListItem)
@@ -253,9 +328,7 @@ impl RootView {
             .preview_error
             .clone()
             .or_else(|| history.preview.clone())
-            .unwrap_or_else(|| {
-                "Select a version to see what the note said at that point.".to_string()
-            });
+            .unwrap_or_else(|| self.msg("history.select_hint"));
         let selected = history.selected.is_some()
             && history.preview_error.is_none()
             && history.load_error.is_none();
@@ -299,6 +372,183 @@ impl RootView {
             .into_any_element()
     }
 
+    /// Show or hide the automatic saves in the history list (D268).
+    fn toggle_history_saves(&mut self, cx: &mut Context<Self>) {
+        let Some(history) = self.history.as_mut() else {
+            return;
+        };
+        history.show_saves = !history.show_saves;
+        let shown = history.show_saves;
+        self.log.event(
+            "history",
+            if shown {
+                "showing recent saves"
+            } else {
+                "hiding recent saves"
+            },
+        );
+        cx.notify();
+    }
+
+    /// Re-read the note's history after a version or a repository change (D268).
+    pub(super) fn reload_history(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.history.as_ref().map(|h| h.path.clone()) else {
+            return;
+        };
+        let (entries, load_error) =
+            match self.with_session(|s| (s.has_vcs(), s.note_history(&path))) {
+                Some((true, Ok(entries))) => (entries, None),
+                Some((false, _)) => {
+                    let reason = self
+                        .with_session(|s| s.vcs_unavailable_reason().cloned())
+                        .flatten();
+                    let message = reason
+                        .map(|error| history_read_error("load", &WorkspaceError::Vcs(error)))
+                        .unwrap_or_else(|| "Git history is unavailable.".to_string());
+                    (Vec::new(), Some(message))
+                }
+                Some((true, Err(error))) => {
+                    let message = history_read_error("load", &error);
+                    (Vec::new(), Some(message))
+                }
+                None => (
+                    Vec::new(),
+                    Some("The note is no longer open; history is unavailable".to_string()),
+                ),
+            };
+        if let Some(history) = self.history.as_mut() {
+            history.entries = entries;
+            history.load_error = load_error;
+            history.selected = None;
+            history.preview = None;
+            history.preview_error = None;
+        }
+        cx.notify();
+    }
+
+    /// Make a version now from the History pane or the Note menu (D268).
+    pub(super) fn pin_version(&mut self, cx: &mut Context<Self>) {
+        match self.with_session(|s| s.pin_version(None)) {
+            Some(Ok(_)) => {
+                self.status = "Version pinned".to_string();
+                self.log.event("history", "pinned a version");
+                self.reload_history(cx);
+            }
+            Some(Err(error)) => {
+                self.status = match &error {
+                    WorkspaceError::Unknown(message) => message.clone(),
+                    other => history_read_error("save", other),
+                };
+                self.log.event("error", &format!("pin failed: {error:?}"));
+            }
+            None => {
+                self.status = "No vault is open".to_string();
+            }
+        }
+        cx.notify();
+    }
+
+    /// Turn version history on from the History pane's empty state (D268).
+    fn enable_history_from_pane(&mut self, cx: &mut Context<Self>) {
+        let _ = crate::themepref::set_history_enabled(true);
+        let result = self.with_session(|s| s.enable_history());
+        match result {
+            Some(Ok(())) => {
+                self.status = "Version history is on".to_string();
+                self.log.event("history", "turned version history on");
+                self.reload_history(cx);
+            }
+            Some(Err(error)) => {
+                self.status = history_read_error("enable", &error);
+                self.log
+                    .event("error", &format!("enabling history failed: {error:?}"));
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
+    /// The turn-on card, drawn over the window when this vault has no repository and has not been
+    /// asked (D268 §6.2). Derived from the session state, so answering it removes it.
+    pub(super) fn history_ask_card(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let state = self.with_session(|s| s.history_state())?;
+        if state != HistoryAvailability::NeedsAsk {
+            return None;
+        }
+        let p = self.palette;
+        Some(
+            div()
+                .absolute()
+                .top(px(0.))
+                .left(px(0.))
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .id("history-ask")
+                        .occlude()
+                        // D234: the card occludes the root, so it must log the press itself;
+                        // otherwise the harness sees no receipt and resends a click that already
+                        // landed, which then reaches the note under the card.
+                        .capture_any_mouse_down(
+                            cx.listener(|this, ev: &MouseDownEvent, _, _| this.note_press(ev)),
+                        )
+                        .w(px(440.))
+                        .p_5()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .border_1()
+                        .border_color(rgb(p.border_strong))
+                        .bg(rgb(p.surface))
+                        .child(
+                            div()
+                                .text_size(self.metrics.text(3))
+                                .font_weight(TypeRole::SectionTitle.weight())
+                                .child(self.msg("history.turn_on_title")),
+                        )
+                        .child(
+                            div()
+                                .text_color(rgb(p.muted))
+                                .child(self.msg("history.turn_on_body")),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .gap(px(8.))
+                                .child(self.button(
+                                    "history-card-enable",
+                                    Content::Label(self.msg("history.turn_on")),
+                                    Variant::Primary,
+                                    Size::Md,
+                                    ButtonState::default(),
+                                    act(|this, _window, cx| {
+                                        this.log.event("click", "history turn on");
+                                        this.enable_history_from_pane(cx);
+                                    }),
+                                    cx,
+                                ))
+                                .child(self.button(
+                                    "history-card-decline",
+                                    Content::Label(self.msg("history.not_now")),
+                                    Variant::Secondary,
+                                    Size::Md,
+                                    ButtonState::default(),
+                                    act(|this, _window, cx| {
+                                        let _ = this.with_session(|s| s.decline_history());
+                                        this.log.event("click", "history not now");
+                                        cx.notify();
+                                    }),
+                                    cx,
+                                )),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
     /// Moves the active note to the recycle bin instead of deleting it (item 8). The bytes are preserved under
     /// `.regolith/trash/` with the original path and the deletion time; the note file is only removed after the
     /// copy is safe.

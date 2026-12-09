@@ -4,6 +4,7 @@
 //! `window` so it can read the view's theme, log and state without widening them.
 
 use super::*;
+use regolith_markdown_workspace::HistoryState as HistoryAvailability;
 
 impl RootView {
     /// Opens the dedicated Settings tab (item 6), replacing the top-of-window appearance strip as the home for
@@ -435,6 +436,150 @@ impl RootView {
             ));
         }
         page = page.child(vault_section);
+        // D268: Version history, after Vault. The checkbox reflects this vault, not only the saved
+        // preference, because a vault that was never turned on must be turned on here too.
+        let hs = crate::themepref::history_settings();
+        let enabled_here = matches!(
+            self.with_session(|s| s.history_state()),
+            Some(HistoryAvailability::On)
+        );
+        let mut history_section = div()
+            .id("settings-history")
+            .flex()
+            .flex_col()
+            .gap(self.metrics.space(2))
+            .child(
+                div()
+                    .text_size(TypeRole::SectionTitle.size(&self.metrics))
+                    .font_weight(TypeRole::SectionTitle.weight())
+                    .child(self.msg("settings.history_section")),
+            )
+            .child(
+                div()
+                    .max_w(px(640.))
+                    .text_size(self.metrics.text(1))
+                    .text_color(rgb(p.muted))
+                    .child(self.msg("settings.history_intro")),
+            )
+            .child(self.choice_row(
+                "settings-history-enabled",
+                self.msg("settings.history_enabled"),
+                enabled_here,
+                false,
+                Some(self.msg("settings.history_enabled")),
+                act(|this, _window, cx| {
+                    let on = !matches!(
+                        this.with_session(|s| s.history_state()),
+                        Some(HistoryAvailability::On)
+                    );
+                    this.set_history_enabled(on, cx);
+                }),
+                cx,
+            ))
+            .child(self.choice_row(
+                "settings-history-versions",
+                self.msg("settings.history_versions"),
+                hs.versions,
+                false,
+                Some(self.msg("settings.history_versions")),
+                act(move |this, _window, cx| {
+                    this.set_history_version_flags(
+                        crate::themepref::set_history_versions,
+                        !hs.versions,
+                        cx,
+                    );
+                }),
+                cx,
+            ))
+            .child(self.choice_row(
+                "settings-history-saves",
+                self.msg("settings.history_saves"),
+                hs.saves,
+                false,
+                Some(self.msg("settings.history_saves")),
+                act(move |this, _window, cx| {
+                    this.set_history_version_flags(
+                        crate::themepref::set_history_saves,
+                        !hs.saves,
+                        cx,
+                    );
+                }),
+                cx,
+            ))
+            .child(
+                div()
+                    .mt(self.metrics.space(2))
+                    .text_size(self.metrics.text(2))
+                    .child(self.msg("settings.history_interval")),
+            );
+        for (i, minutes) in [1u64, 5, 10, 30, 60, 120].into_iter().enumerate() {
+            let chosen = hs.version_idle_minutes == minutes;
+            let label = format!("{minutes} min");
+            history_section = history_section.child(self.choice_row(
+                ("settings-history-interval", i),
+                label,
+                chosen,
+                true,
+                Some(self.msgf(
+                    "settings.history_interval",
+                    &[("minutes", &minutes.to_string())],
+                )),
+                act(move |this, _window, cx| {
+                    match crate::themepref::set_history_version_idle_minutes(minutes) {
+                        Ok(()) => {
+                            this.log
+                                .event("settings", &format!("history interval {minutes} min"));
+                            this.apply_history_settings(cx);
+                        }
+                        Err(reason) => {
+                            this.status = format!("Could not save the setting: {reason}");
+                        }
+                    }
+                    cx.notify();
+                }),
+                cx,
+            ));
+        }
+        history_section = history_section.child(
+            div()
+                .mt(self.metrics.space(2))
+                .text_size(self.metrics.text(2))
+                .child(self.msg("settings.history_throttle")),
+        );
+        for (i, seconds) in [10u64, 30, 60, 120, 300].into_iter().enumerate() {
+            let chosen = hs.save_coalesce_seconds == seconds;
+            let label = format!("{seconds} s");
+            history_section = history_section.child(self.choice_row(
+                ("settings-history-throttle", i),
+                label.clone(),
+                chosen,
+                true,
+                Some(label),
+                act(move |this, _window, cx| {
+                    match crate::themepref::set_history_save_coalesce_seconds(seconds) {
+                        Ok(()) => {
+                            this.log
+                                .event("settings", &format!("history save throttle {seconds} s"));
+                            this.apply_history_settings(cx);
+                        }
+                        Err(reason) => {
+                            this.status = format!("Could not save the setting: {reason}");
+                        }
+                    }
+                    cx.notify();
+                }),
+                cx,
+            ));
+        }
+        history_section = history_section.child(
+            div()
+                .mt(self.metrics.space(2))
+                .max_w(px(640.))
+                .text_size(self.metrics.text(1))
+                .text_color(rgb(p.muted))
+                .child(self.msg("settings.history_retention")),
+        );
+        page = page.child(history_section);
 
         // Owner order, 2026-12-04: the guidance images go; the surfaces they
         // explained are covered by hover labels and this page instead.
@@ -473,11 +618,12 @@ impl RootView {
         }
         page = page.child(help_section);
         // SURF-12 (D260): a 160 px column of section links; a click scrolls the page to that section. The page's
-        // children are the title, then the four sections, so section `n` is child `n + 1`.
+        // children are the title, then the five sections, so section `n` is child `n + 1`.
         let links: Vec<AnyElement> = [
             "settings.appearance_section",
             "settings.editor_section",
             "settings.vault_section",
+            "settings.history_section",
             "settings.help_section",
         ]
         .into_iter()
@@ -524,6 +670,83 @@ impl RootView {
             )
             .child(page)
             .into_any_element()
+    }
+
+    /// Apply the saved Version history settings to the open session (D268), without reopening.
+    pub(super) fn apply_history_settings(&mut self, cx: &mut Context<Self>) {
+        let options = history_options();
+        match self.with_session(|s| s.set_history_options(options)) {
+            Some(Ok(())) => {
+                self.log.event(
+                    "settings",
+                    &format!(
+                        "history applied enabled={} versions={} saves={} interval={} s throttle={} s",
+                        options.enabled,
+                        options.versions,
+                        options.saves,
+                        options.version_idle_ms / 1000,
+                        options.save_throttle_ms / 1000
+                    ),
+                );
+            }
+            Some(Err(error)) => {
+                self.status = format!("Version history could not be applied: {error:?}");
+                self.log
+                    .event("error", &format!("history settings failed: {error:?}"));
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
+    /// Turn Version history on or off for the open vault (D268).
+    fn set_history_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
+        match crate::themepref::set_history_enabled(on) {
+            Ok(()) => {
+                self.log.event("settings", &format!("history enabled {on}"));
+                // Turning it on creates the repository when there is none, even if the saved
+                // preference was already on (a vault that answered **Not now**). Turning it off
+                // goes through the ordinary settings path, which detaches without deleting.
+                let result = if on {
+                    self.with_session(|s| s.enable_history())
+                } else {
+                    self.with_session(|s| s.set_history_options(history_options()))
+                };
+                if let Some(Err(error)) = result {
+                    self.status = format!("Version history could not be applied: {error:?}");
+                    self.log
+                        .event("error", &format!("history settings failed: {error:?}"));
+                }
+            }
+            Err(reason) => {
+                self.status = format!("Could not save the setting: {reason}");
+                self.log
+                    .event("error", &format!("history.enabled not saved: {reason}"));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Write and apply one of the two on/off keys for versions and saves.
+    fn set_history_version_flags(
+        &mut self,
+        write: fn(bool) -> Result<(), String>,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) {
+        match write(on) {
+            Ok(()) => {
+                self.log
+                    .event("settings", &format!("history flag set {on}"));
+                self.apply_history_settings(cx);
+            }
+            Err(reason) => {
+                self.status = format!("Could not save the setting: {reason}");
+                self.log
+                    .event("error", &format!("history flag not saved: {reason}"));
+            }
+        }
+        cx.notify();
     }
 
     /// Show the Custom… note-font box, with the current custom family in it.

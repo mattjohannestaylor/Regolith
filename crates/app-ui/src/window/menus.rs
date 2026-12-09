@@ -106,6 +106,7 @@ impl RootView {
                 // MENU-1 grouping: note views, dated notes, trash.
                 &[
                     ("menu.history", |t, w, c| t.open_history_tab(w, c)),
+                    ("menu.pin_version", |t, _w, c| t.pin_version(c)),
                     ("menu.properties", |t, _, c| {
                         t.set_sidebar_tab(super::sidebar::SidebarTab::Properties, c)
                     }),

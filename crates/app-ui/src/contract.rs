@@ -89,7 +89,7 @@ pub const FORMAT_BAR_HEIGHT: f32 = 48.0;
 /// Which toolbar groups move into the `»` overflow menu (D256, TB-4). `widths` are the groups in
 /// drawing order with their drawn width (separators included); `bar` is the room for them. Whole
 /// groups move, from the right, in the order blocks, lists, text, until the rest fits. History,
-/// the heading dropdown and an active table group never move. The result is in the order moved.
+/// headings and an active table group never move. The result is in the order moved.
 pub fn overflow_groups<'a>(widths: &[(&'a str, f32)], bar: f32) -> Vec<&'a str> {
     let mut total: f32 = widths.iter().map(|(_, w)| w).sum();
     let mut moved = Vec::new();

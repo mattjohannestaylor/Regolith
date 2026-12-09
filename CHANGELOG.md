@@ -4,7 +4,49 @@ Notable changes to Regolith, and why. The version is `[workspace.package] versio
 history is in this file; `PROGRESS.md` holds only work that is still in progress. Every decision, owner or agent, is attached inline to the change it produced —
 search this file for `Decision D`.
 
-## Unreleased
+## 0.4.2 — 2026-12-09
+
+- Decision D268 (owner approved the design, 2026-12-09): version history is rebuilt around two chains and one repository per vault. This is the release D157 set aside for that refactor, so 0.4.1 stays as it shipped and D266/D267 below ride in 0.4.2.
+  - **One vault, one repository at its root.** A vault is in git only when `<vault>/.git` exists — a directory, or the gitfile of a linked worktree or submodule. A repository above the vault is never adopted: `find_repo_root` no longer walks upward, `RepoInfo.vault_prefix` and all path prefixing are deleted, and the fallback ref is gone because the vault's own branch is the only place a version can go. The old behaviour left the test `req_git_1_a_repository_is_found_at_the_vault_root_or_above_it` (`crates/vcs/tests/acceptance.rs`) encoding the superseded rule; it is rewritten, not deleted, as `req_git_1_a_vault_inside_another_repository_gets_its_own`, which also asserts that enabling history there creates a repository inside the vault and that a fresh repository has no commit. A vault that used to attach to a parent repository gets the ask on its next open; nothing in the parent is deleted and there is no migration. A vault nested in someone else's repository now becomes an embedded repository to the parent, which is normal git behaviour.
+  - **Two chains and the vocabulary.** Saves are hidden commits on `refs/regolith/autosave/<device>`; versions are ordinary commits on the vault's branch and are what the History pane shows by default. `HistoryKind::{Checkpoint, Snapshot}` is renamed `HistoryKind::{Version, Save}` and every label and test follows.
+  - **The ask is once per vault.** With no repository and no answer, a small centred card offers **Turn on** (default) and **Not now**. Turn on creates `.git` at the vault root, excludes `.regolith/cache/`, `.regolith/recovery/`, `.regolith/state.toml` and `.regolith/history.toml` in `.git/info/exclude`, and makes an immediate first version (`Version — vault created`). Not now records the answer and leaves the vault usable without history. The answer lives in `.regolith/history.toml` (`asked`, `declined`, `last_thinned_secs`), a separate file because the app rewrites `state.toml` whole and a second writer would lose keys. Switching Version history off in Settings detaches the service and never deletes `.git`.
+  - **Timers.** An automatic save is taken when a change is pending and at least `history.save_coalesce_seconds` (30 s) have passed since the last save. A version is made after `history.version_idle_minutes` (10 min) with no edit, and the timer is reset by every edit through a change counter — the old `idle_since` was set once with `get_or_insert`, so the first edit armed it forever. Pin this version and the last window closing also make a version. A version is skipped, with one explanatory notice, when git has work staged outside the app, HEAD is detached, a merge has unresolved conflicts, or the tree is unchanged; the save chain still records the state. `checkpoint` now settles the index with `read-tree <commit>` so the first version of a new vault works with an unborn HEAD (where `reset -q` failed), and its generated subject names the changed files.
+  - **Retention and compaction.** Thinning keeps everything younger than 7 days, then the newest save in each **rolling** hour bucket up to 30 days, then the newest in each rolling day. Rolling buckets (`(now - time) / 3600` and `/ 86400`) replace wall-clock UTC buckets, so coverage does not bunch at clock boundaries. One run drops at most `max_drops` (500 in the app) and every save a version came from is protected by the `Regolith-Snapshot:` trailer, including after a rewrite, by matching its tree as well as its id. The tree of every save is resolved in one `git log --format=%H%x1f%T` pass instead of one `rev-parse` per save. After a run that dropped something, the app spawns `git gc --auto --quiet` detached and never waits for it; `--prune=now` is never used, so git's two-week grace still protects a commit the user rebased away. Thinning runs once per session on the first tick, is recorded in `history.toml`, and is itself limited to once a day per vault.
+  - **Settings and surfaces.** A new Version history section after Vault carries the on/off control, Versions and Recent saves switches, a version interval (1, 5, 10, 30, 60 or 120 minutes), a save throttle (10, 30, 60, 120 or 300 seconds) and the retention summary; every key is `history.*` in `settings.toml`, read through `themepref`. The History pane lists versions by default, expands with **Show recent saves**, labels each row `version` or `automatic save`, and has **Pin this version** in the pane header and the Note menu. Its empty states distinguish no repository (with a **Turn on version history** button), no versions yet, and history switched off. `SessionOptions.history` is `HistoryOptions { enabled, versions, saves, save_throttle_ms, version_idle_ms }`; `set_history_options` applies Settings changes to the open session without reopening.
+  - Tests: `crates/vcs/tests/acceptance.rs` gains `req_git_4_thinning_honours_max_drops` and `req_git_5_a_first_version_works_with_an_unborn_head`; `crates/workspace/tests/acceptance.rs` gains `req_git_2_automatic_saves_are_throttled`, `req_git_5_the_version_timer_restarts_on_every_edit`, `req_git_5_a_version_skips_staged_work_and_an_unchanged_tree`, `req_git_5_closing_the_last_window_leaves_a_version`, `req_git_1_the_ask_is_remembered_and_turning_on_creates_the_vaults_own_repository` and `req_git_1_switching_history_off_leaves_the_repository_alone`; `themepref` has unit tests for the history keys, defaults, ranges and preservation of other settings. The real window gains `history-ask` and `history-ask-decline` XTEST scenarios (Turn on, and Not now followed by the History pane's own turn-on), the `history` scenario clicks Show recent saves and Pin, and `settings-controls` clicks every new control; `scripts/inventory_controls.py` maps each id to its scenario and marker, and `crates/app-ui/tests/x11_capture.rs` asserts every marker and the changed screenshots. The headless capture and every XTEST scenario except the two ask scenarios seed `.regolith/history.toml`, so the card cannot cover a surface under test. The new scenarios wait for the app's own completion lines (`turned version history on`, `pinned a version`, `restored a version in one undoable step`) instead of a fixed sleep, and the harness resends a lost press only after 15 s, the worst input stall measured with four parallel shards (at 6 s the `menu-settings` resend closed its own menu); the receipt discipline is D234's, and the turn-on card now logs its presses like the menus so a card click is never mistaken for a lost one. `fixtures/visual-reference/x11/` is regenerated with `--update-references`: the Version history section link moves `settings-top.png`, and the four toolbar captures move with D267's heading buttons.
+  - Version: `Cargo.toml` and every `regolith-markdown-*` entry in `Cargo.lock` go from 0.4.1 to 0.4.2 (D157).
+  - Gate: `cargo xtask logged cargo xtask verify --pdfium /workspace/tmp/lib/libpdfium.so` on this tree, `Logs/20261209-020511` — **PASS**, 1647 passed, 3 pending stubs, 0 real failures, 0 build errors; all eighteen steps PASS, XTEST 91/91 on four parallel shards (267.5 s) and the Wayland capture test PASS (15.95 s).
+
+- Decision D267 (owner's correction, 2026-12-08): Paragraph and Heading 1–6 are direct toolbar buttons
+  again. D256 drew the HEADING group as one dropdown and attributed it to "owner decision 4"; the
+  owner states he did not choose that. The attribution was wrong: `fb1ee90` (which introduced the
+  dropdown) is agent-written (`Co-Authored-By: Claude`), and no ticket document behind TB-1…TB-5
+  exists in the repository — the only place the attribution appeared was the D256 sentence itself.
+  - The bar is seven Toggle buttons again (`format.paragraph`, `format.h1`…`format.h6`), drawn by the
+    same loop as TEXT and LISTS; the dropdown, its `heading_menu_open` state, its `heading_dropdown`
+    painter and its four catalog strings are removed, and the headings group no longer has a width
+    special case in the `»` overflow sum.
+  - Space, measured rather than asserted: the dropdown toggle was fixed at 130 px; seven 26 px
+    buttons with 2 px gaps are 194 px, so the closed row is 64 px wider. At the 1280 px window this
+    changes no overflow decision — without a table every group still fits, and with the table group
+    shown BLOCKS and LISTS still move into `»` — so the width was never a reason to hide seven
+    commands. The open dropdown itself was a 200 px x 7-row popup, far more screen area than the row.
+  - `scripts/x11_capture.py`: the `formatting` scenario clicks the seven buttons instead of opening
+    the dropdown seven times; every anchor to the right of the heading group moves 64 px, and the
+    Paragraph/H1–H6 anchors are 443…611. `scripts/inventory_controls.py` drops the two dropdown
+    controls, `crates/app-ui/tests/x11_capture.rs` requires each heading marker and the real window
+    still asserts every `format_buttons()` id was clicked. `docs/contributor/visual-review.md` says
+    "Paragraph and H1–H6 as direct buttons".
+  - The buttons show the current level: `FormatState::is_on` gained the seven heading arms
+    (`format.paragraph` when the line is not a heading, `format.h1`…`format.h6` at their own level),
+    so exactly one of the seven is on at any caret position — the check row the dropdown showed, now
+    spread across the buttons. Two unit tests cover every level. `Content::LabelChevron`, the
+    dropdown's label-plus-chevron content, had no constructor left and is removed so the gate's
+    `-D warnings` build stays clean.
+  - Four committed reference captures contain the toolbar, not one: `main-window.png`,
+    `sidebar-backlinks.png` and `search-overlay.png` open a note in Note view and shift by the same
+    64 px, so all four are regenerated with `python3 scripts/x11_capture.py --update-references`.
+  - D157 reserved 0.4.2 for the history refactor, so this change ships in that release.
 
 - Decision D266 (owner's order, 2026-12-08): a manual run can no longer edit the repository's fixture
   vault. `cargo run --bin regolith -- test-vault` handed `test-vault/` to the window in place
@@ -32,14 +74,14 @@ search this file for `Decision D`.
     (`IN_PLACE_VAULTS` in `scripts/x11_capture.py`) instead of a copy; it types into `Welcome.md` and
     saves, and the test requires the app's copy log line, the fixture's digest to equal the one taken
     before the batch, and the committed note not to hold the typed line.
-  - `test-vault/README.md` says the app opens a copy. No version bump (D157).
+  - `test-vault/README.md` says the app opens a copy. D157 reserved 0.4.2 for the history refactor, so this change ships in that release.
   - Gate: `cargo xtask logged cargo xtask verify` on this tree, `Logs/20261208-222446` —
     **PASS**, 1635 passed, 3 pending stubs, 0 real failures, 0 build errors. XTEST 89/89 (the new
     `fixture-vault` scenario at 8/23 in its shard, `req_vault_11` ok) and Wayland PASS; the fixture
     tree is unchanged afterwards, which is what `git status` shows.
 
 - Decision D265 (owner's order, 2026-12-08): the four remaining FAIL rows of the visual review are fixed,
-  so every row of `docs/contributor/visual-review.md` is PASS or ACCEPTED. No version bump (D157).
+  so every row of `docs/contributor/visual-review.md` is PASS or ACCEPTED. D157 reserved 0.4.2 for the history refactor, so this change ships in that release.
   - **Table, "Centre" wrapped mid-word.** Cause (CONFIRMED by reading the paint path): the column is
     measured to the cell's shaped width plus `TABLE_CELL_PAD * 2` and the cell is then shaped again at
     `column - pad * 2`, i.e. exactly the measured width, so a rounding difference in GPUI's wrap decision

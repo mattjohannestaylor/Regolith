@@ -2024,7 +2024,7 @@ fn req_off_1_a_repository_that_becomes_unsafe_reports_once_and_keeps_editing() {
     dir.write(".gitattributes", b"*.md filter=marker\n")
         .expect("attributes");
     assert!(matches!(
-        s.run_due_snapshots(20_001),
+        s.run_due_snapshots(30_001),
         Err(WorkspaceError::Vcs(VcsError::OfflinePolicyRefusal(_)))
     ));
     assert!(!s.has_vcs(), "the unsafe service is disabled");
@@ -2035,7 +2035,7 @@ fn req_off_1_a_repository_that_becomes_unsafe_reports_once_and_keeps_editing() {
             .count(),
         1
     );
-    assert!(s.run_due_snapshots(40_002).expect("no retry").is_empty());
+    assert!(s.run_due_snapshots(60_002).expect("no retry").is_empty());
     insert(s, view, 0, "still editable ");
     assert_eq!(s.save(doc), Ok(SaveResult::Saved));
 }
@@ -2330,11 +2330,11 @@ fn req_off_1_ordinary_vcs_failures_are_diagnosed_without_blocking_local_state() 
     let doc = s.open_document(&vp("a.md")).expect("open note");
     let view = s.attach_view(w.window, doc).expect("view");
     insert(s, view, 0, "draft ");
-    let _ = s.run_due_snapshots(30_000).expect("not due yet");
+    let _ = s.run_due_snapshots(29_999).expect("not due yet");
     std::fs::write(dir.path().join(".git/config"), b"[broken\n").expect("invalid config");
     assert!(
         matches!(
-            s.run_due_snapshots(50_001),
+            s.run_due_snapshots(30_001),
             Err(WorkspaceError::Vcs(VcsError::Git(_)))
         ),
         "a failed snapshot is an error"
@@ -2459,6 +2459,207 @@ fn req_win_9_a_vault_outside_git_takes_no_snapshots_and_says_nothing() {
     s.window_focus_changed(w.window, true, 0);
     s.window_focus_changed(w.window, false, 100);
     assert_eq!(s.run_due_snapshots(10_000), Ok(vec![]));
+}
+
+// ---- D268: version history ---------------------------------------------------------------------
+
+/// D268: an automatic save is throttled to one every `save_throttle_ms`; the first save waits for
+/// the throttle from open, so a burst of typing does not make a commit per keystroke.
+#[test]
+fn req_git_2_automatic_saves_are_throttled() {
+    let mut e = env();
+    let dir = git_vault(&[("a.md", "one\n")]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open note");
+    let view = s.attach_view(w.window, doc).expect("view");
+    insert(s, view, 0, "edited ");
+    assert!(
+        s.run_due_snapshots(29_999).expect("not due").is_empty(),
+        "one save per 30 s, and none has run yet"
+    );
+    assert_eq!(
+        s.run_due_snapshots(30_001).expect("due"),
+        vec![SnapshotTrigger::Idle]
+    );
+    insert(s, view, 0, "again ");
+    assert!(
+        s.run_due_snapshots(45_000).expect("throttled").is_empty(),
+        "fifteen seconds after the save is too soon"
+    );
+    assert_eq!(
+        s.run_due_snapshots(60_002).expect("due again"),
+        vec![SnapshotTrigger::Idle]
+    );
+}
+
+/// D268: the version timer is reset by every edit, not set once when the first change is seen.
+#[test]
+fn req_git_5_the_version_timer_restarts_on_every_edit() {
+    let mut e = env();
+    let dir = git_vault(&[("a.md", "one\n")]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open note");
+    let view = s.attach_view(w.window, doc).expect("view");
+    insert(s, view, 0, "first ");
+    assert_eq!(s.save(doc), Ok(SaveResult::Saved));
+    assert!(s.run_due_versions(0).expect("armed").is_empty());
+    assert!(
+        s.run_due_versions(599_999).expect("not yet").is_empty(),
+        "less than ten minutes since the last edit"
+    );
+    insert(s, view, 0, "second ");
+    assert_eq!(s.save(doc), Ok(SaveResult::Saved));
+    assert!(
+        s.run_due_versions(600_000).expect("timer reset").is_empty(),
+        "the new edit restarts the ten minutes"
+    );
+    assert!(s.run_due_versions(1_199_999).expect("not yet").is_empty());
+    assert_eq!(
+        s.run_due_versions(1_200_000).expect("due"),
+        vec![regolith_markdown_workspace::VersionTrigger::Idle]
+    );
+    let log = git(dir.path(), &["log", "-1", "--format=%s"]);
+    assert!(log.starts_with("Version — "), "{log}");
+}
+
+/// D268: closing the last window leaves a version, so a short session is still in history.
+#[test]
+fn req_git_5_closing_the_last_window_leaves_a_version() {
+    let mut e = env();
+    let dir = git_vault(&[("a.md", "one\n")]);
+    let w = open(&mut e, &dir);
+    let doc = sess(&mut *e.ws, w.session)
+        .open_document(&vp("a.md"))
+        .expect("open note");
+    let view = sess(&mut *e.ws, w.session)
+        .attach_view(w.window, doc)
+        .expect("view");
+    insert(sess(&mut *e.ws, w.session), view, 0, "edited ");
+    assert_eq!(sess(&mut *e.ws, w.session).save(doc), Ok(SaveResult::Saved));
+    assert_eq!(
+        e.ws.close_window(w.window, None),
+        Ok(WindowClosed::Closed {
+            session_released: true
+        })
+    );
+    let subject = git(dir.path(), &["log", "-1", "--format=%s"]);
+    assert!(subject.starts_with("Version — "), "{subject}");
+    assert!(git(dir.path(), &["log", "-1", "--format=%B"]).contains("Regolith-Snapshot:"));
+}
+
+/// D268: work staged outside the application is never swept into a version, and nothing to say
+/// means no commit rather than an error.
+#[test]
+fn req_git_5_a_version_skips_staged_work_and_an_unchanged_tree() {
+    let mut e = env();
+    let dir = git_vault(&[("a.md", "one\n"), ("b.md", "two\n")]);
+    let head_before = git(dir.path(), &["rev-parse", "HEAD"]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    // Nothing changed: Pin has nothing to commit and says so.
+    assert!(s.pin_version(None).is_err());
+    // Stage one note outside the app, then edit another.
+    dir.write("a.md", b"staged\n").expect("write");
+    git(dir.path(), &["add", "a.md"]);
+    dir.write("b.md", b"edited\n").expect("write");
+    assert!(s.pin_version(None).is_err(), "the index is not clean");
+    assert_eq!(
+        git(dir.path(), &["rev-parse", "HEAD"]),
+        head_before,
+        "no version was made"
+    );
+    assert!(
+        events(&*s).iter().any(
+            |event| matches!(event, SessionEvent::HistoryNotice(text) if text.contains("staged"))
+        ),
+        "the skip is explained"
+    );
+    git(dir.path(), &["reset", "-q"]);
+    let made = s.pin_version(Some("pinned")).expect("a version now");
+    assert_eq!(git(dir.path(), &["rev-parse", "HEAD"]), made.0);
+}
+
+/// D268 §6: a vault with no repository asks once; **Not now** is remembered; turning it on creates
+/// the repository inside the vault and makes a first version with an unborn HEAD.
+#[test]
+fn req_git_1_the_ask_is_remembered_and_turning_on_creates_the_vaults_own_repository() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "one\n")]);
+    let w = open(&mut e, &dir);
+    {
+        let s = sess(&mut *e.ws, w.session);
+        assert_eq!(
+            s.history_state(),
+            regolith_markdown_workspace::HistoryState::NeedsAsk
+        );
+        assert!(!s.has_vcs());
+        s.decline_history().expect("decline");
+        assert_eq!(
+            s.history_state(),
+            regolith_markdown_workspace::HistoryState::Declined
+        );
+    }
+    assert_eq!(
+        dir.read(".regolith/history.toml").expect("history file"),
+        b"asked = true\ndeclined = true\nlast_thinned_secs = 0\n"
+    );
+    // A fresh workspace over the same folder does not ask again.
+    let mut e2 = env();
+    let w2 = open(&mut e2, &dir);
+    let s2 = sess(&mut *e2.ws, w2.session);
+    assert_eq!(
+        s2.history_state(),
+        regolith_markdown_workspace::HistoryState::Declined
+    );
+    s2.enable_history().expect("turn on");
+    assert_eq!(
+        s2.history_state(),
+        regolith_markdown_workspace::HistoryState::On
+    );
+    assert!(
+        dir.path().join(".git").is_dir(),
+        "the repository is at the root"
+    );
+    assert!(
+        s2.has_vcs(),
+        "the session uses the repository it just created"
+    );
+    assert!(
+        !git(dir.path(), &["status", "--porcelain"]).contains("a.md"),
+        "the first version tracked the note"
+    );
+    assert_eq!(
+        git(dir.path(), &["log", "-1", "--format=%s"]),
+        "Version — vault created"
+    );
+}
+
+/// D268 §6.4: switching Version history off detaches the service and never deletes `.git`.
+#[test]
+fn req_git_1_switching_history_off_leaves_the_repository_alone() {
+    let mut e = env();
+    let dir = git_vault(&[("a.md", "one\n")]);
+    let head = git(dir.path(), &["rev-parse", "HEAD"]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    assert!(s.has_vcs());
+    let mut options = SessionOptions::default().history;
+    options.enabled = false;
+    s.set_history_options(options).expect("off");
+    assert!(!s.has_vcs());
+    assert_eq!(
+        s.history_state(),
+        regolith_markdown_workspace::HistoryState::Off
+    );
+    assert!(dir.path().join(".git").is_dir());
+    assert_eq!(git(dir.path(), &["rev-parse", "HEAD"]), head);
+    let doc = s.open_document(&vp("a.md")).expect("open");
+    let view = s.attach_view(w.window, doc).expect("view");
+    insert(s, view, 0, "edited ");
+    assert!(s.run_due_snapshots(600_000).expect("no service").is_empty());
+    assert!(s.run_due_versions(600_000).expect("no service").is_empty());
 }
 
 // ---- REQ-VLT-5: external changes meet the document model ---------------------------------------

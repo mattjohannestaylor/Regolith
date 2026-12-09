@@ -157,7 +157,22 @@ pub(crate) struct SessionImpl {
     blur_since: Option<u64>,
     blur_fired: bool,
     changes_pending: bool,
-    idle_since: Option<u64>,
+    /// Paths the watcher or an edit reported since the last save commit (D268, REQ-GIT-3).
+    pending_paths: Vec<VaultPath>,
+    /// Milliseconds of the last automatic save, for the throttle (D268).
+    save_at: Option<u64>,
+    /// Counts edits, so the version timer can tell a new edit from a repeat visit.
+    change_serial: u64,
+    /// The `change_serial` the version timer last saw.
+    version_acked: u64,
+    /// Milliseconds of the last edit seen by the version timer; reset by every edit (D268).
+    version_since: Option<u64>,
+    /// The Git options this session was opened with, kept for `enable_history` (D268).
+    vcs_options: regolith_markdown_vcs::VcsOptions,
+    /// Whether this vault has been asked about version history (`.regolith/history.toml`).
+    history_asked: bool,
+    /// Whether the user said **Not now** for this vault.
+    history_declined: bool,
 }
 
 fn io_err(e: std::io::Error) -> WorkspaceError {
@@ -257,7 +272,7 @@ impl SessionImpl {
         index
             .reconcile()
             .map_err(|e| WorkspaceError::Io(format!("{e:?}")))?;
-        let (vcs, detection_error) = if options.use_git {
+        let (vcs, detection_error) = if options.history.enabled {
             match detect(&root, vcs_options) {
                 Ok(vcs) => (vcs, None),
                 // A missing binary or an unreadable repository must not make the vault uneditable,
@@ -267,6 +282,7 @@ impl SessionImpl {
         } else {
             (None, None)
         };
+        let (history_asked, history_declined) = read_history_flags(&root);
         let mut session = SessionImpl {
             id,
             root,
@@ -286,7 +302,14 @@ impl SessionImpl {
             blur_since: None,
             blur_fired: false,
             changes_pending: false,
-            idle_since: None,
+            pending_paths: Vec::new(),
+            save_at: Some(0),
+            change_serial: 0,
+            version_acked: 0,
+            version_since: None,
+            vcs_options: vcs_options.clone(),
+            history_asked,
+            history_declined,
         };
         if let Some(error) = detection_error {
             let _ = session.vcs_error(error);
@@ -425,20 +448,30 @@ impl SessionImpl {
     }
 
     pub(crate) fn release(&mut self) -> Option<WorkspaceError> {
-        let error = match self.vcs.as_mut() {
-            Some(v) => v
-                .snapshot(&SnapshotRequest {
+        let mut error = None;
+        // The last window closing always leaves a save, and with versions on a version too (D268,
+        // §5.3). Both run here rather than on the tick so a short session still records its state.
+        if self.vcs.is_some() && self.options.history.saves {
+            let taken = self.vcs.as_mut().map(|v| {
+                v.snapshot(&SnapshotRequest {
                     trigger: SnapshotTrigger::LastWindowClosed,
                     changed_paths: None,
                     time: None,
                 })
-                .err(),
-            None => None,
-        };
-        let error = error?;
-        // Closing still succeeds; the typed error is carried to the workspace so the reason is not
-        // lost when the session is dropped (REQ-OFF-1 / D186).
-        Some(self.vcs_error(error))
+            });
+            if let Some(Err(e)) = taken {
+                error = Some(self.vcs_error(e));
+            }
+            self.changes_pending = false;
+            self.pending_paths.clear();
+        }
+        if self.vcs.is_some()
+            && self.options.history.versions
+            && let Err(e) = self.make_version(VersionTrigger::Close, None)
+        {
+            error.get_or_insert(e);
+        }
+        error
     }
 
     pub(crate) fn move_view(
@@ -494,7 +527,13 @@ impl SessionImpl {
         if let Some(version) = version {
             self.emit(SessionEvent::DocumentChanged { doc, version });
         }
+        if let Some(path) = self.docs.get(&doc).map(|d| d.path.clone()) {
+            self.pending_paths.push(path);
+        }
         self.changes_pending = true;
+        // D268: every edit restarts the version timer. The timer reads the serial, so a run of
+        // edits keeps moving it forward even when the UI tick is late.
+        self.change_serial = self.change_serial.wrapping_add(1);
     }
 
     fn load_doc(&mut self, path: &VaultPath) -> Result<DocumentId, WorkspaceError> {
@@ -766,6 +805,100 @@ impl SessionImpl {
         );
         self.open_view_of(window, id, path)
     }
+    /// Make a version now: a real commit on the vault's branch (D268). `None` when there is nothing
+    /// to commit — that is the ordinary case for the idle timer, not an error. The three
+    /// preconditions of §5 are checked here, because a version must never sweep up work staged
+    /// outside the application, commit onto a detached HEAD, or run over an unresolved merge.
+    fn make_version(
+        &mut self,
+        trigger: VersionTrigger,
+        message: Option<&str>,
+    ) -> Result<Option<CommitId>, WorkspaceError> {
+        // Application state must never enter the user's version history, including in a repository
+        // the user already had. Exclusion is best-effort, as everywhere else.
+        let _ = self.ensure_excluded(&[
+            "**/.regolith/cache/",
+            "**/.regolith/recovery/",
+            "**/.regolith/state.toml",
+            "**/.regolith/history.toml",
+        ]);
+        // Gather the preconditions while holding the service borrow, then drop it before emitting.
+        let checked: Result<
+            (bool, bool, Option<Vec<regolith_markdown_vcs::FileStatus>>),
+            VcsError,
+        > = {
+            let Some(vcs) = self.vcs.as_mut() else {
+                return Ok(None);
+            };
+            (|| {
+                let clean = vcs.index_is_clean()?;
+                if !clean {
+                    return Ok((false, false, None));
+                }
+                let info = vcs.info();
+                // An unborn HEAD has no branch yet and is valid: that is the first version of a
+                // new vault. A detached HEAD with commits is not, because the branch would be left
+                // behind.
+                let detached = info.branch.is_none() && info.head.is_some();
+                if detached {
+                    Ok((true, true, None))
+                } else {
+                    Ok((true, false, Some(vcs.status()?)))
+                }
+            })()
+        };
+        let (clean, detached, status) = match checked {
+            Ok(v) => v,
+            Err(error) => return Err(self.vcs_error(error)),
+        };
+        if !clean {
+            self.emit(SessionEvent::HistoryNotice(
+                "A version was skipped: this vault has changes staged in git. Commit or unstage \
+                     them and the next version will include the notes."
+                    .to_string(),
+            ));
+            return Ok(None);
+        }
+        if detached {
+            self.emit(SessionEvent::HistoryNotice(
+                "A version was skipped: git HEAD is detached. Check out a branch to keep a version."
+                    .to_string(),
+            ));
+            return Ok(None);
+        }
+        let status = status.unwrap_or_default();
+        if status
+            .iter()
+            .any(|f| f.state == regolith_markdown_vcs::FileState::Conflicted)
+        {
+            self.emit(SessionEvent::HistoryNotice(
+                "A version was skipped: a git merge has unresolved conflicts.".to_string(),
+            ));
+            return Ok(None);
+        }
+        if status.is_empty() {
+            return Ok(None);
+        }
+        let changed = status.len();
+        let made = match self.vcs.as_mut() {
+            Some(vcs) => vcs.checkpoint(message, None),
+            None => return Ok(None),
+        };
+        let commit = match made {
+            Ok(commit) => commit,
+            // The tree can become empty between the status and the commit; that is a quiet skip.
+            Err(VcsError::Git(reason)) if reason == "nothing to commit" => return Ok(None),
+            Err(error) => return Err(self.vcs_error(error)),
+        };
+        // `checkpoint` took a save of the whole tree, so nothing is pending any more and the timers
+        // agree that the newest state is now this version.
+        self.changes_pending = false;
+        self.pending_paths.clear();
+        self.version_since = None;
+        self.version_acked = self.change_serial;
+        self.emit(SessionEvent::VersionCreated { trigger, changed });
+        Ok(Some(commit))
+    }
 }
 
 impl Session for SessionImpl {
@@ -794,7 +927,7 @@ impl Session for SessionImpl {
     }
 
     fn run_due_snapshots(&mut self, now_ms: u64) -> Result<Vec<SnapshotTrigger>, WorkspaceError> {
-        if self.vcs.is_none() {
+        if self.vcs.is_none() || !self.options.history.saves {
             return Ok(Vec::new());
         }
         let mut due: Vec<SnapshotTrigger> = Vec::new();
@@ -805,18 +938,31 @@ impl Session for SessionImpl {
             self.blur_fired = true;
             due.push(SnapshotTrigger::FocusLost);
         }
-        if self.changes_pending {
-            let since = *self.idle_since.get_or_insert(now_ms);
-            if now_ms >= since + self.options.idle_snapshot_ms && due.is_empty() {
+        // D268: a throttle, not a debounce. The first change after a save waits at most
+        // `save_throttle_ms`, and continuous editing advances the chain no faster than that.
+        if self.changes_pending && due.is_empty() {
+            let throttled = self.save_at.is_some_and(|at| {
+                now_ms < at.saturating_add(self.options.history.save_throttle_ms)
+            });
+            if !throttled {
                 due.push(SnapshotTrigger::Idle);
             }
         }
         let mut taken = Vec::new();
         for trigger in due {
+            // The incremental path is safe for an edit; blur and close rescan, because an external
+            // change (a checkout, a sync) is exactly what a rescan is for.
+            let changed = match trigger {
+                SnapshotTrigger::Idle => Some(std::mem::take(&mut self.pending_paths)),
+                _ => {
+                    self.pending_paths.clear();
+                    None
+                }
+            };
             let result = match self.vcs.as_mut() {
                 Some(v) => v.snapshot(&SnapshotRequest {
                     trigger: trigger.clone(),
-                    changed_paths: None,
+                    changed_paths: changed,
                     time: None,
                 }),
                 None => break,
@@ -825,10 +971,8 @@ impl Session for SessionImpl {
                 Ok(result) => result,
                 Err(error) => return Err(self.vcs_error(error)),
             };
-            if trigger == SnapshotTrigger::Idle {
-                self.changes_pending = false;
-                self.idle_since = None;
-            }
+            self.changes_pending = false;
+            self.save_at = Some(now_ms);
             self.emit(SessionEvent::SnapshotTaken {
                 trigger: trigger.clone(),
                 created: result.created,
@@ -836,6 +980,165 @@ impl Session for SessionImpl {
             taken.push(trigger);
         }
         Ok(taken)
+    }
+
+    /// D268: a version after `version_idle_ms` without an edit. The timer is reset by every edit
+    /// (`change_serial`), which is the part the 20 s snapshot timer got wrong.
+    fn run_due_versions(&mut self, now_ms: u64) -> Result<Vec<VersionTrigger>, WorkspaceError> {
+        if self.vcs.is_none() || !self.options.history.versions {
+            return Ok(Vec::new());
+        }
+        if self.change_serial != self.version_acked {
+            self.version_acked = self.change_serial;
+            self.version_since = Some(now_ms);
+        }
+        let Some(since) = self.version_since else {
+            return Ok(Vec::new());
+        };
+        if now_ms < since.saturating_add(self.options.history.version_idle_ms) {
+            return Ok(Vec::new());
+        }
+        self.version_since = None;
+        match self.make_version(VersionTrigger::Idle, None)? {
+            Some(_) => Ok(vec![VersionTrigger::Idle]),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    fn pin_version(&mut self, message: Option<&str>) -> Result<CommitId, WorkspaceError> {
+        match self.make_version(VersionTrigger::Pinned, message)? {
+            Some(id) => Ok(id),
+            None => Err(WorkspaceError::Vcs(VcsError::Git(
+                "there is nothing to pin: no change since the last version".to_string(),
+            ))),
+        }
+    }
+
+    fn history_state(&self) -> HistoryState {
+        if !self.options.history.enabled {
+            return HistoryState::Off;
+        }
+        if self.vcs.is_some() {
+            return HistoryState::On;
+        }
+        // A repository is there but the service is not using it (an unsafe configuration, a broken
+        // repository, a missing binary). The card must not offer to create a second one; the
+        // History pane reports the real reason (D186).
+        if self.root.join(".git").exists() {
+            return HistoryState::Off;
+        }
+        if self.history_declined {
+            HistoryState::Declined
+        } else if self.history_asked {
+            // Asked before but no repository now (for example the `.git` folder was deleted). The
+            // History pane offers a turn-on button; the card must not appear again unasked.
+            HistoryState::Off
+        } else {
+            HistoryState::NeedsAsk
+        }
+    }
+
+    fn enable_history(&mut self) -> Result<(), WorkspaceError> {
+        self.options.history.enabled = true;
+        if self.vcs.is_none() {
+            match regolith_markdown_vcs::init(&self.root, &self.vcs_options) {
+                Ok(vcs) => {
+                    self.vcs = Some(vcs);
+                    self.vcs_disabled_reason = None;
+                }
+                Err(error) => {
+                    let _ = write_history_flags(&self.root, true, false);
+                    self.history_asked = true;
+                    return Err(self.vcs_error(error));
+                }
+            }
+            let _ = self.ensure_excluded(&[
+                "**/.regolith/cache/",
+                "**/.regolith/recovery/",
+                "**/.regolith/state.toml",
+                "**/.regolith/history.toml",
+            ]);
+            // One version so the branch exists and the vault's files are tracked from the start.
+            let _ = self.make_version(VersionTrigger::Pinned, Some("Version — vault created"));
+        }
+        self.history_asked = true;
+        self.history_declined = false;
+        let _ = write_history_flags(&self.root, true, false);
+        self.emit(SessionEvent::HistoryNotice(
+            "Version history is on.".to_string(),
+        ));
+        Ok(())
+    }
+
+    fn set_history_options(&mut self, history: HistoryOptions) -> Result<(), WorkspaceError> {
+        let was_enabled = self.options.history.enabled;
+        self.options.history = history;
+        if history.enabled && !was_enabled {
+            return self.enable_history();
+        }
+        if !history.enabled && was_enabled {
+            // Switching off never deletes the repository; it only stops using it (D268 §6.4).
+            self.vcs = None;
+            self.vcs_disabled_reason = None;
+            self.emit(SessionEvent::HistoryNotice(
+                "Version history is off. The vault's .git folder is left exactly as it is."
+                    .to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn decline_history(&mut self) -> Result<(), WorkspaceError> {
+        self.history_asked = true;
+        self.history_declined = true;
+        let _ = write_history_flags(&self.root, true, true);
+        self.emit(SessionEvent::HistoryNotice(
+            "Version history stays off. Turn it on from Settings whenever you want.".to_string(),
+        ));
+        Ok(())
+    }
+
+    fn run_history_maintenance(&mut self, now_ms: u64) -> Result<(), WorkspaceError> {
+        if self.vcs.is_none() {
+            return Ok(());
+        }
+        let now = (now_ms / 1000) as i64;
+        let last = read_last_thinned(&self.root).unwrap_or(0);
+        if last != 0 && now.saturating_sub(last) < 86_400 {
+            return Ok(());
+        }
+        let policy = regolith_markdown_vcs::RetentionPolicy {
+            max_drops: 500,
+            ..regolith_markdown_vcs::RetentionPolicy::default()
+        };
+        let report = match self.vcs.as_mut().map(|v| v.thin_snapshots(now, &policy)) {
+            Some(Ok(report)) => report,
+            Some(Err(error)) => return Err(self.vcs_error(error)),
+            None => return Ok(()),
+        };
+        let _ = write_last_thinned(&self.root, now);
+        if report.dropped > 0 {
+            let binary = self.vcs.as_ref().and_then(|v| v.info().git_binary.clone());
+            if let Some(binary) = binary {
+                // Detached housekeeping: gc is repository-wide and can take minutes in a big repo.
+                // `--auto` honours git's thresholds, and its default grace protects the user's own
+                // unreachable work, so `--prune=now` is never used (D268).
+                let _ = std::process::Command::new(binary)
+                    .args(["gc", "--auto", "--quiet"])
+                    .current_dir(&self.root)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn();
+            }
+        }
+        if report.dropped > 0 {
+            self.emit(SessionEvent::HistoryNotice(format!(
+                "History thinned: {} saves kept, {} dropped.",
+                report.kept, report.dropped
+            )));
+        }
+        Ok(())
     }
 
     fn open_document(&mut self, path: &VaultPath) -> Result<DocumentId, WorkspaceError> {
@@ -1015,6 +1318,9 @@ impl Session for SessionImpl {
             } else {
                 IndexChange::Upsert(path.as_str().to_string())
             });
+            self.pending_paths.push(path.clone());
+            self.changes_pending = true;
+            self.change_serial = self.change_serial.wrapping_add(1);
             if !removed
                 && let Some((id, d)) = self.docs.iter().find(|(_, d)| d.path == path)
                 && d.conflict.is_none()
@@ -1133,6 +1439,7 @@ impl Session for SessionImpl {
             "**/.regolith/cache/",
             "**/.regolith/recovery/",
             "**/.regolith/state.toml",
+            "**/.regolith/history.toml",
         ]);
         let n = dirty.len();
         for (path, bytes, base) in dirty {
@@ -1716,6 +2023,7 @@ impl Session for SessionImpl {
             "**/.regolith/cache/",
             "**/.regolith/recovery/",
             "**/.regolith/state.toml",
+            "**/.regolith/history.toml",
         ]);
         match self
             .vault
@@ -1737,6 +2045,89 @@ impl Session for SessionImpl {
             Err(e) => Err(WorkspaceError::Vault(e)),
         }
     }
+}
+
+/// The per-vault history answer, `.regolith/history.toml` (D268). A flat file of three keys, kept
+/// separate from `state.toml` because the app rewrites that file whole and a second writer would
+/// lose the other's keys.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct HistoryFile {
+    /// Whether the turn-on card has been answered (either way).
+    asked: bool,
+    /// Whether the answer was **Not now**.
+    declined: bool,
+    /// Unix seconds of the last thinning run; `0` means never.
+    last_thinned_secs: i64,
+}
+
+impl HistoryFile {
+    fn path(root: &Path) -> PathBuf {
+        root.join(".regolith").join("history.toml")
+    }
+
+    /// Read the file, tolerating absence and unknown keys: a file from a newer version is not an
+    /// error, and no answer at all is the default.
+    fn read(root: &Path) -> HistoryFile {
+        let Ok(text) = std::fs::read_to_string(Self::path(root)) else {
+            return HistoryFile::default();
+        };
+        let mut file = HistoryFile::default();
+        for raw in text.lines() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            match key.trim() {
+                "asked" => file.asked = value.trim() == "true",
+                "declined" => file.declined = value.trim() == "true",
+                "last_thinned_secs" => {
+                    file.last_thinned_secs = value.trim().parse().unwrap_or(0);
+                }
+                _ => {}
+            }
+        }
+        file
+    }
+
+    /// Write the file atomically, so a crash leaves either the old answer or the new one.
+    fn write(&self, root: &Path) -> std::io::Result<()> {
+        let dir = root.join(".regolith");
+        std::fs::create_dir_all(&dir)?;
+        let text = format!(
+            "asked = {}\ndeclined = {}\nlast_thinned_secs = {}\n",
+            self.asked, self.declined, self.last_thinned_secs
+        );
+        let temp = dir.join("history.toml.tmp");
+        std::fs::write(&temp, text)?;
+        std::fs::rename(temp, dir.join("history.toml"))
+    }
+}
+
+/// The answer recorded for this vault: `(asked, declined)`.
+fn read_history_flags(root: &Path) -> (bool, bool) {
+    let file = HistoryFile::read(root);
+    (file.asked, file.declined)
+}
+
+fn write_history_flags(root: &Path, asked: bool, declined: bool) -> std::io::Result<()> {
+    let mut file = HistoryFile::read(root);
+    file.asked = asked;
+    file.declined = declined;
+    file.write(root)
+}
+
+fn read_last_thinned(root: &Path) -> Option<i64> {
+    let file = HistoryFile::read(root);
+    (file.last_thinned_secs > 0).then_some(file.last_thinned_secs)
+}
+
+fn write_last_thinned(root: &Path, secs: i64) -> std::io::Result<()> {
+    let mut file = HistoryFile::read(root);
+    file.last_thinned_secs = secs;
+    file.write(root)
 }
 
 #[cfg(test)]

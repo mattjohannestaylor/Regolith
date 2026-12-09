@@ -49,8 +49,8 @@ python3 scripts/gen_notices.py
 ## deb
 
 ```
-bash packaging/linux/build_deb.sh target/release 0.4.1 /tmp/regolith_0.4.1_amd64.deb
-sudo dpkg -i /tmp/regolith_0.4.1_amd64.deb
+bash packaging/linux/build_deb.sh target/release 0.4.2 /tmp/regolith_0.4.2_amd64.deb
+sudo dpkg -i /tmp/regolith_0.4.2_amd64.deb
 sudo dpkg -r regolith
 ```
 
@@ -71,12 +71,12 @@ binary at `/usr/bin/regolith` without a wrapper. Maintainer fields can be overri
 
 ```
 mkdir -p "$HOME/rpmbuild/SOURCES"
-tar -czf "$HOME/rpmbuild/SOURCES/regolith-0.4.1.tar.gz" \
+tar -czf "$HOME/rpmbuild/SOURCES/regolith-0.4.2.tar.gz" \
     --exclude=.git --exclude=target --exclude=Logs \
-    --transform='s,^,regolith-0.4.1/,' .
+    --transform='s,^,regolith-0.4.2/,' .
 cp /path/to/libpdfium.so "$HOME/rpmbuild/SOURCES/libpdfium.so"
 rpmbuild -ba packaging/linux/regolith.spec
-sudo rpm -i "$HOME/rpmbuild/RPMS/$(uname -m)/regolith-0.4.1-1."*.rpm
+sudo rpm -i "$HOME/rpmbuild/RPMS/$(uname -m)/regolith-0.4.2-1."*.rpm
 sudo rpm -e regolith
 ```
 
@@ -90,7 +90,7 @@ is not. `ExclusiveArch` is `x86_64` and `aarch64`: supply a PDFium library for t
 
 ```
 REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-    bash packaging/linux/appimage.sh target/release 0.4.1
+    bash packaging/linux/appimage.sh target/release 0.4.2
 ```
 
 The script builds `AppDir/usr/bin`, `AppDir/usr/share/applications`, `AppDir/usr/share/icons/hicolor`,
@@ -98,23 +98,23 @@ The script builds `AppDir/usr/bin`, `AppDir/usr/share/applications`, `AppDir/usr
 `REGOLITH_PDFIUM=$APPDIR/usr/lib/regolith/libpdfium.so` before execing the binary. `.DirIcon` points at the 256-pixel
 PNG. It then calls `appimagetool "$APPDIR" "$OUT"` when that tool is on `PATH`; otherwise it prints how to obtain it
 and exits 1 without writing an AppImage. Set `APPIMAGE_KEEP=1` to keep the staging AppDir for inspection; otherwise it
-is removed on exit. Output defaults to `./Regolith-0.4.1-<arch>.AppImage`. AppImage files install by running them, so
+is removed on exit. Output defaults to `./Regolith-0.4.2-<arch>.AppImage`. AppImage files install by running them, so
 there is no system uninstall step; delete the file (and any desktop integration made by your AppImage launcher).
 
 ## tarball
 
 ```
 REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-    bash packaging/linux/tarball.sh target/release 0.4.1
+    bash packaging/linux/tarball.sh target/release 0.4.2
 ```
 
-The archive holds one top-level directory, `Regolith-0.4.1-<arch>/`, with `regolith` and `libpdfium.so` **side by
+The archive holds one top-level directory, `Regolith-0.4.2-<arch>/`, with `regolith` and `libpdfium.so` **side by
 side** (the loader checks the executable's directory), the three licence files, `THIRD_PARTY_NOTICES.md`, the desktop
 entry and all eight PNG sizes plus the SVG under `share/icons/hicolor`. `README.txt` inside the directory repeats the
 run and desktop-integration steps. The script verifies that `regolith`, `libpdfium.so` and `PDFIUM-LICENSE.txt` are in
 the archive before reporting success, and writes `<archive>.sha256` beside it. The archive is reproducible (sorted
 members, zero owner, fixed timestamp); set `TARBALL_KEEP=1` to keep the staging directory. Output defaults to
-`./Regolith-0.4.1-<arch>.tar.gz`.
+`./Regolith-0.4.2-<arch>.tar.gz`.
 
 ## Nix
 

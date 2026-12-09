@@ -118,14 +118,41 @@ pub struct SessionOptions {
     /// The template folder (REQ-TPL-1), relative to the vault. Default `.regolith/templates`.
     /// A folder at or below `.obsidian` is refused with `InvalidSetting` `[A]`.
     pub template_folder: String,
-    /// Use git for snapshots if the vault is inside a repository (REQ-GIT-1).
-    pub use_git: bool,
-    /// How long all windows of the vault must be unfocused before the blur snapshot fires, in
+    /// Version history and its two timers (D268). A vault is in git only when this is on and
+    /// `<vault>/.git` exists; a repository above the vault is never adopted.
+    pub history: HistoryOptions,
+    /// How long all windows of the vault must be unfocused before the blur save fires, in
     /// milliseconds (REQ-WIN-9). Default 500 `[A]`.
     pub blur_debounce_ms: u64,
-    /// How long without an edit before the idle snapshot fires, in milliseconds (REQ-GIT-2).
-    /// Default 20,000.
-    pub idle_snapshot_ms: u64,
+}
+
+/// Version history settings (D268), stored as `history.*` in `settings.toml`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HistoryOptions {
+    /// Version history is on for this vault.
+    pub enabled: bool,
+    /// Make versions automatically and on demand.
+    pub versions: bool,
+    /// Take automatic saves.
+    pub saves: bool,
+    /// Most often one automatic save may be taken while editing, in milliseconds. 30,000: the chain
+    /// advances at most twice a minute, and the newest state is never older than it.
+    pub save_throttle_ms: u64,
+    /// How long without an edit before a version is committed, in milliseconds. 600,000 (ten
+    /// minutes); the timer resets on every edit.
+    pub version_idle_ms: u64,
+}
+
+impl Default for HistoryOptions {
+    fn default() -> Self {
+        HistoryOptions {
+            enabled: true,
+            versions: true,
+            saves: true,
+            save_throttle_ms: 30_000,
+            version_idle_ms: 600_000,
+        }
+    }
 }
 
 /// The default template folder (REQ-TPL-1).
@@ -142,9 +169,8 @@ impl Default for SessionOptions {
             daily: DailySettings::default(),
             daily_template: None,
             template_folder: DEFAULT_TEMPLATE_FOLDER.to_string(),
-            use_git: true,
+            history: HistoryOptions::default(),
             blur_debounce_ms: 500,
-            idle_snapshot_ms: 20_000,
         }
     }
 }
@@ -434,12 +460,45 @@ pub enum SessionEvent {
         /// A new commit was made.
         created: bool,
     },
+    /// A version was made (D268).
+    VersionCreated {
+        /// What asked for it.
+        trigger: VersionTrigger,
+        /// How many files the version changed.
+        changed: usize,
+    },
+    /// A history operation was skipped or explained; the text is ready to show (D268).
+    HistoryNotice(String),
     /// Git refused a repository under the offline policy (REQ-OFF-1, D185, D186). Note editing continues;
     /// windows show the reason instead of presenting an empty history as if Git were absent.
     VcsRefused(VcsError),
     /// An ordinary Git failure (broken repository, missing object, failed read or write) that must not
     /// be mistaken for "no history". The service stays enabled and note editing continues (D186).
     VcsFailed(VcsError),
+}
+
+/// Why a version was made (D268).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VersionTrigger {
+    /// Ten minutes passed without an edit.
+    Idle,
+    /// The user pressed **Pin this version**.
+    Pinned,
+    /// The last window of the vault closed.
+    Close,
+}
+
+/// What the History pane and the turn-on card should show (D268).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryState {
+    /// Version history is on and the vault has its own repository.
+    On,
+    /// Version history is switched off.
+    Off,
+    /// No repository and the user has not been asked yet.
+    NeedsAsk,
+    /// The user said **Not now** for this vault.
+    Declined,
 }
 
 /// A bulk operation (REQ-WIN-8).
@@ -475,10 +534,33 @@ pub trait Session {
     fn window_focus_changed(&mut self, window: WindowId, focused: bool, now_ms: u64);
 
     /// Take the snapshots that are due at `now_ms` and report which triggers fired: `FocusLost` once
-    /// every window has been unfocused for the debounce time, `Idle` after the idle time without an
-    /// edit (REQ-GIT-2, REQ-WIN-9). Each trigger fires once per occasion. Without git it returns an
-    /// empty list and takes nothing.
+    /// every window has been unfocused for the debounce time, `Idle` when editing has gone on for the
+    /// throttle (D268). Each trigger fires once per occasion. Without git, or with saves off, it
+    /// returns an empty list and takes nothing.
     fn run_due_snapshots(&mut self, now_ms: u64) -> Result<Vec<SnapshotTrigger>, WorkspaceError>;
+
+    /// Take the versions that are due at `now_ms`: one after `version_idle_ms` without an edit, with
+    /// the timer reset by every edit (D268). Returns the trigger when one was made.
+    fn run_due_versions(&mut self, now_ms: u64) -> Result<Vec<VersionTrigger>, WorkspaceError>;
+
+    /// Make a version now, as the user asked, with an optional message (D268).
+    fn pin_version(&mut self, message: Option<&str>) -> Result<CommitId, WorkspaceError>;
+
+    /// What the History pane and the turn-on card should show (D268).
+    fn history_state(&self) -> HistoryState;
+
+    /// Turn version history on: create a repository in the vault folder when there is none (D268).
+    fn enable_history(&mut self) -> Result<(), WorkspaceError>;
+
+    /// Apply new Version history settings from Settings without reopening the vault (D268). Turning
+    /// it off detaches the service and never deletes `.git`.
+    fn set_history_options(&mut self, history: HistoryOptions) -> Result<(), WorkspaceError>;
+
+    /// Record that the user said **Not now**; the vault keeps working without history (D268).
+    fn decline_history(&mut self) -> Result<(), WorkspaceError>;
+
+    /// Thin old saves and, when any were dropped, hand the object store to `git gc --auto` (D268).
+    fn run_history_maintenance(&mut self, now_ms: u64) -> Result<(), WorkspaceError>;
 
     // -- documents and views --
 
@@ -983,9 +1065,10 @@ mod tests {
     fn session_defaults_follow_the_spec() {
         let o = SessionOptions::default();
         assert_eq!(o.template_folder, ".regolith/templates");
-        assert_eq!(o.idle_snapshot_ms, 20_000);
+        assert_eq!(o.history.save_throttle_ms, 30_000);
+        assert_eq!(o.history.version_idle_ms, 600_000);
+        assert!(o.history.saves && o.history.versions && o.history.enabled);
         assert_eq!(o.daily.format, "YYYY-MM-DD");
-        assert!(o.use_git);
     }
 
     #[test]

@@ -50,6 +50,8 @@ const SCENARIOS: &[&str] = &[
     "graph-local-controls",
     "graph-views",
     "history",
+    "history-ask",
+    "history-ask-decline",
     "history-refused",
     "image-editor",
     "keys-more",
@@ -1002,10 +1004,12 @@ fn every_formatting_button_is_reachable_by_mouse() {
         );
     }
     assert!(out.join("format-last.png").is_file());
-    // D256: the heading levels are rows of one dropdown; the Table group appears in a table.
+    // D267: Paragraph and H1-H6 are direct buttons again (the loop above clicks each); the Table
+    // group appears only with the caret in a table.
     for marker in [
-        "toolbar heading menu toggled",
         "formatting format.paragraph",
+        "formatting format.h1",
+        "formatting format.h6",
         "toolbar table group shown",
     ] {
         assert!(
@@ -1531,6 +1535,8 @@ fn note_history_lists_previews_and_restores_versions() {
         .collect();
     for marker in [
         "history  opened the version history",
+        "history  showing recent saves",
+        "history  pinned a version",
         "history  previewed version 0",
         "history  restored a version in one undoable step",
     ] {
@@ -1542,6 +1548,43 @@ fn note_history_lists_previews_and_restores_versions() {
     assert!(out.join("history-page.png").is_file());
     assert!(out.join("previewed.png").is_file());
     assert!(out.join("restored.png").is_file());
+}
+
+/// D268: a vault with no repository shows the centred turn-on card, and its **Turn on** button
+/// creates the repository and the first version. The card is gone from the next frame.
+#[test]
+fn history_ask_card_turns_version_history_on() {
+    let _turn = take_turn();
+    run_scenario(
+        "history-ask",
+        &[
+            "click    history turn on",
+            "history  turned version history on",
+        ],
+        &["card-shown.png", "history-on.png"],
+    );
+    let dir = out_dir().with_file_name("x11-screenshots-history-ask");
+    let read = |name: &str| std::fs::read(dir.join(name)).expect("read the PNG");
+    assert_ne!(
+        read("card-shown.png"),
+        read("history-on.png"),
+        "the card logged its click but the frame still shows it"
+    );
+}
+
+/// D268: **Not now** remembers the answer, and the History pane's empty state can still turn
+/// version history on later.
+#[test]
+fn history_declined_vault_can_be_enabled_from_the_pane() {
+    let _turn = take_turn();
+    run_scenario(
+        "history-ask-decline",
+        &[
+            "click    history not now",
+            "history  turned version history on",
+        ],
+        &["declined.png", "history-on.png"],
+    );
 }
 
 /// REQ-OFF-1 / D186: an offline-policy refusal is visible in the real history pane and is not
@@ -2032,6 +2075,10 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
                 "settings autosave",
                 "settings trash retention",
                 "settings section link Vault",
+                "history enabled",
+                "history flag set",
+                "history interval",
+                "history save throttle",
             ],
         ),
         (
@@ -2070,6 +2117,7 @@ fn menus_drive_file_edit_note_and_settings_rows() {
             "menu File",
             "menu item menu.new_tab",
             "menu item menu.history",
+            "menu item menu.pin_version",
             "opened the version history",
             "menu item menu.properties",
             "sidebar  tab properties",

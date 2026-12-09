@@ -7,11 +7,12 @@ with the real `git` binary in temporary directories.
 
 ## What it is
 
-The history layer: hidden **snapshots** (a linear chain on `refs/regolith/autosave/<device>`),
-user-visible **checkpoints** (real commits on the current branch), per-note history, restore, and sync.
-The rule above all: **a snapshot never touches the index, HEAD, the current branch or the working
+The history layer: hidden **saves** (a linear chain on `refs/regolith/autosave/<device>`),
+user-visible **versions** (real commits on the vault's branch), per-note history, restore, and sync.
+The rule above all: **a save never touches the index, HEAD, the current branch or the working
 tree** (INV-GIT-1), so a user who ignores Regolith's history sees their repository exactly as git left
-it. D185 keeps local work on the Git CLI, superseding D6's never-implemented libgit2 split. Local
+it. D268: a vault uses only the repository at its own root (`.git` in the vault folder, directory or
+gitfile); a repository above the vault is never adopted and `RepoInfo.vault_prefix` no longer exists. D185 keeps local work on the Git CLI, superseding D6's never-implemented libgit2 split. Local
 commands prohibit transports and lazy object fetches, and disable hooks, fsmonitor, maintenance,
 submodule recursion, external diff/textconv and signing. Only explicit `fetch` and `push` use the
 remote runner, so authentication remains git's own (REQ-GIT-9, REQ-OFF-1).
@@ -19,13 +20,22 @@ remote runner, so authentication remains git's own (REQ-GIT-9, REQ-OFF-1).
 ## Decisions `[A]`
 
 - **Unchanged content creates no snapshot commit**; the result says `created: false`.
-- **Checkpoints** carry a `Regolith-Snapshot:` trailer naming the snapshot they were made from.
+- **Versions** carry a `Regolith-Snapshot:` trailer naming the save they were made from.
+- **A version is skipped, not forced** (D268) when the index has work staged outside the application,
+  when HEAD is detached, while a merge has unresolved conflicts, or when the tree equals HEAD. The
+  session checks the first three and reports a `HistoryNotice`; `checkpoint` returns
+  `Git("nothing to commit")` for the last, which the session treats as a quiet skip.
+- **The first version of a new vault has an unborn HEAD.** `checkpoint` updates the index with
+  `read-tree <commit>` instead of `reset -q`, which fails before the first commit.
 - **Large files**: a warning at 10 MB (`RepoWarning::LargeFile`).
 - **Triggers**: `SnapshotTrigger` is `Idle`, `FocusLost`, `LastWindowClosed`, `AppClose` or
   `BeforeBulk(name)`; sync takes a snapshot first with `BeforeBulk("sync")` (REQ-GIT-7). `workspace` uses `BeforeBulk("rename")` and
   `BeforeBulk("restore")`.
-- **Thinning** (REQ-GIT-3) buckets by UTC time. Thinning **may rewrite snapshot commit ids**, so tests
-  identify snapshots by time and content, never by id.
+- **Thinning** (REQ-GIT-3, D268) keeps everything younger than `keep_all_days`, then the newest save in
+  each **rolling** hour bucket up to `hourly_days`, then the newest in each rolling day. Rolling means
+  `(now - time) / 3600` (or `/ 86400`), not the save's wall-clock hour, so coverage does not bunch at
+  clock boundaries. `max_drops` bounds one run. Thinning **may rewrite save commit ids**, so tests
+  identify saves by time and content, never by id.
 - **Restore** returns bytes; the caller applies them as an ordinary undoable edit (REQ-GIT-6).
 - **Unsafe Git configuration** (D185): custom clean/smudge/process filters, merge drivers,
   `branch.*.mergeOptions` and `pull.twohead` are refused, not bypassed, because they can change the
@@ -55,8 +65,8 @@ remote runner, so authentication remains git's own (REQ-GIT-9, REQ-OFF-1).
 
 ## What the tests exercise
 
-Snapshots leave HEAD, index and working tree unchanged; the chain is linear; thinning keeps the
-intended ones; checkpoints and trailers; per-note history and `file_at`; restore; conflicts and sync
+Saves leave HEAD, index and working tree unchanged; the chain is linear; thinning keeps the intended
+ones in rolling buckets and honours the per-run cap; versions, their preconditions and trailers; per-note history and `file_at`; restore; conflicts and sync
 against a local bare remote; warnings; git's standard error is kept for the log panel (REQ-GIT-9) and
 authentication stays git's own. The offline suite also exercises real promisor clones, marker-writing
 hooks/fsmonitor/filters, configured diff/signing programs, merge-option injection, inherited Git

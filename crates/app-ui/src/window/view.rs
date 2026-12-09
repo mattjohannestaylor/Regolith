@@ -710,6 +710,7 @@ impl Render for RootView {
             // Last, so they paint above the panes (A2 menus, A3 context menu).
             .children(self.context_menu_overlay(window, cx))
             .children(self.overlay_layer(window, cx))
+            .children(self.history_ask_card(cx))
             .children(self.pdf_tool_dropdown(cx));
         let build = frame_started.elapsed();
         let info = self.perf.end(frame, build, input_wait);

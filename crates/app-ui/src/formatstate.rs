@@ -42,6 +42,13 @@ impl FormatState {
             "format.task" => self.task,
             "format.quote" => self.quote,
             "format.callout" => self.callout,
+            "format.paragraph" => self.heading == 0,
+            "format.h1" => self.heading == 1,
+            "format.h2" => self.heading == 2,
+            "format.h3" => self.heading == 3,
+            "format.h4" => self.heading == 4,
+            "format.h5" => self.heading == 5,
+            "format.h6" => self.heading == 6,
             _ => false,
         }
     }
@@ -183,6 +190,50 @@ mod tests {
             .is_on("format.bold")
         );
         assert!(!FormatState::default().is_on("format.h1"));
+    }
+
+    /// The seven heading commands, in level order: paragraph, then H1 to H6.
+    const HEADING_IDS: [&str; 7] = [
+        "format.paragraph",
+        "format.h1",
+        "format.h2",
+        "format.h3",
+        "format.h4",
+        "format.h5",
+        "format.h6",
+    ];
+
+    fn at_level(level: u8) -> FormatState {
+        FormatState {
+            heading: level,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn each_heading_command_is_on_at_its_own_level() {
+        for (level, id) in HEADING_IDS.iter().enumerate() {
+            assert!(
+                at_level(level as u8).is_on(id),
+                "{id} is on at level {level}"
+            );
+        }
+    }
+
+    #[test]
+    fn exactly_one_heading_command_is_on_at_every_level() {
+        for level in 0..=6u8 {
+            let state = at_level(level);
+            let on = HEADING_IDS.iter().filter(|id| state.is_on(id)).count();
+            assert_eq!(on, 1, "level {level} lights exactly one heading button");
+            for (index, id) in HEADING_IDS.iter().enumerate() {
+                assert_eq!(
+                    state.is_on(id),
+                    index as u8 == level,
+                    "{id} at level {level}"
+                );
+            }
+        }
     }
 
     #[test]

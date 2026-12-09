@@ -67,16 +67,12 @@ pub(super) enum Content {
     Label(String),
     Icon(&'static str),
     IconLabel(&'static str, String),
-    /// A label followed by a down chevron (a dropdown's button).
-    LabelChevron(String),
 }
 
 impl Content {
     fn accessible(&self) -> String {
         match self {
-            Content::Label(text) | Content::IconLabel(_, text) | Content::LabelChevron(text) => {
-                text.clone()
-            }
+            Content::Label(text) | Content::IconLabel(_, text) => text.clone(),
             Content::Icon(name) => name.to_string(),
         }
     }
@@ -275,10 +271,6 @@ impl RootView {
             Content::IconLabel(icon, text) => el
                 .child(icon_element(icon, colours.text, size.icon()))
                 .child(text),
-            Content::LabelChevron(text) => {
-                el.child(text)
-                    .child(icon_element("chevron-down", colours.text, 12.0))
-            }
         }
     }
 

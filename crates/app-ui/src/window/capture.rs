@@ -166,6 +166,16 @@ fn capture_inner(
     let copy = scratch.join("vault");
     copy_vault(&vault_root, &copy).map_err(|e| format!("cannot copy the vault: {e}"))?;
     let vault_root = copy;
+    // D268: the turn-on card is answered for a capture. A screenshot is a picture of a surface, not
+    // a first launch, and a card over every capture would change every reference image.
+    let history = vault_root.join(".regolith");
+    std::fs::create_dir_all(&history)
+        .map_err(|e| format!("cannot create {}: {e}", history.display()))?;
+    std::fs::write(
+        history.join("history.toml"),
+        "asked = true\ndeclined = true\nlast_thinned_secs = 0\n",
+    )
+    .map_err(|e| format!("cannot write the history answer: {e}"))?;
     let log = Arc::new(AppLog::open(&scratch).map_err(|e| format!("cannot open the log: {e}"))?);
     let options = LaunchOptions {
         log_dir: Some(scratch.clone()),
@@ -184,9 +194,7 @@ fn capture_inner(
     })
     .map_err(|e| format!("the workspace did not start: {e:?}"))?;
     let ws: SharedWorkspace = Rc::new(RefCell::new(workspace));
-    let opened = ws
-        .borrow_mut()
-        .open_vault(&vault_root, &SessionOptions::default());
+    let opened = ws.borrow_mut().open_vault(&vault_root, &session_options());
     let layouts: LayoutMap = Rc::new(RefCell::new(std::collections::BTreeMap::new()));
     let windows: WindowRegistry = Rc::new(RefCell::new(std::collections::HashMap::new()));
     let shared = Shared {

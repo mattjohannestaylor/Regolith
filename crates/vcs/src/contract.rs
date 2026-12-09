@@ -1,11 +1,11 @@
 //! The `vcs` interface contract (REQ-GIT-1 to REQ-GIT-12, REQ-OFF-1, INV-GIT-1, D6, D185). Prose and
 //! rationale are in `docs/contributor/interfaces/vcs.md`.
 //!
-//! `vcs` is the history layer: hidden **snapshots** (a linear chain on `refs/regolith/autosave/<device>`),
-//! user-visible **checkpoints** (real commits on the current branch), per-note history, restore, and
-//! sync. The one rule above all: **a snapshot never touches the index, HEAD, the current branch or the
-//! working tree** (INV-GIT-1), so a user who ignores Regolith's history sees their repository exactly
-//! as git left it.
+//! `vcs` is the history layer: a private chain of **saves** (`refs/regolith/autosave/<device>`) and
+//! user-visible **versions** (real commits on the vault's branch), per-note history, restore, and sync.
+//! The one rule above all: **a save never touches the index, HEAD, the current branch or the working
+//! tree** (INV-GIT-1), so a user who ignores Regolith's history sees their repository exactly as git
+//! left it. A version is an ordinary commit and does move the branch (D268).
 //!
 //! D185 keeps local work on the Git CLI, superseding D6's never-implemented libgit2 split. The local
 //! runner cannot contact a remote; only explicit `fetch` and `push` use the remote runner (REQ-OFF-1).
@@ -49,10 +49,8 @@ pub struct VcsOptions {
 /// What opening found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepoInfo {
-    /// The repository root (the directory holding `.git`).
+    /// The repository root: always the vault root (D268). A repository above the vault is never adopted.
     pub root: PathBuf,
-    /// Where the vault sits inside the repository, `/`-separated, empty when it is the root.
-    pub vault_prefix: String,
     /// The current branch, `None` when HEAD is detached or unborn.
     pub branch: Option<String>,
     /// HEAD, `None` in a repository with no commit.
@@ -80,7 +78,7 @@ pub enum RepoWarning {
 /// Why a snapshot was taken (REQ-GIT-2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SnapshotTrigger {
-    /// The vault was idle for the configured time (20 seconds by default).
+    /// An automatic save was due: edits are pending and the save throttle allows one (D268).
     Idle,
     /// No window of the vault has focus (REQ-WIN-9).
     FocusLost,
@@ -132,14 +130,18 @@ pub struct Snapshot {
     pub trigger: SnapshotTrigger,
 }
 
-/// Retention thinning (REQ-GIT-4): every snapshot for `keep_all_days`, then one per hour until
-/// `hourly_days`, then one per day.
+/// Retention thinning (REQ-GIT-4, D268): every save for `keep_all_days`, then the newest save in
+/// each **rolling** age bucket of an hour until `hourly_days`, then the newest in each rolling day.
+/// Rolling means the bucket is `(now - save.time) / 3600`, not the save's wall-clock hour, so
+/// coverage does not bunch at clock boundaries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RetentionPolicy {
     /// Keep everything this young.
     pub keep_all_days: u32,
-    /// Keep one per hour up to this age.
+    /// Keep one per rolling hour up to this age.
     pub hourly_days: u32,
+    /// Most saves one run may drop; `0` is no limit. Bounds the rewrite a first thinning does.
+    pub max_drops: usize,
 }
 
 impl Default for RetentionPolicy {
@@ -147,6 +149,7 @@ impl Default for RetentionPolicy {
         RetentionPolicy {
             keep_all_days: 7,
             hourly_days: 30,
+            max_drops: 0,
         }
     }
 }
@@ -154,11 +157,11 @@ impl Default for RetentionPolicy {
 /// What thinning did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThinReport {
-    /// Snapshots in the chain afterwards.
+    /// Saves in the chain afterwards.
     pub kept: usize,
-    /// Snapshots removed.
+    /// Saves removed.
     pub dropped: usize,
-    /// Snapshots that would have been removed but are referenced by a checkpoint.
+    /// Saves that would have been removed but are referenced by a version.
     pub protected: usize,
 }
 
@@ -195,13 +198,13 @@ pub struct Divergence {
     pub behind: usize,
 }
 
-/// What an entry in a note's history is (REQ-GIT-6).
+/// What an entry in a note's history is (REQ-GIT-6, D268).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HistoryKind {
-    /// A real commit on a branch.
-    Checkpoint,
-    /// A hidden snapshot.
-    Snapshot,
+    /// A version: a real commit on the vault's branch.
+    Version,
+    /// A save: a hidden commit on the device's private chain.
+    Save,
 }
 
 /// One entry of a note's history.
@@ -306,10 +309,11 @@ pub trait Vcs {
         policy: &RetentionPolicy,
     ) -> Result<ThinReport, VcsError>;
 
-    /// Make a checkpoint: a real commit on the current branch of the working tree's changes
+    /// Make a version: a real commit on the vault's branch of the working tree's changes
     /// (tracked plus untracked and not ignored), or of `paths` only. With no message a summary of the
-    /// changed files is generated (REQ-GIT-5). The commit records the snapshot it was made from, which
-    /// protects that snapshot from thinning. The working tree is not modified.
+    /// changed files is generated (REQ-GIT-5, D268). The commit records the save it was made from,
+    /// which protects that save from thinning. The working tree is not modified; the index is moved
+    /// to the commit so `git status` stays clean.
     fn checkpoint(
         &mut self,
         message: Option<&str>,
@@ -318,6 +322,10 @@ pub trait Vcs {
 
     /// Per-file working tree status (REQ-GIT-11).
     fn status(&self) -> Result<Vec<FileStatus>, VcsError>;
+
+    /// Whether nothing is staged (`git diff-index --cached --quiet HEAD`). A version is only made
+    /// while this is true, so it cannot sweep up work staged outside the application (D268).
+    fn index_is_clean(&self) -> Result<bool, VcsError>;
 
     /// Ahead and behind counts against the upstream, `None` if there is no upstream.
     fn divergence(&self) -> Result<Option<Divergence>, VcsError>;

@@ -209,7 +209,7 @@ const HIDDEN_REF: &str = "refs/regolith/autosave/laptop";
 // ---- REQ-GIT-1: detection, exclusions, warnings --------------------------------------------------------------
 
 #[test]
-fn req_git_1_a_repository_is_found_at_the_vault_root_or_above_it() {
+fn req_git_1_a_vault_inside_another_repository_gets_its_own() {
     let dir = repo_with(&[("notes/a.md", "a\n"), ("top.md", "t\n")]);
     let at_root = open(dir.path());
     let info = at_root.info();
@@ -217,20 +217,24 @@ fn req_git_1_a_repository_is_found_at_the_vault_root_or_above_it() {
         std::fs::canonicalize(&info.root).expect("root"),
         std::fs::canonicalize(dir.path()).expect("dir")
     );
-    assert_eq!(
-        (info.vault_prefix.as_str(), info.branch.as_deref()),
-        ("", Some("main"))
-    );
+    assert_eq!(info.branch.as_deref(), Some("main"));
     assert!(info.head.is_some());
-    let nested = open(&dir.path().join("notes"));
-    assert_eq!(
-        nested.info().vault_prefix,
-        "notes",
-        "a vault that is a subfolder of a repository"
+    // D268: a repository above the vault is never adopted. The subfolder has no history of its own,
+    // and enabling history there creates a repository inside the vault, not in the parent.
+    let notes = dir.path().join("notes");
+    assert!(
+        matches!(detect(&notes, &options()), Ok(None)),
+        "a vault that is a subfolder of a repository is not inside one"
     );
+    init(&notes, &options()).expect("init at the vault root");
+    let own = open(&notes);
     assert_eq!(
-        std::fs::canonicalize(&nested.info().root).expect("root"),
-        std::fs::canonicalize(dir.path()).expect("dir")
+        std::fs::canonicalize(&own.info().root).expect("root"),
+        std::fs::canonicalize(&notes).expect("notes")
+    );
+    assert!(
+        own.info().head.is_none(),
+        "a fresh repository has no commit"
     );
     let plain = TempDir::new("no-repo").expect("temp dir");
     assert!(
@@ -619,10 +623,12 @@ fn req_git_4_thinning_keeps_recent_snapshots_then_one_per_hour_then_one_per_day(
                 .expect("checkpoint");
         }
     }
-    // Zone B is 8+ days old: every 10 minutes across three whole UTC hours.
-    let hour_start = ((now - 8 * 86_400) / 3600) * 3600;
+    // Zone B is 8+ days old: 18 saves inside three rolling hours of age, offset so the first is
+    // well inside a bucket and the last is well inside the third: six saves per bucket, and the
+    // rolling rule (D268) keeps exactly one of each.
+    let hour_start = now - 8 * 86_400;
     for i in 0..18 {
-        take(v.as_mut(), hour_start - 3 * 3600 + i * 600, "zone-b");
+        take(v.as_mut(), hour_start + 900 + i * 570, "zone-b");
     }
     // Zone A is under 7 days old: hourly for a day.
     for i in 0..24 {
@@ -646,9 +652,9 @@ fn req_git_4_thinning_keeps_recent_snapshots_then_one_per_hour_then_one_per_day(
         "everything under seven days old is kept"
     );
     assert_eq!(
-        in_range(hour_start - 3 * 3600, hour_start),
+        in_range(hour_start, hour_start + 3 * 3600),
         3,
-        "one per hour between seven and thirty-seven days"
+        "one per rolling hour of age between seven and thirty-seven days"
     );
     let old = in_range(day_start, day_start + 86_400);
     assert!(
@@ -680,6 +686,59 @@ fn req_git_4_thinning_keeps_recent_snapshots_then_one_per_hour_then_one_per_day(
         0,
         "thinning twice changes nothing"
     );
+}
+
+/// D268: the first version of a new vault is made with an unborn HEAD. `read-tree` leaves the
+/// index exactly at the commit, where the old `reset -q` failed and `status` stayed dirty.
+#[test]
+fn req_git_5_a_first_version_works_with_an_unborn_head() {
+    let dir = TempDir::new("unborn").expect("temp dir");
+    git(dir.path(), &["init", "-q"]);
+    configure(dir.path());
+    dir.write("a.md", b"one\n").expect("write");
+    let mut v = open(dir.path());
+    assert!(v.info().head.is_none(), "the repository has no commit yet");
+    assert!(v.index_is_clean().expect("clean check"));
+    let first = v
+        .checkpoint(Some("Version — vault created"), None)
+        .expect("the first version");
+    assert_eq!(git(dir.path(), &["rev-parse", "HEAD"]), first.0);
+    assert_eq!(git(dir.path(), &["status", "--porcelain"]), "");
+    assert!(v.info().head.is_some());
+    assert!(v.index_is_clean().expect("clean check after"));
+}
+
+/// D268 §9: one thinning run never rewrites an unbounded chain; `max_drops` defers the rest to the
+/// next run, and every run keeps the chain linear.
+#[test]
+fn req_git_4_thinning_honours_max_drops() {
+    let now: i64 = 1_800_000_000;
+    let dir = repo_with(&[("n.md", "start\n")]);
+    let mut v = open(dir.path());
+    // Twenty saves inside one rolling hour, all beyond the 7-day full-resolution window: the hour
+    // keeps one of them, so nineteen are droppable and the per-run cap must bite.
+    for i in 0..20 {
+        let t = now - (10 * 86_400) - i * 60;
+        dir.write("n.md", format!("save {i}\n").as_bytes())
+            .expect("write");
+        v.snapshot(&request(SnapshotTrigger::Idle, None, Some(t)))
+            .expect("snapshot");
+    }
+    let before = v.snapshots().expect("snapshots").len();
+    let policy = RetentionPolicy {
+        max_drops: 5,
+        ..RetentionPolicy::default()
+    };
+    let first = v.thin_snapshots(now, &policy).expect("first thin");
+    assert_eq!(first.dropped, 5, "one run drops at most max_drops");
+    let second = v.thin_snapshots(now, &policy).expect("second thin");
+    assert_eq!(second.dropped, 5, "the next run continues");
+    assert!(first.kept + first.dropped == before);
+    let chain = v.snapshots().expect("snapshots");
+    for pair in chain.windows(2) {
+        assert_eq!(pair[0].parent.as_ref(), Some(&pair[1].commit));
+    }
+    assert_eq!(chain.last().and_then(|s| s.parent.clone()), None);
 }
 
 // ---- REQ-GIT-5: checkpoints ------------------------------------------------------------------------------------
@@ -774,18 +833,15 @@ fn req_git_6_a_notes_history_merges_checkpoints_and_snapshots_newest_first() {
     );
     let kinds: Vec<HistoryKind> = history.iter().map(|h| h.kind).collect();
     assert_eq!(
-        kinds
-            .iter()
-            .filter(|k| **k == HistoryKind::Checkpoint)
-            .count(),
+        kinds.iter().filter(|k| **k == HistoryKind::Version).count(),
         2,
         "the base commit and the checkpoint: {history:?}"
     );
-    assert!(kinds.contains(&HistoryKind::Snapshot));
+    assert!(kinds.contains(&HistoryKind::Save));
     assert!(
         history
             .iter()
-            .any(|h| h.summary == "third version" && h.kind == HistoryKind::Checkpoint)
+            .any(|h| h.summary == "third version" && h.kind == HistoryKind::Version)
     );
     assert!(
         history

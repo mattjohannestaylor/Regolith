@@ -577,7 +577,7 @@ def recent_lines(scenario: str, scratch: pathlib.Path, work_vault: pathlib.Path)
 ANCHORS: dict[str, tuple[int, int]] = {
     "menu.note": (205, 37),  # menu title in the 32 px top row (D257)
     "menurow.note.history": (250, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.properties": (250, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.pin_version": (250, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menu.settings": (331, 37),  # menu title in the 32 px top row (D257)
     "menurow.settings.page": (376, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menu.edit": (101, 37),  # menu title in the 32 px top row (D257)
@@ -596,48 +596,47 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "tb.wikilink": (344, 84),  # D256 toolbar under the 32 px top row
     "tb.image": (372, 84),  # D256 toolbar under the 32 px top row
     "tb.footnote": (400, 84),  # D256 toolbar under the 32 px top row
-    "tb.heading_menu": (495, 84),  # D256 toolbar under the 32 px top row
-    "tb.heading_row.0": (520, 121),  # heading dropdown row under the button (D256)
-    "tb.heading_row.1": (520, 151),  # heading dropdown row under the button (D256)
-    "tb.heading_row.2": (520, 181),  # heading dropdown row under the button (D256)
-    "tb.heading_row.3": (520, 211),  # heading dropdown row under the button (D256)
-    "tb.heading_row.4": (520, 241),  # heading dropdown row under the button (D256)
-    "tb.heading_row.5": (520, 271),  # heading dropdown row under the button (D256)
-    "tb.heading_row.6": (520, 301),  # heading dropdown row under the button (D256)
-    "tb.bullet": (590, 84),  # D256 toolbar under the 32 px top row
-    "tb.numbered": (618, 84),  # D256 toolbar under the 32 px top row
-    "tb.task": (646, 84),  # D256 toolbar under the 32 px top row
-    "tb.quote": (674, 84),  # D256 toolbar under the 32 px top row
-    "tb.callout": (702, 84),  # D256 toolbar under the 32 px top row
-    "tb.indent": (730, 84),  # D256 toolbar under the 32 px top row
-    "tb.outdent": (758, 84),  # D256 toolbar under the 32 px top row
-    "tb.fence": (801, 84),  # D256 toolbar under the 32 px top row
-    "tb.math_block": (829, 84),  # D256 toolbar under the 32 px top row
-    "tb.divider": (857, 84),  # D256 toolbar under the 32 px top row
-    "tb.table": (885, 84),  # D256 toolbar under the 32 px top row
-    "tb.convert_table": (913, 84),  # D256 toolbar under the 32 px top row
-    "tb.block.chart": (941, 84),  # D256 toolbar under the 32 px top row
-    "tb.block.query": (969, 84),  # D256 toolbar under the 32 px top row
-    "tb.block.svg": (997, 84),  # D256 toolbar under the 32 px top row
-    "tb.block.html": (1025, 84),  # D256 toolbar under the 32 px top row
-    "tb.date": (1053, 84),  # D256 toolbar under the 32 px top row
-    "tb.in_table.row_above": (590, 84),  # D256 toolbar under the 32 px top row
-    "tb.in_table.row_below": (618, 84),  # D256 toolbar under the 32 px top row
-    "tb.in_table.col_left": (646, 84),  # D256 toolbar under the 32 px top row
-    "tb.in_table.col_right": (674, 84),  # D256 toolbar under the 32 px top row
-    "tb.in_table.delete_row": (702, 84),  # D256 toolbar under the 32 px top row
-    "tb.in_table.delete_col": (730, 84),  # D256 toolbar under the 32 px top row
-    "tb.in_table.move_row_up": (758, 84),  # D256 toolbar under the 32 px top row
-    "tb.in_table.move_row_down": (786, 84),  # D256 toolbar under the 32 px top row
-    "tb.in_table.move_col_left": (814, 84),  # D256 toolbar under the 32 px top row
-    "tb.in_table.move_col_right": (842, 84),  # D256 toolbar under the 32 px top row
-    "tb.in_table.align_none": (870, 84),  # D256 toolbar under the 32 px top row
-    "tb.in_table.align_left": (898, 84),  # D256 toolbar under the 32 px top row
-    "tb.in_table.align_center": (926, 84),  # D256 toolbar under the 32 px top row
-    "tb.in_table.align_right": (954, 84),  # D256 toolbar under the 32 px top row
-    "tb.in_table.sort_asc": (982, 84),  # D256 toolbar under the 32 px top row
-    "tb.in_table.sort_desc": (1010, 84),  # D256 toolbar under the 32 px top row
-    "tb.in_table.format": (1038, 84),  # D256 toolbar under the 32 px top row
+    "tb.paragraph": (443, 84),  # D267: the headings are direct buttons again
+    "tb.h1": (471, 84),  # D267 toolbar under the 32 px top row
+    "tb.h2": (499, 84),  # D267 toolbar under the 32 px top row
+    "tb.h3": (527, 84),  # D267 toolbar under the 32 px top row
+    "tb.h4": (555, 84),  # D267 toolbar under the 32 px top row
+    "tb.h5": (583, 84),  # D267 toolbar under the 32 px top row
+    "tb.h6": (611, 84),  # D267 toolbar under the 32 px top row
+    "tb.bullet": (654, 84),  # D256 toolbar under the 32 px top row
+    "tb.numbered": (682, 84),  # D256 toolbar under the 32 px top row
+    "tb.task": (710, 84),  # D256 toolbar under the 32 px top row
+    "tb.quote": (738, 84),  # D256 toolbar under the 32 px top row
+    "tb.callout": (766, 84),  # D256 toolbar under the 32 px top row
+    "tb.indent": (794, 84),  # D256 toolbar under the 32 px top row
+    "tb.outdent": (822, 84),  # D256 toolbar under the 32 px top row
+    "tb.fence": (865, 84),  # D256 toolbar under the 32 px top row
+    "tb.math_block": (893, 84),  # D256 toolbar under the 32 px top row
+    "tb.divider": (921, 84),  # D256 toolbar under the 32 px top row
+    "tb.table": (949, 84),  # D256 toolbar under the 32 px top row
+    "tb.convert_table": (977, 84),  # D256 toolbar under the 32 px top row
+    "tb.block.chart": (1005, 84),  # D256 toolbar under the 32 px top row
+    "tb.block.query": (1033, 84),  # D256 toolbar under the 32 px top row
+    "tb.block.svg": (1061, 84),  # D256 toolbar under the 32 px top row
+    "tb.block.html": (1089, 84),  # D256 toolbar under the 32 px top row
+    "tb.date": (1117, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.row_above": (654, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.row_below": (682, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.col_left": (710, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.col_right": (738, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.delete_row": (766, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.delete_col": (794, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.move_row_up": (822, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.move_row_down": (850, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.move_col_left": (878, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.move_col_right": (906, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.align_none": (934, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.align_left": (962, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.align_center": (990, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.align_right": (1018, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.sort_asc": (1046, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.sort_desc": (1074, 84),  # D256 toolbar under the 32 px top row
+    "tb.in_table.format": (1102, 84),  # D256 toolbar under the 32 px top row
     "tb.overflow": (1257, 84),  # D256 toolbar under the 32 px top row
     "tb.overflow.date": (1100, 567),  # Insert today's date, last row of BLOCKS in the overflow menu
     "row.save": (1083, 37),  # Save in the top row (D257)
@@ -649,8 +648,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.file.new_tab": (94, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menu.view": (153, 37),  # menu title in the 32 px top row (D257)
     "menurow.view.bases": (198, 148),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.templates": (250, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.monthly": (250, 209),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.properties": (250, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.monthly": (250, 235),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.file.save": (94, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.file.close_tab": (94, 148),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "side.outline.row": (1096, 195),  # under the 28 px sidebar tab row (D260)
@@ -671,7 +670,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "ovl.refocus": (600, 230),  # plain paragraph text in Rich blocks.md (the chart card starts at y 300)
     "menurow.view.graph": (214, 73),  # view-graph (click 214,73)
     "menurow.view.split_down": (198, 270),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.today": (250, 157),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.templates": (250, 148),
+    "menurow.note.today": (250, 183),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menu.vault": (261, 37),  # menu title in the 32 px top row (D257)
     "menurow.vault.close": (306, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     # D251: the picker (no vault) and the Vault menu's Recent block. Measured from picker-empty,
@@ -702,9 +702,9 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.view.mermaid": (198, 331),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.view.excalidraw": (198, 357),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.view.drawio": (198, 383),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.trash_move": (250, 270),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.trash": (250, 244),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.weekly": (250, 183),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.trash_move": (250, 296),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.trash": (250, 270),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.weekly": (250, 209),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "tab.title": (340, 132),  # tab strip under the toolbar on a note (D257)
     "tab.new": (427, 122),  # the + icon button after the first tab (D255)
     "tab.close": (493, 122),  # the new Untitled tab's close icon on a note (D257)
@@ -723,9 +723,17 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "settings.autosave.2000": (494, 559),  # Settings, right of the 160 px section links (D260)
     "settings.autosave.15000": (494, 633),  # Settings, right of the 160 px section links (D260)
     "settings.section.vault": (298, 191),  # the Vault section link (D260)
+    # D268: the Version history section link (one row below Vault; 30 px pitch) and the section's
+    # controls, measured from the settings screenshots after the first build.
+    "settings.section.history": (298, 221),
+    "settings.history.enabled": (500, 186),
+    "settings.history.versions": (500, 222),
+    "settings.history.saves": (500, 262),
+    "settings.history.interval.30": (500, 448),
+    "settings.history.throttle.60": (500, 673),
     "settings.scroll": (700, 500),  # settings-scrolled (wheel 700,500 x15)
-    "settings.retention.1_week": (494, 135),  # 1 week, page scrolled to its bottom (D260 layout)
-    "settings.retention.1_year": (494, 201),  # 1 year, page scrolled to its bottom (D260 layout)
+    "settings.retention.1_week": (494, 317),  # Vault section scrolled to its top (D268 layout)
+    "settings.retention.1_year": (494, 388),  # Vault section scrolled to its top (D268 layout)
     "tab.note": (350, 132),  # tab strip under the toolbar on a note (D257)
     "graph.view.list": (341, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.row": (300, 309),  # first list row (Welcome)
@@ -784,8 +792,17 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "editor.conflict.take_theirs": (757, 181),  # conflict bar under the note tab strip (D257)
     "editor.conflict.save_copy": (929, 181),  # conflict bar under the note tab strip (D257)
     "menurow.file.print": (94, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "side.history.row": (350, 110),  # list surface: first row / detail buttons under the title (D255/D257)
+    "side.history.row": (420, 152),  # first row under the pane header (D268)
     "side.history.restore": (729, 167),  # Restore this version under the history title
+    # D268: the pane header. Measured from the 1280x720 capture; re-check with the history scenario.
+    "side.history.show_saves": (350, 114),
+    "side.history.pin": (500, 112),
+    # D268: the centred turn-on card, about 440x160 at the window centre; re-measured from the
+    # history-ask screenshots after the first build.
+    "history.card.enable": (475, 436),
+    "history.card.decline": (552, 436),
+    # The History pane's own turn-on button, under the empty-state line.
+    "history.pane.enable": (393, 162),
     "pdf.page.rotate": (557, 164),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
     "pdf.save_copy": (680, 164),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
     "pdf.page.delete": (417, 201),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
@@ -918,12 +935,12 @@ ANCHORS: dict[str, tuple[int, int]] = {
 
 SCENARIOS: dict[str, list[str]] = {
     # D192: every button on the single icon row, clicked by mouse. Each logs `click formatting <id>`.
-    # The centres were measured from a real 1280x720 capture of the 55-button row: the box
-    # spans y=114..131, so y=122 lands inside every button. They stay correct only while the
-    # compact 18px, 4px-gap layout in `formatting_bar` is unchanged.
+    # The centres were measured from a real 1280x720 capture of the toolbar row; y=84 lands inside
+    # every 26 px button there. They stay correct only while the layout in `formatting_bar` is
+    # unchanged, so re-measure against a capture before moving anything in that bar.
     "formatting": [
-        # D256: Tables.md with the caret on line 1, outside every table. History, text,
-        # the heading dropdown (opened once per row), lists, then blocks.
+        # D267: Tables.md with the caret on line 1, outside every table. History, text, the
+        # heading buttons (Paragraph and H1-H6), lists, then blocks.
         "click:@tb.undo=format-undo",
         "click:@tb.redo=format-redo",
         "click:@tb.clear=format-clear",
@@ -938,20 +955,13 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@tb.wikilink=format-wikilink",
         "click:@tb.image=format-image",
         "click:@tb.footnote=format-footnote",
-        "click:@tb.heading_menu=heading-menu-0",
-        "click:@tb.heading_row.0=format-paragraph",
-        "click:@tb.heading_menu=heading-menu-1",
-        "click:@tb.heading_row.1=format-h1",
-        "click:@tb.heading_menu=heading-menu-2",
-        "click:@tb.heading_row.2=format-h2",
-        "click:@tb.heading_menu=heading-menu-3",
-        "click:@tb.heading_row.3=format-h3",
-        "click:@tb.heading_menu=heading-menu-4",
-        "click:@tb.heading_row.4=format-h4",
-        "click:@tb.heading_menu=heading-menu-5",
-        "click:@tb.heading_row.5=format-h5",
-        "click:@tb.heading_menu=heading-menu-6",
-        "click:@tb.heading_row.6=format-h6",
+        "click:@tb.paragraph=format-paragraph",
+        "click:@tb.h1=format-h1",
+        "click:@tb.h2=format-h2",
+        "click:@tb.h3=format-h3",
+        "click:@tb.h4=format-h4",
+        "click:@tb.h5=format-h5",
+        "click:@tb.h6=format-h6",
         "click:@tb.bullet=format-bullet",
         "click:@tb.numbered=format-numbered",
         "click:@tb.task=format-task",
@@ -994,8 +1004,8 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:8=format-tooltip",
         "wait:1=format-last",
     ],
-    # D256 / TB-4: with the caret in a table at 1280 px the blocks group is in the `»` menu, and
-    # its rows run their commands.
+    # D256 / TB-4: with the caret in a table at 1280 px the blocks and lists groups are in the `»`
+    # menu, and its rows run their commands.
     "toolbar-overflow": [
         "wait:1=overflow-start",
         "click:@tb.overflow=overflow-open",
@@ -1010,6 +1020,10 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@menu.note=menu-note",
         "click:@menurow.note.history=note-history",
         "wait:1=history-tab",
+        # D268: the Note menu also offers Pin this version.
+        "click:@menu.note=menu-note-pin",
+        "click:@menurow.note.pin_version=note-pin-version",
+        "wait:1=pin-done",
         "click:@menu.note=menu-note-again",
         "click:@menurow.note.properties=note-properties",
         "wait:1=properties-tab",
@@ -1244,17 +1258,34 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=autosave-set",
         "click:@settings.autosave.15000=autosave-15000",
         "wait:1=autosave-set-2",
-        # The Help section makes the page taller; scroll to the clamped bottom, where the last
-        # retention rows stay at fixed positions (radio pitch 25 px: y 210 for 7 days, 255 for 1 year).
+        # A wheel to the end of the page proves the scroll surface, then the Vault section link
+        # puts the retention rows at fixed positions (radio pitch 35 px: y 317 for 1 week, 388 for
+        # 1 year, measured in D268 when the history section made the page taller).
         "wheel:@settings.scroll,15=settings-scrolled",
         "wait:1=lower-settings",
+        # D260: a section link scrolls the page to its section.
+        "click:@settings.section.vault=section-vault",
+        "wait:1=vault-section-shown",
         "click:@settings.retention.1_week=retention-1-week",
         "wait:1=retention-set",
         "click:@settings.retention.1_year=retention-1-year",
         "wait:1=retention-set-2",
-        # D260: a section link scrolls the page to its section.
-        "click:@settings.section.vault=section-vault",
-        "wait:1=vault-section-shown",
+        # D268: the Version history section, reached by its own section link. Each control logs
+        # what it wrote, so a click that misses its row fails the marker assertion.
+        "click:@settings.section.history=section-history",
+        "wait:1=history-section-shown",
+        "click:@settings.history.enabled=history-off",
+        "wait:1=history-off-shown",
+        "click:@settings.history.enabled=history-on",
+        "wait:1=history-on-shown",
+        "click:@settings.history.versions=versions-off",
+        "wait:1=versions-off-shown",
+        "click:@settings.history.saves=saves-off",
+        "wait:1=saves-off-shown",
+        "click:@settings.history.interval.30=interval-30",
+        "wait:1=interval-set",
+        "click:@settings.history.throttle.60=throttle-60",
+        "wait:1=throttle-set",
     ],
     # GUI audit: keyboard commands with no prior real-window evidence.
     # Reopening restores the closed tab's Untitled document, which has no note, so select the note
@@ -1589,12 +1620,38 @@ SCENARIOS: dict[str, list[str]] = {
     "history": [
         "key:ctrl+alt+h=history-page",
         "wait:1=settle",
+        # D268: the saves toggle and Pin sit in the pane header.
+        "click:@side.history.show_saves=saves-shown",
+        "wait:1=saves-listed",
+        "click:@side.history.pin=pinned",
+        # The pin's own log line is the completion receipt, not a guessed sleep: under four
+        # parallel shards the commit can finish well after the press.
+        "waitlog:history  pinned a version|30=version-created",
         # Select the most recent entry and preview it (the first row is at y 170..210, x 265..620).
         "click:@side.history.row=history-version",
         "wait:1=previewed",
         # Restore the selected version into the note (the button is at x 646..787, y 214..280).
         "click:@side.history.restore=history-restore",
-        "wait:1=restored",
+        "waitlog:history  restored a version in one undoable step|30=restored",
+    ],
+    # D268: the turn-on card. Both buttons are real window controls; the card itself is drawn over
+    # the note, so it has its own scenario and its own vault with no repository.
+    "history-ask": [
+        "wait:2=card-shown",
+        "click:@history.card.enable=turn-on",
+        "waitlog:history  turned version history on|30=history-on",
+    ],
+    "history-ask-decline": [
+        "wait:2=card-shown",
+        "click:@history.card.decline=not-now",
+        "wait:1=declined",
+        # The History pane's empty state offers the same action, and its button must work too.
+        "key:ctrl+alt+h=history-page",
+        "wait:1=settle",
+        "click:@history.pane.enable=enable-from-pane",
+        # The pane's button logs only when the repository exists; wait for that line rather than
+        # ending the scenario while a late mouse-up is still in flight.
+        "waitlog:history  turned version history on|30=history-on",
     ],
     # D186: the same real repository with a configured filter must fail closed. The pane must show
     # the refusal rather than an empty list, and no preview success may be logged.
@@ -2301,6 +2358,13 @@ def run_capture_locked(args) -> dict:
                 startup_layout = work_vault / ".regolith" / "state.toml"
                 startup_layout.parent.mkdir(parents=True, exist_ok=True)
                 startup_layout.write_text(STARTUP_LAYOUT, encoding="utf-8")
+                # D268: the turn-on card is answered for every scenario but the two that test it,
+                # so a card over the note cannot swallow the clicks a scenario measures.
+                if args.scenario not in ("history-ask", "history-ask-decline"):
+                    (work_vault / ".regolith" / "history.toml").write_text(
+                        "asked = true\ndeclined = true\nlast_thinned_secs = 0\n",
+                        encoding="utf-8",
+                    )
                 # A benchmark opens one file per run instead of navigating to it (D248). No normal
                 # scenario passes `tab`, so the per-scenario layouts below still win where they apply.
                 if getattr(args, "tab", None):
@@ -2449,6 +2513,12 @@ def run_capture_locked(args) -> dict:
                 (work_vault / "Welcome.md").write_text("# Welcome\n\nSecond version.\n", encoding="utf-8")
                 git("add", "Welcome.md")
                 git("commit", "-q", "-m", "second version")
+                if args.scenario == "history":
+                    # An uncommitted change, so Pin this version has something to commit and its
+                    # marker proves the click reached the button.
+                    (work_vault / "Welcome.md").write_text(
+                        "# Welcome\n\nThird version, not yet committed.\n", encoding="utf-8"
+                    )
                 if args.scenario == "history-refused":
                     git("config", "filter.offline.clean", "program-that-must-not-run")
                     (work_vault / ".gitattributes").write_text(
@@ -2774,8 +2844,10 @@ def run_capture_locked(args) -> dict:
                                     # D234: a press that is merely late must not be repeated: a
                                     # second click toggles a menu shut, and that is how the
                                     # `print` scenario lost its File menu. Only a press that left
-                                    # no trace at all is resent.
-                                    if not wait_input(app_log, ack, acked, 6.0):
+                                    # no trace at all is resent. The delivery window covers the
+                                    # worst stall measured under four parallel shards (~10 s);
+                                    # at 6 s `menu-settings` was resent and closed its own menu.
+                                    if not wait_input(app_log, ack, acked, 15.0):
                                         print("retrying lost click:", name, flush=True)
                                         focus_app(run, xdotool, process.pid)
                                         move(x, y)
@@ -2784,7 +2856,7 @@ def run_capture_locked(args) -> dict:
                                         run([xdotool, "mouseup", button])
                                         wait_effect(
                                             app_log, before_bytes, probe_before, probe,
-                                            probe_after, 6.0,
+                                            probe_after, 15.0,
                                         )
                                     settle_app(app_log)
                                 # D224: a right-click's popup paints a frame or two later, and at

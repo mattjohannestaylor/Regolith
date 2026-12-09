@@ -49,9 +49,6 @@ pub(super) const SIDE_PANELS_PX: f32 = 520.0;
 /// One side panel's fixed width (D254): the file tree on the left, the outline/sidebar on the right.
 /// No resizing in this release.
 pub(super) const SIDE_PANEL_PX: f32 = SIDE_PANELS_PX / 2.0;
-/// The heading dropdown's width in the toolbar's overflow sum (D256): `H6` or `¶ Paragraph` plus
-/// its chevron at the Md button's padding.
-pub(super) const HEADING_MENU_WIDTH: f32 = 130.0;
 /// The height of the tab bar, and how far past it (or past the window's edge) a dragged tab must go to leave the
 /// window (REQ-WIN-5).
 pub(super) const TAB_BAR_PX: f32 = 36.0;
@@ -1034,6 +1031,9 @@ pub(super) struct HistoryState {
     pub(super) path: VaultPath,
     pub(super) source_view: ViewId,
     pub(super) entries: Vec<regolith_markdown_vcs::HistoryEntry>,
+    /// Show the automatic saves under the versions (D268). Off by default: versions are the history
+    /// people read, and a save every 30 s would bury them.
+    pub(super) show_saves: bool,
     /// A failed list read is not an empty history.
     pub(super) load_error: Option<String>,
     pub(super) selected: Option<usize>,

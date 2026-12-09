@@ -283,8 +283,12 @@ impl RootView {
                     .enumerate()
                     .map(|(i, e)| {
                         let kind = match e.kind {
-                            regolith_markdown_vcs::HistoryKind::Checkpoint => "checkpoint",
-                            regolith_markdown_vcs::HistoryKind::Snapshot => "snapshot",
+                            regolith_markdown_vcs::HistoryKind::Version => {
+                                self.msg("history.kind_version")
+                            }
+                            regolith_markdown_vcs::HistoryKind::Save => {
+                                self.msg("history.kind_save")
+                            }
                         };
                         SideRow {
                             primary: crate::humandate::human_date_local(e.time),
