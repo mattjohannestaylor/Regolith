@@ -5,6 +5,9 @@ trash and the navigation panels are **tabs**: they open in the same tab strip, s
 `Ctrl+Tab`/the tab bar, and close with `Ctrl+W` or the tab's `×`. **Settings** is the exception: it
 opens as a popup over the note, so the note keeps its caret and autosave (SET-6).
 
+## Opening a file that is not in a vault
+A Markdown file with no `.regolith` or `.obsidian` folder above it is a **loose file**. Passing it to a running Regolith, or choosing **Open With → Regolith** in the file manager, opens it as its own editable tab: `Ctrl+S` writes the file in place, and no `.regolith` folder, vault session or recent-vault entry is made for it. Several selected files open one tab each, in the order given, with the first focused. If the file changed on disk while the tab was open, the save is refused instead of overwriting the other edit. With no Regolith instance running, the first launch opens the file's folder as the vault, as before. `README.md` has the desktop-entry steps that make Open With list Regolith.
+
 ## Menus and keyboard
 The menu bar (File, Edit, View, Note, Vault, Settings) is always visible at the top. Every item in
 it calls the same command as the command palette and the keyboard shortcut, so the three never

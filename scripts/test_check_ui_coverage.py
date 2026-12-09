@@ -38,6 +38,15 @@ SCENARIOS: dict[str, list[str]] = {
 """
 
 WINDOW = """\
+static VIEW_PDF: &[MenuRow] = &[
+    ("menu.pdf_zoom_in", |t, _, c| t.pdf_zoom_in(c)),
+];
+
+static INSERT_HISTORY: &[MenuRow] = &[
+    ("format.undo", run),
+];
+
+impl RootView {
 fn menu_definitions() -> [MenuDef; 1] {
     [
         (
@@ -50,6 +59,7 @@ fn menu_definitions() -> [MenuDef; 1] {
 
 /// The visible menu bar (A2).
 fn menu_bar() {}
+}
 """
 
 RUST = """\
@@ -65,6 +75,8 @@ fn every_formatting_button_is_reachable_by_mouse() {
     let buttons = regolith_markdown_app_ui::format_buttons();
     let marker = format!("formatting {}", b.id);
     let menu = "menu item menu.new_tab";
+    let pdf = "menu item menu.pdf_zoom_in";
+    let insert = "menu item format.undo";
 }
 """
 
@@ -88,12 +100,20 @@ class CoverageTests(unittest.TestCase):
         (self.root / relative).write_text(text, encoding="utf-8")
 
     def report(self, controls=None):
-        # The fixture has one menu row; keep the real 34-row mapping out of it. The control
-        # inventory has its own fixture tests (test_inventory_controls.py); here it is replaced so
-        # this file tests only scenario/menu drift.
+        # The fixture has three menu rows (one top-level, one PDF submenu row and one Insert
+        # submenu row); each maps onto a click the smoke scenario already makes. Keep the real
+        # 34-row mapping out of it. The control inventory has its own fixture tests
+        # (test_inventory_controls.py); here it is replaced so this file tests only
+        # scenario/menu drift.
         problems = [] if controls is None else controls
         with mock.patch.dict(
-            inv.MENU_CLICKS, {"menu.new_tab": ("smoke", "menu-new-tab")}, clear=True
+            inv.MENU_CLICKS,
+            {
+                "menu.new_tab": ("smoke", "menu-new-tab"),
+                "menu.pdf_zoom_in": ("smoke", "menu-new-tab"),
+                "format.undo": ("smoke", "menu-new-tab"),
+            },
+            clear=True,
         ), mock.patch.dict(inv.MENU_NOT_RUN, {}, clear=True), mock.patch.object(
             cov.inventory_controls, "control_problems", lambda root: problems
         ):

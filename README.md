@@ -61,15 +61,15 @@ See `docs/user/` for the editor, blocks, panels and keyboard shortcuts.
 
 ### Opening a Markdown file with Regolith ("Open With")
 
-The tarball ships `packaging/linux/regolith.desktop` but installs nothing. To register Regolith for Markdown files, copy the entry into your user applications folder and refresh the MIME cache (the entry runs `regolith` from `PATH`, so keep the binary somewhere on it):
+The tarball ships the entry as `share/applications/regolith.desktop` (in the repository it is `packaging/linux/regolith.desktop`) but installs nothing. To register Regolith for Markdown files, copy the entry into your user applications folder and refresh the MIME cache:
 
 ```
 mkdir -p ~/.local/share/applications
-cp packaging/linux/regolith.desktop ~/.local/share/applications/
+cp share/applications/regolith.desktop ~/.local/share/applications/   # or packaging/linux/regolith.desktop in the repository
 update-desktop-database ~/.local/share/applications
 ```
 
-Then choose **Open With → Regolith** on a `.md` file, or make it the default. The entry lists `%F`, so selecting several files opens one tab per file, in argument order, with the first focused. A Markdown file with no `.regolith` or `.obsidian` folder above it opens as a loose tab: it is editable, saving writes the file in place, and no `.regolith` folder or recent-vault entry is made for it. With no Regolith instance running, the first launch keeps the older behaviour and opens the file's folder as the vault.
+The entry runs `regolith` from `PATH`; put the binary on `PATH` or edit `Exec=` to its absolute path (the tarball's `README.txt` says the same). `update-desktop-database` comes with `desktop-file-utils` on Fedora. Then choose **Open With → Regolith** on a `.md` file, or make it the default. The entry lists `%F`, so selecting several files opens one tab per file, in argument order, with the first focused. A Markdown file with no `.regolith` or `.obsidian` folder above it opens as a loose tab: it is editable, saving writes the file in place, and no `.regolith` folder or recent-vault entry is made for it. With no Regolith instance running, the first launch keeps the older behaviour and opens the file's folder as the vault.
 
 ## Seeing the real window in CI/headless environments
 

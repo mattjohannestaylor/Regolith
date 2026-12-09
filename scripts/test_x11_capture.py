@@ -135,8 +135,17 @@ class X11CaptureTests(unittest.TestCase):
                             "write",
                             "move",
                             "doubleclick",
+                            "launch",
                         },
                     )
+
+    def test_launch_names_the_files_and_the_capture(self):
+        # D279: `launch:PATH|PATH=NAME` runs the app binary again so the running instance gets
+        # the request through the single-instance handoff.
+        self.assertEqual(
+            x.parse_action("launch:/a/one.md|/a/two.md=second-launch"),
+            ("launch", "second-launch", ["/a/one.md", "/a/two.md"]),
+        )
 
     def test_doubleclick_names_a_point_like_a_click(self):
         self.assertEqual(

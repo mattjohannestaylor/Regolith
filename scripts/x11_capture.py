@@ -301,7 +301,8 @@ def anchor_point(spec: str) -> tuple[int, int]:
 def parse_action(action: str) -> tuple:
     """Parse `click:X,Y`, `clickright:X,Y`, `drag:X1,Y1,X2,Y2`, `wheel:X,Y,N`, `key:CHORD`,
     `type:TEXT`, `wait:SECONDS`, `waitlog:MARKER|TIMEOUT`, `waitwin:NAME|TIMEOUT`,
-    `write:PATH|TEXT`, `move:X,Y` (the pointer only, no press: a hover), `doubleclick:X,Y`, and the D249
+    `write:PATH|TEXT`, `move:X,Y` (the pointer only, no press: a hover), `doubleclick:X,Y`,
+    `launch:PATH[|PATH...]` (a second app process, D279), and the D249
     anchored forms `click:@NAME~DX,DY`, `drag:@A>@B` and
     `wheel:@NAME,N`.
 
