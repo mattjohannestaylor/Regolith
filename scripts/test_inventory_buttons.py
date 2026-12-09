@@ -41,6 +41,11 @@ fn every_formatting_button_is_reachable_by_mouse() {
 """
 
 WINDOW = """\
+static INSERT_HISTORY: &[MenuRow] = &[
+    ("format.undo", run),
+];
+
+impl RootView {
 fn menu_definitions() -> [MenuDef; 1] {
     [
         (
@@ -56,6 +61,7 @@ fn menu_definitions() -> [MenuDef; 1] {
 
 /// The visible menu bar (A2).
 fn menu_bar() {}
+}
 """
 
 
@@ -109,6 +115,7 @@ SCENARIOS: dict[str, list[str]] = {
     "menu-rows": [
         "click:10,20=file-new-tab",
         "click:10,30=file-save",
+        "click:10,40=format-undo",
     ],
 }
 """
@@ -116,7 +123,7 @@ SCENARIOS: dict[str, list[str]] = {
 MENU_RUST = """\
 #[test]
 fn menus() {
-    let markers = ["menu item menu.new_tab", "menu item menu.save"];
+    let markers = ["menu item menu.new_tab", "menu item menu.save", "menu item format.undo"];
 }
 """
 
@@ -140,10 +147,17 @@ class MenuInventoryTests(unittest.TestCase):
         return {
             "menu.new_tab": ("menu-rows", "file-new-tab"),
             "menu.save": ("menu-rows", "file-save"),
+            "format.undo": ("menu-rows", "format-undo"),
         }
 
     def test_rows_come_from_the_menu_definitions(self):
-        self.assertEqual(inv.menu_row_ids(self.root), ["menu.new_tab", "menu.save"])
+        self.assertEqual(
+            inv.menu_row_ids(self.root), ["menu.new_tab", "menu.save", "format.undo"]
+        )
+
+    def test_submenu_rows_are_read_too(self):
+        # MENU-3: a leaf inside the Insert submenus is a row and must be gated like a top-level one.
+        self.assertIn("format.undo", inv.menu_row_ids(self.root))
 
     def test_all_mapped_rows_pass(self):
         with mock.patch.dict(inv.MENU_CLICKS, self.mappings(), clear=True), \
@@ -154,7 +168,10 @@ class MenuInventoryTests(unittest.TestCase):
         mapping = {"menu.new_tab": ("menu-rows", "file-new-tab")}
         with mock.patch.dict(inv.MENU_CLICKS, mapping, clear=True), \
                 mock.patch.dict(inv.MENU_NOT_RUN, {}, clear=True):
-            self.assertEqual(inv.menu_problems(self.root), ["UNMAPPED_MENU menu.save"])
+            self.assertEqual(
+                inv.menu_problems(self.root),
+                ["UNMAPPED_MENU menu.save", "UNMAPPED_MENU format.undo"],
+            )
 
     def test_a_deleted_click_is_reported(self):
         (self.root / inv.SCENARIOS).write_text(
@@ -181,7 +198,10 @@ class MenuInventoryTests(unittest.TestCase):
                     {"menu.new_tab": "", "menu.save": "needs a system dialog"},
                     clear=True,
                 ):
-            self.assertEqual(inv.menu_problems(self.root), ["EMPTY_REASON menu.new_tab"])
+            self.assertEqual(
+                inv.menu_problems(self.root),
+                ["EMPTY_REASON menu.new_tab", "UNMAPPED_MENU format.undo"],
+            )
 
 
 if __name__ == "__main__":

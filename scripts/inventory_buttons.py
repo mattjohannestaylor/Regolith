@@ -52,6 +52,19 @@ MENU_CLICKS = {
     "menu.find_pdf": ("pdf-outline-click", "find-pdf-row"),
     "menu.formatting": ("menu-rows", "edit-formatting"),
     "menu.insert_block": ("menu-edit-rest", "insert-block-row"),
+    "menu.insert_history": ("insert-menu", "insert-history-menu"),
+    "menu.insert_text": ("insert-menu", "insert-text-menu"),
+    "menu.insert_headings": ("insert-menu", "insert-headings-menu"),
+    "menu.insert_lists": ("insert-menu", "insert-lists-menu"),
+    "menu.insert_blocks": ("insert-menu", "insert-blocks-menu"),
+    "menu.insert_table": ("insert-menu", "insert-table-menu"),
+    # MENU-3: one clicked leaf per Insert group; the other 49 are in MENU_NOT_RUN below.
+    "format.undo": ("insert-menu", "insert-history-undo"),
+    "format.bold": ("insert-menu", "insert-text-bold"),
+    "format.paragraph": ("insert-menu", "insert-headings-paragraph"),
+    "format.bullet": ("insert-menu", "insert-lists-bullet"),
+    "format.fence": ("insert-menu", "insert-blocks-fence"),
+    "format.table_row_above": ("insert-menu", "insert-table-row-above"),
     "menu.graph": ("menu-rows-final", "view-graph"),
     "menu.split_right": ("split", "split-right"),
     "menu.split_down": ("menu-rows-final", "view-split-down"),
@@ -82,7 +95,34 @@ MENU_CLICKS = {
 }
 
 # Rows that cannot be clicked in this harness, and why. An empty reason is a failure.
-MENU_NOT_RUN: dict[str, str] = {}
+#
+# MENU-3: the `insert-menu` scenario clicks one row per Insert group. The other 49 leaves carry the
+# toolbar button's own command id; the `formatting` scenario clicks each of those buttons and
+# `every_formatting_button_is_reachable_by_mouse` asserts the `formatting <id>` line, so a second
+# click here would prove the same handler twice, not twice as much.
+_INSERT_DUPLICATE_REASON = (
+    "same command id as its toolbar button, which the formatting scenario clicks and the Rust "
+    "suite asserts (MENU-3)"
+)
+MENU_NOT_RUN: dict[str, str] = {
+    row: _INSERT_DUPLICATE_REASON
+    for row in (
+        "format.redo", "format.clear",
+        "format.italic", "format.strike", "format.underline", "format.highlight", "format.code",
+        "format.math", "format.link", "format.wikilink", "format.image", "format.footnote",
+        "format.h1", "format.h2", "format.h3", "format.h4", "format.h5", "format.h6",
+        "format.numbered", "format.task", "format.quote", "format.callout", "format.indent",
+        "format.outdent",
+        "format.math_block", "format.divider", "format.table", "format.convert_table",
+        "block.chart", "block.query", "block.svg", "block.html", "format.date",
+        "format.table_row_below", "format.table_col_left", "format.table_col_right",
+        "format.table_delete_row", "format.table_delete_col", "format.table_move_row_up",
+        "format.table_move_row_down", "format.table_move_col_left", "format.table_move_col_right",
+        "format.table_align_none", "format.table_align_left", "format.table_align_center",
+        "format.table_align_right", "format.table_sort_asc", "format.table_sort_desc",
+        "format.table_format",
+    )
+}
 
 
 def normalized(name: str) -> str:
@@ -101,12 +141,26 @@ def formatting_button_ids(root: pathlib.Path = ROOT) -> list[str]:
     return ids
 
 
+def submenu_row_ids(root: pathlib.Path = ROOT) -> list[str]:
+    """The Insert submenu leaves: the quoted ids inside the six `INSERT_*` row tables (MENU-3)."""
+    text = window_source(root)
+    start = text.index("static INSERT_HISTORY")
+    end = text.index("impl RootView", start)
+    ids = re.findall(r'"([a-z0-9_.]+)"', text[start:end])
+    assert ids, f"no Insert submenu rows found in {WINDOW}"
+    assert len(ids) == len(set(ids)), f"duplicate Insert submenu row in {WINDOW}: {ids}"
+    return ids
+
+
 def menu_row_ids(root: pathlib.Path = ROOT) -> list[str]:
-    """Every row id of `menu_definitions()`, including the diagram rows. Labels are not rows."""
+    """Every row id of `menu_definitions()` and the Insert submenus. Labels are not rows."""
     text = window_source(root)
     start = text.index("fn menu_definitions()")
     end = text.index("/// The visible menu bar", start)
     ids = re.findall(r'\("((?:menu\.|diagram\.menu_)[a-z_]+)",\s*\|', text[start:end])
+    # MENU-3: the submenu leaves carry the toolbar's own command ids; the gate must read them too,
+    # or the Insert rows would silently escape it.
+    ids += submenu_row_ids(root)
     assert ids, f"no menu rows found in {WINDOW}"
     assert len(ids) == len(set(ids)), f"duplicate menu row id in {WINDOW}: {ids}"
     return ids
@@ -191,6 +245,9 @@ def menu_problems(root: pathlib.Path = ROOT) -> list[str]:
     for row in MENU_CLICKS:
         if row not in rows:
             problems.append(f"STALE_MENU_MAP {row}")
+    for row in MENU_NOT_RUN:
+        if row not in rows:
+            problems.append(f"STALE_NOT_RUN {row}")
     if not menu_assertion_present(root):
         problems.append("MISSING_MENU_ASSERTION")
     return problems

@@ -600,6 +600,7 @@ impl RootView {
             act(move |this, _window, cx| {
                 this.log.event("click", &format!("pdf toolbar {cluster:?}"));
                 this.open_menu = None;
+                this.open_submenu = None;
                 this.context_menu = None;
                 this.pdf_tool_menu = if this.pdf_tool_menu == Some(cluster) {
                     None

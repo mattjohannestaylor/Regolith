@@ -524,6 +524,8 @@ struct RootView {
     toolbar_logged: RefCell<(Vec<&'static str>, bool)>,
     /// The top-level menu whose dropdown is open, if any (A2).
     open_menu: Option<MenuId>,
+    /// The open submenu's parent row id, if any (MENU-3).
+    open_submenu: Option<&'static str>,
     /// The right-click menu on an Outline row, if any (A3).
     context_menu: Option<ContextMenuState>,
     /// The small dropdown open on a PDF toolbar cluster (D171).
@@ -2166,6 +2168,7 @@ impl RootView {
             format_overflow_open: false,
             toolbar_logged: RefCell::new((Vec::new(), false)),
             open_menu: None,
+            open_submenu: None,
             context_menu: None,
             pdf_tool_menu: None,
             autosave_ms: crate::themepref::autosave_ms(),
@@ -3747,6 +3750,24 @@ impl RootView {
             }
             "file.print" => self.print_note(window, cx),
             "graph.local" => self.run_graph_command(window, cx),
+            "format.undo" | "format.redo" | "format.underline" | "format.date" => {
+                self.run_format_button(id, cx);
+            }
+            other => {
+                if let Some(action) = Self::menu_action(other) {
+                    action(self, window, cx);
+                } else {
+                    self.run_format_button(other, cx);
+                }
+            }
+        }
+    }
+
+    /// Runs one formatting or block button by id: the window's one path for the toolbar, the palette
+    /// and the Insert menu's rows (MENU-3). A menu row carries the button's own id, so the two cannot
+    /// word or run the same command differently.
+    fn run_format_button(&mut self, id: &str, cx: &mut Context<Self>) {
+        match id {
             "format.undo" => {
                 let editor = self.editor();
                 self.host_undo_redo(&editor, false, cx);
@@ -3762,9 +3783,7 @@ impl RootView {
                 self.insert_editor_text(&text, cx);
             }
             other => {
-                if let Some(action) = Self::menu_action(other) {
-                    action(self, window, cx);
-                } else if let Some(command) = crate::contract::format_button_command(other) {
+                if let Some(command) = crate::contract::format_button_command(other) {
                     self.apply_transform_command(&command, cx);
                 } else if let Some(text) = crate::contract::block_insert_text(other) {
                     self.insert_editor_text(&text, cx);
@@ -4152,9 +4171,9 @@ impl RootView {
             Variant::Toggle,
             Size::Md,
             ButtonState::on(on).tip(self.msg(b.label_key)),
-            act(move |this, window, cx| {
+            act(move |this, _window, cx| {
                 this.log.event("click", &format!("formatting {command}"));
-                this.run_palette_command(command, window, cx);
+                this.run_format_button(command, cx);
             }),
             cx,
         );
@@ -4219,10 +4238,10 @@ impl RootView {
                             None,
                             false,
                             false,
-                            act(move |this, window, cx| {
+                            act(move |this, _window, cx| {
                                 this.format_overflow_open = false;
                                 this.log.event("click", &format!("formatting {command}"));
-                                this.run_palette_command(command, window, cx);
+                                this.run_format_button(command, cx);
                             }),
                             cx,
                         )
@@ -6432,26 +6451,68 @@ mod vault_management_tests {
 mod command_registry_tests {
     use super::*;
 
-    /// Item 12: every menu row is a registered command and its handler is in the shared table.
+    /// Item 12 / MENU-3: every row of every menu and submenu is a registered command, every parent
+    /// row has exactly one submenu, and every submenu key is a row.
     #[test]
     fn every_menu_row_is_a_registered_command() {
         let (registry, _) = graph_registry();
         let ids: Vec<&str> = registry.commands().iter().map(|s| s.id.as_str()).collect();
-        for (_, _, rows) in RootView::menu_definitions() {
-            for (id, _) in rows {
-                assert!(
-                    ids.contains(id),
-                    "menu row {id} is not in the command registry"
-                );
-                assert!(
-                    RootView::menu_action(id).is_some(),
-                    "menu row {id} has no action in the shared table"
-                );
-            }
+        for (id, _) in RootView::menu_rows() {
+            assert!(
+                ids.contains(id),
+                "menu row {id} is not in the command registry"
+            );
+            assert!(
+                RootView::menu_action(id).is_some(),
+                "menu row {id} has no action in the shared table"
+            );
+        }
+        let parents: Vec<&str> = RootView::menu_definitions()
+            .into_iter()
+            .flat_map(|(_, _, rows)| rows.iter().map(|(id, _)| *id))
+            .filter(|id| {
+                RootView::submenu_definitions()
+                    .iter()
+                    .any(|(parent, _)| parent == id)
+            })
+            .collect();
+        let keys: Vec<&str> = RootView::submenu_definitions()
+            .iter()
+            .map(|(parent, _)| *parent)
+            .collect();
+        assert_eq!(
+            parents, keys,
+            "every submenu key is a parent row and every parent has one submenu"
+        );
+        for (parent, rows) in RootView::submenu_definitions() {
+            assert!(!rows.is_empty(), "submenu {parent} has no rows");
+            assert!(
+                !rows.iter().any(|(id, _)| keys.contains(id)),
+                "submenu {parent} nests a submenu; only one level is drawn"
+            );
         }
         // The palette's own entries are still there beside the menu rows.
         assert!(ids.contains(&"view.command_palette"));
         assert!(ids.contains(&"format.bold"));
+    }
+
+    /// MENU-3: every menu title, row and submenu key has a catalog label, so neither the menu nor the
+    /// palette can fall back to showing a raw id.
+    #[test]
+    fn every_menu_row_and_title_has_a_catalog_label() {
+        let catalog = english_catalog();
+        for (_, label_id, _) in RootView::menu_definitions() {
+            assert!(
+                lookup(&catalog, label_id).is_some(),
+                "menu title {label_id} has no catalog label"
+            );
+        }
+        for (id, _) in RootView::menu_rows() {
+            assert!(
+                lookup(&catalog, id).is_some(),
+                "menu row {id} has no catalog label"
+            );
+        }
     }
 }
 

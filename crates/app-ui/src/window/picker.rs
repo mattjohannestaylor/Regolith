@@ -34,6 +34,7 @@ impl RootView {
             back_to,
         });
         self.open_menu = None;
+        self.open_submenu = None;
         self.context_menu = None;
         self.pdf_tool_menu = None;
         self.overlay = None;
@@ -478,6 +479,7 @@ impl RootView {
                     .event("key", &format!("{shown} held {}", ev.is_held));
                 if k.key.as_str() == "escape" && this.open_menu.is_some() {
                     this.open_menu = None;
+                    this.open_submenu = None;
                     cx.notify();
                     cx.stop_propagation();
                     return;

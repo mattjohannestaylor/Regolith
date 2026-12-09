@@ -70,6 +70,7 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     # --- menus and the quick actions ---------------------------------------------------------
     "menu": ("menu-rows", "menu Edit"),
     "menu-item": ("menu-rows", "menu item menu.new_tab"),
+    "menu-submenu-item": ("insert-menu", "menu item format.bold"),
     "context-item": ("context-actions", "click    context "),
     # --- overlay result rows and the formatting row ------------------------------------------
     "overlay-row": ("overlay-click", "clicked notes/Meeting notes.md"),

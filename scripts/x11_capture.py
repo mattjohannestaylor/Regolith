@@ -575,12 +575,26 @@ def recent_lines(scenario: str, scratch: pathlib.Path, work_vault: pathlib.Path)
 # D249: every screen point the scenarios use, by name, at the 1280x720 harness window.
 # Measure from a capture of the named state. Comment = what is under the point.
 ANCHORS: dict[str, tuple[int, int]] = {
-    "menu.note": (205, 37),  # menu title in the 32 px top row (D257)
-    "menurow.note.history": (250, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.pin_version": (250, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menu.settings": (331, 37),  # menu title in the 32 px top row (D257)
-    "menurow.settings.page": (376, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menu.note": (270, 37),  # menu title in the 32 px top row (D257)
+    "menurow.note.history": (315, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.pin_version": (315, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menu.settings": (381, 37),  # menu title in the 32 px top row (D257)
+    "menurow.settings.page": (426, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menu.edit": (101, 37),  # menu title in the 32 px top row (D257)
+    "menu.insert": (152, 37),  # MENU-3: the Insert title, between Edit and View
+    "menurow.insert.block": (197, 70),  # Insert's own row, above the group parents
+    "menurow.insert.history": (197, 105),  # first group parent, after the separator
+    "menurow.insert.text": (197, 131),  # 26 px rows, 9 px per separator
+    "menurow.insert.headings": (197, 157),  # 26 px rows
+    "menurow.insert.lists": (197, 183),  # 26 px rows
+    "menurow.insert.blocks": (197, 209),  # 26 px rows
+    "menurow.insert.table": (197, 235),  # 26 px rows
+    "menurow.insert.history.undo": (440, 109),  # a submenu hangs beside its parent row
+    "menurow.insert.text.bold": (440, 135),  # a submenu hangs beside its parent row
+    "menurow.insert.headings.paragraph": (440, 161),  # a submenu hangs beside its parent row
+    "menurow.insert.lists.bullet": (440, 187),  # a submenu hangs beside its parent row
+    "menurow.insert.blocks.fence": (440, 213),  # a submenu hangs beside its parent row
+    "menurow.insert.table.row_above": (440, 239),  # a submenu hangs beside its parent row
     "menurow.edit.formatting": (146, 148),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "tb.undo": (21, 84),  # D256 toolbar under the 32 px top row
     "tb.redo": (49, 84),  # D256 toolbar under the 32 px top row
@@ -641,15 +655,15 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "tb.overflow.date": (1100, 567),  # Insert today's date, last row of BLOCKS in the overflow menu
     "row.save": (1083, 37),  # Save in the top row (D257)
     "row.vault_name": (1192, 37),  # the vault-name button in the top row (D257)
-    "menurow.settings.appearance": (376, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.graph": (214, 74),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.settings.appearance": (426, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.graph": (280, 74),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "ovl.scrim": (640, 650),  # D258: the dimming scrim below the overlay panel
     "menu.file": (49, 37),  # menu title in the 32 px top row (D257)
     "menurow.file.new_tab": (94, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menu.view": (153, 37),  # menu title in the 32 px top row (D257)
-    "menurow.view.bases": (198, 148),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.properties": (250, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.monthly": (250, 235),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menu.view": (219, 37),  # menu title in the 32 px top row (D257)
+    "menurow.view.bases": (264, 148),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.properties": (315, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.monthly": (315, 235),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.file.save": (94, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.file.close_tab": (94, 148),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "side.outline.row": (1096, 195),  # under the 28 px sidebar tab row (D260)
@@ -668,12 +682,12 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.context.trash": (960, 531),  # under the 28 px sidebar tab row (D260)
     "menurow.edit.search": (146, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "ovl.refocus": (600, 230),  # plain paragraph text in Rich blocks.md (the chart card starts at y 300)
-    "menurow.view.graph": (214, 73),  # view-graph (click 214,73)
-    "menurow.view.split_down": (198, 270),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.templates": (250, 148),
-    "menurow.note.today": (250, 183),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menu.vault": (261, 37),  # menu title in the 32 px top row (D257)
-    "menurow.vault.close": (306, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.graph": (280, 73),  # view-graph (click 214,73)
+    "menurow.view.split_down": (264, 270),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.templates": (315, 148),
+    "menurow.note.today": (315, 183),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menu.vault": (323, 37),  # menu title in the 32 px top row (D257)
+    "menurow.vault.close": (368, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     # D251: the picker (no vault) and the Vault menu's Recent block. Measured from picker-empty,
     # picker-choose and vault-recent-menu captures.
     "picker.open": (458, 215),  # Open folder as vault...
@@ -691,24 +705,23 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "settings.vault.reveal": (713, 425),  # Settings, right of the 160 px section links (D260)
     "settings.vault.remove_recent": (894, 425),  # Settings, right of the 160 px section links (D260)
     "settings.vault.reveal_log": (952, 455),  # Settings: the log's Reveal, page wheeled 4 steps (D260)
-    "menurow.vault.recent0": (306, 173),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.vault.switch": (306, 208),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.vault.recent0": (368, 173),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.vault.switch": (368, 208),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.edit.rename": (146, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.edit.insert_block": (146, 174),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.backlinks": (198, 183),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.tags": (198, 209),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.tasks": (198, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.canvas": (198, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.mermaid": (198, 331),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.excalidraw": (198, 357),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.drawio": (198, 383),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.trash_move": (250, 296),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.trash": (250, 270),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.weekly": (250, 209),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.backlinks": (264, 183),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.tags": (264, 209),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.tasks": (264, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.canvas": (264, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.mermaid": (264, 331),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.excalidraw": (264, 357),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.drawio": (264, 383),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.trash_move": (315, 296),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.trash": (315, 270),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.weekly": (315, 209),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "tab.title": (340, 132),  # tab strip under the toolbar on a note (D257)
     "tab.new": (427, 122),  # the + icon button after the first tab (D255)
     "tab.close": (493, 122),  # the new Untitled tab's close icon on a note (D257)
-    "menurow.view.split_right": (198, 244),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.split_right": (264, 244),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "tab.other_pane": (330, 117),  # tab strip under the toolbar on a note (D257)
     "tab.tear_off.from": (330, 122),  # tab strip under the toolbar on a note (D257)
     "tab.tear_off.to": (700, 500),  # tear-off-tab drag end (drag 300,169,700,500)
@@ -782,10 +795,10 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "ovl.find.next": (979, 236),  # PDF find Next
     "pdf.highlight.remove": (878, 392),  # Remove highlight in the PDF side column
     "pdf.close": (980, 164),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
-    "menurow.vault.open": (306, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.vault.open": (368, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "portal.home": (100, 58),  # open-home (click 100,58)
     "portal.select": (1143, 694),  # open-select (click 1143,694)
-    "menurow.vault.new": (306, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.vault.new": (368, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "img.open": (639, 483),  # Edit image on hello.png, under the Open with / Reveal row (D260)
     "settings.load_theme": (523, 253),  # Settings, right of the 160 px section links (D260)
     "editor.conflict": (640, 258),  # editor, note view (content starts 42 px higher, D257)
@@ -896,7 +909,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "diagram.drawio.export.png": (550, 105),  # draw.io Export PNG
     "editor.query.row": (325, 519),  # editor, note view (content starts 42 px higher, D257)
     "editor.query.task": (301, 300),  # editor, note view (content starts 42 px higher, D257)
-    "menurow.view.close_split": (198, 296),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.close_split": (264, 296),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "graph.filter.name": (373, 157),  # Filter by name box under the header
     "tab.split_divider.from": (643, 400),  # the 1 px divider in its 6 px hit area, centre of the panes
     "tab.split_divider.to": (743, 400),  # 100 px to the right
@@ -920,7 +933,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "attachment.open": (544, 205),  # Open with default app, under the attachment's caption (D260)
     "attachment.reveal": (731, 205),  # Reveal in file manager (D260)
     "canvas.board.empty": (900, 640),  # empty canvas space, bottom right of the board (D260)
-    "menurow.vault.switch.after_two": (296, 237),  # Switch vault… below two recent rows (D262)
+    "menurow.vault.switch.after_two": (358, 237),  # Switch vault… below two recent rows (D262)
     "sidebar.tab.outline": (1036, 116),  # sidebar tab row, note view (D260)
     "sidebar.tab.backlinks": (1062, 116),  # sidebar tab row, note view (D260)
     "sidebar.tab.tags": (1088, 116),  # sidebar tab row, note view (D260)
@@ -1128,9 +1141,46 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=rename-box",
         "key:Escape=rename-cancelled",
         "click:@menu.edit=edit-menu-rest-again",
-        "click:@menurow.edit.insert_block=insert-block-row",
+        "click:@menu.insert=edit-menu-rest-insert",
+        "click:@menurow.insert.block=insert-block-row",
         "wait:1=slash-menu",
         "key:Escape=slash-closed",
+    ],
+    # MENU-3: the Insert menu and one row from each of its six submenus. The other 49 rows are the
+    # toolbar buttons the `formatting` scenario already clicks; `inventory_buttons.py` names them in
+    # MENU_NOT_RUN with that reason rather than pretending they are unexercised.
+    "insert-menu": [
+        "click:@menu.insert=insert-menu-open",
+        "wait:1=insert-open",
+        "click:@menurow.insert.history=insert-history-menu",
+        "wait:1=insert-history-open",
+        "click:@menurow.insert.history.undo=insert-history-undo",
+        "wait:1=insert-history-done",
+        "click:@menu.insert=insert-menu-text",
+        "click:@menurow.insert.text=insert-text-menu",
+        "wait:1=insert-text-open",
+        "click:@menurow.insert.text.bold=insert-text-bold",
+        "wait:1=insert-text-done",
+        "click:@menu.insert=insert-menu-headings",
+        "click:@menurow.insert.headings=insert-headings-menu",
+        "wait:1=insert-headings-open",
+        "click:@menurow.insert.headings.paragraph=insert-headings-paragraph",
+        "wait:1=insert-headings-done",
+        "click:@menu.insert=insert-menu-lists",
+        "click:@menurow.insert.lists=insert-lists-menu",
+        "wait:1=insert-lists-open",
+        "click:@menurow.insert.lists.bullet=insert-lists-bullet",
+        "wait:1=insert-lists-done",
+        "click:@menu.insert=insert-menu-blocks",
+        "click:@menurow.insert.blocks=insert-blocks-menu",
+        "wait:1=insert-blocks-open",
+        "click:@menurow.insert.blocks.fence=insert-blocks-fence",
+        "wait:1=insert-blocks-done",
+        "click:@menu.insert=insert-menu-table",
+        "click:@menurow.insert.table=insert-table-menu",
+        "wait:1=insert-table-open",
+        "click:@menurow.insert.table.row_above=insert-table-row-above",
+        "wait:1=insert-table-done",
     ],
     # GUI audit: the View rows that open a panel or a tab. The menu bar stays at the top, so each
     # row can be clicked in turn; the diagram tabs need the extra second to initialise.

@@ -5,10 +5,95 @@
 
 use super::*;
 
+/// One generated Insert row (MENU-3): the toolbar button's own id and a handler that runs it through
+/// the window's one format path, so a menu row and its button cannot drift (D244).
+macro_rules! insert_row {
+    ($id:literal) => {
+        ($id, {
+            fn run(this: &mut RootView, _window: &mut Window, cx: &mut Context<RootView>) {
+                this.run_format_button($id, cx);
+            }
+            run as MenuAction
+        })
+    };
+}
+
+macro_rules! insert_rows {
+    ($($id:literal),* $(,)?) => {
+        &[$(insert_row!($id)),*]
+    };
+}
+
+/// The Insert submenus: the formatting toolbar's groups, in `FORMAT_BUTTONS` order. Every leaf is a
+/// button id, so the label, the hover tip and the handler are the toolbar's own.
+static INSERT_HISTORY: &[MenuRow] = insert_rows!("format.undo", "format.redo", "format.clear");
+static INSERT_TEXT: &[MenuRow] = insert_rows!(
+    "format.bold",
+    "format.italic",
+    "format.strike",
+    "format.underline",
+    "format.highlight",
+    "format.code",
+    "format.math",
+    "format.link",
+    "format.wikilink",
+    "format.image",
+    "format.footnote",
+);
+static INSERT_HEADINGS: &[MenuRow] = insert_rows!(
+    "format.paragraph",
+    "format.h1",
+    "format.h2",
+    "format.h3",
+    "format.h4",
+    "format.h5",
+    "format.h6",
+);
+static INSERT_LISTS: &[MenuRow] = insert_rows!(
+    "format.bullet",
+    "format.numbered",
+    "format.task",
+    "format.quote",
+    "format.callout",
+    "format.indent",
+    "format.outdent",
+);
+static INSERT_BLOCKS: &[MenuRow] = insert_rows!(
+    "format.fence",
+    "format.math_block",
+    "format.divider",
+    "format.table",
+    "format.convert_table",
+    "block.chart",
+    "block.query",
+    "block.svg",
+    "block.html",
+    "format.date",
+);
+static INSERT_TABLE: &[MenuRow] = insert_rows!(
+    "format.table_row_above",
+    "format.table_row_below",
+    "format.table_col_left",
+    "format.table_col_right",
+    "format.table_delete_row",
+    "format.table_delete_col",
+    "format.table_move_row_up",
+    "format.table_move_row_down",
+    "format.table_move_col_left",
+    "format.table_move_col_right",
+    "format.table_align_none",
+    "format.table_align_left",
+    "format.table_align_center",
+    "format.table_align_right",
+    "format.table_sort_asc",
+    "format.table_sort_desc",
+    "format.table_format",
+);
+
 impl RootView {
     /// The single definition of every top-level menu. Both the bar and its dropdown use this, so they cannot
     /// drift apart (A2). Every entry calls the same window method as the key binding and palette command.
-    pub(super) fn menu_definitions() -> [MenuDef; 6] {
+    pub(super) fn menu_definitions() -> [MenuDef; 7] {
         [
             (
                 MenuId::File,
@@ -33,8 +118,35 @@ impl RootView {
                         t.formatting_open = !t.formatting_open;
                         c.notify();
                     }),
+                ],
+            ),
+            (
+                MenuId::Insert,
+                "menu.insert",
+                // MENU-3: the formatting row's groups as submenus, so 55 rows fit without a
+                // scrolling dropdown. Every leaf is a `format_buttons` id, so the menu row and the
+                // toolbar button share one command, one label and one handler.
+                &[
                     ("menu.insert_block", |t, w, c| {
                         t.open_overlay(OverlayKind::Slash, w, c)
+                    }),
+                    ("menu.insert_history", |t, _, c| {
+                        t.toggle_submenu("menu.insert_history", c)
+                    }),
+                    ("menu.insert_text", |t, _, c| {
+                        t.toggle_submenu("menu.insert_text", c)
+                    }),
+                    ("menu.insert_headings", |t, _, c| {
+                        t.toggle_submenu("menu.insert_headings", c)
+                    }),
+                    ("menu.insert_lists", |t, _, c| {
+                        t.toggle_submenu("menu.insert_lists", c)
+                    }),
+                    ("menu.insert_blocks", |t, _, c| {
+                        t.toggle_submenu("menu.insert_blocks", c)
+                    }),
+                    ("menu.insert_table", |t, _, c| {
+                        t.toggle_submenu("menu.insert_table", c)
                     }),
                 ],
             ),
@@ -146,12 +258,46 @@ impl RootView {
         ]
     }
 
+    /// The submenus (MENU-3): each key is the id of the row in `menu_definitions` that opens it.
+    /// The Insert groups follow the formatting toolbar's own groups, in `FORMAT_BUTTONS` order.
+    pub(super) fn submenu_definitions() -> [SubmenuDef; 6] {
+        [
+            ("menu.insert_history", INSERT_HISTORY),
+            ("menu.insert_text", INSERT_TEXT),
+            ("menu.insert_headings", INSERT_HEADINGS),
+            ("menu.insert_lists", INSERT_LISTS),
+            ("menu.insert_blocks", INSERT_BLOCKS),
+            ("menu.insert_table", INSERT_TABLE),
+        ]
+    }
+
+    /// Every row of every menu and submenu, in draw order: one list for `menu_action`, the command
+    /// registry and the tests, so a leaf cannot exist without a handler.
+    pub(super) fn menu_rows() -> impl Iterator<Item = &'static MenuRow> {
+        Self::menu_definitions()
+            .into_iter()
+            .flat_map(|(_, _, rows)| rows.iter())
+            .chain(
+                Self::submenu_definitions()
+                    .into_iter()
+                    .flat_map(|(_, rows)| rows.iter()),
+            )
+    }
+
+    /// Open or close a submenu under its parent row. Opening one closes the other; choosing a leaf
+    /// closes the whole menu.
+    pub(super) fn toggle_submenu(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        self.open_submenu = (self.open_submenu != Some(id)).then_some(id);
+        cx.notify();
+    }
+
     /// The rows a separator follows (MENU-1, plan §4.6). Separators are not rows: they have no id,
     /// no action and no command.
     pub(super) fn menu_separator_after(row: &str) -> bool {
         matches!(
             row,
-            "menu.bases"
+            "menu.insert_block"
+                | "menu.bases"
                 | "menu.tags"
                 | "menu.close_split"
                 | "menu.templates"
@@ -162,11 +308,9 @@ impl RootView {
     /// The action behind a menu row id, from the one table the menu bar and the command registry
     /// both read (item 12). `None` for an id that is not a menu row.
     pub(super) fn menu_action(id: &str) -> Option<MenuAction> {
-        Self::menu_definitions()
-            .into_iter()
-            .flat_map(|(_, _, rows)| rows.iter().copied())
+        Self::menu_rows()
             .find(|(row_id, _)| *row_id == id)
-            .map(|(_, action)| action)
+            .map(|(_, action)| *action)
     }
 
     /// The visible menu bar (A2). Only the top-level buttons live here; the dropdown is rendered last by
@@ -198,6 +342,7 @@ impl RootView {
                         } else {
                             Some(menu_id)
                         };
+                        this.open_submenu = None;
                         cx.notify();
                     }),
                     cx,
@@ -466,7 +611,12 @@ impl RootView {
             let label_id = *label_id;
             let a = *action;
             let disabled = picker && !matches!(label_id, "menu.open_vault" | "menu.new_vault");
-            column = column.child(self.menu_row(
+            // MENU-3: a parent row carries a chevron and hangs its submenu beside itself. The
+            // wrapper is relative so the submenu's `left_full` is the row's right edge.
+            let has_children = Self::submenu_definitions()
+                .iter()
+                .any(|(parent, _)| *parent == label_id);
+            let mut row = self.menu_row(
                 format!("menu-item-{index}-{key}"),
                 self.msg(label_id),
                 crate::shortcuts::menu_shortcut(label_id).map(crate::shortcuts::display_key),
@@ -476,16 +626,75 @@ impl RootView {
                 act(move |this, window, cx| {
                     // The catalog id is stable across wording changes; tests assert it.
                     this.log.event("click", &format!("menu item {label_id}"));
+                    if has_children {
+                        // A parent opens its submenu and keeps the menu open.
+                        a(this, window, cx);
+                        return;
+                    }
                     this.open_menu = None;
+                    this.open_submenu = None;
                     a(this, window, cx);
                 }),
                 cx,
-            ));
+            );
+            if has_children {
+                row = row.child(icon_element("chevron-right", p.muted, 12.0));
+            }
+            let mut cell = div().relative().child(row);
+            if has_children && self.open_submenu == Some(label_id) {
+                cell = cell.child(self.submenu_column(label_id, cx));
+            }
+            column = column.child(cell);
             if Self::menu_separator_after(label_id) {
                 column = column.child(self.menu_separator());
             }
         }
         Some(column.into_any_element())
+    }
+
+    /// One open submenu, hung beside its parent row. It reuses the menu row and separator components,
+    /// so a leaf looks and behaves the same as a top-level row.
+    fn submenu_column(&self, parent: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let Some((_, rows)) = Self::submenu_definitions()
+            .into_iter()
+            .find(|(id, _)| *id == parent)
+        else {
+            return div().into_any_element();
+        };
+        let picker = self.picker_active();
+        let mut column = div()
+            .id("menu-submenu")
+            .role(Role::Menu)
+            .absolute()
+            .left_full()
+            .top(px(0.))
+            .min_w(px(220.))
+            .p(px(4.))
+            .flex()
+            .flex_col()
+            .border_1()
+            .border_color(rgb(p.border_strong))
+            .bg(rgb(p.surface));
+        for (key, (label_id, action)) in rows.iter().enumerate() {
+            let label_id = *label_id;
+            let a = *action;
+            column = column.child(self.menu_row(
+                ("menu-submenu-item", key),
+                self.msg(label_id),
+                crate::shortcuts::menu_shortcut(label_id).map(crate::shortcuts::display_key),
+                label_id == "menu.move_to_trash",
+                picker,
+                act(move |this, window, cx| {
+                    this.log.event("click", &format!("menu item {label_id}"));
+                    this.open_menu = None;
+                    this.open_submenu = None;
+                    a(this, window, cx);
+                }),
+                cx,
+            ));
+        }
+        column.into_any_element()
     }
 
     /// The Vault menu's Recent block (D251): a separator, the caption and up to ten recent vaults

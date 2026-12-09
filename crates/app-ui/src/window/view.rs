@@ -264,6 +264,7 @@ impl Render for RootView {
                         cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
                             this.log.event("menu", "outline right-click");
                             this.open_menu = None;
+                            this.open_submenu = None;
                             this.context_menu = Some(ContextMenuState {
                                 x: ev.position.x.into(),
                                 y: ev.position.y.into(),
@@ -460,6 +461,7 @@ impl Render for RootView {
                 {
                     this.context_menu = None;
                     this.open_menu = None;
+                    this.open_submenu = None;
                     this.pdf_tool_menu = None;
                     cx.notify();
                     return;

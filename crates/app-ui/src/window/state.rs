@@ -37,10 +37,15 @@ pub(super) fn example_excalidraw_scene(p: Palette) -> String {
 /// A starter raw draw.io file for the same reason (D163).
 pub(super) const EXAMPLE_DRAWIO: &str = r#"<?xml version="1.0" encoding="UTF-8"?><mxfile host="app.diagrams.net"><diagram name="Page-1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="Start" vertex="1" parent="1"><mxGeometry x="60" y="60" width="120" height="60" as="geometry"/></mxCell><mxCell id="3" value="Finish" vertex="1" parent="1"><mxGeometry x="280" y="60" width="120" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
 
-/// A top-level menu action. Non-capturing functions so the menu table can be shared by the bar and its dropdown.
+/// A menu action. Non-capturing functions so the menu table can be shared by the bar and its dropdown.
 pub(super) type MenuAction = fn(&mut RootView, &mut Window, &mut Context<RootView>);
+/// One menu row: its catalog id and its action.
+pub(super) type MenuRow = (&'static str, MenuAction);
 /// One top-level menu: an id, a label from the catalog, and its rows.
-pub(super) type MenuDef = (MenuId, &'static str, &'static [(&'static str, MenuAction)]);
+pub(super) type MenuDef = (MenuId, &'static str, &'static [MenuRow]);
+/// One submenu (MENU-3): the id of the row that opens it, and its rows. The parent's label lives
+/// once, on its row in `menu_definitions`, so the two cannot disagree.
+pub(super) type SubmenuDef = (&'static str, &'static [MenuRow]);
 
 /// The width of the file tree and the outline together, and the height of the bars above a split: what the centre
 /// column gives up, used to turn a divider drag in pixels into a share of the column (REQ-WIN-5). Approximate: the
@@ -1058,6 +1063,7 @@ pub(super) fn history_read_error(action: &str, error: &WorkspaceError) -> String
 pub(super) enum MenuId {
     File,
     Edit,
+    Insert,
     View,
     Note,
     Vault,
@@ -1175,12 +1181,16 @@ pub(super) fn graph_registry() -> (Box<dyn Registry>, Arc<AtomicUsize>) {
     specs.extend(crate::contract::block_insert_commands());
     // Item 12: the menu rows are commands too. Their ids, labels and handlers come from the one
     // `menu_definitions` table the menu bar draws, so the palette and the menus cannot drift.
+    // MENU-3: submenu rows are rows too; a leaf already registered by the formatting or block
+    // list above keeps its existing spec, so the palette lists each command once.
     let catalog = english_catalog();
-    for (_, _, rows) in RootView::menu_definitions() {
-        for (id, _) in rows {
-            let label = lookup(&catalog, id).unwrap_or(id).to_string();
-            specs.push(command(id, &label, None));
+    let mut seen: HashSet<String> = specs.iter().map(|s| s.id.clone()).collect();
+    for (id, _) in RootView::menu_rows() {
+        if !seen.insert(id.to_string()) {
+            continue;
         }
+        let label = lookup(&catalog, id).unwrap_or(id).to_string();
+        specs.push(command(id, &label, None));
     }
     // D192: the palette offers every button on the row, under the same hover label. The block
     // insert commands above already register their own ids.

@@ -59,6 +59,7 @@ const SCENARIOS: &[&str] = &[
     "menu-rows-final",
     "menu-rows-more",
     "menu-edit-rest",
+    "insert-menu",
     "menu-note-rest",
     "menu-views-rest",
     "mermaid-controls",
@@ -2612,6 +2613,43 @@ fn edit_menu_rest_rows_open_the_rename_bar_and_slash_menu() {
             "opened Slash",
         ],
         &["rename-box.png", "slash-menu.png"],
+    );
+}
+
+/// MENU-3: the Insert menu's six groups are real submenus, and a row in each one runs the same
+/// command as its toolbar button (the `formatting` scenario clicks the other 49).
+#[test]
+fn insert_menu_groups_open_and_run_the_toolbar_commands() {
+    let _turn = take_turn();
+    run_scenario(
+        "insert-menu",
+        &[
+            "menu item menu.insert_history",
+            "menu item format.undo",
+            "menu item menu.insert_text",
+            "menu item format.bold",
+            "menu item menu.insert_headings",
+            "menu item format.paragraph",
+            "menu item menu.insert_lists",
+            "menu item format.bullet",
+            "menu item menu.insert_blocks",
+            "menu item format.fence",
+            "menu item menu.insert_table",
+            "menu item format.table_row_above",
+        ],
+        &[
+            "insert-open.png",
+            "insert-text-open.png",
+            "insert-table-open.png",
+        ],
+    );
+    // The submenu is a second column, so the menu-open frame and the submenu-open frame differ.
+    let out = out_dir().with_file_name("x11-screenshots-insert-menu");
+    let menu = std::fs::read(out.join("insert-open.png")).expect("the Insert menu shot");
+    let text = std::fs::read(out.join("insert-text-open.png")).expect("the Text submenu shot");
+    assert_ne!(
+        menu, text,
+        "opening a submenu must draw a second column beside the parent row"
     );
 }
 
