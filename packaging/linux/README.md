@@ -17,10 +17,7 @@ This directory holds:
 | `flake.nix` | `nix develop` shell and a `nix build .#regolith` package |
 | `check_packages.py` | stdlib-only self-check of these files (no Rust or package tools needed) |
 
-The owner's chosen format is **the tarball** with PDFium bundled (D201, D269). AppImage is retired:
-the owner dropped it after reading what the format actually is, so `appimage.sh` stays in the tree as
-reference only and is not built or shipped. Flatpak is optional in spec 11.2 and is not started — it is
-the format to look at if a single-file or sandboxed bundle is ever wanted.
+**The tarball is the only format shipped for now** (D201, D269), with PDFium bundled. The deb, rpm and Nix files stay as extra recipes and are still checked, but they are not built for a release. AppImage is retired: the owner dropped it after reading what the format actually is, so `appimage.sh` stays in the tree as reference only and is not built or shipped. Flatpak is optional in spec 11.2 and is not started — it is the format to look at if a single-file or sandboxed bundle is ever wanted.
 
 ## Prerequisites
 
@@ -156,9 +153,7 @@ uses `AppRun`, and Nix uses the environment variable, so each reaches the bundle
 changing system library paths. The `../lib` entry supports a package that keeps the library one level above the
 binary.
 
-The shipped distribution format is **the tarball**, with PDFium bundled (D201, D269); the deb, rpm and Nix files
-stay as additional formats, and AppImage is retired. `tarball.sh` puts `libpdfium.so` next to the binary, which
-is where the loader looks, and copies `PDFIUM-LICENSE.txt`; it refuses to run without the library.
+The shipped distribution format is **the tarball**, with PDFium bundled (D201, D269). The deb, rpm and Nix files stay as extra recipes that are not built for a release, and AppImage is retired. `tarball.sh` puts `libpdfium.so` next to the binary, which is where the loader looks, and copies `PDFIUM-LICENSE.txt`; it refuses to run without the library.
 
 ## What is verified, and what is not
 

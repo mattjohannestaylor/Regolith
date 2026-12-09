@@ -17,7 +17,7 @@ fixtures/                    test inputs; f6-roundtrip/ is the committed corpus
 docs/                        bakeoff/ evidence/ user/ contributor/
 scripts/                     check_arch.py, check-licenses.sh, x11_capture.py, gen_icons.py, gen_notices.py
 assets/icon/                 regolith.svg, the logo: a boot print in lunar soil
-packaging/linux/             desktop entry, deb/rpm/AppImage/Nix recipes and their checker
+packaging/linux/             desktop entry, the tarball recipe, extra deb/rpm/Nix files and their checker
 .github/workflows/ci.yml     CI: formatting, clippy, tests, arch/licence and packaging checks
 ```
 
