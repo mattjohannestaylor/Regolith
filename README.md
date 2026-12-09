@@ -2,11 +2,10 @@
 
 ## DONT FUCKING TOUCH THIS DOCUMENT WITHOUT MY EXPLICITE APPROVAL
 
-A native, local-first markdown vault in Rust, inspired by Obsidian. Plain `.md` files in a folder,
-live-preview editing, links, tasks, search, git-backed history, PDFs and images. No web view.
-Terminal-inspired look, vector-only interface.
+A native, local-first markdown vault in Rust, inspired by Obsidian. Plain `.md` files in a folder, live-preview editing, links, tasks, search, git-backed history, PDFs and images. No web view. Terminal-inspired look, vector-only interface.
 
 ## Layout
+
 ```
 ARCHITECTURE_AND_DESIGN.md   the specification
 CHANGELOG.md                 release notes with decisions attached to each change
@@ -23,7 +22,9 @@ packaging/linux/             desktop entry, deb/rpm/AppImage/Nix recipes and the
 ```
 
 ## Build
+
 Needs Rust 1.94 or newer (`rust-version` in `Cargo.toml`; developed with 1.100).
+
 ```
 cargo build --release --bin regolith
 cargo check --workspace --all-features
@@ -33,28 +34,23 @@ scripts/check-licenses.sh
 python3 packaging/linux/check_packages.py
 ```
 
-The full logged check block (keeps its output in `Logs/`) is in `AGENTS.md`. `cargo xtask logged`
-records each command with the toolchain, tree and exit code. `scripts/test_summary.py` separates
-the deliberately failing acceptance stubs from real failures and build errors.
+The full logged check block (keeps its output in `Logs/`) is in `AGENTS.md`. `cargo xtask logged` records each command with the toolchain, tree and exit code. `scripts/test_summary.py` separates the deliberately failing acceptance stubs from real failures and build errors.
 
 ## Release gate
-One command, from the repository root, runs the whole matrix — the headless checks, a window build and
-the real-window XTEST and Wayland suites — and keeps its logs in `Logs/<run>/`:
+
+One command, from the repository root, runs the whole matrix — the headless checks, a window build and the real-window XTEST and Wayland suites — and keeps its logs in `Logs/<run>/`:
+
 ```
 cargo xtask logged cargo xtask verify
 ```
-`verify` writes `verification.md` and `verification.json` and exits 0 only when there are no real failures
-and no blocked layer. `cargo xtask verify --list` prints the steps this checkout would run; `--headless`
-skips the window and reports the run INCOMPLETE, so it is not a validated app; `--release` additionally
-demands a clean tree and no remaining stubs.
+`verify` writes `verification.md` and `verification.json` and exits 0 only when there are no real failures and no blocked layer. `cargo xtask verify --list` prints the steps this checkout would run; `--headless` skips the window and reports the run INCOMPLETE, so it is not a validated app; `--release` additionally demands a clean tree and no remaining stubs.
 
-The PDF backend is found without a flag: `REGOLITH_PDFIUM`, then `libpdfium.so` in the repository root,
-`target/debug/` or `../tmp/lib/`. Somewhere else, add `--pdfium /path/to/libpdfium.so`; without it that
-layer is reported blocked and the run fails, it is not skipped. The window layers need sway, `xdotool`,
-`grim`, `wtype` and ImageMagick — the commands that install them are in `AGENTS.md`.
+The PDF backend is found without a flag: `REGOLITH_PDFIUM`, then `libpdfium.so` in the repository root, `target/debug/` or `../tmp/lib/`. Somewhere else, add `--pdfium /path/to/libpdfium.so`; without it that layer is reported blocked and the run fails, it is not skipped. The window layers need sway, `xdotool`, `grim`, `wtype` and ImageMagick — the commands that install them are in `AGENTS.md`.
 
 ## Running the window
+
 The window needs a vault directory and PDFium for PDF pages:
+
 ```
 export REGOLITH_PDFIUM=/path/to/libpdfium.so
 cargo run --bin regolith -- /path/to/your/vault
@@ -64,20 +60,13 @@ target/release/regolith /path/to/your/vault
 See `docs/user/` for the editor, blocks, panels and keyboard shortcuts.
 
 ## Seeing the real window in CI/headless environments
-`docs/contributor/` describes both harnesses. In short: the Wayland harness (`wayland_capture`)
-draws in a headless sway session; the XTEST harness (`x11_capture.py`, D138) adds pointer input via
-Xwayland and is the one that produces the clickable-evidence PNGs under `Logs/`. Neither weakens a
-test; both are opt-in features so the normal workspace suite stays headless.
+
+`docs/contributor/` describes both harnesses. In short: the Wayland harness (`wayland_capture`) draws in a headless sway session; the XTEST harness (`x11_capture.py`, D138) adds pointer input via Xwayland and is the one that produces the clickable-evidence PNGs under `Logs/`. Neither weakens a test; both are opt-in features so the normal workspace suite stays headless.
 
 ## Acceptance tests
-Acceptance tests are named `req_<area>_<n>_<what>` in `crates/<crate>/tests/`. A small set of
-`acceptance_pending.rs` stubs still fail on purpose because their interface (a real OCR engine,
-cross-platform path tests, measured performance budgets) is not yet present; they are named in
-`docs/contributor/feature_inventory.md` and in the test files themselves. They are never weakened or
-ignored to make a run green. When a contract lands, the real test
-is written in `acceptance.rs` and the stub is deleted.
+
+Acceptance tests are named `req_<area>_<n>_<what>` in `crates/<crate>/tests/`. A small set of `acceptance_pending.rs` stubs still fail on purpose because their interface (a real OCR engine, cross-platform path tests, measured performance budgets) is not yet present; they are named in `docs/contributor/feature_inventory.md` and in the test files themselves. They are never weakened or ignored to make a run green. When a contract lands, the real test is written in `acceptance.rs` and the stub is deleted.
 
 ## Licences
-Every crate is GPL-3.0-or-later. Forked MIT code keeps its notices in
-`crates/editor-engine/licenses/`. PDFium is BSD-3-Clause/Apache-2.0; its licence text is in
-`fixtures/pdf-corpus/PDFIUM-LICENSE.txt` and is shipped with the Linux packages.
+
+Every crate is GPL-3.0-or-later. Forked MIT code keeps its notices in `crates/editor-engine/licenses/`. PDFium is BSD-3-Clause/Apache-2.0; its licence text is in `fixtures/pdf-corpus/PDFIUM-LICENSE.txt` and is shipped with the Linux packages.
