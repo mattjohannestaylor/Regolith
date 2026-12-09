@@ -149,7 +149,7 @@ impl VaultImpl {
                 } else {
                     format!("{dir}/{}", entry.name)
                 };
-                if (dir.is_empty() && entry.name == ".regolith") || self.ignored(&rel) {
+                if self.ignored(&rel) {
                     continue;
                 }
                 if VaultPath::new(&rel).is_err() {

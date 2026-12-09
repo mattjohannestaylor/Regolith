@@ -131,9 +131,6 @@ fn walk(root: &Path) -> Vec<(String, u64, i128)> {
         };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if dir.is_empty() && name == ".regolith" {
-                continue;
-            }
             let rel = if dir.is_empty() {
                 name
             } else {

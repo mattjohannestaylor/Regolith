@@ -122,8 +122,7 @@ pub enum VaultError {
 /// Vault settings that change what the vault sees (REQ-VLT-9).
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct VaultOptions {
-    /// Extra ignore globs on top of the defaults (`.git`, `.obsidian`, `.regolith/cache`,
-    /// `node_modules`, OS junk).
+    /// Extra ignore globs on top of the defaults (any dot component, `node_modules`, OS junk).
     pub ignore_globs: Vec<String>,
 }
 

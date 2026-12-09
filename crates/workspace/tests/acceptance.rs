@@ -176,6 +176,10 @@ fn req_vlt_10_pump_paths_applies_external_changes_without_a_full_scan() {
     let count = sess(&mut *e.ws, sid).pump_paths(&[
         ("two.md".to_string(), false),
         (".git/config".to_string(), false),
+        // TREE-1: the app writes `.regolith/state.toml` while it runs, and a live event has no
+        // walker to skip the folder. It must be ignored here too, or the folder enters the tree.
+        (".regolith/state.toml".to_string(), false),
+        (".hidden-folder/b.md".to_string(), false),
     ]);
     assert_eq!(count, 1, "ignored paths are not published");
     let session = sess(&mut *e.ws, sid);
@@ -197,6 +201,12 @@ fn req_vlt_10_pump_paths_applies_external_changes_without_a_full_scan() {
             .iter()
             .any(|(_, ev)| *ev == SessionEvent::FileChanged(vp(".git/config"))),
         "the vault's ignored paths stay out of the event stream"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|(_, ev)| *ev == SessionEvent::FileChanged(vp(".regolith/state.toml"))),
+        "a live event in a dot-folder is ignored like the walker ignores it"
     );
     // The 30 s safety poll may repeat the event (the vault's own snapshot is older), but it must
     // not change the index or duplicate a note.

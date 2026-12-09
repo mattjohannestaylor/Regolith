@@ -548,6 +548,41 @@ fn req_vlt_9_default_ignores_and_user_globs() {
 }
 
 #[test]
+fn req_vlt_9_every_dot_folder_is_hidden_at_any_depth() {
+    let (_dir, vault) = vault_with(&[
+        (".regolith/state.toml", "x\n"),
+        (".github/workflows/ci.yml", "x\n"),
+        (".hidden-folder/b.md", "# B\n"),
+        ("notes/.private/c.md", "# C\n"),
+        ("visible/.secret/d.md", "# D\n"),
+        (".draft.md", "# draft\n"),
+        ("notes/e.md", "# E\n"),
+    ]);
+    let listed = paths(&vault.list().expect("list"));
+    for visible in ["notes", "notes/e.md"] {
+        assert!(
+            listed.contains(&visible.to_string()),
+            "{visible} should be listed: {listed:?}"
+        );
+    }
+    for hidden in [
+        ".regolith",
+        ".regolith/state.toml",
+        ".github",
+        ".hidden-folder/b.md",
+        "notes/.private",
+        "visible/.secret",
+        ".draft.md",
+    ] {
+        assert!(
+            !listed.contains(&hidden.to_string()),
+            "{hidden} should be hidden: {listed:?}"
+        );
+        assert!(vault.is_ignored(&vp(hidden)), "{hidden}");
+    }
+}
+
+#[test]
 fn req_vlt_ignore_1_regolithignore_hides_matching_paths() {
     let (dir, mut vault) = vault_with(&[
         (".regolithignore", "build/**\n*.tmp.md\n"),

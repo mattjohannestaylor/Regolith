@@ -4448,8 +4448,8 @@ impl RootView {
                         continue;
                     };
                     let relative = relative.to_string_lossy().replace('\\', "/");
-                    // The app's own folder, and anything in it, is never vault content: an event
-                    // for the folder itself used to add `.regolith` to the tree.
+                    // The app's own folder is filtered early because it writes the most events;
+                    // `default_ignored` hides every dot path from the index as well.
                     if relative.is_empty()
                         || relative == ".regolith"
                         || relative.starts_with(".regolith/")

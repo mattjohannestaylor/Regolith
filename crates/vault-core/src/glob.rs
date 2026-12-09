@@ -1,27 +1,21 @@
 //! Ignore rules (REQ-VLT-9): built-in defaults and user globs.
 
-/// Whether a file name is a leftover of the atomic-save protocol (`.<name>.regolith-tmp-<id>`).
-pub(crate) fn is_temp_name(name: &str) -> bool {
-    name.starts_with('.') && name.contains(".regolith-tmp-")
-}
-
 /// The built-in ignore rules, for a `/`-separated relative path.
+///
+/// A component that starts with a dot is ignored at any depth (TREE-1): `.regolith/` is the app's
+/// own folder, `.git/` and `.obsidian/` belong to other tools, and the rest are the machine's or
+/// another tool's business. Hiding it here and not only in the walks matters because a live file
+/// event reaches the index through [`path_is_ignored`](crate::path_is_ignored) with no walker to
+/// skip it: the app writing `.regolith/state.toml` while it runs used to put that folder in the
+/// tree. The atomic-save leftovers (`.<name>.regolith-tmp-<id>`) start with a dot too, so they
+/// need no separate rule.
 pub fn default_ignored(path: &str) -> bool {
     let comps: Vec<&str> = path.split('/').collect();
-    for (i, comp) in comps.iter().enumerate() {
-        if matches!(
-            *comp,
-            ".git" | ".obsidian" | "node_modules" | ".DS_Store" | "Thumbs.db" | "desktop.ini"
-        ) {
+    for comp in comps {
+        if comp.starts_with('.') {
             return true;
         }
-        if is_temp_name(comp) {
-            return true;
-        }
-        if *comp == ".regolith"
-            && let Some(next) = comps.get(i + 1)
-            && matches!(*next, "cache" | "recovery" | "snapshots")
-        {
+        if matches!(comp, "node_modules" | "Thumbs.db" | "desktop.ini") {
             return true;
         }
     }
@@ -128,7 +122,12 @@ mod tests {
         assert!(default_ignored(".git/config"));
         assert!(default_ignored(".regolith/cache/index.db"));
         assert!(default_ignored("sub/.b.md.regolith-tmp-123-4"));
-        assert!(!default_ignored(".regolith/config.toml"));
+        // TREE-1: every dot component, not only the three names the walks used to single out.
+        assert!(default_ignored(".regolith/config.toml"));
+        assert!(default_ignored("notes/.regolith/state.toml"));
+        assert!(default_ignored(".github/workflows/x.yml"));
+        assert!(default_ignored(".draft.md"));
         assert!(!default_ignored("a.md"));
+        assert!(!default_ignored("notes/b.md"));
     }
 }
