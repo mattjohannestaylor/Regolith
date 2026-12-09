@@ -26,34 +26,66 @@ pub fn local_vault_root(root: &Path) -> Result<PathBuf, WorkspaceError> {
         .map_err(|error| WorkspaceError::InvalidSetting(error.to_string()))
 }
 
-/// What a launch argument names (D250): the vault folder, and the note to focus when the argument
-/// was a file. Locality is checked on the argument before any filesystem access (REQ-OFF-1); the
-/// caller still validates the returned folder with [`local_vault_root`].
-pub fn launch_target(
-    arg: &Path,
-    home: Option<&Path>,
-) -> Result<(PathBuf, Option<PathBuf>), WorkspaceError> {
+/// What a launch argument names (D250, D279): a vault and the note to focus, or one Markdown file
+/// outside every vault, which becomes a loose tab in the running window (REQ-WIN-12).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LaunchTarget {
+    /// A folder, or a file holding a `.regolith/`/`.obsidian/` marker above it: the vault root,
+    /// and the note a file argument named.
+    Vault {
+        /// The vault folder.
+        root: PathBuf,
+        /// The note to focus, when the argument was a file.
+        note: Option<PathBuf>,
+    },
+    /// A Markdown file with no vault marker above it (REQ-WIN-12). It opens as its own editable
+    /// tab; no session, recent entry or `.regolith` folder is made for it.
+    LooseFile(PathBuf),
+}
+
+/// What a launch argument names (D250): a vault folder, a note inside a marker vault, or a loose
+/// Markdown file. Locality is checked on the argument before any filesystem access (REQ-OFF-1); the
+/// caller still validates a vault root with [`local_vault_root`].
+pub fn launch_target(arg: &Path, home: Option<&Path>) -> Result<LaunchTarget, WorkspaceError> {
     let anchored = local_vault_root(arg)?;
-    if anchored.is_file() {
-        let note = regolith_markdown_vault_core::canonical_path(&anchored).unwrap_or(anchored);
-        let vault = vault_for_file(&note, home);
-        Ok((vault, Some(note)))
-    } else {
-        Ok((anchored, None))
+    if !anchored.is_file() {
+        return Ok(LaunchTarget::Vault {
+            root: anchored,
+            note: None,
+        });
+    }
+    let note = regolith_markdown_vault_core::canonical_path(&anchored).unwrap_or(anchored);
+    let is_markdown = note
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"));
+    match vault_marker_for_file(&note, home) {
+        Some(root) => Ok(LaunchTarget::Vault {
+            root,
+            note: Some(note),
+        }),
+        // A loose tab is a Markdown editor, so only a Markdown file can be one. Other files keep
+        // today's parent-folder vault, where they open in their own attachment tab.
+        None if is_markdown => Ok(LaunchTarget::LooseFile(note)),
+        None => Ok(LaunchTarget::Vault {
+            root: note
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| note.clone()),
+            note: Some(note),
+        }),
     }
 }
 
-/// The vault a note file belongs to (D250, VAULT-6): walking up from the file's folder, the first
-/// folder holding `.regolith/` or `.obsidian/`, else the file's own folder. Only folders strictly
-/// below `home` are tried, so a marker in the home folder (or above it) never turns the whole home
-/// into a vault; for a file outside `home` the walk stops before the filesystem root.
-pub fn vault_for_file(file: &Path, home: Option<&Path>) -> PathBuf {
-    let parent = file
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| file.to_path_buf());
+/// The vault marker above a note file (D250, VAULT-6): walking up from the file's folder, the
+/// first folder holding `.regolith/` or `.obsidian/`. Only folders strictly below `home` are tried,
+/// so a marker in the home folder (or above it) never turns the whole home into a vault; for a file
+/// outside `home` the walk stops before the filesystem root. `None` means the file is loose and no
+/// folder above it is a vault (REQ-WIN-12).
+pub fn vault_marker_for_file(file: &Path, home: Option<&Path>) -> Option<PathBuf> {
+    let parent = file.parent()?;
     let below_home = home.filter(|h| parent.starts_with(h));
-    let mut dir = Some(parent.as_path());
+    let mut dir = Some(parent);
     while let Some(d) = dir {
         match below_home {
             Some(h) if d == h || !d.starts_with(h) => break,
@@ -61,11 +93,11 @@ pub fn vault_for_file(file: &Path, home: Option<&Path>) -> PathBuf {
             _ => {}
         }
         if d.join(".regolith").is_dir() || d.join(".obsidian").is_dir() {
-            return d.to_path_buf();
+            return Some(d.to_path_buf());
         }
         dir = d.parent();
     }
-    parent
+    None
 }
 
 /// Acquire the primary instance or forward this launch to it.

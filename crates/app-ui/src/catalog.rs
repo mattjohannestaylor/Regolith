@@ -393,6 +393,10 @@ const MESSAGES: &[(&str, &str)] = &[
         "status.not_utf8",
         "{name} is not valid UTF-8 text, so it is not opened",
     ),
+    (
+        "status.loose_failed",
+        "{name} could not be opened: {reason}",
+    ),
     ("status.opened", "Opened {name}"),
     ("status.log", "Log: {path}"),
     ("status.ready", "Ready"),

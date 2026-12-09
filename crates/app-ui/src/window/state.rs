@@ -67,6 +67,9 @@ pub struct LaunchOptions {
     /// A note to make the active tab once the vault is open (D250): an absolute path, normally inside
     /// the vault. A note outside the vault is logged as an error and ignored.
     pub open_note: Option<PathBuf>,
+    /// Further notes a multi-file launch named, in argument order (D279): each opens in its own tab
+    /// after `open_note`, so `%F` gives one tab per file.
+    pub open_notes: Vec<PathBuf>,
     /// Kept for the launch flags: D213 makes every run dark, so this is always true in practice.
     pub dark: bool,
     /// `--dark` was given on the command line: accepted as a no-op now that D213 makes the app dark only.
@@ -931,6 +934,20 @@ pub(super) struct ForeignNoteState {
     pub(super) text: String,
 }
 
+/// An editable Markdown file opened outside every vault (D279, REQ-WIN-12). The window owns it: a
+/// `TextBuffer` keeps the byte framing (BOM and line breaks) so a save writes exactly what the editor
+/// shows, and the file's bytes as last read or written let a save refuse when the file changed on disk.
+pub(super) struct LooseState {
+    /// The absolute path of the file.
+    pub(super) path: PathBuf,
+    /// The document: text, line breaks, BOM and the dirty flag.
+    pub(super) buffer: Box<dyn regolith_markdown_text_buffer::TextBuffer>,
+    /// Offsets between the editor's `\n` text and the buffer's text (REQ-BUF-2).
+    pub(super) map: CrMap,
+    /// The file's bytes when it was last read or written, the base for the external-change check.
+    pub(super) base: Vec<u8>,
+}
+
 /// What a toolbar button does (item 18).
 #[derive(Clone, Copy)]
 pub(super) enum ImageAction {
@@ -1130,6 +1147,9 @@ pub(super) enum TabView {
     Ocr,
     /// A read-only note reached through an ordinary link to a Markdown file on disk (D172).
     CrossVault,
+    /// An editable Markdown file outside every vault (D279, REQ-WIN-12). It has no document, no
+    /// session and no layout entry; the window's `LooseState` owns its text and save.
+    Loose,
     /// The native visual Mermaid editor (D164).
     MermaidEditor,
     /// An Excalidraw scene viewed natively (D161, D165).
@@ -1212,6 +1232,8 @@ pub(super) struct NoteTab {
     pub(super) panel: Option<PanelState>,
     /// This tab's read-only cross-vault note, while another tab is active (D172, D180 audit).
     pub(super) foreign: Option<ForeignNoteState>,
+    /// This tab's editable loose file, while another tab is active (D279, REQ-WIN-12).
+    pub(super) loose: Option<LooseState>,
     /// What this tab shows (A1).
     pub(super) view: TabView,
     /// This tab's folded outline entries, while another tab is active (the active tab's is `RootView::collapsed`).

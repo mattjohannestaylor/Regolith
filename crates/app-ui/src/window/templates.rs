@@ -43,6 +43,7 @@ impl RootView {
             diagram: None,
             panel: None,
             foreign: None,
+            loose: None,
             view: TabView::Templates,
             collapsed: BTreeSet::new(),
         });

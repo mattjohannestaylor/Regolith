@@ -1,8 +1,9 @@
-//! D250 / VAULT-6: a file argument opens the vault that holds it and focuses the file.
+//! D250 / VAULT-6 / D279 / REQ-WIN-12: a file argument inside a marker vault opens that vault and
+//! focuses the file; a Markdown file with no marker above it is a loose file.
 
 use std::path::{Path, PathBuf};
 
-use regolith_markdown_app::{launch_target, vault_for_file};
+use regolith_markdown_app::{LaunchTarget, launch_target, vault_marker_for_file};
 use regolith_markdown_testkit::tempdir::TempDir;
 
 fn canonical(p: &Path) -> PathBuf {
@@ -18,12 +19,17 @@ fn req_vault_file_1_a_marker_folder_above_the_file_is_the_vault() {
     let home_path = canonical(home.path());
     let file = home_path.join("notes/projects/a/x.md");
     assert_eq!(
-        vault_for_file(&file, Some(&home_path)),
-        home_path.join("notes")
+        vault_marker_for_file(&file, Some(&home_path)),
+        Some(home_path.join("notes"))
     );
-    let (vault, note) = launch_target(&file, Some(&home_path)).expect("a local file");
-    assert_eq!(vault, home_path.join("notes"));
-    assert_eq!(note, Some(file));
+    let target = launch_target(&file, Some(&home_path)).expect("a local file");
+    assert_eq!(
+        target,
+        LaunchTarget::Vault {
+            root: home_path.join("notes"),
+            note: Some(file)
+        }
+    );
 }
 
 #[test]
@@ -34,33 +40,41 @@ fn req_vault_file_2_an_obsidian_marker_counts_too() {
     home.write("vault/sub/n.md", b"n\n").expect("note");
     let home_path = canonical(home.path());
     assert_eq!(
-        vault_for_file(&home_path.join("vault/sub/n.md"), Some(&home_path)),
-        home_path.join("vault")
+        vault_marker_for_file(&home_path.join("vault/sub/n.md"), Some(&home_path)),
+        Some(home_path.join("vault"))
     );
 }
 
 #[test]
-fn req_vault_file_3_without_a_marker_the_parent_folder_is_the_vault() {
+fn req_vault_file_3_a_markdown_file_with_no_marker_is_a_loose_file() {
     let home = TempDir::new("file-arg-plain").expect("temp dir");
     home.write("docs/plain/n.md", b"n\n").expect("note");
     let home_path = canonical(home.path());
+    let file = home_path.join("docs/plain/n.md");
+    assert_eq!(vault_marker_for_file(&file, Some(&home_path)), None);
     assert_eq!(
-        vault_for_file(&home_path.join("docs/plain/n.md"), Some(&home_path)),
-        home_path.join("docs/plain")
+        launch_target(&file, Some(&home_path)).expect("a local file"),
+        LaunchTarget::LooseFile(file),
+        "no marker means no vault: the file is a loose tab (REQ-WIN-12)"
     );
 }
 
 #[test]
-fn req_vault_file_4_the_home_folder_is_never_chosen_by_a_marker() {
+fn req_vault_file_4_a_marker_in_home_does_not_make_a_vault() {
     let home = TempDir::new("file-arg-home-marker").expect("temp dir");
     home.write(".regolith/state.toml", b"")
         .expect("a marker in home itself");
     home.write("Documents/n.md", b"n\n").expect("note");
     let home_path = canonical(home.path());
+    let file = home_path.join("Documents/n.md");
     assert_eq!(
-        vault_for_file(&home_path.join("Documents/n.md"), Some(&home_path)),
-        home_path.join("Documents"),
+        vault_marker_for_file(&file, Some(&home_path)),
+        None,
         "a marker in $HOME must not make $HOME the vault"
+    );
+    assert_eq!(
+        launch_target(&file, Some(&home_path)).expect("a local file"),
+        LaunchTarget::LooseFile(file)
     );
 }
 
@@ -68,8 +82,32 @@ fn req_vault_file_4_the_home_folder_is_never_chosen_by_a_marker() {
 fn req_vault_file_5_a_folder_argument_is_the_vault_itself() {
     let dir = TempDir::new("file-arg-folder").expect("temp dir");
     dir.write("a.md", b"a\n").expect("note");
-    let (vault, note) = launch_target(dir.path(), None).expect("a local folder");
-    assert_eq!(canonical(&vault), canonical(dir.path()));
-    assert_eq!(note, None);
+    let target = launch_target(dir.path(), None).expect("a local folder");
+    assert_eq!(
+        target,
+        LaunchTarget::Vault {
+            root: canonical(dir.path()),
+            note: None
+        }
+    );
     assert!(launch_target(Path::new("//server/share/n.md"), None).is_err());
+}
+
+#[test]
+fn req_vault_file_6_a_file_inside_a_marker_vault_is_still_a_vault_note() {
+    // A vault opened by folder has no marker in the folder in some setups, but a marker above the
+    // file always wins: the file is a vault note, never a loose tab.
+    let home = TempDir::new("file-arg-deep").expect("temp dir");
+    home.write("vault/.regolith/state.toml", b"")
+        .expect("marker");
+    home.write("vault/deep/dir/n.md", b"n\n").expect("note");
+    let home_path = canonical(home.path());
+    let file = home_path.join("vault/deep/dir/n.md");
+    assert_eq!(
+        launch_target(&file, Some(&home_path)).expect("a local file"),
+        LaunchTarget::Vault {
+            root: home_path.join("vault"),
+            note: Some(file)
+        }
+    );
 }

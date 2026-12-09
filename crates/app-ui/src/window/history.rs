@@ -61,6 +61,7 @@ impl RootView {
             diagram: None,
             panel: None,
             foreign: None,
+            loose: None,
             view: TabView::History,
             collapsed: BTreeSet::new(),
         });
@@ -646,6 +647,7 @@ impl RootView {
             diagram: None,
             panel: None,
             foreign: None,
+            loose: None,
             view: TabView::Trash,
             collapsed: BTreeSet::new(),
         });

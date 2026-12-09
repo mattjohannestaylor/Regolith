@@ -26,6 +26,7 @@ impl RootView {
             diagram: None,
             panel: None,
             foreign: None,
+            loose: None,
             view: TabView::CrossVault,
             collapsed: BTreeSet::new(),
         });
@@ -120,6 +121,7 @@ impl RootView {
                 diagram: None,
                 panel: None,
                 foreign: None,
+                loose: None,
                 view: TabView::Ocr,
                 collapsed: BTreeSet::new(),
             });
@@ -267,6 +269,7 @@ impl RootView {
             diagram: None,
             panel: None,
             foreign: None,
+            loose: None,
             view: TabView::ImageEditor,
             collapsed: BTreeSet::new(),
         });

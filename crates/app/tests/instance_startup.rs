@@ -30,6 +30,8 @@ fn req_win_4_ipc_errors_never_start_a_second_primary() {
             vault: None,
             new_window: false,
             note: None,
+            loose: false,
+            files: Vec::new(),
         },
         |_| {
             starts.fetch_add(1, Ordering::SeqCst);

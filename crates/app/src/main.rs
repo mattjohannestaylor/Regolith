@@ -38,8 +38,9 @@ fn main() -> ExitCode {
         println!("Regolith {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
-    // `regolith [FOLDER] [--dark] [--log-dir DIR]`
-    let mut root: Option<PathBuf> = None;
+    // `regolith [FOLDER|FILE...] [--dark] [--log-dir DIR]`. `%F` in the desktop entry passes every
+    // selected file, so positionals are collected rather than only the first (D279).
+    let mut positionals: Vec<PathBuf> = Vec::new();
     let mut dark = false;
     let mut log_dir: Option<PathBuf> = None;
     let mut new_window = false;
@@ -49,32 +50,39 @@ fn main() -> ExitCode {
             "--dark" => dark = true,
             "--new-window" => new_window = true,
             "--log-dir" => log_dir = rest.next().map(PathBuf::from),
-            other if !other.starts_with("--") && root.is_none() => {
-                root = Some(PathBuf::from(other))
-            }
+            other if !other.starts_with("--") => positionals.push(PathBuf::from(other)),
             _ => {}
         }
     }
     // D250: no argument means no root here; the window reopens the newest recent vault or shows the
-    // picker. A file argument names its vault and the note to focus.
+    // picker. A file argument names its vault and the note to focus. A file with no vault marker is a
+    // loose file (D279, REQ-WIN-12): open in the running window, not as a new vault.
     let home = std::env::var_os("HOME")
         .filter(|h| !h.is_empty())
         .map(PathBuf::from)
         .and_then(|h| regolith_markdown_vault_core::canonical_path(&h).ok());
     let mut note: Option<PathBuf> = None;
-    let root: Option<PathBuf> = match root {
+    let mut loose = false;
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut root: Option<PathBuf> = match positionals.split_first() {
         None => None,
-        Some(arg) => match regolith_markdown_app::launch_target(&arg, home.as_deref()) {
-            Ok((root, file)) => {
+        Some((arg, rest)) => match regolith_markdown_app::launch_target(arg, home.as_deref()) {
+            Ok(regolith_markdown_app::LaunchTarget::Vault { root, note: file }) => {
                 note = file;
-                let root = match regolith_markdown_app::local_vault_root(&root) {
-                    Ok(root) => root,
+                files = rest.to_vec();
+                match regolith_markdown_app::local_vault_root(&root) {
+                    Ok(root) => Some(root),
                     Err(error) => {
                         eprintln!("regolith: refusing a non-local vault root ({error:?})");
                         return ExitCode::FAILURE;
                     }
-                };
-                Some(root)
+                }
+            }
+            Ok(regolith_markdown_app::LaunchTarget::LooseFile(file)) => {
+                loose = true;
+                files.push(file);
+                files.extend(rest.iter().cloned());
+                None
             }
             Err(error) => {
                 eprintln!("regolith: refusing a non-local vault root ({error:?})");
@@ -121,13 +129,34 @@ fn main() -> ExitCode {
             vault,
             new_window,
             note: note.clone(),
+            loose,
+            files: files.clone(),
         };
         start_instance(&options, &request, |primary| instance = primary)
     };
     #[cfg(feature = "window")]
     match handoff {
         Ok(false) => return ExitCode::SUCCESS,
-        Ok(true) => {}
+        Ok(true) => {
+            // D279: with no instance running, a loose file keeps today's behaviour — its parent
+            // folder becomes the vault and the note opens there. A loose tab needs a running window;
+            // making the picker non-exclusive is a follow-up.
+            if loose && !files.is_empty() {
+                let first = files.remove(0);
+                note = Some(first.clone());
+                let parent = first
+                    .parent()
+                    .map(std::path::Path::to_path_buf)
+                    .unwrap_or_else(|| first.clone());
+                root = match regolith_markdown_app::local_vault_root(&parent) {
+                    Ok(root) => Some(root),
+                    Err(error) => {
+                        eprintln!("regolith: refusing a non-local vault root ({error:?})");
+                        return ExitCode::FAILURE;
+                    }
+                };
+            }
+        }
         Err(error) => {
             eprintln!(
                 "regolith: single-instance handoff unavailable ({error:?}); refusing to start a second instance"
@@ -143,6 +172,7 @@ fn main() -> ExitCode {
         regolith_markdown_app_ui::LaunchOptions {
             vault_root: root,
             open_note: note,
+            open_notes: files,
             dark,
             force_dark: dark,
             theme_override: None,

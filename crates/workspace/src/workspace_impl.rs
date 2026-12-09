@@ -363,6 +363,14 @@ impl Workspace for WorkspaceImpl {
     }
 
     fn handle_launch(&mut self, request: &LaunchRequest) -> Result<LaunchOutcome, WorkspaceError> {
+        // D279 / REQ-WIN-12: a loose file has no vault. Creating one would make a session, a watcher,
+        // an index and a `.regolith` folder for it, so the workspace refuses and the window opens
+        // the tab itself before it ever reaches here.
+        if request.loose {
+            return Err(WorkspaceError::InvalidSetting(
+                "a loose file has no vault; open it as a tab in the running window".to_string(),
+            ));
+        }
         let root = match &request.vault {
             Some(p) => p.clone(),
             None => self

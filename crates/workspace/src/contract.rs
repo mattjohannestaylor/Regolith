@@ -211,6 +211,15 @@ pub struct LaunchRequest {
     /// A note to make the active tab once the vault is showing (D250): the file a launch named, as an
     /// absolute path. `None` when the launch named a folder or nothing.
     pub note: Option<PathBuf>,
+    /// The launch named loose files and no vault (D279): the files are Markdown files with no
+    /// `.regolith/`/`.obsidian/` marker above them, and the running window opens one editable tab per
+    /// file (REQ-WIN-12). The workspace must refuse this; no session, recent entry or `.regolith`
+    /// folder is ever made for a loose file.
+    pub loose: bool,
+    /// The files a positional argument list named, in argument order (D279). For a loose launch this
+    /// is every file to open and the first is focused. For a vault launch they are further notes to
+    /// open after [`LaunchRequest::note`], so `%F` opens one tab per file either way.
+    pub files: Vec<PathBuf>,
 }
 
 /// One entry of the recent-vault list (D251): the canonical root and when it was last opened.

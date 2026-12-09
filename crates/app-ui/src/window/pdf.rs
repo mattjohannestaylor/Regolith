@@ -169,6 +169,7 @@ impl RootView {
             diagram: None,
             panel: None,
             foreign: None,
+            loose: None,
             view: TabView::Pdf,
             collapsed: BTreeSet::new(),
         });

@@ -413,6 +413,7 @@ impl Render for RootView {
             TabView::ImageEditor => self.image_editor_pane(cx),
             TabView::Ocr => self.ocr_pane(cx),
             TabView::CrossVault => self.foreign_note_pane(cx),
+            TabView::Loose => center.into_any_element(),
             TabView::MermaidEditor | TabView::Excalidraw | TabView::Drawio => {
                 self.diagram_pane(window, cx)
             }

@@ -4490,3 +4490,42 @@ fn req_graph_tpl_1_template_notes_are_not_nodes() {
         "no template node, not even as a link target: {ids:?}"
     );
 }
+
+// ---- D279 / REQ-WIN-12: one-off files outside a vault ----------------------------------------------
+
+#[test]
+fn req_win_12_a_loose_file_is_a_local_absolute_markdown_file() {
+    use regolith_markdown_app_ui::oneoff::local_markdown_file;
+    let dir = TempDir::new("loose-accept").expect("temp dir");
+    dir.write("note.md", b"# n\n").expect("note");
+    dir.write("note.txt", b"n\n").expect("text");
+    let note = dir.path().join("note.md");
+    assert_eq!(local_markdown_file(&note), Some(note.clone()));
+    assert_eq!(local_markdown_file(&dir.path().join("note.txt")), None);
+    assert_eq!(local_markdown_file(Path::new("note.md")), None);
+    assert_eq!(
+        local_markdown_file(Path::new("//server/share/note.md")),
+        None
+    );
+}
+
+#[test]
+fn req_win_12_a_path_inside_an_open_vault_is_a_vault_note_and_anything_else_is_loose() {
+    use regolith_markdown_app_ui::oneoff::{Route, route};
+    let roots = vec![std::path::PathBuf::from("/home/me/vault")];
+    assert_eq!(
+        route(Path::new("/home/me/vault/notes/x.md"), &roots),
+        Route::VaultNote(std::path::PathBuf::from("/home/me/vault"))
+    );
+    assert_eq!(
+        route(Path::new("/home/me/one-off/x.md"), &roots),
+        Route::LooseTab
+    );
+}
+
+#[test]
+fn req_win_12_a_loose_tab_title_is_the_whole_path() {
+    use regolith_markdown_app_ui::oneoff::title;
+    let path = Path::new("/home/me/notes/one-off.md");
+    assert_eq!(title(path), path.display().to_string());
+}

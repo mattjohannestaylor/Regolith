@@ -20,9 +20,22 @@ const PICKER_TOP_SHARE: f32 = 0.12;
 const PICKER_PATH_CHARS: usize = 64;
 
 impl RootView {
-    /// Whether the window shows the picker: it has no vault, or Switch vault is showing it.
+    /// Whether the window shows the picker: it has no vault, or Switch vault is showing it. A loose
+    /// tab is content even without a vault, so the no-vault picker gives way to it (D279); Switch
+    /// vault's picker is a modal over the open vault and always shows.
     pub(super) fn picker_active(&self) -> bool {
-        self.window_id.is_none() || self.picker.is_some()
+        let shows_loose = self
+            .tabs
+            .tabs()
+            .iter()
+            .chain(self.other.iter().flat_map(|other| other.tabs.tabs().iter()))
+            .any(|tab| tab.payload.loose.is_some());
+        match &self.picker {
+            Some(picker) => picker.back_to.is_some() || !shows_loose,
+            // Before the window has a vault it draws the picker; the tab list is the only content
+            // it has, so a loose tab takes over.
+            None => self.window_id.is_none() && !shows_loose,
+        }
     }
 
     /// Show the picker. `back_to` is the vault the window keeps showing underneath (Switch vault);

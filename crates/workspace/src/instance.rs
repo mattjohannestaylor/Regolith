@@ -256,22 +256,40 @@ fn decode_path(value: &str) -> Option<Option<PathBuf>> {
     }
 }
 
-/// Three lines: `new_window`, `vault` and `note` (D250). The note line is new; see [`decode`].
+/// Five lines: `new_window`, `vault`, `note`, `loose` and `files` (D250, D279). The last two are
+/// new; see [`decode`] for what older peers send.
 fn encode(request: &LaunchRequest) -> String {
+    let files = request
+        .files
+        .iter()
+        .map(|path| encode_path(Some(path)))
+        .collect::<Vec<_>>()
+        .join(",");
     format!(
-        "new_window={}\nvault={}\nnote={}\n",
+        "new_window={}\nvault={}\nnote={}\nloose={}\nfiles={files}\n",
         request.new_window,
         encode_path(request.vault.as_ref()),
-        encode_path(request.note.as_ref())
+        encode_path(request.note.as_ref()),
+        request.loose,
     )
 }
 
-/// Two lines (an older client: no note) or three. Anything else is refused.
+/// Two lines (an older client: no note), three (no loose flag), four (no files) or five. Anything
+/// else is refused. An absent `loose` line means `false` and absent `files` means empty, which is
+/// exactly what an older launcher meant, so an old sender never looks like a loose launch.
 fn decode(text: &str) -> Option<LaunchRequest> {
     let mut lines = text.split_inclusive('\n');
     let new_window_line = lines.next()?.strip_suffix('\n')?;
     let vault_line = lines.next()?.strip_suffix('\n')?;
     let note_line = match lines.next() {
+        Some(line) => Some(line.strip_suffix('\n')?),
+        None => None,
+    };
+    let loose_line = match lines.next() {
+        Some(line) => Some(line.strip_suffix('\n')?),
+        None => None,
+    };
+    let files_line = match lines.next() {
         Some(line) => Some(line.strip_suffix('\n')?),
         None => None,
     };
@@ -298,12 +316,49 @@ fn decode(text: &str) -> Option<LaunchRequest> {
         }
         None => None,
     };
+    let loose = match loose_line {
+        Some(line) => {
+            let (key, value) = line.split_once('=')?;
+            if key != "loose" || !matches!(value, "true" | "false") {
+                return None;
+            }
+            value == "true"
+        }
+        None => false,
+    };
+    let files = match files_line {
+        Some(line) => {
+            let (key, value) = line.split_once('=')?;
+            if key != "files" {
+                return None;
+            }
+            if value.is_empty() {
+                Vec::new()
+            } else {
+                value
+                    .split(',')
+                    .map(|part| decode_path(part).flatten())
+                    .collect::<Option<Vec<_>>>()?
+            }
+        }
+        None => Vec::new(),
+    };
     Some(LaunchRequest {
         vault,
         new_window,
         note,
+        loose,
+        files,
     })
 }
+
+/// The number of newline-terminated lines [`encode`] writes. The read loop and the encoder share it
+/// so one cannot drift from the other (D279).
+const REQUEST_LINES: usize = 5;
+/// How long the reader waits for more of a request after the first line arrived. A completed older
+/// request has no fifth line, and the sender waits for the acknowledgement, so the loop must stop on
+/// a short silence rather than on EOF (D279 compatibility).
+const REQUEST_IDLE: Duration = Duration::from_millis(50);
 
 /// One poll services every ready handoff within this fixed budget (REQ-WIN-4 / D186). A client may not
 /// extend a frame by trickling bytes, and many stalled clients may not multiply the window's latency.
@@ -408,27 +463,42 @@ impl PrimaryInstance for Primary {
 
 impl Primary {
     fn read_request(&self, stream: &mut LocalStream, deadline: Instant) -> Option<LaunchRequest> {
-        stream
-            .set_read_timeout(Some(remaining(deadline).ok()?))
-            .ok()?;
         let mut data = Vec::new();
         let mut buf = [0u8; 4096];
         loop {
             if Instant::now() >= deadline || data.len() > MAX_REQUEST_BYTES {
                 return None;
             }
+            // The first read may wait for the client; after any bytes have arrived a short silence
+            // means the request is complete. A newer sender writes five lines; an older one writes
+            // two or three and then waits for our acknowledgement, so waiting for EOF would deadlock.
+            let timeout = if data.is_empty() {
+                remaining(deadline).ok()?
+            } else {
+                remaining(deadline).ok()?.min(REQUEST_IDLE)
+            };
+            stream.set_read_timeout(Some(timeout)).ok()?;
             match stream.read(&mut buf) {
-                Ok(0) => return None,
+                Ok(0) => break,
                 Ok(n) => {
                     data.extend_from_slice(&buf[..n]);
                     if data.len() > MAX_REQUEST_BYTES {
                         return None;
                     }
-                    // The request is exactly three newline-terminated lines. The sender waits for our
-                    // acknowledgement, so waiting for EOF here would deadlock until the deadline.
-                    if data.iter().filter(|&&b| b == b'\n').count() >= 3 {
+                    // Count the token line too: the payload is `<token>\n` then the request lines.
+                    if data.iter().filter(|&&b| b == b'\n').count() > REQUEST_LINES {
                         break;
                     }
+                }
+                // A short silence after the first bytes ends a complete older request.
+                Err(e)
+                    if data.contains(&b'\n')
+                        && matches!(
+                            e.kind(),
+                            ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                        ) =>
+                {
+                    break;
                 }
                 Err(_) => return None,
             }
@@ -707,12 +777,16 @@ mod tests {
             vault: Some(PathBuf::from("/tmp/my vault\u{e9}")),
             new_window: true,
             note: None,
+            loose: false,
+            files: Vec::new(),
         };
         assert_eq!(decode(&encode(&r)), Some(r));
         let none = LaunchRequest {
             vault: None,
             new_window: false,
             note: None,
+            loose: false,
+            files: Vec::new(),
         };
         assert_eq!(decode(&encode(&none)), Some(none));
     }
@@ -730,9 +804,10 @@ mod tests {
             vault: Some(PathBuf::from("/v")),
             new_window: false,
             note: Some(PathBuf::from("/v/notes/x.md")),
+            loose: false,
+            files: Vec::new(),
         };
         let text = encode(&r);
-        assert_eq!(text.lines().count(), 3);
         assert_eq!(decode(&text), Some(r));
         let empty = decode("new_window=true\nvault=2f76\nnote=\n").expect("empty note");
         assert_eq!(empty.note, None);
@@ -740,9 +815,86 @@ mod tests {
     }
 
     #[test]
-    fn a_four_line_request_is_refused() {
-        assert_eq!(decode("new_window=false\nvault=\nnote=\nextra=1\n"), None);
-        assert_eq!(decode("new_window=false\nvault=\nbogus=\n"), None);
+    fn req_win_4_a_five_line_request_carries_loose_files() {
+        let r = LaunchRequest {
+            vault: None,
+            new_window: false,
+            note: None,
+            loose: true,
+            files: vec![
+                PathBuf::from("/tmp/one-off/First file.md"),
+                PathBuf::from("/tmp/one-off/Second.md"),
+            ],
+        };
+        let text = encode(&r);
+        assert_eq!(text.lines().count(), 5);
+        assert_eq!(decode(&text), Some(r));
+        // A four-line request (no files line) still decodes: it is the format from before D279.
+        let four = decode("new_window=false\nvault=\nnote=\nloose=true\n").expect("four lines");
+        assert!(four.loose);
+        assert!(four.files.is_empty());
+        // An old three-line request is never mistaken for a loose one.
+        let three = decode("new_window=false\nvault=\nnote=\n").expect("three lines");
+        assert!(!three.loose);
+    }
+
+    #[test]
+    fn a_six_line_request_is_refused() {
+        assert_eq!(
+            decode("new_window=false\nvault=\nnote=\nloose=false\nfiles=\nextra=1\n"),
+            None
+        );
+        assert_eq!(
+            decode("new_window=false\nvault=\nnote=\nbogus=false\nfiles=\n"),
+            None
+        );
+        assert_eq!(
+            decode("new_window=false\nvault=\nnote=\nloose=false\nbogus=\n"),
+            None
+        );
+    }
+
+    /// D279: a payload can arrive over two reads (a socket read is not guaranteed to return the
+    /// whole write). The old loop stopped after three newlines and dropped the note or the loose
+    /// flag; the shared count and the short-silence ending keep every line.
+    #[cfg(unix)]
+    #[test]
+    fn req_win_4_a_request_split_across_reads_keeps_every_line() {
+        use std::os::unix::net::UnixStream;
+        let (mut sender, mut receiver) = UnixStream::pair().expect("socket pair");
+        let token = random_token();
+        let primary = Primary {
+            endpoint: "test".to_string(),
+            listener: None,
+            token: token.clone(),
+            file: PathBuf::from("/nonexistent/lock"),
+            socket: PathBuf::from("/nonexistent/sock"),
+            acquire_file: PathBuf::from("/nonexistent/acquire"),
+        };
+        let request = LaunchRequest {
+            vault: None,
+            new_window: false,
+            note: None,
+            loose: true,
+            files: vec![PathBuf::from("/tmp/one-off/First.md")],
+        };
+        let payload = format!("{token}\n{}", encode(&request));
+        let split = payload.find("note=").expect("a note line");
+        let (first, second) = payload.split_at(split);
+        let (first, second) = (first.to_string(), second.to_string());
+        let writer = std::thread::spawn(move || {
+            use std::io::Write;
+            sender.write_all(first.as_bytes()).expect("first part");
+            std::thread::sleep(Duration::from_millis(10));
+            sender.write_all(second.as_bytes()).expect("second part");
+            sender.flush().expect("flush");
+            // Keep the write side open briefly; the reader must stop on the count, not on EOF.
+            std::thread::sleep(Duration::from_millis(200));
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let read = primary.read_request(&mut receiver, deadline);
+        writer.join().expect("writer");
+        assert_eq!(read, Some(request));
     }
 
     #[test]
@@ -760,6 +912,8 @@ mod tests {
             vault: None,
             new_window: false,
             note: None,
+            loose: false,
+            files: Vec::new(),
         };
         match acquire(&options, &request) {
             Err(WorkspaceError::Ipc(_)) => {}
@@ -883,6 +1037,8 @@ mod tests {
                 vault: None,
                 new_window: false,
                 note: None,
+                loose: false,
+                files: Vec::new(),
             };
             acquire(&options, &request)
         }

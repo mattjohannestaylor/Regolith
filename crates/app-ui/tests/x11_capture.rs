@@ -55,6 +55,8 @@ const SCENARIOS: &[&str] = &[
     "history-refused",
     "image-editor",
     "keys-more",
+    "loose-file",
+    "loose-file-picker",
     "menu-rows",
     "menu-rows-final",
     "menu-rows-more",
@@ -726,6 +728,89 @@ fn cross_vault_links_open_a_note_from_another_vault() {
         "missing cross-vault navigation: {logs:?}"
     );
     assert!(out.join("cv-note-open.png").is_file());
+}
+
+/// D279 / REQ-WIN-12: "Open With" passes two Markdown files outside every vault in one launch. The
+/// running window opens one editable tab per file, focuses the first, saves an edit in place and
+/// never creates a `.regolith` folder or a second vault session.
+#[test]
+fn loose_files_open_in_tabs_and_save_in_place() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    ensure_batch();
+    let logs = scenario_logs("loose-file");
+    assert_eq!(
+        logs.matches("loose    opened ").count(),
+        2,
+        "one tab per file: {logs:?}"
+    );
+    assert!(
+        logs.contains("loose    opened ") && logs.contains("second.md"),
+        "the second file was opened: {logs:?}"
+    );
+    assert!(
+        logs.contains("loose saved one-off.md"),
+        "the edited loose file was saved: {logs:?}"
+    );
+    assert_eq!(
+        logs.matches("vault    opened,").count(),
+        1,
+        "a loose launch must not open a second vault session: {logs:?}"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-loose-file");
+    for png in ["loose-shown.png", "done.png"] {
+        let path = out.join(png);
+        let bytes = std::fs::read(&path).expect("read the screenshot");
+        assert!(bytes.len() > 2000, "{} is nearly blank", path.display());
+    }
+    let saved = std::fs::read_to_string(out.join("saved-loose.md")).expect("the saved loose file");
+    assert!(saved.contains("EDITED"), "the edit was written: {saved:?}");
+}
+
+/// D279 / FILE-2: a loose file on a window with no vault shows as a tab over the picker. The
+/// window must not force a vault choice before the file can be read or edited.
+#[test]
+fn loose_files_open_over_the_picker_without_a_vault() {
+    let _turn = take_turn();
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    ensure_batch();
+    let logs = scenario_logs("loose-file-picker");
+    assert!(
+        logs.contains("vault picker shown"),
+        "the window must start on the picker: {logs:?}"
+    );
+    assert_eq!(
+        logs.matches("vault    opened,").count(),
+        0,
+        "no vault may open for a loose launch: {logs:?}"
+    );
+    let opened = logs.matches("loose    opened ").count();
+    assert_eq!(opened, 1, "one loose tab, no more: {logs:?}");
+    assert!(
+        logs.contains("loose    opened ") && logs.contains("one-off.md"),
+        "the loose file was opened: {logs:?}"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-loose-file-picker");
+    for png in ["picker-launch.png", "loose-shown.png", "done.png"] {
+        let path = out.join(png);
+        let bytes = std::fs::read(&path).expect("read the screenshot");
+        assert!(bytes.len() > 2000, "{} is nearly blank", path.display());
+    }
 }
 
 /// OCR reads a known text fixture with the real `ocrs` engine and shows the result in a tab (item 19). The harness

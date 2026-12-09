@@ -711,6 +711,10 @@ impl RootView {
     }
 
     fn tab_dirty(&self, tab: &NoteTab) -> bool {
+        // A loose file has no document: its own buffer holds the dirty flag (D279).
+        if let Some(loose) = tab.loose.as_ref() {
+            return loose.buffer.is_dirty();
+        }
         tab.open
             .as_ref()
             .and_then(|o| self.with_session(|s| s.document(o.doc).map(|d| d.dirty)))
@@ -832,6 +836,10 @@ impl RootView {
     fn push_editor_edits(&mut self, source: &Entity<EditorState>, cx: &mut Context<Self>) -> bool {
         if !self.all_tabs().any(|t| t.editor == *source) {
             return false;
+        }
+        // A loose file has no document; its edits go to the window's own buffer (D279).
+        if self.loose_of_editor(source).is_some() {
+            return self.push_loose_edits(source, cx);
         }
         let (edits, selection, keystroke) = source.update(cx, |ed, _| {
             (
@@ -966,6 +974,11 @@ impl RootView {
     /// The editor asked for an undo or a redo; the document's history is in the session (REQ-WIN-2: undo is per
     /// document, so an edit made in another tab of the same note is undone first when it was the last).
     fn host_undo_redo(&mut self, source: &Entity<EditorState>, redo: bool, cx: &mut Context<Self>) {
+        // A loose tab's history is its own buffer's, not a session document's (D279).
+        if self.loose_of_editor(source).is_some() {
+            self.loose_undo_redo(source, redo, cx);
+            return;
+        }
         self.push_editor_edits(source, cx);
         let Some((view, doc)) = self.open_of_editor(source).map(|o| (o.view, o.doc)) else {
             return;
@@ -1433,6 +1446,7 @@ impl RootView {
             diagram: None,
             panel: None,
             foreign: None,
+            loose: None,
             view: TabView::Note,
             collapsed: BTreeSet::new(),
         });
@@ -1457,6 +1471,7 @@ impl RootView {
             diagram: None,
             panel: None,
             foreign: None,
+            loose: None,
             view: TabView::Start,
             collapsed: BTreeSet::new(),
         });
@@ -1489,8 +1504,17 @@ impl RootView {
         self.save(cx);
         if self.is_dirty() {
             let name = self
-                .open_ref()
-                .map(|o| o.path.file_name().to_string())
+                .tab()
+                .loose
+                .as_ref()
+                .map(|loose| {
+                    loose
+                        .path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().to_string())
+                        .unwrap_or_default()
+                })
+                .or_else(|| self.open_ref().map(|o| o.path.file_name().to_string()))
                 .unwrap_or_default();
             self.status = self.msgf("status.unsaved_kept", &[("name", &name)]);
             cx.notify();
@@ -1555,7 +1579,7 @@ impl RootView {
         }
         self.refresh_outline(cx);
         self.follow_active_note(cx);
-        if view == TabView::Note {
+        if view == TabView::Note || view == TabView::Loose {
             self.editor().update(cx, |ed, cx| ed.focus(window, cx));
         } else {
             // A non-note tab has no editor to focus. Focus the root, or global keys (menus, panel shortcuts)
@@ -1954,6 +1978,12 @@ impl RootView {
                     TabView::ImageEditor => self.msg("image.editor"),
                     TabView::Ocr => self.msg("ocr.title"),
                     TabView::CrossVault => self.msg("crossvault.title"),
+                    TabView::Loose => tab
+                        .payload
+                        .loose
+                        .as_ref()
+                        .map(|loose| crate::oneoff::title(&loose.path))
+                        .unwrap_or_else(|| untitled.clone()),
                     TabView::MermaidEditor => self.msg("diagram.menu_mermaid"),
                     TabView::Excalidraw => self.msg("diagram.menu_excalidraw"),
                     TabView::Drawio => self.msg("diagram.menu_drawio"),
@@ -2348,7 +2378,9 @@ impl RootView {
             view.apply_layout(saved, window, cx);
         }
         if let Some(note) = options.open_note.as_ref() {
-            view.open_launch_note(note, window, cx);
+            view.open_launch_files(Some(note), &options.open_notes, window, cx);
+        } else if !options.open_notes.is_empty() {
+            view.open_launch_files(None, &options.open_notes, window, cx);
         }
         // Where the window sits is part of the layout (REQ-WIN-6); focus drives the session's blur snapshot
         // (REQ-WIN-9), which fires when no window of the vault has focus.
@@ -2389,6 +2421,8 @@ impl RootView {
         window.on_window_should_close(cx, move |_window, cx| {
             weak.update(cx, |this, cx| {
                 this.remember_folds(cx);
+                // Loose files have no session to save them; write them before the window goes (D279).
+                this.save_all_loose(cx);
                 this.save_layout(true);
                 // The session saves what is unsaved and is released with its last window (REQ-WIN-1).
                 if let Some(id) = this.window_id {
@@ -2555,6 +2589,7 @@ impl RootView {
             diagram: None,
             panel: None,
             foreign: None,
+            loose: None,
             view: TabView::Attachment,
             collapsed: BTreeSet::new(),
         });
@@ -3161,6 +3196,7 @@ impl RootView {
             self.foreign_note = None;
             self.collapsed.clear();
             self.tab_mut().view = TabView::Note;
+            self.tab_mut().loose = None;
             self.log.event("tab", &format!("{was:?} tab became a note"));
         }
         self.pdf = None;
@@ -3367,6 +3403,11 @@ impl RootView {
     fn save(&mut self, cx: &mut Context<Self>) {
         let _timer = ActionTimer::start(self.log.clone(), "save");
         self.remember_folds(cx);
+        // A loose file is saved by the window's own buffer, not by a session (D279).
+        if self.tab().loose.is_some() {
+            self.save_loose_active(cx);
+            return;
+        }
         let source = self.editor();
         self.push_editor_edits(&source, cx);
         let Some((path, doc)) = self.open_ref().map(|o| (o.path.clone(), o.doc)) else {
@@ -3423,6 +3464,9 @@ impl RootView {
     /// Save one tab's document when it has unsaved changes. Returns false, with the reason in the status line, when it
     /// cannot be written; the caller then leaves the tab open.
     fn save_tab(&mut self, id: TabId, cx: &mut Context<Self>) -> bool {
+        if self.tabs.get(id).is_some_and(|tab| tab.loose.is_some()) {
+            return self.save_loose_tab(id, cx);
+        }
         let Some((doc, path)) = self
             .tabs
             .get(id)
@@ -4359,6 +4403,8 @@ impl RootView {
                 vault: Some(root),
                 new_window: true,
                 note: None,
+                loose: false,
+                files: Vec::new(),
             };
             let (ws, windows, layouts) =
                 (self.ws.clone(), self.windows.clone(), self.layouts.clone());
@@ -4952,6 +4998,12 @@ impl RootView {
                             .as_ref()
                             .map(|d| d.path.file_name().to_string())
                     })
+                    .or_else(|| {
+                        t.payload
+                            .loose
+                            .as_ref()
+                            .map(|loose| crate::oneoff::title(&loose.path))
+                    })
                     .unwrap_or_else(|| self.msg("tab.untitled"));
                 // VIS-4 / SURF-15: the unfocused pane draws the same tab chrome; only the active
                 // tab's bar and text say it is not the focused pane.
@@ -5452,6 +5504,7 @@ impl RootView {
                 | TabView::ImageEditor
                 | TabView::Ocr
                 | TabView::CrossVault
+                | TabView::Loose
                 | TabView::MermaidEditor
                 | TabView::Excalidraw
                 | TabView::Drawio
@@ -5842,6 +5895,34 @@ impl RootView {
         self.click_file(&relative, window, cx);
     }
 
+    /// Open the notes a vault launch named, one tab each (D279): the first in the current tab, the
+    /// rest in new tabs, then focus the first so `%F` leaves the first file on screen.
+    fn open_launch_files(
+        &mut self,
+        first: Option<&std::path::Path>,
+        rest: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let first_id = self.tabs.active().map(|tab| tab.id);
+        if let Some(note) = first {
+            self.open_launch_note(note, window, cx);
+        }
+        for note in rest {
+            if !self.leave_active_tab(cx) {
+                break;
+            }
+            self.stash_active_tab();
+            self.add_tab(window, cx);
+            self.open_launch_note(note, window, cx);
+        }
+        if !rest.is_empty()
+            && let Some(id) = first_id
+        {
+            self.switch_tab(id, window, cx);
+        }
+    }
+
     fn click_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(vp) = VaultPath::new(path) else {
             return;
@@ -5919,9 +6000,18 @@ impl RootView {
             .clone()
     }
 
-    /// D261: the active tab's save state, for tabs that can be saved (notes); `None` elsewhere.
+    /// D261: the active tab's save state, for tabs that can be saved (notes and loose files);
+    /// `None` elsewhere.
     fn status_save_state(&self) -> Option<crate::statusbar::SaveState> {
         use crate::statusbar::SaveState;
+        if let Some(loose) = self.tab().loose.as_ref() {
+            let key = loose.path.display().to_string();
+            return Some(match self.save_failures.get(&key) {
+                Some(reason) => SaveState::Failed(reason.clone()),
+                None if loose.buffer.is_dirty() => SaveState::Unsaved,
+                None => SaveState::Saved,
+            });
+        }
         if self.tab().view != TabView::Note {
             return None;
         }
@@ -5951,6 +6041,11 @@ impl RootView {
                 };
                 crate::statusbar::note_context(line, col, words)
             }
+            TabView::Loose => crate::statusbar::note_context(
+                line,
+                col,
+                crate::statusbar::word_count(self.editor().read(cx).text()),
+            ),
             TabView::Pdf => self
                 .pdf
                 .as_ref()
@@ -6019,6 +6114,11 @@ impl RootView {
     fn surface_label(&self) -> Option<String> {
         match self.tab().view {
             TabView::Note => None,
+            TabView::Loose => self
+                .tab()
+                .loose
+                .as_ref()
+                .map(|loose| crate::oneoff::title(&loose.path)),
             TabView::CrossVault => Some(self.msg("crossvault.title")),
             TabView::Graph => Some(self.msg("graph.title")),
             TabView::Pdf => Some(self.msg("pdf.title")),
@@ -6169,6 +6269,12 @@ fn handle_launch_request(
     options: &LaunchOptions,
     log: &Arc<AppLog>,
 ) {
+    // D279 / REQ-WIN-12: a loose file opens as an editable tab in the running window; it never
+    // reaches the workspace, so no session, recent entry or `.regolith` folder is made for it.
+    if request.loose {
+        handle_loose_launch(cx, request, ws, windows, layouts, options, log);
+        return;
+    }
     // D250: a plain second launch names no vault. It brings a window forward (or opens a picker
     // window for --new-window); it never opens a recent vault behind the user's back.
     if request.vault.is_none() {
@@ -6176,6 +6282,7 @@ fn handle_launch_request(
             let mut options = options.clone();
             options.vault_root = None;
             options.open_note = None;
+            options.open_notes.clear();
             let shared = Shared {
                 ws: ws.clone(),
                 opened: Err(WorkspaceError::Unknown("no vault".into())),
@@ -6199,7 +6306,19 @@ fn handle_launch_request(
         }
         return;
     }
-    let mut request = request.clone();
+    handle_vault_launch(cx, request.clone(), ws, windows, layouts, options, log);
+}
+
+/// Open (or focus) the window a vault request names, then the notes it named (D250, D279).
+fn handle_vault_launch(
+    cx: &mut App,
+    mut request: LaunchRequest,
+    ws: &SharedWorkspace,
+    windows: &WindowRegistry,
+    layouts: &LayoutMap,
+    options: &LaunchOptions,
+    log: &Arc<AppLog>,
+) {
     // D266: a launch that names the repository's fixture vault opens a copy of it. The note follows
     // the folder, or it would point at a file the vault copy does not hold.
     if let Some(root) = request.vault.clone() {
@@ -6210,6 +6329,11 @@ fn handle_launch_request(
                     &format!("opened a copy of the fixture vault at {}", copy.display()),
                 );
                 request.note = crate::fixture::map_note(request.note.as_deref(), &root, &copy);
+                request.files = request
+                    .files
+                    .iter()
+                    .filter_map(|note| crate::fixture::map_note(Some(note), &root, &copy))
+                    .collect();
                 request.vault = Some(copy);
             }
             Ok(_) => {}
@@ -6228,11 +6352,10 @@ fn handle_launch_request(
             let handle = windows.borrow().get(&o.window).copied();
             if let Some(handle) = handle {
                 let note = request.note.clone();
+                let files = request.files.clone();
                 let _ = handle.update(cx, |root, window, cx| {
                     window.activate_window();
-                    if let Some(note) = note {
-                        root.open_launch_note(&note, window, cx);
-                    }
+                    root.open_launch_files(note.as_deref(), &files, window, cx);
                 });
             }
         }
@@ -6240,6 +6363,7 @@ fn handle_launch_request(
             let mut options = options.clone();
             options.vault_root = request.vault.clone();
             options.open_note = request.note.clone();
+            options.open_notes = request.files.clone();
             let shared = Shared {
                 ws: ws.clone(),
                 opened: Ok(OpenedWindow {
@@ -6258,6 +6382,104 @@ fn handle_launch_request(
             &format!("a second launch could not be handled: {e:?}"),
         ),
     }
+}
+
+/// Open the loose files a launch named as editable tabs in the running window (D279, REQ-WIN-12).
+/// A file that lies inside a vault the process already shows opens as a normal vault note instead.
+fn handle_loose_launch(
+    cx: &mut App,
+    request: &LaunchRequest,
+    ws: &SharedWorkspace,
+    windows: &WindowRegistry,
+    layouts: &LayoutMap,
+    options: &LaunchOptions,
+    log: &Arc<AppLog>,
+) {
+    let named: Vec<PathBuf> = if request.files.is_empty() {
+        request.note.clone().into_iter().collect()
+    } else {
+        request.files.clone()
+    };
+    let mut files = Vec::new();
+    for path in named {
+        match crate::oneoff::local_markdown_file(&path) {
+            Some(path) => files.push(path),
+            None => log.event(
+                "loose",
+                &format!(
+                    "refused {}: a loose file must be an existing local Markdown file",
+                    path.display()
+                ),
+            ),
+        }
+    }
+    if files.is_empty() {
+        log.event("error", "a loose launch named no local Markdown file");
+        return;
+    }
+    let roots: Vec<PathBuf> = {
+        let ws = ws.borrow();
+        ws.sessions()
+            .into_iter()
+            .filter_map(|id| ws.session(id).map(|session| session.root().to_path_buf()))
+            .collect()
+    };
+    let mut loose = Vec::new();
+    for path in files {
+        match crate::oneoff::route(&path, &roots) {
+            crate::oneoff::Route::VaultNote(root) => {
+                handle_vault_launch(
+                    cx,
+                    LaunchRequest {
+                        vault: Some(root),
+                        new_window: false,
+                        note: Some(path),
+                        loose: false,
+                        files: Vec::new(),
+                    },
+                    ws,
+                    windows,
+                    layouts,
+                    options,
+                    log,
+                );
+            }
+            crate::oneoff::Route::LooseTab => loose.push(path),
+        }
+    }
+    if loose.is_empty() {
+        return;
+    }
+    let mut handles: Vec<_> = windows.borrow().values().copied().collect();
+    if handles.is_empty() {
+        // A window with no vault has no workspace window id, so the registry never learned about
+        // it (the picker window). Ask the platform, or a loose file on the picker had nowhere to go.
+        handles = cx
+            .windows()
+            .iter()
+            .filter_map(|handle| handle.downcast::<RootView>())
+            .collect();
+    }
+    let chosen = handles
+        .iter()
+        .find(|handle| {
+            handle
+                .update(cx, |_, window, _| window.is_window_active())
+                .unwrap_or(false)
+        })
+        .copied()
+        .or_else(|| handles.first().copied());
+    let Some(handle) = chosen else {
+        log.event(
+            "error",
+            "a loose file arrived but the process has no window to open it in",
+        );
+        return;
+    };
+    let _ = handle.update(cx, |root, window, cx| {
+        window.activate_window();
+        root.open_loose_notes(&loose, window, cx);
+    });
 }
 
 /// Open the window and run until it closes.
@@ -6541,6 +6763,7 @@ use components::*;
 mod diagram;
 mod graph;
 mod history;
+mod loose;
 mod media;
 mod menus;
 mod panels;

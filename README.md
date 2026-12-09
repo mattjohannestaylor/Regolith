@@ -59,6 +59,18 @@ target/release/regolith /path/to/your/vault
 ```
 See `docs/user/` for the editor, blocks, panels and keyboard shortcuts.
 
+### Opening a Markdown file with Regolith ("Open With")
+
+The tarball ships `packaging/linux/regolith.desktop` but installs nothing. To register Regolith for Markdown files, copy the entry into your user applications folder and refresh the MIME cache (the entry runs `regolith` from `PATH`, so keep the binary somewhere on it):
+
+```
+mkdir -p ~/.local/share/applications
+cp packaging/linux/regolith.desktop ~/.local/share/applications/
+update-desktop-database ~/.local/share/applications
+```
+
+Then choose **Open With → Regolith** on a `.md` file, or make it the default. The entry lists `%F`, so selecting several files opens one tab per file, in argument order, with the first focused. A Markdown file with no `.regolith` or `.obsidian` folder above it opens as a loose tab: it is editable, saving writes the file in place, and no `.regolith` folder or recent-vault entry is made for it. With no Regolith instance running, the first launch keeps the older behaviour and opens the file's folder as the vault.
+
 ## Seeing the real window in CI/headless environments
 
 `docs/contributor/` describes both harnesses. In short: the Wayland harness (`wayland_capture`) draws in a headless sway session; the XTEST harness (`x11_capture.py`, D138) adds pointer input via Xwayland and is the one that produces the clickable-evidence PNGs under `Logs/`. Neither weakens a test; both are opt-in features so the normal workspace suite stays headless.

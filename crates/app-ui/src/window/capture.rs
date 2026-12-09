@@ -181,6 +181,7 @@ fn capture_inner(
         log_dir: Some(scratch.clone()),
         vault_root: Some(vault_root.clone()),
         open_note: None,
+        open_notes: Vec::new(),
         // D213: captures are always dark; the launch flag has no other appearance to choose.
         dark: true,
         force_dark: true,

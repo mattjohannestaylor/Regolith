@@ -337,6 +337,11 @@ def parse_action(action: str) -> tuple:
         else:
             marker, seconds = payload, "60"
         return ("waitlog", name, marker, float(seconds))
+    if verb == "launch":
+        # `launch:PATH[|PATH...]=NAME`: start the app binary a second time with these arguments and
+        # wait for it to exit. The running instance receives the request (single-instance handoff).
+        payload, _, name = rest.rpartition("=")
+        return ("launch", name, [path for path in payload.split("|") if path])
     payload, sep, name = rest.partition("=")
     if not sep:
         name = action.replace(":", "-").replace(",", "-")
@@ -391,9 +396,17 @@ def stop_processes(processes: list[subprocess.Popen]) -> None:
                 pass
 
 
-def scenario_actions(scenario: str, dest: pathlib.Path) -> list[tuple]:
-    """Build a scenario's actions, substituting the print destination into `type:{dest}/`."""
-    return [parse_action(action.replace("{dest}", str(dest))) for action in SCENARIOS[scenario]]
+def scenario_actions(scenario: str, dest: pathlib.Path,
+                     scratch: pathlib.Path | None = None) -> list[tuple]:
+    """Build a scenario's actions, substituting the print destination into `type:{dest}/` and the
+    scenario's loose-file folder into `{loose}`."""
+    substitutions = {"{dest}": str(dest), "{loose}": str((scratch or pathlib.Path(".")) / "loose")}
+    actions = []
+    for action in SCENARIOS[scenario]:
+        for placeholder, value in substitutions.items():
+            action = action.replace(placeholder, value)
+        actions.append(parse_action(action))
+    return actions
 
 
 def display_answers(run, xdotool: str, display: str) -> bool:
@@ -544,6 +557,8 @@ LAUNCH_ARG: dict[str, str | None] = {
     "picker-choose": None,
     "picker-portal": None,
     "file-arg": "notes/Tables.md",
+    # D279: the window starts on the picker with no vault; the loose file arrives by handoff.
+    "loose-file-picker": None,
 }
 
 
@@ -975,6 +990,10 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "editor.properties.card": (760, 173),  # the card's header right of "PROPERTIES" (not the chevron)
     "editor.broken.link": (366, 616),  # [[Does not exist yet]] after three wheel steps (dashed, muted)
     "editor.body": (600, 258),  # editor, note view (content starts 42 px higher, D257)
+    # D279: a three-line loose file's text ends well above `editor.body`, and a press below the
+    # last line lands on the scroll area, which takes focus from the editor. This anchor is on the
+    # second text line of the loose-file scenario's note.
+    "editor.loose.text": (500, 204),
 }
 
 SCENARIOS: dict[str, list[str]] = {
@@ -1915,6 +1934,30 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@editor.crossvault.link=cv-note-click",
         "wait:2=cv-note-open",
     ],
+    # D279 / REQ-WIN-12: Dolphin's "Open With" passes files with `%F`. Two Markdown files outside
+    # every vault arrive in one batch; the running window must open one editable tab per file, with
+    # the first focused, and save an edit in place without creating a `.regolith` folder.
+    "loose-file": [
+        "launch:{loose}/one-off.md|{loose}/second.md=launch-files",
+        "waitlog:loose    opened {loose}/second.md|60=both-opened",
+        "wait:1=loose-shown",
+        "click:@editor.loose.text=focus-loose",
+        # The click must reach the editor's text, not the empty scroll area below a short note:
+        # the caret move is what proves the editor has focus for the typed keys.
+        "waitlog:editor   SelectionChanged|20=loose-focus",
+        "type:EDITED=typed",
+        "wait:1=typed-done",
+        "key:ctrl+s=saved",
+        "waitlog:loose saved|20=save-done",
+        "wait:1=done",
+    ],
+    # D279 / FILE-2: the same loose file on a window with no vault. The window is the picker; the
+    # handoff must show the file as a tab instead of forcing the person to choose a vault first.
+    "loose-file-picker": [
+        "launch:{loose}/one-off.md=picker-launch",
+        "waitlog:loose    opened {loose}/one-off.md|60=loose-shown",
+        "wait:1=done",
+    ],
     # OCR (item 19): read a text fixture with the real ocrs engine; the harness sets REGOLITH_OCR_DET/REC.
     "ocr": [
         "wait:2=ocr-attachment",
@@ -2527,7 +2570,6 @@ def run_capture_locked(args) -> dict:
     if args.scenario == "vault-portal":
         (dest / "open-vault").mkdir(exist_ok=True)
         (dest / "new-vault").mkdir(exist_ok=True)
-    actions = scenario_actions(args.scenario, dest)
     manifest: list[dict] = []
 
     original_config = wayland.sway_config
@@ -2774,6 +2816,18 @@ def run_capture_locked(args) -> dict:
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
                 )
+            if args.scenario in ("loose-file", "loose-file-picker"):
+                # D279 / REQ-WIN-12: two Markdown files outside every vault, passed the way
+                # Dolphin's `%F` passes them, so the running window opens one editable tab each.
+                loose = scratch_dir / "loose"
+                loose.mkdir(parents=True, exist_ok=True)
+                (loose / "one-off.md").write_text(
+                    "# One-off\n\nA file outside every vault.\n", encoding="utf-8"
+                )
+                (loose / "second.md").write_text(
+                    "# Second\n\nAnother one-off file.\n", encoding="utf-8"
+                )
+            actions = scenario_actions(args.scenario, dest, scratch_dir)
             # Start every capture from a clean slate. A stale log from an earlier run could make a
             # log-marker assertion pass even when this run clicked nothing (found during the D171 pass).
             for old in out.glob("*.png"):
@@ -3182,6 +3236,24 @@ def run_capture_locked(args) -> dict:
                                 target.parent.mkdir(parents=True, exist_ok=True)
                                 target.write_text(text, encoding="utf-8")
                                 settle_app(app_log)
+                            elif verb == "launch":
+                                # D279: a second launch hands its request to the running instance and
+                                # exits. Its own output is not the app under test; the primary logs.
+                                _, name, paths = action
+                                result = subprocess.run(
+                                    [str(app), *paths, "--log-dir", str(app_log)],
+                                    stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE,
+                                    env=env,
+                                    timeout=60,
+                                )
+                                if result.returncode != 0:
+                                    raise RuntimeError(
+                                        f"the second launch exited {result.returncode}: "
+                                        f"{result.stderr.decode(errors='replace')}"
+                                    )
+                                settle_app(app_log)
                             elif verb == "waitwin":
                                 # A portal chooser is another process's window: a fixed sleep typed
                                 # the path into the app when it had not mapped (ninth gate). Wait for
@@ -3240,6 +3312,18 @@ def run_capture_locked(args) -> dict:
                             shot(name, verb != "wait")
                             record_action(verb, name, action_seconds,
                                           time.perf_counter() - shot_started)
+                        if args.scenario == "loose-file":
+                            # REQ-WIN-12: the edit was written back to the loose file, and the
+                            # folder gained no `.regolith` (no session, index or layout was made).
+                            loose = scratch_dir / "loose"
+                            if (loose / ".regolith").exists():
+                                raise RuntimeError("a loose file created a .regolith folder")
+                            saved = (loose / "one-off.md").read_text(encoding="utf-8")
+                            if "EDITED" not in saved:
+                                raise RuntimeError(
+                                    f"the edit was not saved into the loose file: {saved!r}"
+                                )
+                            (out / "saved-loose.md").write_text(saved, encoding="utf-8")
                         if args.scenario in ("pdf-edit", "pdf-form"):
                             # Item 17 / D170: keep the file the app actually wrote, not just a screenshot.
                             name = "pages-edited.pdf" if args.scenario == "pdf-edit" else "form-edited.pdf"

@@ -53,6 +53,7 @@ pub mod window;
 #[cfg(feature = "window")]
 mod bundled;
 mod oneline;
+pub mod oneoff;
 pub mod overlays;
 #[cfg(feature = "window")]
 mod textbox;
