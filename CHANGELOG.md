@@ -4,6 +4,13 @@ Notable changes to Regolith, and why. The version is `[workspace.package] versio
 history is in this file; `PROGRESS.md` holds only work that is still in progress. Every decision, owner or agent, is attached inline to the change it produced —
 search this file for `Decision D`.
 
+## Unreleased
+
+- Decision D269 (owner, 2026-12-09): the AppImage is retired, and Pin names why it cannot work when version history is off.
+  - **AppImage retired.** The owner read what the format actually is and dropped it, so the tarball is the shipped bundle and Flatpak is the thing to revisit if a single-file or sandboxed package is ever wanted (not started). `packaging/linux/appimage.sh` stays in the tree as reference only and its header says so; the packaging README marks it retired in the file table, the prerequisites, its own section and the "distribution formats" paragraph. `check_packages.py` still syntax-checks the script so it cannot rot, and nothing in the release path calls it. The AppImage TODO is gone from `PROGRESS.md`.
+  - **Pin says why, not "nothing changed".** `SessionImpl::pin_version` (`crates/workspace/src/session.rs`) now checks for a service before it tries a version, because `make_version` returns `None` for two different reasons: the tree already equals HEAD, and there is nothing to write to at all. The first keeps its accurate "no change since the last version"; a vault with history switched off now gets "Version history is off for this vault, so there is no version to pin. Turn it on in Settings, under Version history.", and a vault where history is on but no repository is usable gets "Version history is not running for this vault ... The History pane explains why." The status bar shows that sentence as written: `history_read_error` (`crates/app-ui/src/window/state.rs`) renders a `VcsError::Git` message as text instead of its `Debug` form, which also cleans up every other history failure the pane reports. Tests: `req_git_1_switching_history_off_leaves_the_repository_alone` and `req_git_1_the_ask_is_remembered_and_turning_on_creates_the_vaults_own_repository` assert the refusal names the cause.
+  - Gate: `cargo xtask logged cargo xtask verify --pdfium /workspace/tmp/lib/libpdfium.so` on this tree, `Logs/20261209-031428` — **PASS**, 1647 passed, 3 pending stubs, 0 real failures, 0 build errors; all eighteen steps PASS, XTEST 91/91 on four parallel shards (276.7 s) and the Wayland capture test PASS (17.9 s).
+
 ## 0.4.2 — 2026-12-09
 
 - Decision D268 (owner approved the design, 2026-12-09): version history is rebuilt around two chains and one repository per vault. This is the release D157 set aside for that refactor, so 0.4.1 stays as it shipped and D266/D267 below ride in 0.4.2.

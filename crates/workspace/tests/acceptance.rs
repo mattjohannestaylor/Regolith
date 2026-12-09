@@ -2596,6 +2596,15 @@ fn req_git_1_the_ask_is_remembered_and_turning_on_creates_the_vaults_own_reposit
         );
         assert!(!s.has_vcs());
         s.decline_history().expect("decline");
+        // D269: the other no-service branch — history is on in the options but no repository
+        // exists yet, so the refusal points at the pane instead of blaming the note.
+        let refusal = s
+            .pin_version(None)
+            .expect_err("declined, so nothing can be pinned");
+        assert!(
+            format!("{refusal:?}").contains("Version history is not running for this vault"),
+            "{refusal:?}"
+        );
         assert_eq!(
             s.history_state(),
             regolith_markdown_workspace::HistoryState::Declined
@@ -2652,6 +2661,13 @@ fn req_git_1_switching_history_off_leaves_the_repository_alone() {
     assert_eq!(
         s.history_state(),
         regolith_markdown_workspace::HistoryState::Off
+    );
+    // D269: Pin has no service to write to, and the refusal names the cause rather than claiming
+    // nothing changed since a version that does not exist.
+    let refusal = s.pin_version(None).expect_err("nothing can be pinned");
+    assert!(
+        format!("{refusal:?}").contains("Version history is off for this vault"),
+        "{refusal:?}"
     );
     assert!(dir.path().join(".git").is_dir());
     assert_eq!(git(dir.path(), &["rev-parse", "HEAD"]), head);

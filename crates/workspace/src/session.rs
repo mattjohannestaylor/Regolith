@@ -1006,6 +1006,22 @@ impl Session for SessionImpl {
     }
 
     fn pin_version(&mut self, message: Option<&str>) -> Result<CommitId, WorkspaceError> {
+        // D269: `make_version` returns `None` both when the tree already equals HEAD and when there
+        // is no service to write to. Only the first is "no change since the last version"; a vault
+        // with history off has no last version, so say what is actually wrong instead of blaming
+        // the note. The no-service case is checked before the commit for that reason.
+        if self.vcs.is_none() {
+            let text = if self.options.history.enabled {
+                // Enabled but there is no repository: the ask is unanswered, the user declined, or
+                // the repository could not be opened. The History pane names which (D186).
+                "Version history is not running for this vault, so there is no version to pin. \
+                 The History pane explains why."
+            } else {
+                "Version history is off for this vault, so there is no version to pin. Turn it on \
+                 in Settings, under Version history."
+            };
+            return Err(WorkspaceError::Vcs(VcsError::Git(text.to_string())));
+        }
         match self.make_version(VersionTrigger::Pinned, message)? {
             Some(id) => Ok(id),
             None => Err(WorkspaceError::Vcs(VcsError::Git(

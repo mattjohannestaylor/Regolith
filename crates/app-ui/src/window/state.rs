@@ -1045,13 +1045,15 @@ pub(super) struct HistoryState {
 /// Policy refusals are reported by the session's `VcsRefused` event. The pane still makes a failed read
 /// visible without logging or presenting it as a successful empty result.
 pub(super) fn history_read_error(action: &str, error: &WorkspaceError) -> String {
-    if matches!(
-        error,
-        WorkspaceError::Vcs(VcsError::OfflinePolicyRefusal(_))
-    ) {
-        "Git history is unavailable.".to_string()
-    } else {
-        format!("Could not {action} version history: {error:?}")
+    match error {
+        WorkspaceError::Vcs(VcsError::OfflinePolicyRefusal(_)) => {
+            "Git history is unavailable.".to_string()
+        }
+        // D269: the history layer puts the sentence meant for the user in `Git`, so show it rather
+        // than its `Debug` form; the pin refusal ("version history is off ...") reaches the status
+        // bar this way.
+        WorkspaceError::Vcs(VcsError::Git(message)) => message.clone(),
+        other => format!("Could not {action} version history: {other:?}"),
     }
 }
 

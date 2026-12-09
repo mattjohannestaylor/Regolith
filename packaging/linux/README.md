@@ -12,14 +12,15 @@ This directory holds:
 | `regolith.desktop` | the desktop entry shipped by every format |
 | `build_deb.sh` | builds a Debian/Ubuntu `.deb` from an already built binary directory |
 | `regolith.spec` | rpm spec: builds the binary from source and installs the same layout |
-| `appimage.sh` | assembles an AppDir and calls `appimagetool` when it is available |
+| `appimage.sh` | **retired (D269)**: assembles an AppDir and calls `appimagetool`; kept for reference, not shipped |
 | `tarball.sh` | writes the relocatable `.tar.gz` with the binary and `libpdfium.so` side by side |
 | `flake.nix` | `nix develop` shell and a `nix build .#regolith` package |
 | `check_packages.py` | stdlib-only self-check of these files (no Rust or package tools needed) |
 
-Flatpak is optional in spec 11.2 and is not started. The owner's chosen formats for this release are
-**AppImage and a tarball** with PDFium bundled (D201); the Flatpak mention below is the spec's
-optional extra, not a current target.
+The owner's chosen format is **the tarball** with PDFium bundled (D201, D269). AppImage is retired:
+the owner dropped it after reading what the format actually is, so `appimage.sh` stays in the tree as
+reference only and is not built or shipped. Flatpak is optional in spec 11.2 and is not started — it is
+the format to look at if a single-file or sandboxed bundle is ever wanted.
 
 ## Prerequisites
 
@@ -35,8 +36,7 @@ Common (run all commands from the repository root):
   `fixtures/pdf-corpus/PDFIUM-LICENSE.txt` (BSD-3-Clause and Apache-2.0); if your PDFium build ships its own LICENSE,
   point `REGOLITH_PDFIUM_LICENSE` at it.
 
-Per format: `dpkg`/`dpkg-deb` for deb; `rpm-build`, `librsvg2-tools` and `pkgconf-pkg-config` for rpm; `appimagetool`
-on `PATH` for AppImage; Nix with flakes enabled for the flake. The tarball needs only `tar` and `sha256sum`.
+Per format: `dpkg`/`dpkg-deb` for deb; `rpm-build`, `librsvg2-tools` and `pkgconf-pkg-config` for rpm; Nix with flakes enabled for the flake. The tarball needs only `tar` and `sha256sum`. (`appimagetool` is not needed: AppImage is retired, D269.)
 
 The application enables its `window` feature by default (D183; see `crates/app/Cargo.toml`). Prepare it once:
 
@@ -86,7 +86,10 @@ loader symlink path matches). `THIRD_PARTY_NOTICES.md` must be in the source tar
 is not. `ExclusiveArch` is `x86_64` and `aarch64`: supply a PDFium library for the matching architecture. `%post` and
 `%postun` refresh the desktop and icon caches.
 
-## AppImage
+## AppImage (retired, D269)
+
+**Do not build this for a release.** The owner dropped the format on 2026-12-09 after reading what an
+AppImage actually is; the tarball is the shipped bundle. The script remains below as reference.
 
 ```
 REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
@@ -153,10 +156,9 @@ uses `AppRun`, and Nix uses the environment variable, so each reaches the bundle
 changing system library paths. The `../lib` entry supports a package that keeps the library one level above the
 binary.
 
-The planned distribution formats are **AppImage and a tarball**, both with PDFium bundled; the deb, rpm and Nix files
-stay as additional formats. `appimage.sh` requires and installs `libpdfium.so` and points `REGOLITH_PDFIUM` at it.
-`tarball.sh` puts `libpdfium.so` next to the binary, which is where the loader looks; both scripts copy
-`PDFIUM-LICENSE.txt` and refuse to run without the library.
+The shipped distribution format is **the tarball**, with PDFium bundled (D201, D269); the deb, rpm and Nix files
+stay as additional formats, and AppImage is retired. `tarball.sh` puts `libpdfium.so` next to the binary, which
+is where the loader looks, and copies `PDFIUM-LICENSE.txt`; it refuses to run without the library.
 
 ## What is verified, and what is not
 
