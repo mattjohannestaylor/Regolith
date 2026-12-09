@@ -46,7 +46,8 @@ Linux/Windows chord. macOS is not an officially supported platform.
 
 ## Splitting the page
 Use **View → Split right** or **View → Split down** (or the keys above) to show two views at once.
-`Ctrl+Alt+\` moves focus between panes. **View → Close split** or `Ctrl+Alt+X` closes the split.
+Drag the divider between the two panes to give one of them more room. `Ctrl+Alt+\` moves focus
+between panes. **View → Close split** or `Ctrl+Alt+X` closes the split.
 
 ## Resizing the side panes
 The Files pane on the left and the Outline pane on the right can each be widened or narrowed: drag

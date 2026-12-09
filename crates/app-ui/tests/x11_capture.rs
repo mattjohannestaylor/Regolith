@@ -2495,8 +2495,15 @@ fn split_divider_is_dragged() {
     let _turn = take_turn();
     run_scenario(
         "divider-drag",
-        &["started a divider drag"],
+        &["started a divider drag", "divider moved to "],
         &["two-panes.png", "divider-moved.png"],
+    );
+    // D278: the divider must actually move, not only register the press. The default 0.50 share was dragged 100 px
+    // into a 760 px column, so the committed share is near 0.63.
+    let logs = scenario_logs("divider-drag");
+    assert!(
+        !logs.contains("divider moved to 0.50"),
+        "the divider's share changed: {logs}"
     );
 }
 

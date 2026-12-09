@@ -5119,10 +5119,39 @@ impl RootView {
                 div().h_full().flex_1().flex().flex_col().child(second),
             )
         };
+        let drag_layer = self.divider_drag.map(|_| {
+            // The move listener on the row cannot see motion over the note: the editor blocks mouse hit testing to
+            // its ancestors. This transparent layer is drawn above it only while the divider is held (D278).
+            div()
+                .id("split-drag-layer")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .occlude()
+                .cursor(if vertical {
+                    gpui::CursorStyle::ResizeUpDown
+                } else {
+                    gpui::CursorStyle::ResizeLeftRight
+                })
+                .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
+                    this.drag_divider(ev, vertical, window, cx);
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseUpEvent, _window, cx| this.end_divider_drag(cx)),
+                )
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseUpEvent, _window, cx| this.end_divider_drag(cx)),
+                )
+                .into_any_element()
+        });
         let mut row = div()
             .flex_1()
             .h_full()
             .flex()
+            .relative()
             .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
                 this.drag_divider(ev, vertical, window, cx);
             }))
@@ -5136,6 +5165,7 @@ impl RootView {
         row.child(first)
             .child(divider)
             .child(second)
+            .children(drag_layer)
             .into_any_element()
     }
 
@@ -5361,6 +5391,11 @@ impl RootView {
     /// The divider was let go: the new share is part of the layout.
     fn end_divider_drag(&mut self, cx: &mut Context<Self>) {
         if self.divider_drag.take().is_some() {
+            if let Some(other) = self.other.as_ref() {
+                let ratio = panes::clamp_ratio(other.ratio);
+                self.log
+                    .event("pane", &format!("divider moved to {ratio:.2}"));
+            }
             self.save_layout(false);
             cx.notify();
         }
