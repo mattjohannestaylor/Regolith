@@ -396,6 +396,7 @@ impl Render for RootView {
             TabView::MermaidEditor | TabView::Excalidraw | TabView::Drawio => {
                 self.diagram_pane(window, cx)
             }
+            TabView::Start => self.start_pane(cx),
             TabView::Note => center.into_any_element(),
         };
         let focused = {
@@ -572,9 +573,7 @@ impl Render for RootView {
                 this.reopen_closed_tab(window, cx)
             }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
-                if let Some(id) = this.tabs.active().map(|t| t.id) {
-                    this.close_tab(id, window, cx);
-                }
+                this.close_active_tab(window, cx);
             }))
             .on_action(cx.listener(|this, _: &CycleEditorMode, _window, cx| {
                 this.cycle_editor_mode(cx);
@@ -725,5 +724,48 @@ impl Render for RootView {
             window.request_animation_frame();
         }
         root
+    }
+}
+
+impl RootView {
+    /// The start surface (TABS-1): shown when the last tab has closed. The tab strip has no row for
+    /// the standing start tab, so this is the only content in the centre.
+    pub(super) fn start_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        div()
+            .id("start-page")
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(self.metrics.space(3))
+            .child(
+                div()
+                    .text_size(TypeRole::PageTitle.size(&self.metrics))
+                    .font_weight(TypeRole::PageTitle.weight())
+                    .text_color(rgb(p.text))
+                    .child(self.msg("start.title")),
+            )
+            .child(
+                div()
+                    .text_size(TypeRole::Body.size(&self.metrics))
+                    .text_color(rgb(p.muted))
+                    .child(self.msg("start.hint")),
+            )
+            .child(self.button(
+                "start-new-note",
+                Content::Label(self.msg("start.new_note")),
+                Variant::Primary,
+                Size::Sm,
+                ButtonState::default(),
+                act(|this, window, cx| {
+                    this.log.event("start", "new note button");
+                    this.new_tab(window, cx);
+                }),
+                cx,
+            ))
+            .into_any_element()
     }
 }

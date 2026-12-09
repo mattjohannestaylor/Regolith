@@ -1427,6 +1427,46 @@ impl RootView {
         id
     }
 
+    /// Opens the standing start tab when the last tab has closed (TABS-1): no document, not drawn in
+    /// the strip, not saved in the layout and not closable. It keeps the window's one-active-tab
+    /// invariant, so the editor accessors and the pane render need no `Option`.
+    fn show_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.new_tab_editor(window, cx);
+        self.tabs.open(NoteTab {
+            open: None,
+            editor,
+            scroll: ScrollHandle::new(),
+            pdf: None,
+            graph: None,
+            history: None,
+            trash: None,
+            attachment: None,
+            diagram: None,
+            panel: None,
+            foreign: None,
+            view: TabView::Start,
+            collapsed: BTreeSet::new(),
+        });
+        self.after_tab_change(window, cx);
+    }
+
+    /// The active tab when it can be closed: everything except the standing start tab (TABS-1).
+    fn closable_tab(&self) -> Option<TabId> {
+        self.tabs
+            .active()
+            .filter(|tab| tab.payload.view != TabView::Start)
+            .map(|tab| tab.id)
+    }
+
+    /// Closes the active tab, or logs that there is none (TABS-1): `ctrl-w` on the start surface
+    /// must not bring a note back.
+    fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.closable_tab() {
+            Some(id) => self.close_tab(id, window, cx),
+            None => self.log.event("tab", "no tab to close"),
+        }
+    }
+
     /// Leaving the active tab: its unsaved text is written first (REQ-ED-3). Returns false, and keeps the tab in place,
     /// when the text cannot be written.
     fn leave_active_tab(&mut self, cx: &mut Context<Self>) -> bool {
@@ -1610,8 +1650,9 @@ impl RootView {
         self.log.event("tab", "new");
     }
 
-    /// Closes a tab. Closing the active tab saves it first; the tab can be reopened (BV-2). The last tab closing leaves
-    /// a new empty one, so the window always has a tab.
+    /// Closes a tab. Closing the active tab saves it first; the tab can be reopened (BV-2). When the
+    /// last tab closes the window keeps a standing start tab, which draws "No note open" and is not
+    /// in the strip (TABS-1).
     fn close_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let is_active = self.tabs.active().map(|t| t.id) == Some(id);
         if is_active && !self.leave_active_tab(cx) {
@@ -1662,7 +1703,9 @@ impl RootView {
         }
         self.log.event("tab", "closed");
         if self.tabs.is_empty() {
-            self.add_tab(window, cx);
+            self.show_start(window, cx);
+            self.log
+                .event("tab", "no tab open: showing the start surface");
         } else if is_active {
             self.after_tab_change(window, cx);
         }
@@ -1869,6 +1912,7 @@ impl RootView {
             .tabs
             .tabs()
             .iter()
+            .filter(|tab| tab.payload.view != TabView::Start)
             .enumerate()
             .map(|(i, tab)| {
                 let id = tab.id;
@@ -1902,6 +1946,7 @@ impl RootView {
                     TabView::Excalidraw => self.msg("diagram.menu_excalidraw"),
                     TabView::Drawio => self.msg("diagram.menu_drawio"),
                     TabView::Templates => self.msg("menu.templates"),
+                    TabView::Start => untitled.clone(),
                     TabView::Attachment => {
                         let state = if is_active {
                             self.attachment.as_ref()
@@ -4700,7 +4745,7 @@ impl RootView {
             self.tabs.take(id);
         }
         if self.tabs.is_empty() {
-            self.add_tab(window, cx);
+            self.show_start(window, cx);
         } else {
             self.after_tab_change(window, cx);
         }
@@ -5179,7 +5224,8 @@ impl RootView {
                 | TabView::CrossVault
                 | TabView::MermaidEditor
                 | TabView::Excalidraw
-                | TabView::Drawio => continue,
+                | TabView::Drawio
+                | TabView::Start => continue,
             };
             if Some(tab.id) == active_id {
                 active = out.len();
@@ -5750,6 +5796,7 @@ impl RootView {
             TabView::MermaidEditor => Some(self.msg("diagram.menu_mermaid")),
             TabView::Excalidraw => Some(self.msg("diagram.menu_excalidraw")),
             TabView::Drawio => Some(self.msg("diagram.menu_drawio")),
+            TabView::Start => None,
         }
     }
 }

@@ -1095,6 +1095,10 @@ pub(super) enum TabView {
     Excalidraw,
     /// A draw.io SVG or raw file viewed natively (D163).
     Drawio,
+    /// The standing tab left when the last tab closes (TABS-1): no document, not drawn in the tab
+    /// strip, never saved in the layout and never closable. It exists so the window keeps one
+    /// active tab for the editor accessors and draws the "No note open" start surface.
+    Start,
 }
 
 /// One tab: its note, its editor (with its own undo history and caret), whether its text has unsaved changes, and

@@ -99,6 +99,7 @@ const SCENARIOS: &[&str] = &[
     "tabs-controls",
     "tabs-dedupe",
     "tabs-panes",
+    "tab-close-last",
     "templates",
     "theme-portal",
     "toolbar-overflow",
@@ -2271,6 +2272,27 @@ fn tab_title_close_other_pane_and_tear_off_are_driven() {
             "other-pane-tab.png",
             "torn-off.png",
         ],
+    );
+}
+
+#[test]
+fn closing_the_last_tab_shows_the_start_surface_and_new_note_opens_one() {
+    let _turn = take_turn();
+    run_scenario(
+        "tab-close-last",
+        &[
+            "no tab open: showing the start surface",
+            "no tab to close",
+            "new note button",
+        ],
+        &["start-shown.png", "note-from-start.png"],
+    );
+    let out = out_dir().with_file_name("x11-screenshots-tab-close-last");
+    let start = std::fs::read(out.join("start-shown.png")).expect("the start surface shot");
+    let note = std::fs::read(out.join("note-from-start.png")).expect("the note shot");
+    assert_ne!(
+        start, note,
+        "the start surface's New note button must open a note"
     );
 }
 

@@ -183,8 +183,8 @@ fn every_surface_is_drawn_at_both_reference_sizes() {
             .expect("capture every surface");
         assert_eq!(
             shots.len(),
-            14,
-            "expected the editor and thirteen surfaces at {width}x{height}, got {shots:?}"
+            15,
+            "expected the editor and fourteen surfaces at {width}x{height}, got {shots:?}"
         );
         for shot in &shots {
             println!(

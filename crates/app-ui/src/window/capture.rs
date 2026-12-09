@@ -391,6 +391,7 @@ fn capture_inner(
             "menu",
             "palette",
             "diagram",
+            "start",
         ] {
             // Each surface is shown alone: close the previous surface's menu, context menu,
             // PDF dropdown and text box first.
@@ -464,6 +465,21 @@ fn capture_inner(
                         })
                     })
                     .map_err(|e| format!("cannot open the canvas: {e:#}")),
+                "start" => headless
+                    .update(|cx| {
+                        root_window.update(cx, |root, window, cx| {
+                            while let Some(id) = root
+                                .tabs
+                                .tabs()
+                                .iter()
+                                .find(|tab| tab.payload.view != TabView::Start)
+                                .map(|tab| tab.id)
+                            {
+                                root.close_tab(id, window, cx);
+                            }
+                        })
+                    })
+                    .map_err(|e| format!("cannot show the start surface: {e:#}")),
                 "attachment" => {
                     let path = VaultPath::new("attachments/diagram.svg")
                         .map_err(|e| format!("cannot use the attachment: {e:?}"))?;

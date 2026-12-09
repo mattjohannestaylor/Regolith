@@ -712,6 +712,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "tab.other_pane": (330, 117),  # tab strip under the toolbar on a note (D257)
     "tab.tear_off.from": (330, 122),  # tab strip under the toolbar on a note (D257)
     "tab.tear_off.to": (700, 500),  # tear-off-tab drag end (drag 300,169,700,500)
+    "start.new_note": (640, 431),  # the start surface's New note button, centred in the centre column
     "tree.spaces": (90, 414),  # "Spaces in a name.md" in the tree, note view
     "tree.welcome": (70, 444),  # Welcome.md in the tree, note view (row 10 from y 144, 30 px pitch)
     "side.tasks.row": (520, 154),  # first Tasks row, past its checkbox, non-note tab (D260)
@@ -1200,6 +1201,15 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=other-tab-focused",
         "drag:@tab.tear_off.from>@tab.tear_off.to=tear-off-tab",
         "wait:1=torn-off",
+    ],
+    # TABS-1: closing the last tab leaves the start surface; ctrl-w there is a no-op.
+    "tab-close-last": [
+        "key:ctrl+w=last-tab-close",
+        "wait:1=start-shown",
+        "key:ctrl+w=ctrl-w-on-start",
+        "wait:1=start-still",
+        "click:@start.new_note=start-new",
+        "wait:1=note-from-start",
     ],
     # GUI audit: the rows and buttons of the Backlinks and Tasks panels.
     "panel-controls": [

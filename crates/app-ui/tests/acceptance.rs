@@ -2650,6 +2650,30 @@ fn req_win_5_tab_commands_close_to_a_neighbour_reopen_in_order_and_move_between_
 }
 
 #[test]
+fn req_win_5_closing_the_last_tab_shows_the_start_surface_not_a_new_note() {
+    let source = window_source();
+    let close = fn_body(&source, "close_tab");
+    assert!(
+        close.contains("self.show_start("),
+        "the last close shows the start surface"
+    );
+    assert!(
+        !close.contains("self.add_tab("),
+        "the last close must not open a note"
+    );
+    let closable = fn_body(&source, "closable_tab");
+    assert!(
+        closable.contains("TabView::Start"),
+        "the standing start tab is not closable"
+    );
+    let start = fn_body(&source, "show_start");
+    assert!(
+        start.contains("view: TabView::Start"),
+        "the standing tab has its own view"
+    );
+}
+
+#[test]
 fn req_win_5_closing_a_split_joins_the_panes_and_keeps_the_active_tab() {
     use regolith_markdown_app_ui::tabs::TabList;
     let mut first: TabList<&str> = TabList::new();

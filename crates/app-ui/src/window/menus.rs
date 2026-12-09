@@ -17,11 +17,7 @@ impl RootView {
                     ("menu.new_tab", |t, w, c| t.new_tab(w, c)),
                     ("menu.save", |t, _, c| t.save(c)),
                     ("menu.print", |t, w, c| t.print_note(w, c)),
-                    ("menu.close_tab", |t, w, c| {
-                        if let Some(id) = t.tabs.active().map(|tab| tab.id) {
-                            t.close_tab(id, w, c)
-                        }
-                    }),
+                    ("menu.close_tab", |t, w, c| t.close_active_tab(w, c)),
                 ],
             ),
             (

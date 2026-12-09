@@ -50,6 +50,8 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "pane-other-tab": ("tabs-panes", "clicked the other pane"),
     # Plan §4.2: Close split is an icon button now (`split-close`); the assertion moved with it.
     "split-close": ("tabs-panes", "clicked close split"),
+    # TABS-1: the start surface's only action.
+    "start-new-note": ("tab-close-last", "new note button"),
     "save-button": ("save-button", "click    save button"),
     # D257: the top row's vault name opens the switcher; D258: the overlay scrim closes it.
     "vault-name-button": ("vault-switch", "click    vault name button"),

@@ -332,6 +332,9 @@ const MESSAGES: &[(&str, &str)] = &[
     ("status.mode_source", "Source"),
     ("status.mode_reading", "Reading: the note cannot be changed"),
     ("status.no_note", "No note is open"),
+    ("start.title", "No note open"),
+    ("start.hint", "Choose a note in Files, or open a new one."),
+    ("start.new_note", "New note"),
     (
         "status.not_utf8",
         "{name} is not valid UTF-8 text, so it is not opened",
