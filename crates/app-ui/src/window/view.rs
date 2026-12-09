@@ -687,6 +687,7 @@ impl Render for RootView {
             .flex_col()
             // D253 (VIS-1): CommitMono is the window's font; hand-built divs inherit it.
             .font_family(crate::fonts::BUNDLED_FONT_FAMILY)
+            .font_weight(gpui::FontWeight::BOLD)
             .when_some(self.font_fallbacks.clone(), |mut root, fallbacks| {
                 root.text_style().font_fallbacks = Some(fallbacks);
                 root

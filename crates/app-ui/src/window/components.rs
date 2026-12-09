@@ -582,8 +582,8 @@ impl RootView {
             .role(Role::Button)
             .aria_label(label)
             .aria_expanded(expanded)
-            .w(px(16.))
-            .h(px(16.))
+            .w(px(22.))
+            .h(px(22.))
             .flex_none()
             .flex()
             .items_center()
@@ -591,7 +591,7 @@ impl RootView {
             .cursor_pointer()
             .rounded(px(self.metrics.radius))
             .hover(move |s| s.bg(rgb(p.hover_fill)))
-            .when(visible, |d| d.child(icon_element(glyph, p.muted, 12.0)))
+            .when(visible, |d| d.child(icon_element(glyph, p.muted, 16.0)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 on_click(this, window, cx);

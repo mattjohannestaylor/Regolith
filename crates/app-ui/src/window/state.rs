@@ -443,15 +443,11 @@ impl TypeRole {
         }
     }
 
-    /// The role's weight.
+    /// The role's weight. CommitMono ships only the 400 and 700 static cuts, and GPUI resolves
+    /// `MEDIUM` to 400 (CSS-3 matching checks 400 first for 450–500), so the interface takes the
+    /// bold cut (VIS-8). A true 500 needs a Medium face next to the four bundled ones.
     pub(super) fn weight(self) -> gpui::FontWeight {
-        match self {
-            TypeRole::ToolbarLabel => gpui::FontWeight::MEDIUM,
-            TypeRole::PanelTitle | TypeRole::SectionTitle | TypeRole::PageTitle => {
-                gpui::FontWeight::SEMIBOLD
-            }
-            _ => gpui::FontWeight::NORMAL,
-        }
+        gpui::FontWeight::BOLD
     }
 }
 
