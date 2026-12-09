@@ -93,6 +93,8 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "split-divider": ("divider-drag", "started a divider drag"),
     "canvas-card": ("canvas", "canvas   card moved"),
     # --- settings ---------------------------------------------------------------------------
+    "settings-close": ("settings", "settings closed"),
+    "settings-scrim": ("settings", "settings closed by the scrim"),
     "settings-load-theme": ("theme-portal", "theme    loaded "),
     "settings-reset-theme": ("appearance-all", "reset to the built-in theme"),
     "settings-autosave": ("settings-controls", "settings autosave"),
@@ -200,6 +202,8 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
 CONTROL_NOT_RUN: dict[str, str] = {
     "overlay-panel": "not a control: its press handler only keeps a click inside the floating "
     "overlay from reaching the scrim behind it (D258)",
+    "settings-card": "not a control: its press handler only keeps a click inside the Settings "
+    "popup from reaching the backdrop that closes it (SET-6)",
 }
 
 # The image toolbar builds its buttons with a helper, so their ids are mapped here rather than in

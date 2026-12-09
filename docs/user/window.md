@@ -1,8 +1,9 @@
 # The window and its tabs
 
-The Regolith window is a single GPUI window. Everything is a **tab**: notes, the graph, PDFs,
-attachments, version history, settings, trash and the navigation panels all open in the same tab
-strip, switch with `Ctrl+Tab`/the tab bar, and close with `Ctrl+W` or the tab's `×`.
+The Regolith window is a single GPUI window. Notes, the graph, PDFs, attachments, version history,
+trash and the navigation panels are **tabs**: they open in the same tab strip, switch with
+`Ctrl+Tab`/the tab bar, and close with `Ctrl+W` or the tab's `×`. **Settings** is the exception: it
+opens as a popup over the note, so the note keeps its caret and autosave (SET-6).
 
 ## Menus and keyboard
 The menu bar (File, Edit, View, Note, Vault, Settings) is always visible at the top. Every item in

@@ -126,7 +126,11 @@ it. Select a card and click **Link**, then select the target card and click **Li
 notes.
 
 ## Settings (`Ctrl+Alt+S`)
-A settings page with the one dark theme (load a token file or restore the built-in), autosave
-interval, vault location, log location and trash retention. D213 removed the light/high-contrast
-switch and the per-colour controls: the app is dark only. Changes are written to `settings.toml`
-and survive a restart. The Appearance strip at the top of the window stays as a shortcut.
+A popup over the note, with one page per section: Appearance, Editor, Vault, Version history and
+Help. The rail on the left switches pages; Up and Down walk them; Esc, the close button or a click
+on the dimmed backdrop closes the popup. Appearance holds the one dark theme (load a token file or
+restore the built-in), the note font and the text/UI scaling; Editor the autosave interval; Vault
+its location, the log location and the trash retention; Version history its switches and timing.
+D213 removed the light/high-contrast switch and the per-colour controls: the app is dark only.
+Changes are written to `settings.toml` and survive a restart. The Settings menu opens the popup,
+and its Appearance row opens it on the Appearance page.

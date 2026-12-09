@@ -1,43 +1,12 @@
-//! The Settings page and its rows.
+//! The Settings popup and its pages (SET-6).
 //!
-//! The page replaced the appearance strip as the home for configuration; it stays a child of
-//! `window` so it can read the view's theme, log and state without widening them.
+//! One page per section, over the note rather than in a tab, so the note keeps its caret and
+//! autosave. It stays a child of `window` so it can read the view's theme, log and state.
 
 use super::*;
 use regolith_markdown_workspace::HistoryState as HistoryAvailability;
 
 impl RootView {
-    /// Opens the dedicated Settings tab (item 6), replacing the top-of-window appearance strip as the home for
-    /// configuration. The strip stays as a shortcut, but the page is the real settings surface.
-    pub(super) fn open_settings_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tab().view == TabView::Settings {
-            return;
-        }
-        if self.focus_existing_tab(TabView::Settings, window, cx) {
-            return;
-        }
-        self.stash_active_tab();
-        let editor = self.new_tab_editor(window, cx);
-        self.tabs.open(NoteTab {
-            open: None,
-            editor,
-            scroll: ScrollHandle::new(),
-            pdf: None,
-            graph: None,
-            history: None,
-            trash: None,
-            attachment: None,
-            diagram: None,
-            panel: None,
-            foreign: None,
-            view: TabView::Settings,
-            collapsed: BTreeSet::new(),
-        });
-        self.log.event("settings", "opened the settings page");
-        self.focus.focus(window, cx);
-        cx.notify();
-    }
-
     /// Read `fonts.prose` and resolve it to an installed family (D253). An unknown family falls
     /// back to CommitMono and is logged once as `font fallback <name>`.
     pub(super) fn load_prose_font(&mut self, cx: &mut Context<Self>) {
@@ -146,41 +115,207 @@ impl RootView {
         cx.notify();
     }
 
-    /// The settings page: appearance, editor and vault sections with controls that write through to settings.toml.
-    pub(super) fn settings_pane(
+    /// SET-6: open the Settings popup on the page it last showed.
+    pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings_at(self.settings_page, window, cx);
+    }
+
+    /// SET-6: open the popup on a named page. A second open keeps the popup up and logs it.
+    pub(super) fn open_settings_at(
+        &mut self,
+        page: SettingsPage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_open {
+            self.log.event("settings", "already open");
+        } else {
+            self.log.event("settings", "opened the settings page");
+        }
+        self.settings_open = true;
+        self.settings_page = page;
+        // Modal: no menu, overlay or context menu may paint above the card.
+        self.overlay = None;
+        self.open_menu = None;
+        self.open_submenu = None;
+        self.context_menu = None;
+        self.pdf_tool_menu = None;
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// SET-6: close the popup and give the keyboard back to what was behind it.
+    pub(super) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.settings_open {
+            return;
+        }
+        self.settings_open = false;
+        self.log.event("settings", "settings closed");
+        if self.tab().view == TabView::Note {
+            self.editor().update(cx, |ed, cx| ed.focus(window, cx));
+        } else {
+            self.focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// SET-6: the Settings popup. It is drawn last and returns `None` while closed, so no pane, menu
+    /// or dropdown can paint over the card.
+    pub(super) fn settings_modal(
         &mut self,
         _window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<AnyElement> {
+        if !self.settings_open {
+            return None;
+        }
         let p = self.palette;
-        let mut page = div()
-            .id("settings-page")
-            .track_scroll(&self.settings_scroll)
-            .flex_1()
-            // In the row beside the section links the page must be allowed to shrink, or its lines do not wrap.
-            .min_w(px(0.))
-            .h_full()
-            .overflow_y_scroll()
-            // The 1920x1080 review found the Help lines ran the full width of a 1360 px centre
-            // column (about 150 characters). Cap the page at the 1280 window's centre width and
-            // centre it, so the 1280 layout and every measured XTEST coordinate stay identical.
-            .max_w(px(1020.))
-            .mx_auto()
+        let page = self.settings_page;
+        let rail: Vec<AnyElement> = SettingsPage::ALL
+            .into_iter()
+            .enumerate()
+            .map(|(i, item)| {
+                let name = self.msg(item.label_key());
+                let logged = name.clone();
+                self.list_row(
+                    ("settings-section-link", i),
+                    false,
+                    item == page,
+                    act(move |this, _window, cx| {
+                        this.log
+                            .event("settings", &format!("section link {logged}"));
+                        this.settings_page = item;
+                        cx.notify();
+                    }),
+                    cx,
+                )
+                .role(Role::Link)
+                .aria_label(name.clone())
+                .aria_selected(item == page)
+                .child(name)
+                .into_any_element()
+            })
+            .collect();
+        let body = match page {
+            SettingsPage::Appearance => self.settings_appearance_page(cx),
+            SettingsPage::Editor => self.settings_editor_page(cx),
+            SettingsPage::Vault => self.settings_vault_page(cx),
+            SettingsPage::History => self.settings_history_page(cx),
+            SettingsPage::Help => self.settings_help_page(),
+        };
+        let scroll = self.settings_scrolls[page.index()].clone();
+        Some(
+            self.clickable(
+                "settings-scrim",
+                act(|this, window, cx| {
+                    this.log.event("settings", "settings closed by the scrim");
+                    this.close_settings(window, cx);
+                }),
+                cx,
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
             .p(self.metrics.space(4))
+            .bg(with_alpha(p.background, 0.6))
             .flex()
-            .flex_col()
-            // D254: 24 px between sections, no boxes.
-            .gap(px(24.))
+            .items_center()
+            .justify_center()
             .child(
                 div()
-                    .text_size(TypeRole::PageTitle.size(&self.metrics))
-                    .font_weight(TypeRole::PageTitle.weight())
-                    .child(self.msg("settings.title")),
-            );
+                    .id("settings-card")
+                    .role(Role::Dialog)
+                    .occlude()
+                    .capture_any_mouse_down(
+                        cx.listener(|this, ev: &MouseDownEvent, _, _| this.note_press(ev)),
+                    )
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .w_full()
+                    .max_w(px(900.))
+                    .h_full()
+                    .max_h(px(620.))
+                    .flex()
+                    .flex_row()
+                    .overflow_hidden()
+                    .border_1()
+                    .rounded(self.metrics.radius())
+                    .border_color(rgb(p.border_strong))
+                    .bg(rgb(p.surface))
+                    .child(
+                        div()
+                            .w(px(176.))
+                            .flex_none()
+                            .h_full()
+                            .px(px(8.))
+                            .pt(self.metrics.space(3))
+                            .border_r_1()
+                            .border_color(rgb(p.border_subtle))
+                            .flex()
+                            .flex_col()
+                            .children(rail),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .min_h(px(0.))
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .h(px(48.))
+                                    .flex_none()
+                                    .px(self.metrics.space(4))
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(self.metrics.space(2))
+                                    .border_b_1()
+                                    .border_color(rgb(p.border_subtle))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.))
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .text_size(TypeRole::PanelTitle.size(&self.metrics))
+                                            .font_weight(TypeRole::PanelTitle.weight())
+                                            .child(self.msg("settings.title")),
+                                    )
+                                    .child(self.button(
+                                        "settings-close",
+                                        Content::Icon("close"),
+                                        Variant::Icon,
+                                        Size::Sm,
+                                        ButtonState::default().tip(self.msg("settings.close")),
+                                        act(|this, window, cx| this.close_settings(window, cx)),
+                                        cx,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .id("settings-page")
+                                    .track_scroll(&scroll)
+                                    .flex_1()
+                                    .min_h(px(0.))
+                                    .overflow_y_scroll()
+                                    .p(self.metrics.space(4))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(24.))
+                                    .child(body),
+                            ),
+                    ),
+            )
+            .into_any_element(),
+        )
+    }
 
-        // D255: every control on this page comes from the component set (`components.rs`): the
-        // actions are Secondary buttons, the exclusive choices are radio rows whose circle shows
-        // when off (VIS-6). Each takes its id first, which the control inventory reads.
+    /// The Appearance page (SET-6).
+    fn settings_appearance_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
         let summary = self.appearance_summary();
         // D254: sections are titled, not boxed, and separated by space alone.
         let mut appearance = div()
@@ -368,8 +503,11 @@ impl RootView {
                 .text_color(rgb(p.muted))
                 .child(self.msg("settings.scale_hint")),
         );
-        page = page.child(appearance);
+        appearance.into_any_element()
+    }
 
+    /// The Editor page (SET-6).
+    fn settings_editor_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let mut editor_section = div().flex().flex_col().gap(self.metrics.space(2)).child(
             div()
                 .text_size(TypeRole::SectionTitle.size(&self.metrics))
@@ -401,8 +539,11 @@ impl RootView {
                 cx,
             ));
         }
-        page = page.child(editor_section);
+        editor_section.into_any_element()
+    }
 
+    /// The Vault page: its path, the actions on it, the log and the trash retention (SET-6).
+    fn settings_vault_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         // VAULT-5 (D251): the vault's path, with the actions that act on it, and the log's path.
         // Paths are shortened in the middle here, not by the text system: an unbreakable long path
         // otherwise sets the page's minimum width and pushes the right panel off the window.
@@ -565,7 +706,12 @@ impl RootView {
                 cx,
             ));
         }
-        page = page.child(vault_section);
+        vault_section.into_any_element()
+    }
+
+    /// The Version history page (SET-6).
+    fn settings_history_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
         // D268: Version history, after Vault. The checkbox reflects this vault, not only the saved
         // preference, because a vault that was never turned on must be turned on here too.
         let hs = crate::themepref::history_settings();
@@ -709,8 +855,12 @@ impl RootView {
                 .text_color(rgb(p.muted))
                 .child(self.msg("settings.history_retention")),
         );
-        page = page.child(history_section);
+        history_section.into_any_element()
+    }
 
+    /// The Help page (SET-6).
+    fn settings_help_page(&mut self) -> AnyElement {
+        let p = self.palette;
         // Owner order, 2026-12-04: the guidance images go; the surfaces they
         // explained are covered by hover labels and this page instead.
         let mut help_section = div()
@@ -746,62 +896,8 @@ impl RootView {
                     .child(self.msg(&format!("settings.help_{key}"))),
             );
         }
-        page = page.child(help_section);
-        // SURF-12 (D260): a 160 px column of section links; a click scrolls the page to that section. The page's
-        // children are the title, then the five sections, so section `n` is child `n + 1`.
-        let links: Vec<AnyElement> = [
-            "settings.appearance_section",
-            "settings.editor_section",
-            "settings.vault_section",
-            "settings.history_section",
-            "settings.help_section",
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(i, key)| {
-            let name = self.msg(key);
-            let logged = name.clone();
-            self.list_row(
-                ("settings-section-link", i),
-                false,
-                false,
-                act(move |this, _window, cx| {
-                    this.log
-                        .event("settings", &format!("section link {logged}"));
-                    this.settings_scroll.scroll_to_item(i + 1);
-                    cx.notify();
-                }),
-                cx,
-            )
-            .role(Role::Link)
-            .aria_label(name.clone())
-            .child(name)
-            .into_any_element()
-        })
-        .collect();
-        div()
-            .id("settings-wrap")
-            .flex_1()
-            .h_full()
-            .flex()
-            .flex_row()
-            .child(
-                div()
-                    .w(px(160.))
-                    .flex_none()
-                    .h_full()
-                    .pt(self.metrics.space(4))
-                    .px(px(8.))
-                    .border_r_1()
-                    .border_color(rgb(p.border_subtle))
-                    .flex()
-                    .flex_col()
-                    .children(links),
-            )
-            .child(page)
-            .into_any_element()
+        help_section.into_any_element()
     }
-
     /// Apply the saved Version history settings to the open session (D268), without reopening.
     pub(super) fn apply_history_settings(&mut self, cx: &mut Context<Self>) {
         let options = history_options();
@@ -912,5 +1008,27 @@ impl RootView {
             return;
         }
         self.set_note_font(&family, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn set_6_the_five_pages_wrap_and_each_title_is_in_the_catalog() {
+        let catalog = crate::english_catalog();
+        assert_eq!(SettingsPage::ALL.len(), 5);
+        assert_eq!(SettingsPage::Appearance.prev(), SettingsPage::Help);
+        assert_eq!(SettingsPage::Help.next(), SettingsPage::Appearance);
+        assert_eq!(SettingsPage::Editor.prev(), SettingsPage::Appearance);
+        for page in SettingsPage::ALL {
+            assert!(
+                regolith_markdown_app_model::lookup(&catalog, page.label_key()).is_some(),
+                "{} has a title",
+                page.label_key()
+            );
+            assert_eq!(SettingsPage::ALL[page.index()], page);
+        }
     }
 }

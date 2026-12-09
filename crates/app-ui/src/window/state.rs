@@ -1104,7 +1104,6 @@ pub(super) enum TabView {
     Note,
     Graph,
     Pdf,
-    Settings,
     History,
     Trash,
     Attachment,
@@ -1127,6 +1126,54 @@ pub(super) enum TabView {
     /// strip, never saved in the layout and never closable. It exists so the window keeps one
     /// active tab for the editor accessors and draws the "No note open" start surface.
     Start,
+}
+
+/// SET-6: one page of the Settings popup. Each settings section is a page of its own; the rail on
+/// the left switches between them and Up/Down walk the list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum SettingsPage {
+    #[default]
+    Appearance,
+    Editor,
+    Vault,
+    History,
+    Help,
+}
+
+impl SettingsPage {
+    pub(super) const ALL: [SettingsPage; 5] = [
+        SettingsPage::Appearance,
+        SettingsPage::Editor,
+        SettingsPage::Vault,
+        SettingsPage::History,
+        SettingsPage::Help,
+    ];
+
+    pub(super) fn index(self) -> usize {
+        SettingsPage::ALL
+            .iter()
+            .position(|page| *page == self)
+            .unwrap_or(0)
+    }
+
+    /// The catalog key of the page's title and rail row.
+    pub(super) fn label_key(self) -> &'static str {
+        match self {
+            SettingsPage::Appearance => "settings.appearance_section",
+            SettingsPage::Editor => "settings.editor_section",
+            SettingsPage::Vault => "settings.vault_section",
+            SettingsPage::History => "settings.history_section",
+            SettingsPage::Help => "settings.help_section",
+        }
+    }
+
+    pub(super) fn next(self) -> Self {
+        SettingsPage::ALL[(self.index() + 1) % SettingsPage::ALL.len()]
+    }
+
+    pub(super) fn prev(self) -> Self {
+        SettingsPage::ALL[(self.index() + SettingsPage::ALL.len() - 1) % SettingsPage::ALL.len()]
+    }
 }
 
 /// One tab: its note, its editor (with its own undo history and caret), whether its text has unsaved changes, and

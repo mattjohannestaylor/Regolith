@@ -694,18 +694,14 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "picker.row0": (600, 315),  # first recent row
     "picker.row0.remove": (903, 315),  # its Remove from list button
     "picker.back": (400, 160),  # Switch mode: Back to <vault>
-    "tab.first.flat": (330, 72),  # first tab while a non-note tab shows (no toolbar)
-    "tab.second": (445, 122),  # second tab's title on a note (its close icon is at 494)
-    "settings.font.commitmono": (494, 326),  # Settings, right of the 160 px section links (D260)
-    "settings.font.serif": (494, 400),  # Settings, right of the 160 px section links (D260)
-    "settings.font.custom": (494, 437),  # Settings, right of the 160 px section links (D260)
-    "settings.font.apply": (751, 473),  # Settings, right of the 160 px section links (D260)
-    # SET-5: the Vault section top-aligned in the scroll viewport (wheel to the end, then its
-    # section link), measured from the 20261209-063657 capture.
-    "settings.vault.open_another": (534, 157),
-    "settings.vault.reveal": (713, 157),
-    "settings.vault.remove_recent": (894, 157),
-    "settings.vault.reveal_log": (950, 187),
+    "settings.font.commitmono": (494, 294),  # the Appearance page's radio rows (SET-6)
+    "settings.font.serif": (494, 368),
+    "settings.font.custom": (494, 405),
+    "settings.font.apply": (694, 440),  # below the Custom row, right of the name box
+    "settings.vault.open_another": (474, 205),
+    "settings.vault.reveal": (649, 205),
+    "settings.vault.remove_recent": (836, 205),
+    "settings.vault.reveal_log": (1020, 238),
     "menurow.vault.recent0": (368, 173),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.vault.switch": (368, 208),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.edit.rename": (146, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
@@ -750,28 +746,28 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "tree.folder": (60, 183),  # tree row, note view (tree starts 52 px higher, D257)
     "side.outline.chevron": (1030, 170),  # under the 28 px sidebar tab row (D260)
     "side.outline.text": (1076, 170),  # under the 28 px sidebar tab row (D260)
-    # SET-5: the Editor section top-aligned in the scroll viewport (wheel to the end, then its
-    # section link), measured from the 20261209-063657 capture.
-    "settings.autosave.2000": (494, 175),
-    "settings.autosave.15000": (494, 243),
-    "settings.section.vault": (298, 191),  # the Vault section link (D260)
-    "settings.section.editor": (298, 161),  # one row above Vault, 30 px pitch (SET-5)
-    # SET-5: the two scale rows, the first screen of Appearance under the note-font rows. Measured
-    # from the 20261209-063237 capture: 6 buttons at x 454..765 on y 512, 4 at x 454..662 on y 566;
-    # these are the centres of 125 % and 110 %.
-    "settings.text_scale.125": (685, 512),
-    "settings.ui_scale.110": (582, 566),
-    # D268: the Version history section link (one row below Vault; 30 px pitch) and the section's
-    # controls, measured from the settings screenshots after the first build.
-    "settings.section.history": (298, 221),
-    "settings.history.enabled": (500, 186),
-    "settings.history.versions": (500, 222),
-    "settings.history.saves": (500, 262),
-    "settings.history.interval.30": (500, 448),
-    "settings.history.throttle.60": (500, 673),
-    "settings.scroll": (700, 500),  # settings-scrolled (wheel 700,500 x15)
-    "settings.retention.1_week": (494, 317),  # Vault section scrolled to its top (D268 layout)
-    "settings.retention.1_year": (494, 388),  # Vault section scrolled to its top (D268 layout)
+    "settings.autosave.2000": (494, 225),
+    "settings.autosave.15000": (494, 298),
+    # SET-6: the Settings popup. Card x 190..1090, y 58..678; rail rows at x 278 with a 30 px
+    # pitch from y 89, header close at the right, and the page body at x 398. Measured from the
+    # 20261209-073431 capture.
+    "settings.section.editor": (278, 119),
+    "settings.section.vault": (278, 149),
+    "settings.section.history": (278, 179),
+    "settings.section.help": (278, 209),
+    "settings.close": (1045, 83),
+    "settings.scrim": (100, 300),  # the scrim left of the card
+    "settings.text_scale.125": (630, 480),
+    "settings.ui_scale.110": (527, 533),
+    # The History page, its rows from the same design (re-measured after SET-6 lands).
+    "settings.page_scroll": (700, 500),  # blank part of the page body, for a wheel
+    "settings.history.enabled": (494, 237),
+    "settings.history.versions": (494, 273),
+    "settings.history.saves": (494, 312),
+    "settings.history.interval.30": (494, 497),
+    "settings.history.throttle.60": (494, 519),  # the History page wheeled to its end
+    "settings.retention.1_week": (494, 367),  # Vault page
+    "settings.retention.1_year": (494, 439),  # Vault page
     "tab.note": (350, 132),  # tab strip under the toolbar on a note (D257)
     "graph.view.list": (341, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.row": (300, 309),  # first list row (Welcome)
@@ -801,7 +797,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "graph.pin": (571, 164),  # LOCAL group, second header row (D255)
     "graph.scope.whole": (398, 120),  # the Local toggle again: back to the whole vault
     "graph.close": (980, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
-    "settings.reset": (692, 253),  # Settings, right of the 160 px section links (D260)
+    "settings.reset": (636, 220),  # the Appearance page (SET-6)
     "pdf.select_text.from": (556, 315),  # just left of 'Goodbye, world!' on page 1
     "pdf.select_text.to": (690, 315),  # just right of it
     "pdf.highlight.add": (384, 164),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
@@ -823,7 +819,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "portal.select": (1143, 694),  # open-select (click 1143,694)
     "menurow.vault.new": (368, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "img.open": (639, 483),  # Edit image on hello.png, under the Open with / Reveal row (D260)
-    "settings.load_theme": (523, 253),  # Settings, right of the 160 px section links (D260)
+    "settings.load_theme": (466, 220),  # the Appearance page (SET-6)
     "editor.conflict": (640, 258),  # editor, note view (content starts 42 px higher, D257)
     "editor.conflict.keep_mine": (609, 181),  # conflict bar under the note tab strip (D257)
     "editor.conflict.take_theirs": (757, 181),  # conflict bar under the note tab strip (D257)
@@ -1067,6 +1063,9 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@menu.settings=menu-settings",
         "click:@menurow.settings.page=settings-page",
         "wait:1=settings-open",
+        # SET-6: Settings is modal; close it before the next menu click reaches the bar.
+        "click:@settings.close=settings-closed",
+        "wait:1=settings-closed-shot",
         "click:@menu.edit=menu-edit",
         "click:@menurow.edit.formatting=edit-formatting",
         "wait:1=formatting-toggled",
@@ -1299,10 +1298,14 @@ SCENARIOS: dict[str, list[str]] = {
     "tabs-dedupe": [
         "key:ctrl+alt+s=settings-open",
         "wait:1=settings-opened",
+        # SET-6: a second open is idempotent; the popup owns the keyboard, so it is closed before
+        # a tab command is sent.
+        "key:ctrl+alt+s=settings-again",
+        "wait:1=settings-still-open",
+        "click:@settings.close=settings-closed",
+        "wait:1=settings-closed-shot",
         "key:ctrl+t=note-tab-back",
         "wait:1=note-active",
-        "key:ctrl+alt+s=settings-again",
-        "wait:1=settings-focused",
         # D260: Backlinks is a sidebar tab; Tasks is still a tab, so it shows the focusing.
         "key:ctrl+alt+j=tasks-open",
         "wait:1=tasks-opened",
@@ -1371,8 +1374,11 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=follows-other",
         "click:@sidebar.tab.backlinks=other-backlinks",
         "wait:1=other-backlinks-shown",
-        "key:ctrl+alt+s=settings",
-        "wait:1=no-note",
+        # SET-6: Settings is a popup, so the note's sidebar and status stay as they were.
+        "key:ctrl+alt+s=settings-over-note",
+        "wait:1=settings-over-note-shot",
+        "click:@settings.close=settings-closed",
+        "wait:1=note-kept",
     ],
     # GUI audit: tree folders, outline chevrons and outline text jumps.
     "tree-outline-clicks": [
@@ -1389,12 +1395,14 @@ SCENARIOS: dict[str, list[str]] = {
     "settings-controls": [
         "key:ctrl+alt+s=settings-page",
         "wait:1=settings-open",
-        # SET-5 made Appearance taller, so a section is reached from the end of the page: from
-        # below, the section link places that section's top at the scroll viewport's top, which is
-        # the same state D268 measured its controls in. The wheel also proves the scroll surface.
-        "wheel:@settings.scroll,15=settings-scrolled",
-        "wait:1=lower-settings",
-        # D260: a section link scrolls the page to its section (radio pitch 35 px).
+        # SET-6: each section is a page; the rail row shows it. The Editor rows sit at the top of
+        # their page (radio pitch 35 px), so the anchors do not move with Appearance.
+        "click:@settings.section.editor=settings-scrolled",
+        "wait:1=editor-section-shown",
+        "click:@settings.autosave.2000=autosave-2000",
+        "wait:1=autosave-set",
+        "click:@settings.autosave.15000=autosave-15000",
+        "wait:1=autosave-set-2",
         "click:@settings.section.vault=section-vault",
         "wait:1=vault-section-shown",
         "click:@settings.retention.1_week=retention-1-week",
@@ -1415,15 +1423,11 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=saves-off-shown",
         "click:@settings.history.interval.30=interval-30",
         "wait:1=interval-set",
+        # The throttle rows sit below the card's body; a wheel to the end puts them in view.
+        "wheel:@settings.page_scroll,30=history-scrolled",
+        "wait:1=history-bottom",
         "click:@settings.history.throttle.60=throttle-60",
         "wait:1=throttle-set",
-        # SET-5: the autosave rows moved with the taller Appearance page; reached last from below.
-        "click:@settings.section.editor=section-editor",
-        "wait:1=editor-section-shown",
-        "click:@settings.autosave.2000=autosave-2000",
-        "wait:1=autosave-set",
-        "click:@settings.autosave.15000=autosave-15000",
-        "wait:1=autosave-set-2",
     ],
     # GUI audit: keyboard commands with no prior real-window evidence.
     # Reopening restores the closed tab's Untitled document, which has no note, so select the note
@@ -1755,10 +1759,17 @@ SCENARIOS: dict[str, list[str]] = {
     # The dedicated settings page, reached with ctrl-alt-s (item 6).
     "settings": [
         "key:ctrl+alt+s=settings-page",
-        "wait:1=settle",
-        # The Help section sits below the retention rows; scroll to it and capture the page end.
-        "wheel:@settings.scroll,15=settings-help",
+        "wait:1=settings-open",
+        # SET-6: each settings section is its own page; the rail row opens it.
+        "click:@settings.section.help=settings-help",
         "wait:1=help-visible",
+        # The close button, and the backdrop, both close the popup (the second open remembers Help).
+        "click:@settings.close=settings-closed",
+        "wait:1=settings-closed-shown",
+        "key:ctrl+alt+s=settings-reopened",
+        "wait:1=settings-reopened-shot",
+        "click:@settings.scrim=settings-scrim",
+        "wait:1=settings-gone",
     ],
     # SET-5: the two scale rows are each one click in their own scenario, because a scale change
     # re-lays out the whole page and would move the second click's target.
@@ -2289,10 +2300,8 @@ SCENARIOS: dict[str, list[str]] = {
     # vault off the recent list; Open another vault shows the picker over it, and Back returns.
     "settings-vault": [
         "key:ctrl+alt+s=settings-open",
-        # SET-5: reach the Vault section from the end of the page so its top sits at the scroll
-        # viewport's top, the same state its action rows were measured in.
-        "wheel:@settings.scroll,15=settings-scrolled-vault",
-        "click:@settings.section.vault=settings-scrolled-vault-link",
+        "wait:1=settings-opened",
+        "click:@settings.section.vault=settings-scrolled-vault",
         "wait:1=settings-vault-section",
         "click:@settings.vault.reveal=reveal-vault",
         "click:@settings.vault.reveal_log=reveal-log",
@@ -2310,10 +2319,12 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=settings-font-section",
         "click:@settings.font.serif=font-serif",
         "wait:1=font-serif-set",
-        "click:@tab.first.flat=note-in-serif",
+        # SET-6: the popup sits over the note, so closing it shows the note in the new font, and
+        # opening it again returns to the remembered page.
+        "click:@settings.close=settings-closed",
         "wait:1=note-serif",
-        "click:@tab.second=back-to-settings",
-        "wait:1=settings-again",
+        "key:ctrl+alt+s=settings-again",
+        "wait:1=settings-back",
         "click:@settings.font.commitmono=font-commitmono",
         "wait:1=font-default-set",
         "click:@settings.font.custom=font-custom",

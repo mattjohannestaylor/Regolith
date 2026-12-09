@@ -384,7 +384,6 @@ impl Render for RootView {
         let page: AnyElement = match view {
             TabView::Pdf => self.pdf_pane(window, cx),
             TabView::Graph => self.graph_pane(cx),
-            TabView::Settings => self.settings_pane(window, cx),
             TabView::History => self.history_pane(cx),
             TabView::Trash => self.trash_pane(cx),
             TabView::Attachment => self.attachment_pane(cx),
@@ -514,6 +513,43 @@ impl Render for RootView {
                     }
                     return;
                 }
+                // SET-6: the Settings popup owns the keyboard while it is up. The Custom font box
+                // keeps the keys so a family name can be typed; Esc there closes the box only.
+                if this.settings_open {
+                    if this.prose_font_input.is_some() {
+                        if k.key.as_str() == "escape" {
+                            this.prose_font_input = None;
+                            cx.notify();
+                            cx.stop_propagation();
+                        }
+                    } else {
+                        let plain = !(m.control || m.platform || m.alt);
+                        if k.key.as_str() == "escape" {
+                            this.close_settings(window, cx);
+                            cx.stop_propagation();
+                            return;
+                        }
+                        if plain && matches!(k.key.as_str(), "up" | "down") {
+                            this.settings_page = if k.key.as_str() == "up" {
+                                this.settings_page.prev()
+                            } else {
+                                this.settings_page.next()
+                            };
+                            let name = this.msg(this.settings_page.label_key());
+                            this.log.event("settings", &format!("page {name}"));
+                            cx.notify();
+                            cx.stop_propagation();
+                            return;
+                        }
+                        // Ctrl-alt-s re-runs OpenSettings, which logs "already open". Every other
+                        // key would act on the note behind the modal.
+                        if !(m.control && m.alt && k.key.as_str() == "s") {
+                            this.log.event("settings", &format!("key ignored {shown}"));
+                            cx.stop_propagation();
+                            return;
+                        }
+                    }
+                }
                 if this.graph.is_some() && !(m.control || m.platform || m.alt) {
                     match k.key.as_str() {
                         "right" | "down" => this.graph_step(1, cx),
@@ -606,7 +642,7 @@ impl Render for RootView {
                 this.open_overlay(OverlayKind::Slash, window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
-                this.open_settings_tab(window, cx);
+                this.open_settings(window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenHistory, window, cx| {
                 this.open_history_tab(window, cx);
@@ -713,7 +749,9 @@ impl Render for RootView {
             .children(self.context_menu_overlay(window, cx))
             .children(self.overlay_layer(window, cx))
             .children(self.history_ask_card(cx))
-            .children(self.pdf_tool_dropdown(cx));
+            .children(self.pdf_tool_dropdown(cx))
+            // SET-6: the Settings popup is the last surface, so nothing can paint over its card.
+            .children(self.settings_modal(window, cx));
         let build = frame_started.elapsed();
         let info = self.perf.end(frame, build, input_wait);
         self.record_frame(info, frame_started, note_len);

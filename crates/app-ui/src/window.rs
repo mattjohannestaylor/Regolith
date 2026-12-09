@@ -593,8 +593,11 @@ struct RootView {
     tree_rows_cache: Option<(u64, FileTreeState, Arc<Vec<crate::filetree::TreeRow>>)>,
     /// The sidebar's own scroll handle: it lets `render` draw only the rows in the viewport (D188).
     tree_scroll: ScrollHandle,
-    /// D260: the Settings page, so a section link can scroll to its section.
-    settings_scroll: ScrollHandle,
+    /// SET-6: the Settings popup. Each page has its own scroll handle so switching a page keeps
+    /// the other pages' positions.
+    settings_open: bool,
+    settings_page: SettingsPage,
+    settings_scrolls: [ScrollHandle; 5],
     /// Coalesces the burst of bounds events a maximize produces into one layout save (D188).
     layout_save_seq: u64,
     /// `pump_session` runs on the 50 ms UI tick, but `Vault::poll_events` walks the whole vault and
@@ -1923,7 +1926,6 @@ impl RootView {
                 let is_active = active_id == Some(id);
                 let name = match tab.payload.view {
                     TabView::Graph => graph_title.clone(),
-                    TabView::Settings => self.msg("settings.title"),
                     TabView::History => {
                         let state = if is_active {
                             self.history.as_ref()
@@ -2236,7 +2238,9 @@ impl RootView {
             link_candidates_version: None,
             tree_rows_cache: None,
             tree_scroll: ScrollHandle::new(),
-            settings_scroll: ScrollHandle::new(),
+            settings_open: false,
+            settings_page: SettingsPage::default(),
+            settings_scrolls: std::array::from_fn(|_| ScrollHandle::new()),
             layout_save_seq: 0,
             last_vault_poll: Instant::now(),
             history_maintained: false,
@@ -5240,7 +5244,6 @@ impl RootView {
                 // Graph, Settings, History and Trash are transient views; they are not restored as tabs after a
                 // restart (A1).
                 TabView::Graph
-                | TabView::Settings
                 | TabView::History
                 | TabView::Trash
                 | TabView::Tags
@@ -5811,7 +5814,6 @@ impl RootView {
             TabView::CrossVault => Some(self.msg("crossvault.title")),
             TabView::Graph => Some(self.msg("graph.title")),
             TabView::Pdf => Some(self.msg("pdf.title")),
-            TabView::Settings => Some(self.msg("settings.title")),
             TabView::History => Some(self.msg("menu.history")),
             TabView::Trash => Some(self.msg("menu.trash")),
             TabView::Attachment => Some(self.msg("attachment.title")),

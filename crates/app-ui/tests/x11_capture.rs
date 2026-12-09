@@ -1626,39 +1626,25 @@ fn req_off_1_history_refusal_is_visible_in_the_real_window() {
     assert!(out.join("settle.png").is_file());
 }
 
-/// The dedicated Settings page opens as its own tab (item 6). The harness presses `ctrl-alt-s` and checks the
-/// page logged the open and drew its sections.
+/// SET-6: Settings is a popup over the note with one page per section. Its close button and its
+/// backdrop both close it, and a second `ctrl-alt-s` keeps it up.
 #[test]
-fn settings_opens_as_its_own_tab() {
-    // One compositor and one X seat: parallel captures click into each other's windows.
+fn settings_opens_as_a_popup_over_the_note() {
     let _turn = take_turn();
-    let root = root();
-    let app = std::env::var_os("REGOLITH_APP_BIN")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/debug/regolith"));
-    assert!(
-        app.is_file(),
-        "build the window binary first (see the test above)"
-    );
-    let out = out_dir().with_file_name("x11-screenshots-settings");
-    ensure_batch();
-    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
-        .expect("read the app log directory")
-        .flatten()
-        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
-        .collect();
-    assert!(
-        logs.iter()
-            .any(|log| log.contains("settings opened the settings page")),
-        "{logs:?}"
-    );
-    assert!(
-        out.join("settings-page.png").is_file(),
-        "the settings page was not captured"
-    );
-    assert!(
-        out.join("settings-help.png").is_file(),
-        "the Settings Help section was not captured"
+    run_scenario(
+        "settings",
+        &[
+            "settings opened the settings page",
+            "section link Help",
+            "settings closed",
+            "settings closed by the scrim",
+        ],
+        &[
+            "settings-page.png",
+            "settings-help.png",
+            "settings-closed.png",
+            "settings-reopened.png",
+        ],
     );
 }
 
@@ -2247,13 +2233,10 @@ fn repeated_open_commands_focus_existing_tabs() {
     let _turn = take_turn();
     run_scenario(
         "tabs-dedupe",
-        &[
-            "focused the existing Settings tab",
-            "focused the existing Tasks tab",
-        ],
+        &["settings already open", "focused the existing Tasks tab"],
         &[
             "settings-opened.png",
-            "settings-focused.png",
+            "settings-still-open.png",
             "tasks-focused.png",
         ],
     );
@@ -2403,7 +2386,7 @@ fn settings_editor_and_lower_controls_are_reachable() {
         &[
             "settings-open.png",
             "settings-scrolled.png",
-            "lower-settings.png",
+            "editor-section-shown.png",
             "autosave-set.png",
             "autosave-set-2.png",
             "retention-set.png",
@@ -2559,16 +2542,23 @@ fn sidebar_tabs_follow_the_active_note() {
             "sidebar  tab history",
             "sidebar  tab outline",
             "sidebar  follows Spaces in a name.md",
-            "sidebar  no note",
-            // D261: Settings said nothing, so the message of the note tab before it is not shown there.
-            "status   cleared on switch",
         ],
         &[
             "tab-backlinks.png",
             "tab-properties.png",
             "other-backlinks-shown.png",
-            "no-note.png",
+            "note-kept.png",
         ],
+    );
+    // SET-6: the Settings popup does not change the active note, so the sidebar never loses it.
+    let logs = scenario_logs("sidebar");
+    assert!(
+        !logs.contains("sidebar  no note"),
+        "the popup left the note's sidebar alone: {logs}"
+    );
+    assert!(
+        logs.contains("settings closed"),
+        "the popup was closed again: {logs}"
     );
 }
 

@@ -38,6 +38,8 @@ impl RootView {
         self.context_menu = None;
         self.pdf_tool_menu = None;
         self.overlay = None;
+        // SET-6: the picker replaces the window, so the Settings popup goes with it.
+        self.settings_open = false;
         self.status = self.msg("picker.status");
         self.log.event("vault", "vault picker shown");
         if !switching {

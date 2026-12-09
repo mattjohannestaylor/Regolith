@@ -336,12 +336,12 @@ impl RootView {
                 MenuId::Settings,
                 "menu.settings",
                 &[
-                    ("menu.settings_page", |t, w, c| t.open_settings_tab(w, c)),
+                    ("menu.settings_page", |t, w, c| t.open_settings(w, c)),
                     // D257: the header's Appearance button moved here; its click line came with
                     // it, and Appearance is the top section of the page it opens.
                     ("menu.settings_appearance", |t, w, c| {
                         t.log.event("click", "appearance button");
-                        t.open_settings_tab(w, c)
+                        t.open_settings_at(SettingsPage::Appearance, w, c)
                     }),
                 ],
             ),

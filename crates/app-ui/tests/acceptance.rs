@@ -3373,7 +3373,7 @@ fn req_set_2_the_appearance_surface_has_no_light_or_per_colour_controls() {
             "D213 removed the {id} control"
         );
     }
-    let pane = fn_body(&source, "settings_pane");
+    let pane = fn_body(&source, "settings_appearance_page");
     assert!(
         pane.contains("settings-load-theme"),
         "a theme file can still be loaded"
@@ -3382,6 +3382,51 @@ fn req_set_2_the_appearance_surface_has_no_light_or_per_colour_controls() {
         pane.contains("settings-reset-theme"),
         "the built-in theme can still be restored"
     );
+}
+
+/// SET-6: Settings is a popup over the note with one page per section, not a document tab.
+#[test]
+fn req_qc_4_settings_is_a_popup_with_one_page_per_section() {
+    let source = window_source();
+    assert!(
+        !source.contains("TabView::Settings"),
+        "the Settings tab is gone"
+    );
+    assert!(
+        !source.contains("open_settings_tab"),
+        "the tab opener is gone"
+    );
+    let open = fn_body(&source, "open_settings_at");
+    assert!(!open.contains("tabs.open("), "opening Settings adds no tab");
+    assert!(
+        !open.contains("new_tab_editor"),
+        "opening Settings spends no editor"
+    );
+    let modal = fn_body(&source, "settings_modal");
+    assert!(
+        modal.contains("if !self.settings_open"),
+        "a closed popup draws nothing"
+    );
+    assert!(
+        modal.contains("settings-scrim"),
+        "the backdrop closes the popup"
+    );
+    let pdf = source
+        .find("children(self.pdf_tool_dropdown(cx))")
+        .expect("the pdf dropdown is drawn");
+    let settings = source
+        .find("children(self.settings_modal(window, cx))")
+        .expect("the popup is drawn");
+    assert!(settings > pdf, "the popup is the last surface");
+    for page in [
+        "settings_appearance_page",
+        "settings_editor_page",
+        "settings_vault_page",
+        "settings_history_page",
+        "settings_help_page",
+    ] {
+        assert!(source.contains(&format!("fn {page}(")), "{page} exists");
+    }
 }
 
 #[test]

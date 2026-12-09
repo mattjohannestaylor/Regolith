@@ -46,6 +46,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("picker.remove", "Remove from list"),
     ("picker.removed", "Removed from the recent vaults"),
     ("picker.back", "\u{2190} Back to {name}"),
+    ("settings.close", "Close"),
     ("settings.open_vault", "Open another vault\u{2026}"),
     ("settings.reveal", "Reveal in file manager"),
     ("settings.remove_recent", "Remove from recents"),

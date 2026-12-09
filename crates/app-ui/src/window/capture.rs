@@ -411,7 +411,7 @@ fn capture_inner(
                 "settings" => headless
                     .update(|cx| {
                         root_window.update(cx, |root, window, cx| {
-                            root.open_settings_tab(window, cx);
+                            root.open_settings(window, cx);
                         })
                     })
                     .map_err(|e| format!("cannot open settings: {e:#}")),
