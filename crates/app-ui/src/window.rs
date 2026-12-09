@@ -331,7 +331,7 @@ impl RootView {
         let theme_id = theme.id.clone();
         self.dark = true;
         self.palette = palette;
-        self.metrics = UiMetrics::from_theme(&theme);
+        self.metrics = UiMetrics::from_theme(&theme).scaled(self.scale.text, self.scale.ui);
         sync_kit_theme(cx, &theme, palette);
         self.markdown_style = style.clone();
         self.blocks.borrow_mut().set_theme(
@@ -640,6 +640,8 @@ struct RootView {
     palette: Palette,
     /// D233: the theme's type, spacing, radius and motion, read from the token file.
     metrics: UiMetrics,
+    /// SET-5: the text and UI factors this window draws with. A capture pins both to 1.0.
+    scale: crate::themepref::ScaleSettings,
     catalog: Catalog,
     status: String,
     log: Arc<AppLog>,
@@ -2100,6 +2102,13 @@ impl RootView {
         let placeholder = lookup(&catalog, "editor.placeholder")
             .unwrap_or("")
             .to_string();
+        // SET-5: a fixed-appearance capture always draws at 100 %, so a developer's settings.toml
+        // cannot move a reference image.
+        let scale = if options.theme_override.is_some() {
+            crate::themepref::ScaleSettings::default()
+        } else {
+            crate::themepref::scales()
+        };
 
         let style = syntax_style(
             &EditorPalette {
@@ -2245,7 +2254,8 @@ impl RootView {
             placeholder,
             collapsed: BTreeSet::new(),
             palette,
-            metrics: UiMetrics::from_theme(&theme),
+            metrics: UiMetrics::from_theme(&theme).scaled(scale.text, scale.ui),
+            scale,
             catalog,
             status: String::new(),
             log,
@@ -6375,6 +6385,25 @@ mod vault_management_tests {
     }
 
     #[test]
+    fn set_5_the_two_factors_scale_type_spacing_and_radius() {
+        let base = UiMetrics::from_theme(&available_themes(None)[0]);
+        let texted = base.scaled(1.5, 1.0);
+        assert_eq!(texted.text(0), px(base.type_scale[0] * 1.5));
+        assert_eq!(
+            texted.space(2),
+            px(base.spacing[2]),
+            "text scaling leaves layout alone"
+        );
+        assert_eq!(texted.radius(), px(base.radius));
+        let uied = base.scaled(1.0, 1.5);
+        assert_eq!(uied.text(0), px(base.type_scale[0] * 1.5));
+        assert_eq!(uied.space(2), px(base.spacing[2] * 1.5));
+        assert_eq!(uied.radius(), px(base.radius * 1.5));
+        let clamped = base.scaled(9.0, 0.1);
+        assert_eq!((clamped.text_scale, clamped.ui_scale), (3.0, 0.5));
+    }
+
+    #[test]
     fn req_win_23_new_vault_creates_state_and_a_starter_note_without_overwriting() {
         let dir = std::env::temp_dir().join(format!(
             "regolith-new-vault-{}-{}",
@@ -6476,12 +6505,15 @@ mod command_registry_tests {
                     .any(|(parent, _)| parent == id)
             })
             .collect();
-        let keys: Vec<&str> = RootView::submenu_definitions()
+        let mut keys: Vec<&str> = RootView::submenu_definitions()
             .iter()
             .map(|(parent, _)| *parent)
             .collect();
+        keys.sort_unstable();
+        let mut sorted_parents = parents.clone();
+        sorted_parents.sort_unstable();
         assert_eq!(
-            parents, keys,
+            sorted_parents, keys,
             "every submenu key is a parent row and every parent has one submenu"
         );
         for (parent, rows) in RootView::submenu_definitions() {

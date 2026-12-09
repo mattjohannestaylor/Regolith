@@ -65,6 +65,21 @@ MENU_CLICKS = {
     "format.bullet": ("insert-menu", "insert-lists-bullet"),
     "format.fence": ("insert-menu", "insert-blocks-fence"),
     "format.table_row_above": ("insert-menu", "insert-table-row-above"),
+    # MENU-2: the View submenu parents, and the rows the `view-function-menus` scenario clicks.
+    "menu.pdf_menu": ("view-function-menus", "view-fn-pdf-parent"),
+    "menu.mermaid_menu": ("menu-views-rest", "view-mermaid-parent"),
+    "menu.excalidraw_menu": ("menu-views-rest", "view-excalidraw-parent"),
+    "menu.drawio_menu": ("menu-views-rest", "view-drawio-parent"),
+    "menu.graph_menu": ("graph-controls", "graph-open-parent"),
+    "menu.canvas_menu": ("menu-views-rest", "view-canvas-parent"),
+    "menu.pdf_page_next": ("view-function-menus", "fn-pdf-page-next"),
+    "menu.pdf_zoom_in": ("view-function-menus", "fn-pdf-zoom-in"),
+    "menu.pdf_close": ("view-function-menus", "fn-pdf-close"),
+    "menu.graph_local": ("view-function-menus", "fn-graph-local"),
+    "menu.graph_filters": ("view-function-menus", "fn-graph-filters"),
+    "menu.canvas_add": ("view-function-menus", "fn-canvas-add"),
+    "menu.canvas_link": ("view-function-menus", "fn-canvas-link"),
+    "menu.canvas_delete": ("view-function-menus", "fn-canvas-delete"),
     "menu.graph": ("menu-rows-final", "view-graph"),
     "menu.split_right": ("split", "split-right"),
     "menu.split_down": ("menu-rows-final", "view-split-down"),
@@ -106,8 +121,7 @@ _INSERT_DUPLICATE_REASON = (
 )
 MENU_NOT_RUN: dict[str, str] = {
     row: _INSERT_DUPLICATE_REASON
-    for row in (
-        "format.redo", "format.clear",
+    for row in (        "format.redo", "format.clear",
         "format.italic", "format.strike", "format.underline", "format.highlight", "format.code",
         "format.math", "format.link", "format.wikilink", "format.image", "format.footnote",
         "format.h1", "format.h2", "format.h3", "format.h4", "format.h5", "format.h6",
@@ -123,6 +137,41 @@ MENU_NOT_RUN: dict[str, str] = {
         "format.table_format",
     )
 }
+
+# MENU-2: the View submenu rows whose command is already a toolbar control (`graph-controls`,
+# `graph-views`, `graph-close`, `mermaid-export-rename`, `excalidraw-draw`) or the tab's own Close
+# (`tabs-*`). Clicking both paths would prove one handler twice, not twice as much.
+_VIEW_DUPLICATE_REASON = (
+    "same command as its toolbar control or the tab's Close, which another scenario clicks and "
+    "the Rust suite asserts (MENU-2)"
+)
+_PDF_TOOLBAR_REASON = (
+    "calls the method its PDF toolbar button calls, and `pdf-tools`/`pdf-edit` click that button "
+    "and assert the effect (MENU-2)"
+)
+MENU_NOT_RUN.update(
+    {
+        row: _PDF_TOOLBAR_REASON
+        for row in (
+            "menu.pdf_page_prev", "menu.pdf_zoom_out", "menu.pdf_fit_width", "menu.pdf_fit_page",
+            "menu.pdf_outline", "menu.pdf_highlight", "menu.pdf_rotate_page", "menu.pdf_save_copy",
+        )
+    }
+)
+MENU_NOT_RUN.update(
+    {
+        row: _VIEW_DUPLICATE_REASON
+        for row in (
+            "menu.mermaid_export_svg", "menu.mermaid_export_png", "menu.mermaid_close",
+            "menu.excalidraw_export_svg", "menu.excalidraw_export_png",
+            "menu.excalidraw_save_scene", "menu.excalidraw_close",
+            "menu.drawio_export_svg", "menu.drawio_export_png", "menu.drawio_close",
+            "menu.graph_orphans", "menu.graph_attachments", "menu.graph_unresolved",
+            "menu.graph_folder", "menu.graph_map", "menu.graph_list", "menu.graph_close",
+            "menu.canvas_close",
+        )
+    }
+)
 
 
 def normalized(name: str) -> str:
@@ -144,11 +193,14 @@ def formatting_button_ids(root: pathlib.Path = ROOT) -> list[str]:
 def submenu_row_ids(root: pathlib.Path = ROOT) -> list[str]:
     """The Insert submenu leaves: the quoted ids inside the six `INSERT_*` row tables (MENU-3)."""
     text = window_source(root)
-    start = text.index("static INSERT_HISTORY")
+    start = text.index("static VIEW_PDF")
     end = text.index("impl RootView", start)
-    ids = re.findall(r'"([a-z0-9_.]+)"', text[start:end])
-    assert ids, f"no Insert submenu rows found in {WINDOW}"
-    assert len(ids) == len(set(ids)), f"duplicate Insert submenu row in {WINDOW}: {ids}"
+    span = text[start:end]
+    ids = re.findall(r'\("((?:menu\.|diagram\.menu_)[a-z_]+)",\s*\|', span)
+    insert_start = span.index("static INSERT_HISTORY")
+    ids += re.findall(r'"([a-z0-9_.]+)"', span[insert_start:])
+    assert ids, f"no submenu rows found in {WINDOW}"
+    assert len(ids) == len(set(ids)), f"duplicate submenu row in {WINDOW}: {ids}"
     return ids
 
 

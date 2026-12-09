@@ -595,7 +595,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.insert.lists.bullet": (440, 187),  # a submenu hangs beside its parent row
     "menurow.insert.blocks.fence": (440, 213),  # a submenu hangs beside its parent row
     "menurow.insert.table.row_above": (440, 239),  # a submenu hangs beside its parent row
-    "menurow.edit.formatting": (146, 148),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.edit.formatting": (146, 122),  # menu row under its title (offset 24), 26 px rows; D273 left three rows
     "tb.undo": (21, 84),  # D256 toolbar under the 32 px top row
     "tb.redo": (49, 84),  # D256 toolbar under the 32 px top row
     "tb.clear": (77, 84),  # D256 toolbar under the 32 px top row
@@ -656,12 +656,11 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "row.save": (1083, 37),  # Save in the top row (D257)
     "row.vault_name": (1192, 37),  # the vault-name button in the top row (D257)
     "menurow.settings.appearance": (426, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.graph": (280, 74),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "ovl.scrim": (640, 650),  # D258: the dimming scrim below the overlay panel
     "menu.file": (49, 37),  # menu title in the 32 px top row (D257)
     "menurow.file.new_tab": (94, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menu.view": (219, 37),  # menu title in the 32 px top row (D257)
-    "menurow.view.bases": (264, 148),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.bases": (264, 261),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.note.properties": (315, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.note.monthly": (315, 235),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.file.save": (94, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
@@ -682,8 +681,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.context.trash": (960, 531),  # under the 28 px sidebar tab row (D260)
     "menurow.edit.search": (146, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "ovl.refocus": (600, 230),  # plain paragraph text in Rich blocks.md (the chart card starts at y 300)
-    "menurow.view.graph": (280, 73),  # view-graph (click 214,73)
-    "menurow.view.split_down": (264, 270),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.graph": (264, 174),  # view-graph (click 214,73)
+    "menurow.view.split_down": (264, 374),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.note.templates": (315, 148),
     "menurow.note.today": (315, 183),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menu.vault": (323, 37),  # menu title in the 32 px top row (D257)
@@ -701,27 +700,44 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "settings.font.serif": (494, 400),  # Settings, right of the 160 px section links (D260)
     "settings.font.custom": (494, 437),  # Settings, right of the 160 px section links (D260)
     "settings.font.apply": (751, 473),  # Settings, right of the 160 px section links (D260)
-    "settings.vault.open_another": (534, 425),  # Settings, right of the 160 px section links (D260)
-    "settings.vault.reveal": (713, 425),  # Settings, right of the 160 px section links (D260)
-    "settings.vault.remove_recent": (894, 425),  # Settings, right of the 160 px section links (D260)
-    "settings.vault.reveal_log": (952, 455),  # Settings: the log's Reveal, page wheeled 4 steps (D260)
+    # SET-5: the Vault section top-aligned in the scroll viewport (wheel to the end, then its
+    # section link), measured from the 20261209-063657 capture.
+    "settings.vault.open_another": (534, 157),
+    "settings.vault.reveal": (713, 157),
+    "settings.vault.remove_recent": (894, 157),
+    "settings.vault.reveal_log": (950, 187),
     "menurow.vault.recent0": (368, 173),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.vault.switch": (368, 208),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.edit.rename": (146, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.backlinks": (264, 183),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.tags": (264, 209),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.tasks": (264, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.canvas": (264, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.mermaid": (264, 331),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.excalidraw": (264, 357),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.drawio": (264, 383),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.backlinks": (264, 287),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.tags": (264, 313),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.tasks": (264, 235),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.canvas": (264, 200),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.mermaid": (264, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.excalidraw": (264, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.drawio": (264, 148),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.note.trash_move": (315, 296),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.note.trash": (315, 270),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.note.weekly": (315, 209),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "tab.title": (340, 132),  # tab strip under the toolbar on a note (D257)
     "tab.new": (427, 122),  # the + icon button after the first tab (D255)
     "tab.close": (493, 122),  # the new Untitled tab's close icon on a note (D257)
-    "menurow.view.split_right": (264, 244),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.pdf": (264, 70),  # the PDF parent row opens its submenu beside itself
+    "menurow.view.pdf.find": (440, 74),  # first PDF leaf, 4 px below the parent row's top
+    "menurow.view.pdf.page_next": (440, 126),  # 26 px rows
+    "menurow.view.pdf.zoom_in": (440, 152),  # 26 px rows
+    "menurow.view.pdf.close": (440, 360),  # 26 px rows
+    "menurow.view.mermaid_open": (440, 100),  # the Mermaid submenu's first leaf
+    "menurow.view.excalidraw_open": (440, 126),  # the Excalidraw submenu's first leaf
+    "menurow.view.drawio_open": (440, 152),  # the Draw.io submenu's first leaf
+    "menurow.view.graph_open": (440, 178),  # the Graph submenu's first leaf
+    "menurow.view.graph_local": (440, 204),  # 26 px rows
+    "menurow.view.graph_filters": (440, 230),  # 26 px rows
+    "menurow.view.canvas_open": (440, 204),  # the Canvas submenu's first leaf
+    "menurow.view.canvas_add": (440, 230),  # 26 px rows
+    "menurow.view.canvas_link": (440, 256),  # 26 px rows
+    "menurow.view.canvas_delete": (440, 282),  # 26 px rows
+    "menurow.view.split_right": (264, 348),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "tab.other_pane": (330, 117),  # tab strip under the toolbar on a note (D257)
     "tab.tear_off.from": (330, 122),  # tab strip under the toolbar on a note (D257)
     "tab.tear_off.to": (700, 500),  # tear-off-tab drag end (drag 300,169,700,500)
@@ -734,9 +750,17 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "tree.folder": (60, 183),  # tree row, note view (tree starts 52 px higher, D257)
     "side.outline.chevron": (1030, 170),  # under the 28 px sidebar tab row (D260)
     "side.outline.text": (1076, 170),  # under the 28 px sidebar tab row (D260)
-    "settings.autosave.2000": (494, 559),  # Settings, right of the 160 px section links (D260)
-    "settings.autosave.15000": (494, 633),  # Settings, right of the 160 px section links (D260)
+    # SET-5: the Editor section top-aligned in the scroll viewport (wheel to the end, then its
+    # section link), measured from the 20261209-063657 capture.
+    "settings.autosave.2000": (494, 175),
+    "settings.autosave.15000": (494, 243),
     "settings.section.vault": (298, 191),  # the Vault section link (D260)
+    "settings.section.editor": (298, 161),  # one row above Vault, 30 px pitch (SET-5)
+    # SET-5: the two scale rows, the first screen of Appearance under the note-font rows. Measured
+    # from the 20261209-063237 capture: 6 buttons at x 454..765 on y 512, 4 at x 454..662 on y 566;
+    # these are the centres of 125 % and 110 %.
+    "settings.text_scale.125": (685, 512),
+    "settings.ui_scale.110": (582, 566),
     # D268: the Version history section link (one row below Vault; 30 px pitch) and the section's
     # controls, measured from the settings screenshots after the first build.
     "settings.section.history": (298, 221),
@@ -759,7 +783,6 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "diagram.mermaid.rename": (972, 677),  # Rename, bottom row of the Mermaid pane (D260)
     "pdf.outline.toggle": (467, 164),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
     "pdf.outline.item": (870, 295),  # the Descendant bookmark (page 2) in the PDF outline
-    "menurow.edit.find_pdf": (146, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "graph.filter.orphans": (482, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.filter.attachments": (571, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.filter.unresolved": (673, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
@@ -909,7 +932,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "diagram.drawio.export.png": (550, 105),  # draw.io Export PNG
     "editor.query.row": (325, 519),  # editor, note view (content starts 42 px higher, D257)
     "editor.query.task": (301, 300),  # editor, note view (content starts 42 px higher, D257)
-    "menurow.view.close_split": (264, 296),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.close_split": (264, 400),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "graph.filter.name": (373, 157),  # Filter by name box under the header
     "tab.split_divider.from": (643, 400),  # the 1 px divider in its 6 px hit area, centre of the panes
     "tab.split_divider.to": (743, 400),  # 100 px to the right
@@ -1123,6 +1146,9 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@menu.view=menu-view-final",
         "click:@menurow.view.graph=view-graph",
         "wait:1=graph-opened",
+        # D274: the Graph row opens a submenu and leaves the View menu open, so the next View
+        # click closes it; one more opens it again for the split rows.
+        "click:@menu.view=menu-view-closed",
         "click:@menu.view=menu-view-split",
         "click:@menurow.view.split_down=view-split-down",
         "wait:1=split-down",
@@ -1182,8 +1208,53 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@menurow.insert.table.row_above=insert-table-row-above",
         "wait:1=insert-table-done",
     ],
-    # GUI audit: the View rows that open a panel or a tab. The menu bar stays at the top, so each
-    # row can be clicked in turn; the diagram tabs need the extra second to initialise.
+    # MENU-2: the View function submenus. The PDF rows run the same methods the PDF toolbar calls, so
+    # one row of each kind is clicked here and the toolbar scenario proves the effect; the Graph and
+    # Canvas rows have no toolbar click of their own. A menu closes after a leaf, so each row reopens
+    # View and its parent.
+    "view-function-menus": [
+        "click:@menu.view=view-fn-pdf-open",
+        "click:@menurow.view.pdf=view-fn-pdf-parent",
+        "wait:1=view-fn-pdf-parent-shot",
+        "click:@menurow.view.pdf.find=fn-pdf-find",
+        "wait:1=fn-pdf-find-done",
+        "click:@menu.view=view-fn-pdf-page-next-open",
+        "click:@menurow.view.pdf=view-fn-pdf-page-next-parent",
+        "click:@menurow.view.pdf.page_next=fn-pdf-page-next",
+        "wait:1=fn-pdf-page-next-done",
+        "click:@menu.view=view-fn-pdf-zoom-in-open",
+        "click:@menurow.view.pdf=view-fn-pdf-zoom-in-parent",
+        "click:@menurow.view.pdf.zoom_in=fn-pdf-zoom-in",
+        "wait:1=fn-pdf-zoom-in-done",
+        "click:@menu.view=view-fn-pdf-close-open",
+        "click:@menurow.view.pdf=view-fn-pdf-close-parent",
+        "click:@menurow.view.pdf.close=fn-pdf-close",
+        "wait:1=fn-pdf-close-done",
+        "click:@menu.view=view-fn-graph-local-open",
+        "click:@menurow.view.graph=view-fn-graph-local-parent",
+        "click:@menurow.view.graph_local=fn-graph-local",
+        "wait:1=fn-graph-local-done",
+        "click:@menu.view=view-fn-graph-filters-open",
+        "click:@menurow.view.graph=view-fn-graph-filters-parent",
+        "click:@menurow.view.graph_filters=fn-graph-filters",
+        "wait:1=fn-graph-filters-done",
+        "click:@menu.view=view-fn-canvas-open",
+        "click:@menurow.view.canvas=view-fn-canvas-parent",
+        "click:@menurow.view.canvas_open=fn-canvas-open",
+        "wait:1=fn-canvas-open-done",
+        "click:@menu.view=view-fn-canvas-add-open",
+        "click:@menurow.view.canvas=view-fn-canvas-add-parent",
+        "click:@menurow.view.canvas_add=fn-canvas-add",
+        "wait:1=fn-canvas-add-done",
+        "click:@menu.view=view-fn-canvas-link-open",
+        "click:@menurow.view.canvas=view-fn-canvas-link-parent",
+        "click:@menurow.view.canvas_link=fn-canvas-link",
+        "wait:1=fn-canvas-link-done",
+        "click:@menu.view=view-fn-canvas-delete-open",
+        "click:@menurow.view.canvas=view-fn-canvas-delete-parent",
+        "click:@menurow.view.canvas_delete=fn-canvas-delete",
+        "wait:1=fn-canvas-delete-done",
+    ],
     "menu-views-rest": [
         "click:@menu.view=view-menu-backlinks",
         "click:@menurow.view.backlinks=view-backlinks",
@@ -1195,16 +1266,20 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@menurow.view.tasks=view-tasks",
         "wait:1=tasks-menu-open",
         "click:@menu.view=view-menu-canvas",
-        "click:@menurow.view.canvas=view-canvas",
+        "click:@menurow.view.canvas=view-canvas-parent",
+        "click:@menurow.view.canvas_open=view-canvas",
         "wait:1=canvas-menu-open",
         "click:@menu.view=view-menu-mermaid",
-        "click:@menurow.view.mermaid=view-mermaid",
+        "click:@menurow.view.mermaid=view-mermaid-parent",
+        "click:@menurow.view.mermaid_open=view-mermaid",
         "wait:2=mermaid-menu-open",
         "click:@menu.view=view-menu-excalidraw",
-        "click:@menurow.view.excalidraw=view-excalidraw",
+        "click:@menurow.view.excalidraw=view-excalidraw-parent",
+        "click:@menurow.view.excalidraw_open=view-excalidraw",
         "wait:2=excalidraw-menu-open",
         "click:@menu.view=view-menu-drawio",
-        "click:@menurow.view.drawio=view-drawio",
+        "click:@menurow.view.drawio=view-drawio-parent",
+        "click:@menurow.view.drawio_open=view-drawio",
         "wait:2=drawio-menu-open",
     ],
     # GUI audit: the Note rows that change the vault. The copied vault is throwaway: move the open
@@ -1314,16 +1389,12 @@ SCENARIOS: dict[str, list[str]] = {
     "settings-controls": [
         "key:ctrl+alt+s=settings-page",
         "wait:1=settings-open",
-        "click:@settings.autosave.2000=autosave-2000",
-        "wait:1=autosave-set",
-        "click:@settings.autosave.15000=autosave-15000",
-        "wait:1=autosave-set-2",
-        # A wheel to the end of the page proves the scroll surface, then the Vault section link
-        # puts the retention rows at fixed positions (radio pitch 35 px: y 317 for 1 week, 388 for
-        # 1 year, measured in D268 when the history section made the page taller).
+        # SET-5 made Appearance taller, so a section is reached from the end of the page: from
+        # below, the section link places that section's top at the scroll viewport's top, which is
+        # the same state D268 measured its controls in. The wheel also proves the scroll surface.
         "wheel:@settings.scroll,15=settings-scrolled",
         "wait:1=lower-settings",
-        # D260: a section link scrolls the page to its section.
+        # D260: a section link scrolls the page to its section (radio pitch 35 px).
         "click:@settings.section.vault=section-vault",
         "wait:1=vault-section-shown",
         "click:@settings.retention.1_week=retention-1-week",
@@ -1346,6 +1417,13 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=interval-set",
         "click:@settings.history.throttle.60=throttle-60",
         "wait:1=throttle-set",
+        # SET-5: the autosave rows moved with the taller Appearance page; reached last from below.
+        "click:@settings.section.editor=section-editor",
+        "wait:1=editor-section-shown",
+        "click:@settings.autosave.2000=autosave-2000",
+        "wait:1=autosave-set",
+        "click:@settings.autosave.15000=autosave-15000",
+        "wait:1=autosave-set-2",
     ],
     # GUI audit: keyboard commands with no prior real-window evidence.
     # Reopening restores the closed tab's Untitled document, which has no note, so select the note
@@ -1366,7 +1444,8 @@ SCENARIOS: dict[str, list[str]] = {
     # GUI audit: graph list rows are clickable.
     "graph-list-row": [
         "click:@menu.view=graph-menu",
-        "click:@menurow.view.graph=graph-open",
+        "click:@menurow.view.graph=graph-open-parent",
+        "click:@menurow.view.graph_open=graph-open",
         "wait:2=graph-canvas",
         "click:@graph.view.list=list-view",
         "wait:1=list-shown",
@@ -1402,14 +1481,16 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@pdf.outline.item=outline-item",
         "wait:1=outline-jumped",
         # GUI audit: the Edit menu's Find in PDF row toggles the same bar the toolbar button does.
-        "click:@menu.edit=edit-menu-pdf",
-        "click:@menurow.edit.find_pdf=find-pdf-row",
+        "click:@menu.view=view-menu-pdf",
+        "click:@menurow.view.pdf=pdf-menu",
+        "click:@menurow.view.pdf.find=find-pdf-row",
         "wait:1=find-toggled",
     ],
     # GUI audit: graph header controls. Each click now emits a `graph ...` app-log line (REQ-GRPH-8).
     "graph-controls": [
         "click:@menu.view=graph-menu",
-        "click:@menurow.view.graph=graph-open",
+        "click:@menurow.view.graph=graph-open-parent",
+        "click:@menurow.view.graph_open=graph-open",
         "wait:2=graph-canvas",
         # The graph header is at y=170 here (no Appearance bar above it as in the appearance capture).
         # D213 hides the note outline on a graph tab, so the pane is 56 px wider and every
@@ -1429,14 +1510,16 @@ SCENARIOS: dict[str, list[str]] = {
     # so each of these starts from a freshly opened graph instead of chaining several view switches.
     "graph-views": [
         "click:@menu.view=graph-menu",
-        "click:@menurow.view.graph=graph-open",
+        "click:@menurow.view.graph=graph-open-parent",
+        "click:@menurow.view.graph_open=graph-open",
         "wait:2=graph-canvas",
         "click:@graph.view.list=list-view",
         "wait:1=list-shown",
     ],
     "graph-local": [
         "click:@menu.view=graph-menu",
-        "click:@menurow.view.graph=graph-open",
+        "click:@menurow.view.graph=graph-open-parent",
+        "click:@menurow.view.graph_open=graph-open",
         "wait:2=graph-canvas",
         "click:@graph.scope.local=local-scope",
         "wait:1=local-shown",
@@ -1481,7 +1564,8 @@ SCENARIOS: dict[str, list[str]] = {
     # REQ-GRPH-2: the four controls that only appear for a local graph.
     "graph-local-controls": [
         "click:@menu.view=graph-menu",
-        "click:@menurow.view.graph=graph-open",
+        "click:@menurow.view.graph=graph-open-parent",
+        "click:@menurow.view.graph_open=graph-open",
         "wait:2=graph-canvas",
         "click:@graph.scope.local=local-scope",
         "wait:1=local-shown",
@@ -1500,7 +1584,8 @@ SCENARIOS: dict[str, list[str]] = {
     ],
     "graph-close": [
         "click:@menu.view=graph-menu",
-        "click:@menurow.view.graph=graph-open",
+        "click:@menurow.view.graph=graph-open-parent",
+        "click:@menurow.view.graph_open=graph-open",
         "wait:2=graph-canvas",
         "click:@graph.close=graph-close",
         "wait:1=graph-closed",
@@ -1674,6 +1759,20 @@ SCENARIOS: dict[str, list[str]] = {
         # The Help section sits below the retention rows; scroll to it and capture the page end.
         "wheel:@settings.scroll,15=settings-help",
         "wait:1=help-visible",
+    ],
+    # SET-5: the two scale rows are each one click in their own scenario, because a scale change
+    # re-lays out the whole page and would move the second click's target.
+    "settings-scale-text": [
+        "key:ctrl+alt+s=settings-page",
+        "wait:1=settings-scale-page",
+        "click:@settings.text_scale.125=text-scale-125",
+        "wait:1=text-scale-125-done",
+    ],
+    "settings-scale-ui": [
+        "key:ctrl+alt+s=settings-page",
+        "wait:1=settings-scale-page",
+        "click:@settings.ui_scale.110=ui-scale-110",
+        "wait:1=ui-scale-110-done",
     ],
     # The per-note version history, reached with ctrl-alt-h (item 1). The setup seeds a git repo with two
     # versions of Welcome.md so the list has real entries to preview and restore.
@@ -2043,7 +2142,8 @@ SCENARIOS: dict[str, list[str]] = {
     # GUI audit: the graph filter text boxes (the name box is at 275..475 x 197..223 when Filters is open).
     "graph-filter-typing": [
         "click:@menu.view=graph-menu",
-        "click:@menurow.view.graph=graph-open",
+        "click:@menurow.view.graph=graph-open-parent",
+        "click:@menurow.view.graph_open=graph-open",
         "wait:2=graph-canvas",
         "click:@graph.filter.tags=filters",
         "wait:1=filter-row",
@@ -2189,7 +2289,10 @@ SCENARIOS: dict[str, list[str]] = {
     # vault off the recent list; Open another vault shows the picker over it, and Back returns.
     "settings-vault": [
         "key:ctrl+alt+s=settings-open",
-        "wheel:@settings.scroll,4=settings-scrolled-vault",
+        # SET-5: reach the Vault section from the end of the page so its top sits at the scroll
+        # viewport's top, the same state its action rows were measured in.
+        "wheel:@settings.scroll,15=settings-scrolled-vault",
+        "click:@settings.section.vault=settings-scrolled-vault-link",
         "wait:1=settings-vault-section",
         "click:@settings.vault.reveal=reveal-vault",
         "click:@settings.vault.reveal_log=reveal-log",

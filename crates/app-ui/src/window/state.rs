@@ -145,6 +145,16 @@ pub(super) struct UiMetrics {
     pub(super) spacing: [f32; 5],
     pub(super) radius: f32,
     pub(super) motion_ms: [u64; 3],
+    /// SET-5: `appearance.text_scale`, 0.5–3.0. Multiplies type only.
+    pub(super) text_scale: f32,
+    /// SET-5: `appearance.ui_scale`, 0.5–3.0. Multiplies type, spacing, control heights and radius,
+    /// so the interface grows as one piece; the fixed frame is not reached (see D275).
+    pub(super) ui_scale: f32,
+}
+
+/// The one clamp both scale keys use (SET-5).
+pub(super) fn clamp_scale(value: f32) -> f32 {
+    value.clamp(0.5, 3.0)
 }
 
 impl UiMetrics {
@@ -166,17 +176,31 @@ impl UiMetrics {
             spacing,
             radius: theme.radius,
             motion_ms,
+            text_scale: 1.0,
+            ui_scale: 1.0,
         }
     }
 
-    /// A font size from the theme's five-step type scale (0 is smallest).
-    pub(super) fn text(&self, step: usize) -> Pixels {
-        px(self.type_scale[step.min(4)])
+    /// The theme metrics with the user's two scale factors applied (SET-5).
+    pub(super) fn scaled(mut self, text: f32, ui: f32) -> Self {
+        self.text_scale = clamp_scale(text);
+        self.ui_scale = clamp_scale(ui);
+        self
     }
 
-    /// A length from the theme's five-step spacing scale (0 is smallest).
+    /// A font size from the theme's five-step type scale (0 is smallest), scaled by both factors.
+    pub(super) fn text(&self, step: usize) -> Pixels {
+        px(self.type_scale[step.min(4)] * self.text_scale * self.ui_scale)
+    }
+
+    /// A length from the theme's five-step spacing scale (0 is smallest), scaled by the UI factor.
     pub(super) fn space(&self, step: usize) -> Pixels {
-        px(self.spacing[step.min(4)])
+        px(self.spacing[step.min(4)] * self.ui_scale)
+    }
+
+    /// The theme radius, scaled by the UI factor.
+    pub(super) fn radius(&self) -> Pixels {
+        px(self.radius * self.ui_scale)
     }
 }
 
@@ -351,8 +375,8 @@ pub(super) fn sync_kit_theme(cx: &mut App, theme_of_app: &Theme, p: Palette) {
         // D233: type, radius and motion come from the same token file as the colours.
         let metrics = UiMetrics::from_theme(theme_of_app);
         theme.font_size = metrics.text(2);
-        theme.radius = px(metrics.radius);
-        theme.radius_lg = px(metrics.radius * 2.0);
+        theme.radius = metrics.radius();
+        theme.radius_lg = px(metrics.radius * 2.0 * metrics.ui_scale);
         theme.mono_font_size = metrics.text(1);
         theme.motion.duration_fast = Duration::from_millis(metrics.motion_ms[0]);
         theme.motion.duration_normal = Duration::from_millis(metrics.motion_ms[1]);
@@ -435,16 +459,18 @@ pub(super) enum TypeRole {
 }
 
 impl TypeRole {
-    /// The role's size from the theme's type scale; the note text keeps its own 16 px.
+    /// The role's size from the theme's type scale; the note text keeps its own 16 px. SET-5 applies
+    /// both scale factors here, so every `text_size` in the window follows them.
     pub(super) fn size(self, m: &UiMetrics) -> Pixels {
+        let s = m.text_scale * m.ui_scale;
         match self {
             TypeRole::Caption | TypeRole::ToolbarLabel | TypeRole::PanelTitle => {
-                px(m.type_scale[0])
+                px(m.type_scale[0] * s)
             }
-            TypeRole::Row | TypeRole::Body => px(m.type_scale[1]),
-            TypeRole::SectionTitle => px(m.type_scale[2]),
-            TypeRole::PageTitle => px(m.type_scale[3]),
-            TypeRole::Editor => px(16.),
+            TypeRole::Row | TypeRole::Body => px(m.type_scale[1] * s),
+            TypeRole::SectionTitle => px(m.type_scale[2] * s),
+            TypeRole::PageTitle => px(m.type_scale[3] * s),
+            TypeRole::Editor => px(16. * s),
         }
     }
 

@@ -41,6 +41,10 @@ fn every_formatting_button_is_reachable_by_mouse() {
 """
 
 WINDOW = """\
+static VIEW_PDF: &[MenuRow] = &[
+    ("menu.pdf_zoom_in", |t, _, c| t.pdf_zoom_in(c)),
+];
+
 static INSERT_HISTORY: &[MenuRow] = &[
     ("format.undo", run),
 ];
@@ -116,6 +120,7 @@ SCENARIOS: dict[str, list[str]] = {
         "click:10,20=file-new-tab",
         "click:10,30=file-save",
         "click:10,40=format-undo",
+        "click:10,50=pdf-zoom-in",
     ],
 }
 """
@@ -123,7 +128,8 @@ SCENARIOS: dict[str, list[str]] = {
 MENU_RUST = """\
 #[test]
 fn menus() {
-    let markers = ["menu item menu.new_tab", "menu item menu.save", "menu item format.undo"];
+    let markers = ["menu item menu.new_tab", "menu item menu.save", "menu item format.undo",
+                   "menu item menu.pdf_zoom_in"];
 }
 """
 
@@ -148,11 +154,13 @@ class MenuInventoryTests(unittest.TestCase):
             "menu.new_tab": ("menu-rows", "file-new-tab"),
             "menu.save": ("menu-rows", "file-save"),
             "format.undo": ("menu-rows", "format-undo"),
+            "menu.pdf_zoom_in": ("menu-rows", "pdf-zoom-in"),
         }
 
     def test_rows_come_from_the_menu_definitions(self):
         self.assertEqual(
-            inv.menu_row_ids(self.root), ["menu.new_tab", "menu.save", "format.undo"]
+            inv.menu_row_ids(self.root),
+            ["menu.new_tab", "menu.save", "menu.pdf_zoom_in", "format.undo"],
         )
 
     def test_submenu_rows_are_read_too(self):
@@ -170,7 +178,11 @@ class MenuInventoryTests(unittest.TestCase):
                 mock.patch.dict(inv.MENU_NOT_RUN, {}, clear=True):
             self.assertEqual(
                 inv.menu_problems(self.root),
-                ["UNMAPPED_MENU menu.save", "UNMAPPED_MENU format.undo"],
+                [
+                    "UNMAPPED_MENU menu.save",
+                    "UNMAPPED_MENU menu.pdf_zoom_in",
+                    "UNMAPPED_MENU format.undo",
+                ],
             )
 
     def test_a_deleted_click_is_reported(self):
@@ -200,7 +212,11 @@ class MenuInventoryTests(unittest.TestCase):
                 ):
             self.assertEqual(
                 inv.menu_problems(self.root),
-                ["EMPTY_REASON menu.new_tab", "UNMAPPED_MENU format.undo"],
+                [
+                    "EMPTY_REASON menu.new_tab",
+                    "UNMAPPED_MENU menu.pdf_zoom_in",
+                    "UNMAPPED_MENU format.undo",
+                ],
             )
 
 

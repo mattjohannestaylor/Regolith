@@ -328,7 +328,8 @@ pub struct SettingSpec {
 }
 
 /// The settings this contract fixes (REQ-SET-2, REQ-SET-3): `appearance.theme` (`auto`, default),
-/// `appearance.ui_scale` (1.0, from 0.5 to 3.0), `appearance.reduced_motion` (false), `fonts.prose`,
+/// `appearance.ui_scale` and `appearance.text_scale` (both 1.0, from 0.5 to 3.0),
+/// `appearance.reduced_motion` (false), `fonts.prose`,
 /// `fonts.code` and `fonts.ui` (each `""`, meaning the system default, and independent of each
 /// other), and `editor.line_length` (80 characters, 0 for no limit, up to 400). More follow with
 /// their features. Pure.

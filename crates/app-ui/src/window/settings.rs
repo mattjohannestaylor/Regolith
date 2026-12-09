@@ -86,6 +86,66 @@ impl RootView {
         cx.notify();
     }
 
+    /// SET-5: set the text and/or UI scale from the Appearance rows. Writes the chosen key(s) to
+    /// `settings.toml`, redraws this window and asks every other window to reload both factors.
+    pub(super) fn set_interface_scale(
+        &mut self,
+        text: Option<f32>,
+        ui: Option<f32>,
+        cx: &mut Context<Self>,
+    ) {
+        let wrote = match (text, ui) {
+            (Some(value), _) => {
+                crate::themepref::set_scale(crate::themepref::TEXT_SCALE_KEY, value)
+            }
+            (None, Some(value)) => {
+                crate::themepref::set_scale(crate::themepref::UI_SCALE_KEY, value)
+            }
+            (None, None) => Ok(()),
+        };
+        match wrote {
+            Ok(()) => {
+                if let Some(value) = text {
+                    self.scale.text = clamp_scale(value);
+                    let pct = (value * 100.0).round() as i32;
+                    self.log.event("settings", &format!("text scale {pct} %"));
+                }
+                if let Some(value) = ui {
+                    self.scale.ui = clamp_scale(value);
+                    let pct = (value * 100.0).round() as i32;
+                    self.log.event("settings", &format!("ui scale {pct} %"));
+                }
+                self.apply_current_theme(cx);
+                let own = self.window_id;
+                let others: Vec<_> = self
+                    .windows
+                    .borrow()
+                    .iter()
+                    .filter(|(id, _)| Some(**id) != own)
+                    .map(|(_, handle)| *handle)
+                    .collect();
+                for handle in others {
+                    let _ = handle.update(cx, |view, _window, cx| {
+                        view.load_interface_scale(cx);
+                    });
+                }
+            }
+            Err(reason) => {
+                self.status = format!("Could not save the setting: {reason}");
+                self.log
+                    .event("error", &format!("interface scale not saved: {reason}"));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Reload both scale factors from the settings file (another window changed them).
+    pub(super) fn load_interface_scale(&mut self, cx: &mut Context<Self>) {
+        self.scale = crate::themepref::scales();
+        self.apply_current_theme(cx);
+        cx.notify();
+    }
+
     /// The settings page: appearance, editor and vault sections with controls that write through to settings.toml.
     pub(super) fn settings_pane(
         &mut self,
@@ -238,6 +298,76 @@ impl RootView {
                     )),
             );
         }
+        // SET-5: the two interface scales. Percent on screen, fractions in settings.toml. Each is one
+        // row of small buttons so both fit on the first screen; the chosen one is filled. The lists
+        // stop at the point the fixed frame still holds the type (D275).
+        appearance = appearance.child(
+            div()
+                .mt(self.metrics.space(3))
+                .flex()
+                .flex_col()
+                .gap(self.metrics.space(1))
+                .child(
+                    div()
+                        .text_size(TypeRole::Body.size(&self.metrics))
+                        .child(self.msg("settings.text_scale")),
+                )
+                .child({
+                    let mut row = div().flex().flex_row().gap(self.metrics.space(1));
+                    for (i, value) in [0.8f32, 0.9, 1.0, 1.1, 1.25, 1.5].into_iter().enumerate() {
+                        let chosen = (self.scale.text - value).abs() < 0.001;
+                        let label = format!("{} %", (value * 100.0).round() as i32);
+                        row = row.child(self.button(
+                            ("settings-text-scale", i),
+                            Content::Label(label.clone()),
+                            Variant::Secondary,
+                            Size::Sm,
+                            ButtonState::on(chosen).tip(label),
+                            act(move |this, _window, cx| {
+                                this.set_interface_scale(Some(value), None, cx)
+                            }),
+                            cx,
+                        ));
+                    }
+                    row
+                }),
+        );
+        appearance = appearance.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(self.metrics.space(1))
+                .child(
+                    div()
+                        .text_size(TypeRole::Body.size(&self.metrics))
+                        .child(self.msg("settings.ui_scale")),
+                )
+                .child({
+                    let mut row = div().flex().flex_row().gap(self.metrics.space(1));
+                    for (i, value) in [0.9f32, 1.0, 1.1, 1.25].into_iter().enumerate() {
+                        let chosen = (self.scale.ui - value).abs() < 0.001;
+                        let label = format!("{} %", (value * 100.0).round() as i32);
+                        row = row.child(self.button(
+                            ("settings-ui-scale", i),
+                            Content::Label(label.clone()),
+                            Variant::Secondary,
+                            Size::Sm,
+                            ButtonState::on(chosen).tip(label),
+                            act(move |this, _window, cx| {
+                                this.set_interface_scale(None, Some(value), cx)
+                            }),
+                            cx,
+                        ));
+                    }
+                    row
+                }),
+        );
+        appearance = appearance.child(
+            div()
+                .text_size(TypeRole::Caption.size(&self.metrics))
+                .text_color(rgb(p.muted))
+                .child(self.msg("settings.scale_hint")),
+        );
         page = page.child(appearance);
 
         let mut editor_section = div().flex().flex_col().gap(self.metrics.space(2)).child(

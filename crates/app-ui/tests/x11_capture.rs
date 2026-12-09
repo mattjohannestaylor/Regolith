@@ -60,6 +60,7 @@ const SCENARIOS: &[&str] = &[
     "menu-rows-more",
     "menu-edit-rest",
     "insert-menu",
+    "view-function-menus",
     "menu-note-rest",
     "menu-views-rest",
     "mermaid-controls",
@@ -94,6 +95,8 @@ const SCENARIOS: &[&str] = &[
     "settings",
     "settings-controls",
     "settings-font",
+    "settings-scale-text",
+    "settings-scale-ui",
     "settings-vault",
     "sidebar",
     "split",
@@ -2409,6 +2412,23 @@ fn settings_editor_and_lower_controls_are_reachable() {
     );
 }
 
+/// SET-5: each scale row writes its key and redraws the interface. The two are separate scenarios
+/// because a scale change re-lays out the page and would move the other click's target.
+#[test]
+fn settings_scale_rows_apply_their_factor() {
+    let _turn = take_turn();
+    run_scenario(
+        "settings-scale-text",
+        &["text scale 125 %"],
+        &["settings-scale-page.png", "text-scale-125-done.png"],
+    );
+    run_scenario(
+        "settings-scale-ui",
+        &["ui scale 110 %"],
+        &["settings-scale-page.png", "ui-scale-110-done.png"],
+    );
+}
+
 #[test]
 fn mermaid_exports_and_rename_are_clickable() {
     let _turn = take_turn();
@@ -2653,6 +2673,46 @@ fn insert_menu_groups_open_and_run_the_toolbar_commands() {
     );
 }
 
+/// MENU-2: the View function submenus open, and the PDF, Graph and Canvas rows clicked here run
+/// their command. The other PDF rows call the same methods the PDF toolbar calls, which the PDF
+/// toolbar scenarios already drive.
+#[test]
+fn view_function_menus_open_every_group_and_run_their_rows() {
+    let _turn = take_turn();
+    run_scenario(
+        "view-function-menus",
+        &[
+            "menu item menu.pdf_menu",
+            "menu item menu.find_pdf",
+            "menu item menu.pdf_page_next",
+            "menu item menu.pdf_zoom_in",
+            "menu item menu.pdf_close",
+            "menu item menu.graph_menu",
+            "menu item menu.graph_local",
+            "menu item menu.graph_filters",
+            "menu item menu.canvas_menu",
+            "menu item menu.canvas",
+            "menu item menu.canvas_add",
+            "menu item menu.canvas_link",
+            "menu item menu.canvas_delete",
+        ],
+        &["view-fn-pdf-parent-shot.png", "fn-canvas-add.png"],
+    );
+    // The PDF submenu is a second column: opening the parent must change the frame.
+    let out = out_dir().with_file_name("x11-screenshots-view-function-menus");
+    let menu = std::fs::read(out.join("view-fn-pdf-open.png")).expect("the View menu shot");
+    let pdf = std::fs::read(out.join("view-fn-pdf-parent-shot.png")).expect("the PDF submenu shot");
+    assert_ne!(
+        menu, pdf,
+        "the PDF parent must draw its submenu beside itself"
+    );
+    let logs = scenario_logs("view-function-menus");
+    assert!(
+        logs.contains("canvas   added card 1"),
+        "the canvas row must reach the canvas: {logs:?}"
+    );
+}
+
 /// GUI audit: every View row that opens a panel or a tab. Each row logs its own click id and its
 /// surface's own log line, so a row that opens nothing fails here.
 #[test]
@@ -2667,12 +2727,16 @@ fn view_menu_rest_rows_open_every_surface() {
             "sidebar  tab tags",
             "menu item menu.tasks",
             "opened a Tasks tab",
+            "menu item menu.canvas_menu",
             "menu item menu.canvas",
             "opened the canvas",
+            "menu item menu.mermaid_menu",
             "menu item diagram.menu_mermaid",
             "opened the Mermaid editor",
+            "menu item menu.excalidraw_menu",
             "menu item diagram.menu_excalidraw",
             "opened the Excalidraw editor",
+            "menu item menu.drawio_menu",
             "menu item diagram.menu_drawio",
             "opened the draw.io editor",
         ],
@@ -2734,6 +2798,7 @@ fn graph_controls_are_clickable_and_logged() {
     run_scenario(
         "graph-controls",
         &[
+            "menu item menu.graph_menu",
             "orphans filter",
             "attachments filter",
             "unresolved filter",

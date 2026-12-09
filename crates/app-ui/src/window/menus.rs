@@ -24,6 +24,108 @@ macro_rules! insert_rows {
     };
 }
 
+/// The View submenus (MENU-2). Every row calls the same window method as the toolbar button or the
+/// key binding; the ids of the moved rows (`menu.graph`, `menu.canvas`, `diagram.menu_*`) are kept
+/// so the palette, the log lines and the existing tests survive the move.
+static VIEW_PDF: &[MenuRow] = &[
+    ("menu.find_pdf", |t, w, c| t.pdf_toggle_find(w, c)),
+    ("menu.pdf_page_prev", |t, _, c| t.pdf_page_step(false, c)),
+    ("menu.pdf_page_next", |t, _, c| t.pdf_page_step(true, c)),
+    ("menu.pdf_zoom_in", |t, _, c| t.pdf_zoom_in(c)),
+    ("menu.pdf_zoom_out", |t, _, c| t.pdf_zoom_out(c)),
+    ("menu.pdf_fit_width", |t, _, c| t.pdf_fit_width(c)),
+    ("menu.pdf_fit_page", |t, _, c| t.pdf_fit_page(c)),
+    ("menu.pdf_outline", |t, _, c| {
+        t.log.event("pdf", "outline toggled");
+        t.toggle_pdf_outline(c)
+    }),
+    ("menu.pdf_highlight", |t, _, c| t.add_pdf_highlight(c)),
+    ("menu.pdf_rotate_page", |t, _, c| t.rotate_pdf_page(c)),
+    ("menu.pdf_save_copy", |t, _, c| t.save_pdf_copy(c)),
+    ("menu.pdf_close", |t, w, c| t.pdf_close_tab(w, c)),
+];
+
+static VIEW_MERMAID: &[MenuRow] = &[
+    ("diagram.menu_mermaid", |t, w, c| {
+        t.open_diagram_tab(DiagramDoc::Mermaid, String::new(), None, w, c)
+    }),
+    ("menu.mermaid_export_svg", |t, _, c| {
+        t.diagram_export(false, c)
+    }),
+    ("menu.mermaid_export_png", |t, _, c| {
+        t.diagram_export(true, c)
+    }),
+    ("menu.mermaid_close", |t, w, c| t.close_active_tab(w, c)),
+];
+
+static VIEW_EXCALIDRAW: &[MenuRow] = &[
+    ("diagram.menu_excalidraw", |t, w, c| {
+        t.open_diagram_tab(
+            DiagramDoc::Excalidraw,
+            example_excalidraw_scene(t.palette),
+            None,
+            w,
+            c,
+        )
+    }),
+    ("menu.excalidraw_export_svg", |t, _, c| {
+        t.diagram_export(false, c)
+    }),
+    ("menu.excalidraw_export_png", |t, _, c| {
+        t.diagram_export(true, c)
+    }),
+    ("menu.excalidraw_save_scene", |t, _, c| {
+        t.diagram_save_scene(c)
+    }),
+    ("menu.excalidraw_close", |t, w, c| t.close_active_tab(w, c)),
+];
+
+static VIEW_DRAWIO: &[MenuRow] = &[
+    ("diagram.menu_drawio", |t, w, c| {
+        t.open_diagram_tab(DiagramDoc::Drawio, EXAMPLE_DRAWIO.to_string(), None, w, c)
+    }),
+    ("menu.drawio_export_svg", |t, _, c| {
+        t.diagram_export(false, c)
+    }),
+    ("menu.drawio_export_png", |t, _, c| {
+        t.diagram_export(true, c)
+    }),
+    ("menu.drawio_close", |t, w, c| t.close_active_tab(w, c)),
+];
+
+static VIEW_GRAPH: &[MenuRow] = &[
+    ("menu.graph", |t, w, c| {
+        // The header Graph button's click line moved here with it (D257).
+        t.log.event("click", "graph button");
+        if t.tab().view == TabView::Graph {
+            t.close_graph_tab(w, c)
+        } else {
+            t.open_graph(w, c)
+        }
+    }),
+    ("menu.graph_local", |t, w, c| t.show_local_graph(w, c)),
+    ("menu.graph_filters", |t, w, c| t.toggle_graph_filters(w, c)),
+    ("menu.graph_orphans", |t, _, c| t.graph_toggle_orphans(c)),
+    ("menu.graph_attachments", |t, _, c| {
+        t.graph_toggle_attachments(c)
+    }),
+    ("menu.graph_unresolved", |t, _, c| {
+        t.graph_toggle_unresolved(c)
+    }),
+    ("menu.graph_folder", |t, _, c| t.graph_toggle_folder(c)),
+    ("menu.graph_map", |t, _, c| t.graph_set_list(false, c)),
+    ("menu.graph_list", |t, _, c| t.graph_set_list(true, c)),
+    ("menu.graph_close", |t, w, c| t.close_graph_tab(w, c)),
+];
+
+static VIEW_CANVAS: &[MenuRow] = &[
+    ("menu.canvas", |t, w, c| t.open_canvas_tab(w, c)),
+    ("menu.canvas_add", |t, _, c| t.canvas_add_card(c)),
+    ("menu.canvas_link", |t, _, c| t.canvas_link(c)),
+    ("menu.canvas_delete", |t, _, c| t.canvas_delete_card(c)),
+    ("menu.canvas_close", |t, w, c| t.close_active_tab(w, c)),
+];
+
 /// The Insert submenus: the formatting toolbar's groups, in `FORMAT_BUTTONS` order. Every leaf is a
 /// button id, so the label, the hover tip and the handler are the toolbar's own.
 static INSERT_HISTORY: &[MenuRow] = insert_rows!("format.undo", "format.redo", "format.clear");
@@ -113,7 +215,6 @@ impl RootView {
                     ("menu.search", |t, w, c| {
                         t.open_overlay(OverlayKind::Search, w, c)
                     }),
-                    ("menu.find_pdf", |t, w, c| t.pdf_toggle_find(w, c)),
                     ("menu.formatting", |t, _, c| {
                         t.formatting_open = !t.formatting_open;
                         c.notify();
@@ -154,17 +255,27 @@ impl RootView {
                 MenuId::View,
                 "menu.view",
                 // MENU-1 grouping (plan §4.6): views, panels, splits, diagram editors.
+                // MENU-2: each function's options live in its own submenu, so the top level stays a
+                // short list of subjects rather than every toolbar button.
                 &[
-                    ("menu.graph", |t, w, c| {
-                        // The header Graph button's click line moved here with it (D257).
-                        t.log.event("click", "graph button");
-                        if t.tab().view == TabView::Graph {
-                            t.close_graph_tab(w, c)
-                        } else {
-                            t.open_graph(w, c)
-                        }
+                    ("menu.pdf_menu", |t, _, c| {
+                        t.toggle_submenu("menu.pdf_menu", c)
                     }),
-                    ("menu.canvas", |t, w, c| t.open_canvas_tab(w, c)),
+                    ("menu.mermaid_menu", |t, _, c| {
+                        t.toggle_submenu("menu.mermaid_menu", c)
+                    }),
+                    ("menu.excalidraw_menu", |t, _, c| {
+                        t.toggle_submenu("menu.excalidraw_menu", c)
+                    }),
+                    ("menu.drawio_menu", |t, _, c| {
+                        t.toggle_submenu("menu.drawio_menu", c)
+                    }),
+                    ("menu.graph_menu", |t, _, c| {
+                        t.toggle_submenu("menu.graph_menu", c)
+                    }),
+                    ("menu.canvas_menu", |t, _, c| {
+                        t.toggle_submenu("menu.canvas_menu", c)
+                    }),
                     ("menu.tasks", |t, w, c| {
                         t.open_panel_tab(TabView::Tasks, w, c)
                     }),
@@ -185,27 +296,6 @@ impl RootView {
                         t.split_active(SplitDirection::Vertical, None, w, c)
                     }),
                     ("menu.close_split", |t, w, c| t.close_split(w, c)),
-                    ("diagram.menu_mermaid", |t, w, c| {
-                        t.open_diagram_tab(DiagramDoc::Mermaid, String::new(), None, w, c)
-                    }),
-                    ("diagram.menu_excalidraw", |t, w, c| {
-                        t.open_diagram_tab(
-                            DiagramDoc::Excalidraw,
-                            example_excalidraw_scene(t.palette),
-                            None,
-                            w,
-                            c,
-                        )
-                    }),
-                    ("diagram.menu_drawio", |t, w, c| {
-                        t.open_diagram_tab(
-                            DiagramDoc::Drawio,
-                            EXAMPLE_DRAWIO.to_string(),
-                            None,
-                            w,
-                            c,
-                        )
-                    }),
                 ],
             ),
             (
@@ -260,8 +350,14 @@ impl RootView {
 
     /// The submenus (MENU-3): each key is the id of the row in `menu_definitions` that opens it.
     /// The Insert groups follow the formatting toolbar's own groups, in `FORMAT_BUTTONS` order.
-    pub(super) fn submenu_definitions() -> [SubmenuDef; 6] {
+    pub(super) fn submenu_definitions() -> [SubmenuDef; 12] {
         [
+            ("menu.pdf_menu", VIEW_PDF),
+            ("menu.mermaid_menu", VIEW_MERMAID),
+            ("menu.excalidraw_menu", VIEW_EXCALIDRAW),
+            ("menu.drawio_menu", VIEW_DRAWIO),
+            ("menu.graph_menu", VIEW_GRAPH),
+            ("menu.canvas_menu", VIEW_CANVAS),
             ("menu.insert_history", INSERT_HISTORY),
             ("menu.insert_text", INSERT_TEXT),
             ("menu.insert_headings", INSERT_HEADINGS),
@@ -297,6 +393,7 @@ impl RootView {
         matches!(
             row,
             "menu.insert_block"
+                | "menu.canvas_menu"
                 | "menu.bases"
                 | "menu.tags"
                 | "menu.close_split"
@@ -354,7 +451,7 @@ impl RootView {
                 .px(px(8.))
                 .py(px(2.))
                 .border_1()
-                .rounded(px(self.metrics.radius))
+                .rounded(self.metrics.radius())
                 .cursor_pointer()
                 .text_size(TypeRole::Row.size(&self.metrics))
                 .text_color(rgb(p.text))
@@ -673,6 +770,9 @@ impl RootView {
             .p(px(4.))
             .flex()
             .flex_col()
+            // MENU-2: a flyout sits outside the dropdown's own occlude box, so it needs its own; a
+            // click on a row was also reaching the PDF toolbar or the editor behind it.
+            .occlude()
             .border_1()
             .border_color(rgb(p.border_strong))
             .bg(rgb(p.surface));

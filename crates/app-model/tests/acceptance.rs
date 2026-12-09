@@ -371,6 +371,7 @@ fn req_set_1_the_known_settings_have_valid_defaults() {
     for expected in [
         "appearance.theme",
         "appearance.ui_scale",
+        "appearance.text_scale",
         "appearance.reduced_motion",
         "fonts.prose",
         "fonts.code",
@@ -396,6 +397,7 @@ fn req_set_1_the_known_settings_have_valid_defaults() {
     };
     assert_eq!(by("appearance.theme"), Value::Str("auto".to_string()));
     assert_eq!(by("appearance.ui_scale"), Value::Float(1.0));
+    assert_eq!(by("appearance.text_scale"), Value::Float(1.0));
     assert_eq!(by("appearance.reduced_motion"), Value::Bool(false));
     assert_eq!(by("editor.line_length"), Value::Int(80));
     assert_eq!(by("blocks.timeout_ms"), Value::Int(2000));
@@ -518,6 +520,33 @@ fn req_set_1_wrong_types_and_out_of_range_values_are_reported_but_the_file_still
         Some(Value::Bool(false)),
         "[A] a value of the wrong type is skipped"
     );
+}
+
+// ---- REQ-SET-5: interface scaling (SET-5) ---------------------------------------------------------------------------
+
+#[test]
+fn req_set_5_both_scale_keys_are_known_and_share_one_range() {
+    let known = known_settings();
+    let spec = |key: &str| {
+        known
+            .iter()
+            .find(|k| k.key == key)
+            .unwrap_or_else(|| panic!("{key} is known"))
+    };
+    for key in ["appearance.text_scale", "appearance.ui_scale"] {
+        let s = spec(key);
+        assert_eq!(s.default, Value::Float(1.0), "{key} defaults to 100 %");
+        assert_eq!((s.min, s.max), (Some(0.5), Some(3.0)), "{key}");
+    }
+    // A value inside the range is kept and one outside it is reported, like every other setting.
+    let ok = parse_settings("[appearance]\ntext_scale = 1.25\nui_scale = 0.9\n").expect("loads");
+    assert_eq!(ok.get("appearance.text_scale"), Some(Value::Float(1.25)));
+    assert_eq!(ok.get("appearance.ui_scale"), Some(Value::Float(0.9)));
+    assert!(ok.validate().is_empty(), "1.25 and 0.9 are in range");
+    let bad = parse_settings("[appearance]\ntext_scale = 4.0\nui_scale = 0.1\n").expect("loads");
+    let mut keys: Vec<String> = bad.validate().into_iter().map(|i| i.key).collect();
+    keys.sort();
+    assert_eq!(keys, ["appearance.text_scale", "appearance.ui_scale"]);
 }
 
 // ---- REQ-SET-2: themes ----------------------------------------------------------------------------------------------

@@ -213,7 +213,8 @@ impl RootView {
         let id: ElementId = id.into();
         let name = id.to_string();
         let colours = look(&p, variant, &state);
-        let h = size.height();
+        // SET-5: a button grows with the UI scale, so its label still fits.
+        let h = size.height() * self.metrics.ui_scale;
         let square = matches!(content, Content::Icon(_));
         let mut el = div()
             .id(id)
@@ -225,9 +226,9 @@ impl RootView {
             .flex_row()
             .items_center()
             .justify_center()
-            .gap(px(self.metrics.spacing[1]))
+            .gap(self.metrics.space(1))
             .border_1()
-            .rounded(px(self.metrics.radius))
+            .rounded(self.metrics.radius())
             .border_color(rgb(colours.border))
             .text_size(TypeRole::Row.size(&self.metrics))
             .text_color(rgb(colours.text))
@@ -235,7 +236,7 @@ impl RootView {
         el = if square {
             el.w(px(h))
         } else {
-            el.px(px(size.pad()))
+            el.px(px(size.pad() * self.metrics.ui_scale))
         };
         if let Some(fill) = colours.fill {
             el = el.bg(rgb(fill));
@@ -398,12 +399,12 @@ impl RootView {
                     m.child(div().w(px(8.)).h(px(8.)).rounded_full().bg(rgb(p.accent)))
                 })
         } else if on {
-            mark.rounded(px(self.metrics.radius))
+            mark.rounded(self.metrics.radius())
                 .border_color(rgb(p.accent))
                 .bg(rgb(p.accent_fill))
                 .child(icon_element("check", p.on_accent, 12.0))
         } else {
-            mark.rounded(px(self.metrics.radius))
+            mark.rounded(self.metrics.radius())
                 .border_color(rgb(p.border_strong))
         };
         let mut row = div()
@@ -589,7 +590,7 @@ impl RootView {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .rounded(px(self.metrics.radius))
+            .rounded(self.metrics.radius())
             .hover(move |s| s.bg(rgb(p.hover_fill)))
             .when(visible, |d| d.child(icon_element(glyph, p.muted, 16.0)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {

@@ -472,6 +472,84 @@ impl RootView {
         cx.notify();
     }
 
+    /// One page forward or back (MENU-2): the toolbar's two page buttons, callable from the menu and
+    /// logging the same line.
+    pub(super) fn pdf_page_step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let Some(pane) = self.pdf.as_ref() else {
+            return;
+        };
+        let page = pane.view.current_page();
+        if forward {
+            if page + 1 < pane.view.page_count() {
+                self.pdf_goto_page((page + 1) as u32, cx);
+                self.log.event("pdf", &format!("next page {}", page + 2));
+            }
+        } else if page > 0 {
+            self.pdf_goto_page((page - 1) as u32, cx);
+            self.log.event("pdf", &format!("previous page {}", page));
+        }
+    }
+
+    /// The four zoom actions (MENU-2), one method each so the menu row and the toolbar button take the
+    /// same path and log the same figure.
+    pub(super) fn pdf_zoom_in(&mut self, cx: &mut Context<Self>) {
+        if let Some(pane) = self.pdf.as_mut() {
+            pane.view.zoom_in();
+            pane.fit_width = false;
+            self.log.event(
+                "pdf",
+                &format!("zoom in to {:.0}%", pane.view.zoom() * 100.0),
+            );
+        }
+        cx.notify();
+    }
+
+    pub(super) fn pdf_zoom_out(&mut self, cx: &mut Context<Self>) {
+        if let Some(pane) = self.pdf.as_mut() {
+            pane.view.zoom_out();
+            pane.fit_width = false;
+            self.log.event(
+                "pdf",
+                &format!("zoom out to {:.0}%", pane.view.zoom() * 100.0),
+            );
+        }
+        cx.notify();
+    }
+
+    pub(super) fn pdf_fit_width(&mut self, cx: &mut Context<Self>) {
+        if let Some(pane) = self.pdf.as_mut() {
+            let page = pane.view.current_page();
+            pane.view.fit(page, FitMode::Width);
+            pane.fit_width = true;
+            pane.area_last = None;
+            self.log.event(
+                "pdf",
+                &format!("fit width to {:.0}%", pane.view.zoom() * 100.0),
+            );
+        }
+        cx.notify();
+    }
+
+    pub(super) fn pdf_fit_page(&mut self, cx: &mut Context<Self>) {
+        if let Some(pane) = self.pdf.as_mut() {
+            let page = pane.view.current_page();
+            pane.view.fit(page, FitMode::Page);
+            pane.fit_width = false;
+            self.log.event(
+                "pdf",
+                &format!("fit page to {:.0}%", pane.view.zoom() * 100.0),
+            );
+        }
+        cx.notify();
+    }
+
+    /// Closes the PDF tab (MENU-2). The toolbar's Close used to clear the pane and leave an empty PDF
+    /// tab behind, so the tab looked open with nothing in it.
+    pub(super) fn pdf_close_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pdf = None;
+        self.close_active_tab(window, cx);
+    }
+
     /// The page-number box's Enter (SURF-6): jump to the number before the slash when it is in
     /// range. Anything else leaves the page on screen and puts the box back to `n / N`.
     pub(super) fn on_page_box_submit(&mut self, source: &Entity<TextBox>, cx: &mut Context<Self>) {
@@ -1206,15 +1284,7 @@ impl RootView {
                 "pdf-page-previous",
                 prev_page_label,
                 act(|this, _window, cx| {
-                    let page = this
-                        .pdf
-                        .as_ref()
-                        .map(|p| p.view.current_page())
-                        .unwrap_or(0);
-                    if page > 0 {
-                        this.pdf_goto_page((page - 1) as u32, cx);
-                        this.log.event("pdf", &format!("previous page {}", page));
-                    }
+                    this.pdf_page_step(false, cx);
                 }),
                 cx,
             ),
@@ -1224,14 +1294,7 @@ impl RootView {
                 "pdf-page-next",
                 next_page_label,
                 act(|this, _window, cx| {
-                    let Some(pane) = this.pdf.as_ref() else {
-                        return;
-                    };
-                    let page = pane.view.current_page();
-                    if page + 1 < pane.view.page_count() {
-                        this.pdf_goto_page((page + 1) as u32, cx);
-                        this.log.event("pdf", &format!("next page {}", page + 2));
-                    }
+                    this.pdf_page_step(true, cx);
                 }),
                 cx,
             ),
@@ -1242,15 +1305,7 @@ impl RootView {
                 "pdf-zoom-out",
                 zoom_out_label,
                 act(|this, _window, cx| {
-                    if let Some(pane) = this.pdf.as_mut() {
-                        pane.view.zoom_out();
-                        pane.fit_width = false;
-                        this.log.event(
-                            "pdf",
-                            &format!("zoom out to {:.0}%", pane.view.zoom() * 100.0),
-                        );
-                    }
-                    cx.notify();
+                    this.pdf_zoom_out(cx);
                 }),
                 cx,
             ),
@@ -1260,15 +1315,7 @@ impl RootView {
                 "pdf-zoom-in",
                 zoom_in_label,
                 act(|this, _window, cx| {
-                    if let Some(pane) = this.pdf.as_mut() {
-                        pane.view.zoom_in();
-                        pane.fit_width = false;
-                        this.log.event(
-                            "pdf",
-                            &format!("zoom in to {:.0}%", pane.view.zoom() * 100.0),
-                        );
-                    }
-                    cx.notify();
+                    this.pdf_zoom_in(cx);
                 }),
                 cx,
             ),
@@ -1277,17 +1324,7 @@ impl RootView {
                 "pdf-fit-width",
                 fit_label,
                 act(|this, _window, cx| {
-                    if let Some(pane) = this.pdf.as_mut() {
-                        let page = pane.view.current_page();
-                        pane.view.fit(page, FitMode::Width);
-                        pane.fit_width = true;
-                        pane.area_last = None;
-                        this.log.event(
-                            "pdf",
-                            &format!("fit width to {:.0}%", pane.view.zoom() * 100.0),
-                        );
-                    }
-                    cx.notify();
+                    this.pdf_fit_width(cx);
                 }),
                 cx,
             ),
@@ -1296,16 +1333,7 @@ impl RootView {
                 "pdf-fit-page",
                 fit_page_label,
                 act(|this, _window, cx| {
-                    if let Some(pane) = this.pdf.as_mut() {
-                        let page = pane.view.current_page();
-                        pane.view.fit(page, FitMode::Page);
-                        pane.fit_width = false;
-                        this.log.event(
-                            "pdf",
-                            &format!("fit page to {:.0}%", pane.view.zoom() * 100.0),
-                        );
-                    }
-                    cx.notify();
+                    this.pdf_fit_page(cx);
                 }),
                 cx,
             ),
@@ -1358,10 +1386,9 @@ impl RootView {
             Variant::Ghost,
             Size::Md,
             ButtonState::default(),
-            act(|this, _window, cx| {
+            act(|this, window, cx| {
                 this.log.event("pdf", "closed the PDF tab");
-                this.pdf = None;
-                cx.notify();
+                this.pdf_close_tab(window, cx);
             }),
             cx,
         );

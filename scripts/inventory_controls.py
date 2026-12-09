@@ -99,6 +99,9 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "settings-trash-ttl": ("settings-controls", "settings trash retention"),
     "settings-font": ("settings-font", "setting fonts.prose = serif"),
     "settings-font-apply": ("settings-font", "click    settings font apply"),
+    # SET-5: one scenario per scale row; the marker carries the factor.
+    "settings-text-scale": ("settings-scale-text", "text scale 125 %"),
+    "settings-ui-scale": ("settings-scale-ui", "ui scale 110 %"),
     # D268: the Version history section.
     "settings-history-enabled": ("settings-controls", "history enabled"),
     "settings-history-versions": ("settings-controls", "history flag set"),

@@ -26,7 +26,8 @@ use regolith_markdown_app_ui::{
     graph_scene, missing_palette_tokens, node_radius, slash_items, toolbar_items,
 };
 use regolith_markdown_app_ui::{
-    one_line, save_theme_choice_at, saved_theme_at, settings_with_theme, starts_dark, theme_setting,
+    ScaleSettings, TEXT_SCALE_KEY, UI_SCALE_KEY, one_line, save_theme_choice_at, saved_theme_at,
+    scale_in, settings_with_scale, settings_with_theme, starts_dark, theme_setting,
 };
 use regolith_markdown_editor_core::EditorMode;
 use regolith_markdown_graph::{Edge, EdgeKind, GraphData, Node, NodeKind, Point, Positions};
@@ -3049,6 +3050,35 @@ fn req_set_2_c_the_chosen_theme_is_kept_in_the_settings_text_and_everything_else
     let light = settings_with_theme(&text, false).expect("the text parses");
     assert_eq!(theme_setting(&light).as_deref(), Some("light"));
     assert_eq!(theme_setting(""), None, "no choice saved");
+}
+
+#[test]
+fn req_set_5_the_scale_settings_clamp_apply_and_leave_the_rest_alone() {
+    // SET-5: fractions in the file, 100 % when a key is missing, wrong or out of range.
+    assert_eq!(scale_in(""), ScaleSettings::default());
+    assert_eq!(
+        scale_in("[appearance]\ntext_scale = \"large\"\nui_scale = 1.1\n"),
+        ScaleSettings { text: 1.0, ui: 1.1 },
+        "a wrong type is the default for that key only"
+    );
+    let original =
+        "appearance.theme = \"dark\"\nhistory.enabled = false\n[custom]\nkeep = \"me\"\n";
+    let text = settings_with_scale(original, TEXT_SCALE_KEY, 9.0).expect("the text parses");
+    assert_eq!(
+        scale_in(&text),
+        ScaleSettings { text: 3.0, ui: 1.0 },
+        "an out-of-range value is written as the range's end, not as 100 %"
+    );
+    assert!(
+        text.contains("history.enabled = false") && text.contains("keep = \"me\""),
+        "every other key survives the write: {text}"
+    );
+    let both = settings_with_scale(&text, UI_SCALE_KEY, 0.1).expect("the text parses");
+    assert_eq!(scale_in(&both), ScaleSettings { text: 3.0, ui: 0.5 });
+    // The Appearance section offers both controls; the XTEST row clicks them.
+    let src = std::fs::read_to_string(repo_root().join("crates/app-ui/src/window/settings.rs"))
+        .expect("read settings.rs");
+    assert!(src.contains("settings-text-scale") && src.contains("settings-ui-scale"));
 }
 
 #[test]

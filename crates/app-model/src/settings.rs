@@ -24,6 +24,14 @@ pub(crate) fn known() -> Vec<SettingSpec> {
             min: Some(0.5),
             max: Some(3.0),
         },
+        // SET-5: the type-only sibling of `appearance.ui_scale`. The app writes both; the contract
+        // owns their names and range.
+        SettingSpec {
+            key: "appearance.text_scale",
+            default: Value::Float(1.0),
+            min: Some(0.5),
+            max: Some(3.0),
+        },
         SettingSpec {
             key: "appearance.reduced_motion",
             default: Value::Bool(false),

@@ -373,6 +373,41 @@ impl RootView {
         }
     }
 
+    /// MENU-2: the map/list switch, callable from the View ▸ Graph submenu. The toolbar drew it in an
+    /// inline closure, so the menu would otherwise need a second copy of the same four lines.
+    pub(super) fn graph_set_list(&mut self, list: bool, cx: &mut Context<Self>) {
+        self.log
+            .event("graph", if list { "list view" } else { "map view" });
+        if let Some(g) = self.graph.as_mut() {
+            g.list = list;
+        }
+        cx.notify();
+    }
+
+    /// The four graph filters (MENU-2), one method each for the same reason as `graph_set_list`.
+    pub(super) fn graph_toggle_orphans(&mut self, cx: &mut Context<Self>) {
+        self.log.event("graph", "orphans filter");
+        self.edit_graph_filter(|f, _| f.orphans = !f.orphans, cx);
+    }
+
+    pub(super) fn graph_toggle_attachments(&mut self, cx: &mut Context<Self>) {
+        self.log.event("graph", "attachments filter");
+        self.edit_graph_filter(|f, _| f.attachments = !f.attachments, cx);
+    }
+
+    pub(super) fn graph_toggle_unresolved(&mut self, cx: &mut Context<Self>) {
+        self.log.event("graph", "unresolved filter");
+        self.edit_graph_filter(|f, _| f.unresolved = !f.unresolved, cx);
+    }
+
+    pub(super) fn graph_toggle_folder(&mut self, cx: &mut Context<Self>) {
+        self.log.event("graph", "folder filter");
+        self.edit_graph_filter(
+            |f, folder| f.folder = if f.folder.is_some() { None } else { folder },
+            cx,
+        );
+    }
+
     /// Closes the active graph tab, stopping its layout (A1). The tab bar and the note behind it stay visible.
     pub(super) fn close_graph_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tab().view != TabView::Graph {
@@ -593,13 +628,7 @@ impl RootView {
                 "graph-map",
                 "graph.map",
                 !list,
-                act(|this, _window, cx| {
-                    this.log.event("graph", "map view");
-                    if let Some(g) = this.graph.as_mut() {
-                        g.list = false;
-                    }
-                    cx.notify();
-                }),
+                act(|this, _window, cx| this.graph_set_list(false, cx)),
                 cx,
             ),
             toggle(
@@ -607,13 +636,7 @@ impl RootView {
                 "graph-list",
                 "graph.list",
                 list,
-                act(|this, _window, cx| {
-                    this.log.event("graph", "list view");
-                    if let Some(g) = this.graph.as_mut() {
-                        g.list = true;
-                    }
-                    cx.notify();
-                }),
+                act(|this, _window, cx| this.graph_set_list(true, cx)),
                 cx,
             ),
             toggle(
@@ -631,10 +654,7 @@ impl RootView {
                 "graph-filter-orphans",
                 "graph.filter_orphans",
                 orphans_on,
-                act(|this, _window, cx| {
-                    this.log.event("graph", "orphans filter");
-                    this.edit_graph_filter(|f, _| f.orphans = !f.orphans, cx);
-                }),
+                act(|this, _window, cx| this.graph_toggle_orphans(cx)),
                 cx,
             ),
             toggle(
@@ -642,10 +662,7 @@ impl RootView {
                 "graph-filter-attachments",
                 "graph.filter_attachments",
                 attachments_on,
-                act(|this, _window, cx| {
-                    this.log.event("graph", "attachments filter");
-                    this.edit_graph_filter(|f, _| f.attachments = !f.attachments, cx);
-                }),
+                act(|this, _window, cx| this.graph_toggle_attachments(cx)),
                 cx,
             ),
             toggle(
@@ -653,10 +670,7 @@ impl RootView {
                 "graph-filter-unresolved",
                 "graph.filter_unresolved",
                 unresolved_on,
-                act(|this, _window, cx| {
-                    this.log.event("graph", "unresolved filter");
-                    this.edit_graph_filter(|f, _| f.unresolved = !f.unresolved, cx);
-                }),
+                act(|this, _window, cx| this.graph_toggle_unresolved(cx)),
                 cx,
             ),
             toggle(
@@ -664,13 +678,7 @@ impl RootView {
                 "graph-filter-folder",
                 "graph.filter_folder",
                 folder_on,
-                act(|this, _window, cx| {
-                    this.log.event("graph", "folder filter");
-                    this.edit_graph_filter(
-                        |f, folder| f.folder = if f.folder.is_some() { None } else { folder },
-                        cx,
-                    );
-                }),
+                act(|this, _window, cx| this.graph_toggle_folder(cx)),
                 cx,
             ),
             toggle(

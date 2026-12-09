@@ -237,24 +237,18 @@ impl RootView {
             .flex_col();
         if let Some(name) = back_to {
             let label = self.msgf("picker.back", &[("name", &name)]);
-            column = column.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .mb(px(m.spacing[3]))
-                    .child(self.button(
-                        "picker-back",
-                        Content::Label(label),
-                        Variant::Ghost,
-                        Size::Md,
-                        ButtonState::default(),
-                        act(|this, _window, cx| {
-                            this.log.event("click", "picker back");
-                            this.picker_back(cx);
-                        }),
-                        cx,
-                    )),
-            );
+            column = column.child(div().flex().flex_row().mb(m.space(3)).child(self.button(
+                "picker-back",
+                Content::Label(label),
+                Variant::Ghost,
+                Size::Md,
+                ButtonState::default(),
+                act(|this, _window, cx| {
+                    this.log.event("click", "picker back");
+                    this.picker_back(cx);
+                }),
+                cx,
+            )));
         }
         column = column
             .child(
@@ -262,7 +256,7 @@ impl RootView {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(m.spacing[2]))
+                    .gap(m.space(2))
                     .child(
                         div()
                             .text_size(logo_size())
@@ -279,11 +273,11 @@ impl RootView {
             )
             .child(
                 div()
-                    .mt(px(m.spacing[3]))
+                    .mt(m.space(3))
                     .flex()
                     .flex_row()
                     .flex_wrap()
-                    .gap(px(m.spacing[2]))
+                    .gap(m.space(2))
                     .child(self.button(
                         "picker-open",
                         Content::Label(self.msg("picker.open")),
@@ -311,8 +305,8 @@ impl RootView {
             )
             .child(
                 div()
-                    .mt(px(m.spacing[4]))
-                    .mb(px(m.spacing[2]))
+                    .mt(m.space(4))
+                    .mb(m.space(2))
                     .text_size(TypeRole::SectionTitle.size(m))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(self.msg("picker.recent")),
@@ -336,7 +330,7 @@ impl RootView {
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(m.spacing[1]))
+                .gap(m.space(1))
                 .text_size(TypeRole::Row.size(m))
                 .text_color(rgb(name_colour))
                 .child(row.name.clone());
@@ -353,7 +347,7 @@ impl RootView {
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(m.spacing[2]));
+                .gap(m.space(2));
             if let Some(opened) = row.opened.clone() {
                 right = right.child(
                     div()
@@ -427,7 +421,7 @@ impl RootView {
             .flex_col()
             .items_center()
             .pt(px(top))
-            .px(px(m.spacing[3]))
+            .px(m.space(3))
             .child(column)
             .into_any_element()
     }

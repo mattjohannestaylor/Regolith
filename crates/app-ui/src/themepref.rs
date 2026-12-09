@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use regolith_markdown_app_model::{
-    Rgba, Theme, ThemeMode, Value, parse_settings, theme_from_toml, validate_theme,
+    Rgba, SettingsDoc, Theme, ThemeMode, Value, parse_settings, theme_from_toml, validate_theme,
 };
 
 use crate::applog::user_settings_path;
@@ -27,6 +27,79 @@ pub const AUTOSAVE_KEY: &str = "editor.autosave_ms";
 pub const DEFAULT_AUTOSAVE_MS: u64 = 2000;
 /// The settings key for the note-text font (D253). `""` (the default) is CommitMono.
 pub const PROSE_FONT_KEY: &str = "fonts.prose";
+/// SET-5: the two interface scale factors, stored as fractions and shown as percent. The contract
+/// already declares `appearance.ui_scale`; `appearance.text_scale` is its type-only sibling.
+pub const TEXT_SCALE_KEY: &str = "appearance.text_scale";
+pub const UI_SCALE_KEY: &str = "appearance.ui_scale";
+/// The neutral factor and the range the contract allows for both keys.
+pub const DEFAULT_SCALE: f32 = 1.0;
+pub const MIN_SCALE: f32 = 0.5;
+pub const MAX_SCALE: f32 = 3.0;
+
+/// The interface scales a window draws with (SET-5). Fractions in the file, percent on screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScaleSettings {
+    /// Multiplies chrome and note text.
+    pub text: f32,
+    /// Multiplies text, spacing, control heights and radius.
+    pub ui: f32,
+}
+
+impl Default for ScaleSettings {
+    fn default() -> Self {
+        ScaleSettings {
+            text: DEFAULT_SCALE,
+            ui: DEFAULT_SCALE,
+        }
+    }
+}
+
+fn scale_value(doc: &dyn SettingsDoc, key: &str) -> Option<f32> {
+    match doc.get(key) {
+        Some(Value::Float(v)) => Some((v as f32).clamp(MIN_SCALE, MAX_SCALE)),
+        _ => None,
+    }
+}
+
+/// The two scales in a settings file's text. A missing, mistyped or out-of-range value uses 1.0 for
+/// that key, exactly like every other setting.
+pub fn scale_in(text: &str) -> ScaleSettings {
+    let Ok(doc) = parse_settings(text) else {
+        return ScaleSettings::default();
+    };
+    ScaleSettings {
+        text: scale_value(doc.as_ref(), TEXT_SCALE_KEY).unwrap_or(DEFAULT_SCALE),
+        ui: scale_value(doc.as_ref(), UI_SCALE_KEY).unwrap_or(DEFAULT_SCALE),
+    }
+}
+
+/// The two scales from the user's settings file.
+pub fn scales() -> ScaleSettings {
+    let Some(path) = user_settings_path() else {
+        return ScaleSettings::default();
+    };
+    match std::fs::read_to_string(path) {
+        Ok(text) => scale_in(&text),
+        Err(_) => ScaleSettings::default(),
+    }
+}
+
+/// Writes one scale factor, clamped to the contract's range, preserving every other setting.
+pub fn set_scale(key: &str, value: f32) -> Result<(), String> {
+    let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let text = settings_with_scale(&existing, key, value)?;
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// `key` set to a clamped `value` in `existing`, with comments and unknown keys kept (SET-5).
+pub fn settings_with_scale(existing: &str, key: &str, value: f32) -> Result<String, String> {
+    let mut doc = parse_settings(existing).map_err(|e| format!("{e:?}"))?;
+    doc.set(key, Value::Float(value.clamp(MIN_SCALE, MAX_SCALE) as f64));
+    Ok(doc.to_toml())
+}
 /// The settings key that holds the recycle-bin retention period in seconds (item 8).
 pub const TRASH_TTL_KEY: &str = "vault.trash_retention_secs";
 /// Default retention: 30 days.
@@ -740,6 +813,26 @@ mod tests {
         assert!(dark_for(ThemeMode::Dark, false));
         assert!(dark_for(ThemeMode::Auto, true));
         assert!(dark_for(ThemeMode::Auto, false));
+    }
+
+    #[test]
+    fn the_interface_scales_default_to_one_and_clamp() {
+        // SET-5: a missing, mistyped or out-of-range key uses 100 % for that key only.
+        assert_eq!(scale_in(""), ScaleSettings::default());
+        let both = scale_in("[appearance]\ntext_scale = 1.25\nui_scale = 0.9\n");
+        assert_eq!(
+            both,
+            ScaleSettings {
+                text: 1.25,
+                ui: 0.9
+            }
+        );
+        // Out of range clamps to the contract's ends rather than falling back.
+        let high = scale_in("[appearance]\ntext_scale = 9.0\nui_scale = 0.1\n");
+        assert_eq!(high, ScaleSettings { text: 3.0, ui: 0.5 });
+        // A wrong type is the default for that key and does not drag the other one.
+        let mistyped = scale_in("[appearance]\ntext_scale = \"big\"\nui_scale = 1.1\n");
+        assert_eq!(mistyped, ScaleSettings { text: 1.0, ui: 1.1 });
     }
 
     #[test]
