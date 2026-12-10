@@ -319,7 +319,12 @@ pub(crate) fn next_id(existing: &[Annotation]) -> String {
         .filter_map(|n| n.parse::<u128>().ok())
         .max()
         .unwrap_or(0);
-    format!("a{}", max.saturating_add(1))
+    match max.checked_add(1) {
+        Some(n) => format!("a{n}"),
+        // u128::MAX itself is taken: the next decimal is 2^128, which no longer parses
+        // as u128 on a later pass and is simply ignored there — still collision-free.
+        None => "a340282366920938463463374607431768211456".to_string(),
+    }
 }
 
 fn num(v: f32) -> String {
@@ -481,6 +486,12 @@ mod tests {
             quote: None,
         };
         assert_eq!(next_id(&[annotation.clone()]), "a18446744073709551616");
+        annotation.id = format!("a{}", u128::MAX);
+        assert_eq!(
+            next_id(&[annotation.clone()]),
+            "a340282366920938463463374607431768211456",
+            "at u128::MAX the next id is 2^128 as a decimal, never the existing id itself"
+        );
         annotation.id = "a999".to_string();
         assert_eq!(next_id(&[annotation]), "a1000");
     }

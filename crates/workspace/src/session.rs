@@ -75,9 +75,16 @@ impl IndexSource for FsSource {
                 if link_meta.is_dir() {
                     stack.push(rel);
                 } else {
-                    // A symlink is listed as a file and never walked through, like the vault's own
-                    // walk: following a linked folder would index files outside the vault.
-                    let meta = std::fs::metadata(entry.path()).unwrap_or(link_meta);
+                    // A symlink to a file is listed and never walked through, like the vault's own
+                    // walk: following a linked folder would index files outside the vault. A
+                    // dangling link, or a link to a folder, is skipped outright (its metadata
+                    // fails or is not a file) rather than listed as a file the index cannot read.
+                    let Ok(meta) = std::fs::metadata(entry.path()) else {
+                        continue;
+                    };
+                    if !meta.is_file() {
+                        continue;
+                    }
                     let mtime_ns = meta
                         .modified()
                         .ok()
@@ -2369,6 +2376,38 @@ fn write_last_thinned(root: &Path, secs: i64) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn fs_source_skips_dangling_and_directory_symlinks() {
+        use std::os::unix::fs::symlink;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let base = std::env::temp_dir().join(format!(
+            "regolith-fs-source-test-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(base.join("sub")).expect("create fixture dirs");
+        std::fs::write(base.join("real.md"), "# real\n").expect("write real note");
+        std::fs::write(base.join("sub/inner.md"), "# inner\n").expect("write inner note");
+        symlink(base.join("sub"), base.join("dirlink")).expect("link to a folder");
+        symlink("missing-target.md", base.join("dangling.md")).expect("dangling link");
+        symlink(base.join("real.md"), base.join("filelink.md")).expect("link to a file");
+        let source = FsSource {
+            root: base.clone(),
+            globs: Vec::new(),
+        };
+        let files = source.files().expect("walk the fixture vault");
+        let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            ["filelink.md", "real.md", "sub/inner.md"],
+            "dangling and directory links are skipped, never listed as files"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn frontmatter_ends_after_the_closing_line() {

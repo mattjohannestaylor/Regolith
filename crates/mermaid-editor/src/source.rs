@@ -617,9 +617,29 @@ pub(crate) fn header_direction(source: &str) -> Option<Range<usize>> {
     let indent = line.text.len() - text.len();
     let after_keyword = &text[keyword.len()..];
     let skipped = after_keyword.len() - after_keyword.trim_start().len();
-    let start = indent + keyword.len() + skipped;
+    // `text` is trimmed, so the check indexes it without the indent; the returned
+    // range is in the original line's coordinates, indent included.
+    let start = keyword.len() + skipped;
     if text.get(start..start + direction.len()) != Some(direction) {
         return None;
     }
-    Some(line.start + start..line.start + start + direction.len())
+    Some(line.start + indent + start..line.start + indent + start + direction.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_direction_finds_the_token_after_an_indented_keyword() {
+        // Regression (D293 review): the offset folded the indent in and then indexed
+        // the trimmed text with it, so any indented header returned None and
+        // set_direction inserted a duplicate direction line instead of replacing.
+        let source = "  flowchart TD\n  A --> B\n";
+        let range = header_direction(source).expect("indented header direction");
+        assert_eq!(&source[range], "TD");
+        let plain = "flowchart TD\n";
+        let range = header_direction(plain).expect("plain header direction");
+        assert_eq!(&plain[range], "TD");
+    }
 }
