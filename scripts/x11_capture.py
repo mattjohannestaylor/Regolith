@@ -3528,7 +3528,7 @@ def run_all(args) -> int:
                         # assertions find the same paths the full suite reads.
                         one.out = str(out_for(scenario, str(base), True))
                         one.portal = args.portal
-                        if scenario == "print":
+                        if scenario in ("print", "print-pdf"):
                             one.dest = str(pathlib.Path(one.out) / "print-dest")
                         elif scenario == "vault-portal":
                             one.dest = str(pathlib.Path(one.out) / "vault-portal-dest")
