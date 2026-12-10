@@ -84,6 +84,12 @@ fn windows_path_is_local(path: &Path) -> bool {
                 .components()
                 .all(|part| !matches!(part, Component::Prefix(_)));
     };
+    // A drive-relative spelling (C:foo) is relative to that drive's current directory, which is
+    // process state this check cannot see; it is not already anchored, so it is refused here
+    // rather than walked as if it were C:\foo.
+    if !path.has_root() {
+        return false;
+    }
     let Some(root_wide) = wide(std::ffi::OsStr::new(&root)) else {
         return false;
     };

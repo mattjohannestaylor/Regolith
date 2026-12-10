@@ -7,6 +7,8 @@
 //!
 //! This crate also owns the JSON Canvas 1.0 document type for `.canvas` boards, in [`canvas`].
 
+#![forbid(unsafe_code)]
+
 pub mod canvas;
 
 use std::fmt;

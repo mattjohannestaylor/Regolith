@@ -5,7 +5,7 @@
 //! `scripts/check_arch.py`.
 //! Licence: GPL-3.0-or-later (D102).
 //!
-//! Status: interface contract only (task G0-5). See [`contract`] and
+//! Status: implemented. See [`contract`] and
 //! `docs/contributor/interfaces/workspace.md`.
 
 #![forbid(unsafe_code)]

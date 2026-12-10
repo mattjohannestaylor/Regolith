@@ -1211,7 +1211,14 @@ impl Session for SessionImpl {
                         .spawn();
                     let ms = gc_started.elapsed().as_millis() as u64;
                     match spawned {
-                        Ok(_) => (true, ms, None),
+                        Ok(mut child) => {
+                            // Detached, but still reaped: dropping the child without waiting
+                            // would leave a zombie for the life of the process.
+                            std::thread::spawn(move || {
+                                let _ = child.wait();
+                            });
+                            (true, ms, None)
+                        }
                         Err(error) => (false, ms, Some(error.to_string())),
                     }
                 }

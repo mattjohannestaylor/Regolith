@@ -4,7 +4,7 @@
 //! `ARCHITECTURE_AND_DESIGN.md` and enforced by `scripts/check_arch.py`.
 //! Licence: GPL-3.0-or-later (D102).
 //!
-//! Status: implemented (written, not compiled). See [`contract`] and
+//! Status: implemented. See [`contract`] and
 //! `docs/contributor/interfaces/app-ui.md`.
 
 #![forbid(unsafe_code)]

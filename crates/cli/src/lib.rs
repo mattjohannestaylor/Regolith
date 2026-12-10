@@ -7,7 +7,7 @@
 //! The crate has a library part so that tests can drive the commands without starting a process;
 //! `main.rs` is a thin wrapper around [`run_args`].
 //!
-//! Status: interface contract only (task G0-5). See [`contract`] and
+//! Status: implemented. See [`contract`] and
 //! `docs/contributor/interfaces/cli.md`.
 
 #![forbid(unsafe_code)]

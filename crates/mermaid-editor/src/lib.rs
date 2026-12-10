@@ -9,6 +9,8 @@
 //!
 //! Licence: GPL-3.0-or-later (D102). The renderer is MIT.
 
+#![forbid(unsafe_code)]
+
 mod edit;
 mod error;
 mod model;
