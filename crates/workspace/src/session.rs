@@ -14,10 +14,10 @@ use regolith_markdown_index::{
 };
 use regolith_markdown_media::{BatchItem, BatchOp, plan_batch, run_batch};
 use regolith_markdown_vault_core::{
-    CivilDate, DayDirection, FileEntry, Fingerprint, NoteFile, RecoveryEntry, RenamePlan,
-    RenameReport, Resolution, SaveOutcome, TemplateContext, Vault, VaultError, VaultEvent,
-    VaultPath, daily_note_path, expand_template, merge_template_frontmatter, monthly_note_path,
-    neighbour_daily_note, open_vault, path_is_ignored, weekly_note_path,
+    CivilDate, CivilDateTime, DayDirection, FileEntry, Fingerprint, NoteFile, RecoveryEntry,
+    RenamePlan, RenameReport, Resolution, SaveOutcome, TemplateContext, Vault, VaultError,
+    VaultEvent, VaultPath, daily_note_path, expand_template, merge_template_frontmatter,
+    monthly_note_path, neighbour_daily_note, open_vault, path_is_ignored, weekly_note_path,
 };
 use regolith_markdown_vcs::{CommitId, SnapshotRequest, SnapshotTrigger, Vcs, VcsError, detect};
 
@@ -162,6 +162,8 @@ pub(crate) struct SessionImpl {
     pending_paths: Vec<VaultPath>,
     /// Milliseconds of the last automatic save, for the throttle (D268).
     save_at: Option<u64>,
+    /// The clock reading of the last save that took a version, for the sync throttle.
+    sync_at: Option<CivilDateTime>,
     /// Counts edits, so the version timer can tell a new edit from a repeat visit.
     change_serial: u64,
     /// The `change_serial` the version timer last saw.
@@ -183,6 +185,24 @@ fn io_err(e: std::io::Error) -> WorkspaceError {
 fn stem(path: &VaultPath) -> String {
     let name = path.file_name();
     name.strip_suffix(".md").unwrap_or(name).to_string()
+}
+
+/// Milliseconds since 1970-01-01 00:00 for a civil time. Only a difference between two readings of
+/// the same clock is ever used, so the local zone cancels out. A civil date before 1970 gives a
+/// negative value.
+fn civil_millis(time: CivilDateTime) -> i64 {
+    let y = i64::from(time.date.year) - i64::from(time.date.month <= 2);
+    let era = (if y >= 0 { y } else { y - 399 }) / 400;
+    let yoe = y - era * 400;
+    let m = i64::from(time.date.month);
+    let d = i64::from(time.date.day);
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let seconds = ((days * 24 + i64::from(time.hour)) * 60 + i64::from(time.minute)) * 60
+        + i64::from(time.second);
+    seconds * 1_000
 }
 
 fn map_offset(deltas: &[regolith_markdown_editor_core::EditDelta], offset: usize) -> usize {
@@ -307,6 +327,7 @@ impl SessionImpl {
             changes_pending: false,
             pending_paths: Vec::new(),
             save_at: Some(0),
+            sync_at: None,
             change_serial: 0,
             version_acked: 0,
             version_since: None,
@@ -1031,6 +1052,29 @@ impl Session for SessionImpl {
                 "there is nothing to pin: no change since the last version".to_string(),
             ))),
         }
+    }
+
+    /// A save takes a version with it, through the ordinary version path: the whole-tree snapshot,
+    /// the default message and the three refusals are the ones every version gets. Autosave is
+    /// coalesced to one commit per `save_throttle_ms`; a manual save always commits.
+    fn sync_history(&mut self, manual: bool) -> Result<Option<CommitId>, WorkspaceError> {
+        if !self.options.history.sync_saves || !self.options.history.versions || self.vcs.is_none()
+        {
+            return Ok(None);
+        }
+        let now = self.clock.now();
+        if !manual && let Some(at) = self.sync_at {
+            let elapsed = civil_millis(now).saturating_sub(civil_millis(at));
+            let throttle = i64::try_from(self.options.history.save_throttle_ms).unwrap_or(i64::MAX);
+            if elapsed < throttle {
+                return Ok(None);
+            }
+        }
+        let made = self.make_version(VersionTrigger::Save, None)?;
+        if made.is_some() {
+            self.sync_at = Some(now);
+        }
+        Ok(made)
     }
 
     fn history_state(&self) -> HistoryState {

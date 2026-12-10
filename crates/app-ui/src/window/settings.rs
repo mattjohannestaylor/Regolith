@@ -811,6 +811,26 @@ impl RootView {
                 }),
                 cx,
             ))
+            // D284: the owner's switch between "git follows saving" and git's own schedule.
+            .child(self.choice_row(
+                "settings-history-sync",
+                self.msg("settings.history_sync"),
+                hs.sync_saves,
+                false,
+                Some(self.msg("settings.history_sync")),
+                act(move |this, _window, cx| {
+                    this.log.event(
+                        "settings",
+                        &format!("history sync saves {}", !hs.sync_saves),
+                    );
+                    this.set_history_version_flags(
+                        crate::themepref::set_history_sync_saves,
+                        !hs.sync_saves,
+                        cx,
+                    );
+                }),
+                cx,
+            ))
             .child(
                 div()
                     .mt(self.metrics.space(2))

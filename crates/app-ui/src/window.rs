@@ -540,6 +540,9 @@ struct RootView {
     pdf_tool_menu: Option<PdfToolCluster>,
     /// How long the keyboard must rest before autosave; configurable in Settings (item 6/28).
     autosave_ms: u64,
+    /// Whether this save came from the autosave timer rather than a person (D284): a timed save is
+    /// coalesced into one version instead of committing on every pause in typing.
+    save_is_automatic: bool,
     /// The open version-history tab, while it is active (item 1).
     history: Option<HistoryState>,
     /// The open Trash tab, while it is active (item 8).
@@ -1368,6 +1371,7 @@ impl RootView {
                 VersionTrigger::Idle => "idle",
                 VersionTrigger::Pinned => "pinned",
                 VersionTrigger::Close => "close",
+                VersionTrigger::Save => "save",
             };
             self.status = format!("Version saved: {changed} notes changed");
             self.log.event(
@@ -2248,6 +2252,7 @@ impl RootView {
             context_menu: None,
             pdf_tool_menu: None,
             autosave_ms: crate::themepref::autosave_ms(),
+            save_is_automatic: false,
             history: None,
             trash_state: None,
             attachment: None,
@@ -3102,7 +3107,7 @@ impl RootView {
             this.update(cx, |this, cx| {
                 if this.edit_seq == seq && this.is_dirty() {
                     this.log.event("autosave", "the keyboard rested; saving");
-                    this.save(cx);
+                    this.save_automatic(cx);
                 }
             })
             .ok();
@@ -3546,11 +3551,13 @@ impl RootView {
             "save",
             &format!("{} : dirty {}", path.as_str(), self.is_dirty()),
         );
-        match self.with_session(|s| s.save(doc)) {
+        let manual = !self.save_is_automatic;
+        let wrote = match self.with_session(|s| s.save(doc)) {
             Some(Ok(SaveResult::Saved | SaveResult::Unchanged)) => {
                 self.save_failures.remove(path.as_str());
                 self.log.event("save", &format!("saved {name}"));
                 self.status = self.msgf("status.saved", &[("name", &name)]);
+                true
             }
             Some(Ok(SaveResult::SavedAfterMerge)) => {
                 self.save_failures.remove(path.as_str());
@@ -3563,11 +3570,13 @@ impl RootView {
                     self.reload_view(view, cx);
                 }
                 self.status = self.msgf("status.saved", &[("name", &name)]);
+                true
             }
             Some(Ok(SaveResult::Conflict)) => {
                 self.log
                     .event("save", &format!("conflict on {name}: nothing written"));
                 self.status = self.msgf("status.conflict", &[("name", &name)]);
+                false
             }
             other => {
                 let reason = format!("{:?}", other.map(|r| r.map(|_| ())));
@@ -3578,12 +3587,41 @@ impl RootView {
                     "status.save_failed",
                     &[("name", &name), ("reason", &reason)],
                 );
+                false
             }
+        };
+        if wrote {
+            self.sync_history_after_save(manual, cx);
         }
         if self.graph.is_some() {
             self.refresh_graph(cx);
         }
         cx.notify();
+    }
+
+    /// A save just wrote the vault, so the version history can follow it (D284, owner). A manual
+    /// save commits at once; an automatic one is coalesced by the session's save throttle. A loose
+    /// file is outside every vault, so it has no history.
+    fn sync_history_after_save(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if self.tab().loose.is_some() {
+            return;
+        }
+        match self.with_session(|s| s.sync_history(manual)) {
+            Some(Ok(Some(_))) => self.log.event("history", "synced the save into a version"),
+            Some(Ok(None)) => {}
+            Some(Err(error)) => self
+                .log
+                .event("history", &format!("sync failed: {error:?}")),
+            None => {}
+        }
+        cx.notify();
+    }
+
+    /// The autosave timer's save: the same path, marked so the history can coalesce it.
+    fn save_automatic(&mut self, cx: &mut Context<Self>) {
+        self.save_is_automatic = true;
+        self.save(cx);
+        self.save_is_automatic = false;
     }
 
     /// Save one tab's document when it has unsaved changes. Returns false, with the reason in the status line, when it
@@ -3868,7 +3906,8 @@ impl RootView {
                 }
             }
             OverlayKind::Files(extension) => {
-                let files: Vec<String> = self.files.iter().map(|p| p.as_str().to_string()).collect();
+                let files: Vec<String> =
+                    self.files.iter().map(|p| p.as_str().to_string()).collect();
                 files_with_extension(&files, extension, &query)
                     .into_iter()
                     .map(|path| OverlayRow::File { path })
@@ -6348,6 +6387,7 @@ fn history_options() -> HistoryOptions {
         },
         versions: history.versions,
         saves: history.saves,
+        sync_saves: history.sync_saves,
         save_throttle_ms: history.save_coalesce_seconds.saturating_mul(1000),
         version_idle_ms: history.version_idle_minutes.saturating_mul(60_000),
     }
@@ -7145,6 +7185,12 @@ mod command_registry_tests {
         ];
         for id in [
             "menu.pdf_close",
+            "menu.mermaid_add_node",
+            "menu.mermaid_add_edge",
+            "menu.mermaid_delete_node",
+            "menu.mermaid_direction",
+            "menu.mermaid_source",
+            "menu.mermaid_properties",
             "menu.mermaid_close",
             "menu.excalidraw_close",
             "menu.drawio_close",

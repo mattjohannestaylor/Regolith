@@ -117,6 +117,7 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "settings-history-repository": ("settings-controls", "history repository"),
     "settings-history-versions": ("settings-controls", "history flag set"),
     "settings-history-saves": ("settings-controls", "history flag set"),
+    "settings-history-sync": ("settings-controls", "history sync saves"),
     "settings-history-interval": ("settings-controls", "history interval"),
     "settings-history-throttle": ("settings-controls", "history save throttle"),
     # --- history, trash, attachments, panels ------------------------------------------------

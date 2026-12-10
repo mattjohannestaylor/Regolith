@@ -32,12 +32,12 @@ use regolith_markdown_vault_core::{
 };
 use regolith_markdown_vcs::{CommitId, SnapshotTrigger, VcsError};
 use regolith_markdown_workspace::{
-    BulkKind, CalloutFold, Clock, ConflictChoice, DocumentId, EventSeq, Geometry, Instance,
-    InstanceOptions, LaunchRequest, Merge3, NoteFolds, OpenedWindow, PaneLayout, PaneNode,
-    RecentVault, RepositoryChoice, SaveResult, Session, SessionEvent, SessionId, SessionOptions,
-    SplitDirection, TabLayout, UnsavedChoice, VaultLayout, ViewClosed, ViewId, WindowClosed,
-    WindowLayout, Workspace, WorkspaceError, WorkspaceOptions, acquire_instance, endpoint_name,
-    layout_from_toml, layout_to_toml, merge3, new_workspace,
+    BulkKind, CalloutFold, Clock, ConflictChoice, DocumentId, EventSeq, Geometry, HistoryOptions,
+    Instance, InstanceOptions, LaunchRequest, Merge3, NoteFolds, OpenedWindow, PaneLayout,
+    PaneNode, RecentVault, RepositoryChoice, SaveResult, Session, SessionEvent, SessionId,
+    SessionOptions, SplitDirection, TabLayout, UnsavedChoice, VaultLayout, VersionTrigger,
+    ViewClosed, ViewId, WindowClosed, WindowLayout, Workspace, WorkspaceError, WorkspaceOptions,
+    acquire_instance, endpoint_name, layout_from_toml, layout_to_toml, merge3, new_workspace,
 };
 
 // ---- helpers ---------------------------------------------------------------------------------------
@@ -51,11 +51,16 @@ impl Clock for TestClock {
 }
 
 fn dt(year: i32, month: u8, day: u8, hour: u8, minute: u8) -> CivilDateTime {
+    dt_s(year, month, day, hour, minute, 0)
+}
+
+/// `dt` with a second, for the tests that drive the save throttle (D284).
+fn dt_s(year: i32, month: u8, day: u8, hour: u8, minute: u8, second: u8) -> CivilDateTime {
     CivilDateTime {
         date: CivilDate { year, month, day },
         hour,
         minute,
-        second: 0,
+        second,
     }
 }
 
@@ -2688,6 +2693,159 @@ fn req_git_5_a_version_skips_staged_work_and_an_unchanged_tree() {
     git(dir.path(), &["reset", "-q"]);
     let made = s.pin_version(Some("pinned")).expect("a version now");
     assert_eq!(git(dir.path(), &["rev-parse", "HEAD"]), made.0);
+}
+
+// ---- a save takes a version with it --------------------------------------------------------------
+
+/// A manual save plus `sync_history(true)` leaves one version, and that version holds the file the
+/// save wrote.
+#[test]
+fn req_his_7_a_manual_save_takes_a_version_when_sync_is_on() {
+    let mut e = env();
+    let dir = git_vault(&[("a.md", "one\n")]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open note");
+    let view = s.attach_view(w.window, doc).expect("view");
+    insert(s, view, 0, "edited ");
+    assert_eq!(s.save(doc), Ok(SaveResult::Saved));
+    let commit = s
+        .sync_history(true)
+        .expect("the sync runs")
+        .expect("a save takes a version with it");
+    assert_eq!(git(dir.path(), &["rev-parse", "HEAD"]), commit.0);
+    let spec = format!("{}:a.md", commit.0);
+    assert_eq!(
+        git(dir.path(), &["show", spec.as_str()]),
+        "edited one",
+        "the version holds the saved file"
+    );
+    assert!(
+        events(&*s).iter().any(|event| matches!(
+            event,
+            SessionEvent::VersionCreated {
+                trigger: VersionTrigger::Save,
+                ..
+            }
+        )),
+        "the event names the save system"
+    );
+}
+
+/// `history.sync_saves = false` leaves saving exactly as it was: no version follows a save.
+#[test]
+fn req_his_7_the_sync_setting_off_leaves_saving_alone() {
+    let mut e = env();
+    let dir = git_vault(&[("a.md", "one\n")]);
+    let head_before = git(dir.path(), &["rev-parse", "HEAD"]);
+    let options = SessionOptions {
+        history: HistoryOptions {
+            sync_saves: false,
+            ..HistoryOptions::default()
+        },
+        ..SessionOptions::default()
+    };
+    let w =
+        e.ws.open_vault(dir.path(), &options)
+            .expect("open the vault");
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open note");
+    let view = s.attach_view(w.window, doc).expect("view");
+    insert(s, view, 0, "edited ");
+    assert_eq!(s.save(doc), Ok(SaveResult::Saved));
+    assert_eq!(s.sync_history(true), Ok(None));
+    assert_eq!(
+        git(dir.path(), &["rev-parse", "HEAD"]),
+        head_before,
+        "no version was made"
+    );
+    assert!(
+        !events(&*s)
+            .iter()
+            .any(|event| matches!(event, SessionEvent::VersionCreated { .. })),
+        "nothing claims a version"
+    );
+}
+
+/// Two timed syncs inside `save_throttle_ms` share one version; the next one past the window takes
+/// another. The clock drives the window, as the workspace clock does in the application.
+#[test]
+fn req_his_7_timed_syncs_are_coalesced() {
+    let mut e = env();
+    let clock = e.clock.clone();
+    let dir = git_vault(&[("a.md", "one\n")]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open note");
+    let view = s.attach_view(w.window, doc).expect("view");
+    let base = git(dir.path(), &["rev-parse", "HEAD"]);
+
+    // 09:30:00: the first timed sync commits.
+    insert(s, view, 0, "first ");
+    assert_eq!(s.save(doc), Ok(SaveResult::Saved));
+    let first = s
+        .sync_history(false)
+        .expect("the sync runs")
+        .expect("the first timed sync commits");
+    assert_ne!(first.0, base);
+
+    // Ten seconds later a save is inside the window: no second commit.
+    *clock.0.lock().expect("clock lock") = dt_s(2026, 10, 15, 9, 30, 10);
+    insert(s, view, 0, "second ");
+    assert_eq!(s.save(doc), Ok(SaveResult::Saved));
+    assert_eq!(
+        s.sync_history(false),
+        Ok(None),
+        "inside save_throttle_ms nothing is committed"
+    );
+    assert_eq!(git(dir.path(), &["rev-parse", "HEAD"]), first.0);
+
+    // Past the window the next timed save commits again.
+    *clock.0.lock().expect("clock lock") = dt_s(2026, 10, 15, 9, 30, 31);
+    insert(s, view, 0, "third ");
+    assert_eq!(s.save(doc), Ok(SaveResult::Saved));
+    let third = s
+        .sync_history(false)
+        .expect("the sync runs")
+        .expect("past the window it commits");
+    assert_ne!(third.0, first.0);
+    assert_eq!(git(dir.path(), &["rev-parse", "HEAD"]), third.0);
+    assert_eq!(git(dir.path(), &["rev-list", "--count", "HEAD"]), "3");
+}
+
+/// Work staged outside the application is refused by the ordinary version path, with the notice
+/// that path already publishes; the save itself is unaffected.
+#[test]
+fn req_his_7_a_dirty_index_is_refused_with_the_existing_notice() {
+    let mut e = env();
+    let dir = git_vault(&[("a.md", "one\n"), ("b.md", "two\n")]);
+    let head_before = git(dir.path(), &["rev-parse", "HEAD"]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open note");
+    let view = s.attach_view(w.window, doc).expect("view");
+    // A change staged outside the app, then a save inside it.
+    dir.write("b.md", b"staged\n").expect("write");
+    git(dir.path(), &["add", "b.md"]);
+    insert(s, view, 0, "edited ");
+    assert_eq!(s.save(doc), Ok(SaveResult::Saved));
+    assert_eq!(
+        s.sync_history(true),
+        Ok(None),
+        "a version must not sweep up work staged outside the app"
+    );
+    assert_eq!(
+        git(dir.path(), &["rev-parse", "HEAD"]),
+        head_before,
+        "no version was made"
+    );
+    assert!(
+        events(&*s).iter().any(|event| matches!(
+            event,
+            SessionEvent::HistoryNotice(text) if text.contains("staged")
+        )),
+        "the existing notice explains the skip"
+    );
 }
 
 /// D268 §6: a vault with no repository asks once; **Not now** is remembered; turning it on creates

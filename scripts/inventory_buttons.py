@@ -165,6 +165,11 @@ MENU_NOT_RUN.update(
     {
         row: _VIEW_DUPLICATE_REASON
         for row in (
+            # MENU-2 item 3: the six View → Mermaid rows call the toolbar's own methods, which the
+            # `mermaid-editor` and `mermaid-controls` scenarios click and the Rust suite asserts
+            # through those toolbar markers.
+            "menu.mermaid_add_node", "menu.mermaid_add_edge", "menu.mermaid_delete_node",
+            "menu.mermaid_direction", "menu.mermaid_source", "menu.mermaid_properties",
             "menu.mermaid_export_svg", "menu.mermaid_export_png", "menu.mermaid_close",
             "menu.excalidraw_export_svg", "menu.excalidraw_export_png",
             "menu.excalidraw_save_scene", "menu.excalidraw_close",

@@ -789,7 +789,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "settings.history.repository.1": (494, 352),
     "settings.history.versions": (494, 390),
     "settings.history.saves": (494, 428),
-    "settings.history.interval.30": (494, 611),
+    "settings.history.sync": (494, 466),  # D284: "Tie git history to saving", one 38 px row below
+    "settings.history.interval.30": (494, 649),  # one 38 px row below before D284 added the sync row
     "settings.history.throttle.60": (494, 522),  # the History page wheeled to its end
     "settings.retention.1_week": (494, 367),  # Vault page
     "settings.retention.1_year": (494, 439),  # Vault page
@@ -1489,6 +1490,11 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=versions-off-shown",
         "click:@settings.history.saves=saves-off",
         "wait:1=saves-off-shown",
+        # D284: turning the tie off and back on again, so one Save does not commit.
+        "click:@settings.history.sync=history-sync-off",
+        "waitlog:history sync saves false|30=history-sync-off-shown",
+        "click:@settings.history.sync=history-sync-on",
+        "waitlog:history sync saves true|30=history-sync-on-shown",
         "click:@settings.history.interval.30=interval-30",
         "wait:1=interval-set",
         # The throttle rows sit below the card's body; a wheel to the end puts them in view.

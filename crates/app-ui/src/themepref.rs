@@ -112,6 +112,8 @@ pub const HISTORY_ENABLED_KEY: &str = "history.enabled";
 pub const HISTORY_REPOSITORY_KEY: &str = "history.repository";
 pub const HISTORY_VERSIONS_KEY: &str = "history.versions";
 pub const HISTORY_SAVES_KEY: &str = "history.saves";
+/// Whether a save also takes a version, so git follows the save system (owner, 2026-12-10).
+pub const HISTORY_SYNC_SAVES_KEY: &str = "history.sync_saves";
 pub const HISTORY_VERSION_IDLE_KEY: &str = "history.version_idle_minutes";
 pub const HISTORY_SAVE_COALESCE_KEY: &str = "history.save_coalesce_seconds";
 /// The approved defaults (2026-12-09): a version after ten minutes without an edit, and at most one
@@ -130,6 +132,9 @@ pub struct HistorySettings {
     pub versions: bool,
     /// Take automatic saves.
     pub saves: bool,
+    /// A save also takes a version (default `true`): git follows the save system. Off means saving
+    /// touches the file only and git keeps its own schedule.
+    pub sync_saves: bool,
     /// Minutes without an edit before a version, 1–120.
     pub version_idle_minutes: u64,
     /// Seconds between automatic saves, 10–300.
@@ -143,6 +148,7 @@ impl Default for HistorySettings {
             repository: true,
             versions: true,
             saves: true,
+            sync_saves: true,
             version_idle_minutes: DEFAULT_HISTORY_VERSION_IDLE_MINUTES,
             save_coalesce_seconds: DEFAULT_HISTORY_SAVE_COALESCE_SECONDS,
         }
@@ -167,6 +173,9 @@ pub fn history_settings_in(text: &str) -> HistorySettings {
     }
     if let Some(Value::Bool(b)) = doc.get(HISTORY_SAVES_KEY) {
         out.saves = b;
+    }
+    if let Some(Value::Bool(b)) = doc.get(HISTORY_SYNC_SAVES_KEY) {
+        out.sync_saves = b;
     }
     if let Some(Value::Int(m)) = doc.get(HISTORY_VERSION_IDLE_KEY)
         && (1..=120).contains(&m)
@@ -227,6 +236,11 @@ pub fn set_history_versions(on: bool) -> Result<(), String> {
 
 pub fn set_history_saves(on: bool) -> Result<(), String> {
     set_history_value(HISTORY_SAVES_KEY, Value::Bool(on))
+}
+
+/// Tie the version history to saving (owner, 2026-12-10): a save then takes a version with it.
+pub fn set_history_sync_saves(on: bool) -> Result<(), String> {
+    set_history_value(HISTORY_SYNC_SAVES_KEY, Value::Bool(on))
 }
 
 /// Write the version interval in minutes, clamped to the approved 1–120 range.

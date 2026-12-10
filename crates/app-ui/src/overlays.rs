@@ -241,10 +241,7 @@ mod tests {
             files_with_extension(&files, "pdf", "NOTES"),
             vec!["notes/c.pdf"]
         );
-        assert_eq!(
-            files_with_extension(&files, "drawio", ""),
-            vec!["a.DRAWIO"]
-        );
+        assert_eq!(files_with_extension(&files, "drawio", ""), vec!["a.DRAWIO"]);
         assert!(files_with_extension(&files, "excalidraw", "").is_empty());
     }
 }

@@ -152,6 +152,81 @@ impl RootView {
         cx.notify();
     }
 
+    /// Add a node with the next free id (MENU-2 item 3). The toolbar button and the View → Mermaid
+    /// row both run this, so the two paths cannot drift; the row's greyed state is the same surface,
+    /// so the guard and [`RootView::menu_leaf_surface`] agree.
+    pub(super) fn diagram_add_node(&mut self, cx: &mut Context<Self>) {
+        if !self.surface_ready(TabView::MermaidEditor, "add node") {
+            return;
+        }
+        let edit = regolith_markdown_mermaid_editor::Edit::AddNode {
+            id: format!(
+                "n{}",
+                self.diagram
+                    .as_ref()
+                    .map_or(0, |s| s.diagram().map_or(0, |d| d.nodes.len()))
+            ),
+            label: "New node".to_string(),
+            shape: regolith_markdown_mermaid_editor::NodeShape::Rectangle,
+        };
+        self.diagram_apply(edit, cx);
+    }
+
+    /// Link the first node to the last, as the toolbar's Add edge button does (MENU-2 item 3).
+    pub(super) fn diagram_add_edge(&mut self, cx: &mut Context<Self>) {
+        if !self.surface_ready(TabView::MermaidEditor, "add edge") {
+            return;
+        }
+        let (from, to) = self
+            .diagram
+            .as_ref()
+            .and_then(|s| s.diagram().ok())
+            .map(|d| {
+                (
+                    d.nodes.first().map(|n| n.id.clone()).unwrap_or_default(),
+                    d.nodes.last().map(|n| n.id.clone()).unwrap_or_default(),
+                )
+            })
+            .unwrap_or_default();
+        self.diagram_apply(
+            regolith_markdown_mermaid_editor::Edit::AddEdge {
+                from,
+                to,
+                label: None,
+            },
+            cx,
+        );
+    }
+
+    /// Delete the selected node (MENU-2 item 3); nothing happens when no node is selected.
+    pub(super) fn diagram_delete_node(&mut self, cx: &mut Context<Self>) {
+        if !self.surface_ready(TabView::MermaidEditor, "delete node") {
+            return;
+        }
+        let Some(id) = self.diagram.as_ref().and_then(|s| s.selected.clone()) else {
+            return;
+        };
+        self.diagram_apply(
+            regolith_markdown_mermaid_editor::Edit::DeleteNode { id },
+            cx,
+        );
+    }
+
+    /// Set the diagram's flow direction (MENU-2 item 3); the toolbar button asks for left-to-right.
+    pub(super) fn diagram_set_direction(
+        &mut self,
+        direction: regolith_markdown_mermaid_editor::Direction,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.surface_ready(TabView::MermaidEditor, "set direction") {
+            return;
+        }
+        self.diagram_apply(
+            regolith_markdown_mermaid_editor::Edit::SetDirection { direction },
+            cx,
+        );
+    }
+
     /// Apply a change typed into the source box (the source side of two-way sync, D164).
     pub(super) fn diagram_set_source(&mut self, cx: &mut Context<Self>) {
         let Some(source) = self
@@ -403,6 +478,11 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // MENU-2 item 3: the View → Mermaid row reaches this without the toolbar, so it is guarded
+        // like every other row whose surface must be open.
+        if !self.surface_ready(TabView::MermaidEditor, "edit source") {
+            return;
+        }
         self.log.event("diagram", "opened the source editor");
         let source = self
             .diagram
@@ -431,6 +511,10 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // MENU-2 item 3: reached from the View → Mermaid row as well as the toolbar.
+        if !self.surface_ready(TabView::MermaidEditor, "node properties") {
+            return;
+        }
         self.log.event("diagram", "opened the property editor");
         let label = self
             .diagram
@@ -654,7 +738,8 @@ impl RootView {
                 cx,
             ));
         if is_mermaid {
-            use regolith_markdown_mermaid_editor::{Direction, Edit, NodeShape};
+            // MENU-2 item 3: the toolbar and the View → Mermaid rows run the same methods.
+            use regolith_markdown_mermaid_editor::Direction;
             toolbar = toolbar
                 .child(self.button(
                     "diagram-add-node",
@@ -662,21 +747,7 @@ impl RootView {
                     Variant::Secondary,
                     Size::Md,
                     ButtonState::default(),
-                    act(move |this, _window, cx| {
-                        this.diagram_apply(
-                            Edit::AddNode {
-                                id: format!(
-                                    "n{}",
-                                    this.diagram
-                                        .as_ref()
-                                        .map_or(0, |s| s.diagram().map_or(0, |d| d.nodes.len()))
-                                ),
-                                label: "New node".to_string(),
-                                shape: NodeShape::Rectangle,
-                            },
-                            cx,
-                        )
-                    }),
+                    act(move |this, _window, cx| this.diagram_add_node(cx)),
                     cx,
                 ))
                 .child(self.button(
@@ -685,27 +756,7 @@ impl RootView {
                     Variant::Secondary,
                     Size::Md,
                     ButtonState::default(),
-                    act(move |this, _window, cx| {
-                        let (from, to) = this
-                            .diagram
-                            .as_ref()
-                            .and_then(|s| s.diagram().ok())
-                            .map(|d| {
-                                (
-                                    d.nodes.first().map(|n| n.id.clone()).unwrap_or_default(),
-                                    d.nodes.last().map(|n| n.id.clone()).unwrap_or_default(),
-                                )
-                            })
-                            .unwrap_or_default();
-                        this.diagram_apply(
-                            Edit::AddEdge {
-                                from,
-                                to,
-                                label: None,
-                            },
-                            cx,
-                        )
-                    }),
+                    act(move |this, _window, cx| this.diagram_add_edge(cx)),
                     cx,
                 ))
                 .child(self.button(
@@ -714,13 +765,7 @@ impl RootView {
                     Variant::Secondary,
                     Size::Md,
                     ButtonState::default(),
-                    act(move |this, _window, cx| {
-                        let Some(id) = this.diagram.as_ref().and_then(|s| s.selected.clone())
-                        else {
-                            return;
-                        };
-                        this.diagram_apply(Edit::DeleteNode { id }, cx)
-                    }),
+                    act(move |this, _window, cx| this.diagram_delete_node(cx)),
                     cx,
                 ))
                 .child(self.button(
@@ -730,12 +775,7 @@ impl RootView {
                     Size::Md,
                     ButtonState::default(),
                     act(move |this, _window, cx| {
-                        this.diagram_apply(
-                            Edit::SetDirection {
-                                direction: Direction::LeftRight,
-                            },
-                            cx,
-                        )
+                        this.diagram_set_direction(Direction::LeftRight, cx)
                     }),
                     cx,
                 ))

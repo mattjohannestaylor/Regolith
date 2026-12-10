@@ -136,6 +136,8 @@ pub struct HistoryOptions {
     pub repository: RepositoryChoice,
     /// Make versions automatically and on demand.
     pub versions: bool,
+    /// A save takes a version with it: the commit follows the save system. Default `true`.
+    pub sync_saves: bool,
     /// Take automatic saves.
     pub saves: bool,
     /// Most often one automatic save may be taken while editing, in milliseconds. 30,000: the chain
@@ -152,6 +154,7 @@ impl Default for HistoryOptions {
             enabled: true,
             repository: RepositoryChoice::Create,
             versions: true,
+            sync_saves: true,
             saves: true,
             save_throttle_ms: 30_000,
             version_idle_ms: 600_000,
@@ -527,6 +530,8 @@ pub enum VersionTrigger {
     Pinned,
     /// The last window of the vault closed.
     Close,
+    /// The save system asked for a version, because a save takes a version with it.
+    Save,
 }
 
 /// What the History pane and the turn-on card should show (D268).
@@ -586,6 +591,14 @@ pub trait Session {
 
     /// Make a version now, as the user asked, with an optional message (D268).
     fn pin_version(&mut self, message: Option<&str>) -> Result<CommitId, WorkspaceError>;
+
+    /// Take a version when a save asked for one, so git history follows the save system. The
+    /// version goes through the same path as every other version, so its snapshot, message and
+    /// refusals are the usual ones. A timed call (autosave, `manual` `false`) is coalesced to one
+    /// commit per `history.save_throttle_ms`; a manual call always commits. Does nothing and
+    /// returns `None` when `history.sync_saves` is off, when `history.versions` is off, or when
+    /// there is no Git service.
+    fn sync_history(&mut self, manual: bool) -> Result<Option<CommitId>, WorkspaceError>;
 
     /// What the History pane and the turn-on card should show (D268).
     fn history_state(&self) -> HistoryState;
@@ -1129,6 +1142,10 @@ mod tests {
         assert_eq!(o.history.save_throttle_ms, 30_000);
         assert_eq!(o.history.version_idle_ms, 600_000);
         assert!(o.history.saves && o.history.versions && o.history.enabled);
+        assert!(
+            o.history.sync_saves,
+            "a save takes a version with it by default"
+        );
         assert_eq!(o.daily.format, "YYYY-MM-DD");
     }
 

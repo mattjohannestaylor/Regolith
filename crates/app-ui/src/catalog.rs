@@ -96,6 +96,13 @@ const MESSAGES: &[(&str, &str)] = &[
     ("menu.excalidraw_open", "Open Excalidraw drawing…"),
     ("menu.drawio_open", "Open Draw.io drawing…"),
     ("overlay.files_placeholder", "Filter by name…"),
+    // MENU-2 item 3: the six Mermaid rows; Apply source and Rename stay on the toolbar.
+    ("menu.mermaid_add_node", "Add node"),
+    ("menu.mermaid_add_edge", "Add edge"),
+    ("menu.mermaid_delete_node", "Delete node"),
+    ("menu.mermaid_direction", "Direction LR"),
+    ("menu.mermaid_source", "Edit source\u{2026}"),
+    ("menu.mermaid_properties", "Node properties\u{2026}"),
     ("menu.mermaid_export_svg", "Export SVG"),
     ("menu.mermaid_export_png", "Export PNG"),
     ("menu.mermaid_close", "Close the diagram"),
@@ -513,6 +520,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ),
     ("settings.history_versions", "Save versions automatically"),
     ("settings.history_saves", "Take automatic saves"),
+    ("settings.history_sync", "Tie git history to saving"),
     (
         "settings.history_interval",
         "A version after this many minutes without an edit",

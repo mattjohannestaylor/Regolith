@@ -1953,8 +1953,8 @@ fn print_on_a_pdf_tab_writes_the_pdf_itself() {
         app.is_file(),
         "build the window binary first (see the test above)"
     );
-    let _pdfium =
-        std::env::var("REGOLITH_PDFIUM").expect("set REGOLITH_PDFIUM to libpdfium.so for this test");
+    let _pdfium = std::env::var("REGOLITH_PDFIUM")
+        .expect("set REGOLITH_PDFIUM to libpdfium.so for this test");
     let out = out_dir().with_file_name("x11-screenshots-print-pdf");
     let dest = out.join("print-dest");
     ensure_batch();
@@ -1977,13 +1977,10 @@ fn print_on_a_pdf_tab_writes_the_pdf_itself() {
     );
     let written = dest.join("pages.pdf");
     let bytes = std::fs::read(&written).unwrap_or_else(|error| {
-        panic!(
-            "the PDF was not written to {}: {error}",
-            written.display()
-        )
+        panic!("the PDF was not written to {}: {error}", written.display())
     });
-    let source = std::fs::read(root.join("test-vault/attachments/pages.pdf"))
-        .expect("read the source PDF");
+    let source =
+        std::fs::read(root.join("test-vault/attachments/pages.pdf")).expect("read the source PDF");
     assert_eq!(
         bytes, source,
         "print on a PDF tab must write the file's own bytes"
@@ -2244,6 +2241,7 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
                 "history enabled",
                 "history repository",
                 "history flag set",
+                "history sync saves",
                 "history interval",
                 "history save throttle",
             ],
@@ -2856,6 +2854,7 @@ fn view_function_menus_open_every_group_and_run_their_rows() {
         "view-function-menus",
         &[
             "menu item menu.pdf_menu",
+            "menu item menu.pdf_open",
             "menu item menu.find_pdf",
             "menu item menu.pdf_page_next",
             "menu item menu.pdf_zoom_in",
@@ -2917,9 +2916,11 @@ fn view_menu_rest_rows_open_every_surface() {
             "menu item diagram.menu_mermaid",
             "opened the Mermaid editor",
             "menu item menu.excalidraw_menu",
+            "menu item menu.excalidraw_open",
             "menu item diagram.menu_excalidraw",
             "opened the Excalidraw editor",
             "menu item menu.drawio_menu",
+            "menu item menu.drawio_open",
             "menu item diagram.menu_drawio",
             "opened the draw.io editor",
         ],

@@ -54,6 +54,22 @@ static VIEW_MERMAID: &[MenuRow] = &[
     ("diagram.menu_mermaid", |t, w, c| {
         t.open_diagram_tab(DiagramDoc::Mermaid, String::new(), None, w, c)
     }),
+    // MENU-2 item 3: the Mermaid toolbar's own actions, so a row and its button cannot drift.
+    // Apply source and Rename stay toolbar-only: they act on a text box that must already be open.
+    ("menu.mermaid_add_node", |t, _, c| t.diagram_add_node(c)),
+    ("menu.mermaid_add_edge", |t, _, c| t.diagram_add_edge(c)),
+    ("menu.mermaid_delete_node", |t, _, c| {
+        t.diagram_delete_node(c)
+    }),
+    ("menu.mermaid_direction", |t, _, c| {
+        t.diagram_set_direction(regolith_markdown_mermaid_editor::Direction::LeftRight, c)
+    }),
+    ("menu.mermaid_source", |t, w, c| {
+        t.diagram_open_source_input(w, c)
+    }),
+    ("menu.mermaid_properties", |t, w, c| {
+        t.diagram_open_property_input(w, c)
+    }),
     ("menu.mermaid_export_svg", |t, _, c| {
         t.diagram_export_for(TabView::MermaidEditor, false, c)
     }),
@@ -444,9 +460,15 @@ impl RootView {
             | "menu.pdf_rotate_page"
             | "menu.pdf_save_copy"
             | "menu.pdf_close" => Some(TabView::Pdf),
-            "menu.mermaid_export_svg" | "menu.mermaid_export_png" | "menu.mermaid_close" => {
-                Some(TabView::MermaidEditor)
-            }
+            "menu.mermaid_add_node"
+            | "menu.mermaid_add_edge"
+            | "menu.mermaid_delete_node"
+            | "menu.mermaid_direction"
+            | "menu.mermaid_source"
+            | "menu.mermaid_properties"
+            | "menu.mermaid_export_svg"
+            | "menu.mermaid_export_png"
+            | "menu.mermaid_close" => Some(TabView::MermaidEditor),
             "menu.excalidraw_export_svg"
             | "menu.excalidraw_export_png"
             | "menu.excalidraw_save_scene"

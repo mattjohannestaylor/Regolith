@@ -51,7 +51,7 @@ is not a network exception (D184).
 - **Focus**: a blur save fires only after every window of the vault has been unfocused for 500 ms.
 - **Version history (D268)**: `SessionOptions.history` carries `enabled`, `repository`
   (`RepositoryChoice::Create` or `None`, the global `history.repository` setting), `versions`, `saves`,
-  `save_throttle_ms` (default 30 s) and `version_idle_ms` (default 10 min). `RepositoryChoice::None`
+  `sync_saves` (default `true`), `save_throttle_ms` (default 30 s) and `version_idle_ms` (default 10 min). `RepositoryChoice::None`
   is the explicit "don't use git" answer: detection is skipped, `enable_history` refuses to create a
   repository, and `set_history_options` detaches an open one without deleting it. `run_due_snapshots` takes
   an automatic save when one is due and the throttle allows it; `run_due_versions` makes a version
@@ -60,6 +60,13 @@ is not a network exception (D184).
   `decline_history`, `set_history_options` and `run_history_maintenance` complete the surface. The
   per-vault answer lives in `.regolith/history.toml` (`asked`, `declined`, `last_thinned_secs`), never
   in `state.toml`; the timers and maintenance do nothing while the service is off.
+- **A save can take a version with it (D284)**: `sync_history(manual)` returns `Ok(None)` when
+  `sync_saves`, `versions` or git are off. A manual call (a person pressing Save or choosing the menu
+  row) commits at once; an automatic call (the autosave timer) is coalesced by `save_throttle_ms`,
+  measured from the last successful sync this session. The commit is
+  `make_version(VersionTrigger::Save)`, unlabelled, and the throttle only advances when a commit was
+  actually made, so an unchanged tree does not push the next one out. Turning `sync_saves` off leaves
+  saving to the file and git to its own schedule; pushing is neither path's job.
 - **Layout** is `.regolith/state.toml`, written only by `save_layout`; the recent-vault list lives in
   the platform state directory. Unknown keys in `state.toml` are ignored.
 - **Contract change D49**: `editor-core` re-exports the buffer types and `Editor` gains `to_bytes`,
