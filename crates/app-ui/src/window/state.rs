@@ -1058,6 +1058,44 @@ pub(super) struct CanvasCardEdit {
     pub(super) scroll: ScrollHandle,
 }
 
+/// One text card's rendered face (spike, canvas rendered-face slice 1): a read-only editor built
+/// from the floating editor's setup half, holding the card's text as last synced from its node.
+/// `synced_text` is the text the editor shows; the pane compares it with the node's text each
+/// frame and reloads the editor when they differ, so no commit/undo/redo hook is needed. The
+/// editor is never focused and never subscribed to — clicks on it are stopped by the face's
+/// capture wrapper in the pane — so it can neither take a caret nor write back (P2: the only
+/// writer of card text stays `set_card_text`).
+#[derive(Clone)]
+pub(super) struct CanvasCardFace {
+    /// The node text this face was last loaded with.
+    pub(super) synced_text: String,
+    /// The face's own read-only editor.
+    pub(super) editor: Entity<EditorState>,
+    /// The scroll handle of the face's scroll wrapper inside the card.
+    pub(super) scroll: ScrollHandle,
+}
+
+/// The text a face must (re)load, if any: `text` is a text node's text and `synced` what its
+/// face already shows (`None` when it has no face yet). Blank text gets no face at all — the
+/// card keeps today's `"(empty card)"` label and spends no entity.
+pub(super) fn face_text_needing_sync(text: &str, synced: Option<&str>) -> Option<String> {
+    if text.trim().is_empty() || synced == Some(text) {
+        return None;
+    }
+    Some(text.to_string())
+}
+
+/// The ids of the cards that carry a face: text nodes with non-blank text, in document order.
+pub(super) fn face_wanted_ids(doc: &CanvasDoc) -> Vec<String> {
+    doc.nodes
+        .iter()
+        .filter_map(|node| match node {
+            CanvasNode::Text(card) if !card.text.trim().is_empty() => Some(node.id().to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// A board opened in one tab (ticket §12, Q2 a): the `.canvas` file it came from and its parsed
 /// document, so two boards open at once behave like two notes. The active tab's state lives on
 /// `RootView::canvas` and moves back into the tab's `canvas` field when another tab is shown, as
@@ -1082,6 +1120,10 @@ pub(super) struct CanvasTab {
     /// The floating card editor currently open, if any. It travels with the tab through the
     /// stash/restore swap, and `restore` clears it so an undo cannot resurrect a stale editor.
     pub(super) editing: Option<CanvasCardEdit>,
+    /// The rendered faces of the board's text cards, by node id (spike). One read-only editor
+    /// per non-empty text card, created and resynced lazily by the pane; travels with the tab
+    /// through the stash/restore swap like `editing`.
+    pub(super) faces: HashMap<String, CanvasCardFace>,
     /// Why the board cannot be shown, drawn in the pane instead of cards. A file that fails to read
     /// or parse is refused before a tab opens; this keeps a damaged state a message, never a panic.
     pub(super) error: Option<String>,
@@ -1105,6 +1147,7 @@ impl std::fmt::Debug for CanvasTab {
             .field("selected", &self.selected)
             .field("link_from", &self.link_from)
             .field("drag", &self.drag)
+            .field("faces", &self.faces.len())
             .field("error", &self.error)
             .field("saved_doc", &self.saved_doc)
             .field("undo", &self.undo)
@@ -1311,6 +1354,35 @@ impl CanvasTab {
         };
         node.text = text.to_string();
         true
+    }
+
+    /// The text the face of card `id` must load next: the node's text when it has no face yet
+    /// or its face shows older text, `None` when the face is in step, the card is blank or not
+    /// a text card, or there is no such node. Pure model read — building the editor is the
+    /// pane's job, since it needs a window.
+    pub(super) fn face_needs_sync(&self, id: &str) -> Option<String> {
+        let CanvasNode::Text(card) = self.doc.nodes.iter().find(|node| node.id() == id)? else {
+            return None;
+        };
+        let synced = self.faces.get(id).map(|face| face.synced_text.as_str());
+        face_text_needing_sync(&card.text, synced)
+    }
+
+    /// The face editor and scroll handle of card `id`, when it has a face.
+    pub(super) fn face_for(&self, id: &str) -> Option<(Entity<EditorState>, ScrollHandle)> {
+        self.faces
+            .get(id)
+            .map(|face| (face.editor.clone(), face.scroll.clone()))
+    }
+
+    /// Drop the faces of cards that are gone, no longer text cards, or blank — no other card
+    /// keeps a face for text it no longer holds. Undo/redo restore the document wholesale, so
+    /// the pane's next-frame compare resyncs the survivors and this drops the rest; `restore`
+    /// deliberately does not clear the map.
+    pub(super) fn retain_faces(&mut self) {
+        let wanted_ids = face_wanted_ids(&self.doc);
+        let wanted: HashSet<&str> = wanted_ids.iter().map(String::as_str).collect();
+        self.faces.retain(|id, _| wanted.contains(id.as_str()));
     }
 
     /// The next card number whose id is not already on the board.
@@ -2307,5 +2379,80 @@ mod tests {
             matches!(tab.doc.nodes[1], CanvasNode::File(_)),
             "node f is still the file card it was read as"
         );
+    }
+
+    /// Rendered-face spike (req_canvas_3): a missing face needs a sync, a synced face does not,
+    /// and a text change makes only that face stale — the pane's whole resync rule in one pure
+    /// decision, so commit/undo/redo reach the face with no hook at any of those sites. NOT RUN
+    /// in the spike session (no cargo there); the main session runs it.
+    #[test]
+    fn req_canvas_3_1_a_missing_or_stale_face_needs_a_sync_and_a_synced_face_does_not() {
+        assert_eq!(
+            face_text_needing_sync("one", None),
+            Some("one".to_string()),
+            "no face yet: load the card's text"
+        );
+        assert_eq!(
+            face_text_needing_sync("one", Some("one")),
+            None,
+            "the face already shows this text: nothing to load"
+        );
+        assert_eq!(
+            face_text_needing_sync("two", Some("one")),
+            Some("two".to_string()),
+            "the card moved on (commit or undo): reload the face"
+        );
+    }
+
+    /// Rendered-face spike (req_canvas_3): an empty or blank text card gets no face — it keeps
+    /// today's `"(empty card)"` label and spends no editor entity.
+    #[test]
+    fn req_canvas_3_2_an_empty_or_blank_text_card_gets_no_face() {
+        assert_eq!(face_text_needing_sync("", None), None);
+        assert_eq!(face_text_needing_sync("  \n\t ", None), None);
+        let tab = board(
+            r#"{"nodes":[
+                {"id":"a","type":"text","x":0,"y":0,"width":150,"height":70,"text":""},
+                {"id":"b","type":"text","x":200,"y":0,"width":150,"height":70,"text":"two"}
+              ]}"#,
+        );
+        assert_eq!(
+            tab.face_needs_sync("a"),
+            None,
+            "the blank card takes no face"
+        );
+        assert_eq!(
+            tab.face_needs_sync("b"),
+            Some("two".to_string()),
+            "its non-blank neighbour does"
+        );
+        assert_eq!(face_wanted_ids(&tab.doc), vec!["b".to_string()]);
+    }
+
+    /// Rendered-face spike (req_canvas_3): only non-empty text cards are wanted as faces, so a
+    /// deleted or file card's face is pruned (`retain_faces` keeps exactly the wanted ids) and
+    /// a missing or file id never asks for a sync.
+    #[test]
+    fn req_canvas_3_3_only_nonempty_text_cards_are_wanted_as_faces() {
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"a","type":"text","x":0,"y":0,"width":150,"height":70,"text":"one"},
+                {"id":"f","type":"file","x":200,"y":0,"width":150,"height":70,"file":"notes/Plan.md"},
+                {"id":"t","type":"text","x":400,"y":0,"width":150,"height":70,"text":" "}
+              ]}"#,
+        );
+        assert_eq!(face_wanted_ids(&tab.doc), vec!["a".to_string()]);
+        assert_eq!(
+            tab.face_needs_sync("f"),
+            None,
+            "a file card has no face text"
+        );
+        assert_eq!(
+            tab.face_needs_sync("missing"),
+            None,
+            "no such node, no face"
+        );
+        tab.retain_faces();
+        assert!(tab.faces.is_empty(), "pruning an empty map changes nothing");
     }
 }

@@ -1297,27 +1297,167 @@ impl RootView {
         }
     }
 
+    /// One press on a canvas card: commit another card's open editor, select this card, then
+    /// either arm its drag or — on a text card's double-click — open the floating editor. Shared
+    /// by the card's own bubble handler and a face's capture handler (spike): a press the face
+    /// capture stops never reaches the bubble phase, so the capture handler runs this itself.
+    /// The `stop_propagation` first line is the board guard both paths relied on (a double-click
+    /// on a card must not add a card).
+    pub(super) fn canvas_card_press(
+        &mut self,
+        press_id: &str,
+        ev: &MouseDownEvent,
+        is_text: bool,
+        drag_ok: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        let pointer = window_point(ev.position);
+        // A press on another card while one is being edited is outside its panel, so it commits
+        // that editor first (§2.2); the panel itself occludes the card being edited, so this
+        // press cannot land there.
+        let editing_other = self.canvas.as_ref().is_some_and(|state| {
+            state
+                .editing
+                .as_ref()
+                .is_some_and(|edit| edit.id.as_str() != press_id)
+        });
+        if editing_other {
+            self.canvas_close_card_editor(cx);
+        }
+        let mut open_editor = false;
+        if let Some(state) = self.canvas.as_mut() {
+            state.selected = Some(press_id.to_string());
+            if ev.click_count == 2 && is_text {
+                // The first click armed a drag that never moved (no snapshot was pushed): clear
+                // it and open the editor instead (§2.5).
+                state.drag = None;
+                open_editor = true;
+            } else if drag_ok {
+                state.begin_drag(press_id, pointer);
+            }
+        }
+        if open_editor {
+            self.canvas_open_card_editor(press_id, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Spike: keep one read-only rendered face per non-empty text card in step with its node.
+    /// A missing face is built from the floating editor's setup half (`canvas_open_card_editor`)
+    /// minus the focus, the subscription and the block provider, and is always read-only; a
+    /// stale face is reloaded with `set_text` (never through a session — there is none behind a
+    /// card, P2). Source mode drops every face: the pane then draws the raw label, as today.
+    /// Runs at the top of `canvas_pane`, which now takes the window for exactly this.
+    pub(super) fn canvas_sync_faces(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use regolith_markdown_editor_core::EditorMode;
+        if self.editor_mode == EditorMode::Source {
+            if let Some(state) = self.canvas.as_mut() {
+                state.faces.clear();
+            }
+            return;
+        }
+        let style = self.markdown_style.clone();
+        // The wanted ids, taken out so the document borrow ends before any editor is built or
+        // reloaded; each id's text comes from the model's own decision below.
+        let wanted: Vec<String> = match self.canvas.as_ref() {
+            Some(state) => face_wanted_ids(&state.doc),
+            None => return,
+        };
+        if let Some(state) = self.canvas.as_mut() {
+            state.retain_faces();
+        }
+        for id in wanted {
+            // A face in step is skipped; a missing or stale one falls through with the node's
+            // text to load.
+            let Some(text) = self
+                .canvas
+                .as_ref()
+                .and_then(|state| state.face_needs_sync(&id))
+            else {
+                continue;
+            };
+            let existing = self
+                .canvas
+                .as_ref()
+                .and_then(|state| state.faces.get(&id))
+                .map(|face| face.editor.clone());
+            match existing {
+                Some(editor) => {
+                    editor.update(cx, |ed, cx| {
+                        ed.set_text(text.clone(), cx);
+                        let _ = ed.take_edits();
+                    });
+                    if let Some(face) = self
+                        .canvas
+                        .as_mut()
+                        .and_then(|state| state.faces.get_mut(&id))
+                    {
+                        face.synced_text = text;
+                    }
+                    self.log.event("canvas", &format!("card face updated {id}"));
+                }
+                None => {
+                    // No placeholder: a face exists only for non-blank text, so there is no
+                    // empty-card prompt to show. No focus call either — the face must never
+                    // become the keyboard target; its wrapper stops its presses in capture.
+                    let editor = cx.new(|cx| EditorState::new(window, cx));
+                    editor.update(cx, |ed, cx| {
+                        ed.set_host_history(false);
+                        ed.set_normalize_math_on_edit(false);
+                        ed.set_read_only(true, cx);
+                        ed.set_markdown_style(style.clone(), cx);
+                        ed.set_text(text.clone(), cx);
+                        let _ = ed.take_edits();
+                    });
+                    if let Some(state) = self.canvas.as_mut() {
+                        state.faces.insert(
+                            id.clone(),
+                            CanvasCardFace {
+                                synced_text: text,
+                                editor,
+                                scroll: ScrollHandle::new(),
+                            },
+                        );
+                    }
+                    self.log.event("canvas", &format!("card face updated {id}"));
+                }
+            }
+        }
+    }
+
     /// The canvas view: the board's nodes and the edges between them (item 12). C2 draws a `.canvas`
     /// document and edits its text cards (add, move, delete, link, per-tab undo); pan, zoom, resizing
     /// and the other node kinds' editing are later phases (ticket §17). Saving the board is the
     /// window's (`save_canvas`), because it goes through the session like a note's.
-    pub(super) fn canvas_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn canvas_pane(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = self.palette;
-        let Some(state) = self.canvas.as_ref() else {
-            return div()
-                .flex_1()
-                .p_6()
-                .child(self.msg("canvas.none_open"))
-                .into_any_element();
-        };
-        // A damaged board is a readable message, never a panic and never a silently empty board.
-        if let Some(error) = state.error.as_ref() {
-            return div()
-                .flex_1()
-                .p_6()
-                .child(self.msgf("canvas.unshowable", &[("error", error)]))
-                .into_any_element();
+        {
+            let Some(state) = self.canvas.as_ref() else {
+                return div()
+                    .flex_1()
+                    .p_6()
+                    .child(self.msg("canvas.none_open"))
+                    .into_any_element();
+            };
+            // A damaged board is a readable message, never a panic and never a silently empty board.
+            if let Some(error) = state.error.as_ref() {
+                return div()
+                    .flex_1()
+                    .p_6()
+                    .child(self.msgf("canvas.unshowable", &[("error", error)]))
+                    .into_any_element();
+            }
         }
+        // Spike: build/resync the rendered faces before drawing. This is the window-taking step
+        // face creation needs; it runs before the immutable borrow the drawing below reads.
+        self.canvas_sync_faces(window, cx);
+        let state = self.canvas.as_ref().expect("checked above");
         let nodes = state.doc.nodes.clone();
         let edges = state.doc.edges.clone();
         let selected = state.selected.clone();
@@ -1578,71 +1718,90 @@ impl RootView {
                 p.border
             };
             let press_id = id;
+            // Spike face: a non-empty text card draws its read-only face editor instead of the
+            // raw label (Source mode has no faces — the map is cleared there — and the card
+            // being edited keeps the label, hidden under its occluding panel). The card's own
+            // styles below still set size and colour; the face inherits the text size.
+            let face = if is_text
+                && !state
+                    .editing
+                    .as_ref()
+                    .is_some_and(|edit| edit.id.as_str() == press_id.as_str())
+            {
+                state.face_for(&press_id)
+            } else {
+                None
+            };
+            let face_press_id = press_id.clone();
             // The element id is the node's draw index, not its document id: the inventory gate
             // reads this family (`canvas-card`) and the press carries the document id below.
-            board = board.child(
-                div()
-                    .id(("canvas-card", index))
-                    .absolute()
-                    .left(px(rect.x as f32 + offset_x))
-                    .top(px(rect.y as f32 + offset_y))
-                    .w(px(rect.width.max(24) as f32))
-                    .h(px(rect.height.max(18) as f32))
-                    .p_2()
-                    .border_2()
-                    .border_color(rgb(border))
-                    .bg(rgb(if is_group {
-                        mix(p.background, p.surface, 0.5)
-                    } else {
-                        p.surface
-                    }))
-                    .text_size(if is_group {
-                        TypeRole::Caption.size(&self.metrics)
-                    } else {
-                        self.metrics.text(1)
-                    })
-                    .text_color(rgb(if is_group { p.muted } else { p.text }))
-                    .when(is_group, |card| card.flex().items_start().justify_start())
-                    .overflow_hidden()
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                            // The board's double-click-to-add is for empty space only.
-                            cx.stop_propagation();
-                            let pointer = window_point(ev.position);
-                            // A press on another card while one is being edited is outside its
-                            // panel, so it commits that editor first (§2.2); the panel itself
-                            // occludes the card being edited, so this press cannot land there.
-                            let editing_other = this.canvas.as_ref().is_some_and(|state| {
-                                state
-                                    .editing
-                                    .as_ref()
-                                    .is_some_and(|edit| edit.id != press_id)
-                            });
-                            if editing_other {
-                                this.canvas_close_card_editor(cx);
-                            }
-                            let mut open_editor = false;
-                            if let Some(state) = this.canvas.as_mut() {
-                                state.selected = Some(press_id.clone());
-                                if ev.click_count == 2 && is_text {
-                                    // The first click armed a drag that never moved (no snapshot
-                                    // was pushed): clear it and open the editor instead (§2.5).
-                                    state.drag = None;
-                                    open_editor = true;
-                                } else if drag_ok {
-                                    state.begin_drag(&press_id, pointer);
+            let mut card = div()
+                .id(("canvas-card", index))
+                .absolute()
+                .left(px(rect.x as f32 + offset_x))
+                .top(px(rect.y as f32 + offset_y))
+                .w(px(rect.width.max(24) as f32))
+                .h(px(rect.height.max(18) as f32))
+                .p_2()
+                .border_2()
+                .border_color(rgb(border))
+                .bg(rgb(if is_group {
+                    mix(p.background, p.surface, 0.5)
+                } else {
+                    p.surface
+                }))
+                .text_size(if is_group {
+                    TypeRole::Caption.size(&self.metrics)
+                } else {
+                    self.metrics.text(1)
+                })
+                .text_color(rgb(if is_group { p.muted } else { p.text }))
+                .when(is_group, |card| card.flex().items_start().justify_start())
+                .overflow_hidden()
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                        this.canvas_card_press(&press_id, ev, is_text, drag_ok, window, cx);
+                    }),
+                );
+            card = if let Some((editor, scroll)) = face {
+                // The face's scroll wrapper (the floating panel's pattern, bounded to the card
+                // interior): long text scrolls inside the card instead of painting over it.
+                // Its capture handler stops a press before it can reach the face editor —
+                // GPUI dispatch runs capture first and a stop there skips the whole bubble
+                // phase, auto-focus included — and runs the card press itself, since that press
+                // would otherwise never reach the card handler above. Non-left presses are
+                // stopped inert: a right-click must not focus the face either.
+                card.child(
+                    div()
+                        .id(("canvas-card-face", index))
+                        .capture_any_mouse_down(cx.listener(
+                            move |this, ev: &MouseDownEvent, window, cx| {
+                                if ev.button == MouseButton::Left {
+                                    this.canvas_card_press(
+                                        &face_press_id,
+                                        ev,
+                                        true,
+                                        true,
+                                        window,
+                                        cx,
+                                    );
+                                } else {
+                                    cx.stop_propagation();
                                 }
-                            }
-                            if open_editor {
-                                this.canvas_open_card_editor(&press_id, window, cx);
-                            }
-                            cx.notify();
-                        }),
-                    )
-                    .child(label),
-            );
+                            },
+                        ))
+                        .track_scroll(&scroll)
+                        .size_full()
+                        .min_h(px(0.))
+                        .overflow_y_scroll()
+                        .child(div().child(editor)),
+                )
+            } else {
+                card.child(label)
+            };
+            board = board.child(card);
         }
         // The floating card editor (§2.5): a panel anchored on its card's current rect, sized in
         // window pixels so editor text never scales with the board. It occludes the board, so a

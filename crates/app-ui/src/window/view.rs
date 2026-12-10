@@ -424,7 +424,7 @@ impl Render for RootView {
             TabView::Attachment => self.attachment_pane(cx),
             TabView::Tags | TabView::Tasks | TabView::Bases => self.panel_pane(view, cx),
             TabView::Templates => self.templates_pane(cx),
-            TabView::Canvas => self.canvas_pane(cx),
+            TabView::Canvas => self.canvas_pane(window, cx),
             TabView::ImageEditor => self.image_editor_pane(cx),
             TabView::Ocr => self.ocr_pane(cx),
             TabView::CrossVault => self.foreign_note_pane(cx),
