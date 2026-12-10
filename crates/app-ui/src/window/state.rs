@@ -1181,6 +1181,11 @@ pub(super) const CANVAS_CARD_HEIGHT: i64 = 70;
 /// The text a new text card starts with.
 pub(super) const CANVAS_NEW_CARD_TEXT: &str = "New card";
 
+/// The least zoom a canvas board goes to (D3, owner 2026-12-10).
+pub(super) const CANVAS_ZOOM_MIN: f32 = 0.1;
+/// The most zoom a canvas board goes to (D3).
+pub(super) const CANVAS_ZOOM_MAX: f32 = 8.0;
+
 /// Whether a vault path is a JSON Canvas board: the `.canvas` extension, compared case-insensitively
 /// because a board renamed to `.CANVAS` is still a board. The tree's click and `open_attachment`
 /// route through this one test, so the two cannot disagree.
@@ -1213,6 +1218,12 @@ pub(super) struct CanvasCardEdit {
 pub(super) struct CanvasCardFace {
     /// The node text this face was last loaded with.
     pub(super) synced_text: String,
+    /// The board zoom this face was last synced at (D8): card text scales with zoom, so a
+    /// scale change is a sync event even when the text is unchanged. No text reload rides
+    /// on it — the face inherits its size from the card div each frame, and the engine
+    /// re-measures when the inherited font size changes — this records that the change
+    /// was seen, so the pane's per-frame compare stays honest.
+    pub(super) synced_scale: f32,
     /// The face's own read-only editor.
     pub(super) editor: Entity<EditorState>,
     /// The scroll handle of the face's scroll wrapper inside the card.
@@ -1227,6 +1238,13 @@ pub(super) fn face_text_needing_sync(text: &str, synced: Option<&str>) -> Option
         return None;
     }
     Some(text.to_string())
+}
+
+/// Whether a face's recorded zoom is behind the board's: `synced` is the scale the face
+/// was last synced at (`None` when it has no face yet). The exact-text compare above
+/// cannot see a zoom change — the text is the same — so scale rides its own key (D8).
+pub(super) fn face_scale_needing_sync(synced: Option<f32>, scale: f32) -> bool {
+    synced.is_none_or(|synced| synced != scale)
 }
 
 /// The ids of the cards that carry a face: text nodes with non-blank text, in document order.
@@ -1245,7 +1263,7 @@ pub(super) fn face_wanted_ids(doc: &CanvasDoc) -> Vec<String> {
 /// `RootView::canvas` and moves back into the tab's `canvas` field when another tab is shown, as
 /// the PDF and diagram panes already do.
 /// `Debug` is written by hand below: `EditorState` has no `Debug`, so the card editor in
-/// `editing` is skipped rather than printed.
+/// `editing` and the measured `client` cell are skipped rather than printed.
 #[derive(Clone, Default)]
 pub(super) struct CanvasTab {
     /// The file the board was read from; `None` for the unsaved board the Canvas command opens.
@@ -1261,6 +1279,33 @@ pub(super) struct CanvasTab {
     pub(super) link_from: Option<String>,
     /// The node being dragged and where the drag began.
     pub(super) drag: Option<CanvasDrag>,
+    /// Pan and zoom of this board (D1/D2/D3): board coordinates map to board-local screen
+    /// pixels by `screen = board * view.scale + view.pan`. It lives here, outside `doc`
+    /// and outside `CanvasSnapshot`, so panning or zooming can never dirty the board,
+    /// push an undo step or write the `.canvas` file (the §1.5 seam the pan/zoom plan
+    /// named). `restore` must not clear it: undo and redo do not move the camera.
+    pub(super) view: CanvasViewport,
+    /// The board surface as last laid out, in window pixels: `(origin x, origin y, width,
+    /// height)`, recorded by the dot grid's prepaint each frame (the graph's `map_size`
+    /// precedent). Fit-on-open and the editor panel's maximum both read it; it starts at
+    /// zero and every consumer guards zero until the first paint measures it.
+    pub(super) client: Rc<Cell<(f32, f32, f32, f32)>>,
+    /// Whether this board's first view has been decided — restored from the per-vault
+    /// store (D1) or fitted on first paint (D2) — so fit-on-open runs once and never
+    /// again over a view the user (or the store) already chose.
+    pub(super) view_ready: bool,
+    /// Whether the current view is one fit-on-open computed (not restored from the
+    /// store). A fitted view re-fits when the measured client size changes — the
+    /// first paint can measure a transient surface (before sibling chrome settles),
+    /// and fitting against that would centre the board in the wrong rect for the
+    /// tab's whole life. Pan/zoom gestures clear this (slice 2): after the user
+    /// moves the camera, no refit ever overrides them.
+    pub(super) view_fitted: bool,
+    /// The client size the current fitted view was computed against; a change to it
+    /// is what triggers the re-fit above.
+    pub(super) fit_client_w: f32,
+    /// See `fit_client_w`.
+    pub(super) fit_client_h: f32,
     /// The floating card editor currently open, if any. It travels with the tab through the
     /// stash/restore swap, and `restore` clears it so an undo cannot resurrect a stale editor.
     pub(super) editing: Option<CanvasCardEdit>,
@@ -1291,6 +1336,8 @@ impl std::fmt::Debug for CanvasTab {
             .field("selected", &self.selected)
             .field("link_from", &self.link_from)
             .field("drag", &self.drag)
+            .field("view", &self.view)
+            .field("view_ready", &self.view_ready)
             .field("faces", &self.faces.len())
             .field("error", &self.error)
             .field("saved_doc", &self.saved_doc)
@@ -1332,6 +1379,167 @@ pub(super) enum CanvasSavePlan {
     Conflict(String),
 }
 
+/// Pan and zoom of one board (pan/zoom slice 1): `screen = board * scale + pan`, in
+/// board-local screen pixels. Deliberately not `graphnav::Viewport`: the graph's formula
+/// is centre-based over a fit-scaled map, while board coordinates are absolute — but the
+/// algorithms (zoom about a point, clamp, refuse a bad factor) mirror graphnav's, as do
+/// its tests. P2: this is view state only; it never enters `CanvasDoc` or a snapshot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct CanvasViewport {
+    /// Screen pixels the board is moved right (board-local, unscaled).
+    pub(super) pan_x: f32,
+    /// Screen pixels the board is moved down (board-local, unscaled).
+    pub(super) pan_y: f32,
+    /// Board pixels per screen pixel, between [`CANVAS_ZOOM_MIN`] and [`CANVAS_ZOOM_MAX`].
+    /// 1.0 is 100 %.
+    pub(super) scale: f32,
+}
+
+impl Default for CanvasViewport {
+    fn default() -> CanvasViewport {
+        CanvasViewport {
+            pan_x: 0.0,
+            pan_y: 0.0,
+            scale: 1.0,
+        }
+    }
+}
+
+impl CanvasViewport {
+    /// The scale the conversions divide and multiply by: a stored scale that is not a
+    /// usable zoom (zero, negative, NaN, infinite) reads as 1.0 rather than poisoning
+    /// every position with NaN. Views built here keep the scale clamped, so this only
+    /// ever sees a bad value in a hand-built or restored-from-store view.
+    pub(super) fn scale_or_one(&self) -> f32 {
+        if self.scale.is_finite() && self.scale > 0.0 {
+            self.scale
+        } else {
+            1.0
+        }
+    }
+
+    /// A board point on screen (board-local pixels).
+    pub(super) fn to_screen(self, board_x: f32, board_y: f32) -> (f32, f32) {
+        let scale = self.scale_or_one();
+        (board_x * scale + self.pan_x, board_y * scale + self.pan_y)
+    }
+
+    /// A board-local screen point back in board pixels: the inverse of [`Self::to_screen`].
+    #[allow(dead_code)] // slice 2's zoom-at-pointer and pan gestures are its first callers
+    pub(super) fn to_board(self, screen_x: f32, screen_y: f32) -> (f32, f32) {
+        let scale = self.scale_or_one();
+        (
+            (screen_x - self.pan_x) / scale,
+            (screen_y - self.pan_y) / scale,
+        )
+    }
+
+    /// A board size on screen: widths and heights scale, positions pan as well.
+    pub(super) fn size(&self, width: f32, height: f32) -> (f32, f32) {
+        let scale = self.scale_or_one();
+        (width * scale, height * scale)
+    }
+
+    /// Move the board by a screen distance (slice 2's pan gestures call this).
+    #[allow(dead_code)]
+    pub(super) fn pan_by(&mut self, dx: f32, dy: f32) {
+        if dx.is_finite() && dy.is_finite() {
+            self.pan_x += dx;
+            self.pan_y += dy;
+        }
+    }
+
+    /// Zoom by `factor` (above 1 zooms in) keeping the board point under the board-local
+    /// screen point `(screen_x, screen_y)` where it is. The scale is clamped to
+    /// [`CANVAS_ZOOM_MIN`]..=[`CANVAS_ZOOM_MAX`]; a factor that is not finite or not
+    /// positive changes nothing (graphnav's `zoom_at` discipline).
+    #[allow(dead_code)] // slice 2's ctrl-wheel and keyboard zoom are its first callers
+    pub(super) fn zoom_at(&mut self, factor: f32, screen_x: f32, screen_y: f32) {
+        if !factor.is_finite() || factor <= 0.0 {
+            return;
+        }
+        let (board_x, board_y) = self.to_board(screen_x, screen_y);
+        self.scale = (self.scale_or_one() * factor).clamp(CANVAS_ZOOM_MIN, CANVAS_ZOOM_MAX);
+        self.pan_x = screen_x - board_x * self.scale;
+        self.pan_y = screen_y - board_y * self.scale;
+    }
+
+    /// The view that fits the board box `(min_x, min_y)..(max_x, max_y)` into a client of
+    /// `client_w` by `client_h`, centred, at no more than 100 % (D2): the scale is
+    /// `min(client_w / box_w, client_h / box_h)` capped at 1.0 and clamped to
+    /// [`CANVAS_ZOOM_MIN`]..=1.0. A box with no width or height fits by its other axis
+    /// (a point is centred); a client that has not been measured yet (`<= 1` px either
+    /// way, the first-frame guard) fits nothing and returns the identity view.
+    pub(super) fn fit_bbox(
+        min_x: f32,
+        min_y: f32,
+        max_x: f32,
+        max_y: f32,
+        client_w: f32,
+        client_h: f32,
+    ) -> CanvasViewport {
+        if client_w <= 1.0 || client_w.is_nan() || client_h <= 1.0 || client_h.is_nan() {
+            return CanvasViewport::default();
+        }
+        let (box_w, box_h) = ((max_x - min_x).max(0.0), (max_y - min_y).max(0.0));
+        let fit_w = if box_w > 0.0 {
+            client_w / box_w
+        } else {
+            f32::INFINITY
+        };
+        let fit_h = if box_h > 0.0 {
+            client_h / box_h
+        } else {
+            f32::INFINITY
+        };
+        let scale = fit_w.min(fit_h).min(1.0).clamp(CANVAS_ZOOM_MIN, 1.0);
+        CanvasViewport {
+            pan_x: (client_w - box_w * scale) / 2.0 - min_x * scale,
+            pan_y: (client_h - box_h * scale) / 2.0 - min_y * scale,
+            scale,
+        }
+    }
+
+    /// The zoom as a percentage, for the readout slice 2 exposes.
+    #[allow(dead_code)]
+    pub(super) fn percent(&self) -> f32 {
+        self.scale_or_one() * 100.0
+    }
+
+    /// This view as the per-vault store holds it (D1): plain numbers, sanitised on the
+    /// way back in by [`Self::from_stored`].
+    pub(super) fn stored(&self) -> crate::foldstore::CanvasViewState {
+        crate::foldstore::CanvasViewState {
+            pan_x: self.pan_x,
+            pan_y: self.pan_y,
+            scale: self.scale,
+        }
+    }
+
+    /// A stored view back as a live one: a corrupt store must never surface an unusable
+    /// camera (absent/corrupt store means fit-on-open, decided by the caller), so a
+    /// non-finite pan reads as 0 and an unusable scale is clamped into range.
+    pub(super) fn from_stored(stored: crate::foldstore::CanvasViewState) -> CanvasViewport {
+        CanvasViewport {
+            pan_x: if stored.pan_x.is_finite() {
+                stored.pan_x
+            } else {
+                0.0
+            },
+            pan_y: if stored.pan_y.is_finite() {
+                stored.pan_y
+            } else {
+                0.0
+            },
+            scale: if stored.scale.is_finite() {
+                stored.scale.clamp(CANVAS_ZOOM_MIN, CANVAS_ZOOM_MAX)
+            } else {
+                1.0
+            },
+        }
+    }
+}
+
 /// The node being dragged: the pointer's position and the node's frame position when the press began.
 #[derive(Clone, Debug)]
 pub(super) struct CanvasDrag {
@@ -1341,6 +1549,10 @@ pub(super) struct CanvasDrag {
     pub(super) pointer: (f32, f32),
     /// The node's top-left when the drag began, in board pixels.
     pub(super) origin: (i64, i64),
+    /// The board zoom when the drag began: screen distances divide by it, so a wheel
+    /// zoom mid-drag (slice 2) cannot jump the card. Captured here rather than read
+    /// live from the view for exactly that reason.
+    pub(super) scale: f32,
     /// Whether the pointer has moved the card since the press. The first move is what takes the undo
     /// snapshot (ticket §19 Q9), so a click on a card is not a step and does not drop the redo stack.
     pub(super) moved: bool,
@@ -1641,6 +1853,7 @@ impl CanvasTab {
             id: id.to_string(),
             pointer,
             origin: (rect.x, rect.y),
+            scale: self.view.scale_or_one(),
             moved: false,
         });
     }
@@ -1651,9 +1864,17 @@ impl CanvasTab {
         let Some(drag) = self.drag.as_ref() else {
             return false;
         };
-        let (id, origin, start) = (drag.id.clone(), drag.origin, drag.pointer);
-        let x = origin.0 + (pointer.0 - start.0).round() as i64;
-        let y = origin.1 + (pointer.1 - start.1).round() as i64;
+        let (id, origin, start, scale) = (drag.id.clone(), drag.origin, drag.pointer, drag.scale);
+        // Screen distances are board distances times the zoom captured at the press, so
+        // the delta divides by it before rounding: at 100 % this is exactly the integer
+        // arithmetic the 1:1 board always wrote.
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        let x = origin.0 + ((pointer.0 - start.0) / scale).round() as i64;
+        let y = origin.1 + ((pointer.1 - start.1) / scale).round() as i64;
         match self.rect_of(&id) {
             Some(rect) if (rect.x, rect.y) == (x, y) => return false,
             Some(_) => {}
@@ -1695,6 +1916,110 @@ impl CanvasTab {
             self.undo.pop();
         }
         true
+    }
+
+    /// Whether face `id` was last synced at a zoom other than the board's now (D8): the
+    /// scale half of the face sync key, beside the exact-text half in
+    /// [`Self::face_needs_sync`].
+    pub(super) fn face_scale_needs_sync(&self, id: &str) -> bool {
+        let synced = self.faces.get(id).map(|face| face.synced_scale);
+        face_scale_needing_sync(synced, self.view.scale_or_one())
+    }
+
+    /// Record that face `id` has been seen at the board's current zoom.
+    pub(super) fn mark_face_scale_synced(&mut self, id: &str) {
+        let scale = self.view.scale_or_one();
+        if let Some(face) = self.faces.get_mut(id) {
+            face.synced_scale = scale;
+        }
+    }
+
+    /// The board box `(min_x, min_y, max_x, max_y)` in board pixels over every node that
+    /// draws, known frames at their real size and unknown placeholders at their raw
+    /// rounded size (the numbers the pane reads). `None` on an empty board. This is the
+    /// box fit-on-open fits; edges do not extend it.
+    pub(super) fn content_bbox(&self) -> Option<(f32, f32, f32, f32)> {
+        let mut bbox: Option<(f32, f32, f32, f32)> = None;
+        let mut grow = |x: f32, y: f32, w: f32, h: f32| {
+            let (x2, y2) = (x + w.max(0.0), y + h.max(0.0));
+            bbox = Some(match bbox {
+                None => (x, y, x2, y2),
+                Some((min_x, min_y, max_x, max_y)) => {
+                    (min_x.min(x), min_y.min(y), max_x.max(x2), max_y.max(y2))
+                }
+            });
+        };
+        for node in &self.doc.nodes {
+            match node {
+                CanvasNode::Unknown(value) => {
+                    let number = |key: &str, fallback: f64| {
+                        value
+                            .get(key)
+                            .and_then(|v| v.as_f64())
+                            .map(|v| v.round())
+                            .unwrap_or(fallback)
+                    };
+                    grow(
+                        number("x", 0.0) as f32,
+                        number("y", 0.0) as f32,
+                        number("width", CANVAS_CARD_WIDTH as f64) as f32,
+                        number("height", CANVAS_CARD_HEIGHT as f64) as f32,
+                    );
+                }
+                _ => {
+                    if let Some(rect) = node.rect() {
+                        grow(
+                            rect.x as f32,
+                            rect.y as f32,
+                            rect.width as f32,
+                            rect.height as f32,
+                        );
+                    }
+                }
+            }
+        }
+        bbox
+    }
+
+    /// Decide this board's first view if it is still undecided (D2): fit the content to
+    /// the measured client, capped at 100 %, an empty board at the identity view. Runs
+    /// on the first frame whose prepaint measured the board surface; until then the
+    /// identity view stands and nothing is decided. A view restored from the store
+    /// arrives with `view_ready` set (and `view_fitted` clear) and is never fitted
+    /// over. A view fit-on-open computed re-fits when the measured client size
+    /// changes (the first paint can catch a transient surface size before sibling
+    /// chrome settles), until a pan/zoom gesture clears `view_fitted`. Returns
+    /// whether it fitted.
+    pub(super) fn fit_view_if_needed(&mut self) -> bool {
+        if self.view_ready && !self.view_fitted {
+            return false;
+        }
+        let (_, _, client_w, client_h) = self.client.get();
+        if client_w <= 1.0 || client_w.is_nan() || client_h <= 1.0 || client_h.is_nan() {
+            return false;
+        }
+        if self.view_ready && self.fit_client_w == client_w && self.fit_client_h == client_h {
+            return false;
+        }
+        self.view = match self.content_bbox() {
+            None => CanvasViewport::default(),
+            Some((min_x, min_y, max_x, max_y)) => {
+                CanvasViewport::fit_bbox(min_x, min_y, max_x, max_y, client_w, client_h)
+            }
+        };
+        self.view_ready = true;
+        self.view_fitted = true;
+        self.fit_client_w = client_w;
+        self.fit_client_h = client_h;
+        true
+    }
+
+    /// A window point in board pixels: subtract the board surface's measured origin,
+    /// then undo the view. Slice 2's zoom-at-pointer is its first caller.
+    #[allow(dead_code)]
+    pub(super) fn board_point(&self, window_x: f32, window_y: f32) -> (f32, f32) {
+        let (origin_x, origin_y, _, _) = self.client.get();
+        self.view.to_board(window_x - origin_x, window_y - origin_y)
     }
 }
 
@@ -2773,5 +3098,364 @@ mod tests {
         // The sidebar outline does not jump on a canvas tab.
         assert!(outline_jump_refused_on_canvas(true));
         assert!(!outline_jump_refused_on_canvas(false));
+    }
+
+    /// Pan/zoom slice 1 (req_canvas_6): screen and board are inverses at a pan and a
+    /// scale, including board points at negative coordinates — the boards the old
+    /// shift hack existed for. NOT RUN in the slice session (no cargo there); the main
+    /// session runs it.
+    #[test]
+    fn req_canvas_6_1_screen_and_board_are_inverses_at_a_pan_and_scale() {
+        let view = CanvasViewport {
+            pan_x: -30.0,
+            pan_y: 15.0,
+            scale: 1.7,
+        };
+        for (board_x, board_y) in [(33.0, 77.0), (-120.0, -45.0), (0.0, 0.0), (-400.0, 250.0)] {
+            let (screen_x, screen_y) = view.to_screen(board_x, board_y);
+            let (back_x, back_y) = view.to_board(screen_x, screen_y);
+            assert!(
+                (back_x - board_x).abs() < 1e-3 && (back_y - board_y).abs() < 1e-3,
+                "board ({board_x}, {board_y}) round-trips through screen ({screen_x}, {screen_y})"
+            );
+        }
+        assert_eq!(
+            view.size(100.0, 50.0),
+            (170.0, 85.0),
+            "sizes scale, never pan"
+        );
+        assert!((view.percent() - 170.0).abs() < 1e-3);
+    }
+
+    /// Pan/zoom slice 1 (req_canvas_6): zooming about a screen point keeps the board
+    /// point under the pointer where it is (graphnav's `zooming_keeps_the_point…`
+    /// shape), from a panned start.
+    #[test]
+    fn req_canvas_6_2_zoom_at_keeps_the_board_point_under_the_pointer() {
+        let mut view = CanvasViewport::default();
+        view.pan_by(30.0, -12.0);
+        let before = view.to_board(200.0, 120.0);
+        view.zoom_at(2.0, 200.0, 120.0);
+        let after = view.to_screen(before.0, before.1);
+        assert!(
+            (after.0 - 200.0).abs() < 1e-3 && (after.1 - 120.0).abs() < 1e-3,
+            "the board point stays under the pointer: ({}, {})",
+            after.0,
+            after.1
+        );
+        assert_eq!(view.scale, 2.0);
+        // Zooming back out about the same point returns to the same view.
+        view.zoom_at(0.5, 200.0, 120.0);
+        assert_eq!(
+            view,
+            CanvasViewport {
+                pan_x: 30.0,
+                pan_y: -12.0,
+                scale: 1.0,
+            },
+            "zoom in then out about one point is the identity"
+        );
+    }
+
+    /// Pan/zoom slice 1 (req_canvas_6): the zoom is clamped to 0.1–8 (D3) and a bad
+    /// factor — zero, negative, NaN, infinite — changes nothing at all.
+    #[test]
+    fn req_canvas_6_3_zoom_is_clamped_and_bad_factors_change_nothing() {
+        assert_eq!(CANVAS_ZOOM_MIN, 0.1);
+        assert_eq!(CANVAS_ZOOM_MAX, 8.0);
+        let mut view = CanvasViewport::default();
+        view.zoom_at(1000.0, 40.0, 30.0);
+        assert_eq!(view.scale, CANVAS_ZOOM_MAX);
+        let clamped = view;
+        for factor in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            view.zoom_at(factor, 40.0, 30.0);
+            assert_eq!(view, clamped, "factor {factor} must change nothing");
+        }
+        view.zoom_at(1e-9, 0.0, 0.0);
+        assert_eq!(view.scale, CANVAS_ZOOM_MIN);
+        // A non-finite stored scale reads as 1.0 in the conversions, never NaN out.
+        let broken = CanvasViewport {
+            pan_x: 5.0,
+            pan_y: 5.0,
+            scale: f32::NAN,
+        };
+        assert_eq!(broken.scale_or_one(), 1.0);
+        assert_eq!(broken.to_screen(10.0, 20.0), (15.0, 25.0));
+    }
+
+    /// Pan/zoom slice 1 (req_canvas_6): a drag at double scale moves the card half the
+    /// screen distance in board pixels, as one undo step; at 100 % the same screen
+    /// distance is the whole board distance the old 1:1 code wrote.
+    #[test]
+    fn req_canvas_6_4_a_drag_at_double_scale_moves_half_the_screen_distance() {
+        let source = r#"{"nodes":[
+            {"id":"a","type":"text","x":10,"y":20,"width":150,"height":70,"text":"one"}
+          ]}"#;
+        let mut zoomed = board(source);
+        zoomed.view.scale = 2.0;
+        zoomed.begin_drag("a", (100.0, 100.0));
+        assert!(zoomed.drag_to((200.0, 140.0)), "the card moved");
+        let rect = zoomed.rect_of("a").expect("card a has a frame");
+        assert_eq!(
+            (rect.x, rect.y),
+            (60, 40),
+            "+100/+40 screen px at 2x is +50/+20 board px"
+        );
+        assert_eq!(zoomed.undo.len(), 1, "the whole drag is one undo step");
+        assert!(zoomed.undo(), "undo takes the drag back");
+        let rect = zoomed.rect_of("a").expect("card a has a frame");
+        assert_eq!((rect.x, rect.y), (10, 20));
+
+        let mut plain = board(source);
+        plain.begin_drag("a", (100.0, 100.0));
+        assert!(plain.drag_to((200.0, 140.0)));
+        let rect = plain.rect_of("a").expect("card a has a frame");
+        assert_eq!(
+            (rect.x, rect.y),
+            (110, 60),
+            "at 100 % the integer move is exactly what the 1:1 board wrote"
+        );
+    }
+
+    /// Pan/zoom slice 1 (req_canvas_6): the §1.5 seam — pan, zoom and fit write
+    /// nothing into the document, dirty nothing and push no history, and undo/redo
+    /// never move the camera. P2 in one test: the viewport lives outside the document.
+    #[test]
+    fn req_canvas_6_5_pan_zoom_and_fit_do_not_dirty_or_push_history() {
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"a","type":"text","x":80,"y":80,"width":200,"height":90,"text":"one"},
+                {"id":"b","type":"text","x":360,"y":80,"width":200,"height":120,"text":"two"}
+              ]}"#,
+        );
+        tab.client.set((0.0, 0.0, 800.0, 600.0));
+        assert!(tab.fit_view_if_needed(), "first paint fits (D2)");
+        tab.view.pan_by(45.0, -20.0);
+        tab.view.zoom_at(1.5, 100.0, 100.0);
+        let view_after = tab.view;
+        assert!(!tab.is_dirty(), "looking closer never dirties the board");
+        assert!(
+            !tab.can_undo() && !tab.can_redo(),
+            "no history from the camera"
+        );
+        assert_eq!(
+            tab.doc.to_json_string(),
+            tab.saved_doc
+                .as_ref()
+                .expect("read from a file")
+                .to_json_string(),
+            "the document bytes are untouched"
+        );
+        // Undo/redo restore the document and selection, never the camera.
+        tab.add_card();
+        assert!(tab.undo());
+        assert_eq!(tab.view, view_after, "undo does not move the camera");
+        assert!(tab.redo());
+        assert_eq!(tab.view, view_after, "redo does not move the camera");
+    }
+
+    /// Pan/zoom slice 1 (req_canvas_6): the fit formula in its four cases — empty
+    /// board (identity), content that fits (100 %, centred), oversized content
+    /// (scaled down, centred, at no less than the 0.1 floor) and a negative-coordinate
+    /// board (opens on screen, where the shift hack used to lift it).
+    #[test]
+    fn req_canvas_6_6_fit_covers_empty_fitting_oversized_and_negative_boards() {
+        // Empty: identity view, and decided once.
+        let mut empty = CanvasTab::new(None, CanvasDoc::default());
+        empty.client.set((0.0, 0.0, 800.0, 600.0));
+        assert!(empty.fit_view_if_needed());
+        assert_eq!(empty.view, CanvasViewport::default());
+        assert!(!empty.fit_view_if_needed(), "fit-on-open runs once");
+
+        // Unmeasured client: nothing decided yet (the first-frame guard).
+        let mut unmeasured = CanvasTab::new(None, CanvasDoc::default());
+        assert!(!unmeasured.fit_view_if_needed());
+        assert!(!unmeasured.view_ready);
+
+        // Fits at 100 %: centred, scale capped at 1.0.
+        let fitted = CanvasViewport::fit_bbox(80.0, 80.0, 560.0, 330.0, 800.0, 600.0);
+        assert_eq!(fitted.scale, 1.0);
+        assert_eq!(
+            fitted.to_screen(80.0, 80.0),
+            (160.0, 175.0),
+            "the box is centred: ((800-480)/2, (600-250)/2)"
+        );
+        assert_eq!(fitted.to_screen(560.0, 330.0), (640.0, 425.0));
+        assert_eq!(
+            fitted.to_screen(320.0, 205.0),
+            (400.0, 300.0),
+            "box centre at client centre"
+        );
+
+        // Oversized: min(client/box) on the tight axis, box centred.
+        let big = CanvasViewport::fit_bbox(0.0, 0.0, 1600.0, 300.0, 800.0, 600.0);
+        assert_eq!(big.scale, 0.5);
+        assert_eq!(big.to_screen(0.0, 0.0), (0.0, 225.0));
+        assert_eq!(
+            big.to_screen(1600.0, 300.0),
+            (800.0, 375.0),
+            "width fills, height centred"
+        );
+
+        // Below the floor: clamped at 0.1, still centred.
+        let huge = CanvasViewport::fit_bbox(0.0, 0.0, 20_000.0, 100.0, 100.0, 100.0);
+        assert_eq!(huge.scale, CANVAS_ZOOM_MIN);
+        assert_eq!(
+            huge.to_screen(10_000.0, 50.0),
+            (50.0, 50.0),
+            "even clamped, the box centre is the client centre"
+        );
+
+        // Negative coordinates open sensibly: the whole box lands inside the client.
+        let negative = CanvasViewport::fit_bbox(-400.0, -200.0, 400.0, 200.0, 800.0, 600.0);
+        assert_eq!(negative.scale, 1.0);
+        assert_eq!(negative.to_screen(-400.0, -200.0), (0.0, 100.0));
+        assert_eq!(negative.to_screen(400.0, 200.0), (800.0, 500.0));
+    }
+
+    /// Pan/zoom slice 1 (req_canvas_6): the per-vault store round-trips a view through
+    /// its text form, a rename migrates its key (pure helper), and a corrupt stored
+    /// scale sanitises back to a usable camera — corrupt/absent means fit-on-open at
+    /// the call site, never an error surfaced here.
+    #[test]
+    fn req_canvas_6_7_the_viewport_store_round_trips_and_a_rename_migrates_the_key() {
+        use regolith_markdown_testkit::tempdir::TempDir;
+
+        let view = CanvasViewport {
+            pan_x: 12.5,
+            pan_y: -30.0,
+            scale: 0.75,
+        };
+        let board_path = VaultPath::new("boards/Plan.canvas").expect("a vault path");
+        let entries = vec![(board_path.clone(), view.stored())];
+        let text = crate::foldstore::canvas_viewports_to_toml(&entries);
+        assert_eq!(
+            crate::foldstore::canvas_viewports_from_toml(&text).expect("the store reads back"),
+            entries,
+            "serialise then parse is the identity"
+        );
+        assert!(
+            crate::foldstore::canvas_viewports_from_toml("[[[ not toml").is_err(),
+            "damaged text is an error the loader turns into fit-on-open"
+        );
+
+        // Rename migration on the pure map: the entry follows its board, in place.
+        let mut map = entries.clone();
+        let renamed = VaultPath::new("boards/Renamed.canvas").expect("a vault path");
+        assert!(crate::foldstore::migrate_canvas_viewport_in(
+            &mut map,
+            &board_path,
+            &renamed
+        ));
+        assert_eq!(map, vec![(renamed.clone(), view.stored())]);
+        assert!(!crate::foldstore::migrate_canvas_viewport_in(
+            &mut map,
+            &board_path,
+            &renamed
+        ));
+
+        // On disk: save, load back, and an absent store loads as None.
+        let dir = TempDir::new("req_canvas_6_store").expect("tempdir");
+        let root = dir.path();
+        assert_eq!(crate::foldstore::load_canvas_viewport(root, &renamed), None);
+        std::fs::create_dir_all(root.join("boards")).expect("boards dir");
+        std::fs::write(root.join("boards/Renamed.canvas"), "{}").expect("board file");
+        crate::foldstore::save_canvas_viewports(root, &[(renamed.clone(), view.stored())])
+            .expect("the store writes");
+        assert_eq!(
+            crate::foldstore::load_canvas_viewport(root, &renamed),
+            Some(view.stored())
+        );
+        assert_eq!(
+            CanvasViewport::from_stored(view.stored()),
+            view,
+            "stored and live views convert both ways"
+        );
+
+        // A corrupt stored scale never becomes the camera.
+        let repaired = CanvasViewport::from_stored(crate::foldstore::CanvasViewState {
+            pan_x: f32::NAN,
+            pan_y: 3.0,
+            scale: f32::INFINITY,
+        });
+        assert_eq!(
+            repaired,
+            CanvasViewport {
+                pan_x: 0.0,
+                pan_y: 3.0,
+                scale: 1.0,
+            }
+        );
+        assert_eq!(
+            CanvasViewport::from_stored(crate::foldstore::CanvasViewState {
+                pan_x: 0.0,
+                pan_y: 0.0,
+                scale: 99.0,
+            })
+            .scale,
+            CANVAS_ZOOM_MAX,
+            "an out-of-range stored scale clamps into the zoom range"
+        );
+    }
+
+    /// Pan/zoom slice 1 (req_canvas_6): a face's scale is part of its sync key (D8) —
+    /// the exact-text compare alone cannot see a zoom change, so the scale compare is
+    /// its own pure ruling.
+    #[test]
+    fn req_canvas_6_8_a_face_scale_change_is_tracked_beside_the_text_compare() {
+        assert!(
+            !face_scale_needing_sync(Some(1.0), 1.0),
+            "same zoom: in step"
+        );
+        assert!(
+            face_scale_needing_sync(Some(1.0), 0.5),
+            "zoom moved: resync"
+        );
+        assert!(
+            face_scale_needing_sync(Some(0.5), 1.0),
+            "zoom moved back: resync"
+        );
+        assert!(face_scale_needing_sync(None, 1.0), "no face yet: sync");
+        // The text half is unchanged by scale: identical text at a stale scale is
+        // exactly the case the scale key exists for.
+        assert_eq!(face_text_needing_sync("one", Some("one")), None);
+    }
+
+    /// Pan/zoom slice 1 (req_canvas_6): a fitted view re-fits when the measured
+    /// client size changes (the first paint can catch a transient surface size),
+    /// and a stored view (`view_fitted` clear) never refits.
+    #[test]
+    fn req_canvas_6_9_a_fitted_view_refits_when_the_client_changes_but_a_stored_one_never_does() {
+        let source = r#"{"nodes":[
+            {"id":"a","type":"text","x":80,"y":80,"width":480,"height":250,"text":"one"}
+          ]}"#;
+        let mut tab = board(source);
+        // Transient first measure (too tall): fits against it.
+        tab.client.set((0.0, 0.0, 756.0, 668.0));
+        assert!(tab.fit_view_if_needed());
+        let transient_pan_y = tab.view.pan_y;
+        // Same size again: no refit.
+        assert!(!tab.fit_view_if_needed(), "same client: fitted view stands");
+        // Settled size: refits to the centred pan for the true client.
+        tab.client.set((0.0, 0.0, 756.0, 565.0));
+        assert!(tab.fit_view_if_needed(), "client changed: refit");
+        assert_eq!(tab.view.pan_y, (565.0 - 250.0) / 2.0 - 80.0);
+        assert_ne!(tab.view.pan_y, transient_pan_y);
+        // A stored view is never fitted over, whatever the client does.
+        let mut stored = board(source);
+        stored.view = CanvasViewport {
+            pan_x: 12.0,
+            pan_y: 34.0,
+            scale: 1.5,
+        };
+        stored.view_ready = true;
+        stored.client.set((0.0, 0.0, 756.0, 565.0));
+        assert!(!stored.fit_view_if_needed(), "stored view: no fit");
+        stored.client.set((0.0, 0.0, 900.0, 700.0));
+        assert!(
+            !stored.fit_view_if_needed(),
+            "stored view: client change ignored"
+        );
+        assert_eq!(stored.view.pan_x, 12.0);
     }
 }

@@ -1877,6 +1877,10 @@ impl RootView {
 
     /// Put the active tab's panes and folded outline back on the tab, before another tab is shown.
     fn stash_active_tab(&mut self) {
+        // Leaving a board through here (switch, close, open over it) is an ordinary
+        // goodbye: remember its view (D1) while it is still on the window. The store
+        // writes only on change, so a stash with no board, or no new view, costs a read.
+        self.remember_canvas_viewports();
         let view = self.tab().view;
         let panel = self.take_panel(view);
         let foreign = self.foreign_note.take();
@@ -2776,6 +2780,8 @@ impl RootView {
                 this.save_all_loose(cx);
                 // A board is saved by the window too, for the same reason (ticket §17 C2, Q10).
                 this.save_all_canvas(cx);
+                // And its remembered view (D1), with the folds above.
+                this.remember_canvas_viewports();
                 this.save_layout(true);
                 // The session saves what is unsaved and is released with its last window (REQ-WIN-1).
                 if let Some(id) = this.window_id {
@@ -3700,6 +3706,52 @@ impl RootView {
         }
     }
 
+    /// Remember every open board's view in the per-vault store (D1), beside the folds'
+    /// own `remember_folds`: the active board on the window and the ones stashed on
+    /// their tabs, in both panes. A board with no file has no key and is skipped — its
+    /// view dies with its tab, like the board itself. A board whose first view is still
+    /// undecided (`view_ready` false: restored in the background, never painted, never
+    /// fitted) is skipped too: saving its identity placeholder would poison the store
+    /// and block fit-on-open forever. Failures are logged, never put in the status
+    /// line: losing a remembered camera must not read as losing work.
+    fn remember_canvas_viewports(&self) {
+        if self.vault_root.as_os_str().is_empty() {
+            return;
+        }
+        let mut entries: Vec<(VaultPath, foldstore::CanvasViewState)> = Vec::new();
+        let mut push = |state: &CanvasTab| {
+            if state.view_ready
+                && let Some(path) = state.path.as_ref()
+            {
+                entries.push((path.clone(), state.view.stored()));
+            }
+        };
+        if self.tab().view == TabView::Canvas
+            && let Some(state) = self.canvas.as_ref()
+        {
+            push(state);
+        }
+        for tab in self.tabs.tabs() {
+            if let Some(state) = tab.payload.canvas.as_ref() {
+                push(state);
+            }
+        }
+        if let Some(other) = self.other.as_ref() {
+            for tab in other.tabs.tabs() {
+                if let Some(state) = tab.payload.canvas.as_ref() {
+                    push(state);
+                }
+            }
+        }
+        if entries.is_empty() {
+            return;
+        }
+        if let Err(reason) = foldstore::save_canvas_viewports(&self.vault_root, &entries) {
+            self.log
+                .event("error", &format!("canvas viewports not saved: {reason}"));
+        }
+    }
+
     /// The saved fold state of a note, from the session's layout; none when there is no layout or it cannot be read.
     fn load_note_folds(&self, path: &VaultPath) -> foldstore::NoteFoldState {
         self.with_session(|s| {
@@ -4457,6 +4509,20 @@ impl RootView {
                             &format!("{} -> {}", plan.from.as_str(), plan.to.as_str()),
                         );
                         self.sync_tab_paths();
+                        self.sync_canvas_tab_paths(&plan.from, &plan.to);
+                        // The board's remembered view follows its file (D1): the store
+                        // key is the board path, and the rename just moved it. Logged,
+                        // not surfaced, on failure — the rename itself already landed.
+                        if let Err(reason) = foldstore::rename_canvas_viewport(
+                            &self.vault_root,
+                            &plan.from,
+                            &plan.to,
+                        ) {
+                            self.log.event(
+                                "error",
+                                &format!("canvas view not migrated on rename: {reason}"),
+                            );
+                        }
                         self.refresh_files();
                         let notes = report.edited.len().to_string();
                         self.status = self.msgf(
@@ -4489,6 +4555,33 @@ impl RootView {
                 && let Some(open) = tab.open.as_mut()
             {
                 open.path = path;
+            }
+        }
+    }
+
+    /// Point every canvas tab showing `from` at `to` (called by `step_rename` after a
+    /// successful session rename, beside the store key migration): active board first,
+    /// then the stashed ones in both panes.
+    fn sync_canvas_tab_paths(&mut self, from: &VaultPath, to: &VaultPath) {
+        if let Some(state) = self.canvas.as_mut()
+            && state.path.as_ref() == Some(from)
+        {
+            state.path = Some(to.clone());
+        }
+        for tab in self.tabs.tabs_mut() {
+            if let Some(state) = tab.payload.canvas.as_mut()
+                && state.path.as_ref() == Some(from)
+            {
+                state.path = Some(to.clone());
+            }
+        }
+        if let Some(other) = self.other.as_mut() {
+            for tab in other.tabs.tabs_mut() {
+                if let Some(state) = tab.payload.canvas.as_mut()
+                    && state.path.as_ref() == Some(from)
+                {
+                    state.path = Some(to.clone());
+                }
             }
         }
     }
@@ -5541,6 +5634,8 @@ impl RootView {
         // The session saves the notes it holds; the boards are the window's, so they are written
         // here while the vault is still open (ticket §17 C2, Q10).
         self.save_all_canvas(cx);
+        // Their views too (D1), before the vault root below is cleared.
+        self.remember_canvas_viewports();
         let closed = self
             .ws
             .borrow_mut()

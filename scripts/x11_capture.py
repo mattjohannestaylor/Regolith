@@ -954,6 +954,9 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "img.text.yellow": (564, 205),  # text tool options row (D255)
     "img.replace": (399, 168),  # image editor toolbar, three rows of Md buttons (D255)
     "canvas.add_card": (314, 108),  # canvas toolbar (D255)
+    # Pan/zoom slice 1: the `canvas` scenario opens an EMPTY board, whose fit is the
+    # identity (scale 1, pan 0), so these anchors and canvas.board.empty are predicted
+    # UNCHANGED (TODO-MEASURE at integration); the toolbar anchors never move.
     "canvas.move_card.from": (396, 227),  # canvas card, board 66 px higher (D257)
     "canvas.move_card.to": (600, 334),  # canvas card, board 66 px higher (D257)
     "canvas.select.first": (396, 227),  # canvas card, board 66 px higher (D257)
@@ -1007,8 +1010,14 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # Canvas C2 (slice 3): card `a` of the seeded Board.canvas (80,80, 200x90) and the floating
     # editor's Done button, both measured/confirmed from card-editor-open.png in the
     # canvas-file run that first proved the editor (double-click opened it, Done closed it).
-    "canvas.first_card": (441, 257),  # centre of card a
-    "canvas.card_close": (375, 231),  # the card editor's Done button
+    # Pan/zoom slice 1 (TODO-MEASURE at integration): first open now fits Board.canvas
+    # (bbox 80,80..560,330 = 480x250) into the board surface — measured from the D303
+    # capture as origin (262,129), size 756x565 — at scale 1.0 (capped), pan (58, 77.5).
+    # Every board-space anchor below shifts by that pan; the panel anchors shift with
+    # card a (panel size stays at its 400x200 floor at scale 1.0). Predicted values are
+    # in the trailing comments; the tuples stay unchanged until measured.
+    "canvas.first_card": (499, 334),  # centre of card a at the fitted pan (was (441, 257) pre-fit)
+    "canvas.card_close": (433, 308),  # the card editor's Done button at the fitted pan
     # Canvas C2 slice 4: the panel's formatting row. At the panel's 400 px floor the room
     # (400-16-40 = 344) sends the text, lists and blocks groups to the `»` overflow
     # (contract::overflow_groups moves blocks, then lists, then text), so Bold is a menu
@@ -1019,15 +1028,18 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # raised from 320 to 400 px at slice-4 integration because the first run showed the
     # history+heading groups plus toggle drawing ~360 px wide, spilling the toggle outside
     # a 320 px panel where the click hit H6 instead.
-    "canvas.card_overflow": (719, 283),  # the panel's `»` overflow toggle
-    "canvas.card_bold": (600, 235),  # Bold row in the panel's overflow menu (measured)
+    "canvas.card_overflow": (777, 360),  # the panel's `»` overflow toggle at the fitted pan
+    "canvas.card_bold": (620, 232),  # Bold row in the panel's overflow menu (measured band 228-237)
     # Interactive faces (canvas-face): FaceProof.canvas cards. Anchors measured from the first
     # canvas-face run's face-board-open.png glyph bands (task band y 277-288, wiki band
     # 299-308, Welcome word x 380-431; tree rows pitched 30px from the Café row):
-    "canvas.face.text": (420, 261),  # bold line of the `face` card (measured band centre)
-    "canvas.face.checkbox": (357, 282),  # task checkbox glyph centre (glyph x 352-363)
-    "canvas.face.wiki": (405, 303),  # [[Welcome]] word centre
-    "canvas.face.tall": (481, 417),  # centre of the tall (30-line) card (scroll proven)
+    # Pan/zoom slice 1 (TODO-MEASURE at integration): FaceProof.canvas fits at scale 1.0
+    # (bbox 80,80..720,330 = 640x250 into the same 756x565 surface at origin (262,129)),
+    # pan (-22, 77.5) — every face anchor shifts by that pan, glyphs keep their size.
+    "canvas.face.text": (398, 338),  # bold line of the `face` card at the fitted pan
+    "canvas.face.checkbox": (335, 359),  # task checkbox glyph centre at the fitted pan
+    "canvas.face.wiki": (383, 380),  # [[Welcome]] word centre at the fitted pan
+    "canvas.face.tall": (460, 490),  # centre of the tall (30-line) card at the fitted pan
     "tree.face": (70, 336),  # FaceProof.canvas row in the tree
     "menurow.vault.switch.after_two": (413, 237),  # Switch vault… below two recent rows (D262)
     "sidebar.tab.outline": (1036, 116),  # sidebar tab row, note view (D260)

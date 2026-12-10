@@ -133,7 +133,17 @@ impl RootView {
             view: TabView::Canvas,
             collapsed: BTreeSet::new(),
         });
-        self.canvas = Some(CanvasTab::new(Some(path.clone()), doc));
+        let mut tab = CanvasTab::new(Some(path.clone()), doc);
+        // The remembered view supersedes fit-on-open (D1 over D2): a stored entry
+        // arrives already decided, so the pane's first-paint fit never runs over it.
+        // Absent or unreadable store entries leave the tab undecided and it fits.
+        if !self.vault_root.as_os_str().is_empty()
+            && let Some(stored) = crate::foldstore::load_canvas_viewport(&self.vault_root, path)
+        {
+            tab.view = CanvasViewport::from_stored(stored);
+            tab.view_ready = true;
+        }
+        self.canvas = Some(tab);
         self.log
             .event("canvas", &format!("opened the board {}", path.as_str()));
         self.focus.focus(window, cx);
@@ -1444,6 +1454,12 @@ impl RootView {
             return;
         }
         let style = self.markdown_style.clone();
+        // The zoom faces sync at (D8): taken with the wanted ids so the borrow ends
+        // before any editor is built or reloaded.
+        let scale = self
+            .canvas
+            .as_ref()
+            .map_or(1.0, |state| state.view.scale_or_one());
         // The wanted ids, taken out so the document borrow ends before any editor is built or
         // reloaded; each id's text comes from the model's own decision below.
         let wanted: Vec<String> = match self.canvas.as_ref() {
@@ -1461,6 +1477,17 @@ impl RootView {
                 .as_ref()
                 .and_then(|state| state.face_needs_sync(&id))
             else {
+                // Text in step, but the zoom may have moved (D8): the face inherits its
+                // size from the card div, so it re-measures at the new size with no
+                // reload — recording the scale is the whole sync.
+                if self
+                    .canvas
+                    .as_ref()
+                    .is_some_and(|state| state.face_scale_needs_sync(&id))
+                    && let Some(state) = self.canvas.as_mut()
+                {
+                    state.mark_face_scale_synced(&id);
+                }
                 continue;
             };
             let existing = self
@@ -1474,12 +1501,11 @@ impl RootView {
                         ed.set_text(text.clone(), cx);
                         let _ = ed.take_edits();
                     });
-                    if let Some(face) = self
-                        .canvas
-                        .as_mut()
-                        .and_then(|state| state.faces.get_mut(&id))
+                    if let Some(state) = self.canvas.as_mut()
+                        && let Some(face) = state.faces.get_mut(&id)
                     {
                         face.synced_text = text;
+                        face.synced_scale = scale;
                     }
                     self.log.event("canvas", &format!("card face updated {id}"));
                 }
@@ -1539,6 +1565,7 @@ impl RootView {
                             id.clone(),
                             CanvasCardFace {
                                 synced_text: text,
+                                synced_scale: scale,
                                 editor,
                                 scroll: ScrollHandle::new(),
                             },
@@ -1577,6 +1604,12 @@ impl RootView {
                     .into_any_element();
             }
         }
+        // First paint with a measured surface decides the first view (D2): fit to the
+        // window, capped at 100 %, unless the store already decided it (D1). Runs before
+        // the faces sync, so faces are created at the fitted zoom.
+        if let Some(state) = self.canvas.as_mut() {
+            state.fit_view_if_needed();
+        }
         // Spike: build/resync the rendered faces before drawing. This is the window-taking step
         // face creation needs; it runs before the immutable borrow the drawing below reads.
         self.canvas_sync_faces(window, cx);
@@ -1604,36 +1637,28 @@ impl RootView {
                     rect.height.max(18) as f32,
                 ))
             });
-        // C1 has no pan or zoom: a board saved with negative coordinates is shifted just enough to
-        // keep its cards on screen. C2 replaces this with the real viewport.
-        let shift = |value: i64| if value < 24 { (24 - value) as f32 } else { 0.0 };
-        let mut min_x = i64::MAX;
-        let mut min_y = i64::MAX;
-        for rect in nodes.iter().filter_map(CanvasNode::rect) {
-            min_x = min_x.min(rect.x);
-            min_y = min_y.min(rect.y);
-        }
-        let (offset_x, offset_y) = if min_x == i64::MAX {
-            (0.0, 0.0)
-        } else {
-            (shift(min_x), shift(min_y))
-        };
+        // The board's pan and zoom (pan/zoom slice 1): every board coordinate below goes
+        // through this one transform — `screen = board * scale + pan` — replacing the
+        // 1:1 shift hack that used to lift negative-coordinate boards into view. A
+        // restored or fitted view already accounts for negative boards (D1/D2); the
+        // identity view is only what the very first, unmeasured frame draws.
+        let view = state.view;
         // An edge ends where its node's side says, or at the node's centre when no side is named.
         let endpoint = |node_id: &str, side: Option<&Side>| -> Option<(f32, f32)> {
             let rect = nodes
                 .iter()
                 .find(|node| node.id() == node_id)
                 .and_then(CanvasNode::rect)?;
-            let x = rect.x as f32 + offset_x;
-            let y = rect.y as f32 + offset_y;
+            let (x, y) = (rect.x as f32, rect.y as f32);
             let (w, h) = (rect.width as f32, rect.height as f32);
-            Some(match side {
+            let (board_x, board_y) = match side {
                 Some(Side::Top) => (x + w / 2.0, y),
                 Some(Side::Right) => (x + w, y + h / 2.0),
                 Some(Side::Bottom) => (x + w / 2.0, y + h),
                 Some(Side::Left) => (x, y + h / 2.0),
                 _ => (x + w / 2.0, y + h / 2.0),
-            })
+            };
+            Some(view.to_screen(board_x, board_y))
         };
         let lines: Vec<(f32, f32, f32, f32)> = edges
             .iter()
@@ -1688,16 +1713,50 @@ impl RootView {
                     }
                 }),
             );
-        // SURF-9 (D260): a 24 px dot grid in the subtle border colour, under everything.
+        // SURF-9 (D260): a dot grid in the subtle border colour, under everything. The
+        // grid rides the viewport now: dots sit on board points 12 px past each 24 px
+        // multiple, so at 100 % with no pan they land exactly where the screen-space
+        // grid always put them (12, 36, 60…). The prepaint also records the board
+        // surface (origin and size, window pixels) into the tab's `client` cell — the
+        // graph's `map_size` pattern: when it changes, notify once so the next frame
+        // fits (first paint) and the panel clamp sees the true size.
         let dot = p.border_subtle;
+        let client = Rc::clone(&state.client);
+        let me = cx.entity_id();
         board = board.child(
             canvas(
-                |_bounds, _window, _cx| (),
+                move |bounds, _window, cx| {
+                    let measured = (
+                        f32::from(bounds.origin.x),
+                        f32::from(bounds.origin.y),
+                        f32::from(bounds.size.width),
+                        f32::from(bounds.size.height),
+                    );
+                    let known = client.get();
+                    if measured.2 > 1.0
+                        && measured.3 > 1.0
+                        && ((measured.0 - known.0).abs() > 0.5
+                            || (measured.1 - known.1).abs() > 0.5
+                            || (measured.2 - known.2).abs() > 0.5
+                            || (measured.3 - known.3).abs() > 0.5)
+                    {
+                        client.set(measured);
+                        cx.notify(me);
+                    }
+                },
                 move |bounds, _state, window, _cx| {
                     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-                    let mut y = 12.0;
+                    let spacing = 24.0 * view.scale_or_one();
+                    // Below ~6 px the dots merge into a solid field; the grid is
+                    // decoration, so it simply stops (the plan's proposed fade).
+                    if spacing < 6.0 {
+                        return;
+                    }
+                    let first_x = (12.0 * view.scale_or_one() + view.pan_x).rem_euclid(spacing);
+                    let first_y = (12.0 * view.scale_or_one() + view.pan_y).rem_euclid(spacing);
+                    let mut y = first_y;
                     while y < h {
-                        let mut x = 12.0;
+                        let mut x = first_x;
                         while x < w {
                             window.paint_quad(gpui::fill(
                                 Bounds::new(
@@ -1706,9 +1765,9 @@ impl RootView {
                                 ),
                                 rgb(dot),
                             ));
-                            x += 24.0;
+                            x += spacing;
                         }
-                        y += 24.0;
+                        y += spacing;
                     }
                 },
             )
@@ -1735,7 +1794,9 @@ impl RootView {
                     |_bounds, _window, _cx| (),
                     move |bounds, _state, window, _cx| {
                         for (x1, y1, x2, y2) in lines.clone() {
-                            let mut path = PathBuilder::stroke(px(2.));
+                            // Stroke in board units (D8): 2 board px at every zoom, so
+                            // 100 % keeps today's px(2.) exactly.
+                            let mut path = PathBuilder::stroke(px(2.0 * view.scale_or_one()));
                             path.move_to(point(bounds.origin.x + px(x1), bounds.origin.y + px(y1)));
                             path.line_to(point(bounds.origin.x + px(x2), bounds.origin.y + px(y2)));
                             if let Ok(path) = path.build() {
@@ -1776,18 +1837,23 @@ impl RootView {
                     format!("Unknown {kind} node {id}")
                 };
                 // A neutral placeholder kept on save: it is never turned into editable data.
+                let (left, top) = view.to_screen(rect.x as f32, rect.y as f32);
+                let (width, height) =
+                    view.size(rect.width.max(60) as f32, rect.height.max(30) as f32);
                 board = board.child(
                     div()
                         .absolute()
-                        .left(px(rect.x as f32 + offset_x))
-                        .top(px(rect.y as f32 + offset_y))
-                        .w(px(rect.width.max(60) as f32))
-                        .h(px(rect.height.max(30) as f32))
+                        .left(px(left))
+                        .top(px(top))
+                        .w(px(width))
+                        .h(px(height))
                         .p_2()
                         .border_1()
                         .border_color(rgb(p.border_subtle))
                         .bg(rgb(p.surface))
-                        .text_size(TypeRole::Caption.size(&self.metrics))
+                        .text_size(px(
+                            f32::from(TypeRole::Caption.size(&self.metrics)) * view.scale_or_one()
+                        ))
                         .text_color(rgb(p.muted))
                         .overflow_hidden()
                         .child(label),
@@ -1859,13 +1925,15 @@ impl RootView {
             let face_editor = face.as_ref().map(|(editor, _)| editor.clone());
             // The element id is the node's draw index, not its document id: the inventory gate
             // reads this family (`canvas-card`) and the press carries the document id below.
+            let (left, top) = view.to_screen(rect.x as f32, rect.y as f32);
+            let (width, height) = view.size(rect.width.max(24) as f32, rect.height.max(18) as f32);
             let mut card = div()
                 .id(("canvas-card", index))
                 .absolute()
-                .left(px(rect.x as f32 + offset_x))
-                .top(px(rect.y as f32 + offset_y))
-                .w(px(rect.width.max(24) as f32))
-                .h(px(rect.height.max(18) as f32))
+                .left(px(left))
+                .top(px(top))
+                .w(px(width))
+                .h(px(height))
                 .p_2()
                 .border_2()
                 .border_color(rgb(border))
@@ -1874,11 +1942,15 @@ impl RootView {
                 } else {
                     p.surface
                 }))
-                .text_size(if is_group {
+                // Text in board units (D8): the card's size times the zoom, so a face
+                // inherits a size that scales with its card instead of overflowing a
+                // fitted-down card at window size. At 100 % this is today's size
+                // exactly. The floating editor panel below is chrome and does not scale.
+                .text_size(px(f32::from(if is_group {
                     TypeRole::Caption.size(&self.metrics)
                 } else {
                     self.metrics.text(1)
-                })
+                }) * view.scale_or_one()))
                 .text_color(rgb(if is_group { p.muted } else { p.text }))
                 .when(is_group, |card| card.flex().items_start().justify_start())
                 .overflow_hidden()
@@ -1941,10 +2013,27 @@ impl RootView {
             };
             board = board.child(card);
         }
-        // The floating card editor (§2.5): a panel anchored on its card's current rect, sized in
-        // window pixels so editor text never scales with the board. It occludes the board, so a
-        // press inside it never starts a drag or adds a card; a press outside commits (above).
+        // The floating card editor (§2.5): a panel anchored on its card's current rect
+        // through the viewport, sized by the card's scaled footprint (D9) — minimum
+        // 400x200 window px so the editor stays readable, maximum the board surface
+        // less a 24 px margin so it never spills off the board it occludes. The editor
+        // text inside stays window pixels: the panel is chrome, not board content. It
+        // occludes the board, so a press inside it never starts a drag or adds a card;
+        // a press outside commits (above).
         if let Some((editor, scroll, x, y, w, h)) = editing_panel {
+            let (anchor_x, anchor_y) = view.to_screen(x, y);
+            let (foot_w, foot_h) = view.size(w, h);
+            let (_, _, client_w, client_h) = state.client.get();
+            let panel_w = foot_w.max(400.0).min(if client_w > 48.0 {
+                client_w - 24.0
+            } else {
+                f32::INFINITY
+            });
+            let panel_h = foot_h.max(200.0).min(if client_h > 48.0 {
+                client_h - 24.0
+            } else {
+                f32::INFINITY
+            });
             board = board.child(
                 div()
                     .id("canvas-card-editor")
@@ -1953,10 +2042,10 @@ impl RootView {
                         cx.listener(|this, ev: &MouseDownEvent, _, _| this.note_press(ev)),
                     )
                     .absolute()
-                    .left(px(x + offset_x))
-                    .top(px(y + offset_y))
-                    .w(px(w.max(400.0)))
-                    .h(px(h.max(200.0)))
+                    .left(px(anchor_x))
+                    .top(px(anchor_y))
+                    .w(px(panel_w))
+                    .h(px(panel_h))
                     .flex()
                     .flex_col()
                     .border_1()
@@ -1992,7 +2081,7 @@ impl RootView {
                     // above the editor body. Built for the open card editor entity, so its toggle
                     // states read the card and its clicks dispatch through `run_format_button`
                     // (retargeted by `format_target`) onto the card. The room is the panel's own
-                    // width (the `.w(px(w.max(400.0)))` above, less the same 16 + 40 the window
+                    // width (the `.w(px(panel_w))` above, less the same 16 + 40 the window
                     // bar subtracts): at 400 px the text, lists and blocks groups move to the
                     // `»` menu. The 400 px floor (raised from the slice-3 320 px at slice-4
                     // integration) is what overflow leaves behind plus the toggle: the history
@@ -2003,7 +2092,7 @@ impl RootView {
                     .children(self.formatting_bar_for(
                         &editor,
                         true,
-                        w.max(400.0) - 16.0 - 40.0,
+                        (panel_w - 16.0 - 40.0).max(0.0),
                         cx,
                     ))
                     .child(
