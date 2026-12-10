@@ -26,6 +26,10 @@ use crate::merge::merge;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
+/// D268 §9: the only compaction invocation Regolith makes. `--auto` respects git's thresholds and
+/// its default two-week grace; `--prune=now` must never be added.
+const GC_ARGS: [&str; 3] = ["gc", "--auto", "--quiet"];
+
 fn next_id() -> u64 {
     NEXT_ID.fetch_add(1, Ordering::Relaxed)
 }
@@ -269,17 +273,19 @@ impl SessionImpl {
         index
             .reconcile()
             .map_err(|e| WorkspaceError::Io(format!("{e:?}")))?;
-        let (vcs, detection_error) = if options.history.enabled {
-            match detect(&root, vcs_options) {
-                Ok(vcs) => (vcs, None),
-                // A missing binary or an unreadable repository must not make the vault uneditable,
-                // but it must be reported rather than looking like a vault without history (D186).
-                Err(error) => (None, Some(error)),
-            }
-        } else {
-            (None, None)
-        };
+        // D268 §7: "Don't use git" means no repository is adopted, even one already at the root.
         let (history_asked, history_declined) = read_history_flags(&root);
+        let (vcs, detection_error) =
+            if options.history.enabled && options.history.repository == RepositoryChoice::Create {
+                match detect(&root, vcs_options) {
+                    Ok(vcs) => (vcs, None),
+                    // A missing binary or an unreadable repository must not make the vault uneditable,
+                    // but it must be reported rather than looking like a vault without history (D186).
+                    Err(error) => (None, Some(error)),
+                }
+            } else {
+                (None, None)
+            };
         let mut session = SessionImpl {
             id,
             root,
@@ -1028,7 +1034,9 @@ impl Session for SessionImpl {
     }
 
     fn history_state(&self) -> HistoryState {
-        if !self.options.history.enabled {
+        if !self.options.history.enabled
+            || self.options.history.repository == RepositoryChoice::None
+        {
             return HistoryState::Off;
         }
         if self.vcs.is_some() {
@@ -1053,6 +1061,14 @@ impl Session for SessionImpl {
 
     fn enable_history(&mut self) -> Result<(), WorkspaceError> {
         self.options.history.enabled = true;
+        if self.options.history.repository == RepositoryChoice::None {
+            // D268 §7: Don't use git is an explicit refusal; Turn on does not override it.
+            self.emit(SessionEvent::HistoryNotice(
+                "Regolith is set not to use git. Change Repository in Settings, under Version history, to Create here."
+                    .to_string(),
+            ));
+            return Ok(());
+        }
         if self.vcs.is_none() {
             match regolith_markdown_vcs::init(&self.root, &self.vcs_options) {
                 Ok(vcs) => {
@@ -1086,11 +1102,13 @@ impl Session for SessionImpl {
     fn set_history_options(&mut self, history: HistoryOptions) -> Result<(), WorkspaceError> {
         let was_enabled = self.options.history.enabled;
         self.options.history = history;
-        if history.enabled && !was_enabled {
+        let run_now = history.enabled && history.repository == RepositoryChoice::Create;
+        if run_now && !was_enabled {
             return self.enable_history();
         }
-        if !history.enabled && was_enabled {
-            // Switching off never deletes the repository; it only stops using it (D268 §6.4).
+        if !run_now && self.vcs.is_some() {
+            // Switching off, or "Don't use git", never deletes the repository; it only stops using
+            // it (D268 §6.4, §7).
             self.vcs = None;
             self.vcs_disabled_reason = None;
             self.emit(SessionEvent::HistoryNotice(
@@ -1124,27 +1142,49 @@ impl Session for SessionImpl {
             max_drops: 500,
             ..regolith_markdown_vcs::RetentionPolicy::default()
         };
+        let started = std::time::Instant::now();
         let report = match self.vcs.as_mut().map(|v| v.thin_snapshots(now, &policy)) {
             Some(Ok(report)) => report,
             Some(Err(error)) => return Err(self.vcs_error(error)),
             None => return Ok(()),
         };
+        let thin_ms = started.elapsed().as_millis() as u64;
         let _ = write_last_thinned(&self.root, now);
-        if report.dropped > 0 {
+        // D268 §9: compaction is detached and never waited for. `--auto` honours git's thresholds,
+        // and its default grace protects the user's own unreachable work, so `--prune=now` is
+        // never used. `gc_ms` is the cost of starting it, not of the collection itself.
+        let (compacted, gc_ms, gc_error) = if report.dropped > 0 {
             let binary = self.vcs.as_ref().and_then(|v| v.info().git_binary.clone());
-            if let Some(binary) = binary {
-                // Detached housekeeping: gc is repository-wide and can take minutes in a big repo.
-                // `--auto` honours git's thresholds, and its default grace protects the user's own
-                // unreachable work, so `--prune=now` is never used (D268).
-                let _ = std::process::Command::new(binary)
-                    .args(["gc", "--auto", "--quiet"])
-                    .current_dir(&self.root)
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .spawn();
+            match binary {
+                Some(binary) => {
+                    let gc_started = std::time::Instant::now();
+                    let spawned = std::process::Command::new(binary)
+                        .args(GC_ARGS)
+                        .current_dir(&self.root)
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn();
+                    let ms = gc_started.elapsed().as_millis() as u64;
+                    match spawned {
+                        Ok(_) => (true, ms, None),
+                        Err(error) => (false, ms, Some(error.to_string())),
+                    }
+                }
+                None => (false, 0, Some("the git binary is missing".to_string())),
             }
-        }
+        } else {
+            (false, 0, None)
+        };
+        self.emit(SessionEvent::HistoryMaintenance {
+            kept: report.kept,
+            dropped: report.dropped,
+            protected: report.protected,
+            thin_ms,
+            compacted,
+            gc_ms,
+            gc_error: gc_error.clone(),
+        });
         if report.dropped > 0 {
             self.emit(SessionEvent::HistoryNotice(format!(
                 "History thinned: {} saves kept, {} dropped.",
@@ -2016,6 +2056,20 @@ impl Session for SessionImpl {
         }
     }
 
+    fn changed_between(
+        &mut self,
+        from: Option<&CommitId>,
+        to: &CommitId,
+    ) -> Result<Vec<VaultPath>, WorkspaceError> {
+        let Some(vcs) = self.vcs.as_ref() else {
+            return Ok(Vec::new());
+        };
+        match vcs.changed_between(from, to) {
+            Ok(paths) => Ok(paths),
+            Err(error) => Err(self.vcs_error(error)),
+        }
+    }
+
     fn ensure_excluded(&mut self, patterns: &[&str]) -> Result<bool, WorkspaceError> {
         let Some(vcs) = self.vcs.as_mut() else {
             return Ok(false);
@@ -2171,5 +2225,12 @@ mod tests {
             replace_all_minimal("abcdef", "abXef"),
             (2..4, "X".to_string())
         );
+    }
+
+    /// D268 §9: compaction uses git's own thresholds and grace, never an immediate prune.
+    #[test]
+    fn gc_uses_auto_and_never_prunes_now() {
+        assert_eq!(GC_ARGS, ["gc", "--auto", "--quiet"]);
+        assert!(!GC_ARGS.iter().any(|arg| arg.contains("prune")));
     }
 }

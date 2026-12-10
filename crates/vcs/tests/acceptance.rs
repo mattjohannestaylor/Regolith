@@ -1349,3 +1349,125 @@ fn req_ed_9_git_status_at_10k_files_is_within_budget() {
         "git status took {ms:.1} ms, over the {limit:.0} ms budget"
     );
 }
+
+// ---- D268 §8.5: the read-only diff the timeline reads ------------------------------------------
+
+/// D268 §8.5: the timeline's hover text is the notes changed between adjacent versions. The read is
+/// `diff-tree --name-only`, has no side effects, and the oldest version is read against the empty
+/// tree so a first version still names what it added.
+#[test]
+fn req_git_6_changed_between_lists_the_notes_a_version_touched() {
+    let dir = repo_with(&[("a.md", "a\n"), ("b.md", "b\n")]);
+    let mut v = open(dir.path());
+    let first = v.info().head.clone().expect("the base commit");
+    dir.write("a.md", b"a2\n").expect("write");
+    let second = v
+        .checkpoint(Some("second version"), None)
+        .expect("checkpoint");
+
+    assert_eq!(
+        v.changed_between(Some(&first), &second)
+            .expect("the changed notes"),
+        vec![vp("a.md")],
+        "only the note the version changed"
+    );
+    assert_eq!(
+        v.changed_between(None, &first).expect("the root's notes"),
+        vec![vp("a.md"), vp("b.md")],
+        "the oldest version is read against the empty tree"
+    );
+    assert_eq!(
+        v.changed_between(Some(&second), &second)
+            .expect("a pair with itself"),
+        Vec::<VaultPath>::new(),
+        "no change is an empty list, not an error"
+    );
+}
+
+// ---- D268 §13: a version never overwrites a branch moved underneath it -------------------------
+
+/// D268 §13: the version is written with `update-ref HEAD <new> <expected>`; if the branch moves
+/// while the app prepares the commit, the update fails, the error is reported, and the branch is
+/// left exactly where the other writer put it. A git wrapper moves the branch on the first
+/// `update-ref HEAD`, which is the compare-and-swap attempt.
+#[cfg(unix)]
+#[test]
+fn req_git_5_a_version_does_not_overwrite_a_moved_branch() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = repo_with(&[("n.md", "base\n")]);
+    let marker = TempDir::new("moved-branch").expect("temp dir");
+    let flag = marker.path().join("moved");
+    let wrapper = marker.path().join("git-wrapper");
+    let real = String::from_utf8(
+        Command::new("sh")
+            .arg("-c")
+            .arg("command -v git")
+            .output()
+            .expect("a shell to find git")
+            .stdout,
+    )
+    .expect("UTF-8 path")
+    .trim()
+    .to_string();
+    let repo = dir.path().to_str().expect("UTF-8 repo").to_owned();
+    // A POSIX shell wrapper: on the first `update-ref HEAD`, move the branch to a new commit on
+    // the current tree, then let git run the original compare-and-swap, which must now fail. The
+    // runner puts `-c setting` pairs before the subcommand, so skip them to find it.
+    let script = format!(
+        "#!/bin/sh\n\
+         REAL='{real}'\n\
+         REPO='{repo}'\n\
+         FLAG='{flag}'\n\
+         expect=\n\
+         cmd=\n\
+         name=\n\
+         for arg in \"$@\"; do\n\
+           if [ -n \"$expect\" ]; then expect=; continue; fi\n\
+           if [ -z \"$cmd\" ]; then\n\
+             if [ \"$arg\" = \"-c\" ]; then expect=1; else cmd=\"$arg\"; fi\n\
+           elif [ -z \"$name\" ]; then\n\
+             name=\"$arg\"\n\
+             break\n\
+           fi\n\
+         done\n\
+         if [ \"$cmd\" = \"update-ref\" ] && [ \"$name\" = \"HEAD\" ] && [ ! -e \"$FLAG\" ]; then\n\
+           : > \"$FLAG\"\n\
+           tree=$(\"$REAL\" -C \"$REPO\" rev-parse 'HEAD^{{tree}}') || exit 1\n\
+           moved=$(\"$REAL\" -C \"$REPO\" commit-tree \"$tree\" -p HEAD -m 'moved underneath') || exit 1\n\
+           \"$REAL\" -C \"$REPO\" update-ref HEAD \"$moved\" || exit 1\n\
+         fi\n\
+         exec \"$REAL\" \"$@\"\n",
+        flag = flag.to_str().expect("UTF-8 flag")
+    );
+    std::fs::write(&wrapper, script).expect("write the wrapper");
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))
+        .expect("make the wrapper executable");
+    let options = VcsOptions {
+        device: "laptop".to_string(),
+        git_binary: Some(wrapper),
+    };
+    let mut v = match detect(dir.path(), &options) {
+        Ok(Some(v)) => v,
+        Ok(None) => panic!("the folder is a repository"),
+        Err(e) => panic!("detect: {e:?}"),
+    };
+    dir.write("n.md", b"next\n").expect("write");
+
+    let result = v.checkpoint(Some("must not overwrite"), None);
+    assert!(
+        matches!(result, Err(VcsError::Git(_))),
+        "the moved branch must refuse the version: {result:?}"
+    );
+    assert_eq!(
+        git(dir.path(), &["log", "-1", "--format=%s"]),
+        "moved underneath",
+        "the branch holds the other writer's commit, not the version"
+    );
+    assert_eq!(
+        git(dir.path(), &["status", "--porcelain", "--", "n.md"]),
+        "M n.md",
+        "the failed version left the working tree alone"
+    );
+    assert!(flag.exists(), "the wrapper did move the branch");
+}

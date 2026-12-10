@@ -34,10 +34,10 @@ use regolith_markdown_vcs::{CommitId, SnapshotTrigger, VcsError};
 use regolith_markdown_workspace::{
     BulkKind, CalloutFold, Clock, ConflictChoice, DocumentId, EventSeq, Geometry, Instance,
     InstanceOptions, LaunchRequest, Merge3, NoteFolds, OpenedWindow, PaneLayout, PaneNode,
-    RecentVault, SaveResult, Session, SessionEvent, SessionId, SessionOptions, SplitDirection,
-    TabLayout, UnsavedChoice, VaultLayout, ViewClosed, ViewId, WindowClosed, WindowLayout,
-    Workspace, WorkspaceError, WorkspaceOptions, acquire_instance, endpoint_name, layout_from_toml,
-    layout_to_toml, merge3, new_workspace,
+    RecentVault, RepositoryChoice, SaveResult, Session, SessionEvent, SessionId, SessionOptions,
+    SplitDirection, TabLayout, UnsavedChoice, VaultLayout, ViewClosed, ViewId, WindowClosed,
+    WindowLayout, Workspace, WorkspaceError, WorkspaceOptions, acquire_instance, endpoint_name,
+    layout_from_toml, layout_to_toml, merge3, new_workspace,
 };
 
 // ---- helpers ---------------------------------------------------------------------------------------
@@ -3810,4 +3810,133 @@ fn req_off_1_windows_workspace_refuses_a_reparse_root_before_scanning() {
     assert!(e.ws.recent_vaults().is_empty());
     assert_eq!(tree_digest(target.path()).expect("target digest"), before);
     std::fs::remove_dir(&junction).expect("remove the junction itself");
+}
+
+// ---- D268 §9: compaction keeps git's grace period ---------------------------------------------
+
+/// D268 §9: a thinning run that drops saves starts a detached `git gc --auto --quiet`, and never
+/// `--prune=now`. The dropped commits are therefore still in the object store afterwards: git's
+/// default two-week grace protects them, and with it the user's own rebased-away work. The unit
+/// test `gc_uses_auto_and_never_prunes_now` pins the arguments; this test proves the end-to-end
+/// effect on a real repository.
+#[test]
+fn req_git_4_compaction_keeps_the_grace_period() {
+    let mut e = env();
+    let dir = git_vault(&[("n.md", "start\n")]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("n.md")).expect("open note");
+    let view = s.attach_view(w.window, doc).expect("view");
+    for i in 0..5 {
+        insert(s, view, 0, &format!("save {i} "));
+        assert_eq!(s.save(doc), Ok(SaveResult::Saved));
+        assert_eq!(
+            s.run_due_snapshots(30_001 + i * 30_000).expect("a save"),
+            vec![SnapshotTrigger::Idle]
+        );
+    }
+    let before: Vec<String> = s
+        .snapshots()
+        .expect("the save chain")
+        .iter()
+        .map(|snapshot| snapshot.commit.0.clone())
+        .collect();
+    assert_eq!(before.len(), 5, "five automatic saves");
+
+    // 2027-01-15: every save is long past the 30-day daily window, so this run drops some.
+    s.run_history_maintenance(1_800_005_400_000)
+        .expect("maintenance");
+    let after: Vec<String> = s
+        .snapshots()
+        .expect("the thinned chain")
+        .iter()
+        .map(|snapshot| snapshot.commit.0.clone())
+        .collect();
+
+    let maintenance = s
+        .events_after(EventSeq(0))
+        .into_iter()
+        .find_map(|(_, event)| match event {
+            SessionEvent::HistoryMaintenance {
+                kept,
+                dropped,
+                protected,
+                compacted,
+                ..
+            } => Some((kept, dropped, protected, compacted)),
+            _ => None,
+        })
+        .expect("the maintenance event");
+    assert_eq!(maintenance.0, after.len(), "the event counts what is kept");
+    assert_eq!(
+        maintenance.1,
+        before.len() - maintenance.0,
+        "the event counts the drop"
+    );
+    assert!(maintenance.1 > 0, "the run dropped at least one save");
+    assert!(
+        maintenance.3,
+        "a run that dropped saves starts the detached compaction"
+    );
+
+    // The kept save is rewritten (its parent changed), so its id is new; the saves after the kept
+    // ones in the newest-first chain are the dropped ones. Every one still resolves: `--prune=now`
+    // would have removed it, git's default grace keeps it.
+    let dropped: Vec<&String> = before.iter().skip(maintenance.0).collect();
+    assert_eq!(dropped.len(), maintenance.1);
+    for id in dropped {
+        assert_eq!(
+            git(dir.path(), &["cat-file", "-e", id]),
+            "",
+            "a dropped save stays readable inside git's grace period"
+        );
+    }
+}
+
+/// D268 §7: the Repository choice is stored as `history.repository`. "Don't use git" neither
+/// adopts nor creates a repository, and switching to it on an open vault detaches without deleting
+/// the `.git` that is there.
+#[test]
+fn req_git_1_repository_choice_none_never_uses_or_creates_a_repository() {
+    let mut e = env();
+    let dir = git_vault(&[("n.md", "one\n")]);
+    let head = git(dir.path(), &["rev-parse", "HEAD"]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    assert!(s.has_vcs(), "the default adopts the vault's own repository");
+
+    let mut options = SessionOptions::default().history;
+    options.repository = RepositoryChoice::None;
+    s.set_history_options(options).expect("don't use git");
+    assert!(!s.has_vcs(), "the open session stops using the repository");
+    assert!(dir.path().join(".git").is_dir(), "the repository is kept");
+    assert_eq!(git(dir.path(), &["rev-parse", "HEAD"]), head);
+    // Turn on does not override the explicit refusal.
+    s.enable_history().expect("the refusal is not an error");
+    assert!(!s.has_vcs());
+
+    // A fresh session reads the choice before it looks for a repository at all.
+    let mut e2 = env();
+    let mut refused = SessionOptions::default();
+    refused.history.repository = RepositoryChoice::None;
+    let w2 = e2
+        .ws
+        .open_vault(dir.path(), &refused)
+        .expect("open the vault");
+    let s2 = sess(&mut *e2.ws, w2.session);
+    assert!(!s2.has_vcs(), "a present .git is not adopted");
+    assert_eq!(
+        s2.history_state(),
+        regolith_markdown_workspace::HistoryState::Off
+    );
+
+    // A vault with no repository gains none while the choice is None.
+    let bare = vault_with(&[("a.md", "a\n")]);
+    let w3 = e2
+        .ws
+        .open_vault(bare.path(), &refused)
+        .expect("open the bare vault");
+    let s3 = sess(&mut *e2.ws, w3.session);
+    s3.enable_history().expect("no repository is created");
+    assert!(!bare.path().join(".git").exists());
 }

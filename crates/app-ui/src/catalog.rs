@@ -460,6 +460,12 @@ const MESSAGES: &[(&str, &str)] = &[
     ),
     ("history.kind_version", "version"),
     ("history.kind_save", "automatic save"),
+    ("history.view_timeline", "Timeline"),
+    ("history.view_list", "List"),
+    (
+        "history.timeline_tip",
+        "Show the same versions on one axis, with the notes each one changed",
+    ),
     ("menu.pin_version", "Pin this version"),
     ("panel.empty", "Nothing to show yet."),
     ("panel.none_open", "No panel is open"),
@@ -483,6 +489,13 @@ const MESSAGES: &[(&str, &str)] = &[
         "Versions commit everything in this folder that is not ignored. Automatic saves are kept separately and thinned over time.",
     ),
     ("settings.history_enabled", "Version history"),
+    ("settings.history_repository", "Repository"),
+    ("settings.history_repository_create", "Create here"),
+    ("settings.history_repository_dont", "Don't use git"),
+    (
+        "settings.history_repository_tip",
+        "Create a repository in this vault folder, or leave the folder exactly as it is",
+    ),
     ("settings.history_versions", "Save versions automatically"),
     ("settings.history_saves", "Take automatic saves"),
     (

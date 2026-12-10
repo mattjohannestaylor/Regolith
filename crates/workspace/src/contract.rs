@@ -131,6 +131,9 @@ pub struct SessionOptions {
 pub struct HistoryOptions {
     /// Version history is on for this vault.
     pub enabled: bool,
+    /// Whether Regolith may use git at all (D268 §7): create a repository at the vault root, or
+    /// do not use git.
+    pub repository: RepositoryChoice,
     /// Make versions automatically and on demand.
     pub versions: bool,
     /// Take automatic saves.
@@ -147,12 +150,22 @@ impl Default for HistoryOptions {
     fn default() -> Self {
         HistoryOptions {
             enabled: true,
+            repository: RepositoryChoice::Create,
             versions: true,
             saves: true,
             save_throttle_ms: 30_000,
             version_idle_ms: 600_000,
         }
     }
+}
+
+/// D268 §7's repository choice: create a repository inside the vault, or do not use git.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepositoryChoice {
+    /// Create one at the vault root when history is turned on (after the ask).
+    Create,
+    /// Never create one and do not use an existing one.
+    None,
 }
 
 /// The default template folder (REQ-TPL-1).
@@ -478,6 +491,25 @@ pub enum SessionEvent {
     },
     /// A history operation was skipped or explained; the text is ready to show (D268).
     HistoryNotice(String),
+    /// A maintenance run finished (D268 §9): the thinning figures, and whether the detached
+    /// compaction was started. The window writes the two structured log lines; this is not shown
+    /// to the user as a status message.
+    HistoryMaintenance {
+        /// Saves in the chain afterwards.
+        kept: usize,
+        /// Saves removed.
+        dropped: usize,
+        /// Saves kept because a version came from them.
+        protected: usize,
+        /// How long the thinning took.
+        thin_ms: u64,
+        /// A detached `git gc --auto` was started.
+        compacted: bool,
+        /// How long starting it took (not how long it runs).
+        gc_ms: u64,
+        /// Why it could not be started, when it could not.
+        gc_error: Option<String>,
+    },
     /// Git refused a repository under the offline policy (REQ-OFF-1, D185, D186). Note editing continues;
     /// windows show the reason instead of presenting an empty history as if Git were absent.
     VcsRefused(VcsError),
@@ -823,6 +855,15 @@ pub trait Session {
         commit: &CommitId,
         path: &VaultPath,
     ) -> Result<Option<Vec<u8>>, WorkspaceError>;
+
+    /// The paths that differ between two commits (D268 §8.5). `None` as `from` means the empty
+    /// tree. Without an enabled Git service this is empty; every failure is a typed
+    /// [`WorkspaceError::Vcs`].
+    fn changed_between(
+        &mut self,
+        from: Option<&CommitId>,
+        to: &CommitId,
+    ) -> Result<Vec<VaultPath>, WorkspaceError>;
 
     /// Keep the application's untracked paths out of Git. Returns whether the exclude file changed;
     /// without an enabled Git service this is `false`. Policy refusals disable Git and publish one

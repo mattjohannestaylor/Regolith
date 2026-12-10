@@ -778,10 +778,13 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # The History page, its rows from the same design (re-measured after SET-6 lands).
     "settings.page_scroll": (700, 500),  # blank part of the page body, for a wheel
     "settings.history.enabled": (494, 237),
-    "settings.history.versions": (494, 273),
-    "settings.history.saves": (494, 312),
-    "settings.history.interval.30": (494, 497),
-    "settings.history.throttle.60": (494, 519),  # the History page wheeled to its end
+    # D268 §7: the per-vault repository choice, two radio rows under their label.
+    "settings.history.repository.0": (494, 315),
+    "settings.history.repository.1": (494, 352),
+    "settings.history.versions": (494, 390),
+    "settings.history.saves": (494, 428),
+    "settings.history.interval.30": (494, 611),
+    "settings.history.throttle.60": (494, 522),  # the History page wheeled to its end
     "settings.retention.1_week": (494, 367),  # Vault page
     "settings.retention.1_year": (494, 439),  # Vault page
     # D277: the side panes' collapse buttons and the two 6 px resize handles. The Files header has
@@ -852,11 +855,12 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "editor.conflict.take_theirs": (757, 181),  # conflict bar under the note tab strip (D257)
     "editor.conflict.save_copy": (929, 181),  # conflict bar under the note tab strip (D257)
     "menurow.file.print": (94, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "side.history.row": (420, 152),  # first row under the pane header (D268)
+    "side.history.row": (420, 208),  # first row under the two-row pane header (D268, D280)
     "side.history.restore": (729, 167),  # Restore this version under the history title
     # D268: the pane header. Measured from the 1280x720 capture; re-check with the history scenario.
     "side.history.show_saves": (350, 114),
-    "side.history.pin": (500, 112),
+    "side.history.timeline": (310, 145),
+    "side.history.pin": (405, 145),
     # D268: the centred turn-on card, about 440x160 at the window centre; re-measured from the
     # history-ask screenshots after the first build.
     "history.card.enable": (475, 436),
@@ -1448,6 +1452,12 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=history-off-shown",
         "click:@settings.history.enabled=history-on",
         "wait:1=history-on-shown",
+        # D268 §7: the per-vault repository choice. Don't use git detaches without deleting;
+        # Create here turns it back on.
+        "click:@settings.history.repository.1=repository-dont",
+        "waitlog:settings history repository don't use git|30=repository-declined",
+        "click:@settings.history.repository.0=repository-create",
+        "waitlog:settings history repository create here|30=repository-created",
         "click:@settings.history.versions=versions-off",
         "wait:1=versions-off-shown",
         "click:@settings.history.saves=saves-off",
@@ -1458,6 +1468,7 @@ SCENARIOS: dict[str, list[str]] = {
         "wheel:@settings.page_scroll,30=history-scrolled",
         "wait:1=history-bottom",
         "click:@settings.history.throttle.60=throttle-60",
+        "waitlog:settings history save throttle 60 s|30=throttle-logged",
         "wait:1=throttle-set",
     ],
     # GUI audit: keyboard commands with no prior real-window evidence.
@@ -1834,6 +1845,10 @@ SCENARIOS: dict[str, list[str]] = {
         # Restore the selected version into the note (the button is at x 646..787, y 214..280).
         "click:@side.history.restore=history-restore",
         "waitlog:history  restored a version in one undoable step|30=restored",
+        # D268 §8.5: the same versions on the timeline. The click logs the view switch, and the
+        # frame is captured so the axis and its day band can be looked at.
+        "click:@side.history.timeline=timeline-shown",
+        "waitlog:history  showing the timeline|30=timeline-drawn",
     ],
     # D268: the turn-on card. Both buttons are real window controls; the card itself is drawn over
     # the note, so it has its own scenario and its own vault with no repository.

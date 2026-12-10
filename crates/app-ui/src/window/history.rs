@@ -70,6 +70,8 @@ impl RootView {
             source_view,
             entries,
             show_saves: false,
+            view: HistoryView::List,
+            diffs: std::collections::BTreeMap::new(),
             load_error,
             selected: None,
             preview: None,
@@ -184,8 +186,18 @@ impl RootView {
 
     /// The history tab: versions on the left and a read-only preview with Restore on the right
     /// (D268). Automatic saves are hidden behind **Show recent saves**, because a save every thirty
-    /// seconds would bury the versions people actually read.
+    /// seconds would bury the versions people actually read. The same versions have a second,
+    /// display-only timeline view (D268 §8.5).
     pub(super) fn history_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        // The timeline's hover text needs the diff of every adjacent pair, computed on demand and
+        // cached by `(from, to)`. Read them before the immutable borrow of `self.history` below.
+        let timeline_shown = self
+            .history
+            .as_ref()
+            .is_some_and(|h| h.view == HistoryView::Timeline);
+        if timeline_shown {
+            self.ensure_timeline_diffs();
+        }
         let p = self.palette;
         let Some(history) = self.history.as_ref() else {
             return div()
@@ -203,6 +215,7 @@ impl RootView {
             .with_session(|s| (s.history_state(), s.has_vcs()))
             .unwrap_or((HistoryAvailability::Off, false));
         let show_saves = history.show_saves;
+        let show_timeline = history.view == HistoryView::Timeline;
         let load_error = history.load_error.clone();
         let mut list = div()
             .id("history-list")
@@ -214,33 +227,49 @@ impl RootView {
             .gap_1()
             .border_r_1()
             .border_color(rgb(p.border));
-        // D268: the pane header. `Show recent saves` expands the same list; Pin makes a version now.
-        let mut header = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(8.))
-            .px(px(10.))
-            .py(px(6.));
+        // D268: the pane header. `Show recent saves` expands the same list; the second row has the
+        // view toggle and Pin, because three controls do not fit in the 360 px column.
+        let mut header = div().flex().flex_col().gap(px(4.)).px(px(10.)).py(px(6.));
         if has_vcs {
-            header = header.child(self.choice_row(
-                "history-show-saves",
-                self.msg("history.show_saves"),
-                show_saves,
-                false,
-                Some(self.msg("history.show_saves_tip")),
-                act(|this, _window, cx| this.toggle_history_saves(cx)),
-                cx,
-            ));
-            header = header.child(div().flex_1()).child(self.button(
-                "history-pin",
-                Content::Label(self.msg("history.pin")),
-                Variant::Secondary,
-                Size::Sm,
-                ButtonState::default().tip(self.msg("history.pin_tip")),
-                act(|this, _window, cx| this.pin_version(cx)),
-                cx,
-            ));
+            header = header
+                .child(self.choice_row(
+                    "history-show-saves",
+                    self.msg("history.show_saves"),
+                    show_saves,
+                    false,
+                    Some(self.msg("history.show_saves_tip")),
+                    act(|this, _window, cx| this.toggle_history_saves(cx)),
+                    cx,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(self.button(
+                            "history-timeline",
+                            Content::Label(self.msg(if show_timeline {
+                                "history.view_list"
+                            } else {
+                                "history.view_timeline"
+                            })),
+                            Variant::Secondary,
+                            Size::Sm,
+                            ButtonState::default().tip(self.msg("history.timeline_tip")),
+                            act(|this, _window, cx| this.toggle_history_view(cx)),
+                            cx,
+                        ))
+                        .child(self.button(
+                            "history-pin",
+                            Content::Label(self.msg("history.pin")),
+                            Variant::Secondary,
+                            Size::Sm,
+                            ButtonState::default().tip(self.msg("history.pin_tip")),
+                            act(|this, _window, cx| this.pin_version(cx)),
+                            cx,
+                        )),
+                );
         }
         list = list.child(header);
         if let Some(error) = &load_error {
@@ -280,7 +309,19 @@ impl RootView {
             })
             .map(|(i, _)| i)
             .collect();
-        if load_error.is_none() && visible.is_empty() {
+        // The timeline is the versions only; a save is not a version and has no branch commit to
+        // diff against. Keeping it explicit makes the two views the same list filtered.
+        let timeline_indices: Vec<usize> = visible
+            .iter()
+            .copied()
+            .filter(|i| history.entries[*i].kind == regolith_markdown_vcs::HistoryKind::Version)
+            .collect();
+        let shown = if show_timeline {
+            &timeline_indices
+        } else {
+            &visible
+        };
+        if load_error.is_none() && shown.is_empty() {
             let text = if show_saves || history.entries.is_empty() {
                 if history.entries.is_empty() {
                     self.msg("history.empty_versions")
@@ -298,7 +339,9 @@ impl RootView {
                     .child(text),
             );
         }
-        for index in visible {
+        let now = jiff::Timestamp::now().as_second();
+        let mut last_day = String::new();
+        for (position, index) in shown.iter().copied().enumerate() {
             let entry = &history.entries[index];
             let chosen = history.selected == Some(index);
             let when = entry.time;
@@ -307,22 +350,79 @@ impl RootView {
                 regolith_markdown_vcs::HistoryKind::Version => self.msg("history.kind_version"),
                 regolith_markdown_vcs::HistoryKind::Save => self.msg("history.kind_save"),
             };
-            let when = crate::humandate::human_date_local(when);
-            let ago = crate::humandate::relative(jiff::Timestamp::now().as_second(), entry.time);
-            let entry_label = format!("{when} · {ago} · {kind}: {summary}");
-            list = list.child(
-                self.list_row(
-                    format!("history-entry-{index}"),
-                    true,
-                    chosen,
-                    act(move |this, _window, cx| this.select_history_entry(index, cx)),
-                    cx,
-                )
-                .role(Role::ListItem)
-                .aria_label(entry_label)
-                .aria_selected(chosen)
-                .child(self.row_text(when, Some(format!("{ago} · {kind} · {summary}")))),
-            );
+            // D268 §8.1: group by local day. GPUI 0.3.9 has no sticky positioning, so the day
+            // header is the first row of its group rather than a header pinned over later rows.
+            let day = crate::humandate::day_key_local(when);
+            if day != last_day {
+                list = list.child(
+                    div()
+                        .w_full()
+                        .px(px(10.))
+                        .py(px(5.))
+                        .bg(rgb(p.hover_fill))
+                        .text_size(TypeRole::Caption.size(&self.metrics))
+                        .text_color(rgb(p.muted))
+                        .child(crate::humandate::day_label_local(when)),
+                );
+                last_day = day;
+            }
+            let clock = crate::humandate::time_local(when);
+            let ago = crate::humandate::relative(now, when);
+            if show_timeline {
+                // The timeline tick: the same selection as a list row, on a vertical axis. The
+                // hover text is the notes changed between this version and the one before it.
+                let pair = timeline_key(history, &timeline_indices, position);
+                let tip = timeline_tip(history, &pair);
+                let entry_label = format!("{clock} · {ago} · {kind}: {summary}");
+                let (hover, tooltip) = self.help_tip(&format!("history-timeline-{index}"), tip, p);
+                list = list.child(
+                    self.list_row(
+                        format!("history-entry-{index}"),
+                        true,
+                        chosen,
+                        act(move |this, _window, cx| this.select_history_entry(index, cx)),
+                        cx,
+                    )
+                    .role(Role::ListItem)
+                    .aria_label(entry_label)
+                    .aria_selected(chosen)
+                    .on_hover(hover)
+                    .tooltip(tooltip)
+                    .child(
+                        div()
+                            .w(px(12.))
+                            .h_full()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .border_l_1()
+                            .border_color(rgb(p.border))
+                            .child(div().w(px(7.)).h(px(7.)).rounded_full().bg(rgb(if chosen {
+                                p.accent
+                            } else {
+                                p.border_strong
+                            }))),
+                    )
+                    .child(self.row_text(clock, Some(format!("{ago} · {summary}")))),
+                );
+            } else {
+                let when = crate::humandate::human_date_local(when);
+                let entry_label = format!("{when} · {ago} · {kind}: {summary}");
+                list = list.child(
+                    self.list_row(
+                        format!("history-entry-{index}"),
+                        true,
+                        chosen,
+                        act(move |this, _window, cx| this.select_history_entry(index, cx)),
+                        cx,
+                    )
+                    .role(Role::ListItem)
+                    .aria_label(entry_label)
+                    .aria_selected(chosen)
+                    .child(self.row_text(clock, Some(format!("{ago} · {kind} · {summary}")))),
+                );
+            }
         }
         let preview_failed = history.preview_error.is_some();
         let preview = history
@@ -389,6 +489,74 @@ impl RootView {
             },
         );
         cx.notify();
+    }
+
+    /// Switch between the grouped list and the timeline over the same versions (D268 §8.5).
+    fn toggle_history_view(&mut self, cx: &mut Context<Self>) {
+        let timeline = {
+            let Some(history) = self.history.as_mut() else {
+                return;
+            };
+            history.view = match history.view {
+                HistoryView::List => HistoryView::Timeline,
+                HistoryView::Timeline => HistoryView::List,
+            };
+            history.view == HistoryView::Timeline
+        };
+        self.log.event(
+            "history",
+            if timeline {
+                "showing the timeline"
+            } else {
+                "showing the list"
+            },
+        );
+        if timeline {
+            self.ensure_timeline_diffs();
+        }
+        cx.notify();
+    }
+
+    /// Read the notes changed between every adjacent pair of versions that is not cached yet.
+    /// `changed_between` is read-only; the result is kept by `(from, to)` so a redraw, a reload or
+    /// a return to the timeline does not spawn git again for a pair already read.
+    fn ensure_timeline_diffs(&mut self) {
+        let keys: Vec<(Option<String>, String)> = {
+            let Some(history) = self.history.as_ref() else {
+                return;
+            };
+            let versions: Vec<usize> = history
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| entry.kind == regolith_markdown_vcs::HistoryKind::Version)
+                .map(|(index, _)| index)
+                .collect();
+            (0..versions.len())
+                .map(|position| timeline_key(history, &versions, position))
+                .filter(|key| !history.diffs.contains_key(key))
+                .collect()
+        };
+        for key in keys {
+            let from = key.0.clone().map(regolith_markdown_vcs::CommitId);
+            let to = regolith_markdown_vcs::CommitId(key.1.clone());
+            let value = match self.with_session(|s| s.changed_between(from.as_ref(), &to)) {
+                Some(Ok(paths)) => Ok(paths
+                    .into_iter()
+                    .map(|path| path.as_str().to_string())
+                    .collect()),
+                Some(Err(error)) => Err(history_read_error(
+                    "read the notes changed between versions in",
+                    &error,
+                )),
+                None => {
+                    Err("The note is no longer open; changed notes are unavailable".to_string())
+                }
+            };
+            if let Some(history) = self.history.as_mut() {
+                history.diffs.insert(key, value);
+            }
+        }
     }
 
     /// Re-read the note's history after a version or a repository change (D268).
@@ -899,5 +1067,40 @@ impl RootView {
             .child(header)
             .child(list)
             .into_any_element()
+    }
+}
+
+/// The cache key of the version at `position` in `indices` (newest first): the notes its commit
+/// changed, against the next older version, or the empty tree for the oldest (D268 §8.5).
+fn timeline_key(
+    history: &HistoryState,
+    indices: &[usize],
+    position: usize,
+) -> (Option<String>, String) {
+    let to = history.entries[indices[position]].commit.0.clone();
+    let from = indices
+        .get(position + 1)
+        .map(|older| history.entries[*older].commit.0.clone());
+    (from, to)
+}
+
+/// The timeline tick's hover text: the notes changed in that version, or why they could not be read.
+fn timeline_tip(history: &HistoryState, key: &(Option<String>, String)) -> String {
+    match history.diffs.get(key) {
+        Some(Ok(paths)) if paths.is_empty() => "No notes changed".to_string(),
+        Some(Ok(paths)) => {
+            let shown: Vec<&str> = paths.iter().take(8).map(String::as_str).collect();
+            if paths.len() > shown.len() {
+                format!(
+                    "Changed: {} and {} more",
+                    shown.join(", "),
+                    paths.len() - shown.len()
+                )
+            } else {
+                format!("Changed: {}", shown.join(", "))
+            }
+        }
+        Some(Err(message)) => message.clone(),
+        None => "Changed notes are not loaded".to_string(),
     }
 }

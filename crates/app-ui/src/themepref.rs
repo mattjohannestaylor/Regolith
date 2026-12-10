@@ -108,6 +108,8 @@ pub const DEFAULT_TRASH_TTL_SECS: i64 = 30 * 24 * 3600;
 /// Version history settings (D268). Stored as `history.*`; the per-vault turn-on answer is not a
 /// setting and lives in the vault's `.regolith/history.toml`.
 pub const HISTORY_ENABLED_KEY: &str = "history.enabled";
+/// D268 §7: create a repository at the vault root (`true`, the default) or do not use git (`false`).
+pub const HISTORY_REPOSITORY_KEY: &str = "history.repository";
 pub const HISTORY_VERSIONS_KEY: &str = "history.versions";
 pub const HISTORY_SAVES_KEY: &str = "history.saves";
 pub const HISTORY_VERSION_IDLE_KEY: &str = "history.version_idle_minutes";
@@ -122,6 +124,8 @@ pub const DEFAULT_HISTORY_SAVE_COALESCE_SECONDS: u64 = 30;
 pub struct HistorySettings {
     /// Version history is on.
     pub enabled: bool,
+    /// Create a repository at the vault root (`true`) or do not use git (`false`), D268 §7.
+    pub repository: bool,
     /// Make versions.
     pub versions: bool,
     /// Take automatic saves.
@@ -136,6 +140,7 @@ impl Default for HistorySettings {
     fn default() -> Self {
         HistorySettings {
             enabled: true,
+            repository: true,
             versions: true,
             saves: true,
             version_idle_minutes: DEFAULT_HISTORY_VERSION_IDLE_MINUTES,
@@ -153,6 +158,9 @@ pub fn history_settings_in(text: &str) -> HistorySettings {
     };
     if let Some(Value::Bool(b)) = doc.get(HISTORY_ENABLED_KEY) {
         out.enabled = b;
+    }
+    if let Some(Value::Bool(b)) = doc.get(HISTORY_REPOSITORY_KEY) {
+        out.repository = b;
     }
     if let Some(Value::Bool(b)) = doc.get(HISTORY_VERSIONS_KEY) {
         out.versions = b;
@@ -206,6 +214,11 @@ pub fn history_settings() -> HistorySettings {
 
 pub fn set_history_enabled(on: bool) -> Result<(), String> {
     set_history_value(HISTORY_ENABLED_KEY, Value::Bool(on))
+}
+
+/// Write the repository choice: `true` creates one at the vault root, `false` does not use git.
+pub fn set_history_repository(create: bool) -> Result<(), String> {
+    set_history_value(HISTORY_REPOSITORY_KEY, Value::Bool(create))
 }
 
 pub fn set_history_versions(on: bool) -> Result<(), String> {
@@ -775,11 +788,16 @@ mod tests {
     fn history_settings_default_and_round_trip() {
         let defaults = HistorySettings::default();
         assert!(defaults.enabled && defaults.versions && defaults.saves);
+        assert!(
+            defaults.repository,
+            "D268 §7: create a repository by default"
+        );
         assert_eq!(defaults.version_idle_minutes, 10);
         assert_eq!(defaults.save_coalesce_seconds, 30);
-        let text = "history.enabled = false\nhistory.version_idle_minutes = 45\nhistory.save_coalesce_seconds = 120\n";
+        let text = "history.enabled = false\nhistory.repository = false\nhistory.version_idle_minutes = 45\nhistory.save_coalesce_seconds = 120\n";
         let read = history_settings_in(text);
         assert!(!read.enabled);
+        assert!(!read.repository, "Don't use git is remembered");
         assert!(read.versions && read.saves);
         assert_eq!(read.version_idle_minutes, 45);
         assert_eq!(read.save_coalesce_seconds, 120);

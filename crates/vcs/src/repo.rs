@@ -1497,6 +1497,44 @@ impl Vcs for Repo {
         Ok(Some(out.stdout))
     }
 
+    fn changed_between(
+        &self,
+        from: Option<&CommitId>,
+        to: &CommitId,
+    ) -> Result<Vec<VaultPath>, VcsError> {
+        // `--root` compares a root commit with the empty tree, so the oldest version still lists
+        // what it added. A pair is the ordinary case and never includes the commit id line.
+        let out = match from {
+            Some(from) => self.git().run(&[
+                "diff-tree",
+                "--no-commit-id",
+                "--name-only",
+                "-r",
+                "-z",
+                &from.0,
+                &to.0,
+            ])?,
+            None => self.git().run(&[
+                "diff-tree",
+                "--root",
+                "--no-commit-id",
+                "--name-only",
+                "-r",
+                "-z",
+                &to.0,
+            ])?,
+        };
+        if !out.ok {
+            return Err(failure(&out, "diff-tree"));
+        }
+        Ok(out
+            .stdout
+            .split(|b| *b == 0)
+            .filter(|s| !s.is_empty())
+            .filter_map(|s| VaultPath::new(&String::from_utf8_lossy(s)).ok())
+            .collect())
+    }
+
     fn restore_content(
         &mut self,
         commit: &CommitId,

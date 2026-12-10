@@ -336,6 +336,15 @@ pub trait Vcs {
     /// A file as it was at `commit`, `None` if it did not exist.
     fn file_at(&self, commit: &CommitId, path: &VaultPath) -> Result<Option<Vec<u8>>, VcsError>;
 
+    /// The paths that differ between two commits, read-only (`diff-tree --name-only`). `None` as
+    /// `from` means the empty tree, for the oldest version of a repository. The History pane's
+    /// timeline reads it to name the notes a version changed (D268 §8.5); it changes nothing.
+    fn changed_between(
+        &self,
+        from: Option<&CommitId>,
+        to: &CommitId,
+    ) -> Result<Vec<VaultPath>, VcsError>;
+
     /// The content to restore: takes a snapshot first (trigger `BeforeBulk("restore")`), then returns
     /// the file as it was at `commit`. The caller writes it as an ordinary undoable edit (REQ-GIT-6).
     fn restore_content(&mut self, commit: &CommitId, path: &VaultPath)

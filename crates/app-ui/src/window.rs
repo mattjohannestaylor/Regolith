@@ -96,9 +96,9 @@ use regolith_markdown_tasks::{IndexedTask, Weekday};
 use regolith_markdown_workspace::CalloutFold;
 use regolith_markdown_workspace::{
     ConflictChoice, DocumentId, EventSeq, Geometry, HistoryOptions, LaunchRequest, OpenedWindow,
-    PrimaryInstance, SaveResult, Session, SessionEvent, SessionId, SessionOptions, SplitDirection,
-    TabLayout, UnsavedChoice, VaultLayout, VersionTrigger, ViewId, WindowId, WindowLayout,
-    Workspace, WorkspaceError, WorkspaceOptions, new_workspace,
+    PrimaryInstance, RepositoryChoice, SaveResult, Session, SessionEvent, SessionId,
+    SessionOptions, SplitDirection, TabLayout, UnsavedChoice, VaultLayout, VersionTrigger, ViewId,
+    WindowId, WindowLayout, Workspace, WorkspaceError, WorkspaceOptions, new_workspace,
 };
 
 actions!(
@@ -1265,6 +1265,33 @@ impl RootView {
                     version_created = Some((*trigger, *changed));
                 }
                 SessionEvent::HistoryNotice(text) => history_notice = Some(text.clone()),
+                // D268 §9: the two maintenance lines are structured evidence, kept out of the
+                // status bar (the user already gets the "History thinned" notice).
+                SessionEvent::HistoryMaintenance {
+                    kept,
+                    dropped,
+                    protected,
+                    thin_ms,
+                    compacted,
+                    gc_ms,
+                    gc_error,
+                } => {
+                    self.log.event(
+                        "history",
+                        &format!(
+                            "thinned kept={kept} dropped={dropped} protected={protected} ms={thin_ms}"
+                        ),
+                    );
+                    if *compacted {
+                        self.log
+                            .event("history", &format!("compacted auto=true ms={gc_ms}"));
+                    } else if let Some(reason) = gc_error {
+                        self.log.event(
+                            "history",
+                            &format!("compacted auto=false ms={gc_ms} error={reason}"),
+                        );
+                    }
+                }
                 _ => {}
             }
         }
@@ -6199,6 +6226,11 @@ fn history_options() -> HistoryOptions {
     let history = crate::themepref::history_settings();
     HistoryOptions {
         enabled: history.enabled,
+        repository: if history.repository {
+            RepositoryChoice::Create
+        } else {
+            RepositoryChoice::None
+        },
         versions: history.versions,
         saves: history.saves,
         save_throttle_ms: history.save_coalesce_seconds.saturating_mul(1000),

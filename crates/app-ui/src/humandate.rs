@@ -30,6 +30,57 @@ pub fn human_date_local(unix: i64) -> String {
     human_date(unix, &TimeZone::system())
 }
 
+/// The local time of day, `21:44`, for a History row under its day header (D268 §8.1).
+pub fn time_local(unix: i64) -> String {
+    time_in(unix, &TimeZone::system())
+}
+
+fn time_in(unix: i64, zone: &TimeZone) -> String {
+    match Timestamp::from_second(unix) {
+        Ok(ts) => {
+            let dt = ts.to_zoned(zone.clone()).datetime();
+            format!("{:02}:{:02}", dt.hour(), dt.minute())
+        }
+        Err(_) => unix.to_string(),
+    }
+}
+
+/// The local calendar day as a grouping key, `2026-12-04` (D268 §8.1). Two instants with the same
+/// key share a day header.
+pub fn day_key_local(unix: i64) -> String {
+    day_key_in(unix, &TimeZone::system())
+}
+
+fn day_key_in(unix: i64, zone: &TimeZone) -> String {
+    match Timestamp::from_second(unix) {
+        Ok(ts) => {
+            let dt = ts.to_zoned(zone.clone()).datetime();
+            format!("{:04}-{:02}-{:02}", dt.year(), dt.month(), dt.day())
+        }
+        Err(_) => unix.to_string(),
+    }
+}
+
+/// The local calendar day as a header label, `4 Dec 2026` (D268 §8.1).
+pub fn day_label_local(unix: i64) -> String {
+    day_label_in(unix, &TimeZone::system())
+}
+
+fn day_label_in(unix: i64, zone: &TimeZone) -> String {
+    match Timestamp::from_second(unix) {
+        Ok(ts) => {
+            let dt = ts.to_zoned(zone.clone()).datetime();
+            format!(
+                "{} {} {}",
+                dt.day(),
+                MONTHS[(dt.month() - 1) as usize],
+                dt.year()
+            )
+        }
+        Err(_) => unix.to_string(),
+    }
+}
+
 /// How long before `now` the instant `then` was, in the largest whole unit: `just now`, `5 minutes ago`,
 /// `1 hour ago`, `3 days ago`. A time in the future reads `just now`.
 pub fn relative(now: i64, then: i64) -> String {
@@ -118,5 +169,20 @@ mod tests {
         assert_eq!(relative(now, now - 3 * 86_400), "3 days ago");
         assert_eq!(relative(now, now - 400 * 86_400), "1 year ago");
         assert_eq!(relative(now, now + 50), "just now");
+    }
+
+    /// D268 §8.1: the history groups rows by local day, and each row shows only the time of day.
+    #[test]
+    fn d268_history_day_headers_and_times() {
+        // 2026-12-04 21:44:00 UTC and 2026-12-05 00:10:00 UTC.
+        assert_eq!(time_in(1_796_420_640, &TimeZone::UTC), "21:44");
+        assert_eq!(day_key_in(1_796_420_640, &TimeZone::UTC), "2026-12-04");
+        assert_eq!(day_key_in(1_796_429_400, &TimeZone::UTC), "2026-12-05");
+        assert_eq!(day_label_in(1_796_420_640, &TimeZone::UTC), "4 Dec 2026");
+        // Two instants on the same local day share a key, however far apart in hours.
+        assert_eq!(
+            day_key_in(1_796_420_640, &TimeZone::UTC),
+            day_key_in(1_796_420_640 + 3_600, &TimeZone::UTC)
+        );
     }
 }

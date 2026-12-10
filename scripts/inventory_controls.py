@@ -114,6 +114,7 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "settings-ui-scale": ("settings-scale-ui", "ui scale 110 %"),
     # D268: the Version history section.
     "settings-history-enabled": ("settings-controls", "history enabled"),
+    "settings-history-repository": ("settings-controls", "history repository"),
     "settings-history-versions": ("settings-controls", "history flag set"),
     "settings-history-saves": ("settings-controls", "history flag set"),
     "settings-history-interval": ("settings-controls", "history interval"),
@@ -122,6 +123,7 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "history-entry": ("history", "previewed version 0"),
     "history-restore": ("history", "restored a version"),
     "history-show-saves": ("history", "showing recent saves"),
+    "history-timeline": ("history", "showing the timeline"),
     "history-pin": ("history", "pinned a version"),
     "history-enable": ("history-ask-decline", "turned version history on"),
     "history-card-enable": ("history-ask", "turned version history on"),
@@ -271,6 +273,7 @@ def _family(name: str) -> str:
         "settings-trash-ttl",
         "settings-history-interval",
         "settings-history-throttle",
+        "settings-history-repository",
         "panel-open",
     ):
         if name.startswith(family):

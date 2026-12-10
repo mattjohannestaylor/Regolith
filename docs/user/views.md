@@ -80,8 +80,11 @@ Diagrams stay vector: SVG is never rasterized for a photograph output or silentl
 
 ## Version history (`Ctrl+Alt+H`)
 Every note has a history reachable from the Note menu, the Outline right-click menu and the key
-above. It lists past versions with dates and summaries; selecting a version previews what changed
-and **Restore** replaces the note's text in one undoable step.
+above. It lists past versions grouped by day, with the time and the version's summary; selecting a
+version previews what changed and **Restore** replaces the note's text in one undoable step.
+**Show recent saves** adds the automatic saves, and **Timeline** draws the same versions on one
+vertical axis with a day band and a tick per version; hovering a tick names the notes that version
+changed. The timeline reads the repository and changes nothing.
 
 ## Trash (`Ctrl+Alt+R`)
 Deleting a note moves it to the trash instead of destroying it. The trash tab lists each item with
@@ -130,7 +133,8 @@ A popup over the note, with one page per section: Appearance, Editor, Vault, Ver
 Help. The rail on the left switches pages; Up and Down walk them; Esc, the close button or a click
 on the dimmed backdrop closes the popup. Appearance holds the one dark theme (load a token file or
 restore the built-in), the note font and the text/UI scaling; Editor the autosave interval; Vault
-its location, the log location and the trash retention; Version history its switches and timing.
+its location, the log location and the trash retention; Version history its on/off switch, the
+repository choice (Create here or Don't use git), the version and save switches and their timing.
 D213 removed the light/high-contrast switch and the per-colour controls: the app is dark only.
 Changes are written to `settings.toml` and survive a restart. The Settings menu opens the popup,
 and its Appearance row opens it on the Appearance page.

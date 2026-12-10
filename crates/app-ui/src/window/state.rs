@@ -1092,12 +1092,28 @@ pub(super) struct HistoryState {
     /// Show the automatic saves under the versions (D268). Off by default: versions are the history
     /// people read, and a save every 30 s would bury them.
     pub(super) show_saves: bool,
+    /// Which display of the same versions is shown (D268 §8.5): the grouped list or the timeline.
+    pub(super) view: HistoryView,
+    /// The notes changed between two adjacent versions, cached by `(from, to)`; `from` is `None`
+    /// for the oldest version (the empty tree). Read-only data for the timeline's hover text.
+    pub(super) diffs:
+        std::collections::BTreeMap<(Option<String>, String), Result<Vec<String>, String>>,
     /// A failed list read is not an empty history.
     pub(super) load_error: Option<String>,
     pub(super) selected: Option<usize>,
     pub(super) preview: Option<String>,
     /// A failed preview read is not a version with no text.
     pub(super) preview_error: Option<String>,
+}
+
+/// The two views of one note's versions: rows grouped by day, and the timeline over the same
+/// versions (D268 §8.5). Both read `HistoryEntry`; neither changes the repository.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HistoryView {
+    /// The default: rows grouped by day, each naming its time and summary.
+    List,
+    /// One vertical axis with a day band, a tick per version, and the changed notes on hover.
+    Timeline,
 }
 
 /// Policy refusals are reported by the session's `VcsRefused` event. The pane still makes a failed read

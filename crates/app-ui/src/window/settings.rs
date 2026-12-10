@@ -719,6 +719,8 @@ impl RootView {
             self.with_session(|s| s.history_state()),
             Some(HistoryAvailability::On)
         );
+        // §7's default is "create (after the ask)", read from `history.repository` in settings.
+        let create_here = hs.repository;
         let mut history_section = div()
             .id("settings-history")
             .flex()
@@ -750,6 +752,33 @@ impl RootView {
                     );
                     this.set_history_enabled(on, cx);
                 }),
+                cx,
+            ))
+            // D268 §7: the per-vault repository choice. "Create here" is the default until the
+            // vault has an answer; "Don't use git" records that answer and detaches this session
+            // without deleting a repository that is already there.
+            .child(
+                div()
+                    .mt(self.metrics.space(2))
+                    .text_size(self.metrics.text(2))
+                    .child(self.msg("settings.history_repository")),
+            )
+            .child(self.choice_row(
+                ("settings-history-repository", 0usize),
+                self.msg("settings.history_repository_create"),
+                create_here,
+                true,
+                Some(self.msg("settings.history_repository_tip")),
+                act(|this, _window, cx| this.create_history_repository(cx)),
+                cx,
+            ))
+            .child(self.choice_row(
+                ("settings-history-repository", 1usize),
+                self.msg("settings.history_repository_dont"),
+                !create_here,
+                true,
+                Some(self.msg("settings.history_repository_tip")),
+                act(|this, _window, cx| this.decline_history_repository(cx)),
                 cx,
             ))
             .child(self.choice_row(
@@ -906,8 +935,9 @@ impl RootView {
                 self.log.event(
                     "settings",
                     &format!(
-                        "history applied enabled={} versions={} saves={} interval={} s throttle={} s",
+                        "history applied enabled={} repository={:?} versions={} saves={} interval={} s throttle={} s",
                         options.enabled,
+                        options.repository,
                         options.versions,
                         options.saves,
                         options.version_idle_ms / 1000,
@@ -950,6 +980,50 @@ impl RootView {
                     .event("error", &format!("history.enabled not saved: {reason}"));
             }
         }
+        cx.notify();
+    }
+
+    /// Create the vault's own repository and turn version history on (D268 §7, "Create here").
+    fn create_history_repository(&mut self, cx: &mut Context<Self>) {
+        if let Err(reason) = crate::themepref::set_history_repository(true) {
+            self.status = format!("Could not save the setting: {reason}");
+            self.log
+                .event("error", &format!("history.repository not saved: {reason}"));
+            cx.notify();
+            return;
+        }
+        self.apply_history_settings(cx);
+        // `set_history_options` re-enables on an off→on change; when the repository choice changes
+        // from Don't use git to Create here while history stayed on, it does not, so ask directly.
+        if self.with_session(|s| !s.has_vcs()) == Some(true)
+            && let Some(Err(error)) = self.with_session(|s| s.enable_history())
+        {
+            self.status = format!("Version history could not be turned on: {error:?}");
+            self.log
+                .event("error", &format!("history repository failed: {error:?}"));
+            cx.notify();
+            return;
+        }
+        self.status = "Version history is on".to_string();
+        self.log.event("settings", "history repository create here");
+        self.reload_history(cx);
+        cx.notify();
+    }
+
+    /// Record "don't use git" and stop using a repository already there, without deleting it
+    /// (D268 §7).
+    fn decline_history_repository(&mut self, cx: &mut Context<Self>) {
+        if let Err(reason) = crate::themepref::set_history_repository(false) {
+            self.status = format!("Could not save the setting: {reason}");
+            self.log
+                .event("error", &format!("history.repository not saved: {reason}"));
+            cx.notify();
+            return;
+        }
+        self.apply_history_settings(cx);
+        self.status = "Version history stays off".to_string();
+        self.log
+            .event("settings", "history repository don't use git");
         cx.notify();
     }
 

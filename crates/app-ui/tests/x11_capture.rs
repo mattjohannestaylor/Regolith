@@ -1655,6 +1655,7 @@ fn note_history_lists_previews_and_restores_versions() {
     for marker in [
         "history  opened the version history",
         "history  showing recent saves",
+        "history  showing the timeline",
         "history  pinned a version",
         "history  previewed version 0",
         "history  restored a version in one undoable step",
@@ -1667,6 +1668,14 @@ fn note_history_lists_previews_and_restores_versions() {
     assert!(out.join("history-page.png").is_file());
     assert!(out.join("previewed.png").is_file());
     assert!(out.join("restored.png").is_file());
+    // D268 §8.5: the timeline is a different frame from the list, not a repainted row list.
+    assert!(out.join("timeline-drawn.png").is_file());
+    let read = |name: &str| std::fs::read(out.join(name)).expect("read the PNG");
+    assert_ne!(
+        read("timeline-drawn.png"),
+        read("restored.png"),
+        "the timeline logs its switch but the frame still shows the list"
+    );
 }
 
 /// D268: a vault with no repository shows the centred turn-on card, and its **Turn on** button
@@ -2181,6 +2190,7 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
                 "settings trash retention",
                 "settings section link Vault",
                 "history enabled",
+                "history repository",
                 "history flag set",
                 "history interval",
                 "history save throttle",

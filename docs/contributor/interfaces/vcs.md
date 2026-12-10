@@ -66,7 +66,7 @@ remote runner, so authentication remains git's own (REQ-GIT-9, REQ-OFF-1).
 ## What the tests exercise
 
 Saves leave HEAD, index and working tree unchanged; the chain is linear; thinning keeps the intended
-ones in rolling buckets and honours the per-run cap; versions, their preconditions and trailers; per-note history and `file_at`; restore; conflicts and sync
+ones in rolling buckets and honours the per-run cap; versions, their preconditions and trailers; per-note history, `file_at` and the read-only `changed_between` diff the timeline reads; restore; conflicts and sync
 against a local bare remote; warnings; git's standard error is kept for the log panel (REQ-GIT-9) and
 authentication stays git's own. The offline suite also exercises real promisor clones, marker-writing
 hooks/fsmonitor/filters, configured diff/signing programs, merge-option injection, inherited Git

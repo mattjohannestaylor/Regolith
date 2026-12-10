@@ -49,8 +49,11 @@ is not a network exception (D184).
   once and refuses to overwrite.
 - **Template folder** defaults to `.regolith/templates`; a folder at or below `.obsidian` is refused.
 - **Focus**: a blur save fires only after every window of the vault has been unfocused for 500 ms.
-- **Version history (D268)**: `SessionOptions.history` carries `enabled`, `versions`, `saves`,
-  `save_throttle_ms` (default 30 s) and `version_idle_ms` (default 10 min). `run_due_snapshots` takes
+- **Version history (D268)**: `SessionOptions.history` carries `enabled`, `repository`
+  (`RepositoryChoice::Create` or `None`, the global `history.repository` setting), `versions`, `saves`,
+  `save_throttle_ms` (default 30 s) and `version_idle_ms` (default 10 min). `RepositoryChoice::None`
+  is the explicit "don't use git" answer: detection is skipped, `enable_history` refuses to create a
+  repository, and `set_history_options` detaches an open one without deleting it. `run_due_snapshots` takes
   an automatic save when one is due and the throttle allows it; `run_due_versions` makes a version
   after `version_idle_ms` without an edit, with the timer reset by every edit (`change_serial`).
   `pin_version`, `history_state` (`On`, `Off`, `NeedsAsk`, `Declined`), `enable_history`,
