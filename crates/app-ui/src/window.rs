@@ -561,7 +561,7 @@ struct RootView {
     tags: Option<PanelState>,
     tasks: Option<PanelState>,
     bases: Option<PanelState>,
-    canvas: CanvasState,
+    canvas: Option<CanvasTab>,
     image_editor: Option<ImageEditorState>,
     ocr: OcrState,
     /// The read-only note opened through an ordinary file link (D172). The session of the current vault is
@@ -1484,6 +1484,7 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            canvas: None,
             panel: None,
             foreign: None,
             loose: None,
@@ -1509,6 +1510,7 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            canvas: None,
             panel: None,
             foreign: None,
             loose: None,
@@ -1569,13 +1571,14 @@ impl RootView {
         // The pane and the folded outline belong to the tab: the tab being shown brings its own back (REQ-WIN-5).
         let view = self.tab().view;
         let tab = self.tab_mut();
-        let (pdf, graph, history, trash, attachment, diagram, panel, foreign, collapsed) = (
+        let (pdf, graph, history, trash, attachment, diagram, canvas, panel, foreign, collapsed) = (
             tab.pdf.take(),
             tab.graph.take(),
             tab.history.take(),
             tab.trash.take(),
             tab.attachment.take(),
             tab.diagram.take(),
+            tab.canvas.take(),
             tab.panel.take(),
             tab.foreign.take(),
             std::mem::take(&mut tab.collapsed),
@@ -1586,6 +1589,7 @@ impl RootView {
         self.trash_state = trash;
         self.attachment = attachment;
         self.diagram = diagram;
+        self.canvas = canvas;
         self.put_panel(view, panel);
         self.foreign_note = foreign;
         self.collapsed = collapsed;
@@ -1659,13 +1663,14 @@ impl RootView {
         let view = self.tab().view;
         let panel = self.take_panel(view);
         let foreign = self.foreign_note.take();
-        let (pdf, graph, history, trash, attachment, diagram, collapsed) = (
+        let (pdf, graph, history, trash, attachment, diagram, canvas, collapsed) = (
             self.pdf.take(),
             self.graph.take(),
             self.history.take(),
             self.trash_state.take(),
             self.attachment.take(),
             self.diagram.take(),
+            self.canvas.take(),
             std::mem::take(&mut self.collapsed),
         );
         let tab = self.tab_mut();
@@ -1675,6 +1680,7 @@ impl RootView {
         tab.trash = trash;
         tab.attachment = attachment;
         tab.diagram = diagram;
+        tab.canvas = canvas;
         tab.panel = panel;
         tab.foreign = foreign;
         tab.collapsed = collapsed;
@@ -2014,7 +2020,19 @@ impl RootView {
                     TabView::Tags => self.msg("menu.tags"),
                     TabView::Tasks => self.msg("menu.tasks"),
                     TabView::Bases => self.msg("menu.bases"),
-                    TabView::Canvas => self.msg("menu.canvas"),
+                    TabView::Canvas => {
+                        let state = if is_active {
+                            self.canvas.as_ref()
+                        } else {
+                            tab.payload.canvas.as_ref()
+                        };
+                        // Ticket §6: a board opened from the vault is titled by its file stem, like
+                        // the other file tabs; the command's unsaved board keeps the menu's name.
+                        state
+                            .and_then(|state| state.path.as_ref())
+                            .map(|path| path.stem().to_string())
+                            .unwrap_or_else(|| self.msg("menu.canvas"))
+                    }
                     TabView::ImageEditor => self.msg("image.editor"),
                     TabView::Ocr => self.msg("ocr.title"),
                     TabView::CrossVault => self.msg("crossvault.title"),
@@ -2290,7 +2308,7 @@ impl RootView {
             tags: None,
             tasks: None,
             bases: None,
-            canvas: CanvasState::default(),
+            canvas: None,
             image_editor: None,
             foreign_note: None,
             diagram: None,
@@ -2609,6 +2627,12 @@ impl RootView {
     /// Opens a non-note file in its own attachment tab (item 4). PDFs have their own viewer; the remaining files
     /// are shown here. Images are decoded and drawn; other types offer an open-in-external-app affordance.
     fn open_attachment(&mut self, path: &VaultPath, window: &mut Window, cx: &mut Context<Self>) {
+        // Ticket §6, §17 C1: a `.canvas` board opens as a canvas tab (read-only in C1), not as a
+        // generic attachment preview.
+        if is_canvas_path(path.as_str()) {
+            self.open_canvas_file(path, window, cx);
+            return;
+        }
         if path.as_str().to_ascii_lowercase().ends_with(".pdf") {
             self.open_pdf(path, cx);
             return;
@@ -2667,6 +2691,7 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            canvas: None,
             panel: None,
             foreign: None,
             loose: None,
@@ -6405,7 +6430,13 @@ impl RootView {
             TabView::Tasks => Some(self.msg("menu.tasks")),
             TabView::Templates => Some(self.msg("menu.templates")),
             TabView::Bases => Some(self.msg("menu.bases")),
-            TabView::Canvas => Some(self.msg("menu.canvas")),
+            TabView::Canvas => Some(
+                self.canvas
+                    .as_ref()
+                    .and_then(|state| state.path.as_ref())
+                    .map(|path| path.stem().to_string())
+                    .unwrap_or_else(|| self.msg("menu.canvas")),
+            ),
             TabView::ImageEditor => Some(self.msg("image.editor")),
             TabView::Ocr => Some(self.msg("ocr.title")),
             TabView::MermaidEditor => Some(self.msg("diagram.menu_mermaid")),

@@ -5,8 +5,11 @@
 
 use super::*;
 
+use regolith_markdown_diagram_view::canvas::{CanvasDoc, CanvasNode, CanvasRect, Side};
+
 impl RootView {
-    /// Open the canvas as a first-class tab (item 12).
+    /// Open the canvas as a first-class tab (item 12). With no board open this is the unsaved board
+    /// the Canvas command has always opened; creating a `.canvas` file is C4 (ticket §6, §17).
     pub(super) fn open_canvas_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tab().view == TabView::Canvas {
             return;
@@ -26,13 +29,113 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            canvas: None,
             panel: None,
             foreign: None,
             loose: None,
             view: TabView::Canvas,
             collapsed: BTreeSet::new(),
         });
+        self.canvas = Some(CanvasTab::default());
         self.log.event("canvas", "opened the canvas");
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Open a `.canvas` board from the vault as a canvas tab (ticket §6, §17 C1). A board already
+    /// open in another tab is focused instead of stacked, like a diagram (D180 audit). A read or
+    /// parse failure logs the reason and opens nothing: a damaged file is never shown as an empty
+    /// board, which would invite a save over it.
+    pub(super) fn open_canvas_file(
+        &mut self,
+        path: &VaultPath,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The active tab's board lives on the window, so it is checked before the tab payloads.
+        let active_id = self.tabs.active().map(|tab| tab.id);
+        let existing = self
+            .tabs
+            .tabs()
+            .iter()
+            .find(|tab| {
+                tab.payload.view == TabView::Canvas
+                    && (if Some(tab.id) == active_id {
+                        self.canvas.as_ref()
+                    } else {
+                        tab.payload.canvas.as_ref()
+                    })
+                    .and_then(|state| state.path.as_deref())
+                        == Some(path.as_str())
+            })
+            .map(|tab| tab.id);
+        if let Some(id) = existing {
+            if Some(id) != active_id {
+                self.switch_tab(id, window, cx);
+            }
+            self.log
+                .event("canvas", "focused the existing canvas board");
+            return;
+        }
+        let text = match self.with_session(|session| session.read_file(path)) {
+            Some(Ok(file)) => match String::from_utf8(file.bytes) {
+                Ok(text) => text,
+                Err(error) => {
+                    self.log.event(
+                        "canvas",
+                        &format!(
+                            "could not read {}: it is not UTF-8 text ({error})",
+                            path.as_str()
+                        ),
+                    );
+                    return;
+                }
+            },
+            Some(Err(error)) => {
+                self.log.event(
+                    "canvas",
+                    &format!("could not read {}: {error:?}", path.as_str()),
+                );
+                return;
+            }
+            None => {
+                self.log
+                    .event("canvas", &format!("no vault is open for {}", path.as_str()));
+                return;
+            }
+        };
+        let doc = match CanvasDoc::parse(&text) {
+            Ok(doc) => doc,
+            Err(error) => {
+                self.log.event(
+                    "canvas",
+                    &format!("could not open {}: {error}", path.as_str()),
+                );
+                return;
+            }
+        };
+        self.stash_active_tab();
+        let editor = self.new_tab_editor(window, cx);
+        self.tabs.open(NoteTab {
+            open: None,
+            editor,
+            scroll: ScrollHandle::new(),
+            pdf: None,
+            graph: None,
+            history: None,
+            trash: None,
+            attachment: None,
+            diagram: None,
+            canvas: None,
+            panel: None,
+            foreign: None,
+            loose: None,
+            view: TabView::Canvas,
+            collapsed: BTreeSet::new(),
+        });
+        self.canvas = Some(CanvasTab::new(Some(path.clone()), doc));
+        self.log
+            .event("canvas", &format!("opened the board {}", path.as_str()));
         self.focus.focus(window, cx);
         cx.notify();
     }
@@ -102,6 +205,7 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            canvas: None,
             panel: None,
             foreign: None,
             loose: None,
@@ -963,83 +1067,117 @@ impl RootView {
         column.into_any_element()
     }
 
-    /// Add a free-positioned card at the next grid slot (item 12).
+    /// Add a free-positioned text card at the next grid slot (item 12). The card is a `text` node
+    /// in the board's document; the log line stays `added card {n}`.
     pub(super) fn canvas_add_card(&mut self, cx: &mut Context<Self>) {
-        // MENU-2 item 6: the board is one window-wide state, so a row reached from a note would
+        // MENU-2 item 6: the board belongs to the canvas tab, so a row reached from a note would
         // otherwise change a board the user cannot see.
         if !self.surface_ready(TabView::Canvas, "add card") {
             return;
         }
-        let n = self.canvas.next_id;
-        let (col, row) = ((n % 4) as f32, (n / 4) as f32);
-        self.canvas.cards.push(CanvasCard {
-            id: n,
-            x: 60.0 + col * 210.0,
-            y: 60.0 + row * 130.0,
-            text: format!("Card {}", n + 1),
-        });
-        self.canvas.next_id += 1;
-        self.canvas.selected = Some(n);
-        self.log.event("canvas", &format!("added card {}", n + 1));
+        let Some(state) = self.canvas.as_mut() else {
+            return;
+        };
+        let number = state.add_card();
+        self.log.event("canvas", &format!("added card {number}"));
         cx.notify();
     }
 
-    /// Delete the selected card and every arrow that touches it (item 12).
+    /// Delete the selected node and every edge that touches it (item 12).
     pub(super) fn canvas_delete_card(&mut self, cx: &mut Context<Self>) {
         if !self.surface_ready(TabView::Canvas, "delete card") {
             return;
         }
-        let Some(id) = self.canvas.selected else {
+        let Some(state) = self.canvas.as_mut() else {
             return;
         };
-        self.canvas.cards.retain(|c| c.id != id);
-        self.canvas.arrows.retain(|a| a.from != id && a.to != id);
-        self.canvas.selected = None;
-        if self.canvas.link_from == Some(id) {
-            self.canvas.link_from = None;
-        }
-        self.log
-            .event("canvas", &format!("deleted card {}", id + 1));
+        let Some(id) = state.delete_selected() else {
+            return;
+        };
+        self.log.event("canvas", &format!("deleted card {id}"));
         cx.notify();
     }
 
-    /// Link the first selected card to the next one selected (item 12).
+    /// Link the first selected node to the next one selected (item 12).
     pub(super) fn canvas_link(&mut self, cx: &mut Context<Self>) {
         if !self.surface_ready(TabView::Canvas, "link cards") {
             return;
         }
-        match self.canvas.link_from {
-            None => {
-                self.canvas.link_from = self.canvas.selected;
-                if self.canvas.link_from.is_some() {
-                    self.log.event("canvas", "link started");
-                }
-            }
-            Some(from) => {
-                if let Some(to) = self.canvas.selected
-                    && from != to
-                    && !self
-                        .canvas
-                        .arrows
-                        .iter()
-                        .any(|a| a.from == from && a.to == to)
-                {
-                    self.canvas.arrows.push(CanvasArrow { from, to });
-                    self.log.event("canvas", "arrow added");
-                }
-                self.canvas.link_from = None;
-            }
+        let Some(state) = self.canvas.as_mut() else {
+            return;
+        };
+        match state.link() {
+            CanvasLink::Started => self.log.event("canvas", "link started"),
+            CanvasLink::Added => self.log.event("canvas", "arrow added"),
+            CanvasLink::Ignored => {}
         }
         cx.notify();
     }
 
-    /// The canvas view: draggable cards and the arrows between them (item 12).
+    /// The canvas view: the board's nodes and the edges between them (item 12). C1 draws a `.canvas`
+    /// document read-only; dragging a text card is the only edit. Pan, zoom and the other node kinds'
+    /// editing are later phases (ticket §17).
     pub(super) fn canvas_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        let cards: Vec<CanvasCard> = self.canvas.cards.clone();
-        let arrows = self.canvas.arrows.clone();
-        let selected = self.canvas.selected;
-        let linking = self.canvas.link_from.is_some();
+        let Some(state) = self.canvas.as_ref() else {
+            return div()
+                .flex_1()
+                .p_6()
+                .child("No canvas is open.")
+                .into_any_element();
+        };
+        // A damaged board is a readable message, never a panic and never a silently empty board.
+        if let Some(error) = state.error.as_ref() {
+            return div()
+                .flex_1()
+                .p_6()
+                .child(format!("This board cannot be shown: {error}"))
+                .into_any_element();
+        }
+        let nodes = state.doc.nodes.clone();
+        let edges = state.doc.edges.clone();
+        let selected = state.selected.clone();
+        let link_from = state.link_from.clone();
+        let linking = link_from.is_some();
+        // C1 has no pan or zoom: a board saved with negative coordinates is shifted just enough to
+        // keep its cards on screen. C2 replaces this with the real viewport.
+        let shift = |value: i64| if value < 24 { (24 - value) as f32 } else { 0.0 };
+        let mut min_x = i64::MAX;
+        let mut min_y = i64::MAX;
+        for rect in nodes.iter().filter_map(CanvasNode::rect) {
+            min_x = min_x.min(rect.x);
+            min_y = min_y.min(rect.y);
+        }
+        let (offset_x, offset_y) = if min_x == i64::MAX {
+            (0.0, 0.0)
+        } else {
+            (shift(min_x), shift(min_y))
+        };
+        // An edge ends where its node's side says, or at the node's centre when no side is named.
+        let endpoint = |node_id: &str, side: Option<&Side>| -> Option<(f32, f32)> {
+            let rect = nodes
+                .iter()
+                .find(|node| node.id() == node_id)
+                .and_then(CanvasNode::rect)?;
+            let x = rect.x as f32 + offset_x;
+            let y = rect.y as f32 + offset_y;
+            let (w, h) = (rect.width as f32, rect.height as f32);
+            Some(match side {
+                Some(Side::Top) => (x + w / 2.0, y),
+                Some(Side::Right) => (x + w, y + h / 2.0),
+                Some(Side::Bottom) => (x + w / 2.0, y + h),
+                Some(Side::Left) => (x, y + h / 2.0),
+                _ => (x + w / 2.0, y + h / 2.0),
+            })
+        };
+        let lines: Vec<(f32, f32, f32, f32)> = edges
+            .iter()
+            .filter_map(|edge| {
+                let (x1, y1) = endpoint(&edge.from_node, edge.from_side.as_ref())?;
+                let (x2, y2) = endpoint(&edge.to_node, edge.to_side.as_ref())?;
+                Some((x1, y1, x2, y2))
+            })
+            .collect();
         let mut board = div()
             .id("canvas-board")
             .relative()
@@ -1048,19 +1186,17 @@ impl RootView {
             .overflow_hidden()
             .bg(rgb(p.background))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _window, cx| {
-                if let Some((id, sx, sy, cx0, cy0)) = this.canvas.drag {
-                    let (x, y) = window_point(ev.position);
-                    if let Some(card) = this.canvas.cards.iter_mut().find(|c| c.id == id) {
-                        card.x = cx0 + x - sx;
-                        card.y = cy0 + y - sy;
-                        cx.notify();
-                    }
+                let pointer = window_point(ev.position);
+                if let Some(state) = this.canvas.as_mut()
+                    && state.drag_to(pointer)
+                {
+                    cx.notify();
                 }
             }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _window, cx| {
-                    if this.canvas.drag.take().is_some() {
+                    if this.canvas.as_mut().is_some_and(CanvasTab::finish_drag) {
                         this.log.event("canvas", "card moved");
                         cx.notify();
                     }
@@ -1103,7 +1239,7 @@ impl RootView {
             .absolute()
             .size_full(),
         );
-        if cards.is_empty() {
+        if nodes.is_empty() {
             board = board.child(
                 div()
                     .absolute()
@@ -1116,15 +1252,7 @@ impl RootView {
                     .child(self.msg("canvas.empty_hint")),
             );
         }
-        // Arrows first, so cards paint above their ends.
-        let lines: Vec<(f32, f32, f32, f32)> = arrows
-            .iter()
-            .filter_map(|a| {
-                let from = cards.iter().find(|c| c.id == a.from)?;
-                let to = cards.iter().find(|c| c.id == a.to)?;
-                Some((from.x + 75.0, from.y + 35.0, to.x + 75.0, to.y + 35.0))
-            })
-            .collect();
+        // Edges first, so cards paint above their ends.
         if !lines.is_empty() {
             board = board.child(
                 canvas(
@@ -1144,42 +1272,139 @@ impl RootView {
                 .size_full(),
             );
         }
-        for card in &cards {
-            let chosen = selected == Some(card.id);
-            let linking_source = self.canvas.link_from == Some(card.id);
-            let (x, y, id) = (card.x, card.y, card.id);
-            let text = card.text.clone();
+        // Array order is z-order: the first node is the bottom-most, which puts a group behind the
+        // cards it holds without a second pass.
+        for (index, node) in nodes.iter().enumerate() {
+            if let CanvasNode::Unknown(value) = node {
+                let number = |key: &str, fallback: i64| {
+                    value
+                        .get(key)
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v.round() as i64)
+                        .unwrap_or(fallback)
+                };
+                let rect = CanvasRect::new(
+                    number("x", 0),
+                    number("y", 0),
+                    number("width", CANVAS_CARD_WIDTH),
+                    number("height", CANVAS_CARD_HEIGHT),
+                );
+                let kind = value
+                    .get("type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("unknown");
+                let id = node.id();
+                let label = if id.is_empty() {
+                    format!("Unknown {kind} node")
+                } else {
+                    format!("Unknown {kind} node {id}")
+                };
+                // A neutral placeholder kept on save: it is never turned into editable data.
+                board = board.child(
+                    div()
+                        .absolute()
+                        .left(px(rect.x as f32 + offset_x))
+                        .top(px(rect.y as f32 + offset_y))
+                        .w(px(rect.width.max(60) as f32))
+                        .h(px(rect.height.max(30) as f32))
+                        .p_2()
+                        .border_1()
+                        .border_color(rgb(p.border_subtle))
+                        .bg(rgb(p.surface))
+                        .text_size(TypeRole::Caption.size(&self.metrics))
+                        .text_color(rgb(p.muted))
+                        .overflow_hidden()
+                        .child(label),
+                );
+                continue;
+            }
+            let Some(rect) = node.rect() else {
+                continue;
+            };
+            let id = node.id().to_string();
+            let chosen = selected.as_deref() == Some(id.as_str());
+            let source = link_from.as_deref() == Some(id.as_str());
+            let (label, is_group, drag_ok) = match node {
+                CanvasNode::Text(card) => (
+                    if card.text.trim().is_empty() {
+                        "(empty card)".to_string()
+                    } else {
+                        card.text.clone()
+                    },
+                    false,
+                    true,
+                ),
+                CanvasNode::File(card) => (
+                    card.file
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(card.file.as_str())
+                        .to_string(),
+                    false,
+                    false,
+                ),
+                CanvasNode::Link(card) => (card.url.clone(), false, false),
+                CanvasNode::Group(card) => (
+                    card.label.clone().unwrap_or_else(|| "Group".to_string()),
+                    true,
+                    false,
+                ),
+                // Unknown nodes were drawn above.
+                CanvasNode::Unknown(_) => continue,
+            };
+            let border = if source {
+                0x00aa00
+            } else if chosen {
+                p.accent
+            } else if is_group {
+                p.border_subtle
+            } else {
+                p.border
+            };
+            let press_id = id;
+            // The element id is the node's draw index, not its document id: the inventory gate
+            // reads this family (`canvas-card`) and the press carries the document id below.
             board = board.child(
                 div()
-                    .id(("canvas-card", id))
+                    .id(("canvas-card", index))
                     .absolute()
-                    .left(px(x))
-                    .top(px(y))
-                    .w(px(150.))
-                    .h(px(70.))
+                    .left(px(rect.x as f32 + offset_x))
+                    .top(px(rect.y as f32 + offset_y))
+                    .w(px(rect.width.max(24) as f32))
+                    .h(px(rect.height.max(18) as f32))
                     .p_2()
                     .border_2()
-                    .border_color(rgb(if linking_source {
-                        0x00aa00
-                    } else if chosen {
-                        p.accent
+                    .border_color(rgb(border))
+                    .bg(rgb(if is_group {
+                        mix(p.background, p.surface, 0.5)
                     } else {
-                        p.border
+                        p.surface
                     }))
-                    .bg(rgb(p.surface))
+                    .text_size(if is_group {
+                        TypeRole::Caption.size(&self.metrics)
+                    } else {
+                        self.metrics.text(1)
+                    })
+                    .text_color(rgb(if is_group { p.muted } else { p.text }))
+                    .when(is_group, |card| card.flex().items_start().justify_start())
+                    .overflow_hidden()
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
                             // The board's double-click-to-add is for empty space only.
                             cx.stop_propagation();
-                            let (px_, py) = window_point(ev.position);
-                            this.canvas.selected = Some(id);
-                            this.canvas.drag = Some((id, px_, py, x, y));
+                            let pointer = window_point(ev.position);
+                            if let Some(state) = this.canvas.as_mut() {
+                                state.selected = Some(press_id.clone());
+                                if drag_ok {
+                                    state.begin_drag(&press_id, pointer);
+                                }
+                            }
                             cx.notify();
                         }),
                     )
-                    .child(text),
+                    .child(label),
             );
         }
         div()
@@ -1222,7 +1447,7 @@ impl RootView {
                         Content::Label(self.msg("canvas.delete_card")),
                         Variant::Danger,
                         Size::Md,
-                        ButtonState::disabled(self.canvas.selected.is_none()),
+                        ButtonState::disabled(selected.is_none()),
                         act(|this, _window, cx| this.canvas_delete_card(cx)),
                         cx,
                     )),

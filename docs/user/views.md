@@ -126,10 +126,7 @@ and `ocr.recognition_model`, or set `REGOLITH_OCR_DET` / `REGOLITH_OCR_REC`. Wit
 explains what to set.
 
 ## Canvas (`Ctrl+Alt+Shift+C`)
-A whiteboard tab with free-positioned cards. **Add card** places a card in the next grid slot; drag a card to move
-it. Select a card and click **Link**, then select the target card and click **Link** again to draw an arrow.
-**Delete card** removes the selected card and its arrows. The board is kept while the tab is open and writes no
-notes.
+A `.canvas` file (JSON Canvas 1.0) clicked in the file tree opens as a canvas tab titled by its file stem, showing the board's text cards, file cards, link cards and groups plus the connections between them, read-only for now: pan, zoom, editing, saving and creating a board file are later phases, so nothing is written back and the tab has no unsaved marker. **Canvas** in the View menu (or `Ctrl+Alt+Shift+C`) still opens an unsaved whiteboard tab: **Add card** places a text card in the next grid slot, dragging a card moves it, **Link** connects the selected card to the next one selected, and **Delete card** removes the selected card and its arrows.
 
 ## Settings (`Ctrl+Alt+S`)
 A popup over the note, with one page per section: Appearance, Editor, Vault, Version history and

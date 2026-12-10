@@ -6,6 +6,10 @@
 
 use super::*;
 
+use regolith_markdown_diagram_view::canvas::{
+    CanvasDoc, CanvasEdge, CanvasNode, CanvasRect, NodeFrame, TextNode,
+};
+
 /// A starter scene so the Excalidraw tab has something to draw before the user opens a file (D161, D165).
 /// A starter scene built with the real editor's own model and serializer (D161). A hand-written
 /// minimal JSON object is rejected by the crate's strict `.excalidraw` reader, so the example is
@@ -1021,33 +1025,206 @@ pub(super) struct ImageEditorState {
     pub(super) text_color: ImagePixel,
 }
 
-/// One card on the canvas: a free-positioned note with stable links (item 12).
-#[derive(Clone, Debug)]
-pub(super) struct CanvasCard {
-    pub(super) id: u64,
-    pub(super) x: f32,
-    pub(super) y: f32,
-    pub(super) text: String,
+/// The default size of a card the board creates, in board pixels.
+pub(super) const CANVAS_CARD_WIDTH: i64 = 150;
+pub(super) const CANVAS_CARD_HEIGHT: i64 = 70;
+/// The text a new text card starts with.
+pub(super) const CANVAS_NEW_CARD_TEXT: &str = "New card";
+
+/// Whether a vault path is a JSON Canvas board: the `.canvas` extension, compared case-insensitively
+/// because a board renamed to `.CANVAS` is still a board. The tree's click and `open_attachment`
+/// route through this one test, so the two cannot disagree.
+pub(super) fn is_canvas_path(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".canvas")
 }
 
-/// An arrow between two canvas cards (item 12).
-#[derive(Clone, Copy, Debug)]
-pub(super) struct CanvasArrow {
-    pub(super) from: u64,
-    pub(super) to: u64,
-}
-
-/// The state of the canvas tab (item 12). Cards and arrows are kept in memory; no note is written.
-#[derive(Default)]
-pub(super) struct CanvasState {
-    pub(super) cards: Vec<CanvasCard>,
-    pub(super) arrows: Vec<CanvasArrow>,
+/// A board opened in one tab (ticket §12, Q2 a): the `.canvas` file it came from and its parsed
+/// document, so two boards open at once behave like two notes. The active tab's state lives on
+/// `RootView::canvas` and moves back into the tab's `canvas` field when another tab is shown, as
+/// the PDF and diagram panes already do.
+#[derive(Clone, Debug, Default)]
+pub(super) struct CanvasTab {
+    /// The file the board was read from; `None` for the unsaved board the Canvas command opens.
+    pub(super) path: Option<VaultPath>,
+    /// The board's nodes (array order is z-order) and edges, as the file holds them.
+    pub(super) doc: CanvasDoc,
+    /// The highest card number handed out, so a new card's id and its log line stay monotonic even
+    /// after a card is deleted.
     pub(super) next_id: u64,
-    pub(super) selected: Option<u64>,
-    /// The first card of a pending link, set by the Link button.
-    pub(super) link_from: Option<u64>,
-    /// The card being dragged, the pointer's start position and the card's start position (all window pixels).
-    pub(super) drag: Option<(u64, f32, f32, f32, f32)>,
+    /// The selected node's id, if any.
+    pub(super) selected: Option<String>,
+    /// The first node of a pending link, set by the Link button.
+    pub(super) link_from: Option<String>,
+    /// The node being dragged and where the drag began.
+    pub(super) drag: Option<CanvasDrag>,
+    /// Why the board cannot be shown, drawn in the pane instead of cards. A file that fails to read
+    /// or parse is refused before a tab opens; this keeps a damaged state a message, never a panic.
+    pub(super) error: Option<String>,
+}
+
+/// The node being dragged: the pointer's position and the node's frame position when the press began.
+#[derive(Clone, Debug)]
+pub(super) struct CanvasDrag {
+    /// The node being moved.
+    pub(super) id: String,
+    /// The pointer when the drag began, in window pixels.
+    pub(super) pointer: (f32, f32),
+    /// The node's top-left when the drag began, in board pixels.
+    pub(super) origin: (i64, i64),
+}
+
+/// What the Connect button did, so the caller logs the same line the old board did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CanvasLink {
+    /// The first node of a link was remembered.
+    Started,
+    /// An edge was added between two nodes.
+    Added,
+    /// Nothing to do: no node was selected, or that pair is already joined.
+    Ignored,
+}
+
+impl CanvasTab {
+    /// A board read from `path`, or the unsaved board when `path` is `None`.
+    pub(super) fn new(path: Option<VaultPath>, doc: CanvasDoc) -> CanvasTab {
+        CanvasTab {
+            path,
+            doc,
+            ..CanvasTab::default()
+        }
+    }
+
+    /// The frame of the node with this id, in board pixels. An unknown node has no interpreted frame.
+    pub(super) fn rect_of(&self, id: &str) -> Option<CanvasRect> {
+        self.doc
+            .nodes
+            .iter()
+            .find(|node| node.id() == id)
+            .and_then(CanvasNode::rect)
+    }
+
+    /// The next card number whose id is not already on the board.
+    fn free_card_number(&self, mut number: u64) -> (u64, String) {
+        loop {
+            let id = format!("card-{number}");
+            if self.doc.nodes.iter().all(|node| node.id() != id.as_str()) {
+                return (number, id);
+            }
+            number += 1;
+        }
+    }
+
+    /// Add a text card in the next grid slot (item 12). Returns the card's number for the log line,
+    /// which stays `added card {n}` with `n` counting from 1 as the old board's did.
+    pub(super) fn add_card(&mut self) -> u64 {
+        let (number, id) = self.free_card_number(self.next_id + 1);
+        self.next_id = number;
+        let (column, row) = (((number - 1) % 4) as i64, ((number - 1) / 4) as i64);
+        let frame = NodeFrame::new(
+            id.clone(),
+            CanvasRect::new(
+                60 + column * 210,
+                60 + row * 130,
+                CANVAS_CARD_WIDTH,
+                CANVAS_CARD_HEIGHT,
+            ),
+        );
+        self.doc
+            .nodes
+            .push(CanvasNode::Text(TextNode::new(frame, CANVAS_NEW_CARD_TEXT)));
+        self.selected = Some(id);
+        number
+    }
+
+    /// Delete the selected node and every edge that touches it (item 12). Returns the deleted id.
+    pub(super) fn delete_selected(&mut self) -> Option<String> {
+        let id = self.selected.take()?;
+        self.doc.nodes.retain(|node| node.id() != id.as_str());
+        self.doc
+            .edges
+            .retain(|edge| edge.from_node != id && edge.to_node != id);
+        if self.link_from.as_deref() == Some(id.as_str()) {
+            self.link_from = None;
+        }
+        Some(id)
+    }
+
+    /// The Link button: remember the selected node, or join it to the next selected one (item 12).
+    pub(super) fn link(&mut self) -> CanvasLink {
+        let Some(from) = self.link_from.take() else {
+            self.link_from = self.selected.clone();
+            return if self.link_from.is_some() {
+                CanvasLink::Started
+            } else {
+                CanvasLink::Ignored
+            };
+        };
+        let Some(to) = self.selected.clone() else {
+            return CanvasLink::Ignored;
+        };
+        if from == to
+            || self
+                .doc
+                .edges
+                .iter()
+                .any(|edge| edge.from_node == from && edge.to_node == to)
+        {
+            return CanvasLink::Ignored;
+        }
+        let mut number = self.doc.edges.len() + 1;
+        while self
+            .doc
+            .edges
+            .iter()
+            .any(|edge| edge.id == format!("edge-{number}"))
+        {
+            number += 1;
+        }
+        self.doc
+            .edges
+            .push(CanvasEdge::new(format!("edge-{number}"), from, to));
+        CanvasLink::Added
+    }
+
+    /// Start dragging `id` from the pointer, in window pixels. A node that is not on the board, or
+    /// an unknown node with no frame, cannot be dragged.
+    pub(super) fn begin_drag(&mut self, id: &str, pointer: (f32, f32)) {
+        let Some(rect) = self.rect_of(id) else {
+            return;
+        };
+        self.drag = Some(CanvasDrag {
+            id: id.to_string(),
+            pointer,
+            origin: (rect.x, rect.y),
+        });
+    }
+
+    /// Move the dragged text card with the pointer. `false` when no card is being dragged.
+    pub(super) fn drag_to(&mut self, pointer: (f32, f32)) -> bool {
+        let Some(drag) = self.drag.as_ref() else {
+            return false;
+        };
+        let (id, origin, start) = (drag.id.clone(), drag.origin, drag.pointer);
+        let x = origin.0 + (pointer.0 - start.0).round() as i64;
+        let y = origin.1 + (pointer.1 - start.1).round() as i64;
+        // C1 moves text cards only; resizing and the other node kinds are later phases.
+        let Some(CanvasNode::Text(card)) = self
+            .doc
+            .nodes
+            .iter_mut()
+            .find(|node| node.id() == id.as_str())
+        else {
+            return false;
+        };
+        card.frame.x = x;
+        card.frame.y = y;
+        true
+    }
+
+    /// End a drag; `true` when one was in progress, which is what logs `card moved`.
+    pub(super) fn finish_drag(&mut self) -> bool {
+        self.drag.take().is_some()
+    }
 }
 
 /// A frontmatter value as a single line for the Bases table (item 13).
@@ -1259,6 +1436,9 @@ pub(super) struct NoteTab {
     pub(super) attachment: Option<AttachmentState>,
     /// This tab's diagram document, while another tab is active (D151, D163, D164).
     pub(super) diagram: Option<crate::diagramtab::DiagramState>,
+    /// This tab's canvas board, while another tab is active (ticket §12, Q2 a). The active tab's is
+    /// `RootView::canvas`, so two boards open at once behave like two notes.
+    pub(super) canvas: Option<CanvasTab>,
     /// This tab's navigation-panel rows, while another tab is active (items 21/22/25).
     pub(super) panel: Option<PanelState>,
     /// This tab's read-only cross-vault note, while another tab is active (D172, D180 audit).
@@ -1478,4 +1658,78 @@ pub(super) fn load_block_settings(root: &std::path::Path, log: &AppLog) -> (Dura
 /// A window point as plain pixels.
 pub(super) fn window_point(p: gpui::Point<gpui::Pixels>) -> (f32, f32) {
     (f32::from(p.x), f32::from(p.y))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use regolith_markdown_diagram_view::canvas::CanvasDoc;
+    use regolith_markdown_vault_core::VaultPath;
+
+    fn board(source: &str) -> CanvasTab {
+        CanvasTab::new(
+            Some(VaultPath::new("boards/Plan.canvas").expect("a vault path")),
+            CanvasDoc::parse(source).expect("the fixture board reads"),
+        )
+    }
+
+    /// C1: a `.canvas` file opens one board per tab, the pane draws the document's own frames, and
+    /// the board's edits act on those nodes and ids, not on an index into a window-wide list.
+    #[test]
+    fn req_canvas_1_a_board_opens_per_tab_and_draws_its_nodes() {
+        let mut first = board(
+            r#"{
+              "nodes": [
+                {"id":"a","type":"text","x":0,"y":0,"width":150,"height":70,"text":"one"},
+                {"id":"b","type":"text","x":200,"y":0,"width":150,"height":70,"text":"two"}
+              ],
+              "edges": [{"id":"e","fromNode":"a","toNode":"b","toEnd":"arrow"}]
+            }"#,
+        );
+        let second = board(
+            r#"{"nodes":[{"id":"a","type":"text","x":0,"y":0,"width":150,"height":70,"text":"other"}]}"#,
+        );
+
+        // Two tabs hold two independent boards.
+        let added = first.add_card();
+        assert_eq!(first.doc.nodes.len(), 3);
+        assert_eq!(
+            second.doc.nodes.len(),
+            1,
+            "a card added to one board must stay off the other"
+        );
+        assert_eq!(added, 1, "the log line still counts from 1");
+
+        // Node ids stay unique after adding cards, even when the file already used `card-1`.
+        first.add_card();
+        let mut ids: Vec<&str> = first.doc.nodes.iter().map(CanvasNode::id).collect();
+        let total = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), total, "every node id is unique: {ids:?}");
+
+        // Deleting a node removes it and the edges that touch it.
+        first.selected = Some("a".to_string());
+        assert_eq!(first.delete_selected().as_deref(), Some("a"));
+        assert!(first.doc.nodes.iter().all(|node| node.id() != "a"));
+        assert!(
+            first
+                .doc
+                .edges
+                .iter()
+                .all(|edge| edge.from_node != "a" && edge.to_node != "a"),
+            "the deleted node's edge went with it"
+        );
+
+        // The pane reads the document's board-pixel frames, not window pixels of its own.
+        let rect = first.rect_of("b").expect("the remaining card has a frame");
+        assert_eq!((rect.x, rect.y, rect.width, rect.height), (200, 0, 150, 70));
+
+        // A `.canvas` path routes through the same extension test `open_attachment` uses.
+        assert!(is_canvas_path("boards/Plan.canvas"));
+        assert!(is_canvas_path("BOARDS/PLAN.CANVAS"));
+        assert!(!is_canvas_path("boards/Plan.md"));
+        assert!(!is_canvas_path("boards/Plan.canvas.md"));
+        assert!(!is_canvas_path("boards/canvas"));
+    }
 }

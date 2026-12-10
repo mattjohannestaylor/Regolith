@@ -41,6 +41,7 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            canvas: None,
             panel: None,
             foreign: None,
             loose: None,
