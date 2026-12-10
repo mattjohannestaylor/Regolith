@@ -735,7 +735,10 @@ impl RootView {
     /// tab's note editor. The bool says which, so a caller can keep the
     /// session-facing follow-ups (push edits, outline refresh, autosave) on the
     /// note path only — a card editor has no session document behind it, and its
-    /// text is committed to the card when the editor closes.
+    /// text is committed to the card when the editor closes. §4.8 (owner,
+    /// 2026-12-10): when the bool is false on a canvas tab no card is open, and
+    /// the three splice helpers refuse rather than edit the tab's dormant note
+    /// editor invisibly.
     fn format_target(&self) -> (Entity<EditorState>, bool) {
         if self.tab().view == TabView::Canvas
             && let Some(editing) = self
@@ -4570,6 +4573,10 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         let (editor, is_card) = self.format_target();
+        // §4.8: no card open on a canvas tab — never edit the dormant note editor.
+        if !is_card && self.tab().view == TabView::Canvas {
+            return;
+        }
         let changed = editor.update(cx, |editor, cx| {
             let (a, b) = editor.selection();
             let len = editor.text().len();
@@ -4615,6 +4622,10 @@ impl RootView {
     /// (see `format_target`). On a note the session sees one ordinary edit (REQ-WIN-1).
     fn insert_editor_text(&mut self, text: &str, cx: &mut Context<Self>) {
         let (editor, is_card) = self.format_target();
+        // §4.8: no card open on a canvas tab — never edit the dormant note editor.
+        if !is_card && self.tab().view == TabView::Canvas {
+            return;
+        }
         let changed = editor.update(cx, |editor, cx| {
             if editor.is_read_only() {
                 return false;
@@ -4644,6 +4655,10 @@ impl RootView {
     /// (underline, item 2; see `format_target`).
     fn format_selection_pair(&mut self, before: &str, after: &str, cx: &mut Context<Self>) {
         let (editor, is_card) = self.format_target();
+        // §4.8: no card open on a canvas tab — never edit the dormant note editor.
+        if !is_card && self.tab().view == TabView::Canvas {
+            return;
+        }
         let changed = editor.update(cx, |editor, cx| {
             if editor.is_read_only() {
                 return false;
