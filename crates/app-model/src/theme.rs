@@ -360,9 +360,9 @@ mod tests {
             let mut t = builtin().into_iter().next().expect("the shipped theme");
             t.type_scale[4] = bad;
             assert!(
-                validate(&t)
-                    .iter()
-                    .any(|p| matches!(p, ThemeProblem::BadScale(name) if name.as_str() == "type_scale")),
+                validate(&t).iter().any(
+                    |p| matches!(p, ThemeProblem::BadScale(name) if name.as_str() == "type_scale")
+                ),
                 "type_scale ending in {bad} must not validate"
             );
         }
