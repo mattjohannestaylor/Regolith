@@ -38,7 +38,7 @@ fn tiny_pdf() -> Vec<u8> {
 }
 
 #[test]
-fn a_page_opens_reports_its_size_and_renders_at_the_requested_zoom() {
+fn req_pdf_9_a_page_opens_reports_its_size_and_renders_at_the_requested_zoom() {
     let doc = HayroBackend.open(&tiny_pdf(), None).expect("opens");
     assert_eq!(doc.page_count(), 1);
     assert_eq!(doc.page_size(0), Some((200.0, 100.0)));
@@ -54,7 +54,7 @@ fn a_page_opens_reports_its_size_and_renders_at_the_requested_zoom() {
 }
 
 #[test]
-fn damaged_input_and_bad_requests_are_clear_errors() {
+fn req_pdf_10_damaged_input_and_bad_requests_are_clear_errors() {
     assert!(matches!(
         HayroBackend.open(b"not a pdf", None),
         Err(PdfError::Damaged(_))

@@ -10,7 +10,7 @@
 7. A new dependency needs a license check and a reason recorded in CHANGELOG.md.
 8. If reality contradicts the spec, stop and record a decision before continuing.
 10. Run the Rust commands and checks locally and report their real output (D54 revoked 2026-11-22).
-11. Acceptance tests are named `req_<area>_<n>_<what>` in `crates/<crate>/tests/`. Never `#[ignore]` or weaken one; if one looks wrong, use your brain, THEN ask the owner if necessary.
+11. Acceptance tests are named `req_<area>_<n>_<what>` in `crates/<crate>/tests/`. The harness, screenshot, bench and corpus suites are exempt and keep descriptive names: `crates/app-ui/tests/x11_capture.rs` and `wayland_capture.rs` (they drive the real window and assert on its log), `crates/app-ui/tests/screenshots.rs` (golden captures), `crates/app-ui/tests/gui_bench.rs` and any `*_bench` file, and the corpus runners (`crates/pdf-core/tests/hayro_corpus.rs` and `pdfium_corpus.rs`, `crates/render-diagrams/tests/mermaid_corpus.rs`, and the OCR corpus test in `crates/media/tests/acceptance.rs`); unit tests inside `src/` are likewise outside this rule, which covers the `tests/` acceptance suites. Never `#[ignore]` or weaken one; if one looks wrong, use your brain, THEN ask the owner if necessary.
 12. Temporary files go in `/workspace/tmp`, never `/tmp`. This is a Podman VM: `/workspace` is the only folder shared with the owner's machine, so scratch scripts, downloaded tools and throwaway outputs must be placed in `/workspace/tmp` (create it if needed) where the owner can inspect them.
 
 ## Agents

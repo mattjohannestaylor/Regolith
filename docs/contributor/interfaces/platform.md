@@ -7,8 +7,10 @@ Windows IPC source assertion in `crates/workspace/tests/acceptance.rs`.
 ## What it is
 
 A small GPL-3.0-or-later crate for the narrow operating-system checks required by the offline policy.
-It has no Regolith dependencies. Existing crates keep `forbid(unsafe_code)`; the Windows FFI is isolated
-here behind safe functions and RAII guards for descriptors and token handles.
+It has no Regolith dependencies. Every product crate forbids `unsafe_code` at its crate root, so the
+Windows FFI is isolated here behind safe functions and RAII guards for descriptors and token handles.
+The one exception is `xtask`, a build tool rather than a product crate: its signal-handling FFI in
+`crates/xtask/src/main.rs` is audited `unsafe` behind safe wrappers.
 
 - `path_is_local` rejects UNC and NT device spellings on every platform. On Windows it also rejects
   mapped/unknown drives and every existing reparse-point component before a caller reads the target.

@@ -6,6 +6,3 @@ rust-version.workspace = true
 license = "GPL-3.0-or-later"
 description = "Command registry, keymaps, settings, theme tokens, i18n catalogs, event bus"
 publish = false
-
-[dev-dependencies]
-regolith-markdown-testkit = { path = "../testkit" }

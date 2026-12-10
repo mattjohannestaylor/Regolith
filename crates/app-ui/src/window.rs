@@ -1319,6 +1319,12 @@ impl RootView {
                         );
                     }
                 }
+                // A swallowed background failure (F7): log evidence only, kept out of the status
+                // bar like the maintenance lines above.
+                SessionEvent::OperationFailed { operation, message } => {
+                    self.log
+                        .event("error", &format!("{operation} failed: {message}"));
+                }
                 _ => {}
             }
         }

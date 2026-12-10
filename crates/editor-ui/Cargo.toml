@@ -22,6 +22,3 @@ regolith-markdown-editor-engine = { path = "../editor-engine", optional = true }
 [features]
 default = []
 window = ["dep:gpui", "dep:regolith-markdown-editor-engine"]
-
-[dev-dependencies]
-regolith-markdown-testkit = { path = "../testkit" }

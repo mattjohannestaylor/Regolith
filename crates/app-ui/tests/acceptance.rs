@@ -1447,7 +1447,7 @@ fn req_set_4_the_window_uses_only_messages_the_catalog_has() {
 // ---- the application's own log: one file per run -------------------------------------------------------
 
 #[test]
-fn app_log_writes_one_flushed_line_per_event_in_a_logs_folder() {
+fn req_log_1_writes_one_flushed_line_per_event_in_a_logs_folder() {
     use regolith_markdown_app_ui::AppLog;
     let dir = TempDir::new("applog").expect("tempdir");
     let logs = dir.path().join("deep").join("logs");
@@ -1482,7 +1482,7 @@ fn app_log_writes_one_flushed_line_per_event_in_a_logs_folder() {
 }
 
 #[test]
-fn app_log_keeps_the_newest_runs_and_never_overwrites_a_file() {
+fn req_log_2_keeps_the_newest_runs_and_never_overwrites_a_file() {
     use regolith_markdown_app_ui::{AppLog, KEEP_RUNS};
     let dir = TempDir::new("applog-prune").expect("tempdir");
     for n in 1..=25 {
@@ -1523,7 +1523,7 @@ fn app_log_keeps_the_newest_runs_and_never_overwrites_a_file() {
 }
 
 #[test]
-fn app_log_never_records_what_is_typed() {
+fn req_log_3_never_records_what_is_typed() {
     use regolith_markdown_app_ui::describe_key;
     assert_eq!(
         describe_key("a", false, false, false, false, "a"),
@@ -1552,7 +1552,7 @@ fn app_log_never_records_what_is_typed() {
 }
 
 #[test]
-fn app_log_default_folder_is_called_logs() {
+fn req_log_4_default_folder_is_called_logs() {
     let dir = regolith_markdown_app_ui::default_log_dir();
     assert!(
         dir.file_name().is_some_and(|n| n == "logs")

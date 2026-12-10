@@ -13,7 +13,16 @@ use crate::hash::fnv1a64;
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// A directory under the system temp directory, removed when dropped.
+/// Where scratch directories go: `$REGOLITH_TMP` when set and non-empty (the harness scripts'
+/// `REGOLITH_TMP`, rule 12), otherwise the system temp directory.
+fn scratch_root() -> PathBuf {
+    match std::env::var_os("REGOLITH_TMP") {
+        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
+        _ => std::env::temp_dir(),
+    }
+}
+
+/// A directory under `scratch_root`, removed when dropped.
 #[derive(Debug)]
 pub struct TempDir {
     path: PathBuf,
@@ -27,7 +36,7 @@ impl TempDir {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let path = std::env::temp_dir().join(format!(
+        let path = scratch_root().join(format!(
             "regolith-{label}-{}-{n}-{nanos}",
             std::process::id()
         ));

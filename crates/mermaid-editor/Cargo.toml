@@ -11,6 +11,3 @@ publish = false
 # MIT, already in the workspace for the renderer (D11). Used for parsing and layout, so the editor
 # works without a browser or webview (D164).
 mermaid-rs-renderer = { version = "0.3", default-features = false }
-
-[dev-dependencies]
-regolith-markdown-testkit = { path = "../testkit" }

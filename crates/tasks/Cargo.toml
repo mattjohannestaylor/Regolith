@@ -8,7 +8,6 @@ description = "Task parsing, recurrence, queries, saved views"
 publish = false
 
 [dependencies]
-regolith-markdown-syntax = { path = "../md-syntax" }
 regolith-markdown-index = { path = "../index" }
 
 [dev-dependencies]

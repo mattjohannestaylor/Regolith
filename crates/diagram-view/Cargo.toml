@@ -19,4 +19,3 @@ resvg = "0.49"
 # In-house, GPL-3.0-or-later. The sanitizer is fixed, not optional: shapes drawn with a `style`
 # attribute lose their paint when a note card is sanitized, so tests must run the real filter.
 regolith-markdown-blocks = { path = "../blocks" }
-regolith-markdown-testkit = { path = "../testkit" }

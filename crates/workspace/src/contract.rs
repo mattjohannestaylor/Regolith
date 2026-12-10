@@ -519,6 +519,17 @@ pub enum SessionEvent {
     /// An ordinary Git failure (broken repository, missing object, failed read or write) that must not
     /// be mistaken for "no history". The service stays enabled and note editing continues (D186).
     VcsFailed(VcsError),
+    /// A background step the session asked for failed and the session carried on without it (an
+    /// index reconcile or update, a document reload from disk, a recovery discard, or the
+    /// last-thinned housekeeping write). The `operation` names the step and `message` is the
+    /// failure as text. This is log evidence for the window, not a status message: the operation
+    /// that asked for the step has already reported its own outcome, so nothing propagates.
+    OperationFailed {
+        /// The step that failed, in words ("index reconcile", "document reload", ...).
+        operation: &'static str,
+        /// The failure, as [`std::fmt::Debug`] text.
+        message: String,
+    },
 }
 
 /// Why a version was made (D268).

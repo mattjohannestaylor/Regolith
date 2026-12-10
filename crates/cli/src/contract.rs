@@ -3,7 +3,7 @@
 //!
 //! The command line exists because the core is a library (P9): a headless way to rebuild the index,
 //! search, check a vault for broken links, and prove that opening and saving a note changes no byte.
-//! It has no requirement IDs of its own; its tests are contract-level (named `cli_...`). It uses the
+//! It has no requirement IDs of its own; its tests are contract-level (named `req_cli_<n>_<what>`). It uses the
 //! cores only, never a window, and it never writes a note (INV-NOWRITE): the only thing it writes
 //! is derived data under the vault's `.regolith/cache/`. There is no export command (D50): the notes
 //! are already plain Markdown, and paper and PDF are the print function's job.

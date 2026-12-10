@@ -56,7 +56,7 @@ fn text_of(buffer: &dyn TextBuffer) -> String {
 // ---- Marker contract (5.4): ranges of nodes and their concealable markers ----------------------
 
 #[test]
-fn marker_contract_inline_pairs() {
+fn req_md_1_inline_pairs() {
     // (source, kind, range, content_range, open marker, close marker)
     let cases: [(&str, NodeKind, ByteRange, ByteRange, ByteRange, ByteRange); 5] = [
         ("**bold**", NodeKind::Strong, 0..8, 2..6, 0..2, 6..8),
@@ -76,7 +76,7 @@ fn marker_contract_inline_pairs() {
 }
 
 #[test]
-fn marker_contract_headings() {
+fn req_md_2_headings() {
     let text = "# Title\n";
     let t = tree(text);
     let h = only(t.as_ref(), NodeKind::Heading);
@@ -130,7 +130,7 @@ fn marker_contract_headings() {
 }
 
 #[test]
-fn marker_contract_links_and_images() {
+fn req_md_3_links_and_images() {
     let text = "[text](https://x.y)";
     let t = tree(text);
     let l = only(t.as_ref(), NodeKind::Link);
@@ -169,7 +169,7 @@ fn marker_contract_links_and_images() {
 }
 
 #[test]
-fn marker_contract_list_items_and_task_boxes() {
+fn req_md_4_list_items_and_task_boxes() {
     let text = "- [x] done\n";
     let t = tree(text);
     let item = only(t.as_ref(), NodeKind::ListItem);
@@ -222,7 +222,7 @@ fn marker_contract_list_items_and_task_boxes() {
 }
 
 #[test]
-fn marker_contract_callouts() {
+fn req_md_5_callouts() {
     let text = "> [!tip]- Title\n> body\n";
     let t = tree(text);
     let c = only(t.as_ref(), NodeKind::Callout);
@@ -252,7 +252,7 @@ fn marker_contract_callouts() {
 }
 
 #[test]
-fn marker_contract_fenced_code() {
+fn req_md_6_fenced_code() {
     let text = "```rust\nfn x() {}\n```\n";
     let t = tree(text);
     let c = only(t.as_ref(), NodeKind::CodeBlock);
@@ -272,7 +272,7 @@ fn marker_contract_fenced_code() {
 // `open_markers` and `close_markers` are Vecs of one range by design: the assertion is about that shape.
 #[allow(clippy::single_range_in_vec_init)]
 #[test]
-fn marker_contract_wikilinks_embeds_tags_and_block_ids() {
+fn req_md_7_wikilinks_embeds_tags_and_block_ids() {
     let text = "[[Note#Head|alias]]";
     let t = tree(text);
     let w = only(t.as_ref(), NodeKind::Wikilink);
@@ -331,7 +331,7 @@ fn marker_contract_wikilinks_embeds_tags_and_block_ids() {
 }
 
 #[test]
-fn marker_contract_frontmatter_and_inline_footnotes() {
+fn req_md_8_frontmatter_and_inline_footnotes() {
     let text = "---\ntitle: x\n---\nbody\n";
     let t = tree(text);
     let f = only(t.as_ref(), NodeKind::Frontmatter);
@@ -344,7 +344,7 @@ fn marker_contract_frontmatter_and_inline_footnotes() {
 }
 
 #[test]
-fn marker_contract_tables() {
+fn req_md_9_tables() {
     let text = "| a | b |\n|---|:-:|\n| 1 | 2 |\n";
     let t = tree(text);
     let table = only(t.as_ref(), NodeKind::Table);
@@ -369,7 +369,7 @@ fn marker_contract_tables() {
 }
 
 #[test]
-fn marker_contract_tree_invariants_hold_for_the_whole_corpus() {
+fn req_md_10_tree_invariants_hold_for_the_whole_corpus() {
     let files = load_corpus().expect("read the F6 corpus");
     for f in files
         .iter()
@@ -429,7 +429,7 @@ fn marker_contract_tree_invariants_hold_for_the_whole_corpus() {
 }
 
 #[test]
-fn marker_contract_deepest_node_at_finds_the_innermost_node() {
+fn req_md_11_deepest_node_at_finds_the_innermost_node() {
     let text = "a **b *c* d** e";
     let t = tree(text);
     let at_c = t.node(t.deepest_node_at(7));
@@ -457,7 +457,7 @@ fn marker_contract_deepest_node_at_finds_the_innermost_node() {
 }
 
 #[test]
-fn marker_contract_incremental_update_equals_a_full_reparse() {
+fn req_md_12_incremental_update_equals_a_full_reparse() {
     // R6: differential test. After every edit the incrementally updated tree is identical to a
     // fresh parse of the same text, node ids included.
     let files = load_corpus().expect("read the F6 corpus");
@@ -518,7 +518,7 @@ fn marker_contract_incremental_update_equals_a_full_reparse() {
 // ---- Appendix A.9: constructs inside code, math, comments and HTML are not recognized ----------
 
 #[test]
-fn appendix_a9_contained_constructs_are_not_recognized_in_the_tree() {
+fn req_md_13_contained_constructs_are_not_recognized_in_the_tree() {
     let files = load_corpus().expect("read the F6 corpus");
     let f = files
         .iter()
@@ -543,7 +543,7 @@ fn appendix_a9_contained_constructs_are_not_recognized_in_the_tree() {
 }
 
 #[test]
-fn appendix_a9_contained_constructs_are_not_recognized_by_the_scanner() {
+fn req_md_14_contained_constructs_are_not_recognized_by_the_scanner() {
     let files = load_corpus().expect("read the F6 corpus");
     let f = files
         .iter()

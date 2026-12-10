@@ -1,5 +1,5 @@
 //! Contract-level tests for `cli` (task G0-6). The CLI has no requirement IDs; its tests are named
-//! `cli_...` and check what P9, INV-ARCH-1, INV-NOWRITE and R17 promise: a headless way in, never a
+//! `req_cli_<n>_<what>` and check what P9, INV-ARCH-1, INV-NOWRITE and R17 promise: a headless way in, never a
 //! write to a note, and a byte-exact round trip check.
 //!
 //! `parse_args`, `run`, `run_args` and `usage_text` are `todo!()` until Gate 1 task B15, so every test
@@ -48,7 +48,7 @@ fn notes_snapshot(dir: &TempDir) -> Vec<(String, Vec<u8>)> {
 // ---- the command line ---------------------------------------------------------------------------------------
 
 #[test]
-fn cli_every_command_is_parsed() {
+fn req_cli_1_every_command_is_parsed() {
     assert_eq!(
         parsed(&["reindex", "/v"]),
         Invocation {
@@ -106,7 +106,7 @@ fn cli_every_command_is_parsed() {
 }
 
 #[test]
-fn cli_a_bad_command_line_is_a_usage_error_with_a_reason() {
+fn req_cli_2_a_bad_command_line_is_a_usage_error_with_a_reason() {
     for bad in [
         &[][..],
         &["bogus"],
@@ -123,7 +123,7 @@ fn cli_a_bad_command_line_is_a_usage_error_with_a_reason() {
 }
 
 #[test]
-fn cli_help_and_version_print_and_succeed() {
+fn req_cli_3_help_and_version_print_and_succeed() {
     let help = run_args(&args(&["--help"]));
     assert_eq!(help.exit, 0);
     for word in ["reindex", "search", "lint", "roundtrip-check"] {
@@ -142,7 +142,7 @@ fn cli_help_and_version_print_and_succeed() {
 }
 
 #[test]
-fn cli_a_usage_error_exits_2_and_a_missing_vault_exits_3() {
+fn req_cli_4_a_usage_error_exits_2_and_a_missing_vault_exits_3() {
     let usage = run_args(&args(&["bogus"]));
     assert_eq!((usage.exit, usage.stdout.as_str()), (2, ""));
     assert!(
@@ -163,7 +163,7 @@ fn cli_a_usage_error_exits_2_and_a_missing_vault_exits_3() {
 // ---- the commands ------------------------------------------------------------------------------------------------
 
 #[test]
-fn cli_search_prints_the_paths_of_the_hits() {
+fn req_cli_5_search_prints_the_paths_of_the_hits() {
     let dir = vault_with(&[
         ("one.md", b"mentions zebra here\n"),
         ("two.md", b"nothing to see\n"),
@@ -194,7 +194,7 @@ fn cli_search_prints_the_paths_of_the_hits() {
 }
 
 #[test]
-fn cli_lint_reports_links_that_point_nowhere() {
+fn req_cli_6_lint_reports_links_that_point_nowhere() {
     let dir = vault_with(&[
         ("a.md", b"[[Missing]] and [[b]]\n"),
         ("b.md", b"fine\n"),
@@ -212,7 +212,7 @@ fn cli_lint_reports_links_that_point_nowhere() {
 }
 
 #[test]
-fn cli_the_round_trip_check_proves_open_then_save_changes_no_byte() {
+fn req_cli_7_the_round_trip_check_proves_open_then_save_changes_no_byte() {
     let dir = vault_with(&[
         ("plain.md", b"# T\n\ntext\n"),
         ("crlf.md", b"x\r\ny\r\n"),
@@ -233,7 +233,7 @@ fn cli_the_round_trip_check_proves_open_then_save_changes_no_byte() {
 }
 
 #[test]
-fn cli_reindex_writes_only_derived_data_under_the_cache_folder() {
+fn req_cli_8_reindex_writes_only_derived_data_under_the_cache_folder() {
     let dir = vault_with(&[
         ("a.md", b"# A\n[[b]]\n"),
         ("b.md", b"# B\n"),
@@ -257,7 +257,7 @@ fn cli_reindex_writes_only_derived_data_under_the_cache_folder() {
 }
 
 #[test]
-fn cli_no_command_ever_writes_to_a_note() {
+fn req_cli_9_no_command_ever_writes_to_a_note() {
     let files: Vec<(&str, &[u8])> = vec![
         ("a.md", b"[[Missing]] zebra\r\n"),
         ("b.md", b"\xef\xbb\xbfplain\n"),

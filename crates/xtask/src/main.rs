@@ -632,6 +632,15 @@ fn stamp(secs: i64) -> String {
 mod tests {
     use super::*;
 
+    /// Where scratch folders go: `$REGOLITH_TMP` when set and non-empty (rule 12, as in
+    /// `scripts/x11_capture.py`), otherwise the system temp directory.
+    fn scratch_root() -> PathBuf {
+        match std::env::var_os("REGOLITH_TMP") {
+            Some(dir) if !dir.is_empty() => PathBuf::from(dir),
+            _ => std::env::temp_dir(),
+        }
+    }
+
     #[test]
     fn the_workspace_root_is_found_from_a_nested_directory() {
         let xtask_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -645,7 +654,7 @@ mod tests {
 
     #[test]
     fn pruning_keeps_an_active_run_and_deletes_an_idle_one() {
-        let base = std::env::temp_dir().join(format!(
+        let base = scratch_root().join(format!(
             "regolith-xtask-prune-{}-{}",
             std::process::id(),
             unix_now()
@@ -676,7 +685,7 @@ mod tests {
 
     #[test]
     fn a_verification_run_is_not_pruned_by_later_development_runs() {
-        let base = std::env::temp_dir().join(format!(
+        let base = scratch_root().join(format!(
             "regolith-xtask-verify-keep-{}-{}",
             std::process::id(),
             unix_now()
@@ -717,7 +726,7 @@ mod tests {
 
     #[test]
     fn a_dead_run_marker_does_not_protect_a_folder_forever() {
-        let base = std::env::temp_dir().join(format!(
+        let base = scratch_root().join(format!(
             "regolith-xtask-dead-marker-{}-{}",
             std::process::id(),
             unix_now()
@@ -775,7 +784,7 @@ mod tests {
 
     #[test]
     fn the_oldest_runs_are_deleted_whole_and_the_newest_are_kept() {
-        let base = std::env::temp_dir().join(format!("xtask-prune-test-{}", std::process::id()));
+        let base = scratch_root().join(format!("xtask-prune-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).expect("create the test folder");
         for n in 0..7 {

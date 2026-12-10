@@ -2,7 +2,7 @@
 
 Requirements: none of its own; INV-ARCH-1, P9 (the core is a library), R17 (a compat check). Code:
 `crates/cli/src/contract.rs` (the binary `main.rs` is a thin wrapper). Tests:
-`crates/cli/tests/acceptance.rs`, named `cli_...`.
+`crates/cli/tests/acceptance.rs`, named `req_cli_<n>_<what>`.
 
 ## What it is
 

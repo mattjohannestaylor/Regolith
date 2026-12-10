@@ -1519,7 +1519,7 @@ fn req_vlt_8_a_symlink_loop_does_not_hang_the_listing() {
 // ---- the test vault in the repository ---------------------------------------------------------------------
 
 #[test]
-fn the_test_vault_opens_and_exactly_one_link_in_it_is_broken() {
+fn req_vlt_12_the_test_vault_opens_and_exactly_one_link_in_it_is_broken() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vault");
     let vault = open_vault(
         &root,
@@ -1559,7 +1559,7 @@ fn the_test_vault_opens_and_exactly_one_link_in_it_is_broken() {
 }
 
 #[test]
-fn the_test_vault_keeps_its_edge_case_files_exactly_as_written() {
+fn req_vlt_13_the_test_vault_keeps_its_edge_case_files_exactly_as_written() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vault");
     let vault = open_vault(
         &root,

@@ -12,9 +12,9 @@ These six IDs already had a test that checks them. The test now carries the ID i
 |---|---|---|
 | AC-VIS-1 | `req_vis_1_no_raster_file_exists_outside_the_allowlist`. `scripts/check_raster.py` makes the same check. | app-ui |
 | INV-ATOMIC | `req_vlt_3_a_crash_at_every_step_of_a_save_leaves_the_file_entirely_old_or_entirely_new` | vault-core |
-| INV-ED-2 | `inv_ed_1_offsets_inside_a_concealed_range_snap_to_its_edges_by_affinity`, which asserts `is_caret_valid` is false inside the range | editor-core |
-| INV-ED-3 | `inv_ed_3_copy_yields_exactly_the_buffer_bytes` | editor-core |
-| INV-ED-4 | `inv_ed_4_display_lines_tile_the_source_without_gaps` | editor-core |
+| INV-ED-2 | `req_ed_16_offsets_inside_a_concealed_range_snap_to_its_edges_by_affinity`, which asserts `is_caret_valid` is false inside the range | editor-core |
+| INV-ED-3 | `req_ed_17_copy_yields_exactly_the_buffer_bytes` | editor-core |
+| INV-ED-4 | `req_ed_19_display_lines_tile_the_source_without_gaps` | editor-core |
 | INV-PERF | `req_grph_3_a_settled_layout_does_no_work_and_moves_nothing` | graph |
 
 ## Mentioned before 0.3.28

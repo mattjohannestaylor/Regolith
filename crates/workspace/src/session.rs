@@ -346,6 +346,17 @@ impl SessionImpl {
         self.next_seq += 1;
     }
 
+    /// Record a swallowed background failure (F7): the step named by `operation` failed, the
+    /// caller carries on exactly as it did when the error was dropped, and the failure stays
+    /// visible as an [`SessionEvent::OperationFailed`] instead of vanishing. One event per
+    /// failure, distinguished by `operation`.
+    fn note_failure(&mut self, operation: &'static str, error: &impl std::fmt::Debug) {
+        self.emit(SessionEvent::OperationFailed {
+            operation,
+            message: format!("{error:?}"),
+        });
+    }
+
     /// One path for every VCS failure: an offline-policy refusal disables the unsafe service and is
     /// published once, while the caller still receives the typed error. Note editing does not depend on
     /// the Git service and continues (REQ-OFF-1 / D185, D186).
@@ -434,7 +445,9 @@ impl SessionImpl {
     fn discard_recovery_of(&mut self, path: &VaultPath) {
         if let Ok(entries) = self.vault.recovery().pending() {
             for e in entries.into_iter().filter(|e| &e.path == path) {
-                let _ = self.vault.recovery().discard(e.id);
+                if let Err(error) = self.vault.recovery().discard(e.id) {
+                    self.note_failure("recovery discard", &error);
+                }
             }
         }
     }
@@ -629,9 +642,12 @@ impl SessionImpl {
             path = Some(d.path.clone());
         }
         if let Some(p) = path {
-            let _ = self
+            if let Err(error) = self
                 .index
-                .update(&[IndexChange::Upsert(p.as_str().to_string())]);
+                .update(&[IndexChange::Upsert(p.as_str().to_string())])
+            {
+                self.note_failure("index update", &error);
+            }
             self.discard_recovery_of(&p);
         }
         self.emit(SessionEvent::DocumentSaved(doc));
@@ -1193,7 +1209,9 @@ impl Session for SessionImpl {
             None => return Ok(()),
         };
         let thin_ms = started.elapsed().as_millis() as u64;
-        let _ = write_last_thinned(&self.root, now);
+        if let Err(error) = write_last_thinned(&self.root, now) {
+            self.note_failure("last thinned write", &error);
+        }
         // D268 §9: compaction is detached and never waited for. `--auto` honours git's thresholds,
         // and its default grace protects the user's own unreachable work, so `--prune=now` is
         // never used. `gc_ms` is the cost of starting it, not of the collection itself.
@@ -1399,8 +1417,8 @@ impl Session for SessionImpl {
                 VaultEvent::NeedsReconcile => reconcile = true,
             }
         }
-        if reconcile {
-            let _ = self.index.reconcile();
+        if reconcile && let Err(error) = self.index.reconcile() {
+            self.note_failure("index reconcile", &error);
         }
         self.pump_paths(&paths)
     }
@@ -1445,11 +1463,15 @@ impl Session for SessionImpl {
             self.emit(SessionEvent::FileChanged(path));
             applied += 1;
         }
-        if !changes.is_empty() {
-            let _ = self.index.update(&changes);
+        if !changes.is_empty()
+            && let Err(error) = self.index.update(&changes)
+        {
+            self.note_failure("index update", &error);
         }
         for id in reload {
-            let _ = self.reload_doc(id);
+            if let Err(error) = self.reload_doc(id) {
+                self.note_failure("document reload", &error);
+            }
         }
         applied
     }
@@ -1508,9 +1530,12 @@ impl Session for SessionImpl {
                     .map_err(WorkspaceError::Vault)?
                 {
                     SaveOutcome::Saved(_) => {
-                        let _ = self
+                        if let Err(error) = self
                             .index
-                            .update(&[IndexChange::Upsert(copy.as_str().to_string())]);
+                            .update(&[IndexChange::Upsert(copy.as_str().to_string())])
+                        {
+                            self.note_failure("index update", &error);
+                        }
                         self.reload_doc(doc)
                     }
                     SaveOutcome::Conflict { .. } => {
@@ -1675,8 +1700,12 @@ impl Session for SessionImpl {
             }
             report.converted.push((out.path, out.write_to));
         }
-        let _ = self.index.update(&changes);
-        let _ = self.index.reconcile();
+        if let Err(error) = self.index.update(&changes) {
+            self.note_failure("index update", &error);
+        }
+        if let Err(error) = self.index.reconcile() {
+            self.note_failure("index reconcile", &error);
+        }
         Ok(report)
     }
 
@@ -1704,9 +1733,12 @@ impl Session for SessionImpl {
                 ));
             }
         }
-        let _ = self
+        if let Err(error) = self
             .index
-            .update(&[IndexChange::Upsert(path.as_str().to_string())]);
+            .update(&[IndexChange::Upsert(path.as_str().to_string())])
+        {
+            self.note_failure("index update", &error);
+        }
         Ok(())
     }
 
@@ -1767,8 +1799,9 @@ impl Session for SessionImpl {
                 .iter()
                 .find(|(_, d)| d.path == target)
                 .map(|(id, _)| *id)
+                && let Err(error) = self.reload_doc(id)
             {
-                let _ = self.reload_doc(id);
+                self.note_failure("document reload", &error);
             }
         }
         let mut changes: Vec<IndexChange> = vec![IndexChange::Remove(from.as_str().to_string())];
@@ -1779,8 +1812,12 @@ impl Session for SessionImpl {
                 .iter()
                 .map(|p| IndexChange::Upsert(p.as_str().to_string())),
         );
-        let _ = self.index.update(&changes);
-        let _ = self.index.reconcile();
+        if let Err(error) = self.index.update(&changes) {
+            self.note_failure("index update", &error);
+        }
+        if let Err(error) = self.index.reconcile() {
+            self.note_failure("index reconcile", &error);
+        }
         self.emit(SessionEvent::BulkApplied(BulkKind::Rename {
             from: from.clone(),
             to: to.clone(),
@@ -2005,9 +2042,12 @@ impl Session for SessionImpl {
         self.vault
             .save(path, text.as_bytes(), None)
             .map_err(WorkspaceError::Vault)?;
-        let _ = self
+        if let Err(error) = self
             .index
-            .update(&[IndexChange::Upsert(path.as_str().to_string())]);
+            .update(&[IndexChange::Upsert(path.as_str().to_string())])
+        {
+            self.note_failure("index update", &error);
+        }
         let id = self.load_doc(path)?;
         self.open_view_of(window, id, path.clone())
     }

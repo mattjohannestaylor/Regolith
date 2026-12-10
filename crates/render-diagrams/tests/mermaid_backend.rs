@@ -13,7 +13,7 @@ fn theme(dark: bool) -> Theme {
 }
 
 #[test]
-fn a_flowchart_renders_to_a_vector_document_with_a_size() {
+fn req_dgm_8_a_flowchart_renders_to_a_vector_document_with_a_size() {
     let backend = MermaidBackend;
     for dark in [false, true] {
         let out = backend
@@ -33,7 +33,7 @@ fn a_flowchart_renders_to_a_vector_document_with_a_size() {
 }
 
 #[test]
-fn nonsense_is_an_error_to_show_not_a_crash() {
+fn req_dgm_9_nonsense_is_an_error_to_show_not_a_crash() {
     let backend = MermaidBackend;
     let err = backend
         .render_mermaid("%%%% definitely not mermaid %%%%", &theme(false))
@@ -46,12 +46,12 @@ fn nonsense_is_an_error_to_show_not_a_crash() {
 }
 
 #[test]
-fn the_backend_has_a_stable_name_for_the_cache_key() {
+fn req_dgm_10_the_backend_has_a_stable_name_for_the_cache_key() {
     assert!(MermaidBackend.name().starts_with("mermaid-rs-renderer"));
 }
 
 #[test]
-fn math_is_reported_unsupported_until_a_backend_exists() {
+fn req_dgm_11_math_is_reported_unsupported_until_a_backend_exists() {
     let err = MermaidBackend
         .render_math("x^2", false, &theme(false))
         .expect_err("not yet");
