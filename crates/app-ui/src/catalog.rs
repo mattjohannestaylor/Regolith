@@ -114,6 +114,15 @@ const MESSAGES: &[(&str, &str)] = &[
     ("menu.canvas_link", "Link cards"),
     ("menu.canvas_delete", "Delete card"),
     ("menu.canvas_close", "Close the canvas"),
+    // MENU-2 item 6: the hint a greyed row shows in place of its shortcut.
+    ("menu.reason.no_pdf", "Open a PDF first"),
+    ("menu.reason.no_mermaid", "Open a Mermaid diagram first"),
+    (
+        "menu.reason.no_excalidraw",
+        "Open an Excalidraw drawing first",
+    ),
+    ("menu.reason.no_drawio", "Open a draw.io drawing first"),
+    ("menu.reason.no_canvas", "Open a canvas first"),
     ("context.jump", "Jump to this heading"),
     ("context.open_note_tab", "Open note in a new tab"),
     (

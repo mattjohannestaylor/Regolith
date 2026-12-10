@@ -246,6 +246,45 @@ impl RootView {
             .unwrap_or_else(|| "diagram".to_string())
     }
 
+    /// Closes the active tab only when it is this diagram kind (MENU-2 item 6). The three Close
+    /// rows used to close whatever tab was active, so Mermaid → Close on a note closed the note.
+    pub(super) fn diagram_close_tab(
+        &mut self,
+        kind: TabView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.surface_ready(kind, "close diagram") {
+            return;
+        }
+        self.close_active_tab(window, cx);
+    }
+
+    /// The menu's Export rows: the toolbar's export, but only on the editor the row names. With
+    /// Excalidraw open, Mermaid → Export SVG used to export the Excalidraw scene instead.
+    pub(super) fn diagram_export_for(&mut self, kind: TabView, png: bool, cx: &mut Context<Self>) {
+        if !self.surface_ready(kind, "export diagram") {
+            return;
+        }
+        self.diagram_export(png, cx);
+    }
+
+    /// The menu's "Save .excalidraw" row, guarded the same way (MENU-2 item 6).
+    pub(super) fn diagram_save_scene_for(&mut self, kind: TabView, cx: &mut Context<Self>) {
+        if !self.surface_ready(kind, "save scene") {
+            return;
+        }
+        self.diagram_save_scene(cx);
+    }
+
+    /// Closes the canvas tab (MENU-2 item 6); the row is drawn on every tab.
+    pub(super) fn canvas_close_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.surface_ready(TabView::Canvas, "close canvas") {
+            return;
+        }
+        self.close_active_tab(window, cx);
+    }
+
     pub(super) fn diagram_save_scene(&mut self, cx: &mut Context<Self>) {
         self.sync_excalidraw_source(cx);
         let Some(id) = self.tabs.active().map(|tab| tab.id) else {
@@ -886,6 +925,11 @@ impl RootView {
 
     /// Add a free-positioned card at the next grid slot (item 12).
     pub(super) fn canvas_add_card(&mut self, cx: &mut Context<Self>) {
+        // MENU-2 item 6: the board is one window-wide state, so a row reached from a note would
+        // otherwise change a board the user cannot see.
+        if !self.surface_ready(TabView::Canvas, "add card") {
+            return;
+        }
         let n = self.canvas.next_id;
         let (col, row) = ((n % 4) as f32, (n / 4) as f32);
         self.canvas.cards.push(CanvasCard {
@@ -902,6 +946,9 @@ impl RootView {
 
     /// Delete the selected card and every arrow that touches it (item 12).
     pub(super) fn canvas_delete_card(&mut self, cx: &mut Context<Self>) {
+        if !self.surface_ready(TabView::Canvas, "delete card") {
+            return;
+        }
         let Some(id) = self.canvas.selected else {
             return;
         };
@@ -918,6 +965,9 @@ impl RootView {
 
     /// Link the first selected card to the next one selected (item 12).
     pub(super) fn canvas_link(&mut self, cx: &mut Context<Self>) {
+        if !self.surface_ready(TabView::Canvas, "link cards") {
+            return;
+        }
         match self.canvas.link_from {
             None => {
                 self.canvas.link_from = self.canvas.selected;

@@ -3135,6 +3135,21 @@ impl RootView {
         (on_hover, tooltip)
     }
 
+    /// MENU-2 item 6: a guarded action runs only on the surface it belongs to. The palette reaches
+    /// these methods without drawing a menu, so the guard lives here and not only in the greyed
+    /// row; [`RootView::menu_leaf_reason`] decides the same thing for the menu's hint.
+    fn surface_ready(&self, kind: TabView, what: &str) -> bool {
+        let view = self.tab().view;
+        if view == kind {
+            return true;
+        }
+        self.log.event(
+            "menu",
+            &format!("{what} ignored: {view:?} is the active tab"),
+        );
+        false
+    }
+
     fn msg(&self, id: &str) -> String {
         lookup(&self.catalog, id).unwrap_or(id).to_string()
     }
@@ -7009,6 +7024,59 @@ mod command_registry_tests {
                 lookup(&catalog, id).is_some(),
                 "menu row {id} has no catalog label"
             );
+        }
+    }
+
+    /// MENU-2 item 6: every guarded leaf names a real menu row, greys on every other surface and
+    /// applies on its own, and the reason it shows has a catalog label. The rows below are the ones
+    /// that damaged another tab before the guard existed.
+    #[test]
+    fn every_guarded_menu_leaf_greys_off_its_own_surface() {
+        let catalog = english_catalog();
+        let rows: Vec<&str> = RootView::menu_rows().map(|(id, _)| *id).collect();
+        let surfaces = [
+            TabView::Note,
+            TabView::Graph,
+            TabView::Pdf,
+            TabView::Canvas,
+            TabView::MermaidEditor,
+            TabView::Excalidraw,
+            TabView::Drawio,
+        ];
+        for id in [
+            "menu.pdf_close",
+            "menu.mermaid_close",
+            "menu.excalidraw_close",
+            "menu.drawio_close",
+            "menu.canvas_add",
+            "menu.canvas_link",
+            "menu.canvas_delete",
+            "menu.canvas_close",
+        ] {
+            assert!(rows.contains(&id), "{id} is not a menu row");
+            let kind = RootView::menu_leaf_surface(id).expect("the guarded row names a surface");
+            for view in surfaces {
+                let reason = RootView::menu_leaf_reason_for(view, id);
+                assert_eq!(reason.is_some(), view != kind, "{id} on {view:?}");
+                if let Some(reason) = reason {
+                    assert!(
+                        lookup(&catalog, reason).is_some(),
+                        "{reason} has no catalog label"
+                    );
+                }
+            }
+        }
+        // Every other row applies everywhere: a parent or an opener must never grey by accident.
+        for id in rows {
+            if RootView::menu_leaf_surface(id).is_none() {
+                for view in surfaces {
+                    assert_eq!(
+                        RootView::menu_leaf_reason_for(view, id),
+                        None,
+                        "{id} greys on {view:?}"
+                    );
+                }
+            }
         }
     }
 }

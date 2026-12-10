@@ -2832,6 +2832,11 @@ fn view_function_menus_open_every_group_and_run_their_rows() {
         logs.contains("canvas   added card 1"),
         "the canvas row must reach the canvas: {logs:?}"
     );
+    // MENU-2 item 6: the PDF Close row is greyed on a canvas tab, and its click is refused.
+    assert!(
+        logs.contains("click ignored disabled"),
+        "a row whose surface is not open must grey and ignore its click: {logs:?}"
+    );
 }
 
 /// GUI audit: every View row that opens a panel or a tab. Each row logs its own click id and its

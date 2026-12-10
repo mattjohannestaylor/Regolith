@@ -546,7 +546,13 @@ impl RootView {
 
     /// Closes the PDF tab (MENU-2). The toolbar's Close used to clear the pane and leave an empty PDF
     /// tab behind, so the tab looked open with nothing in it.
+    ///
+    /// MENU-2 item 6: the row is drawn on every tab, so it checks the surface first. Before this,
+    /// View → PDF → Close on a note cleared the note's stashed pane and closed the note itself.
     pub(super) fn pdf_close_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.surface_ready(TabView::Pdf, "close pdf") {
+            return;
+        }
         self.pdf = None;
         self.close_active_tab(window, cx);
     }

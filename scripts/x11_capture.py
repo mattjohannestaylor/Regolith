@@ -1288,6 +1288,12 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@menurow.view.canvas=view-fn-canvas-delete-parent",
         "click:@menurow.view.canvas_delete=fn-canvas-delete",
         "wait:1=fn-canvas-delete-done",
+        # MENU-2 item 6: on the canvas tab the PDF Close row is greyed, so the click must be
+        # ignored and leave the canvas open. The Rust test asserts the "click ignored disabled" line.
+        "click:@menu.view=view-fn-pdf-disabled-open",
+        "click:@menurow.view.pdf=view-fn-pdf-disabled-parent",
+        "click:@menurow.view.pdf.close=fn-pdf-close-disabled",
+        "wait:1=fn-pdf-close-disabled-done",
     ],
     "menu-views-rest": [
         "click:@menu.view=view-menu-backlinks",
@@ -2829,6 +2835,20 @@ def run_capture_locked(args) -> dict:
                 layout.write_text(
                     '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     f'[[tab]]\npath = "{path}"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
+            if args.scenario == "view-function-menus":
+                # MENU-2 item 6: the PDF rows are greyed unless a PDF tab is active, so this
+                # scenario starts on one, with a note behind it. Closing the PDF then leaves the
+                # note active, which is what the Graph and Canvas rows act on.
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 1\n\n'
+                    '[[tab]]\npath = "Welcome.md"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n\n'
+                    '[[tab]]\npath = "attachments/pages.pdf"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
                 )

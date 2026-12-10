@@ -50,12 +50,14 @@ static VIEW_MERMAID: &[MenuRow] = &[
         t.open_diagram_tab(DiagramDoc::Mermaid, String::new(), None, w, c)
     }),
     ("menu.mermaid_export_svg", |t, _, c| {
-        t.diagram_export(false, c)
+        t.diagram_export_for(TabView::MermaidEditor, false, c)
     }),
     ("menu.mermaid_export_png", |t, _, c| {
-        t.diagram_export(true, c)
+        t.diagram_export_for(TabView::MermaidEditor, true, c)
     }),
-    ("menu.mermaid_close", |t, w, c| t.close_active_tab(w, c)),
+    ("menu.mermaid_close", |t, w, c| {
+        t.diagram_close_tab(TabView::MermaidEditor, w, c)
+    }),
 ];
 
 static VIEW_EXCALIDRAW: &[MenuRow] = &[
@@ -69,15 +71,17 @@ static VIEW_EXCALIDRAW: &[MenuRow] = &[
         )
     }),
     ("menu.excalidraw_export_svg", |t, _, c| {
-        t.diagram_export(false, c)
+        t.diagram_export_for(TabView::Excalidraw, false, c)
     }),
     ("menu.excalidraw_export_png", |t, _, c| {
-        t.diagram_export(true, c)
+        t.diagram_export_for(TabView::Excalidraw, true, c)
     }),
     ("menu.excalidraw_save_scene", |t, _, c| {
-        t.diagram_save_scene(c)
+        t.diagram_save_scene_for(TabView::Excalidraw, c)
     }),
-    ("menu.excalidraw_close", |t, w, c| t.close_active_tab(w, c)),
+    ("menu.excalidraw_close", |t, w, c| {
+        t.diagram_close_tab(TabView::Excalidraw, w, c)
+    }),
 ];
 
 static VIEW_DRAWIO: &[MenuRow] = &[
@@ -85,12 +89,14 @@ static VIEW_DRAWIO: &[MenuRow] = &[
         t.open_diagram_tab(DiagramDoc::Drawio, EXAMPLE_DRAWIO.to_string(), None, w, c)
     }),
     ("menu.drawio_export_svg", |t, _, c| {
-        t.diagram_export(false, c)
+        t.diagram_export_for(TabView::Drawio, false, c)
     }),
     ("menu.drawio_export_png", |t, _, c| {
-        t.diagram_export(true, c)
+        t.diagram_export_for(TabView::Drawio, true, c)
     }),
-    ("menu.drawio_close", |t, w, c| t.close_active_tab(w, c)),
+    ("menu.drawio_close", |t, w, c| {
+        t.diagram_close_tab(TabView::Drawio, w, c)
+    }),
 ];
 
 static VIEW_GRAPH: &[MenuRow] = &[
@@ -123,7 +129,7 @@ static VIEW_CANVAS: &[MenuRow] = &[
     ("menu.canvas_add", |t, _, c| t.canvas_add_card(c)),
     ("menu.canvas_link", |t, _, c| t.canvas_link(c)),
     ("menu.canvas_delete", |t, _, c| t.canvas_delete_card(c)),
-    ("menu.canvas_close", |t, w, c| t.close_active_tab(w, c)),
+    ("menu.canvas_close", |t, w, c| t.canvas_close_tab(w, c)),
 ];
 
 /// The Insert submenus: the formatting toolbar's groups, in `FORMAT_BUTTONS` order. Every leaf is a
@@ -408,6 +414,64 @@ impl RootView {
         Self::menu_rows()
             .find(|(row_id, _)| *row_id == id)
             .map(|(_, action)| *action)
+    }
+
+    /// The surface a leaf acts on (MENU-2 item 6): `None` for a row that applies everywhere. The
+    /// action guards with `surface_ready` on the same kind, so the greyed row and the refused
+    /// command cannot drift.
+    pub(super) fn menu_leaf_surface(id: &str) -> Option<TabView> {
+        match id {
+            "menu.find_pdf"
+            | "menu.pdf_page_prev"
+            | "menu.pdf_page_next"
+            | "menu.pdf_zoom_in"
+            | "menu.pdf_zoom_out"
+            | "menu.pdf_fit_width"
+            | "menu.pdf_fit_page"
+            | "menu.pdf_outline"
+            | "menu.pdf_highlight"
+            | "menu.pdf_rotate_page"
+            | "menu.pdf_save_copy"
+            | "menu.pdf_close" => Some(TabView::Pdf),
+            "menu.mermaid_export_svg" | "menu.mermaid_export_png" | "menu.mermaid_close" => {
+                Some(TabView::MermaidEditor)
+            }
+            "menu.excalidraw_export_svg"
+            | "menu.excalidraw_export_png"
+            | "menu.excalidraw_save_scene"
+            | "menu.excalidraw_close" => Some(TabView::Excalidraw),
+            "menu.drawio_export_svg" | "menu.drawio_export_png" | "menu.drawio_close" => {
+                Some(TabView::Drawio)
+            }
+            "menu.canvas_add" | "menu.canvas_link" | "menu.canvas_delete" | "menu.canvas_close" => {
+                Some(TabView::Canvas)
+            }
+            _ => None,
+        }
+    }
+
+    /// The reason a leaf is greyed in `view`, or `None` when it applies (MENU-2 item 6).
+    pub(super) fn menu_leaf_reason_for(view: TabView, id: &str) -> Option<&'static str> {
+        let kind = Self::menu_leaf_surface(id)?;
+        if view == kind {
+            return None;
+        }
+        Some(match kind {
+            TabView::Pdf => "menu.reason.no_pdf",
+            TabView::MermaidEditor => "menu.reason.no_mermaid",
+            TabView::Excalidraw => "menu.reason.no_excalidraw",
+            TabView::Drawio => "menu.reason.no_drawio",
+            TabView::Canvas => "menu.reason.no_canvas",
+            // A surface with no guarded rows can never be reached, but no leaf may grey silently.
+            _ => return None,
+        })
+    }
+
+    /// Why a leaf does nothing in this state (MENU-2 item 6): `None` when it applies. The menu greys
+    /// the row and shows this reason in the hint slot where the shortcut would be. The action checks
+    /// the same surface with `surface_ready`, because the palette reaches it without a menu.
+    pub(super) fn menu_leaf_reason(&self, id: &str) -> Option<&'static str> {
+        Self::menu_leaf_reason_for(self.tab().view, id)
     }
 
     /// The visible menu bar (A2). Only the top-level buttons live here; the dropdown is rendered last by
@@ -707,7 +771,13 @@ impl RootView {
             }
             let label_id = *label_id;
             let a = *action;
-            let disabled = picker && !matches!(label_id, "menu.open_vault" | "menu.new_vault");
+            // MENU-2 item 6: a row whose surface is not open is greyed and says why.
+            let reason = self.menu_leaf_reason(label_id);
+            let disabled = (picker && !matches!(label_id, "menu.open_vault" | "menu.new_vault"))
+                || reason.is_some();
+            let hint = reason.map(|r| self.msg(r)).or_else(|| {
+                crate::shortcuts::menu_shortcut(label_id).map(crate::shortcuts::display_key)
+            });
             // MENU-3: a parent row carries a chevron and hangs its submenu beside itself. The
             // wrapper is relative so the submenu's `left_full` is the row's right edge.
             let has_children = Self::submenu_definitions()
@@ -716,7 +786,7 @@ impl RootView {
             let mut row = self.menu_row(
                 format!("menu-item-{index}-{key}"),
                 self.msg(label_id),
-                crate::shortcuts::menu_shortcut(label_id).map(crate::shortcuts::display_key),
+                hint,
                 // Destructive rows are the error colour, so a menu is readable at a glance.
                 label_id == "menu.move_to_trash",
                 disabled,
@@ -779,12 +849,16 @@ impl RootView {
         for (key, (label_id, action)) in rows.iter().enumerate() {
             let label_id = *label_id;
             let a = *action;
+            let reason = self.menu_leaf_reason(label_id);
+            let hint = reason.map(|r| self.msg(r)).or_else(|| {
+                crate::shortcuts::menu_shortcut(label_id).map(crate::shortcuts::display_key)
+            });
             column = column.child(self.menu_row(
                 ("menu-submenu-item", key),
                 self.msg(label_id),
-                crate::shortcuts::menu_shortcut(label_id).map(crate::shortcuts::display_key),
+                hint,
                 label_id == "menu.move_to_trash",
-                picker,
+                picker || reason.is_some(),
                 act(move |this, window, cx| {
                     this.log.event("click", &format!("menu item {label_id}"));
                     this.open_menu = None;
