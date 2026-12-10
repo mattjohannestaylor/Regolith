@@ -4,6 +4,10 @@
 //! into a small shape model and drawn as SVG; PNG export goes through the `resvg` path already used
 //! by `media`. Licence: GPL-3.0-or-later (D102); the two dependencies here are MIT and
 //! Apache-2.0 OR MIT and are already used in the workspace.
+//!
+//! This crate also owns the JSON Canvas 1.0 document type for `.canvas` boards, in [`canvas`].
+
+pub mod canvas;
 
 use std::fmt;
 
