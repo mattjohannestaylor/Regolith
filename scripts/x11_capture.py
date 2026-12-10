@@ -2153,6 +2153,11 @@ SCENARIOS: dict[str, list[str]] = {
         "doubleclick:@canvas.board.empty=board-double-click",
         "wait:1=card-added-by-double-click",
     ],
+    # Canvas C1 (D288): a `.canvas` file restored from the layout opens as a board and draws its
+    # cards and edge. Read-only in this phase, so the evidence is the open line and the picture.
+    "canvas-file": [
+        "wait:2=canvas-board-open",
+    ],
     # Bases view (item 13): a table of every note with its frontmatter properties.
     "bases": [
         "key:ctrl+alt+shift+b=bases-view",
@@ -2868,6 +2873,30 @@ def run_capture_locked(args) -> dict:
                 (work_vault / "callout-demo.md").write_text(
                     "> [!NOTE]- A callout\n> The body stays visible while the callout is open.\n\n"
                     "# Callout demo\n",
+                    encoding="utf-8",
+                )
+            if args.scenario == "canvas-file":
+                # Canvas C1 (D288): a board is a normal vault file (JSON Canvas 1.0). The saved layout
+                # opens it, which is the same `open_attachment` route the tree takes for a non-note.
+                (work_vault / "Board.canvas").write_text(
+                    '{\n'
+                    '  "nodes": [\n'
+                    '    {"id":"a","type":"text","text":"First card","x":80,"y":80,"width":200,"height":90},\n'
+                    '    {"id":"b","type":"file","file":"Welcome.md","x":360,"y":80,"width":200,"height":120},\n'
+                    '    {"id":"c","type":"text","text":"Second card","x":220,"y":240,"width":220,"height":90}\n'
+                    '  ],\n'
+                    '  "edges": [\n'
+                    '    {"id":"e1","fromNode":"a","toNode":"c"}\n'
+                    '  ]\n'
+                    '}\n',
+                    encoding="utf-8",
+                )
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[tab]]\npath = "Board.canvas"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
                 )
             if args.scenario in ("pdf-form", "pdf-tools", "pdf-edit", "pdf-edit-all",

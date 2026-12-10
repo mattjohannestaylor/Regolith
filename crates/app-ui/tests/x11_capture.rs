@@ -32,6 +32,7 @@ const SCENARIOS: &[&str] = &[
     "bases",
     "callouts",
     "canvas",
+    "canvas-file",
     "conflict",
     "context-actions",
     "context-actions-more",
@@ -3206,6 +3207,19 @@ fn req_vault_11_the_real_window_opens_the_fixture_vault_as_a_copy() {
 fn canvas_delete_is_clickable() {
     let _turn = take_turn();
     run_scenario("canvas", &["deleted card"], &["card-deleted.png"]);
+}
+
+/// Canvas C1 (D288): a `.canvas` file in the vault opens as a board and draws its cards and edge.
+/// The layout opens it through the same `open_attachment` route the tree takes for a non-note, so
+/// the app log names the board and the picture is the evidence that the nodes were drawn.
+#[test]
+fn canvas_file_opens_as_a_drawn_board() {
+    let _turn = take_turn();
+    run_scenario(
+        "canvas-file",
+        &["canvas   opened the board Board.canvas"],
+        &["canvas-board-open.png"],
+    );
 }
 
 #[test]

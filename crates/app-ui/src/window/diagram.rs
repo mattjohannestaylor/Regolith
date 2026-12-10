@@ -65,7 +65,7 @@ impl RootView {
                     } else {
                         tab.payload.canvas.as_ref()
                     })
-                    .and_then(|state| state.path.as_deref())
+                    .and_then(|state| state.path.as_ref().map(|path| path.as_str()))
                         == Some(path.as_str())
             })
             .map(|tab| tab.id);
