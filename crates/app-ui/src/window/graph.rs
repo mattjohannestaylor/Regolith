@@ -317,6 +317,70 @@ impl RootView {
         self.refresh_graph(cx);
     }
 
+    /// MENU-2 item 4 (D287): the Graph menu's "Whole vault" row. `toggle_local` flips whichever
+    /// scope is shown, so it cannot express "go back to the whole vault" on its own: from the
+    /// whole vault it would turn local back on. This row sets the global scope and nothing else.
+    /// The graph row that opens the tab is unguarded; this one needs a graph open (D281).
+    pub(super) fn show_whole_vault(&mut self, cx: &mut Context<Self>) {
+        if !self.surface_ready(TabView::Graph, "whole vault") {
+            return;
+        }
+        let already_global = self
+            .graph
+            .as_ref()
+            .is_some_and(|g| matches!(g.scope, graphview::Scope::Global));
+        if already_global {
+            self.log.event("graph", "already showing the whole vault");
+            return;
+        }
+        if let Some(g) = self.graph.as_mut() {
+            g.scope = graphview::Scope::Global;
+        }
+        self.log.event("graph", "whole-vault scope");
+        self.refresh_graph(cx);
+    }
+
+    /// MENU-2 item 4 (D287): the Graph menu's "Filter by name…" and "Filter by tag…" rows. They
+    /// reuse the filter row's own boxes (D95) instead of a second pair: the row is opened when it is
+    /// closed, and the caret goes into the asked box. Guarded like the other graph leaves, because
+    /// the palette reaches this without drawing a menu.
+    pub(super) fn open_graph_filter(
+        &mut self,
+        tags: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.surface_ready(
+            TabView::Graph,
+            if tags { "tag filter" } else { "name filter" },
+        ) {
+            return;
+        }
+        if !self.graph.as_ref().is_some_and(|g| g.filters_open) {
+            // `toggle_graph_filters` makes both boxes the first time and focuses the name box.
+            self.toggle_graph_filters(window, cx);
+        }
+        let box_ = self.graph.as_ref().and_then(|g| {
+            if tags {
+                g.tag_box.clone()
+            } else {
+                g.text_box.clone()
+            }
+        });
+        if let Some(box_) = box_ {
+            box_.update(cx, |box_, cx| box_.focus(window, cx));
+        }
+        self.log.event(
+            "graph",
+            if tags {
+                "tag filter opened"
+            } else {
+                "name filter opened"
+            },
+        );
+        cx.notify();
+    }
+
     /// A local graph follows the open note: when another note opens, its neighbourhood is laid out (REQ-GRPH-2).
     pub(super) fn follow_active_note(&mut self, cx: &mut Context<Self>) {
         let Some(centre) = self.open_ref().map(|o| o.path.as_str().to_string()) else {

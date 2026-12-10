@@ -25,8 +25,9 @@ macro_rules! insert_rows {
 }
 
 /// The View submenus (MENU-2). Every row calls the same window method as the toolbar button or the
-/// key binding; the ids of the moved rows (`menu.graph`, `menu.canvas`, `diagram.menu_*`) are kept
-/// so the palette, the log lines and the existing tests survive the move.
+/// key binding; the ids of the moved rows (`menu.canvas`, `diagram.menu_*`) are kept so the palette,
+/// the log lines and the existing tests survive the move. The graph rows have their own top-level
+/// menu (MENU-2 item 7) and live in `menu_definitions` with their ids unchanged.
 static VIEW_PDF: &[MenuRow] = &[
     // MENU-2 item 1 (owner, A1 + B3): a filtered list of the PDFs already in the vault. Files
     // outside the vault stay out; the tree is the way in for those.
@@ -126,31 +127,6 @@ static VIEW_DRAWIO: &[MenuRow] = &[
     }),
 ];
 
-static VIEW_GRAPH: &[MenuRow] = &[
-    ("menu.graph", |t, w, c| {
-        // The header Graph button's click line moved here with it (D257).
-        t.log.event("click", "graph button");
-        if t.tab().view == TabView::Graph {
-            t.close_graph_tab(w, c)
-        } else {
-            t.open_graph(w, c)
-        }
-    }),
-    ("menu.graph_local", |t, w, c| t.show_local_graph(w, c)),
-    ("menu.graph_filters", |t, w, c| t.toggle_graph_filters(w, c)),
-    ("menu.graph_orphans", |t, _, c| t.graph_toggle_orphans(c)),
-    ("menu.graph_attachments", |t, _, c| {
-        t.graph_toggle_attachments(c)
-    }),
-    ("menu.graph_unresolved", |t, _, c| {
-        t.graph_toggle_unresolved(c)
-    }),
-    ("menu.graph_folder", |t, _, c| t.graph_toggle_folder(c)),
-    ("menu.graph_map", |t, _, c| t.graph_set_list(false, c)),
-    ("menu.graph_list", |t, _, c| t.graph_set_list(true, c)),
-    ("menu.graph_close", |t, w, c| t.close_graph_tab(w, c)),
-];
-
 static VIEW_CANVAS: &[MenuRow] = &[
     ("menu.canvas", |t, w, c| t.open_canvas_tab(w, c)),
     ("menu.canvas_add", |t, _, c| t.canvas_add_card(c)),
@@ -228,7 +204,7 @@ static INSERT_TABLE: &[MenuRow] = insert_rows!(
 impl RootView {
     /// The single definition of every top-level menu. Both the bar and its dropdown use this, so they cannot
     /// drift apart (A2). Every entry calls the same window method as the key binding and palette command.
-    pub(super) fn menu_definitions() -> [MenuDef; 7] {
+    pub(super) fn menu_definitions() -> [MenuDef; 8] {
         [
             (
                 MenuId::File,
@@ -303,9 +279,6 @@ impl RootView {
                     ("menu.drawio_menu", |t, _, c| {
                         t.toggle_submenu("menu.drawio_menu", c)
                     }),
-                    ("menu.graph_menu", |t, _, c| {
-                        t.toggle_submenu("menu.graph_menu", c)
-                    }),
                     ("menu.canvas_menu", |t, _, c| {
                         t.toggle_submenu("menu.canvas_menu", c)
                     }),
@@ -329,6 +302,48 @@ impl RootView {
                         t.split_active(SplitDirection::Vertical, None, w, c)
                     }),
                     ("menu.close_split", |t, w, c| t.close_split(w, c)),
+                ],
+            ),
+            (
+                MenuId::Graph,
+                "menu.graph",
+                // MENU-2 item 7 (D287): the graph has its own heading, like View and Edit. Its rows
+                // left the View submenu with their ids unchanged, so the palette, the log lines and
+                // the existing tests survive the move; `menu.graph` is first and still toggles the
+                // tab open and closed.
+                // Item 4: one row for each direction of the scope switch and one for each filter
+                // box. The first two rows open a graph, so they stay enabled everywhere (D281);
+                // every row after them needs the graph open.
+                &[
+                    ("menu.graph", |t, w, c| {
+                        // The header Graph button's click line moved here with it (D257).
+                        t.log.event("click", "graph button");
+                        if t.tab().view == TabView::Graph {
+                            t.close_graph_tab(w, c)
+                        } else {
+                            t.open_graph(w, c)
+                        }
+                    }),
+                    ("menu.graph_local", |t, w, c| t.show_local_graph(w, c)),
+                    ("menu.graph_whole_vault", |t, _, c| t.show_whole_vault(c)),
+                    ("menu.graph_filters", |t, w, c| t.toggle_graph_filters(w, c)),
+                    ("menu.graph_filter_name", |t, w, c| {
+                        t.open_graph_filter(false, w, c)
+                    }),
+                    ("menu.graph_filter_tag", |t, w, c| {
+                        t.open_graph_filter(true, w, c)
+                    }),
+                    ("menu.graph_orphans", |t, _, c| t.graph_toggle_orphans(c)),
+                    ("menu.graph_attachments", |t, _, c| {
+                        t.graph_toggle_attachments(c)
+                    }),
+                    ("menu.graph_unresolved", |t, _, c| {
+                        t.graph_toggle_unresolved(c)
+                    }),
+                    ("menu.graph_folder", |t, _, c| t.graph_toggle_folder(c)),
+                    ("menu.graph_map", |t, _, c| t.graph_set_list(false, c)),
+                    ("menu.graph_list", |t, _, c| t.graph_set_list(true, c)),
+                    ("menu.graph_close", |t, w, c| t.close_graph_tab(w, c)),
                 ],
             ),
             (
@@ -383,13 +398,12 @@ impl RootView {
 
     /// The submenus (MENU-3): each key is the id of the row in `menu_definitions` that opens it.
     /// The Insert groups follow the formatting toolbar's own groups, in `FORMAT_BUTTONS` order.
-    pub(super) fn submenu_definitions() -> [SubmenuDef; 12] {
+    pub(super) fn submenu_definitions() -> [SubmenuDef; 11] {
         [
             ("menu.pdf_menu", VIEW_PDF),
             ("menu.mermaid_menu", VIEW_MERMAID),
             ("menu.excalidraw_menu", VIEW_EXCALIDRAW),
             ("menu.drawio_menu", VIEW_DRAWIO),
-            ("menu.graph_menu", VIEW_GRAPH),
             ("menu.canvas_menu", VIEW_CANVAS),
             ("menu.insert_history", INSERT_HISTORY),
             ("menu.insert_text", INSERT_TEXT),
@@ -427,6 +441,7 @@ impl RootView {
             row,
             "menu.insert_block"
                 | "menu.canvas_menu"
+                | "menu.graph_filter_tag"
                 | "menu.bases"
                 | "menu.tags"
                 | "menu.close_split"
@@ -476,6 +491,19 @@ impl RootView {
             "menu.drawio_export_svg" | "menu.drawio_export_png" | "menu.drawio_close" => {
                 Some(TabView::Drawio)
             }
+            // MENU-2 items 4 and 7 (D287): every graph row except the two that open or focus the
+            // graph tab needs that tab open. `menu.graph` and `menu.graph_local` stay unguarded.
+            "menu.graph_whole_vault"
+            | "menu.graph_filters"
+            | "menu.graph_filter_name"
+            | "menu.graph_filter_tag"
+            | "menu.graph_orphans"
+            | "menu.graph_attachments"
+            | "menu.graph_unresolved"
+            | "menu.graph_folder"
+            | "menu.graph_map"
+            | "menu.graph_list"
+            | "menu.graph_close" => Some(TabView::Graph),
             "menu.canvas_add" | "menu.canvas_link" | "menu.canvas_delete" | "menu.canvas_close" => {
                 Some(TabView::Canvas)
             }
@@ -499,6 +527,7 @@ impl RootView {
             TabView::MermaidEditor => "menu.reason.no_mermaid",
             TabView::Excalidraw => "menu.reason.no_excalidraw",
             TabView::Drawio => "menu.reason.no_drawio",
+            TabView::Graph => "menu.reason.no_graph",
             TabView::Canvas => "menu.reason.no_canvas",
             // A surface with no guarded rows can never be reached, but no leaf may grey silently.
             _ => return None,

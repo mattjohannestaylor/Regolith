@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """REQ-QC-1: the formatting row and every top-menu row have a real XTEST click.
 
-This covers the 55-button formatting row built for D192 and the 34 rows of the six top-level
-menus (including the Mermaid, Excalidraw and draw.io rows). The lists are read from the sources:
-the formatting ids from `FORMAT_BUTTONS` in `crates/app-ui/src/contract.rs`, the menu ids from
-`menu_definitions()` in `crates/app-ui/src/window.rs`, and the clicks from the scenarios in
+This covers the 55-button formatting row built for D192 and the rows of the eight top-level
+menus (including the Mermaid, Excalidraw, draw.io and Graph rows). The lists are read from the
+sources: the formatting ids from `FORMAT_BUTTONS` in `crates/app-ui/src/contract.rs`, the menu ids
+from `menu_definitions()` in `crates/app-ui/src/window.rs`, and the clicks from the scenarios in
 `scripts/x11_capture.py`; nothing is copied from a capture by hand except the scenario/label map
 below, which the gate checks against the scenario table. The real-window assertion side lives in
 `crates/app-ui/tests/x11_capture.rs`, which asserts each click's `menu item <id>` app-log line.
@@ -65,12 +65,12 @@ MENU_CLICKS = {
     "format.bullet": ("insert-menu", "insert-lists-bullet"),
     "format.fence": ("insert-menu", "insert-blocks-fence"),
     "format.table_row_above": ("insert-menu", "insert-table-row-above"),
-    # MENU-2: the View submenu parents, and the rows the `view-function-menus` scenario clicks.
+    # MENU-2: the View submenu parents, the Graph menu's own rows, and the rows the
+    # `view-function-menus` scenario clicks.
     "menu.pdf_menu": ("view-function-menus", "view-fn-pdf-parent"),
     "menu.mermaid_menu": ("menu-views-rest", "view-mermaid-parent"),
     "menu.excalidraw_menu": ("menu-views-rest", "view-excalidraw-parent"),
     "menu.drawio_menu": ("menu-views-rest", "view-drawio-parent"),
-    "menu.graph_menu": ("graph-controls", "graph-open-parent"),
     "menu.canvas_menu": ("menu-views-rest", "view-canvas-parent"),
     "menu.pdf_page_next": ("view-function-menus", "fn-pdf-page-next"),
     "menu.pdf_zoom_in": ("view-function-menus", "fn-pdf-zoom-in"),
@@ -80,6 +80,10 @@ MENU_CLICKS = {
     "menu.drawio_open": ("menu-views-rest", "view-drawio-pick"),
     "menu.graph_local": ("view-function-menus", "fn-graph-local"),
     "menu.graph_filters": ("view-function-menus", "fn-graph-filters"),
+    # MENU-2 item 4 (D287): the graph's own menu gained one scope row and two filter rows.
+    "menu.graph_whole_vault": ("graph-menu", "menu-graph-whole-vault"),
+    "menu.graph_filter_name": ("graph-menu", "menu-graph-filter-name"),
+    "menu.graph_filter_tag": ("graph-menu", "menu-graph-filter-tag"),
     "menu.canvas_add": ("view-function-menus", "fn-canvas-add"),
     "menu.canvas_link": ("view-function-menus", "fn-canvas-link"),
     "menu.canvas_delete": ("view-function-menus", "fn-canvas-delete"),

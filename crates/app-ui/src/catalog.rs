@@ -78,7 +78,6 @@ const MESSAGES: &[(&str, &str)] = &[
     ("menu.mermaid_menu", "Mermaid"),
     ("menu.excalidraw_menu", "Excalidraw"),
     ("menu.drawio_menu", "draw.io"),
-    ("menu.graph_menu", "Graph"),
     ("menu.canvas_menu", "Canvas"),
     ("menu.pdf_page_prev", "Previous page"),
     ("menu.pdf_page_next", "Next page"),
@@ -114,6 +113,11 @@ const MESSAGES: &[(&str, &str)] = &[
     ("menu.drawio_export_png", "Export PNG"),
     ("menu.drawio_close", "Close the diagram"),
     ("menu.graph_local", "Local graph"),
+    // MENU-2 items 4 and 7 (D287): the graph's own menu. "Whole vault" is the counterpart of the
+    // local scope row; the two filter rows open the filter row's own boxes.
+    ("menu.graph_whole_vault", "Whole vault"),
+    ("menu.graph_filter_name", "Filter by name\u{2026}"),
+    ("menu.graph_filter_tag", "Filter by tag\u{2026}"),
     ("menu.graph_filters", "Filters\u{2026}"),
     ("menu.graph_orphans", "Show orphans"),
     ("menu.graph_attachments", "Show attachments"),
@@ -134,6 +138,7 @@ const MESSAGES: &[(&str, &str)] = &[
         "Open an Excalidraw drawing first",
     ),
     ("menu.reason.no_drawio", "Open a draw.io drawing first"),
+    ("menu.reason.no_graph", "Open a graph first"),
     ("menu.reason.no_canvas", "Open a canvas first"),
     ("menu.reason.no_printable", "Open a note or a PDF first"),
     ("context.jump", "Jump to this heading"),

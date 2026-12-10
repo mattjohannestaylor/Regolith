@@ -48,6 +48,7 @@ const SCENARIOS: &[&str] = &[
     "graph-list-row",
     "graph-local",
     "graph-local-controls",
+    "graph-menu",
     "graph-views",
     "history",
     "history-ask",
@@ -2867,7 +2868,7 @@ fn view_function_menus_open_every_group_and_run_their_rows() {
             "menu item menu.pdf_page_next",
             "menu item menu.pdf_zoom_in",
             "menu item menu.pdf_close",
-            "menu item menu.graph_menu",
+            "click    menu Graph",
             "menu item menu.graph_local",
             "menu item menu.graph_filters",
             "menu item menu.canvas_menu",
@@ -2990,7 +2991,7 @@ fn graph_controls_are_clickable_and_logged() {
     run_scenario(
         "graph-controls",
         &[
-            "menu item menu.graph_menu",
+            "menu item menu.graph",
             "orphans filter",
             "attachments filter",
             "unresolved filter",
@@ -3051,6 +3052,35 @@ fn graph_local_controls_are_clickable() {
 fn graph_close_is_clickable() {
     let _turn = take_turn();
     run_scenario("graph-close", &["closed the graph"], &["graph-closed.png"]);
+}
+
+/// MENU-2 items 4 and 7 (D287): the Graph menu is its own heading, its "Whole vault" row turns a
+/// local graph back into the whole vault, and "Filter by name…"/"Filter by tag…" open the filter
+/// row's own two boxes. Each row logs its click id, so a row that reaches nothing fails here.
+#[test]
+fn graph_menu_rows_switch_the_scope_and_open_the_filter_boxes() {
+    let _turn = take_turn();
+    run_scenario(
+        "graph-menu",
+        &[
+            "click    menu Graph",
+            "menu item menu.graph",
+            "local scope around the open note",
+            "menu item menu.graph_whole_vault",
+            "whole-vault scope",
+            "menu item menu.graph_filter_name",
+            "name filter opened",
+            "menu item menu.graph_filter_tag",
+            "tag filter opened",
+        ],
+        &[
+            "graph-canvas.png",
+            "local-shown.png",
+            "whole-vault.png",
+            "name-filter-row.png",
+            "tag-filter-row.png",
+        ],
+    );
 }
 
 /// The appearance summary, its Settings shortcut and the theme reset are real clicks (GUI audit).

@@ -591,11 +591,11 @@ def recent_lines(scenario: str, scratch: pathlib.Path, work_vault: pathlib.Path)
 # D249: every screen point the scenarios use, by name, at the 1280x720 harness window.
 # Measure from a capture of the named state. Comment = what is under the point.
 ANCHORS: dict[str, tuple[int, int]] = {
-    "menu.note": (270, 37),  # menu title in the 32 px top row (D257)
-    "menurow.note.history": (315, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.pin_version": (315, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menu.settings": (381, 37),  # menu title in the 32 px top row (D257)
-    "menurow.settings.page": (426, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menu.note": (325, 37),  # menu title in the 32 px top row (D257)
+    "menurow.note.history": (370, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.pin_version": (370, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menu.settings": (436, 37),  # menu title in the 32 px top row (D257)
+    "menurow.settings.page": (481, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menu.edit": (101, 37),  # menu title in the 32 px top row (D257)
     "menu.insert": (152, 37),  # MENU-3: the Insert title, between Edit and View
     "menurow.insert.block": (197, 70),  # Insert's own row, above the group parents
@@ -676,14 +676,14 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "row.autosave": (914, 37),  # Autosave toggle, left of Instant save
     "row.instant_save": (1005, 37),  # Instant save toggle, between Autosave and Save
     "row.vault_name": (1192, 37),  # the vault-name button in the top row (D257)
-    "menurow.settings.appearance": (426, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.settings.appearance": (481, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "ovl.scrim": (640, 650),  # D258: the dimming scrim below the overlay panel
     "menu.file": (49, 37),  # menu title in the 32 px top row (D257)
     "menurow.file.new_tab": (94, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menu.view": (219, 37),  # menu title in the 32 px top row (D257)
-    "menurow.view.bases": (264, 261),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.properties": (315, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.monthly": (315, 235),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.bases": (264, 235),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.properties": (370, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.monthly": (370, 235),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.file.save": (94, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.file.close_tab": (94, 148),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "side.outline.row": (1096, 195),  # under the 28 px sidebar tab row (D260)
@@ -702,12 +702,11 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.context.trash": (960, 531),  # under the 28 px sidebar tab row (D260)
     "menurow.edit.search": (146, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "ovl.refocus": (600, 230),  # plain paragraph text in Rich blocks.md (the chart card starts at y 300)
-    "menurow.view.graph": (264, 174),  # view-graph (click 214,73)
-    "menurow.view.split_down": (264, 374),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.templates": (315, 148),
-    "menurow.note.today": (315, 183),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menu.vault": (323, 37),  # menu title in the 32 px top row (D257)
-    "menurow.vault.close": (368, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.split_down": (264, 348),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.templates": (370, 148),
+    "menurow.note.today": (370, 183),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menu.vault": (378, 37),  # menu title in the 32 px top row (D257)
+    "menurow.vault.close": (423, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     # D251: the picker (no vault) and the Vault menu's Recent block. Measured from picker-empty,
     # picker-choose and vault-recent-menu captures.
     "picker.open": (458, 215),  # Open folder as vault...
@@ -723,19 +722,19 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "settings.vault.reveal": (649, 205),
     "settings.vault.remove_recent": (836, 205),
     "settings.vault.reveal_log": (1020, 238),
-    "menurow.vault.recent0": (368, 173),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.vault.switch": (368, 208),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.vault.recent0": (423, 173),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.vault.switch": (423, 208),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.edit.rename": (146, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.backlinks": (264, 287),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.tags": (264, 313),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.tasks": (264, 235),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.canvas": (264, 200),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.backlinks": (264, 261),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.tags": (264, 287),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.tasks": (264, 209),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.canvas": (264, 174),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.view.mermaid": (264, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.view.excalidraw": (264, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.view.drawio": (264, 148),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.trash_move": (315, 296),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.trash": (315, 270),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.weekly": (315, 209),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.trash_move": (370, 296),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.trash": (370, 270),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.weekly": (370, 209),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "tab.title": (340, 132),  # tab strip under the toolbar on a note (D257)
     "tab.new": (427, 122),  # the + icon button after the first tab (D255)
     "tab.close": (493, 122),  # the new Untitled tab's close icon on a note (D257)
@@ -753,14 +752,21 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.view.excalidraw_editor": (440, 152),  # the "new drawing" row
     "menurow.view.drawio_pick": (440, 152),  # "Open Draw.io drawing…"
     "menurow.view.drawio_editor": (440, 178),  # the "new drawing" row
-    "menurow.view.graph_open": (440, 178),  # the Graph submenu's first leaf
-    "menurow.view.graph_local": (440, 204),  # 26 px rows
-    "menurow.view.graph_filters": (440, 230),  # 26 px rows
-    "menurow.view.canvas_open": (440, 204),  # the Canvas submenu's first leaf
-    "menurow.view.canvas_add": (440, 230),  # 26 px rows
-    "menurow.view.canvas_link": (440, 256),  # 26 px rows
-    "menurow.view.canvas_delete": (440, 282),  # 26 px rows
-    "menurow.view.split_right": (264, 348),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    # MENU-2 item 7: the Graph menu has its own title and its rows hang under it, not beside View.
+    # Its title is the old Note title's slot (+55 px for the "Graph" title); the rows are title + 45,
+    # the first at y 70, one 26 px row each, with a separator after the filter toggles.
+    "menu.graph": (270, 37),  # menu title between View and Note
+    "menurow.graph": (315, 70),  # menu.graph, the first row: opens or closes the graph tab
+    "menurow.graph_local": (315, 96),  # 26 px rows
+    "menurow.graph_whole_vault": (315, 122),  # 26 px rows
+    "menurow.graph_filters": (315, 148),  # 26 px rows
+    "menurow.graph_filter_name": (315, 174),  # 26 px rows
+    "menurow.graph_filter_tag": (315, 200),  # 26 px rows
+    "menurow.view.canvas_open": (440, 178),  # the Canvas submenu's first leaf
+    "menurow.view.canvas_add": (440, 204),  # 26 px rows
+    "menurow.view.canvas_link": (440, 230),  # 26 px rows
+    "menurow.view.canvas_delete": (440, 256),  # 26 px rows
+    "menurow.view.split_right": (264, 322),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "tab.other_pane": (330, 117),  # tab strip under the toolbar on a note (D257)
     "tab.tear_off.from": (330, 122),  # tab strip under the toolbar on a note (D257)
     "tab.tear_off.to": (700, 500),  # tear-off-tab drag end (drag 300,169,700,500)
@@ -856,10 +862,10 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "ovl.find.next": (979, 236),  # PDF find Next
     "pdf.highlight.remove": (878, 392),  # Remove highlight in the PDF side column
     "pdf.close": (980, 164),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
-    "menurow.vault.open": (368, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.vault.open": (423, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "portal.home": (100, 58),  # open-home (click 100,58)
     "portal.select": (1143, 694),  # open-select (click 1143,694)
-    "menurow.vault.new": (368, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.vault.new": (423, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "img.open": (639, 483),  # Edit image on hello.png, under the Open with / Reveal row (D260)
     "settings.load_theme": (466, 220),  # the Appearance page (SET-6)
     "editor.conflict": (640, 258),  # editor, note view (content starts 42 px higher, D257)
@@ -971,7 +977,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "diagram.drawio.export.png": (550, 105),  # draw.io Export PNG
     "editor.query.row": (325, 519),  # editor, note view (content starts 42 px higher, D257)
     "editor.query.task": (301, 300),  # editor, note view (content starts 42 px higher, D257)
-    "menurow.view.close_split": (264, 400),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.close_split": (264, 374),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "graph.filter.name": (373, 157),  # Filter by name box under the header
     "tab.split_divider.from": (643, 400),  # the 1 px divider in its 6 px hit area, centre of the panes
     "tab.split_divider.to": (743, 400),  # 100 px to the right
@@ -995,7 +1001,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "attachment.open": (544, 205),  # Open with default app, under the attachment's caption (D260)
     "attachment.reveal": (731, 205),  # Reveal in file manager (D260)
     "canvas.board.empty": (900, 640),  # empty canvas space, bottom right of the board (D260)
-    "menurow.vault.switch.after_two": (358, 237),  # Switch vault… below two recent rows (D262)
+    "menurow.vault.switch.after_two": (413, 237),  # Switch vault… below two recent rows (D262)
     "sidebar.tab.outline": (1036, 116),  # sidebar tab row, note view (D260)
     "sidebar.tab.backlinks": (1062, 116),  # sidebar tab row, note view (D260)
     "sidebar.tab.tags": (1088, 116),  # sidebar tab row, note view (D260)
@@ -1189,12 +1195,11 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@menurow.edit.search=edit-search",
         "wait:1=search-opened",
         "click:@ovl.refocus=refocus-search",
-        "click:@menu.view=menu-view-final",
-        "click:@menurow.view.graph=view-graph",
+        "click:@menu.graph=menu-graph-final",
+        "click:@menurow.graph=view-graph",
         "wait:1=graph-opened",
-        # D274: the Graph row opens a submenu and leaves the View menu open, so the next View
-        # click closes it; one more opens it again for the split rows.
-        "click:@menu.view=menu-view-closed",
+        # D287: the graph rows are their own menu now, so a leaf closes it and View is one click
+        # away again; the old extra click that closed the still-open View menu is gone.
         "click:@menu.view=menu-view-split",
         "click:@menurow.view.split_down=view-split-down",
         "wait:1=split-down",
@@ -1283,13 +1288,11 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@menurow.view.pdf=view-fn-pdf-close-parent",
         "click:@menurow.view.pdf.close=fn-pdf-close",
         "wait:1=fn-pdf-close-done",
-        "click:@menu.view=view-fn-graph-local-open",
-        "click:@menurow.view.graph=view-fn-graph-local-parent",
-        "click:@menurow.view.graph_local=fn-graph-local",
+        "click:@menu.graph=view-fn-graph-local-title",
+        "click:@menurow.graph_local=fn-graph-local",
         "wait:1=fn-graph-local-done",
-        "click:@menu.view=view-fn-graph-filters-open",
-        "click:@menurow.view.graph=view-fn-graph-filters-parent",
-        "click:@menurow.view.graph_filters=fn-graph-filters",
+        "click:@menu.graph=view-fn-graph-filters-title",
+        "click:@menurow.graph_filters=fn-graph-filters",
         "wait:1=fn-graph-filters-done",
         "click:@menu.view=view-fn-canvas-open",
         "click:@menurow.view.canvas=view-fn-canvas-parent",
@@ -1527,9 +1530,8 @@ SCENARIOS: dict[str, list[str]] = {
     ],
     # GUI audit: graph list rows are clickable.
     "graph-list-row": [
-        "click:@menu.view=graph-menu",
-        "click:@menurow.view.graph=graph-open-parent",
-        "click:@menurow.view.graph_open=graph-open",
+        "click:@menu.graph=graph-menu",
+        "click:@menurow.graph=graph-open",
         "wait:2=graph-canvas",
         "click:@graph.view.list=list-view",
         "wait:1=list-shown",
@@ -1572,9 +1574,8 @@ SCENARIOS: dict[str, list[str]] = {
     ],
     # GUI audit: graph header controls. Each click now emits a `graph ...` app-log line (REQ-GRPH-8).
     "graph-controls": [
-        "click:@menu.view=graph-menu",
-        "click:@menurow.view.graph=graph-open-parent",
-        "click:@menurow.view.graph_open=graph-open",
+        "click:@menu.graph=graph-menu",
+        "click:@menurow.graph=graph-open",
         "wait:2=graph-canvas",
         # The graph header is at y=170 here (no Appearance bar above it as in the appearance capture).
         # D213 hides the note outline on a graph tab, so the pane is 56 px wider and every
@@ -1593,17 +1594,15 @@ SCENARIOS: dict[str, list[str]] = {
     # Small, deterministic graph scenarios: the header's button positions move when the view changes,
     # so each of these starts from a freshly opened graph instead of chaining several view switches.
     "graph-views": [
-        "click:@menu.view=graph-menu",
-        "click:@menurow.view.graph=graph-open-parent",
-        "click:@menurow.view.graph_open=graph-open",
+        "click:@menu.graph=graph-menu",
+        "click:@menurow.graph=graph-open",
         "wait:2=graph-canvas",
         "click:@graph.view.list=list-view",
         "wait:1=list-shown",
     ],
     "graph-local": [
-        "click:@menu.view=graph-menu",
-        "click:@menurow.view.graph=graph-open-parent",
-        "click:@menurow.view.graph_open=graph-open",
+        "click:@menu.graph=graph-menu",
+        "click:@menurow.graph=graph-open",
         "wait:2=graph-canvas",
         "click:@graph.scope.local=local-scope",
         "wait:1=local-shown",
@@ -1647,9 +1646,8 @@ SCENARIOS: dict[str, list[str]] = {
     ],
     # REQ-GRPH-2: the four controls that only appear for a local graph.
     "graph-local-controls": [
-        "click:@menu.view=graph-menu",
-        "click:@menurow.view.graph=graph-open-parent",
-        "click:@menurow.view.graph_open=graph-open",
+        "click:@menu.graph=graph-menu",
+        "click:@menurow.graph=graph-open",
         "wait:2=graph-canvas",
         "click:@graph.scope.local=local-scope",
         "wait:1=local-shown",
@@ -1667,12 +1665,30 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=whole-shown",
     ],
     "graph-close": [
-        "click:@menu.view=graph-menu",
-        "click:@menurow.view.graph=graph-open-parent",
-        "click:@menurow.view.graph_open=graph-open",
+        "click:@menu.graph=graph-menu",
+        "click:@menurow.graph=graph-open",
         "wait:2=graph-canvas",
         "click:@graph.close=graph-close",
         "wait:1=graph-closed",
+    ],
+    # MENU-2 items 4 and 7 (D287): the Graph menu's own heading and its three new rows. The scope
+    # goes local first so "Whole vault" has something to change; each filter row opens the filter
+    # row and puts the caret in its own box (the name row first, then the tag row).
+    "graph-menu": [
+        "click:@menu.graph=graph-menu-open",
+        "click:@menurow.graph=graph-open",
+        "wait:2=graph-canvas",
+        "click:@graph.scope.local=local-scope",
+        "wait:1=local-shown",
+        "click:@menu.graph=graph-menu-vault",
+        "click:@menurow.graph_whole_vault=menu-graph-whole-vault",
+        "wait:1=whole-vault",
+        "click:@menu.graph=graph-menu-name",
+        "click:@menurow.graph_filter_name=menu-graph-filter-name",
+        "wait:1=name-filter-row",
+        "click:@menu.graph=graph-menu-tag",
+        "click:@menurow.graph_filter_tag=menu-graph-filter-tag",
+        "wait:1=tag-filter-row",
     ],
     # GUI audit: the appearance summary, its Settings shortcut, and the built-in theme reset.
     "appearance-all": [
@@ -2279,9 +2295,8 @@ SCENARIOS: dict[str, list[str]] = {
     ],
     # GUI audit: the graph filter text boxes (the name box is at 275..475 x 197..223 when Filters is open).
     "graph-filter-typing": [
-        "click:@menu.view=graph-menu",
-        "click:@menurow.view.graph=graph-open-parent",
-        "click:@menurow.view.graph_open=graph-open",
+        "click:@menu.graph=graph-menu",
+        "click:@menurow.graph=graph-open",
         "wait:2=graph-canvas",
         "click:@graph.filter.tags=filters",
         "wait:1=filter-row",

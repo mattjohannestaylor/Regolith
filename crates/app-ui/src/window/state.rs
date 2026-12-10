@@ -1143,6 +1143,8 @@ pub(super) enum MenuId {
     Edit,
     Insert,
     View,
+    /// MENU-2 item 7 (D287): the graph has its own heading, one row group, no nested submenu.
+    Graph,
     Note,
     Vault,
     Settings,

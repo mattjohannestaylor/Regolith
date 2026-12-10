@@ -1,11 +1,14 @@
 # Views beyond notes
 
 ## Graph (`Ctrl+Alt+G`)
-The graph is a first-class tab. It draws one circle per note plus ghost and attachment nodes;
+The graph is a first-class tab, and it has its own **Graph** menu in the top row beside View and
+Edit. It draws one circle per note plus ghost and attachment nodes;
 pan by dragging and zoom with the wheel, and switch between the map and the list with the toolbar.
 The filter row narrows by name, tag, folder, orphans, attachments and unresolved links; **Local**
 shows only the neighbours of the open note at the chosen depth, with buttons for depth, direction
-and pinning. Hovering a node shows a preview of its note without moving the map; clicking it opens
+and pinning, and the menu's **Whole vault** row goes back to the entire vault. The menu also has
+**Filter by name…** and **Filter by tag…**, which open the filter row with the caret already in the
+named box. Hovering a node shows a preview of its note without moving the map; clicking it opens
 the note. Labels are placed so circles and text stay separated even in a dense hub.
 
 ## PDF (PDFs open from the file tree; `Ctrl+Alt+P` prints the open note)
