@@ -1044,11 +1044,27 @@ pub(super) fn is_canvas_path(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".canvas")
 }
 
+/// The floating editor open on one text card (ticket §7 Q3): the card's document id, its editor
+/// and its scroll handle. The editor is built on open and its text is committed to the card on
+/// close (see `CanvasTab::set_card_text`); until then the document still holds the old text.
+#[derive(Clone)]
+pub(super) struct CanvasCardEdit {
+    /// The document id of the text node being edited.
+    pub(super) id: String,
+    /// The card's own editor. It is not a tab's editor, so none of the session's edit plumbing
+    /// (`push_editor_edits`, outline refresh, autosave) may run against it.
+    pub(super) editor: Entity<EditorState>,
+    /// The scroll handle of the editor's scroll wrapper in the floating panel.
+    pub(super) scroll: ScrollHandle,
+}
+
 /// A board opened in one tab (ticket §12, Q2 a): the `.canvas` file it came from and its parsed
 /// document, so two boards open at once behave like two notes. The active tab's state lives on
 /// `RootView::canvas` and moves back into the tab's `canvas` field when another tab is shown, as
 /// the PDF and diagram panes already do.
-#[derive(Clone, Debug, Default)]
+/// `Debug` is written by hand below: `EditorState` has no `Debug`, so the card editor in
+/// `editing` is skipped rather than printed.
+#[derive(Clone, Default)]
 pub(super) struct CanvasTab {
     /// The file the board was read from; `None` for the unsaved board the Canvas command opens.
     pub(super) path: Option<VaultPath>,
@@ -1063,6 +1079,9 @@ pub(super) struct CanvasTab {
     pub(super) link_from: Option<String>,
     /// The node being dragged and where the drag began.
     pub(super) drag: Option<CanvasDrag>,
+    /// The floating card editor currently open, if any. It travels with the tab through the
+    /// stash/restore swap, and `restore` clears it so an undo cannot resurrect a stale editor.
+    pub(super) editing: Option<CanvasCardEdit>,
     /// Why the board cannot be shown, drawn in the pane instead of cards. A file that fails to read
     /// or parse is refused before a tab opens; this keeps a damaged state a message, never a panic.
     pub(super) error: Option<String>,
@@ -1075,6 +1094,23 @@ pub(super) struct CanvasTab {
     pub(super) undo: Vec<CanvasSnapshot>,
     /// The steps an undo took off, newest last, so redo returns them in order.
     pub(super) redo: Vec<CanvasSnapshot>,
+}
+
+impl std::fmt::Debug for CanvasTab {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CanvasTab")
+            .field("path", &self.path)
+            .field("doc", &self.doc)
+            .field("next_id", &self.next_id)
+            .field("selected", &self.selected)
+            .field("link_from", &self.link_from)
+            .field("drag", &self.drag)
+            .field("error", &self.error)
+            .field("saved_doc", &self.saved_doc)
+            .field("undo", &self.undo)
+            .field("redo", &self.redo)
+            .finish()
+    }
 }
 
 /// One step of a board's history (Q9): the whole document and the selection, so undoing a delete
@@ -1185,13 +1221,14 @@ impl CanvasTab {
         self.redo.clear();
     }
 
-    /// Put a remembered board back, with its selection. A pending link and a drag name nodes of the
-    /// document that just changed, so they go.
+    /// Put a remembered board back, with its selection. A pending link, a drag and an open card
+    /// editor name nodes of the document that just changed, so they go.
     fn restore(&mut self, snapshot: CanvasSnapshot) {
         self.doc = snapshot.doc;
         self.selected = snapshot.selected;
         self.link_from = None;
         self.drag = None;
+        self.editing = None;
     }
 
     /// Undo one structural change; `false` when the history is empty.
@@ -1252,6 +1289,28 @@ impl CanvasTab {
             .iter()
             .find(|node| node.id() == id)
             .and_then(CanvasNode::rect)
+    }
+
+    /// Write an edited card's text back into its node (ticket §7 Q3): the one writer of node
+    /// text, so a card edit is exactly one board undo step (owner decision, §2.2 of the C2
+    /// plan). `false`, with no undo step and no change, when the id is absent, is not a text
+    /// node, or the text is identical — the same discipline `finish_drag` applies to a press
+    /// that never moved. The text is taken exactly as the card editor holds it: no conversion,
+    /// so an untouched card round-trips byte-for-byte.
+    pub(super) fn set_card_text(&mut self, id: &str, text: &str) -> bool {
+        if !matches!(
+            self.doc.nodes.iter().find(|node| node.id() == id),
+            Some(CanvasNode::Text(node)) if node.text != text
+        ) {
+            return false;
+        }
+        self.push_undo();
+        let Some(CanvasNode::Text(node)) = self.doc.nodes.iter_mut().find(|node| node.id() == id)
+        else {
+            return false;
+        };
+        node.text = text.to_string();
+        true
     }
 
     /// The next card number whose id is not already on the board.
@@ -2161,6 +2220,92 @@ mod tests {
             tab.doc.nodes.len(),
             5,
             "the five steps past the bound cannot be undone, which is the bound's trade"
+        );
+    }
+
+    /// C2 (§7 Q3): committing a card edit writes the node's text, is one board undo step and
+    /// makes the board dirty, so the save machinery sees it with no extra plumbing.
+    #[test]
+    fn req_canvas_2_a_card_text_edit_writes_the_node_and_pushes_one_undo_step() {
+        let mut tab = board(
+            r#"{"nodes":[{"id":"a","type":"text","x":0,"y":0,"width":150,"height":70,"text":"one"}]}"#,
+        );
+        assert!(!tab.is_dirty(), "a board just read is clean");
+        assert!(!tab.can_undo(), "and has no history yet");
+
+        assert!(tab.set_card_text("a", "rewritten"), "the edit is taken");
+        let CanvasNode::Text(node) = &tab.doc.nodes[0] else {
+            panic!("node a is still the text card it was read as");
+        };
+        assert_eq!(node.text, "rewritten", "the node's text is the edited text");
+        assert_eq!(tab.undo.len(), 1, "one card edit is one undo step");
+        assert!(
+            tab.is_dirty(),
+            "the board differs from the file it was read from"
+        );
+
+        assert!(tab.undo(), "the step can be undone");
+        let CanvasNode::Text(node) = &tab.doc.nodes[0] else {
+            panic!("undo keeps node a a text card");
+        };
+        assert_eq!(node.text, "one", "undo restores the text as read");
+        assert!(!tab.is_dirty(), "and the board is the file's board again");
+
+        assert!(tab.redo(), "redo brings the edit back");
+        let CanvasNode::Text(node) = &tab.doc.nodes[0] else {
+            panic!("redo keeps node a a text card");
+        };
+        assert_eq!(node.text, "rewritten");
+    }
+
+    /// C2 (§7 Q3): closing a card editor without changing anything is not a step and not
+    /// dirty — the same discipline as a drag that never moved.
+    #[test]
+    fn req_canvas_2_an_unchanged_card_text_edit_is_not_a_step_and_stays_clean() {
+        let mut tab = board(
+            r#"{"nodes":[{"id":"a","type":"text","x":0,"y":0,"width":150,"height":70,"text":"one"}]}"#,
+        );
+        assert!(
+            !tab.set_card_text("a", "one"),
+            "identical text is no edit at all"
+        );
+        let CanvasNode::Text(node) = &tab.doc.nodes[0] else {
+            panic!("node a is still the text card it was read as");
+        };
+        assert_eq!(node.text, "one", "the text is as read");
+        assert!(!tab.can_undo(), "no undo step was pushed");
+        assert!(!tab.undo(), "so there is nothing to undo");
+        assert!(!tab.is_dirty(), "and the board stays the file's board");
+    }
+
+    /// C2 (§7 Q3): only a text card takes edited text. A missing id and a file card are
+    /// refused without a step, a change or a dirty board.
+    #[test]
+    fn req_canvas_2_a_text_edit_on_a_missing_or_file_node_changes_nothing() {
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"a","type":"text","x":0,"y":0,"width":150,"height":70,"text":"one"},
+                {"id":"f","type":"file","x":200,"y":0,"width":150,"height":70,"file":"notes/Plan.md"}
+              ]}"#,
+        );
+        let before = tab.doc.clone();
+
+        assert!(!tab.set_card_text("missing", "rewritten"), "no such node");
+        assert!(
+            !tab.set_card_text("f", "rewritten"),
+            "a file card has no card text to write"
+        );
+
+        assert_eq!(tab.doc, before, "neither refusal touched the board");
+        assert!(!tab.can_undo(), "neither refusal pushed a step");
+        assert!(!tab.is_dirty(), "and the board stays clean");
+        let CanvasNode::Text(node) = &tab.doc.nodes[0] else {
+            panic!("node a is still the text card it was read as");
+        };
+        assert_eq!(node.text, "one");
+        assert!(
+            matches!(tab.doc.nodes[1], CanvasNode::File(_)),
+            "node f is still the file card it was read as"
         );
     }
 }

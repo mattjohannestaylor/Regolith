@@ -462,6 +462,7 @@ const MESSAGES: &[(&str, &str)] = &[
         "Double-click or press Add card to place a card",
     ),
     ("canvas.delete_card", "Delete card"),
+    ("canvas.done", "Done"),
     ("canvas.link", "Link"),
     ("canvas.link_pick_target", "Link: pick target"),
     ("canvas.none_open", "No canvas is open."),

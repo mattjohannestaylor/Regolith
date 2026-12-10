@@ -389,6 +389,7 @@ impl RootView {
     ) {
         use regolith_markdown_editor_core::EditorMode;
         let style = self.markdown_style.clone();
+        let card_style = style.clone();
         let styled = mode != EditorMode::Source;
         let read_only = mode == EditorMode::Reading;
         self.editor().update(cx, |ed, cx| {
@@ -399,6 +400,23 @@ impl RootView {
                 ed.clear_markdown_style(cx);
             }
         });
+        // An open card editor follows the same mode (§2.6): cycling to Reading mid-edit makes it
+        // read-only, and Source shows its raw text, exactly as a note editor does.
+        if let Some(card_editor) = self
+            .canvas
+            .as_ref()
+            .and_then(|state| state.editing.as_ref())
+            .map(|edit| edit.editor.clone())
+        {
+            card_editor.update(cx, |ed, cx| {
+                ed.set_read_only(read_only, cx);
+                if styled {
+                    ed.set_markdown_style(card_style, cx);
+                } else {
+                    ed.clear_markdown_style(cx);
+                }
+            });
+        }
         self.editor_mode = mode;
         self.log.event("mode", &format!("{mode:?}"));
         let key = match mode {
@@ -710,6 +728,24 @@ impl RootView {
 
     fn editor(&self) -> Entity<EditorState> {
         self.tab().editor.clone()
+    }
+
+    /// The editor the formatting commands act on: the floating card editor while a
+    /// text card is being edited on the active canvas tab, otherwise the active
+    /// tab's note editor. The bool says which, so a caller can keep the
+    /// session-facing follow-ups (push edits, outline refresh, autosave) on the
+    /// note path only — a card editor has no session document behind it, and its
+    /// text is committed to the card when the editor closes.
+    fn format_target(&self) -> (Entity<EditorState>, bool) {
+        if self.tab().view == TabView::Canvas
+            && let Some(editing) = self
+                .canvas
+                .as_ref()
+                .and_then(|state| state.editing.as_ref())
+        {
+            return (editing.editor.clone(), true);
+        }
+        (self.editor(), false)
     }
 
     fn scroll(&self) -> ScrollHandle {
@@ -1561,6 +1597,10 @@ impl RootView {
     /// Leaving the active tab: its unsaved text is written first (REQ-ED-3). Returns false, and keeps the tab in place,
     /// when the text cannot be written.
     fn leave_active_tab(&mut self, cx: &mut Context<Self>) -> bool {
+        // An open card editor's text is not in the board document until it closes, so it is
+        // committed before the dirty check (§2.6): the save below then writes it, and no editor
+        // is stashed uncommitted into an inactive tab. A no-op off a canvas tab.
+        self.canvas_close_card_editor(cx);
         if !self.is_dirty() {
             return true;
         }
@@ -3807,6 +3847,10 @@ impl RootView {
     /// shown, so it is taken out, saved and put back exactly as it was found — dirty if the save was
     /// refused or failed, clean if it was written.
     fn save_canvas(&mut self, cx: &mut Context<Self>) {
+        // Commit an open card editor first (§2.6): its text is not in the document yet, and a
+        // save that stranded it in the editor would write the card's old text. This also covers
+        // the window-close path, which reaches the showing board through here.
+        self.canvas_close_card_editor(cx);
         let Some(mut state) = self.canvas.take() else {
             self.log
                 .event("canvas", "nothing to save: no board is open");
@@ -4469,7 +4513,22 @@ impl RootView {
     /// and the Insert menu's rows (MENU-3). A menu row carries the button's own id, so the two cannot
     /// word or run the same command differently.
     fn run_format_button(&mut self, id: &str, cx: &mut Context<Self>) {
+        // §2.3.2: with a card editor open there is no focus context for a menu or palette undo,
+        // so it must not undo the board underneath uncommitted text. Commit the card first (one
+        // board undo step), then undo: the undo steps over that commit, and the editor is closed.
+        let card_editor_open = self
+            .canvas
+            .as_ref()
+            .is_some_and(|state| state.editing.is_some());
         match id {
+            "format.undo" if card_editor_open => {
+                self.canvas_close_card_editor(cx);
+                self.canvas_undo_redo(false, cx);
+            }
+            "format.redo" if card_editor_open => {
+                self.canvas_close_card_editor(cx);
+                self.canvas_undo_redo(true, cx);
+            }
             // Ticket §19 Q9: undo and redo on a canvas tab are the board's own history, not the note
             // editor's. The Insert menu's History rows and the palette reach both through this one
             // call, so the board gets the same rows a note does; a note is untouched.
@@ -4499,16 +4558,18 @@ impl RootView {
         }
     }
 
-    /// Run a pure `md-transforms` command on the active note's selection (D192). Only the bytes
-    /// the command changes are spliced into the editor (`replace_range`, queued like any edit),
-    /// so the session records one ordinary, undoable edit (REQ-WIN-1). A whole-text `set_text`
-    /// would clear the edit queue and leave the view diverged from the session document.
+    /// Run a pure `md-transforms` command on the format target's selection (D192; the
+    /// note editor, or the floating card editor while one is open — see
+    /// `format_target`). Only the bytes the command changes are spliced into the editor
+    /// (`replace_range`, queued like any edit), so on a note the session records one
+    /// ordinary, undoable edit (REQ-WIN-1). A whole-text `set_text` would clear the edit
+    /// queue and leave the view diverged from the session document.
     fn apply_transform_command(
         &mut self,
         command: &regolith_markdown_transforms::Command,
         cx: &mut Context<Self>,
     ) {
-        let editor = self.editor();
+        let (editor, is_card) = self.format_target();
         let changed = editor.update(cx, |editor, cx| {
             let (a, b) = editor.selection();
             let len = editor.text().len();
@@ -4539,17 +4600,21 @@ impl RootView {
             }
         });
         if changed {
-            self.push_editor_edits(&editor, cx);
-            self.refresh_outline(cx);
-            self.schedule_autosave(cx);
-            cx.notify();
+            if is_card {
+                cx.notify();
+            } else {
+                self.push_editor_edits(&editor, cx);
+                self.refresh_outline(cx);
+                self.schedule_autosave(cx);
+                cx.notify();
+            }
         }
     }
 
-    /// Replaces the current selection with `text` and puts the caret after it. This is the same
-    /// editor the window uses for notes, so the session sees one ordinary edit (REQ-WIN-1).
+    /// Replaces the format target's selection with `text` and puts the caret after it
+    /// (see `format_target`). On a note the session sees one ordinary edit (REQ-WIN-1).
     fn insert_editor_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        let editor = self.editor();
+        let (editor, is_card) = self.format_target();
         let changed = editor.update(cx, |editor, cx| {
             if editor.is_read_only() {
                 return false;
@@ -4564,16 +4629,21 @@ impl RootView {
             true
         });
         if changed {
-            self.push_editor_edits(&editor, cx);
-            self.refresh_outline(cx);
-            self.schedule_autosave(cx);
-            cx.notify();
+            if is_card {
+                cx.notify();
+            } else {
+                self.push_editor_edits(&editor, cx);
+                self.refresh_outline(cx);
+                self.schedule_autosave(cx);
+                cx.notify();
+            }
         }
     }
 
-    /// Wraps the selection with different opening and closing text (underline, item 2).
+    /// Wraps the format target's selection with different opening and closing text
+    /// (underline, item 2; see `format_target`).
     fn format_selection_pair(&mut self, before: &str, after: &str, cx: &mut Context<Self>) {
-        let editor = self.editor();
+        let (editor, is_card) = self.format_target();
         let changed = editor.update(cx, |editor, cx| {
             if editor.is_read_only() {
                 return false;
@@ -4591,10 +4661,14 @@ impl RootView {
             true
         });
         if changed {
-            self.push_editor_edits(&editor, cx);
-            self.refresh_outline(cx);
-            self.schedule_autosave(cx);
-            cx.notify();
+            if is_card {
+                cx.notify();
+            } else {
+                self.push_editor_edits(&editor, cx);
+                self.refresh_outline(cx);
+                self.schedule_autosave(cx);
+                cx.notify();
+            }
         }
     }
 

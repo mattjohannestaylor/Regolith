@@ -1089,6 +1089,9 @@ impl RootView {
         if !self.surface_ready(TabView::Canvas, "add card") {
             return;
         }
+        // An open card editor holds uncommitted text: write it into its node first, so the new
+        // card's snapshot (and any undo) starts from the board as the user last saw it (§2.6).
+        self.canvas_close_card_editor(cx);
         let Some(state) = self.canvas.as_mut() else {
             return;
         };
@@ -1102,6 +1105,9 @@ impl RootView {
         if !self.surface_ready(TabView::Canvas, "delete card") {
             return;
         }
+        // Commit an open card editor first (see `canvas_add_card`): deleting the very node being
+        // edited then works naturally — its text is written, then the node and its edges go.
+        self.canvas_close_card_editor(cx);
         let Some(state) = self.canvas.as_mut() else {
             return;
         };
@@ -1117,6 +1123,9 @@ impl RootView {
         if !self.surface_ready(TabView::Canvas, "link cards") {
             return;
         }
+        // Commit an open card editor first (see `canvas_add_card`), so a link never starts from a
+        // board whose visible card text is still only in the editor.
+        self.canvas_close_card_editor(cx);
         let Some(state) = self.canvas.as_mut() else {
             return;
         };
@@ -1141,6 +1150,10 @@ impl RootView {
         if !self.surface_ready(TabView::Canvas, if redo { "redo" } else { "undo" }) {
             return;
         }
+        // Commit first (§2.4): the commit takes its own snapshot, so the undo below steps back
+        // over the text edit itself instead of stranding the editor over a restored document.
+        // `CanvasTab::restore` also clears `editing`, so no editor can outlive its document.
+        self.canvas_close_card_editor(cx);
         let Some(state) = self.canvas.as_mut() else {
             return;
         };
@@ -1164,6 +1177,124 @@ impl RootView {
         }
         self.log.event("canvas", if redo { "redo" } else { "undo" });
         self.canvas_changed(cx);
+    }
+
+    /// Open the floating text editor on card `id` (ticket §7 Q3, §17 C2's editor half). Only
+    /// `text` nodes open one; a file, link, group or unknown card's double-click stays a no-op in
+    /// this slice. Opening another card commits the one already open first; opening the card
+    /// already being edited only refocuses its editor.
+    pub(super) fn canvas_open_card_editor(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use regolith_markdown_editor_core::EditorMode;
+        // The node's text as the board holds it now. A card that is gone, or is not a text card,
+        // has nothing to edit here.
+        let Some(text) = self.canvas.as_ref().and_then(|state| {
+            state
+                .doc
+                .nodes
+                .iter()
+                .find(|node| node.id() == id)
+                .and_then(|node| match node {
+                    CanvasNode::Text(card) => Some(card.text.clone()),
+                    _ => None,
+                })
+        }) else {
+            return;
+        };
+        let already_editing = self
+            .canvas
+            .as_ref()
+            .and_then(|state| state.editing.as_ref())
+            .filter(|edit| edit.id == id)
+            .map(|edit| edit.editor.clone());
+        if let Some(editor) = already_editing {
+            editor.update(cx, |ed, cx| ed.focus(window, cx));
+            return;
+        }
+        // Another card is being edited: its text goes into its node before this one opens.
+        self.canvas_close_card_editor(cx);
+        // Build the editor directly, not through `new_tab_editor`: that subscribes
+        // `EditorEvent::Changed` to the session (`push_editor_edits`, outline, autosave), all
+        // three wrong for a card, whose text reaches the board only when the editor closes
+        // (§2.1, §2.2). Only its setup half is replicated here.
+        let placeholder = self.placeholder.clone();
+        let editor = cx.new(|cx| EditorState::new(window, cx).with_placeholder(placeholder));
+        let (mode, style) = (self.editor_mode, self.markdown_style.clone());
+        editor.update(cx, |ed, cx| {
+            // The editor keeps its own undo stack: with host history off, `ctrl-z` inside the card
+            // undoes the card's own typing and never reaches the board's history (§2.4).
+            ed.set_host_history(false);
+            ed.set_normalize_math_on_edit(false);
+            ed.set_read_only(mode == EditorMode::Reading, cx);
+            if mode != EditorMode::Source {
+                ed.set_markdown_style(style, cx);
+            } else {
+                ed.clear_markdown_style(cx);
+            }
+        });
+        // The same block provider tab editors get, so a table, chart or maths block typed into a
+        // card renders as it does in a note (§2.2).
+        let (queue, views) = (self.blocks.clone(), self.block_views.clone());
+        editor.update(cx, |ed, _| {
+            ed.set_block_provider(move |kind, source, width| {
+                let id =
+                    queue
+                        .borrow_mut()
+                        .request(kind, source, f32::from(width).max(1.0) as u32)?;
+                let views = views.borrow();
+                views.get(&id).map(|(v, h)| (v.clone(), px(*h)))
+            });
+        });
+        editor.update(cx, |ed, cx| {
+            // Load the card's raw Markdown as it stands in the document: there is no session
+            // document behind a card, so no `sync::editor_text` conversion applies, and untouched
+            // text writes back byte-for-byte (§2.2).
+            ed.set_text(text, cx);
+            // The load is not an edit: nothing was typed, so nothing is queued.
+            let _ = ed.take_edits();
+            ed.focus(window, cx);
+        });
+        // No event subscription: with commit-on-close, `Changed` needs no handler, and link clicks
+        // inside a card editor are dropped in this slice (§2.2).
+        if let Some(state) = self.canvas.as_mut() {
+            state.editing = Some(CanvasCardEdit {
+                id: id.to_string(),
+                editor,
+                scroll: ScrollHandle::new(),
+            });
+        }
+        cx.notify();
+    }
+
+    /// Close the floating card editor, writing its text into its node: one board undo step when
+    /// the text changed, none when it did not (§2.2). This is the only path that writes card
+    /// text, and it writes through the model (`CanvasTab::set_card_text`) only — never through a
+    /// session, which a card has none of. Takes no `window`: callers that have one refocus the
+    /// root themselves, since leaving a tab or saving has no window to refocus with.
+    pub(super) fn canvas_close_card_editor(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.canvas.as_mut() else {
+            return;
+        };
+        let Some(edit) = state.editing.take() else {
+            return;
+        };
+        let text = edit.editor.read(cx).text().to_string();
+        let changed = state.set_card_text(&edit.id, &text);
+        // The borrow of `self.canvas` ends above; the log and the save arming below need `self`.
+        if changed {
+            self.log
+                .event("canvas", &format!("card text updated {}", edit.id));
+            // Dirty by derivation plus autosave arming, exactly like a structural change (§2.2).
+            self.canvas_changed(cx);
+        } else {
+            self.log
+                .event("canvas", &format!("card text unchanged {}", edit.id));
+            cx.notify();
+        }
     }
 
     /// The canvas view: the board's nodes and the edges between them (item 12). C2 draws a `.canvas`
@@ -1192,6 +1323,24 @@ impl RootView {
         let selected = state.selected.clone();
         let link_from = state.link_from.clone();
         let linking = link_from.is_some();
+        // The floating editor's panel, with its card's frame: re-derived every frame from the
+        // node's live rect, so it follows the card if a later viewport replaces the shift hack
+        // below (§2.5). Extracted here because the panel is drawn after the node loop.
+        let editing_panel: Option<(Entity<EditorState>, ScrollHandle, f32, f32, f32, f32)> =
+            state.editing.as_ref().and_then(|edit| {
+                let rect = nodes
+                    .iter()
+                    .find(|node| node.id() == edit.id)
+                    .and_then(CanvasNode::rect)?;
+                Some((
+                    edit.editor.clone(),
+                    edit.scroll.clone(),
+                    rect.x as f32,
+                    rect.y as f32,
+                    rect.width.max(24) as f32,
+                    rect.height.max(18) as f32,
+                ))
+            });
         // C1 has no pan or zoom: a board saved with negative coordinates is shifted just enough to
         // keep its cards on screen. C2 replaces this with the real viewport.
         let shift = |value: i64| if value < 24 { (24 - value) as f32 } else { 0.0 };
@@ -1259,8 +1408,18 @@ impl RootView {
             // SURF-9 (D260): a double-click on the board adds a card (a card's own press stops here first).
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, _window, cx| {
-                    if ev.click_count == 2 {
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    // A press outside the open card editor's panel commits and closes it (§2.2);
+                    // the press that closes it does not also add a card.
+                    let was_editing = this
+                        .canvas
+                        .as_ref()
+                        .is_some_and(|state| state.editing.is_some());
+                    if was_editing {
+                        this.canvas_close_card_editor(cx);
+                        this.focus.focus(window, cx);
+                    }
+                    if ev.click_count == 2 && !was_editing {
                         this.log.event("canvas", "double-click on the board");
                         this.canvas_add_card(cx);
                     }
@@ -1378,7 +1537,7 @@ impl RootView {
             let id = node.id().to_string();
             let chosen = selected.as_deref() == Some(id.as_str());
             let source = link_from.as_deref() == Some(id.as_str());
-            let (label, is_group, drag_ok) = match node {
+            let (label, is_group, drag_ok, is_text) = match node {
                 CanvasNode::Text(card) => (
                     if card.text.trim().is_empty() {
                         "(empty card)".to_string()
@@ -1386,6 +1545,7 @@ impl RootView {
                         card.text.clone()
                     },
                     false,
+                    true,
                     true,
                 ),
                 CanvasNode::File(card) => (
@@ -1396,11 +1556,13 @@ impl RootView {
                         .to_string(),
                     false,
                     false,
+                    false,
                 ),
-                CanvasNode::Link(card) => (card.url.clone(), false, false),
+                CanvasNode::Link(card) => (card.url.clone(), false, false, false),
                 CanvasNode::Group(card) => (
                     card.label.clone().unwrap_or_else(|| "Group".to_string()),
                     true,
+                    false,
                     false,
                 ),
                 // Unknown nodes were drawn above.
@@ -1445,20 +1607,99 @@ impl RootView {
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                        cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                             // The board's double-click-to-add is for empty space only.
                             cx.stop_propagation();
                             let pointer = window_point(ev.position);
+                            // A press on another card while one is being edited is outside its
+                            // panel, so it commits that editor first (§2.2); the panel itself
+                            // occludes the card being edited, so this press cannot land there.
+                            let editing_other = this.canvas.as_ref().is_some_and(|state| {
+                                state
+                                    .editing
+                                    .as_ref()
+                                    .is_some_and(|edit| edit.id != press_id)
+                            });
+                            if editing_other {
+                                this.canvas_close_card_editor(cx);
+                            }
+                            let mut open_editor = false;
                             if let Some(state) = this.canvas.as_mut() {
                                 state.selected = Some(press_id.clone());
-                                if drag_ok {
+                                if ev.click_count == 2 && is_text {
+                                    // The first click armed a drag that never moved (no snapshot
+                                    // was pushed): clear it and open the editor instead (§2.5).
+                                    state.drag = None;
+                                    open_editor = true;
+                                } else if drag_ok {
                                     state.begin_drag(&press_id, pointer);
                                 }
+                            }
+                            if open_editor {
+                                this.canvas_open_card_editor(&press_id, window, cx);
                             }
                             cx.notify();
                         }),
                     )
                     .child(label),
+            );
+        }
+        // The floating card editor (§2.5): a panel anchored on its card's current rect, sized in
+        // window pixels so editor text never scales with the board. It occludes the board, so a
+        // press inside it never starts a drag or adds a card; a press outside commits (above).
+        if let Some((editor, scroll, x, y, w, h)) = editing_panel {
+            board = board.child(
+                div()
+                    .id("canvas-card-editor")
+                    .occlude()
+                    .capture_any_mouse_down(
+                        cx.listener(|this, ev: &MouseDownEvent, _, _| this.note_press(ev)),
+                    )
+                    .absolute()
+                    .left(px(x + offset_x))
+                    .top(px(y + offset_y))
+                    .w(px(w.max(320.0)))
+                    .h(px(h.max(200.0)))
+                    .flex()
+                    .flex_col()
+                    .border_1()
+                    .border_color(rgb(p.border_strong))
+                    .bg(rgb(p.surface))
+                    // A click inside the panel must not reach the board behind it.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(self.metrics.space(2))
+                            .px(px(8.))
+                            .py(px(6.))
+                            .border_b_1()
+                            .border_color(rgb(p.border_subtle))
+                            .child(self.button(
+                                "canvas-card-close",
+                                Content::Label(self.msg("canvas.done")),
+                                Variant::Secondary,
+                                Size::Md,
+                                ButtonState::default(),
+                                act(|this, window, cx| {
+                                    this.canvas_close_card_editor(cx);
+                                    this.focus.focus(window, cx);
+                                }),
+                                cx,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("canvas-card-editor-scroll")
+                            .track_scroll(&scroll)
+                            .flex_1()
+                            .min_h(px(0.))
+                            .overflow_y_scroll()
+                            .child(div().px(px(10.)).py(px(8.)).child(editor)),
+                    ),
             );
         }
         div()

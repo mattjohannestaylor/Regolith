@@ -1004,6 +1004,11 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "attachment.open": (544, 205),  # Open with default app, under the attachment's caption (D260)
     "attachment.reveal": (731, 205),  # Reveal in file manager (D260)
     "canvas.board.empty": (900, 640),  # empty canvas space, bottom right of the board (D260)
+    # Canvas C2 (slice 3): card `a` of the seeded Board.canvas (80,80, 200x90) and the floating
+    # editor's Done button, both measured/confirmed from card-editor-open.png in the
+    # canvas-file run that first proved the editor (double-click opened it, Done closed it).
+    "canvas.first_card": (441, 257),  # centre of card a
+    "canvas.card_close": (375, 231),  # the card editor's Done button
     "menurow.vault.switch.after_two": (413, 237),  # Switch vault… below two recent rows (D262)
     "sidebar.tab.outline": (1036, 116),  # sidebar tab row, note view (D260)
     "sidebar.tab.backlinks": (1062, 116),  # sidebar tab row, note view (D260)
@@ -2170,12 +2175,21 @@ SCENARIOS: dict[str, list[str]] = {
     ],
     # Canvas C1 (D288): a `.canvas` file restored from the layout opens as a board and draws its
     # cards and edge. Read-only in this phase, so the evidence is the open line and the picture.
+    # Canvas C2 slice 3: double-clicking the text card opens its floating editor; Done commits
+    # the rewritten text into the node (one board undo step) and Ctrl+S writes the board out —
+    # the harness copies the saved Board.canvas out and the Rust suite asserts node a's text.
     "canvas-file": [
         "wait:2=canvas-board-open",
         # The tree's own route (click_file -> open_attachment -> open_canvas_file) focuses the
         # board that is already open instead of stacking a second tab.
         "click:@tree.canvas=canvas-tree-click",
         "wait:1=canvas-tree-focused",
+        "doubleclick:@canvas.first_card=card-editor-open",
+        "key:ctrl+a=card-select-all",
+        "type:Rewritten card=card-rewritten",
+        "click:@canvas.card_close=card-closed",
+        "key:ctrl+s=card-saved",
+        "waitlog:canvas   saved Board.canvas|20=card-saved-on-disk",
     ],
     # Bases view (item 13): a table of every note with its frontmatter properties.
     "bases": [
@@ -3513,6 +3527,12 @@ def run_capture_locked(args) -> dict:
                                     f"the {args.scenario} edit was not saved into {rel}")
                             (out / f"saved-{pathlib.Path(rel).name}").write_text(
                                 saved, encoding="utf-8")
+                        if args.scenario == "canvas-file":
+                            # Canvas C2 (D292 pattern): keep the Board.canvas the app actually
+                            # wrote, like formatting/properties above; the Rust suite asserts
+                            # node a's text is "Rewritten card" in this copy.
+                            saved = (work_vault / "Board.canvas").read_text(encoding="utf-8")
+                            (out / "saved-Board.canvas").write_text(saved, encoding="utf-8")
                     finally:
                         teardown_started = time.perf_counter()
                         if process.poll() is None:

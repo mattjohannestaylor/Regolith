@@ -614,6 +614,10 @@ impl Render for RootView {
             }))
             .on_action(cx.listener(|this, _: &SaveNote, _window, cx| {
                 this.log.event("action", "SaveNote");
+                // An open card editor commits first (§2.6): its text is not in the board document
+                // yet, so the dirty check would otherwise strand it and save nothing. A no-op
+                // off a canvas tab.
+                this.canvas_close_card_editor(cx);
                 // A clean note is not written again: the same bytes would only touch its modification time (REQ-ED-3).
                 if this.is_dirty() {
                     this.save(cx);

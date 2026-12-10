@@ -2210,6 +2210,7 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
                 "canvas   double-click on the board",
             ],
         ),
+        ("canvas-file", &["canvas   card text updated "]),
         ("context-actions", &["click    context "]),
         (
             "mermaid-controls",
@@ -3257,19 +3258,56 @@ fn canvas_delete_is_clickable() {
     );
 }
 
-/// Canvas C1 (D288): a `.canvas` file in the vault opens as a board and draws its cards and edge.
-/// The layout opens it through the same `open_attachment` route the tree takes for a non-note, so
-/// the app log names the board and the picture is the evidence that the nodes were drawn.
+/// Canvas C1 (D288) and C2 slice 3: a `.canvas` file in the vault opens as a board and draws its
+/// cards and edge, and its text card's floating editor rewrites the card. The layout opens it
+/// through the same `open_attachment` route the tree takes for a non-note, so the app log names
+/// the board and the picture is the evidence that the nodes were drawn. The scenario then
+/// double-clicks card `a`, rewrites its text in the editor, closes it with Done and saves: the
+/// harness copies the written `Board.canvas` out of its (deleted) scratch vault (the D292 disk
+/// proof), and node `a`'s text here must be exactly what was typed — editor to node to session
+/// save to disk in one chain.
 #[test]
 fn canvas_file_opens_as_a_drawn_board() {
     let _turn = take_turn();
+    let out = out_dir().with_file_name("x11-screenshots-canvas-file");
     run_scenario(
         "canvas-file",
         &[
             "canvas   opened the board Board.canvas",
             "canvas   focused the existing canvas board",
+            "canvas   card text updated a",
+            "canvas   saved Board.canvas",
         ],
-        &["canvas-board-open.png", "canvas-tree-focused.png"],
+        &[
+            "canvas-board-open.png",
+            "canvas-tree-focused.png",
+            "card-editor-open.png",
+        ],
+    );
+    // D292: the edit reached disk. No JSON parser is a dependency of this crate, so node `a`'s
+    // text is read out of the pretty-printed document directly: fields are written id first and
+    // text last for a text node, and the rewritten text holds no quote or escape to trip on.
+    let saved = std::fs::read_to_string(out.join("saved-Board.canvas"))
+        .expect("the harness must copy out the saved Board.canvas (D292)");
+    let node_a = saved
+        .find("\"id\": \"a\"")
+        .expect("node a must be in the saved Board.canvas");
+    let after_id = &saved[node_a..];
+    let text_at = after_id
+        .find("\"text\": \"")
+        .expect("node a must carry a text field")
+        + "\"text\": \"".len();
+    let written = after_id[text_at..]
+        .split('"')
+        .next()
+        .expect("node a's text value");
+    assert_eq!(
+        written, "Rewritten card",
+        "the card edit must reach the saved board's node a: {saved:?}"
+    );
+    assert!(
+        !saved.contains("\"First card\""),
+        "the seeded card text must not survive the rewrite: {saved:?}"
     );
 }
 

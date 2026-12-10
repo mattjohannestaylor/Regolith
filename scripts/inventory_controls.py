@@ -167,6 +167,7 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "diagram-rename": ("mermaid-export-rename", "rename node A"),
     "diagram-node": ("mermaid-controls", "selected node A"),
     "canvas-add": ("canvas", "canvas   added card "),
+    "canvas-card-close": ("canvas-file", "canvas   card text updated "),
     "canvas-link": ("canvas", "canvas   link started"),
     "canvas-delete": ("canvas", "canvas   deleted card "),
     # --- graph ------------------------------------------------------------------------------
@@ -218,6 +219,8 @@ CONTROL_NOT_RUN: dict[str, str] = {
     "overlay from reaching the scrim behind it (D258)",
     "settings-card": "not a control: its press handler only keeps a click inside the Settings "
     "popup from reaching the backdrop that closes it (SET-6)",
+    "canvas-card-editor": "not a control: its press handler only keeps a click inside the "
+    "floating card editor from reaching the board behind it (Canvas C2 slice 3)",
 }
 
 # The image toolbar builds its buttons with a helper, so their ids are mapped here rather than in
