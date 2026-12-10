@@ -1185,6 +1185,8 @@ pub(super) const CANVAS_NEW_CARD_TEXT: &str = "New card";
 pub(super) const CANVAS_ZOOM_MIN: f32 = 0.1;
 /// The most zoom a canvas board goes to (D3).
 pub(super) const CANVAS_ZOOM_MAX: f32 = 8.0;
+/// One keyboard zoom step (D10): `ctrl+=` multiplies the scale by this, `ctrl+-` divides.
+pub(super) const CANVAS_ZOOM_STEP: f32 = 1.25;
 
 /// Whether a vault path is a JSON Canvas board: the `.canvas` extension, compared case-insensitively
 /// because a board renamed to `.CANVAS` is still a board. The tree's click and `open_attachment`
@@ -1279,6 +1281,10 @@ pub(super) struct CanvasTab {
     pub(super) link_from: Option<String>,
     /// The node being dragged and where the drag began.
     pub(super) drag: Option<CanvasDrag>,
+    /// An in-progress pan gesture (middle-drag, or space+left-drag, D4): the pointer as of
+    /// the last move, in window pixels. View state only, like `view`: it never enters `doc`
+    /// or a snapshot, so panning cannot dirty the board.
+    pub(super) pan_gesture: Option<CanvasPan>,
     /// Pan and zoom of this board (D1/D2/D3): board coordinates map to board-local screen
     /// pixels by `screen = board * view.scale + view.pan`. It lives here, outside `doc`
     /// and outside `CanvasSnapshot`, so panning or zooming can never dirty the board,
@@ -1336,6 +1342,7 @@ impl std::fmt::Debug for CanvasTab {
             .field("selected", &self.selected)
             .field("link_from", &self.link_from)
             .field("drag", &self.drag)
+            .field("pan_gesture", &self.pan_gesture)
             .field("view", &self.view)
             .field("view_ready", &self.view_ready)
             .field("faces", &self.faces.len())
@@ -1425,7 +1432,6 @@ impl CanvasViewport {
     }
 
     /// A board-local screen point back in board pixels: the inverse of [`Self::to_screen`].
-    #[allow(dead_code)] // slice 2's zoom-at-pointer and pan gestures are its first callers
     pub(super) fn to_board(self, screen_x: f32, screen_y: f32) -> (f32, f32) {
         let scale = self.scale_or_one();
         (
@@ -1440,8 +1446,7 @@ impl CanvasViewport {
         (width * scale, height * scale)
     }
 
-    /// Move the board by a screen distance (slice 2's pan gestures call this).
-    #[allow(dead_code)]
+    /// Move the board by a screen distance (the pan gestures' one writer).
     pub(super) fn pan_by(&mut self, dx: f32, dy: f32) {
         if dx.is_finite() && dy.is_finite() {
             self.pan_x += dx;
@@ -1453,7 +1458,6 @@ impl CanvasViewport {
     /// screen point `(screen_x, screen_y)` where it is. The scale is clamped to
     /// [`CANVAS_ZOOM_MIN`]..=[`CANVAS_ZOOM_MAX`]; a factor that is not finite or not
     /// positive changes nothing (graphnav's `zoom_at` discipline).
-    #[allow(dead_code)] // slice 2's ctrl-wheel and keyboard zoom are its first callers
     pub(super) fn zoom_at(&mut self, factor: f32, screen_x: f32, screen_y: f32) {
         if !factor.is_finite() || factor <= 0.0 {
             return;
@@ -1500,8 +1504,7 @@ impl CanvasViewport {
         }
     }
 
-    /// The zoom as a percentage, for the readout slice 2 exposes.
-    #[allow(dead_code)]
+    /// The zoom as a percentage, for the zoom log line and the readout slice.
     pub(super) fn percent(&self) -> f32 {
         self.scale_or_one() * 100.0
     }
@@ -1540,6 +1543,63 @@ impl CanvasViewport {
     }
 }
 
+/// What one wheel event over the board surface does (D3): zoom at the cursor, pan the
+/// board, or nothing here because the surface under the cursor owns the wheel — a card
+/// face's own scroll, or the open editor panel's (one rule: the wheel acts on what is
+/// under the cursor).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum CanvasWheelAction {
+    /// Zoom by this factor about the pointer (ctrl/cmd+wheel).
+    Zoom(f32),
+    /// Pan the board by this screen distance (plain wheel, or shift+wheel sideways).
+    Pan { dx: f32, dy: f32 },
+    /// The face or panel under the cursor scrolls; the board does not move.
+    ScrollableOnly,
+}
+
+/// Decide a board wheel event (D3) from its pixel delta and what is under the cursor.
+/// GPUI's built-in scroll handling does not stop propagation (its scroll listener in
+/// `gpui-pre-0.3.9` adjusts the offset and lets bubble listeners behind it run too), so
+/// this ruling is the board handler's guard: over a rendered face or the open panel the
+/// wheel belongs to that surface, whatever the modifiers. Otherwise ctrl/cmd zooms by
+/// the graph's factor (`1 + dy * 0.002`, clamped 0.5..2 per event, `window/graph.rs`),
+/// shift pans sideways, and plain wheel pans by both deltas (mouse wheels report only
+/// `dy`; a trackpad's `dx` pans sideways too). The shift+wheel sideways delta is
+/// `dx + dy` because deliveries differ: GPUI's X11 platform already swaps a shifted
+/// vertical wheel into `dx` (`make_scroll_wheel_event`), while an unswapped delivery
+/// keeps it in `dy` — the sum is the sideways distance either way. Signs follow
+/// GPUI's delta: wheel up is positive `dy` and pans the board down, revealing what is
+/// above, exactly as a scroll offset moves. A non-finite delta decides nothing.
+pub(super) fn canvas_wheel_action(
+    zoom_modifier: bool,
+    shift: bool,
+    dx: f32,
+    dy: f32,
+    over_face: bool,
+    over_panel: bool,
+) -> CanvasWheelAction {
+    if over_face || over_panel || !dx.is_finite() || !dy.is_finite() {
+        return CanvasWheelAction::ScrollableOnly;
+    }
+    if zoom_modifier {
+        return CanvasWheelAction::Zoom((1.0 + dy * 0.002).clamp(0.5, 2.0));
+    }
+    if shift {
+        return CanvasWheelAction::Pan {
+            dx: dx + dy,
+            dy: 0.0,
+        };
+    }
+    CanvasWheelAction::Pan { dx, dy }
+}
+
+/// Whether the board-local screen point `(x, y)` lies in the screen rect
+/// `(left, top, width, height)` — the wheel guard's one hit test, in the same
+/// board-local screen pixels the pane draws cards and the panel in.
+pub(super) fn screen_rect_contains(rect: (f32, f32, f32, f32), x: f32, y: f32) -> bool {
+    x >= rect.0 && x < rect.0 + rect.2 && y >= rect.1 && y < rect.1 + rect.3
+}
+
 /// The node being dragged: the pointer's position and the node's frame position when the press began.
 #[derive(Clone, Debug)]
 pub(super) struct CanvasDrag {
@@ -1556,6 +1616,22 @@ pub(super) struct CanvasDrag {
     /// Whether the pointer has moved the card since the press. The first move is what takes the undo
     /// snapshot (ticket §19 Q9), so a click on a card is not a step and does not drop the redo stack.
     pub(super) moved: bool,
+}
+
+/// A pan gesture in progress (D4): the pointer's last position, in window pixels, so each
+/// move pans by the distance since the one before (the graph's `GraphDrag::Pan` shape).
+/// `space` records which gesture began it — space+left segments end on the left release
+/// or on the space release, middle segments on the middle release — so the two finishes
+/// never end each other's gesture.
+#[derive(Clone, Debug)]
+pub(super) struct CanvasPan {
+    /// The pointer at the last move (or at the press), in window pixels.
+    pub(super) last: (f32, f32),
+    /// Whether the pointer has moved the board since the press: a press that never moved
+    /// is not a pan and logs nothing, like a click that never moves a card.
+    pub(super) moved: bool,
+    /// Whether space+left-drag began this gesture (as opposed to middle-drag).
+    pub(super) space: bool,
 }
 
 /// What the Connect button did, so the caller logs the same line the old board did.
@@ -1627,6 +1703,7 @@ impl CanvasTab {
         self.selected = snapshot.selected;
         self.link_from = None;
         self.drag = None;
+        self.pan_gesture = None;
         self.editing = None;
     }
 
@@ -1918,6 +1995,157 @@ impl CanvasTab {
         true
     }
 
+    /// The user took the camera (pan/zoom slice 2's first gesture, D304's hard obligation):
+    /// the fitted view is theirs now, so fit-on-open's refit-on-client-change must never
+    /// override it. `view_ready` is set with it: a gesture before the first fit decided
+    /// anything (unmeasured client, identity view showing) still counts as decided.
+    /// Every pan/zoom entry point below calls this; it touches no document state.
+    pub(super) fn user_took_camera(&mut self) {
+        self.view_fitted = false;
+        self.view_ready = true;
+    }
+
+    /// Begin panning from the pointer, in window pixels. `space` marks a space+left-drag
+    /// (D4) against a middle-drag.
+    pub(super) fn begin_pan(&mut self, pointer: (f32, f32), space: bool) {
+        self.user_took_camera();
+        self.pan_gesture = Some(CanvasPan {
+            last: pointer,
+            moved: false,
+            space,
+        });
+    }
+
+    /// Pan to the pointer: the board follows by the distance since the last move. `false`
+    /// when no pan is in progress or the pointer has not moved.
+    pub(super) fn pan_to(&mut self, pointer: (f32, f32)) -> bool {
+        let Some(pan) = self.pan_gesture.as_mut() else {
+            return false;
+        };
+        let (dx, dy) = (pointer.0 - pan.last.0, pointer.1 - pan.last.1);
+        if dx == 0.0 && dy == 0.0 {
+            return false;
+        }
+        pan.last = pointer;
+        pan.moved = true;
+        self.view.pan_by(dx, dy);
+        true
+    }
+
+    /// End a pan keeping the panned view (D12: Esc commits, never reverts); `true` when
+    /// the board actually moved, which is what logs `canvas   panned` once per gesture.
+    /// Calling it with no gesture in progress is a harmless `false`, so a mouse-up and a
+    /// mouse-up-out (or Esc after the release) cannot double-log.
+    pub(super) fn finish_pan(&mut self) -> bool {
+        self.pan_gesture.take().is_some_and(|pan| pan.moved)
+    }
+
+    /// End a space pan only (the left release and the space release end it; a middle-drag
+    /// is ended by its own release): `true` when the board moved.
+    pub(super) fn finish_space_pan(&mut self) -> bool {
+        if self.pan_gesture.as_ref().is_some_and(|pan| pan.space) {
+            self.finish_pan()
+        } else {
+            false
+        }
+    }
+
+    /// Pan by a wheel delta (D3 plain/shift wheel): view state only.
+    pub(super) fn wheel_pan(&mut self, dx: f32, dy: f32) {
+        self.view.pan_by(dx, dy);
+        self.user_took_camera();
+    }
+
+    /// Zoom by `factor` about a window point (D3 ctrl/cmd+wheel): the point is made
+    /// board-local against the measured surface origin first, as `board_point` does.
+    pub(super) fn zoom_at_pointer(&mut self, factor: f32, window_x: f32, window_y: f32) {
+        let (origin_x, origin_y, _, _) = self.client.get();
+        self.view
+            .zoom_at(factor, window_x - origin_x, window_y - origin_y);
+        self.user_took_camera();
+    }
+
+    /// One keyboard zoom step (D10) about the measured client centre. `false` before the
+    /// surface has been measured (no centre to zoom about — the first-frame guard).
+    pub(super) fn zoom_step_centre(&mut self, factor: f32) -> bool {
+        let (_, _, client_w, client_h) = self.client.get();
+        if client_w <= 1.0 || client_h <= 1.0 || !client_w.is_finite() || !client_h.is_finite() {
+            return false;
+        }
+        self.view.zoom_at(factor, client_w / 2.0, client_h / 2.0);
+        self.user_took_camera();
+        true
+    }
+
+    /// Fit the whole board to the measured client (D10's `ctrl+0`): the same capped-at-100 %
+    /// fit fit-on-open computes, taken manually. `false` before the surface is measured.
+    /// Unlike `fit_view_if_needed` this is a user gesture, so it clears `view_fitted`:
+    /// later client changes do not re-fit over it.
+    pub(super) fn fit_to_window(&mut self) -> bool {
+        let (_, _, client_w, client_h) = self.client.get();
+        if client_w <= 1.0 || client_h <= 1.0 || !client_w.is_finite() || !client_h.is_finite() {
+            return false;
+        }
+        self.view = match self.content_bbox() {
+            None => CanvasViewport::default(),
+            Some((min_x, min_y, max_x, max_y)) => {
+                CanvasViewport::fit_bbox(min_x, min_y, max_x, max_y, client_w, client_h)
+            }
+        };
+        self.user_took_camera();
+        true
+    }
+
+    /// The screen rects (board-local pixels) of the cards that carry a rendered face:
+    /// text nodes with a face built, except the card being edited (its face is not drawn —
+    /// the panel covers it, and the panel rect guards that area). The wheel guard (D3)
+    /// reads these: a wheel over one scrolls the face, not the board. In Source mode the
+    /// pane clears `faces`, so this is empty there and the wheel pans/zooms as elsewhere.
+    pub(super) fn faced_card_rects(&self) -> Vec<(f32, f32, f32, f32)> {
+        let editing_id = self.editing.as_ref().map(|edit| edit.id.as_str());
+        self.doc
+            .nodes
+            .iter()
+            .filter_map(|node| {
+                let id = node.id();
+                if editing_id == Some(id) || !self.faces.contains_key(id) {
+                    return None;
+                }
+                let rect = node.rect()?;
+                let (left, top) = self.view.to_screen(rect.x as f32, rect.y as f32);
+                let (width, height) = self
+                    .view
+                    .size(rect.width.max(24) as f32, rect.height.max(18) as f32);
+                Some((left, top, width, height))
+            })
+            .collect()
+    }
+
+    /// The open editor panel's screen rect (board-local pixels): its card's scaled
+    /// footprint (D9), clamped to the 400x200 window-pixel floor and the measured
+    /// surface less a 24 px margin — the same numbers the pane draws. The wheel guard
+    /// (D3) reads it: a wheel over the panel scrolls the panel, never the board.
+    pub(super) fn editing_panel_rect(&self) -> Option<(f32, f32, f32, f32)> {
+        let edit = self.editing.as_ref()?;
+        let rect = self.rect_of(&edit.id)?;
+        let (anchor_x, anchor_y) = self.view.to_screen(rect.x as f32, rect.y as f32);
+        let (foot_w, foot_h) = self
+            .view
+            .size(rect.width.max(24) as f32, rect.height.max(18) as f32);
+        let (_, _, client_w, client_h) = self.client.get();
+        let panel_w = foot_w.max(400.0).min(if client_w > 48.0 {
+            client_w - 24.0
+        } else {
+            f32::INFINITY
+        });
+        let panel_h = foot_h.max(200.0).min(if client_h > 48.0 {
+            client_h - 24.0
+        } else {
+            f32::INFINITY
+        });
+        Some((anchor_x, anchor_y, panel_w, panel_h))
+    }
+
     /// Whether face `id` was last synced at a zoom other than the board's now (D8): the
     /// scale half of the face sync key, beside the exact-text half in
     /// [`Self::face_needs_sync`].
@@ -2015,7 +2243,8 @@ impl CanvasTab {
     }
 
     /// A window point in board pixels: subtract the board surface's measured origin,
-    /// then undo the view. Slice 2's zoom-at-pointer is its first caller.
+    /// then undo the view. (Zoom-at-pointer keeps the screen point instead — `zoom_at`
+    /// needs it — so this stays a test/helper conversion for now.)
     #[allow(dead_code)]
     pub(super) fn board_point(&self, window_x: f32, window_y: f32) -> (f32, f32) {
         let (origin_x, origin_y, _, _) = self.client.get();
@@ -3457,5 +3686,218 @@ mod tests {
             "stored view: client change ignored"
         );
         assert_eq!(stored.view.pan_x, 12.0);
+    }
+
+    /// Pan/zoom slice 2 (req_canvas_6): a pan gesture takes the camera — it clears
+    /// `view_fitted` before anything moves, so the refit-on-client-change that
+    /// `req_canvas_6_9` pins for a fitted view can never override a user pan again
+    /// (D304's hard obligation). The gesture pans by screen distance, finishes once
+    /// (a second finish, e.g. mouse-up after mouse-up-out, logs nothing), and a press
+    /// that never moved is not a pan.
+    #[test]
+    fn req_canvas_6_10_a_pan_gesture_takes_the_camera_and_stops_the_refit() {
+        let source = r#"{"nodes":[
+            {"id":"a","type":"text","x":80,"y":80,"width":480,"height":250,"text":"one"}
+          ]}"#;
+        let mut tab = board(source);
+        tab.client.set((0.0, 0.0, 756.0, 565.0));
+        assert!(tab.fit_view_if_needed(), "first paint fits (D2)");
+        assert!(tab.view_fitted, "the fitted view refits until a gesture");
+        let fitted = tab.view;
+        tab.begin_pan((500.0, 400.0), false);
+        assert!(!tab.view_fitted, "the first gesture clears view_fitted");
+        assert!(tab.view_ready, "and decides the view");
+        // The client settles to a new size: no refit over the user's camera.
+        tab.client.set((0.0, 0.0, 900.0, 700.0));
+        assert!(!tab.fit_view_if_needed(), "no refit after a gesture");
+        assert_eq!(tab.view, fitted, "the fitted view stands untouched");
+        assert!(tab.pan_to((560.0, 430.0)), "the board follows the pointer");
+        assert_eq!(
+            tab.view.to_screen(0.0, 0.0),
+            (fitted.pan_x + 60.0, fitted.pan_y + 30.0),
+            "the view panned by the screen delta (+60, +30)"
+        );
+        assert!(tab.finish_pan(), "a moved pan finishes as a pan");
+        assert!(
+            !tab.finish_pan(),
+            "a second finish is a no-op (no double log)"
+        );
+        assert!(!tab.is_dirty() && !tab.can_undo(), "panning writes nothing");
+        // A press that never moves logs nothing, and a space gesture in progress is not
+        // ended by the middle-release finish (the two finishes stay separate).
+        tab.begin_pan((100.0, 100.0), true);
+        assert!(!tab.pan_to((100.0, 100.0)), "no movement, no pan");
+        assert!(!tab.finish_space_pan(), "an unmoved press is not a pan");
+        tab.begin_pan((100.0, 100.0), true);
+        assert!(tab.pan_to((130.0, 90.0)));
+        assert!(
+            tab.finish_pan(),
+            "the generic finish (Esc) ends either gesture"
+        );
+        tab.begin_pan((200.0, 200.0), true);
+        assert!(tab.pan_to((240.0, 210.0)));
+        assert!(tab.finish_space_pan(), "the left release ends a space pan");
+        tab.begin_pan((200.0, 200.0), false);
+        assert!(tab.pan_to((240.0, 210.0)));
+        assert!(
+            !tab.finish_space_pan(),
+            "the left release never ends a middle pan"
+        );
+        assert!(tab.finish_pan(), "the middle release ends it");
+    }
+
+    /// Pan/zoom slice 2 (req_canvas_6): keyboard zoom steps about the client centre
+    /// (D10, ×1.25), `ctrl+0` fits the same capped fit fit-on-open computes, both take
+    /// the camera (no refit afterwards), and neither works before the surface has
+    /// been measured.
+    #[test]
+    fn req_canvas_6_11_keyboard_zoom_steps_about_the_centre_and_fit_takes_the_camera() {
+        let source = r#"{"nodes":[
+            {"id":"a","type":"text","x":80,"y":80,"width":480,"height":250,"text":"one"}
+          ]}"#;
+        let mut tab = board(source);
+        // Unmeasured client: no centre, no fit.
+        assert!(!tab.zoom_step_centre(CANVAS_ZOOM_STEP));
+        assert!(!tab.fit_to_window());
+        tab.client.set((0.0, 0.0, 800.0, 600.0));
+        assert!(tab.fit_view_if_needed());
+        let fitted = tab.view;
+        let centre_board = fitted.to_board(400.0, 300.0);
+        assert!(tab.zoom_step_centre(CANVAS_ZOOM_STEP), "ctrl+= steps in");
+        assert!(!tab.view_fitted, "keyboard zoom takes the camera");
+        assert_eq!(tab.view.scale, 1.25);
+        let after = tab.view.to_screen(centre_board.0, centre_board.1);
+        assert!(
+            (after.0 - 400.0).abs() < 1e-3 && (after.1 - 300.0).abs() < 1e-3,
+            "the board point under the centre stays: ({}, {})",
+            after.0,
+            after.1
+        );
+        assert!(
+            tab.zoom_step_centre(1.0 / CANVAS_ZOOM_STEP),
+            "ctrl+- steps out"
+        );
+        assert!((tab.view.percent() - 100.0).abs() < 1e-3);
+        // Fit again: exactly fit-on-open's view for this client and board.
+        tab.view.pan_by(70.0, -40.0);
+        assert!(tab.fit_to_window(), "ctrl+0 fits");
+        assert_eq!(tab.view, fitted);
+        assert!(
+            !tab.view_fitted,
+            "a manual fit is a gesture: no later refit"
+        );
+        tab.client.set((0.0, 0.0, 900.0, 700.0));
+        assert!(
+            !tab.fit_view_if_needed(),
+            "client change after ctrl+0: no refit"
+        );
+        assert_eq!(tab.view, fitted);
+        assert!(!tab.is_dirty() && !tab.can_undo(), "zooming writes nothing");
+    }
+
+    /// Pan/zoom slice 2 (req_canvas_6): the wheel ruling (D3) — plain wheel pans by the
+    /// delta, shift+wheel pans sideways on the vertical delta, ctrl/cmd+wheel zooms by
+    /// the graph's per-event factor, and over a face or the panel nothing decides here
+    /// (that surface scrolls). Applying a wheel pan/zoom takes the camera and writes
+    /// nothing, like every other gesture.
+    #[test]
+    fn req_canvas_6_12_the_wheel_decides_by_modifier_and_by_what_is_under_the_cursor() {
+        use CanvasWheelAction::*;
+        assert_eq!(
+            canvas_wheel_action(false, false, 0.0, -48.0, false, false),
+            Pan { dx: 0.0, dy: -48.0 },
+            "plain wheel pans vertically by delta.y"
+        );
+        assert_eq!(
+            canvas_wheel_action(false, false, 12.0, -48.0, false, false),
+            Pan {
+                dx: 12.0,
+                dy: -48.0
+            },
+            "a trackpad's horizontal delta pans sideways too"
+        );
+        assert_eq!(
+            canvas_wheel_action(false, true, 0.0, -48.0, false, false),
+            Pan { dx: -48.0, dy: 0.0 },
+            "shift+wheel pans horizontally on the vertical delta (unswapped delivery)"
+        );
+        assert_eq!(
+            canvas_wheel_action(false, true, -48.0, 0.0, false, false),
+            Pan { dx: -48.0, dy: 0.0 },
+            "…and on GPUI-X11's already-swapped delivery (dx carries the vertical delta)"
+        );
+        assert_eq!(
+            canvas_wheel_action(true, false, 0.0, 48.0, false, false),
+            Zoom((1.0_f32 + 48.0 * 0.002).clamp(0.5, 2.0)),
+            "ctrl+wheel zooms at the cursor by the graph factor"
+        );
+        assert_eq!(
+            canvas_wheel_action(true, false, 0.0, 10_000.0, false, false),
+            Zoom(2.0),
+            "one wheel event never zooms by more than the graph's clamp"
+        );
+        // The wheel acts on what is under the cursor (D3): a face or the panel owns it,
+        // with any modifiers — including ctrl, which would otherwise zoom.
+        for zoom_modifier in [false, true] {
+            assert_eq!(
+                canvas_wheel_action(zoom_modifier, false, 0.0, -48.0, true, false),
+                ScrollableOnly,
+                "over a rendered face the face scrolls"
+            );
+            assert_eq!(
+                canvas_wheel_action(zoom_modifier, false, 0.0, -48.0, false, true),
+                ScrollableOnly,
+                "over the open panel the panel scrolls"
+            );
+        }
+        assert_eq!(
+            canvas_wheel_action(false, false, f32::NAN, 0.0, false, false),
+            ScrollableOnly,
+            "a non-finite delta decides nothing"
+        );
+        // The guard's hit test, in board-local screen pixels.
+        let rect = (100.0, 50.0, 200.0, 90.0);
+        assert!(
+            screen_rect_contains(rect, 100.0, 50.0),
+            "top-left corner is in"
+        );
+        assert!(screen_rect_contains(rect, 299.0, 139.0));
+        assert!(
+            !screen_rect_contains(rect, 300.0, 140.0),
+            "bottom-right edge is out"
+        );
+        assert!(!screen_rect_contains(rect, 99.0, 100.0));
+        // Applied: a wheel pan takes the camera and writes nothing; a wheel zoom about a
+        // window point subtracts the measured origin first.
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"a","type":"text","x":80,"y":80,"width":200,"height":90,"text":"one"}
+              ]}"#,
+        );
+        tab.client.set((262.0, 129.0, 800.0, 600.0));
+        assert!(tab.fit_view_if_needed());
+        tab.wheel_pan(0.0, -48.0);
+        assert!(!tab.view_fitted, "wheel pan takes the camera");
+        let panned = tab.view;
+        tab.zoom_at_pointer(2.0, 262.0 + 400.0, 129.0 + 300.0);
+        assert_eq!(
+            tab.view.scale_or_one(),
+            2.0,
+            "zoomed about the window point"
+        );
+        let centre_after = tab.view.to_screen(
+            panned.to_board(400.0, 300.0).0,
+            panned.to_board(400.0, 300.0).1,
+        );
+        assert!(
+            (centre_after.0 - 400.0).abs() < 1e-3 && (centre_after.1 - 300.0).abs() < 1e-3,
+            "the board point under the cursor stays under it: ({}, {})",
+            centre_after.0,
+            centre_after.1
+        );
+        assert!(
+            !tab.is_dirty() && !tab.can_undo(),
+            "the wheel writes nothing"
+        );
     }
 }

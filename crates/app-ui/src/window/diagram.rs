@@ -1189,6 +1189,76 @@ impl RootView {
         self.canvas_changed(cx);
     }
 
+    /// Zoom the active board by one keyboard step about the client centre (D10). The
+    /// editor is not closed or committed first: zoom writes no document, and the panel
+    /// re-anchors from its card's live rect each frame. While a card editor is open the
+    /// chords are suppressed outright — they stay the editor's own business (it binds no
+    /// zoom chord, so its `ctrl+=` does what it did before this binding existed).
+    fn canvas_zoom_by(&mut self, factor: f32, cx: &mut Context<Self>) {
+        if !self.surface_ready(TabView::Canvas, "zoom canvas") {
+            return;
+        }
+        if self
+            .canvas
+            .as_ref()
+            .is_some_and(|state| state.editing.is_some())
+        {
+            return;
+        }
+        let Some(state) = self.canvas.as_mut() else {
+            return;
+        };
+        if !state.zoom_step_centre(factor) {
+            return;
+        }
+        let percent = state.view.percent();
+        self.log.event("canvas", &format!("zoom {:.0}%", percent));
+        cx.notify();
+    }
+
+    /// `ctrl+=`: one step in (D10).
+    pub(super) fn canvas_zoom_in(&mut self, cx: &mut Context<Self>) {
+        self.canvas_zoom_by(CANVAS_ZOOM_STEP, cx);
+    }
+
+    /// `ctrl+-`: one step out (D10).
+    pub(super) fn canvas_zoom_out(&mut self, cx: &mut Context<Self>) {
+        self.canvas_zoom_by(1.0 / CANVAS_ZOOM_STEP, cx);
+    }
+
+    /// `ctrl+0`: fit the board to the window (D10), suppressed while a card editor is
+    /// open exactly like the steps (see `canvas_zoom_by`).
+    pub(super) fn canvas_zoom_fit(&mut self, cx: &mut Context<Self>) {
+        if !self.surface_ready(TabView::Canvas, "fit canvas") {
+            return;
+        }
+        if self
+            .canvas
+            .as_ref()
+            .is_some_and(|state| state.editing.is_some())
+        {
+            return;
+        }
+        let Some(state) = self.canvas.as_mut() else {
+            return;
+        };
+        if !state.fit_to_window() {
+            return;
+        }
+        let percent = state.view.percent();
+        self.log.event("canvas", &format!("zoom {:.0}%", percent));
+        cx.notify();
+    }
+
+    /// The active board's zoom as a percentage, for the readout the toolbar-alignment
+    /// slice draws (the PDF readout's source shape). 100 % with no board open.
+    #[allow(dead_code)] // the zoom readout lands with that slice; the log line uses `view.percent`
+    pub(super) fn canvas_zoom_percent(&self) -> f32 {
+        self.canvas
+            .as_ref()
+            .map_or(100.0, |state| state.view.percent())
+    }
+
     /// Open the floating text editor on card `id` (ticket §7 Q3, §17 C2's editor half). Only
     /// `text` nodes open one; a file, link, group or unknown card's double-click stays a no-op in
     /// this slice. Opening another card commits the one already open first; opening the card
@@ -1300,6 +1370,9 @@ impl RootView {
         let Some(edit) = state.editing.take() else {
             return;
         };
+        // Focus returns to the root on the next frame (see `canvas_refocus_root`):
+        // without it, where focus lands when the editor unmounts is a race.
+        self.canvas_refocus_root = true;
         let text = edit.editor.read(cx).text().to_string();
         let changed = state.set_card_text(&edit.id, &text);
         // The borrow of `self.canvas` ends above; the log and the save arming below need `self`.
@@ -1315,12 +1388,72 @@ impl RootView {
         }
     }
 
+    /// Whether a space keydown landed within the auto-repeat grace (300 ms — several
+    /// repeat periods; measured flicker at integration, D305). The press consults this
+    /// beside the held record so a repeat pair escaping GPUI's filter cannot flicker
+    /// space-drag off mid-hold; a genuine release ages out of the grace in 300 ms.
+    pub(super) fn canvas_space_recent_down(&self) -> bool {
+        self.canvas_space_last_down
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(300))
+    }
+
+    /// Space counts as down for a press: held, or a keydown inside the repeat grace.
+    pub(super) fn canvas_space_is_down(&self) -> bool {
+        self.canvas_space_held || self.canvas_space_recent_down()
+    }
+
+    /// Whether space-drag pan may start from a left press now (D4). Two guards, both from
+    /// evidence: a card editor open owns space as text (and the brief suppresses pan
+    /// while it is open outright), and only the root focus may pan — when any other
+    /// handle is focused (the note or card editor, a text box, a button that space
+    /// would activate) the keyboard belongs to it. The root capture handler records
+    /// space-down in `canvas_space_held`; this reads that record at press time, so a
+    /// space typed into a field is never intercepted (the record is not acted on, and
+    /// nothing stops its propagation).
+    fn canvas_space_pan_allowed(&self, window: &Window) -> bool {
+        let Some(state) = self.canvas.as_ref() else {
+            return false;
+        };
+        if state.editing.is_some()
+            || self.rename.is_some()
+            || self.settings_open
+            || self.tab().view != TabView::Canvas
+        {
+            return false;
+        }
+        self.focus.is_focused(window)
+    }
+
+    /// Begin a space pan from a left press, if one is allowed: `true` when the press was
+    /// taken as a pan and the caller must not also treat it as a card press (no select,
+    /// no drag, no double-click editor — a space-held press starts a pan even over a card).
+    fn canvas_space_pan_press(
+        &mut self,
+        ev: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if ev.button != MouseButton::Left {
+            return false;
+        }
+        if !self.canvas_space_is_down() || !self.canvas_space_pan_allowed(window) {
+            return false;
+        }
+        let pointer = window_point(ev.position);
+        if let Some(state) = self.canvas.as_mut() {
+            state.begin_pan(pointer, true);
+        }
+        cx.notify();
+        true
+    }
+
     /// One press on a canvas card: commit another card's open editor, select this card, then
     /// either arm its drag or — on a text card's double-click — open the floating editor. Shared
     /// by the card's own bubble handler and a face's capture handler (spike): a press the face
     /// capture stops never reaches the bubble phase, so the capture handler runs this itself.
     /// The `stop_propagation` first line is the board guard both paths relied on (a double-click
-    /// on a card must not add a card).
+    /// on a card must not add a card). A space-held press is taken as a pan before any of it
+    /// (D4, see `canvas_space_pan_press`).
     pub(super) fn canvas_card_press(
         &mut self,
         press_id: &str,
@@ -1331,6 +1464,11 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         cx.stop_propagation();
+        // Space+left-drag pans even from a card (D4): it is not a select, a drag start or a
+        // double-click, and it never commits an open editor (suppressed while one is open).
+        if self.canvas_space_pan_press(ev, window, cx) {
+            return;
+        }
         let pointer = window_point(ev.position);
         // A press on another card while one is being edited is outside its panel, so it commits
         // that editor first (§2.2); the panel itself occludes the card being edited, so this
@@ -1396,6 +1534,11 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         use regolith_markdown_editor_core::EditorMode;
+        // Space+left-drag pans from a face too (D4), before any link/checkbox routing: the
+        // press belongs to the board, not to what the face painted under it.
+        if self.canvas_space_pan_press(ev, window, cx) {
+            return;
+        }
         if ev.click_count != 1 || ev.modifiers.shift || ev.modifiers.control {
             self.canvas_card_press(press_id, ev, true, true, window, cx);
             return;
@@ -1578,9 +1721,10 @@ impl RootView {
     }
 
     /// The canvas view: the board's nodes and the edges between them (item 12). C2 draws a `.canvas`
-    /// document and edits its text cards (add, move, delete, link, per-tab undo); pan, zoom, resizing
-    /// and the other node kinds' editing are later phases (ticket §17). Saving the board is the
-    /// window's (`save_canvas`), because it goes through the session like a note's.
+    /// document and edits its text cards (add, move, delete, link, per-tab undo); pan and zoom are
+    /// gestures over the slice-1 viewport (middle/space-drag, wheel, `ctrl+=`/`ctrl+-`/`ctrl+0`),
+    /// resizing and the other node kinds' editing are later phases (ticket §17). Saving the board
+    /// is the window's (`save_canvas`), because it goes through the session like a note's.
     pub(super) fn canvas_pane(
         &mut self,
         window: &mut Window,
@@ -1668,6 +1812,12 @@ impl RootView {
                 Some((x1, y1, x2, y2))
             })
             .collect();
+        // The wheel guard's rects for this frame (D3): the faced cards and the open
+        // panel, in board-local screen pixels. GPUI's own scroll listeners do not stop
+        // propagation, so a wheel over a face reaches this board's handler too — the
+        // ruling in `canvas_wheel_action` is what keeps the board still there.
+        let faced_rects = state.faced_card_rects();
+        let panel_rect = state.editing_panel_rect();
         let mut board = div()
             .id("canvas-board")
             .relative()
@@ -1677,19 +1827,127 @@ impl RootView {
             .bg(rgb(p.background))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _window, cx| {
                 let pointer = window_point(ev.position);
-                if let Some(state) = this.canvas.as_mut()
-                    && state.drag_to(pointer)
-                {
-                    cx.notify();
+                if let Some(state) = this.canvas.as_mut() {
+                    // A pan in progress owns the move (middle or space segment); a card
+                    // drag never runs under one, and vice versa (the presses that start
+                    // each are exclusive, see `canvas_space_pan_press`).
+                    if state.pan_to(pointer) || state.drag_to(pointer) {
+                        cx.notify();
+                    }
                 }
             }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _window, cx| {
-                    if this.canvas.as_mut().is_some_and(CanvasTab::finish_drag) {
+                    let mut moved_card = false;
+                    let mut panned = false;
+                    if let Some(state) = this.canvas.as_mut() {
+                        moved_card = state.finish_drag();
+                        panned = state.finish_space_pan();
+                    }
+                    if moved_card {
                         this.log.event("canvas", "card moved");
                         // The move changed the document: save it by the save setting (Q10).
                         this.canvas_changed(cx);
+                    } else if panned {
+                        // A pan moves no document: log it once and repaint, never save.
+                        this.log.event("canvas", "panned");
+                        cx.notify();
+                    }
+                }),
+            )
+            // A space pan released off the board ends the same way (the card drag keeps
+            // its existing board-only finish above).
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                    if this
+                        .canvas
+                        .as_mut()
+                        .is_some_and(CanvasTab::finish_space_pan)
+                    {
+                        this.log.event("canvas", "panned");
+                        cx.notify();
+                    }
+                }),
+            )
+            // Middle-drag pan (D4): the press begins it here on empty board and on
+            // non-face cards (their presses are left-only and bubble), the face wrapper
+            // begins it in capture over a face, and moves/release finish it above.
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, ev: &MouseDownEvent, _window, _cx| {
+                    let pointer = window_point(ev.position);
+                    if let Some(state) = this.canvas.as_mut() {
+                        state.begin_pan(pointer, false);
+                    }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                    if this.canvas.as_mut().is_some_and(CanvasTab::finish_pan) {
+                        this.log.event("canvas", "panned");
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Middle,
+                cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                    if this.canvas.as_mut().is_some_and(CanvasTab::finish_pan) {
+                        this.log.event("canvas", "panned");
+                        cx.notify();
+                    }
+                }),
+            )
+            // The wheel (D3): ctrl/cmd zooms at the cursor, plain/shift pans — unless a
+            // face or the panel under the cursor owns the wheel (see `faced_rects`).
+            .on_scroll_wheel(
+                cx.listener(move |this, ev: &ScrollWheelEvent, _window, cx| {
+                    let pointer = window_point(ev.position);
+                    let (origin_x, origin_y, client_w, client_h) = match this.canvas.as_ref() {
+                        Some(state) => state.client.get(),
+                        None => return,
+                    };
+                    if client_w <= 1.0 || client_h <= 1.0 {
+                        return;
+                    }
+                    let local = (pointer.0 - origin_x, pointer.1 - origin_y);
+                    let over_face = faced_rects
+                        .iter()
+                        .any(|rect| screen_rect_contains(*rect, local.0, local.1));
+                    let over_panel =
+                        panel_rect.is_some_and(|rect| screen_rect_contains(rect, local.0, local.1));
+                    let delta = ev.delta.pixel_delta(px(16.));
+                    let action = canvas_wheel_action(
+                        ev.modifiers.control || ev.modifiers.platform,
+                        ev.modifiers.shift,
+                        f32::from(delta.x),
+                        f32::from(delta.y),
+                        over_face,
+                        over_panel,
+                    );
+                    match action {
+                        CanvasWheelAction::ScrollableOnly => {}
+                        CanvasWheelAction::Pan { dx, dy } => {
+                            if let Some(state) = this.canvas.as_mut() {
+                                state.wheel_pan(dx, dy);
+                            }
+                            cx.notify();
+                        }
+                        CanvasWheelAction::Zoom(factor) => {
+                            if factor == 1.0 {
+                                return;
+                            }
+                            let Some(state) = this.canvas.as_mut() else {
+                                return;
+                            };
+                            state.zoom_at_pointer(factor, pointer.0, pointer.1);
+                            let percent = state.view.percent();
+                            this.log.event("canvas", &format!("zoom {:.0}%", percent));
+                            cx.notify();
+                        }
                     }
                 }),
             )
@@ -1697,6 +1955,11 @@ impl RootView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    // Space+left-drag pans from empty board too (D4), and must not commit
+                    // the editor or arm the double-click below.
+                    if this.canvas_space_pan_press(ev, window, cx) {
+                        return;
+                    }
                     // A press outside the open card editor's panel commits and closes it (§2.2);
                     // the press that closes it does not also add a card.
                     let was_editing = this
@@ -1851,9 +2114,7 @@ impl RootView {
                         .border_1()
                         .border_color(rgb(p.border_subtle))
                         .bg(rgb(p.surface))
-                        .text_size(px(
-                            f32::from(TypeRole::Caption.size(&self.metrics)) * view.scale_or_one()
-                        ))
+                        .text_size(TypeRole::Caption.size(&self.metrics) * view.scale_or_one())
                         .text_color(rgb(p.muted))
                         .overflow_hidden()
                         .child(label),
@@ -1946,11 +2207,13 @@ impl RootView {
                 // inherits a size that scales with its card instead of overflowing a
                 // fitted-down card at window size. At 100 % this is today's size
                 // exactly. The floating editor panel below is chrome and does not scale.
-                .text_size(px(f32::from(if is_group {
-                    TypeRole::Caption.size(&self.metrics)
-                } else {
-                    self.metrics.text(1)
-                }) * view.scale_or_one()))
+                .text_size(
+                    (if is_group {
+                        TypeRole::Caption.size(&self.metrics)
+                    } else {
+                        self.metrics.text(1)
+                    }) * view.scale_or_one(),
+                )
                 .text_color(rgb(if is_group { p.muted } else { p.text }))
                 .when(is_group, |card| card.flex().items_start().justify_start())
                 .overflow_hidden()
@@ -1969,8 +2232,9 @@ impl RootView {
                 // phase, auto-focus included — and routes the press itself
                 // (`canvas_face_press`: card press, link follow, checkbox toggle; block
                 // presses alone bubble through, now that presentation mode de-occludes the
-                // editor's block overlays). Non-left presses are stopped inert: a
-                // right-click must not focus the face either.
+                // editor's block overlays). A middle press begins a board pan here (D4);
+                // other non-left presses are stopped inert: a right-click must not
+                // focus the face either.
                 card.child(
                     div()
                         .id(("canvas-card-face", index))
@@ -1997,6 +2261,16 @@ impl RootView {
                                             cx,
                                         ),
                                     }
+                                } else if ev.button == MouseButton::Middle {
+                                    // Middle-drag pan (D4) begins here: the capture stop
+                                    // keeps the board's own middle handler from also
+                                    // seeing the press, and keeps focus off the face.
+                                    cx.stop_propagation();
+                                    let pointer = window_point(ev.position);
+                                    if let Some(state) = this.canvas.as_mut() {
+                                        state.begin_pan(pointer, false);
+                                    }
+                                    cx.notify();
                                 } else {
                                     cx.stop_propagation();
                                 }
@@ -2019,7 +2293,8 @@ impl RootView {
         // less a 24 px margin so it never spills off the board it occludes. The editor
         // text inside stays window pixels: the panel is chrome, not board content. It
         // occludes the board, so a press inside it never starts a drag or adds a card;
-        // a press outside commits (above).
+        // a press outside commits (above). (`CanvasTab::editing_panel_rect` mirrors this
+        // sizing for the wheel guard; keep the two in step.)
         if let Some((editor, scroll, x, y, w, h)) = editing_panel {
             let (anchor_x, anchor_y) = view.to_screen(x, y);
             let (foot_w, foot_h) = view.size(w, h);

@@ -130,6 +130,9 @@ const MESSAGES: &[(&str, &str)] = &[
     ("menu.canvas_link", "Link cards"),
     ("menu.canvas_delete", "Delete card"),
     ("menu.canvas_close", "Close the canvas"),
+    ("menu.canvas_zoom_in", "Zoom in"),
+    ("menu.canvas_zoom_out", "Zoom out"),
+    ("menu.canvas_zoom_fit", "Fit"),
     // MENU-2 item 6: the hint a greyed row shows in place of its shortcut.
     ("menu.reason.no_pdf", "Open a PDF first"),
     ("menu.reason.no_mermaid", "Open a Mermaid diagram first"),
@@ -467,6 +470,9 @@ const MESSAGES: &[(&str, &str)] = &[
     ("canvas.link_pick_target", "Link: pick target"),
     ("canvas.none_open", "No canvas is open."),
     ("canvas.unshowable", "This board cannot be shown: {error}"),
+    ("canvas.zoom_in", "Zoom in"),
+    ("canvas.zoom_out", "Zoom out"),
+    ("canvas.zoom_fit", "Fit"),
     (
         "history.empty",
         "No saved versions yet — edit and save the note to create one.",

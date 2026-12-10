@@ -77,7 +77,8 @@ use crate::textbox::{TextBox, TextBoxEvent};
 use crate::{FORMAT_BAR_HEIGHT, FormatButton, FormatGroup};
 use crate::{FORMAT_BUTTON_SIZE, format_groups};
 use gpui::{
-    Image, ImageFormat, MouseButton, MouseDownEvent, MouseUpEvent, ObjectFit, ScrollWheelEvent, img,
+    Image, ImageFormat, KeyUpEvent, MouseButton, MouseDownEvent, MouseUpEvent, ObjectFit,
+    ScrollWheelEvent, img,
 };
 use regolith_markdown_blocks::TocEntry;
 use regolith_markdown_blocks::query::{Clock, RowTarget};
@@ -154,7 +155,10 @@ actions!(
         OpenExcalidraw,
         OpenDrawio,
         CanvasUndo,
-        CanvasRedo
+        CanvasRedo,
+        CanvasZoomIn,
+        CanvasZoomOut,
+        CanvasZoomFit
     ]
 );
 
@@ -704,6 +708,24 @@ struct RootView {
     tasks: Option<PanelState>,
     bases: Option<PanelState>,
     canvas: Option<CanvasTab>,
+    /// Space is currently held down, as the root capture key handler last saw it (D4
+    /// space-drag). Recorded window-wide because the key-down/-up reach the root whatever
+    /// is focused; read only by canvas board/card presses, and only when the root itself
+    /// is focused and no card editor is open (see `canvas_space_pan_allowed`).
+    canvas_space_held: bool,
+    /// When space was last seen going down (including auto-repeat presses). Xwayland
+    /// repeat pairs can escape GPUI's 20 ms repeat filter under load (measured: the
+    /// held record flickered 14 times in one harness hold), so press eligibility is
+    /// `held || a keydown within CANVAS_SPACE_REPEAT_GRACE`, and a space pan is only
+    /// ended by a key-up with no recent keydown behind it — the mouse-up ends it
+    /// either way. Measured at integration (D305).
+    canvas_space_last_down: Option<Instant>,
+    /// Closing the card editor leaves keyboard focus wherever GPUI drops it when the
+    /// focused editor unmounts (measured: sometimes not the root, which then blocks
+    /// space-drag pan by its root-focus guard). The close sets this flag and the next
+    /// render — the first place a `&Window` is in hand — returns focus to the root, so
+    /// board keyboard work (space-drag, canvas undo chords) resumes deterministically.
+    canvas_refocus_root: bool,
     image_editor: Option<ImageEditorState>,
     ocr: OcrState,
     /// The read-only note opened through an ordinary file link (D172). The session of the current vault is
@@ -2578,6 +2600,9 @@ impl RootView {
             tasks: None,
             bases: None,
             canvas: None,
+            canvas_space_held: false,
+            canvas_space_last_down: None,
+            canvas_refocus_root: false,
             image_editor: None,
             foreign_note: None,
             diagram: None,
@@ -7837,6 +7862,19 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
                 KeyBinding::new("cmd-z", CanvasUndo, None),
                 KeyBinding::new("ctrl-shift-z", CanvasRedo, None),
                 KeyBinding::new("cmd-shift-z", CanvasRedo, None),
+            ]);
+            // A board's zoom (D10): `ctrl+=`/`ctrl+-` step ×1.25 about the client centre,
+            // `ctrl+0` fits. Registered with undo above for the same reason — contextless,
+            // before the editor's keys — and guarded inside its methods the same way
+            // (`surface_ready`, plus no-op while a card editor is open), so a note's own
+            // keys and the card editor's are never stolen.
+            cx.bind_keys([
+                KeyBinding::new("ctrl-=", CanvasZoomIn, None),
+                KeyBinding::new("cmd-=", CanvasZoomIn, None),
+                KeyBinding::new("ctrl--", CanvasZoomOut, None),
+                KeyBinding::new("cmd--", CanvasZoomOut, None),
+                KeyBinding::new("ctrl-0", CanvasZoomFit, None),
+                KeyBinding::new("cmd-0", CanvasZoomFit, None),
             ]);
             // Register the editor's keys last (D139): GPUI gives contextless bindings the depth of the whole context
             // stack, so a later global `ctrl-c` would otherwise beat the editor's context-scoped Copy in a note.

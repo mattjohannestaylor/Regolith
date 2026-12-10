@@ -74,7 +74,7 @@ def uncovered_buttons(root: pathlib.Path = ROOT) -> list[str]:
     return inventory_buttons.uncovered(root)
 
 
-POINTER_VERBS = ("click", "clickright", "drag", "wheel", "move", "doubleclick")
+POINTER_VERBS = ("click", "clickright", "drag", "drag2", "wheel", "wheelctrl", "move", "doubleclick")
 ANCHOR_NAME = re.compile(r"@([a-z0-9_.-]+)")
 
 

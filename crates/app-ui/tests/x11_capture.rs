@@ -34,6 +34,7 @@ const SCENARIOS: &[&str] = &[
     "canvas",
     "canvas-face",
     "canvas-file",
+    "canvas-wheel",
     "conflict",
     "context-actions",
     "context-actions-more",
@@ -3316,6 +3317,106 @@ fn canvas_file_opens_as_a_drawn_board() {
     assert!(
         !saved.contains("\"First card\""),
         "the seeded card text must not survive the rewrite: {saved:?}"
+    );
+}
+
+/// Pan/zoom slice 2: pan and zoom gestures move the camera only. The scenario wheels over
+/// faced card `a` and over the open editor panel (neither may zoom), space-drags and
+/// middle-drags the board (one `canvas   panned` each), ctrl-wheels over the faceless file
+/// card `b` and presses ctrl+equal (each `canvas   zoom ...%`), then plain-wheels to pan.
+/// The board is clean throughout, so both ctrl+s steps log nothing-to-save and the copy the
+/// harness keeps is the seeded file — acceptable for the disk assert below, which is the point:
+/// node rects on disk are the seeds, so no gesture wrote the document (P2). Anchors are
+/// TODO-MEASURE estimates in `scripts/x11_capture.py`; fix them from this run's screenshots
+/// before trusting a miss.
+#[test]
+fn canvas_pan_and_zoom_leave_the_document_unchanged() {
+    let _turn = take_turn();
+    let out = out_dir().with_file_name("x11-screenshots-canvas-wheel");
+    run_scenario(
+        "canvas-wheel",
+        &[
+            "canvas   opened the board Board.canvas",
+            "canvas   zoom ",
+            "canvas   panned",
+        ],
+        &[
+            "face-wheel.png",
+            "card-editor-open.png",
+            "panel-wheel.png",
+            "wheel-zoom.png",
+            "keyboard-zoom.png",
+            "middle-pan.png",
+            "wheel-pan.png",
+        ],
+    );
+    let logs = scenario_logs("canvas-wheel");
+    // The wheel-over-face and wheel-over-panel steps run before the first ctrl+s (the
+    // nothing-to-save split): no zoom may be logged before it. After it, the ctrl+wheel
+    // zoom and the ctrl+equal zoom both log, and both drags log their one pan line.
+    let (before_save, after_save) = logs
+        .split_once("nothing to save")
+        .expect("the clean ctrl+s step must log nothing to save");
+    assert!(
+        !before_save.contains("canvas   zoom"),
+        "a wheel over the faced card or the open panel zoomed the board: {before_save:?}"
+    );
+    assert!(
+        after_save.matches("canvas   zoom ").count() >= 2,
+        "ctrl+wheel and ctrl+equal must each log a zoom: {after_save:?}"
+    );
+    assert!(
+        logs.matches("canvas   panned").count() >= 2,
+        "space-drag and middle-drag must each log one pan: {logs:?}"
+    );
+    // Disk: the saved copy's node rects are the seeds (string-scan, the canvas-file
+    // pattern above: each node's segment runs to the next `"id":` or the document end).
+    let saved = std::fs::read_to_string(out.join("saved-Board.canvas"))
+        .expect("the harness must copy out the saved Board.canvas");
+    let field = |id: &str, key: &str| -> i64 {
+        // The copy may be the compact seed (board never went dirty, so nothing was
+        // rewritten) or the app's pretty writer — tolerate both spacings.
+        let at = saved
+            .find(&format!("\"id\":\"{id}\""))
+            .or_else(|| saved.find(&format!("\"id\": \"{id}\"")))
+            .unwrap_or_else(|| panic!("node {id} must be in the saved Board.canvas"));
+        let segment = &saved[at..];
+        let segment = &segment[..segment[1..]
+            .find("\"id\":")
+            .map_or(segment.len(), |e| e + 1)];
+        let needle = format!("\"{key}\":");
+        let at = segment
+            .find(&needle)
+            .unwrap_or_else(|| panic!("node {id} must carry a {key} field"));
+        let rest = segment[at + needle.len()..].trim_start();
+        let negative = rest.starts_with('-');
+        let digits: String = rest
+            .trim_start_matches('-')
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        let magnitude: i64 = digits.parse().expect("a numeric field value");
+        if negative { -magnitude } else { magnitude }
+    };
+    for (id, x, y, w, h) in [
+        ("a", 80, 80, 200, 90),
+        ("b", 360, 80, 200, 120),
+        ("c", 220, 240, 220, 90),
+    ] {
+        assert_eq!(
+            (
+                field(id, "x"),
+                field(id, "y"),
+                field(id, "width"),
+                field(id, "height")
+            ),
+            (x, y, w, h),
+            "pan/zoom must not write node {id}'s rect: {saved:?}"
+        );
+    }
+    assert!(
+        saved.contains("\"First card\"") && saved.contains("\"Second card\""),
+        "pan/zoom must not rewrite card texts: {saved:?}"
     );
 }
 

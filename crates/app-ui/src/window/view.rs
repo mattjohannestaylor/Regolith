@@ -7,6 +7,12 @@ use super::*;
 
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A card editor closed since the last frame: hand keyboard focus back to the
+        // root here, the first place a `&Window` is available (see `canvas_refocus_root`).
+        if self.canvas_refocus_root {
+            self.canvas_refocus_root = false;
+            self.focus.focus(window, cx);
+        }
         // D251: with no vault (or during Switch vault) the window is the picker, nothing else.
         if self.picker_active() {
             return self.picker_root(window, cx);
@@ -608,6 +614,16 @@ impl Render for RootView {
                         }
                     }
                 }
+                // Canvas space-drag (D4): remember space is down; board and card presses
+                // consult the record (and their own guards) before treating a left press
+                // as a pan. Recording only — nothing here stops propagation, so a space
+                // typed into a focused field/editor is typed exactly as before. Placed
+                // after the rename/locked-PDF/Settings owners above, whose early returns
+                // keep their spaces out of the record.
+                if k.key.as_str() == "space" && !(m.control || m.platform || m.alt) {
+                    this.canvas_space_held = true;
+                    this.canvas_space_last_down = Some(Instant::now());
+                }
                 if this.graph.is_some() && !(m.control || m.platform || m.alt) {
                     match k.key.as_str() {
                         "right" | "down" => this.graph_step(1, cx),
@@ -625,6 +641,38 @@ impl Render for RootView {
                             }
                         }
                         _ => {}
+                    }
+                }
+                // Esc during a canvas pan ends the pan keeping the panned view (D12:
+                // Esc commits a preview, never reverts it) — the same finish the
+                // mouse-up runs, log line included. It runs after the menu dismissal at
+                // the top of this handler and the graph's own Esc above, and it touches
+                // nothing else: an open card editor keeps its Esc job (its menus) and
+                // stays open, as D297 settled.
+                if k.key.as_str() == "escape"
+                    && !(m.control || m.platform || m.alt)
+                    && this.canvas.as_mut().is_some_and(CanvasTab::finish_pan)
+                {
+                    this.log.event("canvas", "panned");
+                    cx.notify();
+                }
+            }))
+            // The space release (D4): clears the held record, and ends a space pan still
+            // in progress — unless a space keydown landed inside the repeat grace, which
+            // marks this key-up as an Xwayland auto-repeat pair that escaped GPUI's
+            // filter (measured flicker, D305); the mouse-up ends the pan then. A middle
+            // pan is not ended here.
+            .capture_key_up(cx.listener(|this, ev: &KeyUpEvent, _window, cx| {
+                if ev.keystroke.key.as_str() == "space" {
+                    this.canvas_space_held = false;
+                    if !this.canvas_space_recent_down()
+                        && this
+                            .canvas
+                            .as_mut()
+                            .is_some_and(CanvasTab::finish_space_pan)
+                    {
+                        this.log.event("canvas", "panned");
+                        cx.notify();
                     }
                 }
             }))
@@ -652,6 +700,13 @@ impl Render for RootView {
             .on_action(
                 cx.listener(|this, _: &CanvasRedo, _window, cx| this.canvas_undo_redo(true, cx)),
             )
+            // Keyboard zoom (D10): `ctrl+=`/`ctrl+-`/`ctrl+0`, bound contextless before the
+            // editor's keys like canvas undo above. Each method guards itself
+            // (`surface_ready` for the canvas surface, and no-op while a card editor is
+            // open), so no other surface changes.
+            .on_action(cx.listener(|this, _: &CanvasZoomIn, _window, cx| this.canvas_zoom_in(cx)))
+            .on_action(cx.listener(|this, _: &CanvasZoomOut, _window, cx| this.canvas_zoom_out(cx)))
+            .on_action(cx.listener(|this, _: &CanvasZoomFit, _window, cx| this.canvas_zoom_fit(cx)))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| {
                 this.split_active(SplitDirection::Horizontal, None, window, cx)

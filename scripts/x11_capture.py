@@ -304,7 +304,8 @@ def parse_action(action: str) -> tuple:
     `write:PATH|TEXT`, `move:X,Y` (the pointer only, no press: a hover), `doubleclick:X,Y`,
     `launch:PATH[|PATH...]` (a second app process, D279), and the D249
     anchored forms `click:@NAME~DX,DY`, `drag:@A>@B` and
-    `wheel:@NAME,N`.
+    `wheel:@NAME,N`, plus the slice-2 forms `drag2:@A>@B` (middle button),
+    `wheelctrl:@NAME,N` (ctrl held) and `keydown:CHORD`/`keyup:CHORD` (a chord's edges).
 
     The part after the first colon is the name of the capture, so a scenario can give a
     screenshot a readable name: `click:1070,44=appearance-open`. `waitlog` waits for a marker to
@@ -352,7 +353,8 @@ def parse_action(action: str) -> tuple:
         else:
             x, y = (int(v) for v in payload.split(","))
         return (verb, name, x, y)
-    if verb == "drag":
+    if verb in ("drag", "drag2"):
+        # `drag2` is the middle-button form (button 2): the canvas middle-drag pan (D4).
         if payload.startswith("@"):
             start, _, end = payload.partition(">")
             if not end:
@@ -362,13 +364,18 @@ def parse_action(action: str) -> tuple:
         else:
             x1, y1, x2, y2 = (int(v) for v in payload.split(","))
         return (verb, name, x1, y1, x2, y2)
-    if verb == "wheel":
+    if verb in ("wheel", "wheelctrl"):
+        # `wheelctrl` holds ctrl while clicking button 5 (the ctrl+wheel zoom, D3).
         if payload.startswith("@"):
             point, _, count = payload.rpartition(",")
             x, y = anchor_point(point)
         else:
             x, y, count = (int(v) for v in payload.split(","))
         return (verb, name, x, y, int(count))
+    if verb in ("keydown", "keyup"):
+        # A held chord's edges (xdotool keydown/keyup): space held across a drag is the
+        # canvas space-pan (D4). The chord is the whole payload, as for `key`.
+        return (verb, name, payload)
     if verb in ("key", "type", "wait"):
         return (verb, name, payload)
     raise ValueError(f"unknown action {action!r}")
@@ -956,7 +963,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "canvas.add_card": (314, 108),  # canvas toolbar (D255)
     # Pan/zoom slice 1: the `canvas` scenario opens an EMPTY board, whose fit is the
     # identity (scale 1, pan 0), so these anchors and canvas.board.empty are predicted
-    # UNCHANGED (TODO-MEASURE at integration); the toolbar anchors never move.
+    # UNCHANGED (proven by the D304 XTEST run); the toolbar anchors never move.
     "canvas.move_card.from": (396, 227),  # canvas card, board 66 px higher (D257)
     "canvas.move_card.to": (600, 334),  # canvas card, board 66 px higher (D257)
     "canvas.select.first": (396, 227),  # canvas card, board 66 px higher (D257)
@@ -1010,7 +1017,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # Canvas C2 (slice 3): card `a` of the seeded Board.canvas (80,80, 200x90) and the floating
     # editor's Done button, both measured/confirmed from card-editor-open.png in the
     # canvas-file run that first proved the editor (double-click opened it, Done closed it).
-    # Pan/zoom slice 1 (TODO-MEASURE at integration): first open now fits Board.canvas
+    # Pan/zoom slice 1 (proven by the D304 XTEST run): first open now fits Board.canvas
     # (bbox 80,80..560,330 = 480x250) into the board surface — measured from the D303
     # capture as origin (262,129), size 756x565 — at scale 1.0 (capped), pan (58, 77.5).
     # Every board-space anchor below shifts by that pan; the panel anchors shift with
@@ -1030,10 +1037,32 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # a 320 px panel where the click hit H6 instead.
     "canvas.card_overflow": (777, 360),  # the panel's `»` overflow toggle at the fitted pan
     "canvas.card_bold": (620, 232),  # Bold row in the panel's overflow menu (measured band 228-237)
+    # Pan/zoom slice 2 (derived at build time; all five anchors proven by the first canvas-wheel
+    # run's screenshots and log markers — derivations in the slice-2 report). Fitted geometry as in slice 1: board surface origin
+    # (262,129), size 756x565, card a board rect (80,80,200x90) at scale 1.0 pan (58,77.5).
+    # Panel wheel: panel top-left = origin + pan + card a origin = (400,286), 400x200, so its
+    # editor body (below header + formatting bar) covers ~(600,430).
+    "canvas.panel_wheel": (600, 430),
+    # Space-pan drag ends on empty board at the fitted geometry: content bbox on screen is
+    # x 400..880, y 286..536, so (900,600) -> (820,540) stays on the surface (262..1018,
+    # 129..694) but off every card.
+    "canvas.pan_from": (900, 600),
+    "canvas.pan_to": (820, 540),
+    # Ctrl+wheel zoom anchor: the centre of file card b (board 360,80,200x120; centre
+    # (460,140) -> screen origin+pan+centre = (780,347) at the fitted view). A file card has
+    # no rendered face, so the wheel zooms the board there (D3).
+    "canvas.wheel_filecard": (780, 347),
+    # Middle-drag pan after the two zooms: any two surface points work (pan is a screen
+    # delta; the board fills the surface at every zoom), chosen mid-surface.
+    "canvas.wheelpan_from": (500, 400),
+    "canvas.wheelpan_to": (620, 350),
+    # Plain-wheel pan point: bottom-right of the surface, below the zoomed/panned content
+    # bbox (derived bottom edge ~y271 board-local in the slice-2 report).
+    "canvas.wheel_empty": (950, 650),
     # Interactive faces (canvas-face): FaceProof.canvas cards. Anchors measured from the first
     # canvas-face run's face-board-open.png glyph bands (task band y 277-288, wiki band
     # 299-308, Welcome word x 380-431; tree rows pitched 30px from the Café row):
-    # Pan/zoom slice 1 (TODO-MEASURE at integration): FaceProof.canvas fits at scale 1.0
+    # Pan/zoom slice 1 (proven by the D304 XTEST run): FaceProof.canvas fits at scale 1.0
     # (bbox 80,80..720,330 = 640x250 into the same 756x565 surface at origin (262,129)),
     # pan (-22, 77.5) — every face anchor shifts by that pan, glyphs keep their size.
     "canvas.face.text": (398, 338),  # bold line of the `face` card at the fitted pan
@@ -2232,6 +2261,29 @@ SCENARIOS: dict[str, list[str]] = {
         "key:ctrl+s=card-saved",
         "waitlog:canvas   saved Board.canvas|20=card-saved-on-disk",
     ],
+    # Pan/zoom slice 2 (D3/D4/D10): gestures move the camera only — the board document must
+    # reach disk byte-for-byte the seed (the Rust suite asserts node rects). The plain wheel
+    # over faced card a and over the open editor panel must not zoom (no `canvas   zoom`
+    # before the clean-save split marker); space-drag and middle-drag pan log one
+    # `canvas   panned` each; ctrl+wheel over the faceless file card b and `ctrl+equal`
+    # log `canvas   zoom ...%`. The board is clean throughout, so both ctrl+s steps log
+    # nothing-to-save and the saved copy is the seeded file. Anchors proven by the first run (see above).
+    "canvas-wheel": [
+        "wait:2=canvas-wheel-open",
+        "wheel:@canvas.first_card,2=face-wheel",
+        "doubleclick:@canvas.first_card=card-editor-open",
+        "wheel:@canvas.panel_wheel,2=panel-wheel",
+        "click:@canvas.card_close=card-closed",
+        "key:ctrl+s=card-saved-clean",
+        "keydown:space=space-held",
+        "drag:@canvas.pan_from>@canvas.pan_to=space-pan",
+        "keyup:space=space-released",
+        "wheelctrl:@canvas.wheel_filecard,3=wheel-zoom",
+        "key:ctrl+equal=keyboard-zoom",
+        "drag2:@canvas.wheelpan_from>@canvas.wheelpan_to=middle-pan",
+        "wheel:@canvas.wheel_empty,2=wheel-pan",
+        "key:ctrl+s=canvas-saved-clean",
+    ],
     # Interactive rendered faces: a board whose markdown card's links and task checkbox act
     # from the face itself (no editor opens), a tall card scrolling inside its border, and a
     # fenced rg-chart card. The seed is written here like canvas-file's; the Rust suite asserts
@@ -2972,9 +3024,10 @@ def run_capture_locked(args) -> dict:
                     "# Callout demo\n",
                     encoding="utf-8",
                 )
-            if args.scenario == "canvas-file":
+            if args.scenario in ("canvas-file", "canvas-wheel"):
                 # Canvas C1 (D288): a board is a normal vault file (JSON Canvas 1.0). The saved layout
                 # opens it, which is the same `open_attachment` route the tree takes for a non-note.
+                # (canvas-wheel, slice 2, reuses this seed verbatim: same nodes/edges.)
                 (work_vault / "Board.canvas").write_text(
                     '{\n'
                     '  "nodes": [\n'
@@ -3379,21 +3432,25 @@ def run_capture_locked(args) -> dict:
                                         time.sleep(0.1)
                                 probe_before.unlink(missing_ok=True)
                                 probe_after.unlink(missing_ok=True)
-                            elif verb == "drag":
+                            elif verb in ("drag", "drag2"):
+                                # `drag2` (slice 2) is button 2 with the same delivery care:
+                                # a middle-press pan's receipt is `pointer  down middle`.
                                 _, name, x1, y1, x2, y2 = action
+                                button = "2" if verb == "drag2" else "1"
+                                ack = "pointer  down " + ("middle" if verb == "drag2" else "left")
                                 move(x1, y1)
-                                press_acked = log_count(app_log, "pointer  down left")
-                                run([xdotool, "mousedown", "1"])
+                                press_acked = log_count(app_log, ack)
+                                run([xdotool, "mousedown", button])
                                 time.sleep(0.15)
                                 # D234 for drags: a press that left no trace at all in the app
                                 # log is resent once, as a lost click is. The first press of a
                                 # session is sometimes swallowed (found on the PDF selection drag).
-                                if not wait_input(app_log, "pointer  down left", press_acked, 2.0):
+                                if not wait_input(app_log, ack, press_acked, 2.0):
                                     print("retrying lost press:", name, flush=True)
-                                    run([xdotool, "mouseup", "1"])
+                                    run([xdotool, "mouseup", button])
                                     focus_app(run, xdotool, process.pid)
                                     move(x1, y1)
-                                    run([xdotool, "mousedown", "1"])
+                                    run([xdotool, "mousedown", button])
                                     time.sleep(0.15)
                                 # The press handler logs (tear-off, divider, canvas); let it run
                                 # before the motion, or a busy UI thread sees no drag at all.
@@ -3401,7 +3458,7 @@ def run_capture_locked(args) -> dict:
                                 move((x1 + x2) // 2, (y1 + y2) // 2)
                                 move(x2, y2)
                                 time.sleep(0.15)
-                                run([xdotool, "mouseup", "1"])
+                                run([xdotool, "mouseup", button])
                                 settle_app(app_log)
                             elif verb == "doubleclick":
                                 # Two presses inside the double-click interval (D260: a property value).
@@ -3418,6 +3475,22 @@ def run_capture_locked(args) -> dict:
                                 _, name, x, y, count = action
                                 move(x, y)
                                 run([xdotool, "click", "--repeat", str(count), "--delay", "120", "5"])
+                                settle_app(app_log)
+                            elif verb == "wheelctrl":
+                                # Slice 2: ctrl held across button-5 clicks (ctrl+wheel zoom).
+                                # xdotool keydown delivery under Xwayland is unproven until
+                                # the run (recorded in the slice-2 report).
+                                _, name, x, y, count = action
+                                move(x, y)
+                                run([xdotool, "keydown", "ctrl"])
+                                time.sleep(0.15)
+                                run([xdotool, "click", "--repeat", str(count), "--delay", "120", "5"])
+                                run([xdotool, "keyup", "ctrl"])
+                                settle_app(app_log)
+                            elif verb in ("keydown", "keyup"):
+                                # Slice 2: one edge of a held chord (space across a drag).
+                                _, name, chord = action
+                                run([xdotool, verb, chord])
                                 settle_app(app_log)
                             elif verb == "key":
                                 _, name, chord = action
@@ -3610,12 +3683,15 @@ def run_capture_locked(args) -> dict:
                                     f"the {args.scenario} edit was not saved into {rel}")
                             (out / f"saved-{pathlib.Path(rel).name}").write_text(
                                 saved, encoding="utf-8")
-                        if args.scenario in ("canvas-file", "canvas-face"):
+                        if args.scenario in ("canvas-file", "canvas-face", "canvas-wheel"):
                             # Canvas C2 (D292 pattern): keep the board the app actually
                             # wrote, like formatting/properties above; the Rust suite asserts
                             # node a's text is "Rewritten card" (canvas-file) / the checkbox
-                            # flip and untouched tall+block texts (canvas-face) in this copy.
-                            board_name = "Board.canvas" if args.scenario == "canvas-file" else "FaceProof.canvas"
+                            # flip and untouched tall+block texts (canvas-face) / unchanged
+                            # node rects after pan+zoom (canvas-wheel) in this copy.
+                            board_name = {"canvas-file": "Board.canvas",
+                                          "canvas-wheel": "Board.canvas"}.get(
+                                              args.scenario, "FaceProof.canvas")
                             saved = (work_vault / board_name).read_text(encoding="utf-8")
                             (out / f"saved-{board_name}").write_text(saved, encoding="utf-8")
                     finally:
