@@ -312,9 +312,12 @@ fn delete_node(
     let edge_tokens = source::edges(&diagram.source);
     let mut edits = Vec::new();
     for segment in source::segments(&diagram.source) {
+        // A declaration begins its statement. An id that merely occurs inside another node's
+        // label (`A[see B here]`) also produces a token; counting it would delete A's line
+        // along with B's, and the reparse check cannot tell that loss apart from success.
         let declares = tokens
             .iter()
-            .any(|token| token.whole.start >= segment.start && token.whole.end <= segment.end);
+            .any(|token| token.whole.start == segment.start && token.whole.end <= segment.end);
         let links = edge_tokens
             .iter()
             .any(|edge| edge.segment.start == segment.start && (edge.from == id || edge.to == id));
@@ -373,9 +376,21 @@ fn replace_node(
     shape: NodeShape,
 ) -> Result<(String, Vec<SourceEdit>), EditorError> {
     let tokens = source::node_tokens(&diagram.source, id);
+    // Prefer a declaration-shaped token that begins a statement; an id occurring inside another
+    // node's label is a token too, and choosing it would rename the wrong text. The fallbacks
+    // keep chained forms (`X --> A[label]`) working, and the caller's reparse check refuses an
+    // edit that did not land on the node it meant.
+    let segments = source::segments(&diagram.source);
+    let starts = |token: &source::NodeToken| {
+        segments
+            .iter()
+            .any(|segment| segment.start == token.whole.start)
+    };
     let token = tokens
         .iter()
-        .find(|token| token.has_shape)
+        .find(|token| token.has_shape && starts(token))
+        .or_else(|| tokens.iter().find(|token| starts(token)))
+        .or_else(|| tokens.iter().find(|token| token.has_shape))
         .or_else(|| tokens.first())
         .ok_or_else(|| {
             EditorError::unsupported(format!("node '{id}' has no declaration in the source"))

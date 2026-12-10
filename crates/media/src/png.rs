@@ -110,6 +110,7 @@ fn inflate_codes(
     out: &mut Vec<u8>,
     lit: &Huffman,
     dist: &Huffman,
+    max_out: usize,
 ) -> Result<(), MediaError> {
     loop {
         let sym = lit.decode(bits)?;
@@ -134,14 +135,15 @@ fn inflate_codes(
             }
             _ => return Err(decode_err("bad literal code")),
         }
-        if out.len() > 1 << 30 {
+        if out.len() > max_out {
             return Err(decode_err("the image is too large"));
         }
     }
 }
 
-/// Inflate a raw deflate stream.
-fn inflate(data: &[u8]) -> Result<Vec<u8>, MediaError> {
+/// Inflate a raw deflate stream, refusing to produce more than `max_out` bytes. The caller passes
+/// the exact size the image needs, so a small file cannot expand past the picture it declares.
+fn inflate(data: &[u8], max_out: usize) -> Result<Vec<u8>, MediaError> {
     let mut bits = Bits {
         data,
         pos: 0,
@@ -162,6 +164,9 @@ fn inflate(data: &[u8]) -> Result<Vec<u8>, MediaError> {
                 let body = data
                     .get(p + 4..p + 4 + len)
                     .ok_or_else(|| decode_err("truncated stored block"))?;
+                if out.len() + body.len() > max_out {
+                    return Err(decode_err("the image is too large"));
+                }
                 out.extend_from_slice(body);
                 bits.pos = p + 4 + len;
             }
@@ -180,6 +185,7 @@ fn inflate(data: &[u8]) -> Result<Vec<u8>, MediaError> {
                     &mut out,
                     &Huffman::new(&l),
                     &Huffman::new(&[5u8; 30]),
+                    max_out,
                 )?;
             }
             2 => {
@@ -223,7 +229,7 @@ fn inflate(data: &[u8]) -> Result<Vec<u8>, MediaError> {
                 }
                 let lit = Huffman::new(&lengths[..nlen]);
                 let dist = Huffman::new(&lengths[nlen..]);
-                inflate_codes(&mut bits, &mut out, &lit, &dist)?;
+                inflate_codes(&mut bits, &mut out, &lit, &dist, max_out)?;
             }
             _ => return Err(decode_err("bad block type")),
         }
@@ -322,11 +328,16 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Raster, MediaError> {
     if idat.len() < 6 {
         return Err(decode_err("no image data"));
     }
-    let raw = inflate(&idat[2..])?;
     let bits_per_pixel = channels * usize::from(depth);
     let stride = (w as usize * bits_per_pixel).div_ceil(8);
     let bpp = bits_per_pixel.div_ceil(8).max(1);
-    if raw.len() < h as usize * (stride + 1) {
+    // The decompressor is capped at exactly the rows this picture needs: surplus data is a
+    // decompression bomb aimed at the mismatch between the header and the IDAT, not a picture.
+    let needed = (h as usize)
+        .checked_mul(stride + 1)
+        .ok_or_else(|| decode_err("bad image size"))?;
+    let raw = inflate(&idat[2..], needed)?;
+    if raw.len() < needed {
         return Err(decode_err("not enough image data"));
     }
     // Undo the filters row by row.
@@ -725,7 +736,7 @@ mod tests {
     #[test]
     fn inflate_reads_a_fixed_block() {
         // "a" compressed with fixed Huffman codes.
-        assert_eq!(inflate(&[0x4B, 0x04, 0x00]).expect("inflates"), b"a");
+        assert_eq!(inflate(&[0x4B, 0x04, 0x00], 1).expect("inflates"), b"a");
     }
 
     #[test]
@@ -738,9 +749,14 @@ mod tests {
         data.extend_from_slice(&[9u8; 700]);
         let packed = deflate(&data);
         assert!(packed.len() < data.len());
-        assert_eq!(inflate(&packed).expect("inflates"), data);
-        assert_eq!(inflate(&deflate(b"")).expect("inflates"), b"");
-        assert_eq!(inflate(&deflate(b"a")).expect("inflates"), b"a");
+        assert_eq!(inflate(&packed, data.len()).expect("inflates"), data);
+        assert_eq!(inflate(&deflate(b""), 0).expect("inflates"), b"");
+        assert_eq!(inflate(&deflate(b"a"), 1).expect("inflates"), b"a");
+        // More output than the caller asked for is refused, not allocated and trimmed.
+        assert!(matches!(
+            inflate(&packed, data.len() - 1),
+            Err(MediaError::Decode(_))
+        ));
     }
 
     #[test]

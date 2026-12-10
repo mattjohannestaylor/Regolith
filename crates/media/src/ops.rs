@@ -568,6 +568,11 @@ pub(crate) fn flip(raster: &Raster, axis: Axis) -> Raster {
 /// Resize by averaging the source pixels under each target pixel.
 pub(crate) fn resize(raster: &Raster, width: u32, height: u32) -> Raster {
     let (dw, dh) = (width.max(1), height.max(1));
+    if raster.width == 0 || raster.height == 0 {
+        // An empty raster has no pixels to average (and `sw - 1` below would underflow);
+        // scaling it yields a transparent frame of the size asked for.
+        return Raster::from_fn(dw, dh, |_, _| [0, 0, 0, 0]);
+    }
     let (sw, sh) = (u64::from(raster.width), u64::from(raster.height));
     Raster::from_fn(dw, dh, |x, y| {
         let x0 = (u64::from(x) * sw / u64::from(dw)).min(sw - 1);
@@ -643,6 +648,19 @@ mod tests {
             Some("![|300](p.png)")
         );
         assert_eq!(set_width("[x](y.png)", 300), None);
+    }
+
+    #[test]
+    fn resizing_an_empty_raster_is_a_transparent_frame_not_a_panic() {
+        let empty = Raster {
+            width: 0,
+            height: 0,
+            rgba: Vec::new(),
+        };
+        assert_eq!(
+            resize(&empty, 3, 2),
+            Raster::from_fn(3, 2, |_, _| [0, 0, 0, 0])
+        );
     }
 
     #[test]

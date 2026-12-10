@@ -34,6 +34,16 @@ use crate::contract::{
 /// The deepest outline level that is read, so a damaged file with a loop in its outline cannot run for ever.
 const MAX_OUTLINE_DEPTH: u8 = 16;
 
+/// The most outline items read in one document. Depth bounds a child loop, but a cycle through
+/// sibling links (`/Next` pointing backwards) stays at one depth; this bounds the total walk —
+/// and the memory of the result — whatever the links do. Far above any real outline.
+const MAX_OUTLINE_ITEMS: usize = 100_000;
+
+/// The largest side, in pixels, one page render may target. The hayro backend refuses more
+/// (its addressing is 16-bit); PDFium is refused the same here, so a page with an enormous
+/// MediaBox cannot ask for a bitmap of tens of gigabytes at any zoom.
+const MAX_SIDE: f32 = 65_535.0;
+
 /// The loaded library, or the reason it could not be loaded. The library is loaded once for the whole program.
 static LIBRARY: OnceLock<Result<Pdfium, String>> = OnceLock::new();
 
@@ -253,16 +263,33 @@ fn bookmark_page(bookmark: &PdfBookmark<'_>) -> Option<u32> {
     u32::try_from(destination.page_index().ok()?).ok()
 }
 
-fn walk_outline(first: Option<PdfBookmark<'_>>, depth: u8, out: &mut Vec<OutlineItem>) {
+fn walk_outline(
+    first: Option<PdfBookmark<'_>>,
+    depth: u8,
+    out: &mut Vec<OutlineItem>,
+    remaining: &mut usize,
+) {
     if depth > MAX_OUTLINE_DEPTH {
         return;
     }
     let mut current = first;
     while let Some(bookmark) = current {
+        if *remaining == 0 {
+            return;
+        }
+        *remaining -= 1;
         if let (Some(title), Some(page)) = (bookmark.title(), bookmark_page(&bookmark)) {
             out.push(OutlineItem { title, page, depth });
         }
-        walk_outline(bookmark.first_child(), depth.saturating_add(1), out);
+        walk_outline(
+            bookmark.first_child(),
+            depth.saturating_add(1),
+            out,
+            remaining,
+        );
+        if *remaining == 0 {
+            return;
+        }
         current = bookmark.next_sibling();
     }
 }
@@ -280,9 +307,25 @@ impl PdfDocument for PdfiumDocument {
         let (index, width, height) = self
             .locate(page)
             .ok_or_else(|| PdfError::Damaged(format!("page {page} does not exist")))?;
+        if !zoom.is_finite() {
+            return Err(PdfError::Unsupported(
+                "a zoom that is not a finite number".to_string(),
+            ));
+        }
         let zoom = zoom.max(0.01);
-        let target_width = ((width * zoom).round() as i32).max(1);
-        let target_height = ((height * zoom).round() as i32).max(1);
+        let scaled_width = width * zoom;
+        let scaled_height = height * zoom;
+        if !scaled_width.is_finite()
+            || !scaled_height.is_finite()
+            || scaled_width > MAX_SIDE
+            || scaled_height > MAX_SIDE
+        {
+            return Err(PdfError::Unsupported(
+                "a page this large at this zoom".to_string(),
+            ));
+        }
+        let target_width = (scaled_width.round() as i32).max(1);
+        let target_height = (scaled_height.round() as i32).max(1);
         let page = self.document.pages().get(index).map_err(damaged)?;
         let config = PdfRenderConfig::new()
             .set_target_size(target_width, target_height)
@@ -502,8 +545,13 @@ impl PdfDocument for PdfiumDocument {
             .load_pdf_from_byte_vec(other.to_vec(), password)
             .map_err(|error| map_error(&error, password.is_some()))?;
         for page in pages {
-            let source_index = i32::try_from(page.saturating_sub(1))
-                .map_err(|_| PdfError::Damaged("page index is too large".to_string()))?;
+            // Edit pages are 1-based throughout this trait; page 0 has no page to copy and is
+            // refused rather than quietly copying the first page (`saturating_sub`).
+            let source_index = i32::try_from(
+                page.checked_sub(1)
+                    .ok_or_else(|| PdfError::Damaged(format!("page {page} does not exist")))?,
+            )
+            .map_err(|_| PdfError::Damaged("page index is too large".to_string()))?;
             let destination = self.document.pages().len();
             self.document
                 .pages_mut()
@@ -555,7 +603,17 @@ impl PdfDocument for PdfiumDocument {
                         return Ok(());
                     }
                     PdfFormField::Checkbox(checkbox) => {
-                        let checked = matches!(value, "true" | "1" | "yes" | "on");
+                        // Anything but a recognised spelling is an error, never a silent
+                        // uncheck: a mistyped value must not clear the box behind the caller's back.
+                        let checked = match value.to_ascii_lowercase().as_str() {
+                            "true" | "1" | "yes" | "on" => true,
+                            "false" | "0" | "no" | "off" | "" => false,
+                            other => {
+                                return Err(PdfError::Unsupported(format!(
+                                    "a checkbox value must be true or false, not '{other}'"
+                                )));
+                            }
+                        };
                         checkbox.set_checked(checked).map_err(damaged)?;
                         return Ok(());
                     }
@@ -568,7 +626,13 @@ impl PdfDocument for PdfiumDocument {
 
     fn outline(&self) -> Vec<OutlineItem> {
         let mut out = Vec::new();
-        walk_outline(self.document.bookmarks().root(), 0, &mut out);
+        let mut remaining = MAX_OUTLINE_ITEMS;
+        walk_outline(
+            self.document.bookmarks().root(),
+            0,
+            &mut out,
+            &mut remaining,
+        );
         out
     }
 

@@ -295,7 +295,17 @@ impl Extractor for Queue {
         } else {
             self.progress.queued -= 1;
             let shared = self.shared();
-            let finished = process(&shared, &job);
+            // A panicking backend is a failed job, as in `run_batch`; it must not unwind
+            // through the caller and take the driving thread with it.
+            let finished =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| process(&shared, &job)))
+                    .unwrap_or_else(|_| Finished {
+                        outcome: JobOutcome::Failed(ExtractError::Engine(
+                            "the OCR worker stopped unexpectedly".to_string(),
+                        )),
+                        text: None,
+                        memory_entry: None,
+                    });
             self.apply(&job.path, finished)
         };
         Some(JobEvent {

@@ -250,6 +250,54 @@ fn req_dgm_6_delete_node_removes_only_its_own_statements() {
 }
 
 #[test]
+fn req_dgm_6_deleting_a_node_named_inside_another_label_keeps_that_node() {
+    // `B` occurs as a word in A's label before B's own declaration. Deleting B must remove
+    // B's statement only; A's line is not B's declaration and must survive byte for byte.
+    let source = "flowchart TD\n  A[see B here]\n  B[bee]\n";
+    let result = apply(source, Edit::DeleteNode { id: "B".into() });
+    assert_eq!(apply_source_edits(source, &result.edits), result.source);
+    assert!(
+        result.source.contains("A[see B here]"),
+        "A survives: {}",
+        result.source
+    );
+    let reparsed = parse(&result.source).expect("the remainder parses");
+    assert!(reparsed.node("A").is_some());
+    assert!(reparsed.node("B").is_none());
+}
+
+#[test]
+fn req_dgm_6_an_infix_edge_label_is_found_and_edited() {
+    // `A -- words --> B`: the label sits between the dashes, so the edge's endpoints are
+    // A and B, not the label word and B.
+    let source = "flowchart TD\n  A[Start] -- proceed --> B[Done]\n";
+    assert_round_trip(
+        source,
+        Edit::SetEdgeLabel {
+            from: "A".into(),
+            to: "B".into(),
+            label: Some("continue".into()),
+        },
+        |d| {
+            let edge = d
+                .edges
+                .iter()
+                .find(|edge| edge.from == "A" && edge.to == "B")
+                .expect("the A to B edge");
+            assert_eq!(edge.label.as_deref(), Some("continue"));
+        },
+    );
+    assert_round_trip(
+        source,
+        Edit::DeleteEdge {
+            from: "A".into(),
+            to: "B".into(),
+        },
+        |d| assert!(d.edges.is_empty()),
+    );
+}
+
+#[test]
 fn req_dgm_6_rename_node_label_round_trips() {
     assert_round_trip(
         FLOW,

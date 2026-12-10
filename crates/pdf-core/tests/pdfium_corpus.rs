@@ -40,6 +40,9 @@ fn outcome(backend: &PdfiumBackend, bytes: &[u8]) -> String {
             if doc.page_count() == 0 {
                 return "ok:no pages".to_string();
             }
+            // The outline walk runs too: a damaged file must fail with a reason there, not
+            // hang or grow without bound on a circular bookmark chain.
+            let _ = doc.outline();
             match doc.render(0, 0.5) {
                 Ok(image) if image.rgba.len() == (image.width * image.height * 4) as usize => {
                     "ok".to_string()

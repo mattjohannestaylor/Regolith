@@ -13,11 +13,15 @@ pub fn rasterize_svg(svg: &[u8], width: u32, height: u32) -> Result<Raster, Medi
     let tree = resvg::usvg::Tree::from_data(svg, &resvg::usvg::Options::default())
         .map_err(|e| MediaError::Decode(e.to_string()))?;
     let size = tree.size();
+    // usvg's Size is always positive and finite, but a vanishingly small size can still overflow
+    // the scale to infinity; refuse that instead of handing an infinite transform to the renderer.
+    let scale_x = width as f32 / size.width();
+    let scale_y = height as f32 / size.height();
+    if !scale_x.is_finite() || !scale_y.is_finite() {
+        return Err(MediaError::Decode("the SVG size is out of range".into()));
+    }
     let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height).ok_or(MediaError::OutOfBounds)?;
-    let transform = resvg::tiny_skia::Transform::from_scale(
-        width as f32 / size.width(),
-        height as f32 / size.height(),
-    );
+    let transform = resvg::tiny_skia::Transform::from_scale(scale_x, scale_y);
     resvg::render(&tree, transform, &mut pixmap.as_mut());
     Raster::new(width, height, demultiply(pixmap.data()))
         .ok_or_else(|| MediaError::Decode("bad frame".into()))

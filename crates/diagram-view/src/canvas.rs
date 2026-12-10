@@ -742,10 +742,14 @@ fn take_optional_string(
 /// Take a required pixel coordinate, rounded to an integer.
 fn take_int(obj: &mut Map<String, Value>, key: &str, at: &str) -> Result<i64, String> {
     match obj.remove(key) {
-        Some(Value::Number(number)) => number
-            .as_f64()
-            .and_then(round_pixels)
-            .ok_or_else(|| format!("{at}: `{key}` is outside the pixel range this build stores")),
+        // An integer the file already wrote as an integer is taken exactly: through `f64` the
+        // values past 2^53 would come back rounded to a different board position.
+        Some(Value::Number(number)) => match number.as_i64() {
+            Some(exact) => Ok(exact),
+            None => number.as_f64().and_then(round_pixels).ok_or_else(|| {
+                format!("{at}: `{key}` is outside the pixel range this build stores")
+            }),
+        },
         Some(_) => Err(format!("{at}: `{key}` must be a number")),
         None => Err(format!("{at}: `{key}` is missing")),
     }
@@ -1057,6 +1061,22 @@ mod tests {
             panic!("a text card");
         };
         assert_eq!(node.text, markdown, "the Markdown survived the round trip");
+    }
+
+    #[test]
+    fn integer_coordinates_past_f64_precision_are_kept_exactly() {
+        // 2^53 + 1 has no exact f64 spelling; reading it through f64 would move the card by one.
+        let doc = CanvasDoc::parse(
+            r#"{"nodes":[{"id":"a","type":"text","x":9007199254740993,"y":-9007199254740993,"width":1,"height":1,"text":""}]}"#,
+        )
+        .expect("a huge integer coordinate is exact, not refused");
+        let node = doc.nodes[0].frame().expect("a text node");
+        assert_eq!(
+            (node.x, node.y),
+            (9_007_199_254_740_993, -9_007_199_254_740_993)
+        );
+        let again = CanvasDoc::parse(&doc.to_json_string()).expect("readable");
+        assert_eq!(again, doc, "the written integer is the one that was read");
     }
 
     #[test]

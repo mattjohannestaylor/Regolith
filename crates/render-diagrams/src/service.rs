@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -114,7 +114,15 @@ fn render_with_timeout(
     }
     match rx.recv_timeout(Duration::from_millis(timeout_ms)) {
         Ok(r) => r,
-        Err(_) => Err(timeout_error(timeout_ms)),
+        Err(RecvTimeoutError::Timeout) => Err(timeout_error(timeout_ms)),
+        // The render thread ended without sending: the backend panicked (or otherwise stopped).
+        // That is an internal failure, not a timeout; saying so keeps a crash from looking slow.
+        Err(RecvTimeoutError::Disconnected) => Err(RenderError {
+            kind: ErrorKind::Internal,
+            message: "the render backend stopped unexpectedly".to_string(),
+            line: None,
+            column: None,
+        }),
     }
 }
 

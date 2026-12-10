@@ -51,6 +51,25 @@ fn req_dgm_6_excalidraw_scenes_are_detected_and_drawn_as_svg() {
 }
 
 #[test]
+fn req_dgm_6_deleted_excalidraw_elements_are_not_drawn() {
+    // Excalidraw writes `isDeleted` as a JSON boolean, not the string "true".
+    let scene = r##"{
+      "type": "excalidraw",
+      "elements": [
+        {"type":"rectangle","id":"gone","x":0,"y":0,"width":10,"height":10,"isDeleted":true,"strokeColor":"#aa0000"},
+        {"type":"rectangle","id":"kept","x":50,"y":0,"width":10,"height":10,"isDeleted":false,"strokeColor":"#00aa00"}
+      ]
+    }"##;
+    let svg =
+        to_svg(&detect("scene.excalidraw", scene.as_bytes()).expect("detects")).expect("draws");
+    assert!(svg.contains("#00aa00"), "the live element is drawn: {svg}");
+    assert!(
+        !svg.contains("#aa0000"),
+        "the deleted element is not drawn: {svg}"
+    );
+}
+
+#[test]
 fn req_dgm_6_excalidraw_colours_survive_note_sanitizing() {
     // Fences in notes run the generated SVG through the same sanitizer as any other SVG block.
     // The sanitizer deliberately drops `style` attributes (its CSS grammar has no SVG paint

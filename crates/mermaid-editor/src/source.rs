@@ -42,7 +42,7 @@ pub(crate) struct EdgeToken {
 }
 
 const ARROWS: &[&str] = &[
-    "<-->", "-.->", "==>", "---", "-->", "===", "--o", "--x", "<--", "-.-", "==", "~~~",
+    "<-->", "-.->", "==>", "---", "-->", "===", "--o", "--x", "<--", "-.-", "==", "~~~", "--",
 ];
 
 const RESERVED: &[&str] = &[
@@ -612,6 +612,14 @@ pub(crate) fn header_direction(source: &str) -> Option<Range<usize>> {
         return None;
     }
     let direction = parts.next()?;
-    let start = line.text.find(direction)?;
+    // The token's own offset, counted past the keyword and the whitespace after it: searching
+    // for the word from the line's start could find it inside the keyword itself.
+    let indent = line.text.len() - text.len();
+    let after_keyword = &text[keyword.len()..];
+    let skipped = after_keyword.len() - after_keyword.trim_start().len();
+    let start = indent + keyword.len() + skipped;
+    if text.get(start..start + direction.len()) != Some(direction) {
+        return None;
+    }
     Some(line.start + start..line.start + start + direction.len())
 }

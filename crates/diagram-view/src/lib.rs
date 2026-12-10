@@ -115,10 +115,14 @@ fn excalidraw_svg(scene: &str) -> Result<String, DiagramError> {
         .get("elements")
         .and_then(Value::as_array)
         .ok_or_else(|| DiagramError::Damaged("no elements array".to_string()))?;
-    let live: Vec<&Value> = elements
-        .iter()
-        .filter(|e| string(e.get("isDeleted"), "") != "true")
-        .collect();
+    // Excalidraw writes `isDeleted` as a JSON boolean; accept the string spelling too, so a
+    // deleted element is dropped either way instead of being drawn.
+    let deleted = |e: &Value| match e.get("isDeleted") {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => s == "true",
+        _ => false,
+    };
+    let live: Vec<&Value> = elements.iter().filter(|e| !deleted(e)).collect();
     // Fit the canvas to the shapes. A fixed 640x360 canvas behind a small box made every embedded
     // card hundreds of pixels tall and pushed the next fence off screen. The origin is translated
     // too, so scenes with negative coordinates are not clipped.
@@ -388,12 +392,18 @@ pub fn to_svg(diagram: &Diagram) -> Result<String, DiagramError> {
 pub fn to_png(svg: &str, width: u32, height: u32) -> Result<Vec<u8>, DiagramError> {
     let tree = resvg::usvg::Tree::from_data(svg.as_bytes(), &resvg::usvg::Options::default())
         .map_err(|e| DiagramError::Render(e.to_string()))?;
+    // usvg's Size is always positive and finite, but a vanishingly small size can still overflow
+    // the scale to infinity; refuse that instead of handing an infinite transform to the renderer.
+    let scale_x = width as f32 / tree.size().width();
+    let scale_y = height as f32 / tree.size().height();
+    if !scale_x.is_finite() || !scale_y.is_finite() {
+        return Err(DiagramError::Render(
+            "the diagram size is out of range".to_string(),
+        ));
+    }
     let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)
         .ok_or_else(|| DiagramError::Render("the requested size is too large".to_string()))?;
-    let transform = resvg::tiny_skia::Transform::from_scale(
-        width as f32 / tree.size().width(),
-        height as f32 / tree.size().height(),
-    );
+    let transform = resvg::tiny_skia::Transform::from_scale(scale_x, scale_y);
     resvg::render(&tree, transform, &mut pixmap.as_mut());
     pixmap
         .encode_png()

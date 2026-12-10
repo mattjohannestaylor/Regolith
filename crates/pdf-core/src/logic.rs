@@ -310,14 +310,16 @@ pub(crate) fn group(references: &[(String, PdfLink)]) -> Vec<(Option<u32>, Vec<S
 }
 
 pub(crate) fn next_id(existing: &[Annotation]) -> String {
+    // Parsed wide and added saturating: a hand-written sidecar carrying `a18446744073709551615`
+    // must neither overflow-wrap to a colliding `a0` nor panic, in a debug build either.
     let max = existing
         .iter()
         .filter_map(|a| a.id.strip_prefix('a'))
         .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-        .filter_map(|n| n.parse::<u64>().ok())
+        .filter_map(|n| n.parse::<u128>().ok())
         .max()
         .unwrap_or(0);
-    format!("a{}", max + 1)
+    format!("a{}", max.saturating_add(1))
 }
 
 fn num(v: f32) -> String {
@@ -464,6 +466,23 @@ mod tests {
         assert_eq!((l.page, l.label.as_deref()), (Some(3), Some("a quote")));
         assert_eq!(format_link("a b.pdf", 2, true), "![[a b.pdf#page=2]]");
         assert!(parse_link("[[note.md#page=3]]").is_none());
+    }
+
+    #[test]
+    fn the_next_annotation_id_never_wraps_onto_an_existing_one() {
+        let mut annotation = Annotation {
+            id: "a18446744073709551615".to_string(),
+            page: 1,
+            kind: AnnotationKind::AreaHighlight {
+                rect: RectF::default(),
+            },
+            color: "yellow".to_string(),
+            note: None,
+            quote: None,
+        };
+        assert_eq!(next_id(&[annotation.clone()]), "a18446744073709551616");
+        annotation.id = "a999".to_string();
+        assert_eq!(next_id(&[annotation]), "a1000");
     }
 
     #[test]
