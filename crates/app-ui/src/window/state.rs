@@ -525,6 +525,75 @@ pub(super) struct BlockCard {
     pub(super) log: std::sync::Arc<crate::applog::AppLog>,
     /// Wakes the window when a row is clicked, so the queued action is performed on the very next frame (item 26).
     pub(super) root: WeakEntity<RootView>,
+    /// Whether row clicks queue actions. Canvas faces get a display-only twin of the shared
+    /// card with this off: its rows draw but carry no click handler, so no block action can
+    /// originate from a face in this slice (the editor's block overlay occludes the face's
+    /// capture wrapper over the block area, so sharing the interactive card would let face
+    /// clicks queue actions while still blocking the card's own gestures).
+    pub(super) interactive: bool,
+}
+
+/// Which kind of editor asked a block card for a drawing, recorded by its block provider at
+/// request time so the tick can wake that editor (and only it) when the drawing or its height
+/// lands. A face is named by its card's node id: only the drawn board's face can ask, so
+/// resolving the label at tick time picks the face on screen even when two boards reuse the
+/// same node id. Card ids stay deduped per kind/source/width (`BlockViews::request`): the
+/// drawing and its height are the same for every host at one width, so hosts share the card
+/// and only the wake-up is per host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum BlockHost {
+    /// A tab (note or loose) editor.
+    Tab,
+    /// The floating card editor.
+    CardEditor,
+    /// A canvas card face editor, by node id.
+    Face(String),
+}
+
+/// Record that `host` asked for card `id`, once per host: a provider is called on every
+/// layout, and the tick wakes each host once per batch, not per asking.
+pub(super) fn record_block_host(
+    hosts: &mut HashMap<String, Vec<BlockHost>>,
+    id: &str,
+    host: BlockHost,
+) {
+    let entry = hosts.entry(id.to_string()).or_default();
+    if !entry.contains(&host) {
+        entry.push(host);
+    }
+}
+
+/// The arm of `perform_block_actions` a queued action belongs to, so the canvas-tab ruling
+/// below can be decided (and tested) without session values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BlockActionKind {
+    /// Move the caret to a byte offset of the open note (a `[TOC]` row).
+    Jump,
+    /// Open a row's note, at its heading or task.
+    Open,
+    /// Toggle a task in its own note, by the verified edit.
+    Toggle,
+}
+
+/// Which arm `action` is.
+pub(super) fn block_action_kind(action: &CardAction) -> BlockActionKind {
+    match action {
+        CardAction::Jump(_) => BlockActionKind::Jump,
+        CardAction::Open(_) => BlockActionKind::Open,
+        CardAction::Toggle(_) => BlockActionKind::Toggle,
+    }
+}
+
+/// Whether performing `kind` while a canvas tab is active is refused before it runs.
+///
+/// Only `Jump` is refused: it lands in the active tab's editor, which on a canvas tab is the
+/// dormant note editor (invisible, and focusing it steals the keyboard). `Open` navigates to
+/// the row's own note (its jump half re-checks that the note really opened, in
+/// `open_target`), and `Toggle` edits the task's own note by path through the session; neither
+/// touches the dormant editor. No action can originate from a face in this slice: a face's
+/// display-only card twin carries no row handlers at all.
+pub(super) fn block_action_refused_on_canvas(kind: BlockActionKind, on_canvas_tab: bool) -> bool {
+    on_canvas_tab && kind == BlockActionKind::Jump
 }
 
 /// The accessibility role of a card (REQ-BLK-13, REQ-QRY-14), from the role word `BlockOutput::role`
@@ -634,21 +703,22 @@ impl Render for BlockCard {
                 .flex_row()
                 .gap_2();
             if let Some(action) = &row.toggle {
-                let queue = Rc::clone(&self.actions);
-                let action = action.clone();
-                let log = self.log.clone();
-                let root = self.root.clone();
                 let mark = if row.done { "☑" } else { "☐" };
-                line = line.child(div().child(mark).on_mouse_down(
-                    MouseButton::Left,
-                    move |_, _, cx| {
+                let mut checkbox = div().child(mark);
+                if self.interactive {
+                    let queue = Rc::clone(&self.actions);
+                    let action = action.clone();
+                    let log = self.log.clone();
+                    let root = self.root.clone();
+                    checkbox = checkbox.on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         log.event("block", "task checkbox clicked");
                         queue.borrow_mut().push(action.clone());
                         if let Some(root) = root.upgrade() {
                             root.update(cx, |_, cx| cx.notify());
                         }
-                    },
-                ));
+                    });
+                }
+                line = line.child(checkbox);
             }
             let mut text = if is_table && row.cells.len() > 1 {
                 // A table row: one cell per column, each a cell of the row for assistive technology.
@@ -670,7 +740,9 @@ impl Render for BlockCard {
             } else {
                 div().child(join_cells(&row.cells))
             };
-            if let Some(action) = &row.open {
+            if self.interactive
+                && let Some(action) = &row.open
+            {
                 let queue = Rc::clone(&self.actions);
                 let action = action.clone();
                 let log = self.log.clone();
@@ -1366,6 +1438,15 @@ impl CanvasTab {
         };
         let synced = self.faces.get(id).map(|face| face.synced_text.as_str());
         face_text_needing_sync(&card.text, synced)
+    }
+
+    /// Every face editor of this board, for a restyle that must reach faces the pane is not
+    /// drawing now (a theme or mode change while this board is in another tab).
+    pub(super) fn face_editors(&self) -> Vec<Entity<EditorState>> {
+        self.faces
+            .values()
+            .map(|face| face.editor.clone())
+            .collect()
     }
 
     /// The face editor and scroll handle of card `id`, when it has a face.
@@ -2454,5 +2535,91 @@ mod tests {
         );
         tab.retain_faces();
         assert!(tab.faces.is_empty(), "pruning an empty map changes nothing");
+    }
+
+    /// Block plumbing (req_canvas_4): a provider asking on every layout records its host
+    /// once per card, and distinct hosts (tab editor, floating card editor, a named face)
+    /// are all kept, in asking order — the tick wakes each asking host once per batch.
+    /// NOT RUN in the plumbing session (no cargo there); the main session runs it.
+    #[test]
+    fn req_canvas_4_1_a_block_host_is_recorded_once_per_card() {
+        use std::collections::HashMap;
+        let mut hosts: HashMap<String, Vec<BlockHost>> = HashMap::new();
+        record_block_host(&mut hosts, "card-1", BlockHost::Tab);
+        record_block_host(&mut hosts, "card-1", BlockHost::Tab);
+        record_block_host(&mut hosts, "card-1", BlockHost::Face("a".to_string()));
+        record_block_host(&mut hosts, "card-1", BlockHost::Face("a".to_string()));
+        record_block_host(&mut hosts, "card-1", BlockHost::CardEditor);
+        record_block_host(&mut hosts, "card-2", BlockHost::Face("a".to_string()));
+        assert_eq!(
+            hosts["card-1"],
+            vec![
+                BlockHost::Tab,
+                BlockHost::Face("a".to_string()),
+                BlockHost::CardEditor,
+            ],
+            "repeated layouts of one host do not multiply its wake-up"
+        );
+        assert_eq!(
+            hosts["card-2"],
+            vec![BlockHost::Face("a".to_string())],
+            "another card keeps its own asking hosts"
+        );
+        assert!(
+            !hosts.contains_key("card-3"),
+            "never asked for, never recorded"
+        );
+    }
+
+    /// Block plumbing (req_canvas_4): on a canvas tab only the jump arm is refused before
+    /// it runs — it would land in the dormant tab editor. Open and Toggle act on the row's
+    /// own note by path and are never refused here; off a canvas tab nothing is refused.
+    /// NOT RUN in the plumbing session (no cargo there); the main session runs it.
+    #[test]
+    fn req_canvas_4_2_only_a_jump_is_refused_on_a_canvas_tab() {
+        assert!(block_action_refused_on_canvas(BlockActionKind::Jump, true));
+        assert!(!block_action_refused_on_canvas(
+            BlockActionKind::Jump,
+            false
+        ));
+        assert!(!block_action_refused_on_canvas(BlockActionKind::Open, true));
+        assert!(!block_action_refused_on_canvas(
+            BlockActionKind::Open,
+            false
+        ));
+        assert!(!block_action_refused_on_canvas(
+            BlockActionKind::Toggle,
+            true
+        ));
+        assert!(!block_action_refused_on_canvas(
+            BlockActionKind::Toggle,
+            false
+        ));
+    }
+
+    /// Block plumbing (req_canvas_4): the queued-action arms map to the kinds the
+    /// canvas-tab ruling decides on, and a board with no faces has no face editor to
+    /// restyle. NOT RUN in the plumbing session (no cargo there); the main session runs it.
+    #[test]
+    fn req_canvas_4_3_action_kinds_map_from_the_queued_arms() {
+        use crate::blockviews::CardAction;
+        use regolith_markdown_blocks::query::RowTarget;
+        assert_eq!(
+            block_action_kind(&CardAction::Jump(12)),
+            BlockActionKind::Jump
+        );
+        assert_eq!(
+            block_action_kind(&CardAction::Open(RowTarget::Note {
+                path: "notes/a.md".to_string(),
+            })),
+            BlockActionKind::Open
+        );
+        let tab = board(
+            r#"{"nodes":[{"id":"a","type":"text","x":0,"y":0,"width":150,"height":70,"text":"one"}]}"#,
+        );
+        assert!(
+            tab.face_editors().is_empty(),
+            "no face built yet: a restyle has nothing to push"
+        );
     }
 }

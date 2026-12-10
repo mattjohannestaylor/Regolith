@@ -43,8 +43,9 @@ use crate::applog::{
     AppLog, default_log_dir, describe_key, install_panic_hook, user_settings_path,
 };
 use crate::blockviews::{
-    BlockColors, BlockViews, CardAction, CardState, column_widths, drawn_blocks_in, header_cells,
-    join_cells, picture_box, saved_views_from, toggle_task_bytes, with_default_fill, with_ink,
+    BlockColors, BlockViews, CardAction, CardState, TOC_KIND, column_widths, drawn_blocks_in,
+    header_cells, join_cells, picture_box, saved_views_from, toggle_task_bytes, with_default_fill,
+    with_ink,
 };
 use crate::catalog::english_catalog;
 use crate::clock::SystemClock;
@@ -352,6 +353,9 @@ impl RootView {
         // The card views are made again with the cards; the editor reads them on its next layout.
         self.block_views.borrow_mut().clear();
         self.cards.clear();
+        self.face_block_views.borrow_mut().clear();
+        self.face_cards.clear();
+        self.block_hosts.borrow_mut().clear();
         // Source mode shows no styling (apply_editor_mode), so a switch keeps it off there.
         let styled = self.editor_mode != EditorMode::Source;
         for tab in self.tabs.tabs() {
@@ -361,6 +365,16 @@ impl RootView {
                     ed.set_markdown_style(style, cx);
                 }
             });
+        }
+        // Canvas faces restyle with the theme too, on the active board and in stashed
+        // boards alike; a face is read-only, so this is the same style push, nothing else.
+        if styled {
+            for editor in self.face_editors() {
+                let style = style.clone();
+                editor.update(cx, |ed, cx| {
+                    ed.set_markdown_style(style, cx);
+                });
+            }
         }
         self.log
             .event("theme", &format!("{theme_id} (dark, high contrast)"));
@@ -390,6 +404,7 @@ impl RootView {
         use regolith_markdown_editor_core::EditorMode;
         let style = self.markdown_style.clone();
         let card_style = style.clone();
+        let face_style = style.clone();
         let styled = mode != EditorMode::Source;
         let read_only = mode == EditorMode::Reading;
         self.editor().update(cx, |ed, cx| {
@@ -417,6 +432,20 @@ impl RootView {
                 }
             });
         }
+        // Canvas faces follow the mode's styling (owner decision 4) on every board, active
+        // or stashed in its tab, but never its read-only flag: a face is always read-only.
+        // Clearing in Source matches the tab editor; the pane drops the active board's
+        // faces itself (`canvas_sync_faces`), this only unstylizes the stashed ones.
+        for editor in self.face_editors() {
+            let face_style = face_style.clone();
+            editor.update(cx, |ed, cx| {
+                if styled {
+                    ed.set_markdown_style(face_style, cx);
+                } else {
+                    ed.clear_markdown_style(cx);
+                }
+            });
+        }
         self.editor_mode = mode;
         self.log.event("mode", &format!("{mode:?}"));
         let key = match mode {
@@ -426,6 +455,98 @@ impl RootView {
         };
         self.status = self.msg(key);
         cx.notify();
+    }
+
+    /// Every canvas face editor in the window: the active board's on `self.canvas`, every
+    /// other board's faces in its tab's stashed `canvas` payload (both panes, via
+    /// `all_tabs`). The active tab's payload holds no board (it was taken onto the window),
+    /// so no face is listed twice.
+    fn face_editors(&self) -> Vec<Entity<EditorState>> {
+        let mut editors = Vec::new();
+        if let Some(state) = self.canvas.as_ref() {
+            editors.extend(state.face_editors());
+        }
+        for tab in self.all_tabs() {
+            if let Some(state) = tab.canvas.as_ref() {
+                editors.extend(state.face_editors());
+            }
+        }
+        editors
+    }
+
+    /// The drawn editors that asked for block card `id`, resolved from the hosts its
+    /// providers recorded. Undrawn hosts (an inactive tab's editor, a stashed board's face)
+    /// need no wake-up: they read the fresh view and height on their next layout. A card no
+    /// host recorded falls back to the active tab editor, the pre-host behaviour, so a
+    /// provider site that does not record still relayouts.
+    fn block_host_editors(&self, id: &str) -> Vec<Entity<EditorState>> {
+        let recorded = self
+            .block_hosts
+            .borrow()
+            .get(id)
+            .cloned()
+            .unwrap_or_default();
+        if recorded.is_empty() {
+            return vec![self.editor()];
+        }
+        let mut editors: Vec<Entity<EditorState>> = Vec::new();
+        for host in recorded {
+            match host {
+                BlockHost::Tab => {
+                    // Only a note or loose tab draws its editor (the `center` pane); a
+                    // canvas tab's dormant editor is never woken for a face's block.
+                    if matches!(self.tab().view, TabView::Note | TabView::Loose) {
+                        editors.push(self.editor());
+                    }
+                    let other = self
+                        .other
+                        .as_ref()
+                        .and_then(|other| other.tabs.active())
+                        .filter(|tab| matches!(tab.payload.view, TabView::Note | TabView::Loose))
+                        .map(|tab| tab.payload.editor.clone());
+                    if let Some(editor) = other {
+                        editors.push(editor);
+                    }
+                }
+                BlockHost::CardEditor => {
+                    if let Some(editor) = self
+                        .canvas
+                        .as_ref()
+                        .and_then(|state| state.editing.as_ref())
+                        .map(|edit| edit.editor.clone())
+                    {
+                        editors.push(editor);
+                    }
+                }
+                BlockHost::Face(card_id) => {
+                    if let Some(editor) = self
+                        .canvas
+                        .as_ref()
+                        .and_then(|state| state.faces.get(&card_id))
+                        .map(|face| face.editor.clone())
+                    {
+                        editors.push(editor);
+                    }
+                }
+            }
+        }
+        editors
+    }
+
+    /// Wake each editor that asked for any of `ids`, once per editor per batch: a finished
+    /// drawing relayouts its hosts, and hosts that asked for nothing keep their caches.
+    fn notify_block_hosts(&self, ids: &[String], cx: &mut Context<Self>) {
+        let mut editors: Vec<Entity<EditorState>> = Vec::new();
+        for id in ids {
+            for editor in self.block_host_editors(id) {
+                if !editors.contains(&editor) {
+                    editors.push(editor);
+                }
+            }
+        }
+        for editor in editors {
+            editor.update(cx, |_, cx| cx.notify());
+        }
     }
 
     /// Ends the drag in progress (REQ-GRPH-6).
@@ -701,6 +822,16 @@ struct RootView {
     saved_views_checked: Option<u64>,
     /// The card entities, to update when their drawing changes.
     cards: HashMap<String, Entity<BlockCard>>,
+    /// The display-only twin of each card, drawn inside canvas faces: same drawing and
+    /// height, no row click handlers, so a face renders blocks without ever queueing an
+    /// action. Created beside `cards` (never for a `[TOC]` card, which faces refuse).
+    face_cards: HashMap<String, Entity<BlockCard>>,
+    /// Views of the face twins, by card id, with the height each reserves (read by a face
+    /// editor's provider, as `block_views` is read by the others').
+    face_block_views: Rc<RefCell<HashMap<String, (AnyView, f32)>>>,
+    /// Which editors asked for each card, recorded by their providers at request time, so
+    /// the tick wakes the asking editors when a drawing or its height lands.
+    block_hosts: Rc<RefCell<HashMap<String, Vec<BlockHost>>>>,
     /// The clicks the block cards queued, performed in `render`.
     block_actions: Rc<RefCell<Vec<CardAction>>>,
     /// The graph view, when it is open (REQ-GRPH-1 to 8). It replaces the note in the middle of the window.
@@ -1145,6 +1276,11 @@ impl RootView {
                     .editor
                     .update(cx, |ed, cx| ed.set_markdown_style(style, cx));
             }
+            // Faces restyle with the tabs, so a link's existence colour stays true there too.
+            for editor in self.face_editors() {
+                let style = style.clone();
+                editor.update(cx, |ed, cx| ed.set_markdown_style(style, cx));
+            }
         }
     }
 
@@ -1480,13 +1616,21 @@ impl RootView {
                 ed.clear_markdown_style(cx);
             }
         });
-        let (queue, views) = (self.blocks.clone(), self.block_views.clone());
+        let (queue, views, hosts) = (
+            self.blocks.clone(),
+            self.block_views.clone(),
+            self.block_hosts.clone(),
+        );
         editor.update(cx, |ed, _| {
             ed.set_block_provider(move |kind, source, width| {
                 let id =
                     queue
                         .borrow_mut()
                         .request(kind, source, f32::from(width).max(1.0) as u32)?;
+                {
+                    let mut hosts = hosts.borrow_mut();
+                    record_block_host(&mut hosts, &id, BlockHost::Tab);
+                }
                 let views = views.borrow();
                 views.get(&id).map(|(v, h)| (v.clone(), px(*h)))
             });
@@ -2380,6 +2524,10 @@ impl RootView {
         let (registry, graph_requests) = graph_registry();
         let block_views: Rc<RefCell<HashMap<String, (AnyView, f32)>>> =
             Rc::new(RefCell::new(HashMap::new()));
+        let face_block_views: Rc<RefCell<HashMap<String, (AnyView, f32)>>> =
+            Rc::new(RefCell::new(HashMap::new()));
+        let block_hosts: Rc<RefCell<HashMap<String, Vec<BlockHost>>>> =
+            Rc::new(RefCell::new(HashMap::new()));
         let block_actions = blocks.borrow().actions();
         // D220: a diagnostic run can ask for continuous frames to measure what this compositor and
         // GPU really present (`REGOLITH_FRAME_STRESS` seconds). Unset, nothing changes.
@@ -2512,6 +2660,9 @@ impl RootView {
             registry,
             graph_requests,
             cards: HashMap::new(),
+            face_cards: HashMap::new(),
+            face_block_views: face_block_views.clone(),
+            block_hosts: block_hosts.clone(),
             block_actions: block_actions.clone(),
         };
         view.load_prose_font(cx);
@@ -2702,9 +2853,24 @@ impl RootView {
     }
 
     /// Perform the clicks the block cards queued: open a row's note, jump to a heading, toggle a task.
+    /// On a canvas tab a jump is refused instead (see `block_action_refused_on_canvas`): it
+    /// would land in the dormant tab editor. Open and Toggle act on the row's own note, so
+    /// they run as they do from a note; no action originates from a face (its card twin has
+    /// no row handlers).
     fn perform_block_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let queued: Vec<CardAction> = self.block_actions.borrow_mut().drain(..).collect();
         for action in queued {
+            if block_action_refused_on_canvas(
+                block_action_kind(&action),
+                self.tab().view == TabView::Canvas,
+            ) {
+                self.log.event(
+                    "block",
+                    "jump refused on a canvas tab: no note editor to jump in",
+                );
+                self.status = "A block jump has no note to land in on a canvas board".to_string();
+                continue;
+            }
             match action {
                 CardAction::Jump(offset) => self.jump_to(offset, window, cx),
                 CardAction::Open(target) => self.open_target(&target, window, cx),
@@ -3006,15 +3172,35 @@ impl RootView {
             RowTarget::Note { path } => self.click_file(path, window, cx),
             RowTarget::Line { path, heading } => {
                 self.click_file(path, window, cx);
-                let text = self.editor().read(cx).text().to_string();
-                if let Some(h) = scan(&text).headings.iter().find(|h| &h.text == heading) {
-                    let offset = h.range.start;
-                    self.jump_to(offset, window, cx);
+                // Jump only in the note that just opened: if it refused (a canvas tab whose
+                // board would not save, a path that does not read), the active editor is
+                // some other tab's — on a canvas tab, the dormant one — and must not be
+                // scanned or jumped in.
+                if self
+                    .open_ref()
+                    .is_some_and(|o| o.path.as_str() == path.as_str())
+                {
+                    let text = self.editor().read(cx).text().to_string();
+                    if let Some(h) = scan(&text).headings.iter().find(|h| &h.text == heading) {
+                        let offset = h.range.start;
+                        self.jump_to(offset, window, cx);
+                    }
+                } else {
+                    self.log
+                        .event("block", "the row's note did not open; no jump was made");
                 }
             }
             RowTarget::Task(task) => {
                 self.click_file(&task.path, window, cx);
-                self.jump_to(task.line_start, window, cx);
+                if self
+                    .open_ref()
+                    .is_some_and(|o| o.path.as_str() == task.path.as_str())
+                {
+                    self.jump_to(task.line_start, window, cx);
+                } else {
+                    self.log
+                        .event("block", "the task's note did not open; no jump was made");
+                }
             }
             _ => self.log.event("block", "this row has nothing to open"),
         }
@@ -3193,11 +3379,12 @@ impl RootView {
         self.poll_graph_index(cx);
         self.sync_query_data();
         let new = self.blocks.borrow_mut().take_new_requests();
-        let had_new = !new.is_empty();
+        let new_ids: Vec<String> = new.iter().map(|req| req.id.clone()).collect();
         let refreshing_label = lookup(&self.catalog, "blocks.refreshing")
             .unwrap_or("")
             .to_string();
         for req in new {
+            let req_id = req.id.clone();
             let state = self
                 .blocks
                 .borrow()
@@ -3205,53 +3392,88 @@ impl RootView {
                 .cloned()
                 .unwrap_or_else(|| CardState::placeholder(req.height));
             let actions = Rc::clone(&self.block_actions);
-            let card_id = SharedString::from(req.id.clone());
+            let card_id = SharedString::from(req_id.clone());
             let ink = self.palette.text;
             let root = cx.weak_entity();
             let entity = cx.new(|_| BlockCard {
                 id: card_id,
-                state,
+                state: state.clone(),
                 actions,
                 refreshing_label: refreshing_label.clone(),
                 ink,
                 log: self.log.clone(),
-                root,
+                root: root.clone(),
+                interactive: true,
             });
             let height = req.height;
             self.block_views
                 .borrow_mut()
-                .insert(req.id.clone(), (AnyView::from(entity.clone()), height));
-            self.cards.insert(req.id, entity);
+                .insert(req_id.clone(), (AnyView::from(entity.clone()), height));
+            // The display-only twin a canvas face draws instead of the shared card (never
+            // for a `[TOC]`, whose face provider refuses before asking). Created with the
+            // shared card so a face asking later for the same deduped card finds its view.
+            if req.kind != TOC_KIND {
+                let face_entity = cx.new(|_| BlockCard {
+                    id: SharedString::from(req_id.clone()),
+                    state,
+                    actions: Rc::clone(&self.block_actions),
+                    refreshing_label: refreshing_label.clone(),
+                    ink,
+                    log: self.log.clone(),
+                    root,
+                    interactive: false,
+                });
+                self.face_block_views
+                    .borrow_mut()
+                    .insert(req_id.clone(), (AnyView::from(face_entity.clone()), height));
+                self.face_cards.insert(req_id.clone(), face_entity);
+            }
+            self.cards.insert(req_id, entity);
         }
-        if had_new {
-            // The editor lays out again so the new views are placed.
-            self.editor().update(cx, |_, cx| cx.notify());
+        if !new_ids.is_empty() {
+            // The asking editors lay out again so the new views are placed (each once).
+            self.notify_block_hosts(&new_ids, cx);
         }
         let now = Instant::now();
         let changed = self.blocks.borrow_mut().pump(now);
-        let mut resized = false;
+        let mut resized_ids: Vec<String> = Vec::new();
         for id in changed {
             let state = self.blocks.borrow().card(&id).cloned();
             if let (Some(state), Some(entity)) = (state, self.cards.get(&id)) {
                 // A card is as tall as its output (D109): the editor reads the height from this map when it lays out.
                 let height = state.height;
-                let mut views = self.block_views.borrow_mut();
-                if let Some(entry) = views.get_mut(&id)
-                    && (entry.1 - height).abs() > 0.5
+                let mut resized = false;
                 {
-                    entry.1 = height;
-                    resized = true;
+                    let mut views = self.block_views.borrow_mut();
+                    if let Some(entry) = views.get_mut(&id)
+                        && (entry.1 - height).abs() > 0.5
+                    {
+                        entry.1 = height;
+                        resized = true;
+                    }
                 }
-                drop(views);
+                if resized {
+                    // The face twin reserves the same height the shared card does.
+                    if let Some(entry) = self.face_block_views.borrow_mut().get_mut(&id) {
+                        entry.1 = height;
+                    }
+                    resized_ids.push(id.clone());
+                }
                 entity.update(cx, |card, cx| {
-                    card.state = state;
+                    card.state = state.clone();
                     cx.notify();
                 });
+                if let Some(face_entity) = self.face_cards.get(&id).cloned() {
+                    face_entity.update(cx, |card, cx| {
+                        card.state = state;
+                        cx.notify();
+                    });
+                }
             }
         }
-        if resized {
-            // The editor lays out again so the new heights are used.
-            self.editor().update(cx, |_, cx| cx.notify());
+        if !resized_ids.is_empty() {
+            // The asking editors lay out again so the new heights are used (each once).
+            self.notify_block_hosts(&resized_ids, cx);
         }
         let elapsed = tick_started.elapsed();
         if elapsed >= Duration::from_millis(8) {

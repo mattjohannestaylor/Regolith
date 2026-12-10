@@ -1238,13 +1238,21 @@ impl RootView {
         });
         // The same block provider tab editors get, so a table, chart or maths block typed into a
         // card renders as it does in a note (§2.2).
-        let (queue, views) = (self.blocks.clone(), self.block_views.clone());
+        let (queue, views, hosts) = (
+            self.blocks.clone(),
+            self.block_views.clone(),
+            self.block_hosts.clone(),
+        );
         editor.update(cx, |ed, _| {
             ed.set_block_provider(move |kind, source, width| {
                 let id =
                     queue
                         .borrow_mut()
                         .request(kind, source, f32::from(width).max(1.0) as u32)?;
+                {
+                    let mut hosts = hosts.borrow_mut();
+                    record_block_host(&mut hosts, &id, BlockHost::CardEditor);
+                }
                 let views = views.borrow();
                 views.get(&id).map(|(v, h)| (v.clone(), px(*h)))
             });
@@ -1346,10 +1354,11 @@ impl RootView {
 
     /// Spike: keep one read-only rendered face per non-empty text card in step with its node.
     /// A missing face is built from the floating editor's setup half (`canvas_open_card_editor`)
-    /// minus the focus, the subscription and the block provider, and is always read-only; a
-    /// stale face is reloaded with `set_text` (never through a session — there is none behind a
-    /// card, P2). Source mode drops every face: the pane then draws the raw label, as today.
-    /// Runs at the top of `canvas_pane`, which now takes the window for exactly this.
+    /// minus the focus and the subscription, with a display-only block provider (below), and
+    /// is always read-only; a stale face is reloaded with `set_text` (never through a session
+    /// — there is none behind a card, P2). Source mode drops every face: the pane then draws
+    /// the raw label, as today. Runs at the top of `canvas_pane`, which now takes the window
+    /// for exactly this.
     pub(super) fn canvas_sync_faces(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use regolith_markdown_editor_core::EditorMode;
         if self.editor_mode == EditorMode::Source {
@@ -1403,6 +1412,37 @@ impl RootView {
                     // empty-card prompt to show. No focus call either — the face must never
                     // become the keyboard target; its wrapper stops its presses in capture.
                     let editor = cx.new(|cx| EditorState::new(window, cx));
+                    // Display-only block provider, as in a note but through the face twins:
+                    // a fenced block draws through the same queue and cards, yet the view it
+                    // gets back carries no row handlers, so rendering is all a face can do
+                    // with a block in this slice. A `[TOC]` is refused outright: `BlockViews`
+                    // holds one outline, the active tab editor's (`refresh_outline`), so a
+                    // face would show another document's headings — and its rows would jump
+                    // that dormant editor. The raw line shows instead.
+                    let (queue, views, hosts, face_host) = (
+                        self.blocks.clone(),
+                        self.face_block_views.clone(),
+                        self.block_hosts.clone(),
+                        BlockHost::Face(id.clone()),
+                    );
+                    editor.update(cx, |ed, _| {
+                        ed.set_block_provider(move |kind, source, width| {
+                            if kind == TOC_KIND {
+                                return None;
+                            }
+                            let card_id = queue.borrow_mut().request(
+                                kind,
+                                source,
+                                f32::from(width).max(1.0) as u32,
+                            )?;
+                            {
+                                let mut hosts = hosts.borrow_mut();
+                                record_block_host(&mut hosts, &card_id, face_host.clone());
+                            }
+                            let views = views.borrow();
+                            views.get(&card_id).map(|(v, h)| (v.clone(), px(*h)))
+                        });
+                    });
                     editor.update(cx, |ed, cx| {
                         ed.set_host_history(false);
                         ed.set_normalize_math_on_edit(false);
