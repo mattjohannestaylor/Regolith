@@ -419,11 +419,17 @@ pub(super) fn palette_of(theme: &Theme) -> Palette {
         warning: token(theme, "ansi-3"),
         info: token(theme, "ansi-4"),
         focus: token(theme, "focus-ring"),
-        border_subtle: mix(border, background, 0.55),
+        // The subtle line was 1.5:1 against both grounds (mix 0.55), so dividers, tab outlines and
+        // ghost-button outlines nearly vanished on the near-black ground. At 0.30 it is about
+        // 2.3:1 on the background and 2.2:1 on the surface: a clear line that stays visibly below
+        // the strong control outline (3.0:1 or better, checked by the D254 test).
+        border_subtle: mix(border, background, 0.30),
         border_strong: border,
-        hover_fill: mix(surface, text, 0.06),
-        pressed_fill: mix(surface, text, 0.10),
-        toggle_fill: mix(accent, background, 0.82),
+        // Hover was 1.11:1 against the surface it sits on and the toggle-on wash 1.11:1, so both
+        // states were hard to tell from rest; these keep the same ordering at a readable step.
+        hover_fill: mix(surface, text, 0.12),
+        pressed_fill: mix(surface, text, 0.18),
+        toggle_fill: mix(accent, background, 0.70),
     }
 }
 

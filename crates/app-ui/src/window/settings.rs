@@ -244,10 +244,10 @@ impl RootView {
                     .bg(rgb(p.surface))
                     .child(
                         div()
-                            .w(px(176.))
+                            .w(px(176. * self.metrics.ui_scale))
                             .flex_none()
                             .h_full()
-                            .px(px(8.))
+                            .px(self.metrics.space(2))
                             .pt(self.metrics.space(3))
                             .border_r_1()
                             .border_color(rgb(p.border_subtle))
@@ -264,7 +264,7 @@ impl RootView {
                             .flex_col()
                             .child(
                                 div()
-                                    .h(px(48.))
+                                    .h(px(48. * self.metrics.ui_scale))
                                     .flex_none()
                                     .px(self.metrics.space(4))
                                     .flex()
@@ -282,7 +282,9 @@ impl RootView {
                                             .text_ellipsis()
                                             .text_size(TypeRole::PanelTitle.size(&self.metrics))
                                             .font_weight(TypeRole::PanelTitle.weight())
-                                            .child(self.msg("settings.title")),
+                                            // PanelTitle headings are upper case (panel_header);
+                                            // the dialog title follows the same rule.
+                                            .child(self.msg("settings.title").to_uppercase()),
                                     )
                                     .child(self.button(
                                         "settings-close",
@@ -304,7 +306,7 @@ impl RootView {
                                     .p(self.metrics.space(4))
                                     .flex()
                                     .flex_col()
-                                    .gap(px(24.))
+                                    .gap(px(24. * self.metrics.ui_scale))
                                     .child(body),
                             ),
                     ),
@@ -328,7 +330,7 @@ impl RootView {
                     .text_size(TypeRole::SectionTitle.size(&self.metrics))
                     .font_weight(TypeRole::SectionTitle.weight())
                     .text_color(rgb(p.text))
-                    .child(self.msg("settings.appearance_section")),
+                    .child(self.msg("settings.appearance_section").to_uppercase()),
             )
             .child(
                 div()
@@ -414,9 +416,9 @@ impl RootView {
                     .gap(self.metrics.space(2))
                     .child(
                         div()
-                            .w(px(260.))
-                            .h(px(26.))
-                            .px(px(6.))
+                            .w(px(260. * self.metrics.ui_scale))
+                            .h(px(26. * self.metrics.ui_scale))
+                            .px(px(6. * self.metrics.ui_scale))
                             .border_1()
                             .border_color(rgb(p.border_strong))
                             .bg(rgb(p.surface))
@@ -512,7 +514,7 @@ impl RootView {
             div()
                 .text_size(TypeRole::SectionTitle.size(&self.metrics))
                 .font_weight(TypeRole::SectionTitle.weight())
-                .child(self.msg("settings.editor_section")),
+                .child(self.msg("settings.editor_section").to_uppercase()),
         );
         for (i, ms) in [500u64, 2000, 5000, 15_000].into_iter().enumerate() {
             let chosen = self.autosave_ms == ms;
@@ -564,13 +566,13 @@ impl RootView {
                 div()
                     .text_size(TypeRole::SectionTitle.size(&self.metrics))
                     .font_weight(TypeRole::SectionTitle.weight())
-                    .child(self.msg("settings.vault_section")),
+                    .child(self.msg("settings.vault_section").to_uppercase()),
             )
             .child(
                 div()
                     .min_w(px(0.))
                     .overflow_hidden()
-                    .text_size(self.metrics.text(1))
+                    .text_size(TypeRole::Body.size(&self.metrics))
                     .whitespace_nowrap()
                     .text_ellipsis_middle()
                     .child(vault),
@@ -629,7 +631,7 @@ impl RootView {
                             .flex_1()
                             .min_w(px(0.))
                             .overflow_hidden()
-                            .text_size(self.metrics.text(1))
+                            .text_size(TypeRole::Body.size(&self.metrics))
                             .whitespace_nowrap()
                             .text_ellipsis_middle()
                             .child(self.msgf(
@@ -652,7 +654,7 @@ impl RootView {
             )
             .child(
                 div()
-                    .text_size(self.metrics.text(2))
+                    .text_size(TypeRole::Body.size(&self.metrics))
                     .child(self.msg("settings.trash_retention")),
             );
         for (i, (secs, label)) in [
@@ -730,12 +732,12 @@ impl RootView {
                 div()
                     .text_size(TypeRole::SectionTitle.size(&self.metrics))
                     .font_weight(TypeRole::SectionTitle.weight())
-                    .child(self.msg("settings.history_section")),
+                    .child(self.msg("settings.history_section").to_uppercase()),
             )
             .child(
                 div()
                     .max_w(px(640.))
-                    .text_size(self.metrics.text(1))
+                    .text_size(TypeRole::Body.size(&self.metrics))
                     .text_color(rgb(p.muted))
                     .child(self.msg("settings.history_intro")),
             )
@@ -760,7 +762,7 @@ impl RootView {
             .child(
                 div()
                     .mt(self.metrics.space(2))
-                    .text_size(self.metrics.text(2))
+                    .text_size(TypeRole::Body.size(&self.metrics))
                     .child(self.msg("settings.history_repository")),
             )
             .child(self.choice_row(
@@ -834,7 +836,7 @@ impl RootView {
             .child(
                 div()
                     .mt(self.metrics.space(2))
-                    .text_size(self.metrics.text(2))
+                    .text_size(TypeRole::Body.size(&self.metrics))
                     .child(self.msg("settings.history_interval")),
             );
         for (i, minutes) in [1u64, 5, 10, 30, 60, 120].into_iter().enumerate() {
@@ -868,7 +870,7 @@ impl RootView {
         history_section = history_section.child(
             div()
                 .mt(self.metrics.space(2))
-                .text_size(self.metrics.text(2))
+                .text_size(TypeRole::Body.size(&self.metrics))
                 .child(self.msg("settings.history_throttle")),
         );
         for (i, seconds) in [10u64, 30, 60, 120, 300].into_iter().enumerate() {
@@ -900,7 +902,7 @@ impl RootView {
             div()
                 .mt(self.metrics.space(2))
                 .max_w(px(640.))
-                .text_size(self.metrics.text(1))
+                .text_size(TypeRole::Body.size(&self.metrics))
                 .text_color(rgb(p.muted))
                 .child(self.msg("settings.history_retention")),
         );
@@ -920,12 +922,12 @@ impl RootView {
                 div()
                     .text_size(TypeRole::SectionTitle.size(&self.metrics))
                     .font_weight(TypeRole::SectionTitle.weight())
-                    .child(self.msg("settings.help_section")),
+                    .child(self.msg("settings.help_section").to_uppercase()),
             )
             .child(
                 div()
                     .max_w(px(640.))
-                    .text_size(self.metrics.text(1))
+                    .text_size(TypeRole::Body.size(&self.metrics))
                     .text_color(rgb(p.muted))
                     .child(self.msg("settings.help_intro")),
             );
@@ -940,7 +942,7 @@ impl RootView {
             help_section = help_section.child(
                 div()
                     .max_w(px(640.))
-                    .text_size(self.metrics.text(1))
+                    .text_size(TypeRole::Body.size(&self.metrics))
                     .text_color(rgb(p.text))
                     .child(self.msg(&format!("settings.help_{key}"))),
             );

@@ -423,22 +423,23 @@ impl RootView {
             })
             .collect();
         let tab_row = div()
-            .h(px(28.))
+            .h(px(28. * self.metrics.ui_scale))
             .flex_none()
-            .px(px(6.))
+            .px(px(6. * self.metrics.ui_scale))
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(4.))
+            .gap(self.metrics.space(1))
             .border_b_1()
             .border_color(rgb(p.border_subtle))
             .children(tabs);
         let title = self.msg(self.sidebar_tab.title_key());
         let caption_size = TypeRole::Caption.size(&self.metrics);
+        let unit = self.metrics.ui_scale;
         let caption = move |text: String| {
             div()
-                .px(px(10.))
-                .py(px(6.))
+                .px(px(10. * unit))
+                .py(px(6. * unit))
                 .text_size(caption_size)
                 .text_color(rgb(p.muted))
                 .child(text)
@@ -536,19 +537,21 @@ impl RootView {
             };
             return div()
                 .id(("sidebar-property", i))
-                .h(px(28.))
+                .h(px(28. * self.metrics.ui_scale))
                 .flex_none()
-                .px(px(10.))
+                .px(px(10. * self.metrics.ui_scale))
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(6. * self.metrics.ui_scale))
                 .text_size(TypeRole::Row.size(&self.metrics))
                 .child(
                     div()
-                        .w(px(120.))
+                        .w(px(120. * self.metrics.ui_scale))
                         .flex_none()
                         .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
                         .text_size(TypeRole::Caption.size(&self.metrics))
                         .text_color(rgb(p.muted))
                         .child(row.primary.clone()),

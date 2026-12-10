@@ -4292,9 +4292,21 @@ fn req_dgm_7_e_saved_excalidraw_files_open_as_editable_tabs() {
     // generic attachment. The file tree routes non-notes through `open_attachment`.
     let source = window_source();
     let handler = fn_body(&source, "open_attachment");
+    // MENU-2 item 1 moved the extension dispatch into `diagram_doc_for_path`; pin both halves:
+    // the handler must consult it before the generic attachment preview, and the dispatch must
+    // map each saved scene/drawing extension to its editor kind.
+    let route = fn_body(&source, "diagram_doc_for_path");
     assert!(
-        handler.contains(".excalidraw") && handler.contains("DiagramDoc::Excalidraw"),
+        handler.contains("diagram_doc_for_path")
+            && handler.find("diagram_doc_for_path") < handler.find("TabView::Attachment"),
         "a saved scene is routed into the Excalidraw tab: {handler}"
+    );
+    assert!(
+        route.contains(".excalidraw")
+            && route.contains("DiagramDoc::Excalidraw")
+            && route.contains(".drawio")
+            && route.contains("DiagramDoc::Drawio"),
+        "each diagram extension routes to its editor: {route}"
     );
     assert!(
         handler.contains("read_file"),

@@ -144,20 +144,21 @@ impl RootView {
         };
         let has_selection = state.selected.is_some();
         let header = div()
-            .h(px(44.))
+            .h(px(44. * self.metrics.ui_scale))
             .flex_none()
-            .px(px(16.))
+            .px(px(16. * self.metrics.ui_scale))
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(8.))
+            .gap(self.metrics.space(2))
             .border_b_1()
             .border_color(rgb(p.border_subtle))
             .child(
                 div()
                     .flex_1()
                     .text_size(TypeRole::PageTitle.size(&self.metrics))
-                    .child(self.msg("menu.templates")),
+                    .font_weight(TypeRole::PageTitle.weight())
+                    .child(self.msg("menu.templates").to_uppercase()),
             )
             .child(self.button(
                 "template-insert",

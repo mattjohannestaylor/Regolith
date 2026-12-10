@@ -443,7 +443,11 @@ impl RootView {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().text_size(self.metrics.text(3)).child(title))
+            .child(
+                div()
+                    .text_size(TypeRole::PageTitle.size(&self.metrics))
+                    .child(title),
+            )
             .children(selected.then(|| {
                 div().flex().flex_row().child(self.button(
                     "history-restore",
@@ -675,8 +679,8 @@ impl RootView {
                         .bg(rgb(p.surface))
                         .child(
                             div()
-                                .text_size(self.metrics.text(3))
-                                .font_weight(TypeRole::SectionTitle.weight())
+                                .text_size(TypeRole::PageTitle.size(&self.metrics))
+                                .font_weight(TypeRole::PageTitle.weight())
                                 .child(self.msg("history.turn_on_title")),
                         )
                         .child(
@@ -967,9 +971,9 @@ impl RootView {
             .empty_armed
             .is_some_and(|at| at.elapsed() < Duration::from_secs(4));
         let header = div()
-            .h(px(44.))
+            .h(px(44. * self.metrics.ui_scale))
             .flex_none()
-            .px(px(16.))
+            .px(px(16. * self.metrics.ui_scale))
             .flex()
             .flex_row()
             .items_center()
@@ -979,7 +983,8 @@ impl RootView {
                 div()
                     .flex_1()
                     .text_size(TypeRole::PageTitle.size(&self.metrics))
-                    .child(self.msg("menu.trash")),
+                    .font_weight(TypeRole::PageTitle.weight())
+                    .child(self.msg("menu.trash").to_uppercase()),
             )
             .child(self.button(
                 "trash-empty",

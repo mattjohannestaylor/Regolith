@@ -2118,10 +2118,39 @@ impl RootView {
                         logged.remove(&id);
                     }
                 }
+                // Tab titles are headings: a fixed surface title is shown upper case, like the
+                // panel headers. A file name (or a board's file stem) keeps its own case, and
+                // the History tab upper-cases only its fixed prefix. The log line above and the
+                // accessible name keep the wording as built.
+                let display_name = match tab.payload.view {
+                    TabView::Note | TabView::Pdf | TabView::Attachment | TabView::Loose => {
+                        name.clone()
+                    }
+                    TabView::History => match name.split_once(": ") {
+                        Some((head, tail)) => format!("{}: {tail}", head.to_uppercase()),
+                        None => name.to_uppercase(),
+                    },
+                    TabView::Canvas => {
+                        let has_path = (if is_active {
+                            self.canvas.as_ref()
+                        } else {
+                            tab.payload.canvas.as_ref()
+                        })
+                        .and_then(|state| state.path.as_ref())
+                        .is_some();
+                        if has_path {
+                            name.clone()
+                        } else {
+                            name.to_uppercase()
+                        }
+                    }
+                    _ => name.to_uppercase(),
+                };
                 self.tab_item(
                     i,
                     "tab-title",
                     name,
+                    display_name,
                     is_active,
                     true,
                     dirty,
@@ -2810,7 +2839,11 @@ impl RootView {
             .items_center()
             .gap_4()
             .p_6()
-            .child(div().text_size(self.metrics.text(3)).child(name.clone()))
+            .child(
+                div()
+                    .text_size(TypeRole::PageTitle.size(&self.metrics))
+                    .child(name.clone()),
+            )
             // SURF-13 (D260): `<human size> · <kind>`, then the two ways out to the system.
             .child(
                 div()
@@ -4197,8 +4230,8 @@ impl RootView {
             div()
                 .flex()
                 .flex_col()
-                .px(px(8.))
-                .py(px(4.))
+                .px(self.metrics.space(2))
+                .py(self.metrics.space(1))
                 .border_b_1()
                 .border_color(rgb(p.border))
                 .bg(rgb(p.surface))
@@ -4586,7 +4619,7 @@ impl RootView {
                 title.child(if marked {
                     div()
                         .text_color(rgb(p.accent))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .font_weight(TypeRole::Row.weight())
                         .child(text)
                 } else {
                     div().child(text)
@@ -4658,36 +4691,36 @@ impl RootView {
             .flex()
             .flex_col()
             .border_1()
-            .rounded(px(m.radius))
+            .rounded(m.radius())
             .border_color(rgb(p.border_strong))
             .bg(rgb(p.surface))
             // A click inside the panel must not reach the scrim behind it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
-                    .h(px(36.))
+                    .h(px(36. * m.ui_scale))
                     .flex_none()
-                    .px(px(10.))
+                    .px(px(10. * m.ui_scale))
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(m.space(2))
                     .border_b_1()
                     .border_color(rgb(p.border_subtle))
                     .text_size(TypeRole::Row.size(&m))
-                    .child(icon_element("search", p.muted, 16.0))
+                    .child(icon_element("search", p.muted, 16.0 * m.ui_scale))
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.))
-                            .h(px(24.))
+                            .h(px(24. * m.ui_scale))
                             .child(state.input.clone()),
                     )
                     .child(
                         div()
-                            .px(px(5.))
+                            .px(px(5. * m.ui_scale))
                             .border_1()
-                            .rounded(px(m.radius))
+                            .rounded(m.radius())
                             .border_color(rgb(p.border_subtle))
                             .text_size(TypeRole::Caption.size(&m))
                             .text_color(rgb(p.muted))
@@ -4722,7 +4755,7 @@ impl RootView {
             .flex()
             .flex_col()
             .items_center()
-            .pt(px(32. + 64.))
+            .pt(px(32. * m.ui_scale + 64.))
             .child(panel)
             .into_any_element(),
         )
@@ -4757,15 +4790,23 @@ impl RootView {
             .iter()
             .filter(|g| g.id != "table" || in_table)
             .collect();
-        // Drawn widths, for the overflow decision: 26 px buttons with 2 px gaps, and a 17 px
-        // separator before every group but the first.
-        let step = FORMAT_BUTTON_SIZE + 2.0;
+        // Drawn widths, for the overflow decision: 26 px buttons (scaled with the UI) with
+        // 2 px gaps, and a 17 px separator before every group but the first.
+        let step = (FORMAT_BUTTON_SIZE + 2.0) * self.metrics.ui_scale;
         let widths: Vec<(&'static str, f32)> = groups
             .iter()
             .enumerate()
             .map(|(k, g)| {
                 let n = format_buttons().iter().filter(|b| b.group == g.id).count() as f32;
-                (g.id, n * step - 2.0 + if k == 0 { 0.0 } else { 17.0 })
+                (
+                    g.id,
+                    n * step - 2.0 * self.metrics.ui_scale
+                        + if k == 0 {
+                            0.0
+                        } else {
+                            17.0 * self.metrics.ui_scale
+                        },
+                )
             })
             .collect();
         let room = f32::from(window.viewport_size().width) - 16.0 - 40.0;
@@ -4790,7 +4831,7 @@ impl RootView {
             .id("formatting-bar")
             .role(Role::Toolbar)
             .aria_label(self.msg("menu.formatting"))
-            .h(px(FORMAT_BAR_HEIGHT))
+            .h(px(FORMAT_BAR_HEIGHT * self.metrics.ui_scale))
             .flex_none()
             .flex()
             .flex_row()
@@ -4850,8 +4891,10 @@ impl RootView {
             cx,
         );
         // Bold, italic, strike and underline are letters in their own style; a glyph button is
-        // square like an icon button.
-        let button = button.w(px(FORMAT_BUTTON_SIZE)).px(px(0.));
+        // square like an icon button (its height already follows the UI scale in `button`).
+        let button = button
+            .w(px(FORMAT_BUTTON_SIZE * self.metrics.ui_scale))
+            .px(px(0.));
         match b.icon {
             "bold" => button.font_weight(gpui::FontWeight::BOLD),
             "italic" => button.italic(),
@@ -4924,7 +4967,10 @@ impl RootView {
             wrap = wrap.child(
                 gpui::deferred(
                     gpui::anchored()
-                        .offset(gpui::point(px(0.), px(FORMAT_BUTTON_SIZE)))
+                        .offset(gpui::point(
+                            px(0.),
+                            px(FORMAT_BUTTON_SIZE * self.metrics.ui_scale),
+                        ))
                         .snap_to_window()
                         // A floating menu takes the pointer: without occlusion a press on a row
                         // also reached the editor or tree under it.
@@ -5616,6 +5662,7 @@ impl RootView {
                 self.tab_item(
                     i,
                     "pane-other-tab",
+                    name.clone(),
                     name,
                     id == active.id,
                     false,
@@ -6032,7 +6079,7 @@ impl RootView {
             (f32::from(now.x), f32::from(now.y)),
             f32::from(viewport.width),
             f32::from(viewport.height),
-            TAB_BAR_PX,
+            TAB_BAR_PX * self.metrics.ui_scale,
             TEAR_OFF_PX,
             8.0,
         );
@@ -6373,8 +6420,8 @@ impl RootView {
             .flex_wrap()
             .gap_2()
             .items_center()
-            .px(px(8.))
-            .py(px(4.))
+            .px(self.metrics.space(2))
+            .py(self.metrics.space(1))
             .border_b_1()
             .border_color(rgb(p.border))
             .bg(rgb(p.surface))

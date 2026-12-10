@@ -75,7 +75,7 @@ impl RootView {
                 .gap_2()
                 .child(
                     div()
-                        .text_size(self.metrics.text(3))
+                        .text_size(TypeRole::PageTitle.size(&self.metrics))
                         .child(f.path.display().to_string()),
                 )
                 .child(
@@ -200,8 +200,9 @@ impl RootView {
             .p_6()
             .child(
                 div()
-                    .text_size(self.metrics.text(3))
-                    .child(self.msg("ocr.title")),
+                    .text_size(TypeRole::PageTitle.size(&self.metrics))
+                    .font_weight(TypeRole::PageTitle.weight())
+                    .child(self.msg("ocr.title").to_uppercase()),
             )
             .child(
                 div()

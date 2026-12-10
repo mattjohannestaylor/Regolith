@@ -1265,8 +1265,8 @@ impl RootView {
         };
         let readout = |text: String| {
             div()
-                .h(px(26.))
-                .px(px(6.))
+                .h(px(26. * self.metrics.ui_scale))
+                .px(px(6. * self.metrics.ui_scale))
                 .flex()
                 .items_center()
                 .text_size(TypeRole::Row.size(&self.metrics))
@@ -1277,9 +1277,9 @@ impl RootView {
         let page_box = page_input
             .map(|input| {
                 div()
-                    .w(px(98.))
-                    .h(px(26.))
-                    .px(px(6.))
+                    .w(px(98. * self.metrics.ui_scale))
+                    .h(px(26. * self.metrics.ui_scale))
+                    .px(px(6. * self.metrics.ui_scale))
                     .border_1()
                     .border_color(rgb(p.border_strong))
                     .child(input)
@@ -1456,9 +1456,9 @@ impl RootView {
                     .child(div().w(px(160.)).child(name.clone()))
                     .child(
                         div()
-                            .w(px(260.))
-                            .h(px(26.))
-                            .px(px(6.))
+                            .w(px(260. * self.metrics.ui_scale))
+                            .h(px(26. * self.metrics.ui_scale))
+                            .px(px(6. * self.metrics.ui_scale))
                             .border_1()
                             .border_color(rgb(p.border_strong))
                             .child(input.clone()),
@@ -1530,9 +1530,9 @@ impl RootView {
                     .border_color(rgb(p.border_subtle))
                     .child(
                         div()
-                            .w(px(260.))
-                            .h(px(26.))
-                            .px(px(6.))
+                            .w(px(260. * self.metrics.ui_scale))
+                            .h(px(26. * self.metrics.ui_scale))
+                            .px(px(6. * self.metrics.ui_scale))
                             .border_1()
                             .border_color(rgb(p.border_strong))
                             .child(find),

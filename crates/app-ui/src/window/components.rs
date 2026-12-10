@@ -28,7 +28,7 @@ pub(super) enum Variant {
     Icon,
 }
 
-/// A button's height class: 22, 26 or 32 px.
+/// A button's height class: 22, 26 or 32 px at UI scale 1 (the height follows `ui_scale`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Size {
     Sm,
@@ -268,21 +268,29 @@ impl RootView {
         }));
         match content {
             Content::Label(text) => el.child(text),
-            Content::Icon(icon) => el.child(icon_element(icon, colours.text, size.icon())),
+            Content::Icon(icon) => el.child(icon_element(
+                icon,
+                colours.text,
+                size.icon() * self.metrics.ui_scale,
+            )),
             Content::IconLabel(icon, text) => el
-                .child(icon_element(icon, colours.text, size.icon()))
+                .child(icon_element(
+                    icon,
+                    colours.text,
+                    size.icon() * self.metrics.ui_scale,
+                ))
                 .child(text),
         }
     }
 
-    /// A panel header (D255, plan §4.3): 28 px, the title in PanelTitle, a subtle bottom line,
+    /// A panel header (D255, plan §4.3): 28 px at UI scale 1, the title in PanelTitle, a subtle bottom line,
     /// and up to three icon actions on the right.
     pub(super) fn panel_header(&self, title: &str, actions: Vec<AnyElement>) -> Div {
         let p = self.palette;
         div()
-            .h(px(28.))
+            .h(px(28. * self.metrics.ui_scale))
             .flex_none()
-            .px(px(8.))
+            .px(self.metrics.space(2))
             .flex()
             .flex_row()
             .items_center()
@@ -303,7 +311,7 @@ impl RootView {
             .children(actions)
     }
 
-    /// The base of every list row (D255, plan §4.4): 28 px for one line, 40 px for two, hover
+    /// The base of every list row (D255, plan §4.4): 28 px for one line at UI scale 1, 40 px for two, hover
     /// fill, and the one selected look (`selection` fill with a 2 px accent bar on the left). The
     /// caller adds the row's content; a click runs `on_open`.
     pub(super) fn list_row(
@@ -318,13 +326,17 @@ impl RootView {
         let id: ElementId = id.into();
         div()
             .id(id)
-            .h(px(if two_lines { 40. } else { 28. }))
+            .h(px(if two_lines {
+                40. * self.metrics.ui_scale
+            } else {
+                28. * self.metrics.ui_scale
+            }))
             .flex_none()
-            .px(px(8.))
+            .px(self.metrics.space(2))
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(8.))
+            .gap(self.metrics.space(2))
             .border_l_2()
             .border_color(if selected {
                 rgb(p.accent)
@@ -384,9 +396,10 @@ impl RootView {
         let p = self.palette;
         let id: ElementId = id.into();
         let name = id.to_string();
+        let unit = self.metrics.ui_scale;
         let mut mark = div()
-            .w(px(14.))
-            .h(px(14.))
+            .w(px(14. * unit))
+            .h(px(14. * unit))
             .flex_none()
             .flex()
             .items_center()
@@ -396,13 +409,19 @@ impl RootView {
             mark.rounded_full()
                 .border_color(rgb(p.border_strong))
                 .when(on, |m| {
-                    m.child(div().w(px(8.)).h(px(8.)).rounded_full().bg(rgb(p.accent)))
+                    m.child(
+                        div()
+                            .w(px(8. * unit))
+                            .h(px(8. * unit))
+                            .rounded_full()
+                            .bg(rgb(p.accent)),
+                    )
                 })
         } else if on {
             mark.rounded(self.metrics.radius())
                 .border_color(rgb(p.accent))
                 .bg(rgb(p.accent_fill))
-                .child(icon_element("check", p.on_accent, 12.0))
+                .child(icon_element("check", p.on_accent, 12.0 * unit))
         } else {
             mark.rounded(self.metrics.radius())
                 .border_color(rgb(p.border_strong))
@@ -419,8 +438,8 @@ impl RootView {
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(8.))
-            .py(px(4.))
+            .gap(self.metrics.space(2))
+            .py(self.metrics.space(1))
             .cursor_pointer()
             .text_size(TypeRole::Row.size(&self.metrics))
             .child(mark)
@@ -443,21 +462,30 @@ impl RootView {
         separator: bool,
     ) -> Div {
         let p = self.palette;
+        // The label's box is its own type size: a fixed 12 px box clipped the label as soon as
+        // either scale factor grew the ToolbarLabel text.
+        let label_size = TypeRole::ToolbarLabel.size(&self.metrics);
         let group = div()
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(2.))
+            .gap(self.metrics.space(0))
             .child(
                 div()
-                    .h(px(12.))
-                    .line_height(px(12.))
-                    .text_size(TypeRole::ToolbarLabel.size(&self.metrics))
+                    .h(label_size)
+                    .line_height(label_size)
+                    .text_size(label_size)
                     .font_weight(TypeRole::ToolbarLabel.weight())
                     .text_color(rgb(p.muted))
                     .child(label.to_uppercase()),
             )
-            .child(div().flex().flex_row().gap(px(2.)).children(buttons));
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(self.metrics.space(0))
+                    .children(buttons),
+            );
         if separator {
             div()
                 .flex()
@@ -465,9 +493,9 @@ impl RootView {
                 .items_end()
                 .child(
                     div()
-                        .mx(px(8.))
+                        .mx(self.metrics.space(2))
                         .w(px(1.))
-                        .h(px(26.))
+                        .h(px(26. * self.metrics.ui_scale))
                         .bg(rgb(p.border_subtle)),
                 )
                 .child(group)
@@ -479,7 +507,7 @@ impl RootView {
     /// A menu separator (plan §4.6): a 1 px subtle line with 4 px above and below.
     pub(super) fn menu_separator(&self) -> Div {
         div()
-            .my(px(4.))
+            .my(self.metrics.space(1))
             .h(px(1.))
             .bg(rgb(self.palette.border_subtle))
     }
@@ -487,15 +515,15 @@ impl RootView {
     /// A menu section caption (plan §4.6), PanelTitle style.
     pub(super) fn menu_caption(&self, text: &str) -> Div {
         div()
-            .px(px(10.))
-            .pt(px(2.))
+            .px(px(10. * self.metrics.ui_scale))
+            .pt(self.metrics.space(0))
             .text_size(TypeRole::PanelTitle.size(&self.metrics))
             .font_weight(TypeRole::PanelTitle.weight())
             .text_color(rgb(self.palette.muted))
             .child(text.to_uppercase())
     }
 
-    /// A menu row (plan §4.6): 26 px, the label on the left, the shortcut hint as a caption on the
+    /// A menu row (plan §4.6): 26 px at UI scale 1, the label on the left, the shortcut hint as a caption on the
     /// right; hover fill; disabled at 40% and only logged.
     #[allow(clippy::too_many_arguments)] // a component takes its content, look and handler
     pub(super) fn menu_row(
@@ -515,12 +543,12 @@ impl RootView {
             .id(id)
             .role(Role::MenuItem)
             .aria_label(label.clone())
-            .h(px(26.))
-            .px(px(10.))
+            .h(px(26. * self.metrics.ui_scale))
+            .px(px(10. * self.metrics.ui_scale))
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(16.))
+            .gap(self.metrics.space(3))
             .text_size(TypeRole::Row.size(&self.metrics))
             .text_color(rgb(if danger { p.error } else { p.text }))
             .when(disabled, |row| row.opacity(0.4))
@@ -535,9 +563,20 @@ impl RootView {
                 }
                 on_click(this, window, cx);
             }))
-            .child(div().flex_1().whitespace_nowrap().child(label))
+            // The label takes what is left and elides; the hint keeps its width, so a long label
+            // (or a long greyed-reason hint) cannot push the other out of the row.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(label),
+            )
             .children(hint.map(|h| {
                 div()
+                    .flex_none()
                     .text_size(TypeRole::Caption.size(&self.metrics))
                     .text_color(rgb(p.muted))
                     .whitespace_nowrap()
@@ -583,8 +622,8 @@ impl RootView {
             .role(Role::Button)
             .aria_label(label)
             .aria_expanded(expanded)
-            .w(px(22.))
-            .h(px(22.))
+            .w(px(22. * self.metrics.ui_scale))
+            .h(px(22. * self.metrics.ui_scale))
             .flex_none()
             .flex()
             .items_center()
@@ -592,7 +631,9 @@ impl RootView {
             .cursor_pointer()
             .rounded(self.metrics.radius())
             .hover(move |s| s.bg(rgb(p.hover_fill)))
-            .when(visible, |d| d.child(icon_element(glyph, p.muted, 16.0)))
+            .when(visible, |d| {
+                d.child(icon_element(glyph, p.muted, 16.0 * self.metrics.ui_scale))
+            })
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 on_click(this, window, cx);
@@ -613,17 +654,20 @@ impl RootView {
             .hover(move |s| s.bg(rgb(p.hover_fill)))
     }
 
-    /// A tab (D255, plan §4.2): 30 px, at most 220 px with the title elided, in Row role.
+    /// A tab (D255, plan §4.2): 30 px at UI scale 1, at most 220 px scaled likewise, with the title elided, in Row role.
     /// Active in the focused pane: `surface` fill, subtle left/right/top lines and a 2 px accent bar
     /// on top, no bottom line so it joins the pane. Active in the other pane: the same with a
     /// neutral bar and muted text. Inactive: no fill, a subtle separator on the right, muted text.
-    /// A dirty tab shows a dot in place of its close button until hovered.
+    /// A dirty tab shows a dot in place of its close button until hovered. `label` is the
+    /// accessible name; `shown` is what is drawn, so a heading can be upper-cased on screen
+    /// without changing what a screen reader (or a test) reads.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn tab_item(
         &self,
         index: usize,
         title_id: &'static str,
         label: String,
+        shown: String,
         active: bool,
         focused_pane: bool,
         dirty: bool,
@@ -642,14 +686,18 @@ impl RootView {
             .h_full()
             .flex()
             .items_center()
-            .pl(px(10.))
-            .pr(px(if close.is_some() { 2. } else { 10. }))
+            .pl(px(10. * self.metrics.ui_scale))
+            .pr(px(if close.is_some() {
+                2. * self.metrics.ui_scale
+            } else {
+                10. * self.metrics.ui_scale
+            }))
             .min_w(px(0.))
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis()
             .cursor_pointer()
-            .child(label);
+            .child(shown);
         if let Some(press) = press {
             title = title.on_mouse_down(
                 MouseButton::Left,
@@ -662,8 +710,8 @@ impl RootView {
             .id((SharedString::from(format!("{title_id}-tab")), index))
             .group(group.clone())
             .relative()
-            .h(px(30.))
-            .max_w(px(220.))
+            .h(px(30. * self.metrics.ui_scale))
+            .max_w(px(220. * self.metrics.ui_scale))
             .flex_shrink_0()
             .flex()
             .flex_row()
@@ -717,21 +765,22 @@ impl RootView {
                 .border_color(alpha(p.border, 0))
                 .opacity(if active && !dirty { 1.0 } else { 0.0 })
                 .group_hover(group.clone(), |s| s.opacity(1.0));
+            let unit = self.metrics.ui_scale;
             let mut slot = div()
                 .relative()
-                .w(px(22.))
-                .h(px(22.))
-                .mr(px(4.))
+                .w(px(22. * unit))
+                .h(px(22. * unit))
+                .mr(self.metrics.space(1))
                 .flex_none()
                 .child(close_button);
             if dirty {
                 slot = slot.child(
                     div()
                         .absolute()
-                        .top(px(8.))
-                        .left(px(8.))
-                        .w(px(6.))
-                        .h(px(6.))
+                        .top(px(8. * unit))
+                        .left(px(8. * unit))
+                        .w(px(6. * unit))
+                        .h(px(6. * unit))
                         .rounded_full()
                         .bg(rgb(p.text))
                         .group_hover(group, |s| s.opacity(0.0)),
@@ -742,19 +791,19 @@ impl RootView {
         el
     }
 
-    /// A tab strip (plan §4.2): 36 px, `background`, a subtle line along the bottom, the tabs
+    /// A tab strip (plan §4.2): 36 px at UI scale 1, `background`, a subtle line along the bottom, the tabs
     /// standing on it, then the new-tab button and, in a split, Close split at the right end.
     pub(super) fn tab_strip(&self, id: &'static str, tabs: Vec<AnyElement>) -> Stateful<Div> {
         let p = self.palette;
         div()
             .id(id)
             .role(Role::TabList)
-            .h(px(TAB_BAR_PX))
+            .h(px(TAB_BAR_PX * self.metrics.ui_scale))
             .flex_none()
             .flex()
             .flex_row()
             .items_end()
-            .px(px(8.))
+            .px(self.metrics.space(2))
             .border_b_1()
             .border_color(rgb(p.border_subtle))
             .bg(rgb(p.background))

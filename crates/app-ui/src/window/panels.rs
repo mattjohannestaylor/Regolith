@@ -330,16 +330,17 @@ impl RootView {
                 .into_any_element();
         };
         let header = div()
-            .h(px(44.))
+            .h(px(44. * self.metrics.ui_scale))
             .flex_none()
-            .px(px(16.))
+            .px(px(16. * self.metrics.ui_scale))
             .flex()
             .flex_row()
             .items_center()
             .border_b_1()
             .border_color(rgb(p.border_subtle))
             .text_size(TypeRole::PageTitle.size(&self.metrics))
-            .child(title);
+            .font_weight(TypeRole::PageTitle.weight())
+            .child(title.to_uppercase());
         let mut list = div()
             .id(("panel-list", view as u32))
             .flex_1()
@@ -441,10 +442,10 @@ impl RootView {
                 act(move |this, _window, cx| this.sort_bases_by(column, cx)),
                 cx,
             )
-            .w(px(w))
+            .w(px(w * self.metrics.ui_scale))
             .flex_none()
-            .h(px(28.))
-            .px(px(8.))
+            .h(px(28. * self.metrics.ui_scale))
+            .px(px(8. * self.metrics.ui_scale))
             .flex()
             .flex_row()
             .items_center()
@@ -479,7 +480,7 @@ impl RootView {
                     }),
                     cx,
                 )
-                .h(px(28.))
+                .h(px(28. * self.metrics.ui_scale))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -490,7 +491,7 @@ impl RootView {
                 .text_size(TypeRole::Row.size(&self.metrics))
                 .child(
                     div()
-                        .w(px(NOTE_W))
+                        .w(px(NOTE_W * self.metrics.ui_scale))
                         .flex_none()
                         .px(px(8.))
                         .overflow_hidden()
@@ -501,7 +502,7 @@ impl RootView {
             for cell in &row.cells {
                 line = line.child(
                     div()
-                        .w(px(COL_W))
+                        .w(px(COL_W * self.metrics.ui_scale))
                         .flex_none()
                         .px(px(8.))
                         .overflow_hidden()

@@ -676,16 +676,19 @@ impl RootView {
                 // D254: the pane is narrower beside the 260 px sidebar; wrap rather than clip.
                 .flex_wrap()
                 .items_center()
-                .gap_2()
+                .gap(self.metrics.space(2))
                 .px(px(12.))
                 .py(px(3.))
                 .border_b_1()
                 .border_color(rgb(p.border))
                 .child(
                     div()
-                        .text_size(self.metrics.text(2))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(self.msgf("diagram.title", &[("kind", doc.label())])),
+                        .text_size(TypeRole::SectionTitle.size(&self.metrics))
+                        .font_weight(TypeRole::SectionTitle.weight())
+                        .child(
+                            self.msgf("diagram.title", &[("kind", doc.label())])
+                                .to_uppercase(),
+                        ),
                 );
             toolbar = toolbar
                 .child(self.button(
@@ -811,16 +814,19 @@ impl RootView {
             // D254: the pane is narrower beside the 260 px sidebar; wrap rather than clip.
             .flex_wrap()
             .items_center()
-            .gap_2()
+            .gap(self.metrics.space(2))
             .px(px(12.))
             .py(px(3.))
             .border_b_1()
             .border_color(rgb(p.border_subtle))
             .child(
                 div()
-                    .text_size(self.metrics.text(2))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(self.msgf("diagram.title", &[("kind", doc.label())])),
+                    .text_size(TypeRole::SectionTitle.size(&self.metrics))
+                    .font_weight(TypeRole::SectionTitle.weight())
+                    .child(
+                        self.msgf("diagram.title", &[("kind", doc.label())])
+                            .to_uppercase(),
+                    ),
             );
         toolbar = toolbar
             .child(self.button(
@@ -1021,7 +1027,7 @@ impl RootView {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap_2()
+                    .gap(self.metrics.space(2))
                     .px(px(12.))
                     .py(px(3.))
                     .border_t_1()
@@ -1045,7 +1051,7 @@ impl RootView {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap_2()
+                    .gap(self.metrics.space(2))
                     .px(px(12.))
                     .py(px(3.))
                     .border_t_1()
@@ -1170,7 +1176,7 @@ impl RootView {
             return div()
                 .flex_1()
                 .p_6()
-                .child("No canvas is open.")
+                .child(self.msg("canvas.none_open"))
                 .into_any_element();
         };
         // A damaged board is a readable message, never a panic and never a silently empty board.
@@ -1178,7 +1184,7 @@ impl RootView {
             return div()
                 .flex_1()
                 .p_6()
-                .child(format!("This board cannot be shown: {error}"))
+                .child(self.msgf("canvas.unshowable", &[("error", error)]))
                 .into_any_element();
         }
         let nodes = state.doc.nodes.clone();
@@ -1463,7 +1469,7 @@ impl RootView {
                 div()
                     .flex()
                     .flex_row()
-                    .gap_2()
+                    .gap(self.metrics.space(2))
                     .px(px(12.))
                     .py(px(6.))
                     .border_b_1()

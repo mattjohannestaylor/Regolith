@@ -464,6 +464,8 @@ const MESSAGES: &[(&str, &str)] = &[
     ("canvas.delete_card", "Delete card"),
     ("canvas.link", "Link"),
     ("canvas.link_pick_target", "Link: pick target"),
+    ("canvas.none_open", "No canvas is open."),
+    ("canvas.unshowable", "This board cannot be shown: {error}"),
     (
         "history.empty",
         "No saved versions yet — edit and save the note to create one.",

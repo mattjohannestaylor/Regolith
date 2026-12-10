@@ -65,17 +65,19 @@ impl Render for RootView {
         // D188: build elements only for the rows in the sidebar viewport. A 66k-file vault used to
         // create 66k GPUI elements every frame, which stalled maximize for seconds. Exact-height
         // rows and same-height spacers keep the scrollbar and every offset identical to the full list.
-        // 30 px is the height the rows had with `.py(px(2.))` and the default text style; keeping it
-        // exact matters because the real-window assertions click at fixed row coordinates (D188).
-        const TREE_ROW_H: f32 = 30.0;
+        // 30 px at UI scale 1 is the height the rows had with `.py(px(2.))` and the default text
+        // style; the row height and this pitch are the same value, scaled together, so the
+        // virtualized offsets stay exact at any UI scale (and unchanged at scale 1, where the
+        // real-window assertions click at fixed row coordinates, D188).
+        let tree_row_h = 30.0 * self.metrics.ui_scale;
         let viewport = self.tree_scroll.bounds();
-        let top = (f32::from(-self.tree_scroll.offset().y) / TREE_ROW_H).max(0.0) as usize;
-        let visible = (f32::from(viewport.size.height) / TREE_ROW_H).ceil() as usize;
+        let top = (f32::from(-self.tree_scroll.offset().y) / tree_row_h).max(0.0) as usize;
+        let visible = (f32::from(viewport.size.height) / tree_row_h).ceil() as usize;
         let overscan = 8usize;
         let first = top.saturating_sub(overscan);
         let last = (top + visible + overscan + 1).min(tree_rows.len());
-        let before_px = first as f32 * TREE_ROW_H;
-        let after_px = (tree_rows.len() - last) as f32 * TREE_ROW_H;
+        let before_px = first as f32 * tree_row_h;
+        let after_px = (tree_rows.len() - last) as f32 * tree_row_h;
         // D257: the OS title bar carries the note and the vault; the unsaved state is the tab's dot.
         let window_title = match self.open_ref() {
             Some(open) => format!(
@@ -127,7 +129,7 @@ impl Render for RootView {
                 .child(div().h(px(before_px)).flex_none())
                 .children(tree_rows[first..last].iter().enumerate().map(|(j, row)| {
                     let i = first + j;
-                    let indent = px(8. + 14. * row.depth as f32);
+                    let indent = px((8. + 14. * row.depth as f32) * self.metrics.ui_scale);
                     let path = row.path.clone();
                     let selected_file = matches!(row.kind, RowKind::File)
                         && self
@@ -140,7 +142,7 @@ impl Render for RootView {
                                 .flex_row()
                                 .items_center()
                                 .pl(indent)
-                                .h(px(TREE_ROW_H))
+                                .h(px(tree_row_h))
                                 .flex_none(),
                             selected_file,
                         )
@@ -180,32 +182,44 @@ impl Render for RootView {
                                 .aria_label(folder_name.clone())
                                 .aria_level(row.depth + 1)
                                 .flex_1()
+                                .min_w(px(0.))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
                                 .cursor_pointer()
                                 .child(folder_name),
                             )
                         }
-                        RowKind::File => line.child(div().w(px(16.))).child(
-                            self.clickable(
-                                ("tree-file", i),
-                                act(move |this, window, cx| {
-                                    this.log.event("click", &format!("file {path}"));
-                                    this.click_file(&path, window, cx);
-                                }),
-                                cx,
+                        // The spacer is the disclosure's 22 px, so a file's name starts under a
+                        // folder's name at the same depth instead of 6 px to its left.
+                        RowKind::File => {
+                            line.child(div().w(px(22. * self.metrics.ui_scale))).child(
+                                self.clickable(
+                                    ("tree-file", i),
+                                    act(move |this, window, cx| {
+                                        this.log.event("click", &format!("file {path}"));
+                                        this.click_file(&path, window, cx);
+                                    }),
+                                    cx,
+                                )
+                                .role(Role::TreeItem)
+                                .aria_label(row.name.clone())
+                                .aria_level(row.depth + 1)
+                                .aria_selected(selected_file)
+                                .flex_1()
+                                .min_w(px(0.))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .cursor_pointer()
+                                .text_color(rgb(if row.path.ends_with(".md") {
+                                    p.text
+                                } else {
+                                    p.muted
+                                }))
+                                .child(row.name.clone()),
                             )
-                            .role(Role::TreeItem)
-                            .aria_label(row.name.clone())
-                            .aria_level(row.depth + 1)
-                            .aria_selected(selected_file)
-                            .flex_1()
-                            .cursor_pointer()
-                            .text_color(rgb(if row.path.ends_with(".md") {
-                                p.text
-                            } else {
-                                p.muted
-                            }))
-                            .child(row.name.clone()),
-                        ),
+                        }
                     }
                 }))
                 .child(div().h(px(after_px)).flex_none())
@@ -270,8 +284,8 @@ impl Render for RootView {
                             .flex()
                             .flex_row()
                             .items_center()
-                            .h(px(26.))
-                            .pl(px(6. + 12. * row.depth as f32))
+                            .h(px(26. * self.metrics.ui_scale))
+                            .pl(px((6. + 12. * row.depth as f32) * self.metrics.ui_scale))
                             .text_size(TypeRole::Row.size(&self.metrics)),
                         current,
                     )
@@ -359,7 +373,7 @@ impl Render for RootView {
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(6. * self.metrics.ui_scale))
                 .flex_none()
                 .when_some(tip, |d, tip| {
                     let (hover, tip) = self.help_tip("status-save", tip, p);
@@ -367,8 +381,8 @@ impl Render for RootView {
                 })
                 .child(
                     div()
-                        .w(px(7.))
-                        .h(px(7.))
+                        .w(px(7. * self.metrics.ui_scale))
+                        .h(px(7. * self.metrics.ui_scale))
                         .rounded_full()
                         .bg(rgb(dot))
                         .flex_none(),
@@ -376,9 +390,9 @@ impl Render for RootView {
                 .child(state.word())
         });
         let status_bar = div()
-            .h(px(24.))
+            .h(px(24. * self.metrics.ui_scale))
             .flex_none()
-            .px(px(12.))
+            .px(px(12. * self.metrics.ui_scale))
             .border_t_1()
             .border_color(rgb(p.border_subtle))
             .bg(rgb(p.surface))
@@ -387,7 +401,7 @@ impl Render for RootView {
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(12.))
+            .gap(px(12. * self.metrics.ui_scale))
             .children(save_cell)
             .child(
                 div()
@@ -862,7 +876,7 @@ impl RootView {
             .items_center()
             .child(
                 div()
-                    .h(px(28.))
+                    .h(px(28. * self.metrics.ui_scale))
                     .flex_none()
                     .flex()
                     .items_center()

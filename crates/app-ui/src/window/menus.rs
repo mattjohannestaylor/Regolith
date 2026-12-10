@@ -579,8 +579,8 @@ impl RootView {
                 .aria_label(label.clone())
                 .aria_expanded(open)
                 .aria_selected(open)
-                .px(px(8.))
-                .py(px(2.))
+                .px(self.metrics.space(2))
+                .py(self.metrics.space(0))
                 .border_1()
                 .rounded(self.metrics.radius())
                 .cursor_pointer()
@@ -593,14 +593,16 @@ impl RootView {
                     t.border_color(alpha(p.border, 0))
                         .hover(move |h| h.bg(rgb(p.hover_fill)))
                 })
-                .child(label);
+                // Menu-bar titles are headings, shown upper case like the panel headers and
+                // toolbar group labels; the accessible name above keeps the catalog wording.
+                .child(label.to_uppercase());
             // The open menu's rows hang under its own title and paint above everything else.
             let title = match open.then(|| self.menu_dropdown(cx)).flatten() {
                 Some(dropdown) => div().flex().flex_col().child(title).child(
                     // Anchored at the title's top-left; offset by the title so the rows hang below it.
                     gpui::deferred(
                         gpui::anchored()
-                            .offset(gpui::point(px(0.), px(24.)))
+                            .offset(gpui::point(px(0.), px(24. * self.metrics.ui_scale)))
                             .snap_to_window()
                             // The rows take the pointer: without occlusion a press on a row also
                             // reached the tree or editor under it (a Save row opened a folder).
@@ -621,13 +623,13 @@ impl RootView {
         }
         let mut row = div()
             .id("top-row")
-            .h(px(32.))
+            .h(px(32. * self.metrics.ui_scale))
             .flex_none()
-            .px(px(8.))
+            .px(self.metrics.space(2))
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(8.))
+            .gap(self.metrics.space(2))
             .bg(rgb(p.background))
             .border_b_1()
             .border_color(rgb(p.border_subtle))
@@ -1005,12 +1007,12 @@ impl RootView {
                 )
                 .role(Role::MenuItem)
                 .aria_label(row.name.clone())
-                .h(px(26.))
-                .px(px(10.))
+                .h(px(26. * self.metrics.ui_scale))
+                .px(px(10. * self.metrics.ui_scale))
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(8.))
+                .gap(self.metrics.space(2))
                 .cursor_pointer()
                 .text_size(TypeRole::Row.size(&m))
                 .hover(move |h| h.bg(rgb(p.hover_fill)))

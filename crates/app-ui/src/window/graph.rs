@@ -625,8 +625,8 @@ impl RootView {
             cx,
         );
         let depth_label = div()
-            .h(px(26.))
-            .px(px(6.))
+            .h(px(26. * self.metrics.ui_scale))
+            .px(px(6. * self.metrics.ui_scale))
             .flex()
             .items_center()
             .text_size(TypeRole::Row.size(&self.metrics))
@@ -814,9 +814,9 @@ impl RootView {
             if let Some(text) = &filter_boxes.0 {
                 row = row.child(
                     div()
-                        .w(px(200.))
-                        .h(px(26.))
-                        .px(px(6.))
+                        .w(px(200. * self.metrics.ui_scale))
+                        .h(px(26. * self.metrics.ui_scale))
+                        .px(px(6. * self.metrics.ui_scale))
                         .border_1()
                         .border_color(rgb(p.border))
                         .child(text.clone()),
@@ -825,9 +825,9 @@ impl RootView {
             if let Some(tags) = &filter_boxes.1 {
                 row = row.child(
                     div()
-                        .w(px(200.))
-                        .h(px(26.))
-                        .px(px(6.))
+                        .w(px(200. * self.metrics.ui_scale))
+                        .h(px(26. * self.metrics.ui_scale))
+                        .px(px(6. * self.metrics.ui_scale))
                         .border_1()
                         .border_color(rgb(p.border))
                         .child(tags.clone()),
