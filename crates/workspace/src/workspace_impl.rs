@@ -110,10 +110,25 @@ pub(crate) fn create(options: WorkspaceOptions) -> Result<Box<dyn Workspace>, Wo
 }
 
 fn forbidden_template_folder(folder: &str) -> bool {
-    folder
-        .split('/')
-        .find(|c| !c.is_empty() && *c != ".")
-        .is_some_and(|c| c.eq_ignore_ascii_case(".obsidian"))
+    // The session joins this setting under the vault root, so it must stay a vault-relative
+    // path: an absolute spelling or any `..` component would leave the vault (`Templates/../
+    // .obsidian` included), and the first real component may not be `.obsidian` (REQ-TPL-1).
+    // 0x5c is the Windows separator; on Unix a backslash is an ordinary name character.
+    if Path::new(folder).is_absolute()
+        || (cfg!(windows) && folder.as_bytes().first() == Some(&0x5c))
+    {
+        return true;
+    }
+    let mut first: Option<&str> = None;
+    for part in folder.split(|c: char| c == '/' || (cfg!(windows) && u32::from(c) == 0x5c)) {
+        if part == ".." {
+            return true;
+        }
+        if first.is_none() && !part.is_empty() && part != "." {
+            first = Some(part);
+        }
+    }
+    first.is_some_and(|c| c.eq_ignore_ascii_case(".obsidian"))
 }
 
 /// Validate before canonicalization or any vault/index/Git I/O (REQ-OFF-1 / D186).
@@ -136,7 +151,9 @@ impl WorkspaceImpl {
                 None => format!("{}\n", r.root.to_string_lossy()),
             })
             .collect();
-        std::fs::write(recent_file(&self.options.state_dir), text)
+        let target = recent_file(&self.options.state_dir);
+        let temp = self.options.state_dir.join("recent.txt.tmp");
+        crate::session::write_synced_rename(&temp, &target, text.as_bytes())
             .map_err(|e| WorkspaceError::Io(e.to_string()))
     }
 
@@ -182,7 +199,8 @@ impl WorkspaceImpl {
     ) -> Result<OpenedWindow, WorkspaceError> {
         if forbidden_template_folder(&options.template_folder) {
             return Err(WorkspaceError::InvalidSetting(
-                "the template folder may not be inside .obsidian".to_string(),
+                "the template folder must be a vault-relative folder and may not be inside .obsidian"
+                    .to_string(),
             ));
         }
         let canonical = local_canonical_root(root)?;
@@ -479,6 +497,10 @@ mod tests {
     fn the_obsidian_folder_is_never_a_template_folder() {
         assert!(forbidden_template_folder(".obsidian/templates"));
         assert!(forbidden_template_folder("./.obsidian"));
+        assert!(forbidden_template_folder("Templates/../.obsidian"));
+        assert!(forbidden_template_folder("../outside"));
+        assert!(forbidden_template_folder("a/../../b"));
+        assert!(forbidden_template_folder("/abs"));
         assert!(!forbidden_template_folder(".regolith/templates"));
         assert!(!forbidden_template_folder("Templates"));
     }

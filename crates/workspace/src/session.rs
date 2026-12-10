@@ -69,12 +69,15 @@ impl IndexSource for FsSource {
                 if path_is_ignored(&rel, &globs) {
                     continue;
                 }
-                let Ok(meta) = std::fs::metadata(entry.path()) else {
+                let Ok(link_meta) = std::fs::symlink_metadata(entry.path()) else {
                     continue;
                 };
-                if meta.is_dir() {
+                if link_meta.is_dir() {
                     stack.push(rel);
                 } else {
+                    // A symlink is listed as a file and never walked through, like the vault's own
+                    // walk: following a linked folder would index files outside the vault.
+                    let meta = std::fs::metadata(entry.path()).unwrap_or(link_meta);
                     let mtime_ns = meta
                         .modified()
                         .ok()
@@ -691,13 +694,21 @@ impl SessionImpl {
         on_disk: Fingerprint,
     ) -> Result<SaveResult, WorkspaceError> {
         let theirs_bytes = self.vault.read(path).map_err(WorkspaceError::Vault)?.bytes;
-        let theirs = String::from_utf8_lossy(&theirs_bytes).into_owned();
         let (base, mine) = {
             let d = self
                 .docs
                 .get(&id)
                 .ok_or_else(|| WorkspaceError::Unknown("no such document".to_string()))?;
             (d.base_text.clone(), d.editor.text())
+        };
+        let theirs = match String::from_utf8(theirs_bytes) {
+            Ok(text) => text,
+            Err(error) => {
+                // Never merge lossy text into a clean save: replacement characters would
+                // rewrite the bytes outside the edited region. Leave the choice to the user.
+                let lossy = String::from_utf8_lossy(error.as_bytes()).into_owned();
+                return self.mark_conflict(id, base, mine, lossy);
+            }
         };
         match merge(&base, &mine, &theirs) {
             crate::contract::Merge3::Clean(merged) => {
@@ -746,6 +757,9 @@ impl SessionImpl {
         mine: String,
         theirs: String,
     ) -> Result<SaveResult, WorkspaceError> {
+        // The buffer may already have moved on from `mine` (a clean merge was applied to the
+        // editor before the second save conflicted): the view must show the buffer as it is.
+        let mine = self.docs.get(&id).map(|d| d.editor.text()).unwrap_or(mine);
         if let Some(d) = self.docs.get_mut(&id) {
             d.conflict = Some(ConflictView { base, mine, theirs });
         }
@@ -1220,8 +1234,27 @@ impl Session for SessionImpl {
             match binary {
                 Some(binary) => {
                     let gc_started = std::time::Instant::now();
+                    // Fenced like the vcs runner, as a subset of its fence (D294): no
+                    // repository hooks (a `pre-auto-gc` hook is code from the vault's
+                    // `.git/hooks`) and no inherited environment can redirect this gc
+                    // to another repository. Widening to the runner's full fence list
+                    // is an open follow-up (see PROGRESS.md).
+                    let hooks_path = if cfg!(windows) { "NUL" } else { "/dev/null" };
                     let spawned = std::process::Command::new(binary)
+                        .arg("-c")
+                        .arg(format!("core.hooksPath={hooks_path}"))
                         .args(GC_ARGS)
+                        .env_remove("GIT_DIR")
+                        .env_remove("GIT_WORK_TREE")
+                        .env_remove("GIT_COMMON_DIR")
+                        .env_remove("GIT_INDEX_FILE")
+                        .env_remove("GIT_OBJECT_DIRECTORY")
+                        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+                        .env_remove("GIT_NAMESPACE")
+                        .env_remove("GIT_PREFIX")
+                        .env_remove("GIT_CONFIG")
+                        .env_remove("GIT_CONFIG_PARAMETERS")
+                        .env_remove("GIT_CONFIG_COUNT")
                         .current_dir(&self.root)
                         .stdin(std::process::Stdio::null())
                         .stdout(std::process::Stdio::null())
@@ -1493,13 +1526,19 @@ impl Session for SessionImpl {
         doc: DocumentId,
         choice: ConflictChoice,
     ) -> Result<(), WorkspaceError> {
-        let view = self
-            .conflict(doc)
+        self.conflict(doc)
             .ok_or_else(|| WorkspaceError::Unknown("the document has no conflict".to_string()))?;
         let path = self
             .docs
             .get(&doc)
             .map(|d| d.path.clone())
+            .ok_or_else(|| WorkspaceError::Unknown("no such document".to_string()))?;
+        // Overwrite and SaveCopy write the buffer as it is now, not the snapshot taken when
+        // the conflict was marked: edits made since then are the user's work too.
+        let buffer = self
+            .docs
+            .get(&doc)
+            .map(|d| d.editor.to_bytes())
             .ok_or_else(|| WorkspaceError::Unknown("no such document".to_string()))?;
         match choice {
             ConflictChoice::Reload => self.reload_doc(doc),
@@ -1511,7 +1550,7 @@ impl Session for SessionImpl {
                     .fingerprint;
                 match self
                     .vault
-                    .save(&path, view.mine.as_bytes(), Some(&current))
+                    .save(&path, &buffer, Some(&current))
                     .map_err(WorkspaceError::Vault)?
                 {
                     SaveOutcome::Saved(fp) => {
@@ -1526,7 +1565,7 @@ impl Session for SessionImpl {
             ConflictChoice::SaveCopy(copy) => {
                 match self
                     .vault
-                    .save(&copy, view.mine.as_bytes(), None)
+                    .save(&copy, &buffer, None)
                     .map_err(WorkspaceError::Vault)?
                 {
                     SaveOutcome::Saved(_) => {
@@ -1789,8 +1828,16 @@ impl Session for SessionImpl {
             }
         }
         for path in &report.edited {
+            // Edited paths are pre-rename paths: an edited note inside a renamed folder now
+            // lives under `to`, exactly as in the moved-documents mapping above.
             let target = if path.as_str() == from.as_str() {
                 to.clone()
+            } else if let Some(rest) = path
+                .as_str()
+                .strip_prefix(from.as_str())
+                .and_then(|r| r.strip_prefix('/'))
+            {
+                VaultPath::new(&format!("{}/{rest}", to.as_str())).unwrap_or_else(|_| path.clone())
             } else {
                 path.clone()
             };
@@ -2205,6 +2252,38 @@ impl Session for SessionImpl {
     }
 }
 
+/// Write `bytes` to `target` through a synced temporary file in the same directory, then rename
+/// over the target and sync the directory (where the platform allows), so a crash cannot leave a
+/// truncated file at `target`.
+pub(crate) fn write_synced_rename(temp: &Path, target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+    }
+    std::fs::rename(temp, target)?;
+    // D294: aligned with D291/F11 — the rename has landed, so a folder-sync failure
+    // warns instead of reporting a failed write whose bytes are already on disk.
+    #[cfg(unix)]
+    {
+        if let Some(dir) = target.parent()
+            && !dir.as_os_str().is_empty()
+            && let Err(e) = std::fs::File::open(dir).and_then(|d| d.sync_all())
+        {
+            eprintln!(
+                "regolith: warning: saved {} but syncing its folder failed ({e}); the file is on disk",
+                target.display()
+            );
+        }
+    }
+    Ok(())
+}
+
 /// The per-vault history answer, `.regolith/history.toml` (D268). A flat file of three keys, kept
 /// separate from `state.toml` because the app rewrites that file whole and a second writer would
 /// lose the other's keys.
@@ -2259,8 +2338,7 @@ impl HistoryFile {
             self.asked, self.declined, self.last_thinned_secs
         );
         let temp = dir.join("history.toml.tmp");
-        std::fs::write(&temp, text)?;
-        std::fs::rename(temp, dir.join("history.toml"))
+        write_synced_rename(&temp, &dir.join("history.toml"), text.as_bytes())
     }
 }
 

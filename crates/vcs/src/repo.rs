@@ -600,6 +600,51 @@ fn ensure_no_promisor_pack(binary: &Path, root: &Path) -> Result<(), VcsError> {
     Ok(())
 }
 
+/// Write `bytes` to `target` through a synced temporary file in the same directory, then rename
+/// over the target and sync the directory (where the platform allows), so a crash or a failed
+/// write cannot leave a truncated file at `target`.
+fn write_file_atomic(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let dir = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let stem = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let temp = dir.join(format!(
+        ".{stem}.regolith-tmp-{}-{}",
+        std::process::id(),
+        TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = (|| -> std::io::Result<()> {
+        {
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temp)?;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+        }
+        std::fs::rename(&temp, target)?;
+        // D294: aligned with D291/F11 — the rename has landed, so a folder-sync failure
+        // warns instead of reporting a failed write whose bytes are already on disk.
+        #[cfg(unix)]
+        if let Err(e) = std::fs::File::open(dir).and_then(|d| d.sync_all()) {
+            eprintln!(
+                "regolith: warning: saved {} but syncing its folder failed ({e}); the file is on disk",
+                target.display()
+            );
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
+}
+
 impl Repo {
     fn git(&self) -> Git<'_> {
         Git::local(&self.local, &self.info.root)
@@ -730,6 +775,10 @@ impl Repo {
                 if exists {
                     let ignored = self.git().run(&["check-ignore", "-q", "--", &rp])?;
                     if ignored.code == Some(0) {
+                        // Newly ignored since the previous snapshot: drop the stale entry the
+                        // seeded tree still holds, as a full scan from an empty index would.
+                        remove.extend_from_slice(rp.as_bytes());
+                        remove.push(0);
                         continue;
                     }
                     add.extend_from_slice(rp.as_bytes());
@@ -1011,7 +1060,7 @@ impl Vcs for Repo {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| VcsError::Io(e.to_string()))?;
         }
-        std::fs::write(&path, text).map_err(|e| VcsError::Io(e.to_string()))?;
+        write_file_atomic(&path, text.as_bytes()).map_err(|e| VcsError::Io(e.to_string()))?;
         Ok(true)
     }
 
@@ -1167,7 +1216,7 @@ impl Vcs for Repo {
             return Ok(ThinReport {
                 kept,
                 dropped: 0,
-                protected: 0,
+                protected,
             });
         }
         // Rebuild the chain from the oldest kept snapshot, reusing commits whose parent did not change.
@@ -1661,7 +1710,7 @@ impl Vcs for Repo {
     fn resolve_conflict(&mut self, path: &VaultPath, resolved: &[u8]) -> Result<(), VcsError> {
         self.ensure_offline_safe()?;
         let rp = self.repo_path(path);
-        std::fs::write(self.info.root.join(&rp), resolved)
+        write_file_atomic(&self.info.root.join(&rp), resolved)
             .map_err(|e| VcsError::Io(e.to_string()))?;
         let out = self.git().run(&["add", "--", &rp])?;
         if out.ok {
