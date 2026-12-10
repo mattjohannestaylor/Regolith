@@ -337,6 +337,12 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A read-only editor would refuse the eventual `replace_range` silently, so refuse
+        // the edit box itself instead of letting it open over a value that cannot change.
+        if self.editor().read(cx).is_read_only() {
+            self.status = "This note is read-only, so the property was not edited".to_string();
+            return;
+        }
         let text = self.editor().read(cx).text().to_string();
         let Some(value) = text.get(range.clone()) else {
             return;
@@ -370,6 +376,14 @@ impl RootView {
             return;
         };
         let editor = self.editor();
+        // The mode can change while the box is open; `replace_range` no-ops on a read-only
+        // editor, so check here too or the log/status below would claim an edit that never
+        // landed.
+        if editor.read(cx).is_read_only() {
+            self.status = "This note is read-only, so the property was not edited".to_string();
+            cx.notify();
+            return;
+        }
         let fits = editor.read(cx).text().get(edit.range.clone()).is_some();
         if !fits {
             self.status = "The note changed; edit the property again".to_string();
