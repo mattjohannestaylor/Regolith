@@ -83,18 +83,20 @@ pub use templates::*;
 #[cfg(feature = "window")]
 pub use textbox::{TextBox, TextBoxEvent};
 pub use themepref::{
-    AUTOSAVE_KEY, DEFAULT_AUTOSAVE_MS, DEFAULT_SCALE, DEFAULT_TRASH_TTL_SECS, MAX_SCALE, MIN_SCALE,
-    OCR_DETECTION_KEY, OCR_ENABLED_KEY, OCR_RECOGNITION_KEY, OcrSettings, ScaleSettings,
-    TEXT_SCALE_KEY, THEME_FILE_KEY, TRASH_TTL_KEY, UI_SCALE_KEY, accent_setting, autosave_ms,
-    clear_custom_theme, custom_theme_path, custom_theme_path_at, dark_for, hex_color,
-    high_contrast_setting, load_custom_theme, load_custom_theme_at, mode_text, ocr_settings,
-    parse_hex_color, save_accent, save_custom_theme, save_custom_theme_at, save_high_contrast,
+    AUTOSAVE_KEY, AUTOSAVE_ON_KEY, DEFAULT_AUTOSAVE_MS, DEFAULT_SCALE, DEFAULT_TRASH_TTL_SECS,
+    INSTANT_SAVE_KEY, INSTANT_SAVE_MS, MAX_SCALE, MIN_SCALE, OCR_DETECTION_KEY, OCR_ENABLED_KEY,
+    OCR_RECOGNITION_KEY, OcrSettings, SaveMode, ScaleSettings, TEXT_SCALE_KEY, THEME_FILE_KEY,
+    TRASH_TTL_KEY, UI_SCALE_KEY, accent_setting, autosave_ms, clear_custom_theme,
+    custom_theme_path, custom_theme_path_at, dark_for, hex_color, high_contrast_setting,
+    load_custom_theme, load_custom_theme_at, mode_text, ocr_settings, parse_hex_color, save_accent,
+    save_custom_theme, save_custom_theme_at, save_high_contrast, save_mode, save_mode_in,
     save_theme_choice, save_theme_choice_at, save_theme_file, save_theme_file_at, save_theme_mode,
     save_theme_mode_at, saved_accent, saved_high_contrast, saved_theme, saved_theme_at,
     saved_theme_file, saved_theme_mode, saved_theme_mode_at, scale_in, set_autosave_ms,
-    set_ocr_settings, set_scale, set_trash_ttl_secs, settings_with_accent, settings_with_scale,
-    settings_with_theme, settings_with_theme_file, settings_with_theme_mode, starts_dark,
-    theme_file_setting, theme_mode, theme_setting, trash_ttl_secs,
+    set_ocr_settings, set_save_mode, set_scale, set_trash_ttl_secs, settings_with_accent,
+    settings_with_save_mode, settings_with_scale, settings_with_theme, settings_with_theme_file,
+    settings_with_theme_mode, starts_dark, theme_file_setting, theme_mode, theme_setting,
+    trash_ttl_secs,
 };
 
 #[cfg(feature = "window")]

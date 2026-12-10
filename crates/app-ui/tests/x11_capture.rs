@@ -2231,7 +2231,15 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
         ),
         ("pdf-outline-click", &["pdf      jumped to page"]),
         ("properties", &["sidebar  editing property title"]),
-        ("save-button", &["click    save button"]),
+        (
+            "save-button",
+            &[
+                "click    save button",
+                // 2026-12-10: the two save toggles beside Save, and the state each left.
+                "click    instant save toggle on",
+                "click    autosave toggle on",
+            ],
+        ),
         (
             "settings-controls",
             &[
@@ -3119,13 +3127,19 @@ fn mermaid_editor_remaining_controls_are_clickable() {
     );
 }
 
-/// The header Save button writes the note through the same path as Ctrl+S (GUI audit).
+/// The header Save button writes the note through the same path as Ctrl+S (GUI audit), and the two
+/// save toggles beside it (2026-12-10) take their exclusive states.
 #[test]
 fn save_button_writes_the_open_note() {
     let _turn = take_turn();
     run_scenario(
         "save-button",
-        &["save button", "saved Rich blocks.md"],
+        &[
+            "save button",
+            "saved Rich blocks.md",
+            "click    instant save toggle on",
+            "click    autosave toggle on",
+        ],
         &["saved.png"],
     );
 }

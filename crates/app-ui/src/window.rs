@@ -543,6 +543,13 @@ struct RootView {
     /// Whether this save came from the autosave timer rather than a person (D284): a timed save is
     /// coalesced into one version instead of committing on every pause in typing.
     save_is_automatic: bool,
+    /// The two save toggles in the top row (2026-12-10). At most one is on: autosave waits
+    /// `autosave_ms`, instant save pins the wait at one second, and both off writes nothing until
+    /// Save or Ctrl+S.
+    autosave: bool,
+    instant_save: bool,
+    /// The pair last written to the log, so a keystroke does not repeat the save mode every time.
+    save_mode_logged: Cell<Option<(bool, bool)>>,
     /// The open version-history tab, while it is active (item 1).
     history: Option<HistoryState>,
     /// The open Trash tab, while it is active (item 8).
@@ -2139,6 +2146,20 @@ fn event_name(event: &EditorEvent) -> &'static str {
     }
 }
 
+/// The rest interval before an automatic save, or `None` when neither save toggle is on
+/// (2026-12-10). Instant save ignores the Settings delay and pins the wait at one second; turning
+/// both off stops the timer, so nothing is written until Save or Ctrl+S. `schedule_autosave` is the
+/// only caller.
+pub fn autosave_delay(autosave_on: bool, instant: bool, configured_ms: u64) -> Option<u64> {
+    if instant {
+        Some(crate::themepref::INSTANT_SAVE_MS)
+    } else if autosave_on {
+        Some(configured_ms)
+    } else {
+        None
+    }
+}
+
 impl RootView {
     fn new(
         options: LaunchOptions,
@@ -2179,6 +2200,13 @@ impl RootView {
             crate::themepref::ScaleSettings::default()
         } else {
             crate::themepref::scales()
+        };
+        // 2026-12-10: the two save toggles, read beside the delay they govern. A fixed-appearance
+        // capture ignores the saved state for the same reason as the scale above.
+        let save_mode = if options.theme_override.is_some() {
+            crate::themepref::SaveMode::default()
+        } else {
+            crate::themepref::save_mode()
         };
 
         let style = syntax_style(
@@ -2253,6 +2281,9 @@ impl RootView {
             pdf_tool_menu: None,
             autosave_ms: crate::themepref::autosave_ms(),
             save_is_automatic: false,
+            autosave: save_mode.autosave,
+            instant_save: save_mode.instant,
+            save_mode_logged: Cell::new(None),
             history: None,
             trash_state: None,
             attachment: None,
@@ -3099,7 +3130,26 @@ impl RootView {
     fn schedule_autosave(&mut self, cx: &mut Context<Self>) {
         self.edit_seq += 1;
         let seq = self.edit_seq;
-        let delay = self.autosave_ms;
+        let delay = autosave_delay(self.autosave, self.instant_save, self.autosave_ms);
+        let Some(delay) = delay else {
+            // Both toggles are off (2026-12-10): no timer is spawned and nothing is written until
+            // Save or Ctrl+S.
+            return;
+        };
+        // Log which mode is on, once per mode change rather than once per keystroke.
+        let mode = (self.autosave, self.instant_save);
+        if self.save_mode_logged.get() != Some(mode) {
+            self.save_mode_logged.set(Some(mode));
+            let name = if self.instant_save {
+                "instant save"
+            } else {
+                "autosave"
+            };
+            self.log.event(
+                "autosave",
+                &format!("{name} is on; a save {delay} ms after the last change"),
+            );
+        }
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(delay))
@@ -3113,6 +3163,51 @@ impl RootView {
             .ok();
         })
         .detach();
+    }
+
+    /// Sets one of the two save toggles (2026-12-10) and turns the other off when this one goes on.
+    /// Both keys are written together, so the file never holds two on. A failed write keeps the
+    /// toggle as clicked and says so in the log and the status bar.
+    fn set_save_toggle(&mut self, which: SaveToggle, on: bool, cx: &mut Context<Self>) {
+        match which {
+            SaveToggle::Autosave => {
+                self.autosave = on;
+                if on {
+                    self.instant_save = false;
+                }
+            }
+            SaveToggle::Instant => {
+                if on {
+                    self.autosave = false;
+                }
+                self.instant_save = on;
+            }
+        }
+        // A timer armed under the old mode is stale from now on: turning a mode off must not write
+        // the note when the old timer expires.
+        self.edit_seq += 1;
+        match crate::themepref::set_save_mode(self.autosave, self.instant_save) {
+            Ok(()) => {
+                let name = match which {
+                    SaveToggle::Autosave => self.msg("action.autosave"),
+                    SaveToggle::Instant => self.msg("action.instant_save"),
+                };
+                self.status = format!("{name} {}", if on { "on" } else { "off" });
+            }
+            Err(reason) => {
+                self.log
+                    .event("error", &format!("the save mode was not saved: {reason}"));
+                self.status = format!("Could not save the setting: {reason}");
+            }
+        }
+        // The next edit logs the mode again under its new name.
+        self.save_mode_logged.set(None);
+        // Re-arm under the new mode when there are unsaved edits. `edit_seq` was bumped above, so a
+        // timer from the old mode does nothing; this one uses the delay the new mode chooses.
+        if self.is_dirty() {
+            self.schedule_autosave(cx);
+        }
+        cx.notify();
     }
 
     /// A hover label for a control outside the formatting bar, with the same
@@ -7262,6 +7357,24 @@ mod open_route_tests {
         assert_eq!(RootView::diagram_doc_for_path(&path("note.md")), None);
         assert_eq!(RootView::diagram_doc_for_path(&path("a/pages.pdf")), None);
         assert_eq!(RootView::diagram_doc_for_path(&path("img.png")), None);
+    }
+}
+
+#[cfg(test)]
+mod save_mode_tests {
+    use super::*;
+
+    /// 2026-12-10: the two save toggles decide the rest interval. Off/off stops the timer, autosave
+    /// waits the Settings delay, and instant save pins it at one second even when Settings says more.
+    #[test]
+    fn the_save_toggles_choose_the_rest_interval() {
+        assert_eq!(autosave_delay(false, false, 5000), None);
+        assert_eq!(autosave_delay(true, false, 5000), Some(5000));
+        assert_eq!(autosave_delay(false, true, 5000), Some(1000));
+        assert_eq!(autosave_delay(true, true, 5000), Some(1000));
+        // An instant save does not follow the Settings choice, short or long.
+        assert_eq!(autosave_delay(false, true, 250), Some(1000));
+        assert_eq!(autosave_delay(false, true, 60_000), Some(1000));
     }
 }
 

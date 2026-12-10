@@ -156,6 +156,17 @@ const MESSAGES: &[(&str, &str)] = &[
     ("action.graph", "Graph"),
     ("action.save", "Save"),
     ("action.save_tip", "Save (Ctrl+S)"),
+    // 2026-12-10: the two save toggles in the top row.
+    ("action.autosave", "Autosave"),
+    (
+        "action.autosave_tip",
+        "Autosave after the interval set in Settings",
+    ),
+    ("action.instant_save", "Instant save"),
+    (
+        "action.instant_save_tip",
+        "Save one second after the last change",
+    ),
     ("appearance.custom", "Custom theme"),
     ("appearance.dark", "Dark"),
     ("appearance.high_contrast", "High contrast"),

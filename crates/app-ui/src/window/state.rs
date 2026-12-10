@@ -1148,6 +1148,14 @@ pub(super) enum MenuId {
     Settings,
 }
 
+/// One of the two save toggles in the top row (2026-12-10). They are exclusive: turning one on turns
+/// the other off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SaveToggle {
+    Autosave,
+    Instant,
+}
+
 /// What a tab shows. A view (graph, PDF, and later settings/history/trash) is a first-class tab, not a mode
 /// that replaces the note (owner order 2026-11-23; `/workspace/UNFINISHED_WORK.md` A1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

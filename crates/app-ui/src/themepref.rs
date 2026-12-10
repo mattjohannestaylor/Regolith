@@ -25,6 +25,12 @@ pub const HIGH_CONTRAST_KEY: &str = "appearance.high_contrast";
 pub const AUTOSAVE_KEY: &str = "editor.autosave_ms";
 /// The default autosave delay (D60).
 pub const DEFAULT_AUTOSAVE_MS: u64 = 2000;
+/// The two save-mode keys in the top row (2026-12-10): autosave is on by default and waits the
+/// delay above; instant save is off by default and pins the wait at [`INSTANT_SAVE_MS`].
+pub const AUTOSAVE_ON_KEY: &str = "editor.autosave";
+pub const INSTANT_SAVE_KEY: &str = "editor.instant_save";
+/// Instant save's fixed rest interval: one second after the last change.
+pub const INSTANT_SAVE_MS: u64 = 1000;
 /// The settings key for the note-text font (D253). `""` (the default) is CommitMono.
 pub const PROSE_FONT_KEY: &str = "fonts.prose";
 /// SET-5: the two interface scale factors, stored as fractions and shown as percent. The contract
@@ -352,6 +358,85 @@ pub fn set_autosave_ms(ms: u64) -> Result<(), String> {
     doc.set(AUTOSAVE_KEY, Value::Int(ms as i64));
     let tmp = path.with_extension("toml.tmp");
     std::fs::write(&tmp, doc.to_toml()).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The save-mode toggles in the top row (2026-12-10). Autosave is on by default and waits the
+/// Settings interval; instant save is off by default and pins the wait at one second. At most one
+/// of the two is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SaveMode {
+    /// Save after the interval chosen in Settings.
+    pub autosave: bool,
+    /// Save one second after the last change, whatever Settings says.
+    pub instant: bool,
+}
+
+impl Default for SaveMode {
+    fn default() -> Self {
+        SaveMode {
+            autosave: true,
+            instant: false,
+        }
+    }
+}
+
+/// The save mode in a settings file's text. A missing or mistyped key uses its own default, so a bad
+/// value never turns both toggles off. A hand-edited file that has both on reads as instant save
+/// only, because the two are exclusive.
+pub fn save_mode_in(text: &str) -> SaveMode {
+    let mut out = SaveMode::default();
+    let Ok(doc) = parse_settings(text) else {
+        return out;
+    };
+    if let Some(Value::Bool(on)) = doc.get(AUTOSAVE_ON_KEY) {
+        out.autosave = on;
+    }
+    if let Some(Value::Bool(on)) = doc.get(INSTANT_SAVE_KEY) {
+        out.instant = on;
+    }
+    if out.autosave && out.instant {
+        out.autosave = false;
+    }
+    out
+}
+
+/// The save mode from the user's settings file.
+pub fn save_mode() -> SaveMode {
+    user_settings_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|text| save_mode_in(&text))
+        .unwrap_or_default()
+}
+
+/// A settings file's text with both save-mode keys set, every other setting kept. Turning one on
+/// turns the other off here as well, so the file itself can never hold two on (2026-12-10).
+pub fn settings_with_save_mode(
+    existing: &str,
+    autosave: bool,
+    instant: bool,
+) -> Result<String, String> {
+    let mut doc = parse_settings(existing).map_err(|e| format!("{e:?}"))?;
+    let (autosave, instant) = if instant {
+        (false, true)
+    } else {
+        (autosave, false)
+    };
+    doc.set(AUTOSAVE_ON_KEY, Value::Bool(autosave));
+    doc.set(INSTANT_SAVE_KEY, Value::Bool(instant));
+    Ok(doc.to_toml())
+}
+
+/// Writes both save-mode keys in one atomic rename, preserving every other setting (2026-12-10).
+pub fn set_save_mode(autosave: bool, instant: bool) -> Result<(), String> {
+    let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let text = settings_with_save_mode(&existing, autosave, instant)?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -832,6 +917,41 @@ mod tests {
         assert!(!read.versions);
         assert!(read.enabled);
         assert_eq!(theme_setting(&text).as_deref(), Some("dark"));
+    }
+
+    #[test]
+    fn the_save_mode_round_trips_defaults_and_falls_back() {
+        // 2026-12-10: autosave is on by default and instant save is off.
+        let default = SaveMode::default();
+        assert!(default.autosave && !default.instant);
+        assert_eq!(
+            save_mode_in(""),
+            SaveMode {
+                autosave: true,
+                instant: false
+            }
+        );
+        // Round trip through the writer, which keeps the other settings untouched.
+        let original = "[editor]\nautosave_ms = 5000\n";
+        let instant = settings_with_save_mode(original, false, true).expect("write");
+        let read = save_mode_in(&instant);
+        assert!(!read.autosave && read.instant, "{read:?}");
+        assert!(instant.contains("autosave_ms = 5000"), "{instant}");
+        let autosave = settings_with_save_mode(&instant, true, false).expect("write");
+        let read = save_mode_in(&autosave);
+        assert!(read.autosave && !read.instant, "{read:?}");
+        // Both off is a state the file can hold.
+        let off = settings_with_save_mode(&autosave, false, false).expect("write");
+        let read = save_mode_in(&off);
+        assert!(!read.autosave && !read.instant, "{read:?}");
+        // An invalid value falls back to that key's default, never to "off".
+        let bad = save_mode_in("[editor]\nautosave = \"yes\"\ninstant_save = 1\n");
+        assert!(bad.autosave && !bad.instant, "{bad:?}");
+        let half_bad = save_mode_in("[editor]\nautosave = false\ninstant_save = \"on\"\n");
+        assert!(!half_bad.autosave && !half_bad.instant, "{half_bad:?}");
+        // A hand-edited file with both on reads as instant save only: the two are exclusive.
+        let both = save_mode_in("[editor]\nautosave = true\ninstant_save = true\n");
+        assert!(!both.autosave && both.instant, "{both:?}");
     }
 
     #[test]

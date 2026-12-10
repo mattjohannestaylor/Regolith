@@ -58,6 +58,9 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     # TABS-1: the start surface's only action.
     "start-new-note": ("tab-close-last", "new note button"),
     "save-button": ("save-button", "click    save button"),
+    # 2026-12-10: the two save toggles beside Save. The marker carries the state after the click.
+    "autosave-toggle": ("save-button", "click    autosave toggle on"),
+    "instant-save-toggle": ("save-button", "click    instant save toggle on"),
     # D257: the top row's vault name opens the switcher; D258: the overlay scrim closes it.
     "vault-name-button": ("vault-switch", "click    vault name button"),
     "overlay-scrim": ("search-vault-text", "overlay closed by the scrim"),

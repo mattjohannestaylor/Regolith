@@ -613,6 +613,40 @@ impl RootView {
         if !self.picker_active() {
             row = row
                 .child(self.note_path_label())
+                // 2026-12-10: the two mutually exclusive save toggles, beside Save. The toolbar is
+                // shared by every tab, so each shows its state through the Toggle variant's fill.
+                .child(self.button(
+                    "autosave-toggle",
+                    Content::Label(self.msg("action.autosave")),
+                    Variant::Toggle,
+                    Size::Sm,
+                    ButtonState::on(self.autosave).tip(self.msg("action.autosave_tip")),
+                    act(|this, _window, cx| {
+                        let on = !this.autosave;
+                        this.set_save_toggle(SaveToggle::Autosave, on, cx);
+                        this.log.event(
+                            "click",
+                            &format!("autosave toggle {}", if on { "on" } else { "off" }),
+                        );
+                    }),
+                    cx,
+                ))
+                .child(self.button(
+                    "instant-save-toggle",
+                    Content::Label(self.msg("action.instant_save")),
+                    Variant::Toggle,
+                    Size::Sm,
+                    ButtonState::on(self.instant_save).tip(self.msg("action.instant_save_tip")),
+                    act(|this, _window, cx| {
+                        let on = !this.instant_save;
+                        this.set_save_toggle(SaveToggle::Instant, on, cx);
+                        this.log.event(
+                            "click",
+                            &format!("instant save toggle {}", if on { "on" } else { "off" }),
+                        );
+                    }),
+                    cx,
+                ))
                 .child(self.button(
                     "save-button",
                     Content::Label(self.msg("action.save")),

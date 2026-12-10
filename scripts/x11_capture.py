@@ -670,6 +670,11 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "tb.overflow": (1257, 84),  # D256 toolbar under the 32 px top row
     "tb.overflow.date": (1100, 567),  # Insert today's date, last row of BLOCKS in the overflow menu
     "row.save": (1083, 37),  # Save in the top row (D257)
+    # 2026-12-10: the two save toggles sit left of Save in the same right-hand group, which is
+    # anchored on the window's right edge, so Save and the vault name keep their points above.
+    # Both points were confirmed by the `save-button` run: each click logged its toggle.
+    "row.autosave": (914, 37),  # Autosave toggle, left of Instant save
+    "row.instant_save": (1005, 37),  # Instant save toggle, between Autosave and Save
     "row.vault_name": (1192, 37),  # the vault-name button in the top row (D257)
     "menurow.settings.appearance": (426, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "ovl.scrim": (640, 650),  # D258: the dimming scrim below the overlay panel
@@ -1679,8 +1684,15 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@settings.reset=settings-reset",
         "wait:1=settings-reset-done",
     ],
-    # GUI audit: the Save button in the top row (D257; not just the Ctrl+S binding).
+    # GUI audit: the Save button in the top row (D257; not just the Ctrl+S binding), and the two
+    # save toggles beside it (2026-12-10). Instant save goes on first (which turns autosave off),
+    # then autosave goes on again (which turns instant save off), so the file ends on the defaults
+    # and the Save button is clicked under the mode the other scenarios start with.
     "save-button": [
+        "click:@row.instant_save=instant-save-on",
+        "wait:1=instant-save-set",
+        "click:@row.autosave=autosave-on",
+        "wait:1=autosave-set",
         "click:@row.save=save-clicked",
         "wait:1=saved",
     ],
