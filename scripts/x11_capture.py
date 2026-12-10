@@ -1092,6 +1092,10 @@ SCENARIOS: dict[str, list[str]] = {
         # The pointer stays on the last button; give GPUI time to show its hover label.
         "wait:8=format-tooltip",
         "wait:1=format-last",
+        # D292 (F1): prove the button edits reached disk, not just the log. The copy-out
+        # block below fails the scenario unless the saved file differs from the pristine vault.
+        "key:ctrl+s=saved-formatting",
+        "waitlog:saved Tables.md|20=formatting-saved",
     ],
     # D256 / TB-4: with the caret in a table at 1280 px the blocks and lists groups are in the `»`
     # menu, and its rows run their commands.
@@ -2376,6 +2380,11 @@ SCENARIOS: dict[str, list[str]] = {
         "type:Renamed=typed-value",
         "key:Return=apply-property",
         "wait:1=applied",
+        # D292 (F2): the sidebar edit must also be saved before the app is terminated;
+        # without this the 2 s autosave never fires and the file on disk stays pristine.
+        "key:ctrl+s=saved-property",
+        "waitlog:saved Welcome.md|20=property-saved",
+        "wait:1=property-saved-shot",
     ],
     # The template picker (item 24): the orphaned templates module is now reachable and lists real templates.
     "templates": [
@@ -3491,6 +3500,19 @@ def run_capture_locked(args) -> dict:
                                 raise RuntimeError(f"the copy is not JPEG XL: {jxl_data[:8]!r}")
                             (out / jxls[0].name).write_bytes(jxl_data)
                             print(f"JPEG XL: {jxls[0].name}, {len(jxl_data)} bytes", flush=True)
+                        if args.scenario in ("formatting", "properties"):
+                            # D292 (F1/F2): keep the file the app actually wrote, like
+                            # loose-file/pdf-edit above; the scratch vault is deleted, so a
+                            # log marker alone was the only disk evidence until now.
+                            rel = ("notes/Tables.md" if args.scenario == "formatting"
+                                   else "Welcome.md")
+                            saved = (work_vault / rel).read_text(encoding="utf-8")
+                            pristine = (vault / rel).read_text(encoding="utf-8")
+                            if saved == pristine:
+                                raise RuntimeError(
+                                    f"the {args.scenario} edit was not saved into {rel}")
+                            (out / f"saved-{pathlib.Path(rel).name}").write_text(
+                                saved, encoding="utf-8")
                     finally:
                         teardown_started = time.perf_counter()
                         if process.poll() is None:

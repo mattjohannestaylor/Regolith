@@ -555,6 +555,17 @@ fn properties_panel_edits_one_frontmatter_value() {
         );
     }
     assert!(out.join("applied.png").is_file());
+    // D292 (F2): the edit reached disk. The harness copies the saved file out of its
+    // (deleted) scratch vault; pin its new content against the pristine fixture here.
+    let saved = std::fs::read_to_string(out.join("saved-Welcome.md"))
+        .expect("the harness must copy out the saved Welcome.md (D292)");
+    let pristine =
+        std::fs::read_to_string(root.join("test-vault/Welcome.md")).expect("read the fixture");
+    assert_ne!(saved, pristine, "the property edit was never saved to disk");
+    assert!(
+        saved.contains("title: Renamed"),
+        "saved Welcome.md must carry the edited title: {saved:?}"
+    );
 }
 
 /// The template picker is reachable and inserts a real template (item 24). The orphaned `templates.rs` module now
@@ -1133,6 +1144,27 @@ fn every_formatting_button_is_reachable_by_mouse() {
         );
     }
     assert!(out.join("format-last.png").is_file());
+    // D292 (F1): button/date/block edits reached disk, not just the log. The harness copies
+    // the saved file out of its (deleted) scratch vault; it must differ from the pristine
+    // fixture and carry what the clicks inserted: the rg-chart/rg-query fences (block
+    // inserts) and an ISO date (the format.date click; observed 2026-12-10 — the fake
+    // clock does not pin this button, so match the shape, not a literal day).
+    let saved = std::fs::read_to_string(out.join("saved-Tables.md"))
+        .expect("the harness must copy out the saved Tables.md (D292)");
+    let pristine =
+        std::fs::read_to_string(root.join("test-vault/notes/Tables.md")).expect("read the fixture");
+    assert_ne!(saved, pristine, "no formatting edit was ever saved to disk");
+    let has_iso_date = saved.as_bytes().windows(10).any(|w| {
+        w[4] == b'-'
+            && w[7] == b'-'
+            && w.iter()
+                .enumerate()
+                .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+    });
+    assert!(
+        saved.contains("```rg-chart") && saved.contains("```rg-query") && has_iso_date,
+        "saved Tables.md must carry the inserted blocks and date: {saved:?}"
+    );
     // D267: Paragraph and H1-H6 are direct buttons again (the loop above clicks each); the Table
     // group appears only with the caret in a table.
     for marker in [

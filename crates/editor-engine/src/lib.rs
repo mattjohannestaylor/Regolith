@@ -811,6 +811,11 @@ pub struct EditorState {
     selection_reversed: bool,
     /// IME composition range, if any.
     marked_range: Option<Range<usize>>,
+    /// The range the composition replaced in the text as it was before the preedit
+    /// appeared (the host's coordinates, which never held the preedit). A commit queues
+    /// this range, not the marked range in the preedit-inflated text, so the queued
+    /// edits still replay the host's document.
+    composition_base: Option<Range<usize>>,
     /// The caret and selection that reveal-on-caret shapes from while an IME
     /// composition is active (R4). Captured once when the preedit appears so
     /// hidden markers do not flicker as the IME moves its caret inside it.
@@ -1131,6 +1136,7 @@ impl EditorState {
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
+            composition_base: None,
             composition_reveal: None,
             clipboard_writer: None,
             search: None,
@@ -1284,6 +1290,15 @@ impl EditorState {
                 )
             };
         }
+        // The composition base is in the same (pre-edit) coordinates: remap it with
+        // the marked range, or a commit after an external edit queues a stale range.
+        self.composition_base = match (&self.composition_base, &self.marked_range) {
+            (Some(base), Some(_)) => Some(
+                map_offset_through_edit(base.start, &range, n)
+                    ..map_offset_through_edit(base.end, &range, n),
+            ),
+            _ => None,
+        };
         self.goal_x = None;
         self.last_edit = EditKind::Other;
         cx.notify();
@@ -1505,6 +1520,9 @@ impl EditorState {
             end += 1;
         }
         let range = start..end;
+        // A structural replacement is its own undo step: never coalesce it into a
+        // typing/deleting run that ends where it starts.
+        self.last_edit = EditKind::Other;
         self.record_edit(&range, text);
         self.content.replace_range(range.clone(), text);
         self.remap_diagnostics(&range, text.len());
@@ -3426,12 +3444,30 @@ impl EditorState {
     /// inserts (or a run of deletes) into one undo step so typing isn't undone
     /// one character at a time.
     fn record_edit(&mut self, range: &Range<usize>, new_text: &str) {
+        self.record_edit_queued(range, new_text, range);
+    }
+
+    /// `record_edit` with the queued range named separately: an IME commit splices the
+    /// marked (preedit) range in this text but must queue the range it replaced before
+    /// the preedit appeared, which is the host's coordinates.
+    fn record_edit_queued(
+        &mut self,
+        range: &Range<usize>,
+        new_text: &str,
+        queue_range: &Range<usize>,
+    ) {
         self.content_gen += 1;
         // Regolith host sync: every edit path calls this just before it changes `content`, with exactly the range
         // and text it is about to splice, so this queue replays the document from any earlier text.
         self.pending_edits
-            .push((range.clone(), new_text.to_string()));
-        let kind = if new_text.is_empty() {
+            .push((queue_range.clone(), new_text.to_string()));
+        let kind = if new_text.is_empty()
+            && !range.is_empty()
+            && self.content[range.clone()]
+                .grapheme_indices(true)
+                .nth(1)
+                .is_none()
+        {
             EditKind::Delete
         } else if range.start == range.end
             && new_text != "\n"
@@ -5657,6 +5693,7 @@ impl EntityInputHandler for EditorState {
 
     fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
         self.marked_range = None;
+        self.composition_base = None;
         self.composition_reveal = None;
     }
 
@@ -5679,7 +5716,18 @@ impl EntityInputHandler for EditorState {
         // diff can't reconstruct when the selection starts with the typed char.
         self.last_replaced =
             (range.start < range.end).then(|| self.content[range.clone()].to_string());
-        self.record_edit(&range, new_text);
+        // An IME commit replaces the marked preedit in this text, but the host's
+        // document never held the preedit: queue the range the composition
+        // originally replaced, or the queued edit cannot replay on the host.
+        let queue_range = match &self.marked_range {
+            Some(marked) if *marked == range => self
+                .composition_base
+                .clone()
+                .unwrap_or_else(|| range.clone()),
+            _ => range.clone(),
+        };
+        self.record_edit_queued(&range, new_text, &queue_range);
+        self.composition_base = None;
         self.content =
             self.content[0..range.start].to_owned() + new_text + &self.content[range.end..];
         let caret = range.start + new_text.len();
@@ -5717,6 +5765,15 @@ impl EntityInputHandler for EditorState {
         // R4: freeze reveal before the preedit changes the selection. An empty
         // preedit ends the composition; the marked range is cleared below.
         self.set_composition(!new_text.is_empty());
+        // The first preedit of a composition replaces `range` in the host's
+        // document; remember it for the commit's queued edit (see
+        // `replace_text_in_range`). Later preedits replace the marked range.
+        if self.marked_range.is_none() && !new_text.is_empty() {
+            self.composition_base = Some(range.clone());
+        }
+        if new_text.is_empty() {
+            self.composition_base = None;
+        }
         self.content_gen += 1;
         self.content =
             self.content[0..range.start].to_owned() + new_text + &self.content[range.end..];
@@ -7731,9 +7788,14 @@ mod tests {
                 e.replace_text_in_range(None, "仮名", window, cx);
                 assert_eq!(
                     e.pending_edits,
-                    vec![(3..9, "仮名".to_string())],
-                    "the whole preedit is replaced as one edit"
+                    vec![(3..3, "仮名".to_string())],
+                    "the commit replaces the (empty) range the composition started from, \
+                     in the host's coordinates, which never held the preedit"
                 );
+                // The queued edit replays on the host's pre-composition text.
+                let mut replay = "abc".to_string();
+                replay.replace_range(3..3, "仮名");
+                assert_eq!(replay, e.content);
                 assert_eq!(e.content, "abc仮名");
                 assert!(e.composition_reveal.is_none());
                 assert_eq!(e.reveal_state(true), (Some(9), (9, 9)));

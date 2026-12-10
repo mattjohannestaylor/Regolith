@@ -69,6 +69,9 @@ pub(crate) struct Regex {
 struct Parser {
     chars: Vec<char>,
     pos: usize,
+    /// Open-group nesting depth, capped in `atom` so a hostile pattern
+    /// (`((((…`) is a compile error, not a stack overflow.
+    depth: usize,
 }
 
 impl Parser {
@@ -204,7 +207,12 @@ impl Parser {
                 if self.eat('?') && !self.eat(':') {
                     return Err("unsupported group syntax".to_string());
                 }
+                self.depth += 1;
+                if self.depth > 128 {
+                    return Err("pattern nested too deeply".to_string());
+                }
                 let inner = self.alt()?;
+                self.depth -= 1;
                 if !self.eat(')') {
                     return Err("missing closing parenthesis".to_string());
                 }
@@ -323,6 +331,7 @@ impl Regex {
         let mut parser = Parser {
             chars: body.chars().collect(),
             pos: 0,
+            depth: 0,
         };
         let root = parser.alt()?;
         if parser.pos != parser.chars.len() {

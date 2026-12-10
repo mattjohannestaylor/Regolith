@@ -82,6 +82,14 @@ pub(crate) fn tree(editor: &dyn Editor) -> AccessTree {
     let map = editor.display_map();
     let decorations = editor.decorations(0..text.len().max(1));
     let syntax = editor.syntax();
+    // Hoisted out of the per-line loop: scanning every node for every line is
+    // O(lines × nodes) on a large note.
+    let code_ranges: Vec<Range<usize>> = (0..syntax.node_count())
+        .filter_map(|k| {
+            let n = syntax.node(NodeId(k as u32));
+            (n.kind == NodeKind::CodeBlock).then(|| n.range.clone())
+        })
+        .collect();
     let mut lines = Vec::new();
     for i in 0..map.line_count() {
         let line = map.line(i);
@@ -106,10 +114,9 @@ pub(crate) fn tree(editor: &dyn Editor) -> AccessTree {
                     }
                 }
             }
-            let in_code = (0..syntax.node_count()).any(|k| {
-                let n = syntax.node(NodeId(k as u32));
-                n.kind == NodeKind::CodeBlock && n.range.start <= start && start < n.range.end
-            });
+            let in_code = code_ranges
+                .iter()
+                .any(|r| r.start <= start && start < r.end);
             if in_code { AccessRole::Code } else { role }
         };
         lines.push(AccessLine {

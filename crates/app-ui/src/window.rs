@@ -4499,15 +4499,17 @@ impl RootView {
         }
     }
 
-    /// Run a pure `md-transforms` command on the active note's selection (D192). The result goes
-    /// back through `set_text`, so the session records one ordinary, undoable edit (REQ-WIN-1).
+    /// Run a pure `md-transforms` command on the active note's selection (D192). Only the bytes
+    /// the command changes are spliced into the editor (`replace_range`, queued like any edit),
+    /// so the session records one ordinary, undoable edit (REQ-WIN-1). A whole-text `set_text`
+    /// would clear the edit queue and leave the view diverged from the session document.
     fn apply_transform_command(
         &mut self,
         command: &regolith_markdown_transforms::Command,
         cx: &mut Context<Self>,
     ) {
         let editor = self.editor();
-        editor.update(cx, |editor, cx| {
+        let changed = editor.update(cx, |editor, cx| {
             let (a, b) = editor.selection();
             let len = editor.text().len();
             let selection = Selection {
@@ -4517,49 +4519,83 @@ impl RootView {
             let text = editor.text().to_string();
             match regolith_markdown_transforms::apply_to_str(command, &text, selection) {
                 Ok((next_text, next_selection)) => {
-                    editor.set_text(next_text, cx);
-                    editor.set_selection(next_selection.anchor, next_selection.head, cx);
+                    if editor.is_read_only() {
+                        return false;
+                    }
+                    match sync::diff_change(&text, &next_text) {
+                        Some(change) => {
+                            editor.replace_range(change.range, &change.insert, cx);
+                            editor.set_selection(next_selection.anchor, next_selection.head, cx);
+                            true
+                        }
+                        None => false,
+                    }
                 }
                 Err(error) => {
                     // A table command outside a table is simply not applicable; leave the note alone.
                     let _ = error;
+                    false
                 }
             }
         });
+        if changed {
+            self.push_editor_edits(&editor, cx);
+            self.refresh_outline(cx);
+            self.schedule_autosave(cx);
+            cx.notify();
+        }
     }
 
     /// Replaces the current selection with `text` and puts the caret after it. This is the same
     /// editor the window uses for notes, so the session sees one ordinary edit (REQ-WIN-1).
     fn insert_editor_text(&mut self, text: &str, cx: &mut Context<Self>) {
         let editor = self.editor();
-        editor.update(cx, |editor, cx| {
+        let changed = editor.update(cx, |editor, cx| {
+            if editor.is_read_only() {
+                return false;
+            }
             let (a, b) = editor.selection();
             let len = editor.text().len();
             let start = a.min(b).min(len);
             let end = a.max(b).min(len);
-            let mut content = editor.text().to_string();
-            content.replace_range(start..end, text);
-            editor.set_text(content, cx);
-            let caret = start + text.len();
-            editor.set_selection(caret, caret, cx);
+            // One queued edit (not `set_text`, which would clear the queue and diverge
+            // from the session); `replace_range` parks the caret after the insert.
+            editor.replace_range(start..end, text, cx);
+            true
         });
+        if changed {
+            self.push_editor_edits(&editor, cx);
+            self.refresh_outline(cx);
+            self.schedule_autosave(cx);
+            cx.notify();
+        }
     }
 
     /// Wraps the selection with different opening and closing text (underline, item 2).
     fn format_selection_pair(&mut self, before: &str, after: &str, cx: &mut Context<Self>) {
         let editor = self.editor();
-        editor.update(cx, |editor, cx| {
+        let changed = editor.update(cx, |editor, cx| {
+            if editor.is_read_only() {
+                return false;
+            }
             let (a, b) = editor.selection();
             let len = editor.text().len();
             let start = a.min(b).min(len);
             let end = a.max(b).min(len);
             let selected = editor.text()[start..end].to_string();
-            let mut content = editor.text().to_string();
-            content.replace_range(start..end, &format!("{before}{selected}{after}"));
-            editor.set_text(content, cx);
+            // One queued edit (not `set_text`, which would clear the queue and diverge
+            // from the session).
+            editor.replace_range(start..end, &format!("{before}{selected}{after}"), cx);
             let caret = start + before.len() + selected.len();
             editor.set_selection(caret, caret, cx);
+            true
         });
+        if changed {
+            self.push_editor_edits(&editor, cx);
+            self.refresh_outline(cx);
+            self.schedule_autosave(cx);
+            cx.notify();
+        }
     }
 
     /// The text-box overlays — search, quick switcher, palette, slash menu — drawn above the layout

@@ -276,6 +276,15 @@ impl Buffer {
                     top.entries.push(entry);
                     top.selection_after = tx.selection_after;
                     top.run = None;
+                } else {
+                    // No step to merge into (the group outlived its step): record
+                    // this edit as its own step rather than dropping it.
+                    self.undo.push(Step {
+                        entries: vec![entry],
+                        selection_before: tx.selection_before,
+                        selection_after: tx.selection_after,
+                        run: None,
+                    });
                 }
             } else {
                 self.undo.push(Step {
@@ -429,6 +438,9 @@ impl TextBuffer for Buffer {
     }
 
     fn undo(&mut self) -> Option<Applied> {
+        // History navigation ends any open group: a later grouped edit must not
+        // merge into the step below the one just undone.
+        self.group = Group::Off;
         let step = self.undo.pop()?;
         let applied = self.run_step(&step, true, step.selection_before.clone());
         self.redo.push(step);
@@ -436,6 +448,7 @@ impl TextBuffer for Buffer {
     }
 
     fn redo(&mut self) -> Option<Applied> {
+        self.group = Group::Off;
         let step = self.redo.pop()?;
         let applied = self.run_step(&step, false, step.selection_after.clone());
         self.undo.push(step);
@@ -464,6 +477,10 @@ impl TextBuffer for Buffer {
     fn mark_saved(&mut self) {
         self.saved_at = Some(self.undo.len());
         self.open_typing = false;
+        // The group step on top is the saved state: a later grouped edit merging
+        // into it would change the text while `undo.len()` still equals the saved
+        // depth, wrongly reporting clean. Saving ends the group.
+        self.group = Group::Off;
     }
 
     fn is_dirty(&self) -> bool {

@@ -386,6 +386,11 @@ impl RootView {
         editor.update(cx, |ed, cx| {
             ed.replace_range(edit.range.clone(), &value, cx)
         });
+        // `replace_range` queues the edit without emitting `Changed`; push it now, or the
+        // session (and its dirty flag) never sees it and closing the tab drops it.
+        self.push_editor_edits(&editor, cx);
+        self.refresh_outline(cx);
+        self.schedule_autosave(cx);
         self.log.event("property", &format!("edited {}", edit.key));
         self.status = format!("Updated the property {}", edit.key);
         cx.notify();
