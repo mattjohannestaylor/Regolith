@@ -1178,6 +1178,15 @@ pub(super) struct ImageEditorState {
 /// The default size of a card the board creates, in board pixels.
 pub(super) const CANVAS_CARD_WIDTH: i64 = 150;
 pub(super) const CANVAS_CARD_HEIGHT: i64 = 70;
+/// The least size a resize may commit, in board pixels (D5): deliberately the renderer display
+/// minimums, so a committed size never draws inflated. A degenerate size already in a file is
+/// only clamped when that node is resized (pan/zoom slice 3).
+pub(super) const CANVAS_MIN_WIDTH: i64 = 24;
+/// See [`CANVAS_MIN_WIDTH`].
+pub(super) const CANVAS_MIN_HEIGHT: i64 = 18;
+/// The resize handle's edge, in window pixels (pan/zoom slice 3): fixed on screen, not scaled,
+/// so it stays grabbable at the least zoom and does not balloon at the most.
+pub(super) const CANVAS_RESIZE_HANDLE_PX: f32 = 14.0;
 /// The text a new text card starts with.
 pub(super) const CANVAS_NEW_CARD_TEXT: &str = "New card";
 
@@ -1281,6 +1290,10 @@ pub(super) struct CanvasTab {
     pub(super) link_from: Option<String>,
     /// The node being dragged and where the drag began.
     pub(super) drag: Option<CanvasDrag>,
+    /// A resize in progress (pan/zoom slice 3): the node whose SE handle is held and the
+    /// frame it had at the press. Like `drag`, the first real change takes the one undo
+    /// snapshot and `finish_resize` drops it again when nothing net changed.
+    pub(super) resize: Option<CanvasResize>,
     /// An in-progress pan gesture (middle-drag, or space+left-drag, D4): the pointer as of
     /// the last move, in window pixels. View state only, like `view`: it never enters `doc`
     /// or a snapshot, so panning cannot dirty the board.
@@ -1342,6 +1355,7 @@ impl std::fmt::Debug for CanvasTab {
             .field("selected", &self.selected)
             .field("link_from", &self.link_from)
             .field("drag", &self.drag)
+            .field("resize", &self.resize)
             .field("pan_gesture", &self.pan_gesture)
             .field("view", &self.view)
             .field("view_ready", &self.view_ready)
@@ -1616,6 +1630,28 @@ pub(super) struct CanvasDrag {
     /// Whether the pointer has moved the card since the press. The first move is what takes the undo
     /// snapshot (ticket §19 Q9), so a click on a card is not a step and does not drop the redo stack.
     pub(super) moved: bool,
+    /// The other nodes a group drag carries (D6), with the top-left each had at the press: every
+    /// other node whose centre lay inside the group's rect then (see `begin_drag`). One level
+    /// only — a carried node's own contents are separate nodes and are in the set on their own
+    /// centres or not at all. Empty for a non-group drag.
+    pub(super) carried: Vec<(String, (i64, i64))>,
+}
+
+/// A resize in progress (pan/zoom slice 3): the SE handle drags the node's bottom-right corner,
+/// so the top-left never moves and only the size is remembered from the press.
+#[derive(Clone, Debug)]
+pub(super) struct CanvasResize {
+    /// The node being resized.
+    pub(super) id: String,
+    /// The pointer when the resize began, in window pixels.
+    pub(super) pointer: (f32, f32),
+    /// The node's frame when the resize began, in board pixels.
+    pub(super) origin: CanvasRect,
+    /// The board zoom when the resize began, captured at the press like `CanvasDrag.scale`.
+    pub(super) scale: f32,
+    /// Whether the pointer has really resized the node since the press. The first such move is
+    /// what takes the undo snapshot, so a press-and-release on the handle is not a step.
+    pub(super) moved: bool,
 }
 
 /// A pan gesture in progress (D4): the pointer's last position, in window pixels, so each
@@ -1703,6 +1739,7 @@ impl CanvasTab {
         self.selected = snapshot.selected;
         self.link_from = None;
         self.drag = None;
+        self.resize = None;
         self.pan_gesture = None;
         self.editing = None;
     }
@@ -1921,10 +1958,42 @@ impl CanvasTab {
     }
 
     /// Start dragging `id` from the pointer, in window pixels. A node that is not on the board, or
-    /// an unknown node with no frame, cannot be dragged.
+    /// an unknown node with no frame, cannot be dragged. Every framed kind moves (D6); dragging a
+    /// group also captures, once here at the press, the other nodes it carries: those whose rect
+    /// centre lies in the group's rect — left/top edges inclusive, right/bottom exclusive, the
+    /// half-open rule `screen_rect_contains` already uses for the wheel guard, so a centre exactly
+    /// on the far edge is outside the group it only touches.
     pub(super) fn begin_drag(&mut self, id: &str, pointer: (f32, f32)) {
         let Some(rect) = self.rect_of(id) else {
             return;
+        };
+        let carried = if matches!(
+            self.doc.nodes.iter().find(|node| node.id() == id),
+            Some(CanvasNode::Group(_))
+        ) {
+            let (right, bottom) = (
+                rect.x as f32 + rect.width as f32,
+                rect.y as f32 + rect.height as f32,
+            );
+            self.doc
+                .nodes
+                .iter()
+                .filter(|node| node.id() != id)
+                .filter_map(|node| {
+                    let other = node.rect()?;
+                    let centre = (
+                        other.x as f32 + other.width as f32 / 2.0,
+                        other.y as f32 + other.height as f32 / 2.0,
+                    );
+                    let inside = centre.0 >= rect.x as f32
+                        && centre.0 < right
+                        && centre.1 >= rect.y as f32
+                        && centre.1 < bottom;
+                    inside.then(|| (node.id().to_string(), (other.x, other.y)))
+                })
+                .collect()
+        } else {
+            Vec::new()
         };
         self.drag = Some(CanvasDrag {
             id: id.to_string(),
@@ -1932,16 +2001,20 @@ impl CanvasTab {
             origin: (rect.x, rect.y),
             scale: self.view.scale_or_one(),
             moved: false,
+            carried,
         });
     }
 
-    /// Move the dragged text card with the pointer. `false` when no card is being dragged, or when
-    /// the pointer has not moved it to a new place.
+    /// Move the dragged node with the pointer. `false` when no card is being dragged, or when
+    /// the pointer has not moved it to a new place. Every framed kind moves through `frame_mut`
+    /// (D6; at 100 % a text card lands on exactly the integers the text-only code always wrote);
+    /// a group drag applies the same board delta to the carried set captured at the press.
     pub(super) fn drag_to(&mut self, pointer: (f32, f32)) -> bool {
         let Some(drag) = self.drag.as_ref() else {
             return false;
         };
         let (id, origin, start, scale) = (drag.id.clone(), drag.origin, drag.pointer, drag.scale);
+        let carried = drag.carried.clone();
         // Screen distances are board distances times the zoom captured at the press, so
         // the delta divides by it before rounding: at 100 % this is exactly the integer
         // arithmetic the 1:1 board always wrote.
@@ -1950,8 +2023,11 @@ impl CanvasTab {
         } else {
             1.0
         };
-        let x = origin.0 + ((pointer.0 - start.0) / scale).round() as i64;
-        let y = origin.1 + ((pointer.1 - start.1) / scale).round() as i64;
+        let (dx, dy) = (
+            ((pointer.0 - start.0) / scale).round() as i64,
+            ((pointer.1 - start.1) / scale).round() as i64,
+        );
+        let (x, y) = (origin.0 + dx, origin.1 + dy);
         match self.rect_of(&id) {
             Some(rect) if (rect.x, rect.y) == (x, y) => return false,
             Some(_) => {}
@@ -1965,17 +2041,29 @@ impl CanvasTab {
                 drag.moved = true;
             }
         }
-        // C1 moves text cards only; resizing and the other node kinds are later phases.
-        let Some(CanvasNode::Text(card)) = self
+        let Some(frame) = self
             .doc
             .nodes
             .iter_mut()
             .find(|node| node.id() == id.as_str())
+            .and_then(CanvasNode::frame_mut)
         else {
             return false;
         };
-        card.frame.x = x;
-        card.frame.y = y;
+        frame.x = x;
+        frame.y = y;
+        for (carried_id, carried_origin) in &carried {
+            if let Some(frame) = self
+                .doc
+                .nodes
+                .iter_mut()
+                .find(|node| node.id() == carried_id.as_str())
+                .and_then(CanvasNode::frame_mut)
+            {
+                frame.x = carried_origin.0 + dx;
+                frame.y = carried_origin.1 + dy;
+            }
+        }
         true
     }
 
@@ -1993,6 +2081,135 @@ impl CanvasTab {
             self.undo.pop();
         }
         true
+    }
+
+    /// Start resizing `id` from the pointer, in window pixels. A node that is not on the board, or
+    /// an unknown node with no frame, cannot be resized — the same refusal as `begin_drag`.
+    pub(super) fn begin_resize(&mut self, id: &str, pointer: (f32, f32)) {
+        let Some(rect) = self.rect_of(id) else {
+            return;
+        };
+        self.resize = Some(CanvasResize {
+            id: id.to_string(),
+            pointer,
+            origin: rect,
+            scale: self.view.scale_or_one(),
+            moved: false,
+        });
+    }
+
+    /// Resize the held node to the pointer: the top-left stays fixed and the SE corner follows,
+    /// through `frame_mut`, live in the document like `drag_to` writes a move (so edges and the
+    /// editor panel follow for free). `false` when no resize is in progress, when the clamped
+    /// size is the node's current size, or when the node has no frame. The size clamps to
+    /// [`CANVAS_MIN_WIDTH`] × [`CANVAS_MIN_HEIGHT`] board pixels (D5), never to zero or below.
+    pub(super) fn resize_to(&mut self, pointer: (f32, f32)) -> bool {
+        let Some(resize) = self.resize.as_ref() else {
+            return false;
+        };
+        let (id, origin, start, scale) = (
+            resize.id.clone(),
+            resize.origin,
+            resize.pointer,
+            resize.scale,
+        );
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        let width =
+            (origin.width + ((pointer.0 - start.0) / scale).round() as i64).max(CANVAS_MIN_WIDTH);
+        let height =
+            (origin.height + ((pointer.1 - start.1) / scale).round() as i64).max(CANVAS_MIN_HEIGHT);
+        match self.rect_of(&id) {
+            Some(rect) if (rect.width, rect.height) == (width, height) => return false,
+            Some(_) => {}
+            None => return false,
+        }
+        // One snapshot per resize, taken at the first real change: the whole gesture is one
+        // undo step however many moves it takes (Q9), like a drag.
+        if !self.resize.as_ref().is_some_and(|resize| resize.moved) {
+            self.push_undo();
+            if let Some(resize) = self.resize.as_mut() {
+                resize.moved = true;
+            }
+        }
+        let Some(frame) = self
+            .doc
+            .nodes
+            .iter_mut()
+            .find(|node| node.id() == id.as_str())
+            .and_then(CanvasNode::frame_mut)
+        else {
+            return false;
+        };
+        frame.width = width;
+        frame.height = height;
+        true
+    }
+
+    /// End a resize keeping the previewed size (D12: Esc commits, never reverts — this is the
+    /// one finish the mouse-up, the mouse-up-out and Esc all run). `true` only when the size
+    /// actually changed, which is what logs `card resized {id}`; a press-and-release on the
+    /// handle, or a drag that clamps or returns back to the origin size, pops the snapshot the
+    /// first move took and leaves the board clean, mirroring `finish_drag`. Calling it with no
+    /// resize in progress is a harmless `false`, so a second finish cannot double-log.
+    pub(super) fn finish_resize(&mut self) -> bool {
+        let Some(resize) = self.resize.take() else {
+            return false;
+        };
+        let changed = self.rect_of(&resize.id).is_some_and(|rect| {
+            (rect.width, rect.height) != (resize.origin.width, resize.origin.height)
+        });
+        if !changed
+            && self
+                .undo
+                .last()
+                .is_some_and(|step| step.doc == self.doc && step.selected == self.selected)
+        {
+            self.undo.pop();
+        }
+        changed
+    }
+
+    /// Whether the window point `(x, y)` is on `id`'s resize handle (pan/zoom slice 3): the
+    /// fixed [`CANVAS_RESIZE_HANDLE_PX`] window-pixel square inside the card's bottom-right
+    /// screen corner, computed from the card's screen rect through the view. The handle exists
+    /// only on the already-selected card while no link is pending and no editor is open on that
+    /// card (the panel occludes it), so all three are part of the answer — the selecting press
+    /// itself can never resize. The square is tested in board-local screen pixels, the window
+    /// point made local against the measured surface origin; before the surface is measured
+    /// there is no handle to hit.
+    pub(super) fn resize_handle_hit(&self, id: &str, pointer: (f32, f32)) -> bool {
+        if self.selected.as_deref() != Some(id)
+            || self.link_from.is_some()
+            || self
+                .editing
+                .as_ref()
+                .is_some_and(|edit| edit.id.as_str() == id)
+        {
+            return false;
+        }
+        let Some(rect) = self.rect_of(id) else {
+            return false;
+        };
+        let (origin_x, origin_y, client_w, client_h) = self.client.get();
+        if client_w <= 1.0 || client_h <= 1.0 {
+            return false;
+        }
+        let (left, top) = self.view.to_screen(rect.x as f32, rect.y as f32);
+        let (width, height) = self.view.size(
+            rect.width.max(CANVAS_MIN_WIDTH) as f32,
+            rect.height.max(CANVAS_MIN_HEIGHT) as f32,
+        );
+        let handle = (
+            left + width - CANVAS_RESIZE_HANDLE_PX,
+            top + height - CANVAS_RESIZE_HANDLE_PX,
+            CANVAS_RESIZE_HANDLE_PX,
+            CANVAS_RESIZE_HANDLE_PX,
+        );
+        screen_rect_contains(handle, pointer.0 - origin_x, pointer.1 - origin_y)
     }
 
     /// The user took the camera (pan/zoom slice 2's first gesture, D304's hard obligation):
@@ -3898,6 +4115,296 @@ mod tests {
         assert!(
             !tab.is_dirty() && !tab.can_undo(),
             "the wheel writes nothing"
+        );
+    }
+
+    /// Pan/zoom slice 3 (req_canvas_6): a resize writes the new width/height through every
+    /// frame kind — text, file, link, group (D6) — keeps the top-left fixed, and an unknown
+    /// id or an unknown-kind node is refused outright (no resize is ever armed for it).
+    #[test]
+    fn req_canvas_6_13_a_resize_writes_width_and_height_on_every_frame_kind() {
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"t","type":"text","text":"one","x":0,"y":0,"width":200,"height":90},
+                {"id":"f","type":"file","file":"Welcome.md","x":300,"y":0,"width":200,"height":90},
+                {"id":"l","type":"link","url":"https://example.com","x":600,"y":0,"width":200,"height":90},
+                {"id":"g","type":"group","label":"G","x":900,"y":0,"width":200,"height":90},
+                {"id":"u","type":"mystery","x":1200,"y":0,"width":200,"height":90}
+              ]}"#,
+        );
+        for (id, x, y) in [("t", 0, 0), ("f", 300, 0), ("l", 600, 0), ("g", 900, 0)] {
+            tab.begin_resize(id, (100.0, 100.0));
+            assert!(tab.resize_to((150.0, 130.0)), "node {id} resizes");
+            assert!(tab.finish_resize(), "node {id} actually changed");
+            let rect = tab.rect_of(id).expect("the node has a frame");
+            assert_eq!(
+                (rect.x, rect.y, rect.width, rect.height),
+                (x, y, 250, 120),
+                "node {id}: size follows the pointer, top-left fixed"
+            );
+        }
+        for refused in ["missing", "u"] {
+            tab.begin_resize(refused, (0.0, 0.0));
+            assert!(tab.resize.is_none(), "{refused} arms no resize");
+            assert!(!tab.resize_to((50.0, 50.0)), "{refused} cannot resize");
+            assert!(!tab.finish_resize(), "{refused} finishes as nothing");
+        }
+    }
+
+    /// Pan/zoom slice 3 (req_canvas_6): one completed resize is exactly one undo step,
+    /// however many moves it took, and undo/redo restore the size (Q9).
+    #[test]
+    fn req_canvas_6_14_a_resize_is_one_undo_step_and_undo_restores_the_size() {
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"a","type":"text","text":"one","x":80,"y":80,"width":200,"height":90}
+              ]}"#,
+        );
+        tab.begin_resize("a", (100.0, 100.0));
+        assert!(tab.resize_to((120.0, 110.0)));
+        assert!(tab.resize_to((160.0, 140.0)));
+        assert!(tab.resize_to((200.0, 150.0)));
+        assert_eq!(tab.undo.len(), 1, "the whole resize is one step");
+        assert!(tab.finish_resize());
+        let rect = tab.rect_of("a").expect("card a has a frame");
+        assert_eq!((rect.width, rect.height), (300, 140));
+        assert!(tab.undo(), "undo takes the resize back");
+        let rect = tab.rect_of("a").expect("card a has a frame");
+        assert_eq!((rect.width, rect.height), (200, 90));
+        assert!(tab.redo());
+        let rect = tab.rect_of("a").expect("card a has a frame");
+        assert_eq!((rect.width, rect.height), (300, 140));
+    }
+
+    /// Pan/zoom slice 3 (req_canvas_6): a press on the handle released without moving — or a
+    /// drag that comes back to the origin size — is no step at all and leaves the board clean
+    /// (the `finish_drag` discipline).
+    #[test]
+    fn req_canvas_6_15_an_unchanged_resize_is_not_a_step_and_stays_clean() {
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"a","type":"text","text":"one","x":80,"y":80,"width":200,"height":90}
+              ]}"#,
+        );
+        tab.begin_resize("a", (100.0, 100.0));
+        assert!(!tab.resize_to((100.0, 100.0)), "no movement, no resize");
+        assert!(!tab.finish_resize(), "nothing changed, nothing to log");
+        assert!(
+            !tab.can_undo() && !tab.is_dirty(),
+            "a held handle is not a step"
+        );
+
+        tab.begin_resize("a", (100.0, 100.0));
+        assert!(tab.resize_to((150.0, 120.0)));
+        assert!(tab.resize_to((100.0, 100.0)), "back at the origin size");
+        assert!(!tab.finish_resize(), "net unchanged: no log line");
+        assert!(
+            !tab.can_undo() && !tab.is_dirty(),
+            "out-and-back leaves no step and a clean board"
+        );
+        let rect = tab.rect_of("a").expect("card a has a frame");
+        assert_eq!((rect.width, rect.height), (200, 90));
+    }
+
+    /// Pan/zoom slice 3 (req_canvas_6): dragging the SE corner past the top-left clamps to
+    /// the 24x18 board-pixel minimum (D5) and never to zero or a negative size.
+    #[test]
+    fn req_canvas_6_16_a_resize_clamps_to_the_minimum_size() {
+        assert_eq!(CANVAS_MIN_WIDTH, 24);
+        assert_eq!(CANVAS_MIN_HEIGHT, 18);
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"a","type":"text","text":"one","x":80,"y":80,"width":200,"height":90}
+              ]}"#,
+        );
+        tab.begin_resize("a", (500.0, 500.0));
+        assert!(tab.resize_to((0.0, 0.0)), "the clamp itself is a resize");
+        let rect = tab.rect_of("a").expect("card a has a frame");
+        assert_eq!(
+            (rect.width, rect.height),
+            (CANVAS_MIN_WIDTH, CANVAS_MIN_HEIGHT)
+        );
+        assert_eq!((rect.x, rect.y), (80, 80), "the top-left never moves");
+        assert!(
+            !tab.resize_to((-1000.0, -1000.0)),
+            "already at the minimum: no further change"
+        );
+        assert!(tab.finish_resize());
+        let rect = tab.rect_of("a").expect("card a has a frame");
+        assert!(rect.width > 0 && rect.height > 0, "never zero or negative");
+    }
+
+    /// Pan/zoom slice 3 (req_canvas_6): a resize at double scale writes board pixels — the
+    /// screen distance divides by the zoom captured at the press, like a drag.
+    #[test]
+    fn req_canvas_6_17_a_resize_at_double_scale_uses_board_pixels() {
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"a","type":"text","text":"one","x":80,"y":80,"width":200,"height":90}
+              ]}"#,
+        );
+        tab.view.scale = 2.0;
+        tab.begin_resize("a", (100.0, 100.0));
+        assert!(tab.resize_to((200.0, 140.0)));
+        let rect = tab.rect_of("a").expect("card a has a frame");
+        assert_eq!(
+            (rect.width, rect.height),
+            (250, 110),
+            "+100/+40 screen px at 2x is +50/+20 board px"
+        );
+        assert!(tab.finish_resize());
+    }
+
+    /// Pan/zoom slice 3 (req_canvas_6): moves generalise past text (D6) — a file, link and
+    /// group node each move by the board delta as one undo step (the text case at 100 % is
+    /// pinned byte-for-byte by `req_canvas_6_4`).
+    #[test]
+    fn req_canvas_6_18_a_drag_moves_a_file_link_and_group_node() {
+        for (source, id) in [
+            (
+                r#"{"nodes":[{"id":"f","type":"file","file":"Welcome.md","x":10,"y":20,"width":200,"height":90}]}"#,
+                "f",
+            ),
+            (
+                r#"{"nodes":[{"id":"l","type":"link","url":"https://example.com","x":10,"y":20,"width":200,"height":90}]}"#,
+                "l",
+            ),
+            (
+                r#"{"nodes":[{"id":"g","type":"group","label":"G","x":10,"y":20,"width":200,"height":90}]}"#,
+                "g",
+            ),
+        ] {
+            let mut tab = board(source);
+            tab.begin_drag(id, (10.0, 10.0));
+            assert!(tab.drag_to((60.0, 40.0)), "node {id} moves");
+            let rect = tab.rect_of(id).expect("the node has a frame");
+            assert_eq!((rect.x, rect.y), (60, 50), "node {id} took the board delta");
+            assert_eq!(tab.undo.len(), 1, "node {id}'s move is one step");
+            assert!(tab.finish_drag());
+            assert!(tab.undo());
+            let rect = tab.rect_of(id).expect("the node has a frame");
+            assert_eq!((rect.x, rect.y), (10, 20), "node {id} undo restores it");
+        }
+    }
+
+    /// Pan/zoom slice 3 (req_canvas_6): dragging a group carries every other node whose
+    /// centre was inside the group rect at the press (D6) — left/top edges inclusive, right/
+    /// bottom exclusive — by the same delta, as one undo step for the whole gesture. A nested
+    /// group whose centre is inside is carried; its own contents are not carried recursively
+    /// (the set is taken once, against the dragged group, at the press).
+    #[test]
+    fn req_canvas_6_19_a_group_drag_carries_the_centres_inside_it() {
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"g","type":"group","label":"G","x":100,"y":100,"width":300,"height":200},
+                {"id":"a","type":"text","text":"in","x":150,"y":150,"width":100,"height":80},
+                {"id":"t","type":"text","text":"left edge","x":80,"y":120,"width":40,"height":20},
+                {"id":"ng","type":"group","label":"nested","x":150,"y":180,"width":200,"height":160},
+                {"id":"kid","type":"text","text":"nested only","x":200,"y":290,"width":40,"height":40},
+                {"id":"e","type":"text","text":"right edge","x":350,"y":150,"width":100,"height":80},
+                {"id":"o","type":"text","text":"out","x":410,"y":150,"width":100,"height":80},
+                {"id":"p","type":"text","text":"overlap","x":340,"y":250,"width":200,"height":100}
+              ]}"#,
+        );
+        // Centres at the press: a (200,190) in; t (100,130) on the left edge, in; ng (250,260)
+        // in; kid (220,310) inside ng but below g, out; e (400,190) on the right edge, out;
+        // o (460,190) out; p (440,300) overlaps g but its centre is out.
+        tab.begin_drag("g", (10.0, 10.0));
+        assert!(tab.drag_to((60.0, 40.0)), "the group moves by (+50,+30)");
+        assert!(tab.finish_drag());
+        for (id, x, y) in [
+            ("g", 150, 130),
+            ("a", 200, 180),
+            ("t", 130, 150),
+            ("ng", 200, 210),
+            ("kid", 200, 290),
+            ("e", 350, 150),
+            ("o", 410, 150),
+            ("p", 340, 250),
+        ] {
+            let rect = tab.rect_of(id).expect("the node has a frame");
+            assert_eq!((rect.x, rect.y), (x, y), "node {id} after the group drag");
+        }
+        assert_eq!(tab.undo.len(), 1, "group plus carried cards: one step");
+        assert!(tab.undo());
+        let group = tab.rect_of("g").expect("the group has a frame");
+        let card = tab.rect_of("a").expect("card a has a frame");
+        assert_eq!((group.x, group.y), (100, 100), "undo restores the group");
+        assert_eq!(
+            (card.x, card.y),
+            (150, 150),
+            "undo restores the carried card"
+        );
+    }
+
+    /// Pan/zoom slice 3 (req_canvas_6): resizing a group changes only the group's own size
+    /// (D6's resize half) — contained cards neither move nor resize.
+    #[test]
+    fn req_canvas_6_20_a_group_resize_does_not_move_its_children() {
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"g","type":"group","label":"G","x":100,"y":100,"width":300,"height":200},
+                {"id":"a","type":"text","text":"in","x":150,"y":150,"width":100,"height":80}
+              ]}"#,
+        );
+        tab.begin_resize("g", (10.0, 10.0));
+        assert!(tab.resize_to((110.0, 60.0)));
+        assert!(tab.finish_resize());
+        let group = tab.rect_of("g").expect("the group has a frame");
+        assert_eq!((group.width, group.height), (400, 250));
+        let card = tab.rect_of("a").expect("card a has a frame");
+        assert_eq!(
+            (card.x, card.y, card.width, card.height),
+            (150, 150, 100, 80),
+            "the contained card is untouched by the group resize"
+        );
+    }
+
+    /// Pan/zoom slice 3 (req_canvas_6): the handle hit test — the 14 px window square inside
+    /// the selected card's SE screen corner — only answers for the already-selected card,
+    /// never while a link is pending, and never before the surface is measured.
+    #[test]
+    fn req_canvas_6_21_the_resize_handle_hit_needs_selection_and_no_pending_link() {
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"a","type":"text","text":"one","x":80,"y":80,"width":200,"height":90}
+              ]}"#,
+        );
+        tab.client.set((262.0, 129.0, 756.0, 565.0));
+        tab.view = CanvasViewport {
+            pan_x: 58.0,
+            pan_y: 77.5,
+            scale: 1.0,
+        };
+        // Card a on screen: local (138,157.5) size (200,90); handle window x[586,600)
+        // y[362.5,376.5) after the surface origin is added.
+        assert!(
+            !tab.resize_handle_hit("a", (593.0, 370.0)),
+            "the selecting press can never resize: unselected, no handle"
+        );
+        tab.selected = Some("a".to_string());
+        assert!(
+            tab.resize_handle_hit("a", (593.0, 370.0)),
+            "inside the square"
+        );
+        assert!(
+            !tab.resize_handle_hit("a", (500.0, 300.0)),
+            "on the card but off the handle"
+        );
+        assert!(
+            !tab.resize_handle_hit("a", (600.0, 370.0)),
+            "the square's right edge is out (half-open)"
+        );
+        tab.link_from = Some("a".to_string());
+        assert!(
+            !tab.resize_handle_hit("a", (593.0, 370.0)),
+            "inactive while a link is pending (D6)"
+        );
+        tab.link_from = None;
+        tab.client.set((0.0, 0.0, 0.0, 0.0));
+        assert!(
+            !tab.resize_handle_hit("a", (593.0, 370.0)),
+            "no measured surface, no handle"
         );
     }
 }

@@ -1059,6 +1059,24 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # Plain-wheel pan point: bottom-right of the surface, below the zoomed/panned content
     # bbox (derived bottom edge ~y271 board-local in the slice-2 report).
     "canvas.wheel_empty": (950, 650),
+    # Pan/zoom slice 3 (TODO-MEASURE: derived at build time from the fitted geometry above —
+    # surface origin (262,129), size 756x565, fitted pan (58,77.5) at scale 1.0 — plus one
+    # ctrl+equal step (x1.25 about the client centre (378,282.5) board-local), which makes the
+    # pan (-22,26.25) at scale 1.25. The main session measures each from the named screenshots
+    # (viewport-zoomed/card-selected for the handle, file-dragged for b's handle) before
+    # trusting them. Card a (80,80,200x90) post-zoom: top-left window (340,255), size
+    # (250,112.5), centre (465,312), SE corner (590,368) so its handle centre is (583,361);
+    # after the (100,50) handle drag its centre is (515,336). File b (360,80,200x120)
+    # post-zoom centre (815,330); after its (25,0) drag its SE corner is (965,405), handle
+    # centre (958,398). The group (90,90,320x190) post-zoom sits at window (352,268) size
+    # (400,237.5); (400,300) is inside it and under no card (a has moved to x>=540, b to
+    # x>=715, c starts at y>=455 by then — see the scenario's step order).
+    "canvas.zoomed_card_a": (465, 312),
+    "canvas.card_a_handle": (583, 361),
+    "canvas.card_a_centre_big": (515, 336),
+    "canvas.file_b_centre": (815, 330),
+    "canvas.file_b_handle": (958, 398),
+    "canvas.group_body": (400, 300),
     # Interactive faces (canvas-face): FaceProof.canvas cards. Anchors measured from the first
     # canvas-face run's face-board-open.png glyph bands (task band y 277-288, wiki band
     # 299-308, Welcome word x 380-431; tree rows pitched 30px from the Café row):
@@ -2284,6 +2302,24 @@ SCENARIOS: dict[str, list[str]] = {
         "wheel:@canvas.wheel_empty,2=wheel-pan",
         "key:ctrl+s=canvas-saved-clean",
     ],
+    # Pan/zoom slice 3: at 125 % zoom, a text card's move and SE-handle resize, a file card's
+    # move and resize (D6 generalisation), and a group drag carrying the centres inside it —
+    # all read back from disk by the Rust suite as board pixels. The resize runs BEFORE the
+    # (200,125) card drag, not after as first sketched: dragged first, card a's SE corner
+    # (board (440,270)) would sit under card c (220,240,220x90, painted later), and its handle
+    # press would land on c. Anchors are TODO-MEASURE derivations (see ANCHORS).
+    "canvas-viewport": [
+        "wait:2=viewport-board-open",
+        "key:ctrl+equal=viewport-zoomed",
+        "click:@canvas.zoomed_card_a=card-selected",
+        "drag:@canvas.card_a_handle>@canvas.card_a_handle~100,50=card-resized",
+        "drag:@canvas.card_a_centre_big>@canvas.card_a_centre_big~200,125=card-dragged",
+        "drag:@canvas.file_b_centre>@canvas.file_b_centre~25,0=file-dragged",
+        "drag:@canvas.file_b_handle>@canvas.file_b_handle~50,25=file-resized",
+        "drag:@canvas.group_body>@canvas.group_body~125,50=group-dragged",
+        "key:ctrl+s=viewport-saved",
+        "waitlog:canvas   saved Board.canvas|20=viewport-saved-on-disk",
+    ],
     # Interactive rendered faces: a board whose markdown card's links and task checkbox act
     # from the face itself (no editor opens), a tall card scrolling inside its border, and a
     # fenced rg-chart card. The seed is written here like canvas-file's; the Rust suite asserts
@@ -3073,6 +3109,34 @@ def run_capture_locked(args) -> dict:
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
                 )
+            if args.scenario == "canvas-viewport":
+                # Pan/zoom slice 3: the canvas-file seed plus a group node FIRST in the array
+                # (array order is z-order, so the cards paint over it), wholly inside the
+                # seed's bbox (80,80..560,330) so the fitted view — and every derived anchor —
+                # is the same as canvas-wheel's. Card a's centre is inside the group; b's and
+                # c's centres are not, which is what the group-drag disk assert reads.
+                (work_vault / "Board.canvas").write_text(
+                    '{\n'
+                    '  "nodes": [\n'
+                    '    {"id":"g","type":"group","label":"Viewport group","x":90,"y":90,"width":320,"height":190},\n'
+                    '    {"id":"a","type":"text","text":"First card","x":80,"y":80,"width":200,"height":90},\n'
+                    '    {"id":"b","type":"file","file":"Welcome.md","x":360,"y":80,"width":200,"height":120},\n'
+                    '    {"id":"c","type":"text","text":"Second card","x":220,"y":240,"width":220,"height":90}\n'
+                    '  ],\n'
+                    '  "edges": [\n'
+                    '    {"id":"e1","fromNode":"a","toNode":"c"}\n'
+                    '  ]\n'
+                    '}\n',
+                    encoding="utf-8",
+                )
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[tab]]\npath = "Board.canvas"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
             if args.scenario in ("pdf-form", "pdf-tools", "pdf-edit", "pdf-edit-all",
                                  "pdf-outline-click", "print-pdf", "callouts", "image-editor",
                                  "ocr", "attachment-edit"):
@@ -3683,14 +3747,16 @@ def run_capture_locked(args) -> dict:
                                     f"the {args.scenario} edit was not saved into {rel}")
                             (out / f"saved-{pathlib.Path(rel).name}").write_text(
                                 saved, encoding="utf-8")
-                        if args.scenario in ("canvas-file", "canvas-face", "canvas-wheel"):
+                        if args.scenario in ("canvas-file", "canvas-face", "canvas-wheel", "canvas-viewport"):
                             # Canvas C2 (D292 pattern): keep the board the app actually
                             # wrote, like formatting/properties above; the Rust suite asserts
                             # node a's text is "Rewritten card" (canvas-file) / the checkbox
                             # flip and untouched tall+block texts (canvas-face) / unchanged
-                            # node rects after pan+zoom (canvas-wheel) in this copy.
+                            # node rects after pan+zoom (canvas-wheel) / moved and resized
+                            # rects at 125 % zoom (canvas-viewport) in this copy.
                             board_name = {"canvas-file": "Board.canvas",
-                                          "canvas-wheel": "Board.canvas"}.get(
+                                          "canvas-wheel": "Board.canvas",
+                                          "canvas-viewport": "Board.canvas"}.get(
                                               args.scenario, "FaceProof.canvas")
                             saved = (work_vault / board_name).read_text(encoding="utf-8")
                             (out / f"saved-{board_name}").write_text(saved, encoding="utf-8")

@@ -2780,8 +2780,15 @@ impl RootView {
             }
         })
         .detach();
-        // The editor takes the keyboard from the start, so Ctrl+S and typing work before any click.
-        view.editor().update(cx, |ed, cx| ed.focus(window, cx));
+        // The editor takes the keyboard from the start, so Ctrl+S and typing work before any click —
+        // unless the restored active tab is not a note: then the dormant editor must not hold focus
+        // (it would swallow the contextless canvas chords as character input and leave global keys
+        // dead, `resolved … -> no action`). Mirror `after_tab_change`'s rule: root focus instead.
+        if matches!(view.tab().view, TabView::Note | TabView::Loose) {
+            view.editor().update(cx, |ed, cx| ed.focus(window, cx));
+        } else {
+            view.focus.focus(window, cx);
+        }
         // Drawings finish on a worker thread; this tick moves them into the cards (about 20 times a second
         // while anything is pending, and cheap otherwise).
         cx.spawn(async move |this, cx| {

@@ -1091,6 +1091,25 @@ impl RootView {
         cx.notify();
     }
 
+    /// Finish a resize the way every finisher does (board mouse-up, mouse-up-out and Esc —
+    /// D12 commits the preview): on a real resize, the `card resized {id}` log line and the
+    /// save arming `canvas_changed` does. `finish_resize` takes the gesture, so back-to-back
+    /// finishers (up then up-out, Esc after the release) cannot double-log.
+    pub(super) fn canvas_finish_resize(&mut self, cx: &mut Context<Self>) -> bool {
+        let id = self
+            .canvas
+            .as_ref()
+            .and_then(|state| state.resize.as_ref().map(|resize| resize.id.clone()));
+        let finished = self.canvas.as_mut().is_some_and(CanvasTab::finish_resize);
+        if finished {
+            if let Some(id) = id {
+                self.log.event("canvas", &format!("card resized {id}"));
+            }
+            self.canvas_changed(cx);
+        }
+        finished
+    }
+
     /// Add a free-positioned text card at the next grid slot (item 12). The card is a `text` node
     /// in the board's document; the log line stays `added card {n}`.
     pub(super) fn canvas_add_card(&mut self, cx: &mut Context<Self>) {
@@ -1448,7 +1467,9 @@ impl RootView {
     }
 
     /// One press on a canvas card: commit another card's open editor, select this card, then
-    /// either arm its drag or — on a text card's double-click — open the floating editor. Shared
+    /// either arm its SE-handle resize (an already-selected card's handle press, slice 3, which
+    /// beats both branches below), arm its drag, or — on a text card's double-click — open the
+    /// floating editor. Shared
     /// by the card's own bubble handler and a face's capture handler (spike): a press the face
     /// capture stops never reaches the bubble phase, so the capture handler runs this itself.
     /// The `stop_propagation` first line is the board guard both paths relied on (a double-click
@@ -1484,8 +1505,20 @@ impl RootView {
         }
         let mut open_editor = false;
         if let Some(state) = self.canvas.as_mut() {
+            // The SE resize handle (slice 3), tested before the selection moves: it answers
+            // only for the already-selected card, so the selecting press itself can never
+            // resize, and a handle press beats the double-click editor below and the drag.
+            // Inactive while a link is pending or this card's editor is open (D6; the panel
+            // occludes its own card anyway) — `resize_handle_hit` carries those guards. An
+            // open editor on ANOTHER card was committed above, as for every press.
+            let resize_press = state.resize_handle_hit(press_id, pointer);
             state.selected = Some(press_id.to_string());
-            if ev.click_count == 2 && is_text {
+            if resize_press {
+                // As the double-click branch below: a stale unmoved drag never survives a
+                // press that means something else.
+                state.drag = None;
+                state.begin_resize(press_id, pointer);
+            } else if ev.click_count == 2 && is_text {
                 // The first click armed a drag that never moved (no snapshot was pushed): clear
                 // it and open the editor instead (§2.5).
                 state.drag = None;
@@ -1537,6 +1570,19 @@ impl RootView {
         // Space+left-drag pans from a face too (D4), before any link/checkbox routing: the
         // press belongs to the board, not to what the face painted under it.
         if self.canvas_space_pan_press(ev, window, cx) {
+            return;
+        }
+        // The SE resize handle is painted over the face's corner (slice 3), and this capture
+        // handler runs before the card's bubble press — GPUI dispatch is capture (back-to-
+        // front) then bubble, each gated on its own hitbox, so a handle press on a faced card
+        // reaches here first and a checkbox/link under the corner must not steal it. Delegate
+        // to the one press path, which re-tests the handle after committing any other editor.
+        let handle_press = self
+            .canvas
+            .as_ref()
+            .is_some_and(|state| state.resize_handle_hit(press_id, window_point(ev.position)));
+        if handle_press {
+            self.canvas_card_press(press_id, ev, true, true, window, cx);
             return;
         }
         if ev.click_count != 1 || ev.modifiers.shift || ev.modifiers.control {
@@ -1723,7 +1769,7 @@ impl RootView {
     /// The canvas view: the board's nodes and the edges between them (item 12). C2 draws a `.canvas`
     /// document and edits its text cards (add, move, delete, link, per-tab undo); pan and zoom are
     /// gestures over the slice-1 viewport (middle/space-drag, wheel, `ctrl+=`/`ctrl+-`/`ctrl+0`),
-    /// resizing and the other node kinds' editing are later phases (ticket §17). Saving the board
+    /// and SE-handle resizing of the selected card (slice 3, every frame kind). Saving the board
     /// is the window's (`save_canvas`), because it goes through the session like a note's.
     pub(super) fn canvas_pane(
         &mut self,
@@ -1830,8 +1876,9 @@ impl RootView {
                 if let Some(state) = this.canvas.as_mut() {
                     // A pan in progress owns the move (middle or space segment); a card
                     // drag never runs under one, and vice versa (the presses that start
-                    // each are exclusive, see `canvas_space_pan_press`).
-                    if state.pan_to(pointer) || state.drag_to(pointer) {
+                    // each are exclusive, see `canvas_space_pan_press`). A resize owns the
+                    // move over a drag likewise: the handle press armed it instead of a drag.
+                    if state.pan_to(pointer) || state.resize_to(pointer) || state.drag_to(pointer) {
                         cx.notify();
                     }
                 }
@@ -1845,22 +1892,30 @@ impl RootView {
                         moved_card = state.finish_drag();
                         panned = state.finish_space_pan();
                     }
-                    if moved_card {
+                    // A resize release logs and arms the save inside the finish (shared with
+                    // the up-out and Esc finishers); the three gestures are exclusive here, so
+                    // at most one branch below also runs.
+                    let resized = this.canvas_finish_resize(cx);
+                    if !resized && moved_card {
                         this.log.event("canvas", "card moved");
                         // The move changed the document: save it by the save setting (Q10).
                         this.canvas_changed(cx);
-                    } else if panned {
+                    } else if !resized && panned {
                         // A pan moves no document: log it once and repaint, never save.
                         this.log.event("canvas", "panned");
                         cx.notify();
                     }
                 }),
             )
-            // A space pan released off the board ends the same way (the card drag keeps
-            // its existing board-only finish above).
+            // A space pan (or a resize, slice 3) released off the board ends the same way
+            // (the card drag keeps its existing board-only finish above). The resize finish
+            // is take-idempotent, so an up-out after the up cannot double-log.
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                    if this.canvas_finish_resize(cx) {
+                        return;
+                    }
                     if this
                         .canvas
                         .as_mut()
@@ -2138,6 +2193,8 @@ impl RootView {
                     true,
                     true,
                 ),
+                // Every framed kind drags and resizes now (D6, slice 3); only text opens the
+                // floating editor on a double-click. Unknown nodes never reach here.
                 CanvasNode::File(card) => (
                     card.file
                         .rsplit('/')
@@ -2145,14 +2202,14 @@ impl RootView {
                         .unwrap_or(card.file.as_str())
                         .to_string(),
                     false,
-                    false,
+                    true,
                     false,
                 ),
-                CanvasNode::Link(card) => (card.url.clone(), false, false, false),
+                CanvasNode::Link(card) => (card.url.clone(), false, true, false),
                 CanvasNode::Group(card) => (
                     card.label.clone().unwrap_or_else(|| "Group".to_string()),
                     true,
-                    false,
+                    true,
                     false,
                 ),
                 // Unknown nodes were drawn above.
@@ -2285,6 +2342,31 @@ impl RootView {
             } else {
                 card.child(label)
             };
+            // The SE resize handle (slice 3, D5): a fixed window-pixel square inside the
+            // selected card's bottom-right corner, painted last so it sits over the face.
+            // It carries no press routing of its own — the press is tested in the card's one
+            // `on_mouse_down` (`canvas_card_press`, and the face capture's delegation) — the
+            // inert `on_mouse_down` only names it for the control inventory
+            // (`scripts/inventory_controls.py` reads an id plus a press handler; an empty
+            // handler stops nothing, so the press still bubbles to the card's test). Absent
+            // while a link is pending (D6: inactive then), and on an unselected card there
+            // is no handle to paint.
+            if chosen && !linking {
+                card = card.child(
+                    div()
+                        .id(("canvas-card-resize", index))
+                        .absolute()
+                        .right_0()
+                        .bottom_0()
+                        .w(px(CANVAS_RESIZE_HANDLE_PX))
+                        .h(px(CANVAS_RESIZE_HANDLE_PX))
+                        .border_2()
+                        .border_color(rgb(p.accent))
+                        .bg(rgb(p.surface))
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, _, _| {}),
+                );
+            }
             board = board.child(card);
         }
         // The floating card editor (§2.5): a panel anchored on its card's current rect

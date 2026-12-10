@@ -643,6 +643,17 @@ impl Render for RootView {
                         _ => {}
                     }
                 }
+                // Esc during a canvas resize ends it keeping the previewed size (D12: Esc
+                // commits, never reverts) — the same finish the mouse-up runs, log line and
+                // save arming included, via the shared `canvas_finish_resize`. A resize and
+                // a pan are never armed together, so this and the pan Esc below cannot both
+                // fire on one press.
+                if k.key.as_str() == "escape"
+                    && !(m.control || m.platform || m.alt)
+                    && this.canvas_finish_resize(cx)
+                {
+                    cx.notify();
+                }
                 // Esc during a canvas pan ends the pan keeping the panned view (D12:
                 // Esc commits a preview, never reverts it) — the same finish the
                 // mouse-up runs, log line included. It runs after the menu dismissal at

@@ -103,6 +103,10 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "files-pane-handle": ("panes-resize", "started a files pane drag"),
     "sidebar-pane-handle": ("panes-resize", "started an outline pane drag"),
     "canvas-card": ("canvas", "canvas   card moved"),
+    # Pan/zoom slice 3: the selected card's SE resize handle. Its press is tested in the card's
+    # own handler (no routing handler of its own); the scenario drags it on a text card and on
+    # a file card, and the suite asserts each `card resized {id}` line.
+    "canvas-card-resize": ("canvas-viewport", "canvas   card resized"),
     # --- settings ---------------------------------------------------------------------------
     "settings-close": ("settings", "settings closed"),
     "settings-scrim": ("settings", "settings closed by the scrim"),

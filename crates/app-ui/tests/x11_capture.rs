@@ -34,6 +34,7 @@ const SCENARIOS: &[&str] = &[
     "canvas",
     "canvas-face",
     "canvas-file",
+    "canvas-viewport",
     "canvas-wheel",
     "conflict",
     "context-actions",
@@ -3418,6 +3419,89 @@ fn canvas_pan_and_zoom_leave_the_document_unchanged() {
         saved.contains("\"First card\"") && saved.contains("\"Second card\""),
         "pan/zoom must not rewrite card texts: {saved:?}"
     );
+}
+
+/// Pan/zoom slice 3: at 125 % zoom (one ctrl+equal, `canvas   zoom 125%`), the selected
+/// text card's SE handle resizes it and a centre drag moves it, the file card moves and
+/// resizes the same way (D6 generalisation), and a group drag carries card `a` — whose centre
+/// is inside the group — while `b` and `c` (centres outside) stay. Every gesture's screen
+/// distance divides by 1.25 into board pixels, read back from the saved copy: `a` x340 y220
+/// (its +200/+125 screen drag, then the group carry's +100/+40) w280 h130 (the +100/+50
+/// handle drag), `b` x380 (its +25 screen
+/// drag) w240 h140 (its +50/+25 handle drag), `c` untouched, `g` moved by its (+125,+50)
+/// screen drag. The resize runs before the card drag in the scenario: dragged first, `a`'s SE
+/// corner would sit under `c`. Anchors are TODO-MEASURE derivations in the harness; measure
+/// from this run's `card-selected.png` (the handle) before trusting a miss.
+#[test]
+fn canvas_zoomed_drag_and_resize_write_board_pixels() {
+    let _turn = take_turn();
+    let out = out_dir().with_file_name("x11-screenshots-canvas-viewport");
+    run_scenario(
+        "canvas-viewport",
+        &[
+            "canvas   opened the board Board.canvas",
+            "canvas   zoom 125%",
+            "canvas   card moved",
+            "canvas   card resized a",
+            "canvas   card resized b",
+            "canvas   saved Board.canvas",
+        ],
+        &[
+            "viewport-board-open.png",
+            "viewport-zoomed.png",
+            "card-selected.png",
+            "card-resized.png",
+            "card-dragged.png",
+            "file-dragged.png",
+            "file-resized.png",
+            "group-dragged.png",
+        ],
+    );
+    // Disk: the spacing-tolerant string scan the canvas-wheel test uses (the copy is the
+    // app's pretty writer here — the board went dirty and ctrl+s wrote it — but the scan
+    // tolerates the compact seed spacing either way).
+    let saved = std::fs::read_to_string(out.join("saved-Board.canvas"))
+        .expect("the harness must copy out the saved Board.canvas");
+    let field = |id: &str, key: &str| -> i64 {
+        let at = saved
+            .find(&format!("\"id\":\"{id}\""))
+            .or_else(|| saved.find(&format!("\"id\": \"{id}\"")))
+            .unwrap_or_else(|| panic!("node {id} must be in the saved Board.canvas"));
+        let segment = &saved[at..];
+        let segment = &segment[..segment[1..]
+            .find("\"id\":")
+            .map_or(segment.len(), |e| e + 1)];
+        let needle = format!("\"{key}\":");
+        let at = segment
+            .find(&needle)
+            .unwrap_or_else(|| panic!("node {id} must carry a {key} field"));
+        let rest = segment[at + needle.len()..].trim_start();
+        let negative = rest.starts_with('-');
+        let digits: String = rest
+            .trim_start_matches('-')
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        let magnitude: i64 = digits.parse().expect("a numeric field value");
+        if negative { -magnitude } else { magnitude }
+    };
+    for (id, x, y, w, h) in [
+        ("a", 340, 220, 280, 130),
+        ("b", 380, 80, 240, 140),
+        ("c", 220, 240, 220, 90),
+        ("g", 190, 130, 320, 190),
+    ] {
+        assert_eq!(
+            (
+                field(id, "x"),
+                field(id, "y"),
+                field(id, "width"),
+                field(id, "height")
+            ),
+            (x, y, w, h),
+            "the zoomed drag/resize must write node {id}'s rect in board pixels: {saved:?}"
+        );
+    }
 }
 
 /// Interactive rendered faces: the markdown card's task checkbox flips through the face
