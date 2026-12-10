@@ -452,6 +452,11 @@ impl RootView {
 
     /// The reason a leaf is greyed in `view`, or `None` when it applies (MENU-2 item 6).
     pub(super) fn menu_leaf_reason_for(view: TabView, id: &str) -> Option<&'static str> {
+        // Print is the one row that belongs to two surfaces (MENU-2 item 2): a note and a PDF.
+        if id == "menu.print" {
+            return (!matches!(view, TabView::Note | TabView::Pdf))
+                .then_some("menu.reason.no_printable");
+        }
         let kind = Self::menu_leaf_surface(id)?;
         if view == kind {
             return None;

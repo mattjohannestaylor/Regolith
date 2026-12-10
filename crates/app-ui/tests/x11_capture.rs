@@ -84,6 +84,7 @@ const SCENARIOS: &[&str] = &[
     "pdf-outline-click",
     "pdf-tools",
     "print",
+    "print-pdf",
     "properties",
     "properties-card",
     "reading-mode",
@@ -1936,6 +1937,57 @@ fn a_print_dialog_writes_a_pdf_through_the_xdg_portal() {
     let bytes = std::fs::read(&pdfs[0]).expect("read the written PDF");
     assert!(bytes.starts_with(b"%PDF-"), "the written file is not a PDF");
     assert!(bytes.len() > 2000, "the written PDF is suspiciously small");
+}
+
+/// MENU-2 item 2 (owner): Print on a PDF tab writes that PDF's own bytes through the same folder
+/// flow as a note. The assertion is byte equality with the vault file, which is what "the current
+/// bytes" means; highlights live in a sidecar and are not part of it (D14).
+#[test]
+fn print_on_a_pdf_tab_writes_the_pdf_itself() {
+    let _turn = take_turn();
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let _pdfium =
+        std::env::var("REGOLITH_PDFIUM").expect("set REGOLITH_PDFIUM to libpdfium.so for this test");
+    let out = out_dir().with_file_name("x11-screenshots-print-pdf");
+    let dest = out.join("print-dest");
+    ensure_batch();
+    for name in ["file-print-pdf.png", "printed-pdf.png"] {
+        let path = out.join(name);
+        assert!(
+            path.is_file(),
+            "the print-pdf flow was not captured: {}",
+            path.display()
+        );
+    }
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    assert!(
+        logs.iter().any(|log| log.contains("print    wrote ")),
+        "the app did not log that it wrote the PDF. Log: {logs:?}"
+    );
+    let written = dest.join("pages.pdf");
+    let bytes = std::fs::read(&written).unwrap_or_else(|error| {
+        panic!(
+            "the PDF was not written to {}: {error}",
+            written.display()
+        )
+    });
+    let source = std::fs::read(root.join("test-vault/attachments/pages.pdf"))
+        .expect("read the source PDF");
+    assert_eq!(
+        bytes, source,
+        "print on a PDF tab must write the file's own bytes"
+    );
 }
 
 /// D164/D161/D163: drive a native diagram tab with real keys and clicks, keep its screenshot and

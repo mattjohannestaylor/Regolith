@@ -1802,6 +1802,18 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@portal.select=select-folder",
         "waitlog:print    wrote |30=printed",
     ],
+    # MENU-2 item 2: Print on a PDF tab writes the PDF's own bytes through the same folder flow.
+    "print-pdf": [
+        "click:@menu.file=file-menu-print-pdf",
+        "click:@menurow.file.print=file-print-pdf",
+        "waitwin:portal-dialog|30",
+        "click:@portal.home=home-pdf",
+        "key:ctrl+l=location-pdf",
+        "type:{dest}/=destination-typed-pdf",
+        "key:Return=navigate-pdf",
+        "click:@portal.select=select-folder-pdf",
+        "waitlog:print    wrote |30=printed-pdf",
+    ],
     # D139: a note's ctrl-c must reach the editor, not the PDF action. xdotool's key syntax uses
     # `+` between modifiers; `ctrl-shift+z` is the redo binding in editor-engine.
     # The dedicated settings page, reached with ctrl-alt-s (item 6).
@@ -2582,7 +2594,7 @@ def run_capture_locked(args) -> dict:
                "actions": [], "shots": [], "started": time.monotonic()}
     TMP_ROOT.mkdir(parents=True, exist_ok=True)
     dest = pathlib.Path(args.dest).resolve() if args.dest else TMP_ROOT / "print-dest"
-    if args.scenario in ("print", "vault-portal", "theme-portal", "picker-portal"):
+    if args.scenario in ("print", "print-pdf", "vault-portal", "theme-portal", "picker-portal"):
         # Printing and the file/folder rows open a chooser; only the D-Bus portals can show one headlessly.
         args.portal = True
         dest.mkdir(parents=True, exist_ok=True)
@@ -2805,8 +2817,8 @@ def run_capture_locked(args) -> dict:
                     encoding="utf-8",
                 )
             if args.scenario in ("pdf-form", "pdf-tools", "pdf-edit", "pdf-edit-all",
-                                 "pdf-outline-click", "callouts", "image-editor", "ocr",
-                                 "attachment-edit"):
+                                 "pdf-outline-click", "print-pdf", "callouts", "image-editor",
+                                 "ocr", "attachment-edit"):
                 # Seed a saved tab so the PDF/note opens without a pointer; selections = "0:0" puts the
                 # caret on the first line. Only the PDF scenarios open a PDF: REGOLITH_PDFIUM may be set for
                 # the whole test process, and every other scenario must still start on a note.
@@ -2817,7 +2829,7 @@ def run_capture_locked(args) -> dict:
                     (work_vault / "attachments").mkdir(exist_ok=True)
                     shutil.copyfile(source, work_vault / "attachments" / "form.pdf")
                     path = "attachments/form.pdf"
-                elif args.scenario in ("pdf-tools", "pdf-edit", "pdf-edit-all"):
+                elif args.scenario in ("pdf-tools", "pdf-edit", "pdf-edit-all", "print-pdf"):
                     path = "attachments/pages.pdf"
                 elif args.scenario == "pdf-outline-click":
                     source = ROOT / "fixtures/pdf-corpus/bookmarks.pdf"

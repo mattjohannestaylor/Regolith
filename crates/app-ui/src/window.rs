@@ -3378,7 +3378,14 @@ impl RootView {
     /// (REQ-CMD-6, D126). The krilla writer is chosen by `bundled::print_writer` with the minimal writer
     /// as fallback. Nothing is written until the folder is chosen.
     fn print_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // MENU-2 item 2 (owner): a PDF prints its own bytes through the same folder flow.
+        if self.tab().view == TabView::Pdf {
+            self.print_pdf(window, cx);
+            return;
+        }
         if self.tab().view != TabView::Note {
+            self.log
+                .event("print", "nothing to print: the tab is not a note or a PDF");
             return;
         }
         let text = self.editor().read(cx).text().to_string();
@@ -3423,6 +3430,65 @@ impl RootView {
                 let outcome = print_document(&items, &options, writer.as_ref())
                     .map_err(|e| format!("{e:?}"))
                     .and_then(|result| FileSink { dir }.deliver(&result.bytes, &title));
+                match outcome {
+                    Ok(path) => {
+                        this.log
+                            .event("print", &format!("wrote {}", path.display()));
+                        this.status =
+                            this.msgf("print.saved", &[("path", &path.display().to_string())]);
+                    }
+                    Err(reason) => {
+                        this.log.event("print", &format!("failed: {reason}"));
+                        this.status = this.msgf("print.failed", &[("reason", &reason)]);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Print on a PDF tab (MENU-2 item 2, owner): the file's own bytes go through the same folder
+    /// flow as a note, so the copy is byte-for-byte the document that is open. Highlights live in a
+    /// sidecar, not in the PDF (D14), so they are not part of what is written.
+    fn print_pdf(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.pdf.as_ref().map(|pane| pane.path.clone()) else {
+            return;
+        };
+        let title = path.stem().to_string();
+        let bytes = match self.with_session(|s| s.read_file(&path)) {
+            Some(Ok(file)) => file.bytes,
+            Some(Err(error)) => {
+                let reason = format!("{error:?}");
+                self.log.event("print", &format!("failed: {reason}"));
+                self.status = self.msgf("print.failed", &[("reason", &reason)]);
+                cx.notify();
+                return;
+            }
+            None => {
+                let reason = "no vault is open".to_string();
+                self.log.event("print", &format!("failed: {reason}"));
+                self.status = self.msgf("print.failed", &[("reason", &reason)]);
+                cx.notify();
+                return;
+            }
+        };
+        let prompt = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(self.msg("print.prompt").into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = prompt.await else {
+                return;
+            };
+            let Some(dir) = paths.into_iter().next() else {
+                return;
+            };
+            this.update_in(cx, move |this, _window, cx| {
+                let outcome = FileSink { dir }.deliver(&bytes, &title);
                 match outcome {
                     Ok(path) => {
                         this.log
@@ -7068,6 +7134,17 @@ mod command_registry_tests {
         }
         // Every other row applies everywhere: a parent or an opener must never grey by accident.
         for id in rows {
+            if id == "menu.print" {
+                // The one row with two surfaces (MENU-2 item 2): note and PDF.
+                for view in surfaces {
+                    assert_eq!(
+                        RootView::menu_leaf_reason_for(view, id).is_some(),
+                        !matches!(view, TabView::Note | TabView::Pdf),
+                        "{id} on {view:?}"
+                    );
+                }
+                continue;
+            }
             if RootView::menu_leaf_surface(id).is_none() {
                 for view in surfaces {
                     assert_eq!(

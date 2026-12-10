@@ -123,6 +123,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ),
     ("menu.reason.no_drawio", "Open a draw.io drawing first"),
     ("menu.reason.no_canvas", "Open a canvas first"),
+    ("menu.reason.no_printable", "Open a note or a PDF first"),
     ("context.jump", "Jump to this heading"),
     ("context.open_note_tab", "Open note in a new tab"),
     (
