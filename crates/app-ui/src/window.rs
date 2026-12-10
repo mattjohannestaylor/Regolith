@@ -2555,6 +2555,19 @@ impl RootView {
         .unwrap_or_default()
     }
 
+    /// Which diagram editor a vault file opens in, by extension (MENU-2 item 1). Case-insensitive,
+    /// because a drawing renamed to `.DRAWIO` must still open as a drawing.
+    fn diagram_doc_for_path(path: &VaultPath) -> Option<DiagramDoc> {
+        let lower = path.as_str().to_ascii_lowercase();
+        if lower.ends_with(".excalidraw") {
+            Some(DiagramDoc::Excalidraw)
+        } else if lower.ends_with(".drawio") {
+            Some(DiagramDoc::Drawio)
+        } else {
+            None
+        }
+    }
+
     /// Opens a non-note file in its own attachment tab (item 4). PDFs have their own viewer; the remaining files
     /// are shown here. Images are decoded and drawn; other types offer an open-in-external-app affordance.
     fn open_attachment(&mut self, path: &VaultPath, window: &mut Window, cx: &mut Context<Self>) {
@@ -2562,29 +2575,31 @@ impl RootView {
             self.open_pdf(path, cx);
             return;
         }
-        // D161/D179: a saved scene is an editable diagram tab, not a generic attachment.
-        if path.as_str().to_ascii_lowercase().ends_with(".excalidraw") {
+        // D161/D179, MENU-2 item 1: a saved scene or drawing is an editable diagram tab, not a
+        // generic attachment. `.drawio` used to fall through to the preview, so a drawing opened
+        // from the tree showed its XML instead of the drawing.
+        if let Some(kind) = Self::diagram_doc_for_path(path) {
+            let what = match kind {
+                DiagramDoc::Drawio => "drawing",
+                _ => "scene",
+            };
             match self.with_session(|session| session.read_file(path)) {
                 Some(Ok(file)) => match String::from_utf8(file.bytes) {
                     Ok(source) => {
                         self.log
-                            .event("diagram", "opened a saved scene from the vault");
-                        self.open_diagram_tab(
-                            DiagramDoc::Excalidraw,
-                            source,
-                            Some(path.clone()),
-                            window,
-                            cx,
-                        );
+                            .event("diagram", &format!("opened a saved {what} from the vault"));
+                        self.open_diagram_tab(kind, source, Some(path.clone()), window, cx);
                     }
                     Err(error) => self
                         .log
-                        .event("diagram", &format!("the scene is not UTF-8 text: {error}")),
+                        .event("diagram", &format!("the {what} is not UTF-8 text: {error}")),
                 },
                 Some(Err(error)) => self
                     .log
-                    .event("diagram", &format!("could not read the scene: {error:?}")),
-                None => self.log.event("diagram", "no vault is open for the scene"),
+                    .event("diagram", &format!("could not read the {what}: {error:?}")),
+                None => self
+                    .log
+                    .event("diagram", &format!("no vault is open for the {what}")),
             }
             return;
         }
@@ -7155,6 +7170,33 @@ mod command_registry_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod open_route_tests {
+    use super::*;
+
+    /// MENU-2 item 1: `.drawio` opens as a drawing from the tree, not as a generic attachment. The
+    /// rule is by extension and ignores case; notes, PDFs and images keep their own routes.
+    #[test]
+    fn drawio_and_excalidraw_route_to_their_diagram_editors() {
+        let path = |s: &str| VaultPath::new(s).expect("a vault path");
+        assert_eq!(
+            RootView::diagram_doc_for_path(&path("a/b.drawio")),
+            Some(DiagramDoc::Drawio)
+        );
+        assert_eq!(
+            RootView::diagram_doc_for_path(&path("A/B.DRAWIO")),
+            Some(DiagramDoc::Drawio)
+        );
+        assert_eq!(
+            RootView::diagram_doc_for_path(&path("scene.excalidraw")),
+            Some(DiagramDoc::Excalidraw)
+        );
+        assert_eq!(RootView::diagram_doc_for_path(&path("note.md")), None);
+        assert_eq!(RootView::diagram_doc_for_path(&path("a/pages.pdf")), None);
+        assert_eq!(RootView::diagram_doc_for_path(&path("img.png")), None);
     }
 }
 
