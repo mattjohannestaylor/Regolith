@@ -63,8 +63,12 @@ collapsed panes are saved per window, so they survive a restart (D277).
 ## Editing
 Notes open in live preview: plain markdown on the left and its rendered form in place. The
 formatting bar offers bold, italic, strikethrough, code, links, headings, lists, task, quote,
-callout, code block and divider; each applies to the selection and can be undone. Autosave runs on
-the interval set in Settings (default 2 seconds). Renaming is available from the Note menu and from
+callout, code block and divider; each applies to the selection and can be undone. The top row has
+three save controls: **Save** writes at once; **Autosave** (on by default) writes after the interval
+chosen in Settings (default 2 seconds) once the keyboard rests; **Instant save** writes one second
+after the last change whatever Settings says. The two switches are mutually exclusive, and with both
+off nothing is written on a timer — leaving a tab or closing the window still writes a dirty note,
+as it always did. Renaming is available from the Note menu and from
 the Outline's right-click menu, and from `F2` (function keys are not captured reliably on every
 window system). Local file links open normally; web and email links are disabled in offline mode
 and never launch a browser or mail client (D184).
