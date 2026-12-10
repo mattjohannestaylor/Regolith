@@ -564,11 +564,11 @@ pub fn verify_output(svg: &str) -> Result<(), String> {
     let mut uses = 0usize;
     for t in Tokenizer::new(svg, Mode::Xml) {
         match t {
-            Token::Text(text) => {
-                if open.is_empty() && !text.trim().is_empty() {
-                    return Err("text outside the root".into());
-                }
-            }
+            Token::Text(text) => match open.last() {
+                None if text.trim().is_empty() => {}
+                Some(top) if TEXT_ELEMENTS.contains(&top.as_str()) => {}
+                _ => return Err("text outside a text element".into()),
+            },
             Token::Start {
                 name,
                 attrs,
@@ -891,6 +891,10 @@ mod tests {
             "<svg><g></svg>",
             "<svg/><svg/>",
             "<svg><rect class=\"a\"/></svg>",
+            // D295: text nodes are never written by the sanitizer; the verifier must
+            // reject them (parity with the HTML verifier, md-deep hunk 10).
+            "<svg><g>text</g></svg>",
+            "<svg>text</svg>",
             "text<svg/>",
         ] {
             assert!(verify_output(bad).is_err(), "{bad}");

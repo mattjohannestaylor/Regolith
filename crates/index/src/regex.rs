@@ -71,6 +71,8 @@ pub(crate) struct Regex {
 struct Parser {
     chars: Vec<char>,
     pos: usize,
+    /// Group nesting depth, so a pattern of nothing but `(` cannot overflow the stack.
+    depth: usize,
 }
 
 impl Parser {
@@ -203,13 +205,18 @@ impl Parser {
         self.pos += 1;
         match c {
             '(' => {
+                if self.depth >= 128 {
+                    return Err("the pattern is nested too deeply".to_string());
+                }
                 if self.eat('?') && !self.eat(':') {
                     return Err("unsupported group syntax".to_string());
                 }
+                self.depth += 1;
                 let inner = self.alt()?;
                 if !self.eat(')') {
                     return Err("missing closing parenthesis".to_string());
                 }
+                self.depth -= 1;
                 Ok(inner)
             }
             ')' => Err("unmatched closing parenthesis".to_string()),
@@ -325,6 +332,7 @@ impl Regex {
         let mut parser = Parser {
             chars: body.chars().collect(),
             pos: 0,
+            depth: 0,
         };
         let root = parser.alt()?;
         if parser.pos != parser.chars.len() {
@@ -517,6 +525,10 @@ mod tests {
         for bad in ["(", ")", "[a", "*a", "a{3,1}", "\\"] {
             assert!(Regex::new(bad).is_err(), "{bad}");
         }
+        assert!(
+            Regex::new(&"(".repeat(500)).is_err(),
+            "deep nesting is an error"
+        );
     }
 
     #[test]

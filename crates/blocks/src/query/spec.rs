@@ -677,7 +677,16 @@ fn parse_where(v: &Yaml, kind: RowKind) -> Result<Vec<Cond>, BlockError> {
             "and" => Cond::And(where_list(&e.value, kind)?),
             "or" => Cond::Or(where_list(&e.value, kind)?),
             "not" => match &e.value.value {
-                YamlValue::Map(_) => Cond::Not(Box::new(Cond::And(parse_where(&e.value, kind)?))),
+                YamlValue::Map(_) => {
+                    let conds = parse_where(&e.value, kind)?;
+                    if conds.is_empty() {
+                        return Err(BlockError::at(
+                            &e.value,
+                            "`not:` needs a condition, such as `not: { tags: draft }`",
+                        ));
+                    }
+                    Cond::Not(Box::new(Cond::And(conds)))
+                }
                 YamlValue::Seq(_) => Cond::Not(Box::new(Cond::And(where_list(&e.value, kind)?))),
                 _ => {
                     return Err(BlockError::at(
@@ -708,7 +717,14 @@ fn where_list(v: &Yaml, kind: RowKind) -> Result<Vec<Cond>, BlockError> {
     }
     let mut out = Vec::new();
     for it in items {
-        out.push(Cond::And(parse_where(it, kind)?));
+        let conds = parse_where(it, kind)?;
+        if conds.is_empty() {
+            return Err(BlockError::at(
+                it,
+                "a condition is empty; name a field, such as `status: open`",
+            ));
+        }
+        out.push(Cond::And(conds));
     }
     Ok(out)
 }
@@ -1408,6 +1424,17 @@ mod tests {
             err("from: notes\nwhere:\n  or: []\n")
                 .message
                 .contains("empty")
+        );
+        assert!(
+            err("from: notes\nwhere:\n  or:\n    - {}\n    - name: a\n")
+                .message
+                .contains("a condition is empty"),
+            "an empty condition must not turn `or:` into match-everything"
+        );
+        assert!(
+            err("from: notes\nwhere:\n  not: {}\n")
+                .message
+                .contains("`not:` needs a condition")
         );
         assert!(
             err("from: notes\nwhere:\n  not: true\n")

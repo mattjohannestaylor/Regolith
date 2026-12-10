@@ -341,8 +341,12 @@ fn keep_char(c: char) -> bool {
 
 fn decode_one(s: &str) -> Option<(char, usize)> {
     let body = s.strip_prefix('&')?;
-    let end = body.find(';')?;
-    if end == 0 || end > 10 {
+    // Only the first 11 bytes can hold a name of at most 10 characters; searching the whole
+    // rest for `;` would make a text of nothing but `&` quadratic.
+    let end = body.as_bytes()[..body.len().min(11)]
+        .iter()
+        .position(|&b| b == b';')?;
+    if end == 0 {
         return None;
     }
     let name = &body[..end];
@@ -445,6 +449,11 @@ mod tests {
         assert_eq!(
             decode_entities("a&lt;b&#65;&#x42;&colon;&bogus;&amp"),
             "a<bAB:&bogus;&amp"
+        );
+        assert_eq!(decode_entities(&"&".repeat(10_000)).len(), 10_000);
+        assert_eq!(
+            decode_entities("&verylongentityname;"),
+            "&verylongentityname;"
         );
         assert_eq!(decode_entities("&#0;&#1;x"), "x");
         assert_eq!(decode_entities("&#xD800;"), "&#xD800;");

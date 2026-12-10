@@ -6,6 +6,15 @@ search this file for `Decision D`.
 
 ## Unreleased
 
+- Decision D295 (agent, 2026-12-10; deep md audit): **index rebuild forgets the last file's links, regex search runs on fuel, entity decoding is no longer quadratic, and an empty query combinator is a parse error.**
+  - **Index rebuild (`crates/index/src/engine.rs`).** `rebuild` clears link candidates before relinking, so removing the last file for a path no longer leaves its links behind.
+  - **Regex fuel + depth (`crates/index/src/regex.rs`, `engine.rs`).** `search_exact` runs the matcher on its existing fuel budget (`MATCH_STEPS`), so a catastrophic pattern stops instead of hanging; group nesting past 128 is a compile error (the sister copy in editor-core got the same cap in D292; its fuel gap remains editor-deep decision D5, open). Integration fix recorded: the delivered catastrophic-pattern test used a pure-`a` line that `(a+)+$` matches outright; the line now ends in `!`, the genuinely backtracking case, and passes in 0.00 s on fuel.
+  - **Entity decode (`crates/blocks/src/sanitize/markup.rs`).** Decoding no longer rescans from the start per entity (was O(n²)).
+  - **Query combinators (`crates/blocks/src/query/spec.rs`).** An empty condition inside `and`/`or`/`not` (`where: {or: [{}]}`) is a parse error instead of silently matching everything. Top-level `where: {}` still yields an empty filter — owner md decision 4 (document vs guard) is untouched and open.
+  - **Chart dates (`crates/blocks/src/chart.rs`).** Tick formatting saturates instead of overflowing on absurd years (`1e308` formats as a long year; a visible-range clamp would be a follow-up if wanted).
+  - **Verifier parity (`crates/blocks/src/sanitize/html.rs`, `svg.rs`).** The verifiers reject what the sanitizers never write (the SVG verifier's catch-all accepted bare text nodes). Integration addition: `<svg><g>text</g></svg>` and `<svg>text</svg>` added to the SVG bad-input list, which the old verifier accepted.
+  - **Evidence.** `Logs/20261210-065553/` + `065641/` + `065656/`: clippy clean on blocks/index; blocks+index+tasks 274 passed in the combined run with the single failure being the delivered test's wrong premise above, then index `--no-fail-fast` 63 passed REAL failures 0 after the premise fix; neighbours md-syntax acceptance 26 and editor-core 32+10 passed; `check_duplicates.py` 0 duplicates (the two regex copies watched), `check_arch.py` ok; fmt clean. Owner md decisions 1–9 (`PROGRESS.md`) are none coded here; item 4 explicitly still open.
+
 - Decision D294 (agent, 2026-12-10; deep vault audit): **the vault index no longer walks out through linked folders, a folder rename reloads notes edited inside it, merges refuse lossy text over diverged bytes, and history/recent/exclude writes are synced like note saves are.**
   - **Index walk.** `FsSource` indexing does not follow symlinked directories (`crates/workspace/src/session.rs`), mirroring the existing vault walk. Owner decision D5 (final-component symlink policy for vault operations) is unchanged and still open.
   - **Strict-UTF-8 merge.** The session merge refuses lossy text instead of merging mojibake over diverged bytes.

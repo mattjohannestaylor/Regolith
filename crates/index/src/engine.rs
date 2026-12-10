@@ -11,8 +11,8 @@ use regolith_markdown_vault_core::{
 
 use crate::contract::{
     Backlink, BlockIdRow, Change, Field, Filter, HeadingRow, Index, IndexError, IndexOptions,
-    IndexSource, LinkRow, Mention, NoteInfo, PropertyRow, Query, SearchHit, SearchOptions, Snippet,
-    SwitchField, SwitchHit, TagCount, TaskRow, UpdateReport,
+    IndexSource, LinkRow, MATCH_STEPS, Mention, NoteInfo, PropertyRow, Query, SearchHit,
+    SearchOptions, Snippet, SwitchField, SwitchHit, TagCount, TaskRow, UpdateReport,
 };
 use crate::fuzzy::{bounded_distance, max_edits, subsequence_score};
 use crate::persist::{self, Stored, StoredDoc};
@@ -859,6 +859,10 @@ impl Index for IndexImpl {
         self.total_len = [0; FIELD_COUNT];
         self.rows.clear();
         self.incoming.clear();
+        // Do not keep the old candidate names/candidates: they are rebuilt from the new docs,
+        // and stale ids must not be there for `relink_one` if a reconcile stops halfway.
+        self.cands.clear();
+        self.keys.clear();
         self.reconcile()
     }
 
@@ -996,6 +1000,9 @@ impl Index for IndexImpl {
                     for line in doc.text.split_inclusive('\n') {
                         let body = line.trim_end_matches(['\n', '\r']);
                         if body.chars().count() <= MAX_REGEX_LINE {
+                            // A pattern such as `(a+)+$` backtracks without bound; the
+                            // step budget stops it on this line instead of hanging.
+                            re.set_fuel(MATCH_STEPS);
                             for r in re.find_all(body) {
                                 all.push(offset + r.start..offset + r.end);
                             }

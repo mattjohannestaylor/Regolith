@@ -568,7 +568,8 @@ fn decimals_for(step: f64) -> usize {
 
 /// Days since 1970-01-01 as `YYYY-MM-DD` (proleptic Gregorian).
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
+    // A tick can be a huge finite value saturated to i64::MAX by `as`; do not overflow here.
+    let z = z.saturating_add(719_468);
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
     let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
@@ -1347,5 +1348,6 @@ mod tests {
         assert_eq!(format_tick(0.5, 0.1, NumberFormat::Number), "0.5");
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(19_782), (2024, 2, 29));
+        assert!(!format_tick(1e308, 1e307, NumberFormat::Date).is_empty());
     }
 }

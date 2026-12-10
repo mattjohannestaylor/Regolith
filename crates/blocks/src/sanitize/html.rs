@@ -465,6 +465,14 @@ pub fn verify_output(html: &str) -> Result<(), String> {
                         "lang" => valid_lang(v),
                         "id" => valid_id(v),
                         "dir" => matches!(v.as_str(), "ltr" | "rtl" | "auto"),
+                        "title" => v.len() <= 1000,
+                        "colspan" => int_in(v, 1, 1000).as_deref() == Some(v.as_str()),
+                        "rowspan" => int_in(v, 1, 1000).as_deref() == Some(v.as_str()),
+                        "scope" => matches!(v.as_str(), "col" | "row" | "colgroup" | "rowgroup"),
+                        "start" => int_in(v, -100_000, 100_000).as_deref() == Some(v.as_str()),
+                        "reversed" | "open" => v.is_empty(),
+                        "alt" => v.len() <= 1000,
+                        "width" | "height" => dimension(v).as_deref() == Some(v.as_str()),
                         _ => true,
                     };
                     if !ok {
@@ -719,6 +727,15 @@ mod tests {
             "<center>a</center>",
         ] {
             assert!(verify_output(bad).is_err(), "{bad}");
+        }
+        for bad in [
+            format!("<p title=\"{}\">x</p>", "x".repeat(1001)),
+            "<td colspan=\"1001\">x</td>".to_string(),
+            "<td scope=\"evil\">x</td>".to_string(),
+            "<img alt=\"x\" width=\"10evil\"/>".to_string(),
+            "<details open=\"false\">x</details>".to_string(),
+        ] {
+            assert!(verify_output(&bad).is_err(), "{bad}");
         }
     }
 

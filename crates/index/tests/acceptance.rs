@@ -624,6 +624,29 @@ fn req_srch_9_exact_and_regex_mode_find_what_tokenization_breaks() {
     );
 }
 
+#[test]
+fn req_srch_9_a_catastrophic_regex_pattern_stops_instead_of_hanging() {
+    // D295 integration fix: the delivered test used a line of pure `a`s, which
+    // `(a+)+$` matches outright. The catastrophic case is the *failing* tail: a
+    // trailing `!` the pattern can never consume, forcing exponential backtracking.
+    let text = format!("{}!\n", "a".repeat(60));
+    let source = MemorySource::new(&[("a.md", text.as_str())]);
+    let index = index_of(&source);
+    let opts = SearchOptions::default();
+    let hits = index
+        .search_exact("(a+)+$", true, &opts)
+        .expect("the pattern is valid and must stop, not hang");
+    assert!(
+        hits.is_empty(),
+        "the line ends in !, so the pattern cannot match; fuel must stop the search"
+    );
+    let deep = "(".repeat(500);
+    assert!(
+        index.search_exact(&deep, true, &opts).is_err(),
+        "nesting past the parser limit is an error"
+    );
+}
+
 // ---- REQ-SRCH-1, 7, AC-SRCH-4: rebuild, incremental updates, reconcile ----------------------------------
 
 fn summary(hits: &[SearchHit]) -> Vec<(String, bool, Vec<Field>)> {
@@ -660,6 +683,29 @@ fn req_srch_1_rebuilding_gives_the_same_results() {
     assert_eq!(tags_before, index.tags());
     assert_eq!(links_before, index.links_to("Quantum.md"));
     assert_eq!(index.file_count(), NOTES.len());
+}
+
+#[test]
+fn req_srch_1_rebuild_after_removing_the_last_file_forgets_its_links() {
+    let source = MemorySource::new(&[("a.md", "[[b]] [[c]]\n"), ("b.md", "b\n"), ("c.md", "c\n")]);
+    let mut index = index_of(&source);
+    assert_eq!(index.links_to("c.md").len(), 1);
+    source.remove("c.md");
+    index.rebuild().expect("rebuild");
+    assert!(
+        index.links_to("c.md").is_empty(),
+        "a removed note must not keep resolving"
+    );
+    assert_eq!(index.unresolved_links().len(), 1);
+    assert_eq!(
+        index
+            .links_from("a.md")
+            .iter()
+            .filter(|l| l.target.is_some())
+            .count(),
+        1,
+        "the link to b still resolves"
+    );
 }
 
 #[test]
