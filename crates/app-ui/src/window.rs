@@ -80,6 +80,7 @@ use gpui::{
 };
 use regolith_markdown_blocks::TocEntry;
 use regolith_markdown_blocks::query::{Clock, RowTarget};
+use regolith_markdown_diagram_view::canvas::CanvasDoc;
 use regolith_markdown_editor_core::{Selection, Version};
 use regolith_markdown_graph::{
     CancelToken, Direction, GraphData, LARGE_GRAPH_NODES, LargeGraphNotice, LayoutOptions,
@@ -150,7 +151,9 @@ actions!(
         OpenMonthlyNote,
         OpenMermaidEditor,
         OpenExcalidraw,
-        OpenDrawio
+        OpenDrawio,
+        CanvasUndo,
+        CanvasRedo
     ]
 );
 
@@ -723,6 +726,18 @@ impl RootView {
     }
 
     fn tab_dirty(&self, tab: &NoteTab) -> bool {
+        // A board is dirty when its document differs from what was last read or written (ticket
+        // §17 C2). The tab that is showing keeps its board on the window, every other one in its
+        // payload, exactly as its pane is stashed and restored.
+        if tab.view == TabView::Canvas {
+            // The active tab's board is the one on the window; identity is the payload itself, since
+            // `NoteTab` carries no id of its own.
+            let state = match self.tabs.active() {
+                Some(active) if std::ptr::eq(&active.payload, tab) => self.canvas.as_ref(),
+                _ => tab.canvas.as_ref(),
+            };
+            return state.is_some_and(CanvasTab::is_dirty);
+        }
         // A loose file has no document: its own buffer holds the dirty flag (D279).
         if let Some(loose) = tab.loose.as_ref() {
             return loose.buffer.is_dirty();
@@ -1545,6 +1560,20 @@ impl RootView {
         }
         self.save(cx);
         if self.is_dirty() {
+            // A board with no file cannot be written until C4 creates one, so it must not trap the
+            // window: its tab can be left, and the board goes when the tab does (ticket §17 C2).
+            if self.tab().view == TabView::Canvas
+                && self
+                    .canvas
+                    .as_ref()
+                    .is_some_and(|state| state.path.is_none())
+            {
+                self.log.event(
+                    "canvas",
+                    "left the unsaved board: it has no file, so it lives only while its tab is open",
+                );
+                return true;
+            }
             let name = self
                 .tab()
                 .loose
@@ -1557,6 +1586,13 @@ impl RootView {
                         .unwrap_or_default()
                 })
                 .or_else(|| self.open_ref().map(|o| o.path.file_name().to_string()))
+                // A board has no `open` note, so its name comes from the board's own file.
+                .or_else(|| {
+                    self.canvas
+                        .as_ref()
+                        .and_then(|state| state.path.as_ref())
+                        .map(|path| path.file_name().to_string())
+                })
                 .unwrap_or_default();
             self.status = self.msgf("status.unsaved_kept", &[("name", &name)]);
             cx.notify();
@@ -2506,6 +2542,8 @@ impl RootView {
                 this.remember_folds(cx);
                 // Loose files have no session to save them; write them before the window goes (D279).
                 this.save_all_loose(cx);
+                // A board is saved by the window too, for the same reason (ticket §17 C2, Q10).
+                this.save_all_canvas(cx);
                 this.save_layout(true);
                 // The session saves what is unsaved and is released with its last window (REQ-WIN-1).
                 if let Some(id) = this.window_id {
@@ -3653,6 +3691,13 @@ impl RootView {
     fn save(&mut self, cx: &mut Context<Self>) {
         let _timer = ActionTimer::start(self.log.clone(), "save");
         self.remember_folds(cx);
+        // A board is the user's content and saves by the same setting a note does, so the Save
+        // button, `ctrl-s`/`cmd-s`, File → Save and the autosave and instant-save timers all arrive
+        // here and are sent to the board (ticket §17 C2, Q10).
+        if self.tab().view == TabView::Canvas {
+            self.save_canvas(cx);
+            return;
+        }
         // A loose file is saved by the window's own buffer, not by a session (D279).
         if self.tab().loose.is_some() {
             self.save_loose_active(cx);
@@ -3719,6 +3764,202 @@ impl RootView {
         cx.notify();
     }
 
+    /// Save the active board (ticket §17 C2, Q10). The board lives on the window while its tab is
+    /// shown, so it is taken out, saved and put back exactly as it was found — dirty if the save was
+    /// refused or failed, clean if it was written.
+    fn save_canvas(&mut self, cx: &mut Context<Self>) {
+        let Some(mut state) = self.canvas.take() else {
+            self.log
+                .event("canvas", "nothing to save: no board is open");
+            return;
+        };
+        let _ = self.save_canvas_state(&mut state, cx);
+        self.canvas = Some(state);
+    }
+
+    /// Write one board through the session and report what happened, as the note path does.
+    ///
+    /// A board is the user's content, so it goes through the same session save a note uses and never
+    /// through a second, direct write: the file is opened as a session document, its whole text is
+    /// replaced in one transaction, `Session::save` writes it, and the document is released again.
+    /// The board itself stays on its tab; nothing keeps a session document alive for it.
+    ///
+    /// The release is `Discard` on purpose: a write that failed must never be retried behind the
+    /// window's back by the close path, and the tab's own document is the only copy that matters.
+    ///
+    /// The one part of the note path that cannot be reused is its conflict answer: the session
+    /// resolves a conflict with a three-way *text* merge, which is meaningless for JSON (a merged
+    /// board would be a board nobody wrote). So the decision is made first, on the document — see
+    /// `CanvasTab::save_plan` — and a board whose file changed on disk is refused, kept dirty and
+    /// reported as a conflict, exactly as the status bar reports it for a note. Doing it the
+    /// session's way would need a session API that owns a board's fingerprint without owning a note
+    /// document; there is none today, so this is the honest reuse rather than a new session path.
+    ///
+    /// Returns whether the board may be left: `true` when it is clean, has no file, or was written.
+    fn save_canvas_state(&mut self, state: &mut CanvasTab, cx: &mut Context<Self>) -> bool {
+        let Some(path) = state.path.clone() else {
+            // The Canvas command's board has no file; creating one is C4 (ticket §6, §17).
+            self.log
+                .event("canvas", "not written: the board has no file yet");
+            self.status = "This board has no file yet, so it is not saved".to_string();
+            cx.notify();
+            return false;
+        };
+        let name = path.file_name().to_string();
+        // A `.canvas` opens as a board, but a link to one can still open it as a note. Writing the
+        // board through a document a note tab is showing would replace that note's text, so the
+        // board waits until the note is closed.
+        let open_as_note = self
+            .all_tabs()
+            .any(|tab| tab.open.as_ref().is_some_and(|open| open.path == path));
+        if open_as_note {
+            self.log.event(
+                "canvas",
+                &format!("not written: {name} is open as a note in another tab"),
+            );
+            self.status = format!("Could not save {name}: it is open as a note");
+            cx.notify();
+            return false;
+        }
+        // What the file holds now, read through the session the way opening it did.
+        let Some(disk) = self.with_session(|session| session.read_file(&path)) else {
+            self.log.event(
+                "canvas",
+                &format!("not written: no vault is open for {name}"),
+            );
+            self.status = format!("Could not save {name}: no vault is open");
+            cx.notify();
+            return false;
+        };
+        let disk = disk.map_err(|error| format!("{error:?}")).and_then(|file| {
+            String::from_utf8(file.bytes).map_err(|error| format!("it is not UTF-8 text ({error})"))
+        });
+        match state.save_plan(Some(disk)) {
+            CanvasSavePlan::NoFile => {
+                // Unreachable: the path was checked above. Kept so the decision stays exhaustive.
+                self.log
+                    .event("canvas", "not written: the board has no file yet");
+                cx.notify();
+                false
+            }
+            CanvasSavePlan::Clean => {
+                self.log
+                    .event("canvas", &format!("{name} has no changes; nothing written"));
+                true
+            }
+            CanvasSavePlan::Conflict(reason) => {
+                self.log.event(
+                    "canvas",
+                    &format!("conflict on {name}: {reason}; nothing written"),
+                );
+                self.status = self.msgf("status.conflict", &[("name", &name)]);
+                cx.notify();
+                false
+            }
+            CanvasSavePlan::Write(text) => self.write_canvas(state, &path, &name, &text, cx),
+        }
+    }
+
+    /// The write half of `save_canvas_state`: one transaction on the board's session
+    /// document, then `Session::save`. Split out so the decision above and the write below are read
+    /// one at a time.
+    fn write_canvas(
+        &mut self,
+        state: &mut CanvasTab,
+        path: &VaultPath,
+        name: &str,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(window_id) = self.window_id else {
+            self.log
+                .event("canvas", "not written: the window is not in a vault");
+            self.status = format!("Could not save {name}: no vault is open");
+            cx.notify();
+            return false;
+        };
+        let manual = !self.save_is_automatic;
+        self.log.event(
+            "canvas",
+            &format!("save {} : dirty {}", path.as_str(), state.is_dirty()),
+        );
+        let outcome =
+            self.with_session(|session| -> Result<(SaveResult, String), WorkspaceError> {
+                let doc = session.open_document(path)?;
+                let view = session.attach_view(window_id, doc)?;
+                let len = session
+                    .editor(doc)
+                    .map(|editor| editor.text().len())
+                    .unwrap_or(0);
+                let transaction = regolith_markdown_editor_core::Transaction::single(
+                    0..len,
+                    text,
+                    Selection::caret(0),
+                    regolith_markdown_editor_core::Origin::Command,
+                );
+                let result = match session.apply(view, transaction) {
+                    Ok(_applied) => session.save(doc),
+                    Err(error) => Err(error),
+                };
+                // What the file now holds, read from the document that wrote it: a clean board is
+                // clean against those bytes, so even a merge (which a board should never reach) is
+                // tracked.
+                let written = session
+                    .editor(doc)
+                    .map(|editor| editor.text())
+                    .unwrap_or_default();
+                let _ = session.close_view(view, Some(UnsavedChoice::Discard));
+                result.map(|result| (result, written))
+            });
+        match outcome {
+            Some(Ok((
+                SaveResult::Saved | SaveResult::Unchanged | SaveResult::SavedAfterMerge,
+                written,
+            ))) => {
+                // The file now holds `written`. In the ordinary case that is exactly the board this
+                // tab asked for; parsing it back keeps the dot honest if the session ever wrote
+                // something else (a merge), which a board should never reach.
+                if written == text {
+                    state.mark_saved();
+                } else {
+                    state.saved_doc = CanvasDoc::parse(&written).ok();
+                }
+                if state.is_dirty() {
+                    self.log.event(
+                        "canvas",
+                        &format!("{name} was written but does not read back as this board"),
+                    );
+                }
+                self.save_failures.remove(path.as_str());
+                self.log.event("canvas", &format!("saved {name}"));
+                self.status = self.msgf("status.saved", &[("name", name)]);
+                self.sync_history_after_save(manual, cx);
+                if self.graph.is_some() {
+                    self.refresh_graph(cx);
+                }
+                cx.notify();
+                true
+            }
+            Some(Ok((SaveResult::Conflict, _))) => {
+                self.log
+                    .event("canvas", &format!("conflict on {name}: nothing written"));
+                self.status = self.msgf("status.conflict", &[("name", name)]);
+                cx.notify();
+                false
+            }
+            other => {
+                let reason = format!("{:?}", other.map(|result| result.map(|(r, _)| r)));
+                self.save_failures
+                    .insert(path.as_str().to_string(), reason.clone());
+                self.log.event("error", &format!("saving {name}: {reason}"));
+                self.status =
+                    self.msgf("status.save_failed", &[("name", name), ("reason", &reason)]);
+                cx.notify();
+                false
+            }
+        }
+    }
+
     /// A save just wrote the vault, so the version history can follow it (D284, owner). A manual
     /// save commits at once; an automatic one is coalesced by the session's save throttle. A loose
     /// file is outside every vault, so it has no history.
@@ -3744,9 +3985,65 @@ impl RootView {
         self.save_is_automatic = false;
     }
 
+    /// Save every dirty board in both panes (ticket §17 C2, Q10). A note is saved by the session
+    /// when the window closes; a board lives on its tab, so the window writes it before the session
+    /// goes. Only the board that is showing is on the window; the rest are on their tabs.
+    fn save_all_canvas(&mut self, cx: &mut Context<Self>) {
+        if self.tab().view == TabView::Canvas {
+            self.save_canvas(cx);
+        }
+        let mut ids: Vec<TabId> = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter(|tab| tab.payload.view == TabView::Canvas)
+            .map(|tab| tab.id)
+            .collect();
+        if let Some(other) = self.other.as_ref() {
+            ids.extend(
+                other
+                    .tabs
+                    .tabs()
+                    .iter()
+                    .filter(|tab| tab.payload.view == TabView::Canvas)
+                    .map(|tab| tab.id),
+            );
+        }
+        for id in ids {
+            let _ = self.save_tab(id, cx);
+        }
+    }
+
     /// Save one tab's document when it has unsaved changes. Returns false, with the reason in the status line, when it
     /// cannot be written; the caller then leaves the tab open.
     fn save_tab(&mut self, id: TabId, cx: &mut Context<Self>) -> bool {
+        // A board keeps its document on the tab, so closing one that is not showing saves it from
+        // here (ticket §17 C2, Q10). A board with no file has nothing to write and may close.
+        if self
+            .tabs
+            .get(id)
+            .is_some_and(|tab| tab.view == TabView::Canvas)
+        {
+            let Some(mut state) = self.tabs.get_mut(id).and_then(|tab| tab.canvas.take()) else {
+                return true;
+            };
+            let may_close = if !state.is_dirty() {
+                // Nothing to write, so a clean board closes as silently as a clean note.
+                true
+            } else if state.path.is_none() {
+                self.log.event(
+                    "canvas",
+                    "closed the board with no file: nothing was written",
+                );
+                true
+            } else {
+                self.save_canvas_state(&mut state, cx)
+            };
+            if let Some(tab) = self.tabs.get_mut(id) {
+                tab.canvas = Some(state);
+            }
+            return may_close;
+        }
         if self.tabs.get(id).is_some_and(|tab| tab.loose.is_some()) {
             return self.save_loose_tab(id, cx);
         }
@@ -4134,6 +4431,11 @@ impl RootView {
     /// word or run the same command differently.
     fn run_format_button(&mut self, id: &str, cx: &mut Context<Self>) {
         match id {
+            // Ticket §19 Q9: undo and redo on a canvas tab are the board's own history, not the note
+            // editor's. The Insert menu's History rows and the palette reach both through this one
+            // call, so the board gets the same rows a note does; a note is untouched.
+            "format.undo" if self.tab().view == TabView::Canvas => self.canvas_undo_redo(false, cx),
+            "format.redo" if self.tab().view == TabView::Canvas => self.canvas_undo_redo(true, cx),
             "format.undo" => {
                 let editor = self.editor();
                 self.host_undo_redo(&editor, false, cx);
@@ -4797,6 +5099,9 @@ impl RootView {
         if !self.leave_active_tab(cx) {
             return;
         }
+        // The session saves the notes it holds; the boards are the window's, so they are written
+        // here while the vault is still open (ticket §17 C2, Q10).
+        self.save_all_canvas(cx);
         let closed = self
             .ws
             .borrow_mut()
@@ -6313,6 +6618,17 @@ impl RootView {
                 None => SaveState::Saved,
             });
         }
+        // A board is savable content like a note, so it shows the same dot (ticket §17 C2, Q10).
+        // One with no file has nothing to save yet, so it has no save state to show.
+        if self.tab().view == TabView::Canvas {
+            let state = self.canvas.as_ref()?;
+            let path = state.path.as_ref()?;
+            return Some(match self.save_failures.get(path.as_str()) {
+                Some(reason) => SaveState::Failed(reason.clone()),
+                None if state.is_dirty() => SaveState::Unsaved,
+                None => SaveState::Saved,
+            });
+        }
         if self.tab().view != TabView::Note {
             return None;
         }
@@ -6936,6 +7252,18 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
                 KeyBinding::new("cmd-s", SaveNote, None),
                 KeyBinding::new("ctrl-alt-g", ShowLocalGraph, None),
                 KeyBinding::new("cmd-alt-g", ShowLocalGraph, None),
+            ]);
+            // A board's undo and redo (ticket §19 Q9, C2). These have to be registered *before* the
+            // editor's keys below, for the same reason D139 gives the editor the last word: a
+            // contextless binding is as deep as the whole context stack, so a note's own `ctrl-z`
+            // beats this one because the editor registers after it. On a canvas tab the editor is
+            // not in the tree, so the board's handler is what the key reaches; the handler guards
+            // itself with `surface_ready`, so no other surface changes.
+            cx.bind_keys([
+                KeyBinding::new("ctrl-z", CanvasUndo, None),
+                KeyBinding::new("cmd-z", CanvasUndo, None),
+                KeyBinding::new("ctrl-shift-z", CanvasRedo, None),
+                KeyBinding::new("cmd-shift-z", CanvasRedo, None),
             ]);
             // Register the editor's keys last (D139): GPUI gives contextless bindings the depth of the whole context
             // stack, so a later global `ctrl-c` would otherwise beat the editor's context-scoped Copy in a note.

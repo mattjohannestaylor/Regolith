@@ -989,6 +989,9 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "tpl.new_note": (914, 111),  # New note from template, Templates title row (D260)
     "tree.attachments.chevron": (14, 152),  # tree row, note view (tree starts 52 px higher, D257)
     "tree.attachments.file": (80, 178),  # tree row, note view (tree starts 52 px higher, D257)
+    # Canvas C1 (D288): the seeded Board.canvas row, measured from the canvas-file capture. The
+    # board is open already, so this click must focus it through the tree's own open route.
+    "tree.canvas": (70, 307),
     "trash.row": (400, 154),  # first Trash row (D260)
     "trash.restore": (853, 153),  # the first row's Restore button (D260)
     "tree.readme": (60, 336),  # README.md in the tree on a non-note tab
@@ -2149,6 +2152,14 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=arrow-added",
         "click:@canvas.delete=delete-card",
         "wait:1=card-deleted",
+        # C2 (D288): the board's own undo history, by `Ctrl+Z`, restores the deleted card; redo
+        # takes it away again, and a further undo steps back through the earlier changes.
+        "key:ctrl+z=canvas-undo",
+        "wait:1=card-restored",
+        "key:ctrl+shift+z=canvas-redo",
+        "wait:1=card-redone",
+        "key:ctrl+z=canvas-undo-2",
+        "wait:1=card-restored-again",
         # SURF-9 (D260): a double-click on empty board space adds a card.
         "doubleclick:@canvas.board.empty=board-double-click",
         "wait:1=card-added-by-double-click",
@@ -2157,6 +2168,10 @@ SCENARIOS: dict[str, list[str]] = {
     # cards and edge. Read-only in this phase, so the evidence is the open line and the picture.
     "canvas-file": [
         "wait:2=canvas-board-open",
+        # The tree's own route (click_file -> open_attachment -> open_canvas_file) focuses the
+        # board that is already open instead of stacking a second tab.
+        "click:@tree.canvas=canvas-tree-click",
+        "wait:1=canvas-tree-focused",
     ],
     # Bases view (item 13): a table of every note with its frontmatter properties.
     "bases": [

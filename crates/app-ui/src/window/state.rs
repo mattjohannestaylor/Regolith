@@ -1060,6 +1060,47 @@ pub(super) struct CanvasTab {
     /// Why the board cannot be shown, drawn in the pane instead of cards. A file that fails to read
     /// or parse is refused before a tab opens; this keeps a damaged state a message, never a panic.
     pub(super) error: Option<String>,
+    /// The document as it was last read or written. `doc` differing from it is exactly what the
+    /// tab's unsaved dot and the status bar show (ticket §17 C2, Q10), so the dot cannot drift
+    /// from the file the way a flag toggled at each call site could.
+    pub(super) saved_doc: Option<CanvasDoc>,
+    /// The board's own history, oldest step first (ticket §19 Q9: one history per tab, for the
+    /// structural changes). Bounded by [`CANVAS_UNDO_LIMIT`].
+    pub(super) undo: Vec<CanvasSnapshot>,
+    /// The steps an undo took off, newest last, so redo returns them in order.
+    pub(super) redo: Vec<CanvasSnapshot>,
+}
+
+/// One step of a board's history (Q9): the whole document and the selection, so undoing a delete
+/// brings back the card *and* the edges that went with it. A document is small and the format has
+/// no command log, so a snapshot is the honest unit; it also cannot get the edges wrong.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct CanvasSnapshot {
+    /// The board as it stood before the change.
+    pub(super) doc: CanvasDoc,
+    /// The node that was selected then, restored with the document.
+    pub(super) selected: Option<String>,
+}
+
+/// How many structural changes one board remembers (Q9). A snapshot is the whole document, so the
+/// bound is what keeps a long session's memory flat; the oldest step goes first.
+pub(super) const CANVAS_UNDO_LIMIT: usize = 50;
+
+/// What a save would do, decided before a byte is written (ticket §17 C2, Q10). The window reads
+/// the board's file through the session and hands the text here, so the rule that refuses to
+/// overwrite a board changed on disk has one answer, and a test can pin it without a window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum CanvasSavePlan {
+    /// The board has no file: the Canvas command's unsaved board is never written, and creating a
+    /// file for it is C4 (ticket §6, §17).
+    NoFile,
+    /// Nothing to write: the board is already what the file holds.
+    Clean,
+    /// Write exactly this text, through the session.
+    Write(String),
+    /// The file must not be written over: it changed on disk, or it cannot be read or parsed
+    /// there. The board stays dirty and keeps its edits.
+    Conflict(String),
 }
 
 /// The node being dragged: the pointer's position and the node's frame position when the press began.
@@ -1071,6 +1112,9 @@ pub(super) struct CanvasDrag {
     pub(super) pointer: (f32, f32),
     /// The node's top-left when the drag began, in board pixels.
     pub(super) origin: (i64, i64),
+    /// Whether the pointer has moved the card since the press. The first move is what takes the undo
+    /// snapshot (ticket §19 Q9), so a click on a card is not a step and does not drop the redo stack.
+    pub(super) moved: bool,
 }
 
 /// What the Connect button did, so the caller logs the same line the old board did.
@@ -1085,12 +1129,113 @@ pub(super) enum CanvasLink {
 }
 
 impl CanvasTab {
-    /// A board read from `path`, or the unsaved board when `path` is `None`.
+    /// A board read from `path`, or the unsaved board when `path` is `None`. The document as read is
+    /// also what a save compares against, so a board just opened is not dirty.
     pub(super) fn new(path: Option<VaultPath>, doc: CanvasDoc) -> CanvasTab {
         CanvasTab {
+            saved_doc: Some(doc.clone()),
             path,
             doc,
             ..CanvasTab::default()
+        }
+    }
+
+    /// Whether the board differs from what was last read or written (ticket §17 C2): the tab's dot,
+    /// the status bar's save state and the autosave timer all read this one answer.
+    pub(super) fn is_dirty(&self) -> bool {
+        self.saved_doc.as_ref() != Some(&self.doc)
+    }
+
+    /// Record that the board as it stands is what the file holds. Called only after a write the
+    /// session reported as saved; a failed or refused save leaves the board dirty.
+    pub(super) fn mark_saved(&mut self) {
+        self.saved_doc = Some(self.doc.clone());
+    }
+
+    /// Whether there is a structural change to undo, or an undone one to redo (Q9).
+    pub(super) fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub(super) fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// The board and its selection, for the history.
+    fn snapshot(&self) -> CanvasSnapshot {
+        CanvasSnapshot {
+            doc: self.doc.clone(),
+            selected: self.selected.clone(),
+        }
+    }
+
+    /// Remember the board before a structural change. A new change drops the redo steps, as every
+    /// editor does: they no longer follow from this document.
+    fn push_undo(&mut self) {
+        self.undo.push(self.snapshot());
+        if self.undo.len() > CANVAS_UNDO_LIMIT {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+    }
+
+    /// Put a remembered board back, with its selection. A pending link and a drag name nodes of the
+    /// document that just changed, so they go.
+    fn restore(&mut self, snapshot: CanvasSnapshot) {
+        self.doc = snapshot.doc;
+        self.selected = snapshot.selected;
+        self.link_from = None;
+        self.drag = None;
+    }
+
+    /// Undo one structural change; `false` when the history is empty.
+    pub(super) fn undo(&mut self) -> bool {
+        let Some(previous) = self.undo.pop() else {
+            return false;
+        };
+        self.redo.push(self.snapshot());
+        self.restore(previous);
+        true
+    }
+
+    /// Redo the step an undo took off; `false` when there is none.
+    pub(super) fn redo(&mut self) -> bool {
+        let Some(next) = self.redo.pop() else {
+            return false;
+        };
+        self.undo.push(self.snapshot());
+        if self.undo.len() > CANVAS_UNDO_LIMIT {
+            self.undo.remove(0);
+        }
+        self.restore(next);
+        true
+    }
+
+    /// What a save of this board would do, given the file's text as the session read it (or the
+    /// reason it could not be read; `None` when there is no session to read it with). Writes
+    /// nothing: the window performs the write the plan asks for.
+    pub(super) fn save_plan(&self, disk: Option<Result<String, String>>) -> CanvasSavePlan {
+        if self.path.is_none() {
+            return CanvasSavePlan::NoFile;
+        }
+        if !self.is_dirty() {
+            return CanvasSavePlan::Clean;
+        }
+        match disk {
+            None => CanvasSavePlan::Conflict("the board's file could not be read".to_string()),
+            Some(Err(reason)) => CanvasSavePlan::Conflict(reason),
+            // The comparison is on the document, not the bytes: a file rewritten with the same
+            // board (another tool's spacing, a byte order mark) is not a change to refuse over,
+            // while any change to a card, an edge, an unknown node or an unknown field is.
+            Some(Ok(text)) => match CanvasDoc::parse(&text) {
+                Ok(doc) if self.saved_doc.as_ref() == Some(&doc) => {
+                    CanvasSavePlan::Write(self.doc.to_json_string())
+                }
+                Ok(_) => CanvasSavePlan::Conflict("the board changed on disk".to_string()),
+                Err(reason) => CanvasSavePlan::Conflict(format!(
+                    "the file on disk is not a readable board ({reason})"
+                )),
+            },
         }
     }
 
@@ -1117,6 +1262,7 @@ impl CanvasTab {
     /// Add a text card in the next grid slot (item 12). Returns the card's number for the log line,
     /// which stays `added card {n}` with `n` counting from 1 as the old board's did.
     pub(super) fn add_card(&mut self) -> u64 {
+        self.push_undo();
         let (number, id) = self.free_card_number(self.next_id + 1);
         self.next_id = number;
         let (column, row) = (((number - 1) % 4) as i64, ((number - 1) / 4) as i64);
@@ -1139,6 +1285,14 @@ impl CanvasTab {
     /// Delete the selected node and every edge that touches it (item 12). Returns the deleted id.
     pub(super) fn delete_selected(&mut self) -> Option<String> {
         let id = self.selected.take()?;
+        if !self.doc.nodes.iter().any(|node| node.id() == id.as_str()) {
+            // The selection named no node: nothing to delete, so nothing to remember either.
+            return Some(id);
+        }
+        // The snapshot is taken with the card still selected, so undoing the delete selects it again.
+        self.selected = Some(id.clone());
+        self.push_undo();
+        self.selected = None;
         self.doc.nodes.retain(|node| node.id() != id.as_str());
         self.doc
             .edges
@@ -1180,6 +1334,7 @@ impl CanvasTab {
         {
             number += 1;
         }
+        self.push_undo();
         self.doc
             .edges
             .push(CanvasEdge::new(format!("edge-{number}"), from, to));
@@ -1196,10 +1351,12 @@ impl CanvasTab {
             id: id.to_string(),
             pointer,
             origin: (rect.x, rect.y),
+            moved: false,
         });
     }
 
-    /// Move the dragged text card with the pointer. `false` when no card is being dragged.
+    /// Move the dragged text card with the pointer. `false` when no card is being dragged, or when
+    /// the pointer has not moved it to a new place.
     pub(super) fn drag_to(&mut self, pointer: (f32, f32)) -> bool {
         let Some(drag) = self.drag.as_ref() else {
             return false;
@@ -1207,6 +1364,19 @@ impl CanvasTab {
         let (id, origin, start) = (drag.id.clone(), drag.origin, drag.pointer);
         let x = origin.0 + (pointer.0 - start.0).round() as i64;
         let y = origin.1 + (pointer.1 - start.1).round() as i64;
+        match self.rect_of(&id) {
+            Some(rect) if (rect.x, rect.y) == (x, y) => return false,
+            Some(_) => {}
+            None => return false,
+        }
+        // One snapshot per drag, taken at the first real move: the whole move is one undo step and a
+        // press that never moves the card is not a step at all (Q9).
+        if !self.drag.as_ref().is_some_and(|drag| drag.moved) {
+            self.push_undo();
+            if let Some(drag) = self.drag.as_mut() {
+                drag.moved = true;
+            }
+        }
         // C1 moves text cards only; resizing and the other node kinds are later phases.
         let Some(CanvasNode::Text(card)) = self
             .doc
@@ -1223,7 +1393,18 @@ impl CanvasTab {
 
     /// End a drag; `true` when one was in progress, which is what logs `card moved`.
     pub(super) fn finish_drag(&mut self) -> bool {
-        self.drag.take().is_some()
+        if self.drag.take().is_none() {
+            return false;
+        }
+        // A press without a move changed nothing, so the snapshot `begin_drag` took is not a step.
+        if self
+            .undo
+            .last()
+            .is_some_and(|step| step.doc == self.doc && step.selected == self.selected)
+        {
+            self.undo.pop();
+        }
+        true
     }
 }
 
@@ -1731,5 +1912,249 @@ mod tests {
         assert!(!is_canvas_path("boards/Plan.md"));
         assert!(!is_canvas_path("boards/Plan.canvas.md"));
         assert!(!is_canvas_path("boards/canvas"));
+    }
+
+    /// The board's file as it was read: the document `open_canvas_file` parsed, written out again. The
+    /// write path is the session's and cannot be reached from a unit test, so a plan is checked
+    /// against what the file is supposed to hold.
+    fn on_disk(tab: &CanvasTab) -> Option<Result<String, String>> {
+        Some(Ok(tab
+            .saved_doc
+            .as_ref()
+            .expect("a board read from a file remembers what it read")
+            .to_json_string()))
+    }
+
+    /// C2 (Q10): a save serialises the document this tab holds, and what it writes reads back as the
+    /// same board. The write itself goes through the session and cannot be reached from here, so the
+    /// test pins the plan's bytes and the rule that produces them; the session's own write path is
+    /// covered by the workspace acceptance tests and the app's real-window runs.
+    #[test]
+    fn req_canvas_2_a_save_writes_the_board_that_was_read() {
+        let mut tab = board(
+            r#"{"nodes":[{"id":"a","type":"text","x":0,"y":0,"width":150,"height":70,"text":"one"}]}"#,
+        );
+        tab.add_card();
+        let plan = tab.save_plan(on_disk(&tab));
+        let text = match plan {
+            CanvasSavePlan::Write(text) => text,
+            other => panic!("a dirty board with an unchanged file is written: {other:?}"),
+        };
+        assert_eq!(
+            text,
+            tab.doc.to_json_string(),
+            "the bytes are the document's own serialisation"
+        );
+        let written = CanvasDoc::parse(&text).expect("what a save writes is readable");
+        assert_eq!(written, tab.doc, "the round trip keeps the board");
+        assert_eq!(written.nodes.len(), 2);
+        assert!(
+            text.contains("\"card-1\"") && text.contains("\"New card\""),
+            "the new card is in the file: {text}"
+        );
+    }
+
+    /// C2 (Q10): a board nobody changed is clean and is not written again.
+    #[test]
+    fn req_canvas_2_an_unchanged_board_is_clean_and_writes_nothing() {
+        let tab = board(
+            r#"{"nodes":[{"id":"a","type":"text","x":0,"y":0,"width":150,"height":70,"text":"one"}],
+                "edges":[{"id":"e","fromNode":"a","toNode":"a"}]}"#,
+        );
+        assert!(!tab.is_dirty(), "a board just read is what the file holds");
+        assert_eq!(
+            tab.save_plan(on_disk(&tab)),
+            CanvasSavePlan::Clean,
+            "Save on a clean board writes nothing"
+        );
+    }
+
+    /// C2 (Q10, ticket §6): a board whose file changed on disk is not overwritten; it keeps its edits
+    /// and stays dirty, which is what the dot and the conflict status report.
+    #[test]
+    fn req_canvas_2_a_board_changed_on_disk_is_not_overwritten() {
+        let mut tab = board(
+            r#"{"nodes":[{"id":"a","type":"text","x":0,"y":0,"width":150,"height":70,"text":"one"}]}"#,
+        );
+        tab.add_card();
+        let theirs = Some(Ok(
+            r#"{"nodes":[{"id":"a","type":"text","x":0,"y":0,"width":150,"height":70,"text":"theirs"}]}"#
+                .to_string(),
+        ));
+        let plan = tab.save_plan(theirs);
+        assert!(
+            matches!(&plan, CanvasSavePlan::Conflict(_)),
+            "an outside change is refused, not merged: {plan:?}"
+        );
+        assert!(tab.is_dirty(), "a refused save keeps the board dirty");
+
+        // A damaged file on disk is refused for the same reason: writing over it would lose whatever
+        // another tool left there.
+        let damaged = Some(Ok("{ \"nodes\": [ ".to_string()));
+        assert!(matches!(
+            tab.save_plan(damaged),
+            CanvasSavePlan::Conflict(_)
+        ));
+        // A file that could not be read at all is also not a licence to write.
+        assert!(matches!(
+            tab.save_plan(Some(Err("denied".to_string()))),
+            CanvasSavePlan::Conflict(_)
+        ));
+    }
+
+    /// C2 (Q10): a successful write is what clears the unsaved state, and only that. A failed save
+    /// (the conflict above) leaves it set, so the dot cannot claim a file that was never written.
+    #[test]
+    fn req_canvas_2_a_failed_save_stays_dirty() {
+        let mut tab = board(
+            r#"{"nodes":[{"id":"a","type":"text","x":0,"y":0,"width":150,"height":70,"text":"one"}]}"#,
+        );
+        assert!(!tab.is_dirty(), "a board just read is clean");
+        tab.add_card();
+        assert!(tab.is_dirty());
+
+        // The file now holds a board this tab never read, so the save is refused and nothing marked
+        // the board saved.
+        let theirs = Some(Ok(
+            r#"{"nodes":[{"id":"a","type":"text","x":0,"y":0,"width":150,"height":70,"text":"theirs"}]}"#
+                .to_string(),
+        ));
+        assert!(matches!(tab.save_plan(theirs), CanvasSavePlan::Conflict(_)));
+        assert!(tab.is_dirty(), "a refused save leaves the dot on");
+
+        // The write the session reports as saved is the one that clears it.
+        tab.mark_saved();
+        assert!(!tab.is_dirty());
+        assert_eq!(tab.save_plan(on_disk(&tab)), CanvasSavePlan::Clean);
+    }
+
+    /// C2 (Q10, ticket §6): the Canvas command's board has no file, so Save never invents one. It is
+    /// refused with a reason and stays in memory until C4 creates a board file on request.
+    #[test]
+    fn req_canvas_2_an_unsaved_board_refuses_to_save() {
+        let mut tab = CanvasTab::new(None, CanvasDoc::default());
+        assert!(!tab.is_dirty(), "the empty unsaved board is not a change");
+        tab.add_card();
+        assert!(tab.is_dirty(), "the card is not on any file");
+        assert_eq!(
+            tab.save_plan(on_disk(&tab)),
+            CanvasSavePlan::NoFile,
+            "a board with no path is never written, even when it has changes"
+        );
+        assert!(tab.is_dirty(), "and it stays unsaved");
+    }
+
+    /// C2 (Q9): undo restores the document as it stood before the change, and redo brings the change
+    /// back. The whole document is remembered, so this holds for every structural edit alike.
+    #[test]
+    fn req_canvas_2_undo_restores_the_document_and_redo_returns() {
+        let mut tab = board(
+            r#"{"nodes":[{"id":"a","type":"text","x":0,"y":0,"width":150,"height":70,"text":"one"}]}"#,
+        );
+        let before = tab.doc.clone();
+        tab.add_card();
+        let after = tab.doc.clone();
+        assert_ne!(before, after);
+        assert!(tab.can_undo() && !tab.can_redo());
+
+        assert!(tab.undo(), "there is a step to undo");
+        assert_eq!(tab.doc, before, "undo puts the board back");
+        assert!(tab.can_redo());
+
+        assert!(tab.redo(), "there is a step to redo");
+        assert_eq!(tab.doc, after, "redo returns the change");
+        assert!(!tab.redo(), "nothing left to redo");
+        let mut untouched = CanvasTab::new(None, CanvasDoc::default());
+        assert!(
+            !untouched.undo(),
+            "a board with no history has nothing to undo"
+        );
+
+        // A new change after an undo drops the redo steps: they no longer follow from this board.
+        tab.undo();
+        tab.add_card();
+        assert!(!tab.can_redo());
+    }
+
+    /// C2 (Q9): deleting a card also deletes the edges that touched it, so an undo that only put the
+    /// node back would leave them gone. The snapshot is the whole document, so they come back.
+    #[test]
+    fn req_canvas_2_undoing_a_delete_restores_its_edges() {
+        let mut tab = board(
+            r#"{
+              "nodes": [
+                {"id":"a","type":"text","x":0,"y":0,"width":150,"height":70,"text":"one"},
+                {"id":"b","type":"text","x":200,"y":0,"width":150,"height":70,"text":"two"}
+              ],
+              "edges": [{"id":"e","fromNode":"a","toNode":"b","toEnd":"arrow","label":"because"}]
+            }"#,
+        );
+        let before = tab.doc.clone();
+        tab.selected = Some("a".to_string());
+        assert_eq!(tab.delete_selected().as_deref(), Some("a"));
+        assert!(tab.doc.edges.is_empty(), "the delete took the edge with it");
+
+        assert!(tab.undo());
+        assert_eq!(tab.doc, before, "the card and its edge are back");
+        assert_eq!(tab.doc.edges.len(), 1);
+        assert_eq!(tab.doc.edges[0].label.as_deref(), Some("because"));
+        assert_eq!(
+            tab.selected.as_deref(),
+            Some("a"),
+            "the undone card is selected again"
+        );
+
+        assert!(tab.redo());
+        assert!(tab.doc.nodes.iter().all(|node| node.id() != "a"));
+        assert!(tab.doc.edges.is_empty(), "redo deletes it again");
+    }
+
+    /// C2 (Q9, Q2 a): the history belongs to the tab, so undoing on one board cannot change another.
+    #[test]
+    fn req_canvas_2_undo_is_per_tab() {
+        let mut first = board(
+            r#"{"nodes":[{"id":"a","type":"text","x":0,"y":0,"width":150,"height":70,"text":"one"}]}"#,
+        );
+        let mut second = board(
+            r#"{"nodes":[{"id":"a","type":"text","x":0,"y":0,"width":150,"height":70,"text":"other"}]}"#,
+        );
+        let second_before = second.doc.clone();
+        first.add_card();
+        let first_after = first.doc.clone();
+
+        assert!(first.undo(), "the first board has a step");
+        assert_eq!(first.doc.nodes.len(), 1);
+        assert_eq!(
+            second.doc, second_before,
+            "the second board is untouched by the first board's undo"
+        );
+
+        // The second board's own history is still empty: nothing of the first board's leaked in.
+        assert!(!second.can_undo());
+        assert!(!second.undo());
+
+        assert!(first.redo());
+        assert_eq!(first.doc, first_after);
+    }
+
+    /// C2 (Q9): the history is bounded, so a long session cannot grow without limit. The oldest step
+    /// is the one dropped.
+    #[test]
+    fn req_canvas_2_the_history_is_bounded() {
+        let mut tab = CanvasTab::new(None, CanvasDoc::default());
+        for _ in 0..(CANVAS_UNDO_LIMIT + 5) {
+            tab.add_card();
+        }
+        assert_eq!(tab.undo.len(), CANVAS_UNDO_LIMIT);
+        let mut undone = 0;
+        while tab.undo() {
+            undone += 1;
+        }
+        assert_eq!(undone, CANVAS_UNDO_LIMIT);
+        assert_eq!(
+            tab.doc.nodes.len(),
+            5,
+            "the five steps past the bound cannot be undone, which is the bound's trade"
+        );
     }
 }

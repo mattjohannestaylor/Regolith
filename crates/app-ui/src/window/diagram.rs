@@ -36,7 +36,7 @@ impl RootView {
             view: TabView::Canvas,
             collapsed: BTreeSet::new(),
         });
-        self.canvas = Some(CanvasTab::default());
+        self.canvas = Some(CanvasTab::new(None, CanvasDoc::default()));
         self.log.event("canvas", "opened the canvas");
         self.focus.focus(window, cx);
         cx.notify();
@@ -1067,6 +1067,14 @@ impl RootView {
         column.into_any_element()
     }
 
+    /// A board change just happened: the board is unsaved (the tab's dot and the status bar read
+    /// that from the document itself), and the autosave or instant-save timer is re-armed so the
+    /// board follows the same save setting a note does (ticket §17 C2, Q10).
+    pub(super) fn canvas_changed(&mut self, cx: &mut Context<Self>) {
+        self.schedule_autosave(cx);
+        cx.notify();
+    }
+
     /// Add a free-positioned text card at the next grid slot (item 12). The card is a `text` node
     /// in the board's document; the log line stays `added card {n}`.
     pub(super) fn canvas_add_card(&mut self, cx: &mut Context<Self>) {
@@ -1080,7 +1088,7 @@ impl RootView {
         };
         let number = state.add_card();
         self.log.event("canvas", &format!("added card {number}"));
-        cx.notify();
+        self.canvas_changed(cx);
     }
 
     /// Delete the selected node and every edge that touches it (item 12).
@@ -1095,7 +1103,7 @@ impl RootView {
             return;
         };
         self.log.event("canvas", &format!("deleted card {id}"));
-        cx.notify();
+        self.canvas_changed(cx);
     }
 
     /// Link the first selected node to the next one selected (item 12).
@@ -1108,15 +1116,54 @@ impl RootView {
         };
         match state.link() {
             CanvasLink::Started => self.log.event("canvas", "link started"),
-            CanvasLink::Added => self.log.event("canvas", "arrow added"),
+            CanvasLink::Added => {
+                self.log.event("canvas", "arrow added");
+                // Remembering which card the link starts from changes no document; adding the edge
+                // does, so only that one arms a save.
+                self.canvas_changed(cx);
+                return;
+            }
             CanvasLink::Ignored => {}
         }
         cx.notify();
     }
 
-    /// The canvas view: the board's nodes and the edges between them (item 12). C1 draws a `.canvas`
-    /// document read-only; dragging a text card is the only edit. Pan, zoom and the other node kinds'
-    /// editing are later phases (ticket §17).
+    /// Undo or redo one structural change on the active board (ticket §19 Q9). The history is the
+    /// tab's own, so this never reaches a note's undo, and a board that is not the active tab cannot
+    /// be changed from here.
+    pub(super) fn canvas_undo_redo(&mut self, redo: bool, cx: &mut Context<Self>) {
+        if !self.surface_ready(TabView::Canvas, if redo { "redo" } else { "undo" }) {
+            return;
+        }
+        let Some(state) = self.canvas.as_mut() else {
+            return;
+        };
+        let changed = if redo {
+            state.can_redo() && state.redo()
+        } else {
+            state.can_undo() && state.undo()
+        };
+        if !changed {
+            // Nothing to restore: the log line stays the one a performed undo writes.
+            self.log.event(
+                "canvas",
+                if redo {
+                    "nothing to redo"
+                } else {
+                    "nothing to undo"
+                },
+            );
+            cx.notify();
+            return;
+        }
+        self.log.event("canvas", if redo { "redo" } else { "undo" });
+        self.canvas_changed(cx);
+    }
+
+    /// The canvas view: the board's nodes and the edges between them (item 12). C2 draws a `.canvas`
+    /// document and edits its text cards (add, move, delete, link, per-tab undo); pan, zoom, resizing
+    /// and the other node kinds' editing are later phases (ticket §17). Saving the board is the
+    /// window's (`save_canvas`), because it goes through the session like a note's.
     pub(super) fn canvas_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let Some(state) = self.canvas.as_ref() else {
@@ -1198,7 +1245,8 @@ impl RootView {
                 cx.listener(|this, _: &MouseUpEvent, _window, cx| {
                     if this.canvas.as_mut().is_some_and(CanvasTab::finish_drag) {
                         this.log.event("canvas", "card moved");
-                        cx.notify();
+                        // The move changed the document: save it by the save setting (Q10).
+                        this.canvas_changed(cx);
                     }
                 }),
             )

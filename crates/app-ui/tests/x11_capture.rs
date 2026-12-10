@@ -984,6 +984,13 @@ fn canvas_cards_move_and_link_with_arrows() {
         );
     }
     assert!(out.join("arrow-added.png").is_file());
+    // C2 (D288): `Ctrl+Z` on the canvas tab undoes the delete and `Ctrl+Shift+Z` redoes it; the
+    // markers prove the key reached the board, and a second undo steps back through the earlier
+    // additions, which a note editor's history could not do.
+    let text: String = logs.concat();
+    for marker in ["canvas   undo", "canvas   redo"] {
+        assert!(text.contains(marker), "missing {marker}: {text:?}");
+    }
 }
 
 /// A Bases-style table lists every note with its frontmatter properties (item 13).
@@ -3206,7 +3213,16 @@ fn req_vault_11_the_real_window_opens_the_fixture_vault_as_a_copy() {
 #[test]
 fn canvas_delete_is_clickable() {
     let _turn = take_turn();
-    run_scenario("canvas", &["deleted card"], &["card-deleted.png"]);
+    run_scenario(
+        "canvas",
+        &[
+            "deleted card",
+            "canvas   undo",
+            "canvas   redo",
+            "canvas   undo",
+        ],
+        &["card-deleted.png", "card-restored.png", "card-redone.png"],
+    );
 }
 
 /// Canvas C1 (D288): a `.canvas` file in the vault opens as a board and draws its cards and edge.
@@ -3217,8 +3233,11 @@ fn canvas_file_opens_as_a_drawn_board() {
     let _turn = take_turn();
     run_scenario(
         "canvas-file",
-        &["canvas   opened the board Board.canvas"],
-        &["canvas-board-open.png"],
+        &[
+            "canvas   opened the board Board.canvas",
+            "canvas   focused the existing canvas board",
+        ],
+        &["canvas-board-open.png", "canvas-tree-focused.png"],
     );
 }
 

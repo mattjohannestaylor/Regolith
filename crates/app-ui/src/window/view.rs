@@ -608,6 +608,16 @@ impl Render for RootView {
                         .event("save", "nothing to save: the note has no changes");
                 }
             }))
+            // Ticket §19 Q9 (C2): undo and redo act on the tab in front of you. A note's or a text
+            // box's own editor registers these keys after the window's (D139) and so keeps them; a
+            // canvas tab has no editor in the tree, and the board's history is what the key reaches.
+            // `canvas_undo_redo` guards itself, so every other surface is left as it was.
+            .on_action(
+                cx.listener(|this, _: &CanvasUndo, _window, cx| this.canvas_undo_redo(false, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &CanvasRedo, _window, cx| this.canvas_undo_redo(true, cx)),
+            )
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| {
                 this.split_active(SplitDirection::Horizontal, None, window, cx)
