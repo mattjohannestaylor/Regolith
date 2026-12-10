@@ -4885,13 +4885,36 @@ impl RootView {
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
         // Visible on a note by default (item 2); `ctrl-alt-b`, the View menu and `view.formatting` toggle it.
-        if !formatting_bar_visible(self.formatting_open, self.tab().view == TabView::Note) {
+        let visible =
+            formatting_bar_visible(self.formatting_open, self.tab().view == TabView::Note);
+        // The room is the window's width, exactly as the overflow decision computed it before the
+        // parameterization: the note bar's behaviour is byte-identical.
+        let room = f32::from(window.viewport_size().width) - 16.0 - 40.0;
+        self.formatting_bar_for(&self.editor(), visible, room, cx)
+    }
+
+    /// The formatting row for one editor (Canvas C2 slice 4): `target` supplies the toggle states,
+    /// `visible` gates the row and `room` is the width handed to the overflow decision. The note
+    /// bar above passes the active tab's editor, its `formatting_bar_visible` result and the
+    /// window-derived room; the floating card editor (`window/diagram.rs`) passes the open card's
+    /// editor, `true` (its panel exists only while a card is being edited) and the panel-derived
+    /// room, so the `»` overflow fires at panel scale instead of the row spilling across the
+    /// board. Every button still dispatches through `run_format_button`, which retargets via
+    /// `format_target`: a card click edits the card, a note click the note.
+    fn formatting_bar_for(
+        &self,
+        target: &Entity<EditorState>,
+        visible: bool,
+        room: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        if !visible {
             return None;
         }
         let p = self.palette;
         // TB-5: which buttons are on comes from the caret's line, read only (formatstate.rs).
         let (state, in_table) = {
-            let ed = self.editor().read(cx);
+            let ed = target.read(cx);
             let text = ed.text();
             let caret = ed.cursor().min(text.len());
             let line_start = text[..caret].rfind('\n').map_or(0, |i| i + 1);
@@ -4925,7 +4948,6 @@ impl RootView {
                 )
             })
             .collect();
-        let room = f32::from(window.viewport_size().width) - 16.0 - 40.0;
         let moved = crate::contract::overflow_groups(&widths, room);
         {
             let mut logged = self.toolbar_logged.borrow_mut();

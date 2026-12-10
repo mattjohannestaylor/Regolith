@@ -1658,7 +1658,7 @@ impl RootView {
                     .absolute()
                     .left(px(x + offset_x))
                     .top(px(y + offset_y))
-                    .w(px(w.max(320.0)))
+                    .w(px(w.max(400.0)))
                     .h(px(h.max(200.0)))
                     .flex()
                     .flex_col()
@@ -1691,6 +1691,24 @@ impl RootView {
                                 cx,
                             )),
                     )
+                    // Slice 4: the card editor's own formatting row, below the Done header and
+                    // above the editor body. Built for the open card editor entity, so its toggle
+                    // states read the card and its clicks dispatch through `run_format_button`
+                    // (retargeted by `format_target`) onto the card. The room is the panel's own
+                    // width (the `.w(px(w.max(400.0)))` above, less the same 16 + 40 the window
+                    // bar subtracts): at 400 px the text, lists and blocks groups move to the
+                    // `»` menu. The 400 px floor (raised from the slice-3 320 px at slice-4
+                    // integration) is what overflow leaves behind plus the toggle: the history
+                    // and heading groups never move (`overflow_groups`), and measured on the
+                    // first slice-4 screenshot they plus their separators and the toggle draw
+                    // ~360 px — wider than a 320 px panel, which spilled the toggle outside
+                    // the panel border where it could not be clicked.
+                    .children(self.formatting_bar_for(
+                        &editor,
+                        true,
+                        w.max(400.0) - 16.0 - 40.0,
+                        cx,
+                    ))
                     .child(
                         div()
                             .id("canvas-card-editor-scroll")

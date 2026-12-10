@@ -1009,6 +1009,18 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # canvas-file run that first proved the editor (double-click opened it, Done closed it).
     "canvas.first_card": (441, 257),  # centre of card a
     "canvas.card_close": (375, 231),  # the card editor's Done button
+    # Canvas C2 slice 4: the panel's formatting row. At the panel's 400 px floor the room
+    # (400-16-40 = 344) sends the text, lists and blocks groups to the `»` overflow
+    # (contract::overflow_groups moves blocks, then lists, then text), so Bold is a menu
+    # row, not a bar button. Both anchors measured from card-overflow-menu.png: the toggle
+    # is the bar's last 26 px button (bar buttons span y 270..296; toggle centre x 719 --
+    # proven by the "toolbar overflow menu toggled" log line), and in the open menu (x
+    # ~483..732) the Bold glyph band is y 228..237, centre (600,235). The panel floor was
+    # raised from 320 to 400 px at slice-4 integration because the first run showed the
+    # history+heading groups plus toggle drawing ~360 px wide, spilling the toggle outside
+    # a 320 px panel where the click hit H6 instead.
+    "canvas.card_overflow": (719, 283),  # the panel's `»` overflow toggle
+    "canvas.card_bold": (600, 235),  # Bold row in the panel's overflow menu (measured)
     "menurow.vault.switch.after_two": (413, 237),  # Switch vault… below two recent rows (D262)
     "sidebar.tab.outline": (1036, 116),  # sidebar tab row, note view (D260)
     "sidebar.tab.backlinks": (1062, 116),  # sidebar tab row, note view (D260)
@@ -2178,6 +2190,10 @@ SCENARIOS: dict[str, list[str]] = {
     # Canvas C2 slice 3: double-clicking the text card opens its floating editor; Done commits
     # the rewritten text into the node (one board undo step) and Ctrl+S writes the board out —
     # the harness copies the saved Board.canvas out and the Rust suite asserts node a's text.
+    # Canvas C2 slice 4: after the rewrite, select all again and apply Bold from the panel's own
+    # formatting row -- at the 320 px panel width the text group sits in the `»` overflow menu,
+    # so the toggle is clicked first -- then type `!` after End: it lands in the card only if
+    # focus survived the bar/menu clicks, and the disk assert is `**Rewritten card**!`.
     "canvas-file": [
         "wait:2=canvas-board-open",
         # The tree's own route (click_file -> open_attachment -> open_canvas_file) focuses the
@@ -2187,6 +2203,11 @@ SCENARIOS: dict[str, list[str]] = {
         "doubleclick:@canvas.first_card=card-editor-open",
         "key:ctrl+a=card-select-all",
         "type:Rewritten card=card-rewritten",
+        "key:ctrl+a=card-select-all-bold",
+        "click:@canvas.card_overflow=card-overflow-menu",
+        "click:@canvas.card_bold=card-bold",
+        "key:End=card-end",
+        "type:!=card-banged",
         "click:@canvas.card_close=card-closed",
         "key:ctrl+s=card-saved",
         "waitlog:canvas   saved Board.canvas|20=card-saved-on-disk",

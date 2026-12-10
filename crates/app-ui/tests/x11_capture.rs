@@ -3258,14 +3258,16 @@ fn canvas_delete_is_clickable() {
     );
 }
 
-/// Canvas C1 (D288) and C2 slice 3: a `.canvas` file in the vault opens as a board and draws its
-/// cards and edge, and its text card's floating editor rewrites the card. The layout opens it
+/// Canvas C1 (D288) and C2 slices 3-4: a `.canvas` file in the vault opens as a board and draws
+/// its cards and edge, and its text card's floating editor rewrites the card. The layout opens it
 /// through the same `open_attachment` route the tree takes for a non-note, so the app log names
 /// the board and the picture is the evidence that the nodes were drawn. The scenario then
-/// double-clicks card `a`, rewrites its text in the editor, closes it with Done and saves: the
+/// double-clicks card `a`, rewrites its text in the editor, select-alls and applies Bold from the
+/// panel's own formatting row (through its `»` overflow menu at panel width), types `!` after End
+/// to prove the editor kept focus across the bar clicks, closes it with Done and saves: the
 /// harness copies the written `Board.canvas` out of its (deleted) scratch vault (the D292 disk
-/// proof), and node `a`'s text here must be exactly what was typed — editor to node to session
-/// save to disk in one chain.
+/// proof), and node `a`'s text here must be exactly `**Rewritten card**!` — editor to node to
+/// session save to disk in one chain.
 #[test]
 fn canvas_file_opens_as_a_drawn_board() {
     let _turn = take_turn();
@@ -3275,6 +3277,7 @@ fn canvas_file_opens_as_a_drawn_board() {
         &[
             "canvas   opened the board Board.canvas",
             "canvas   focused the existing canvas board",
+            "formatting format.bold",
             "canvas   card text updated a",
             "canvas   saved Board.canvas",
         ],
@@ -3282,11 +3285,15 @@ fn canvas_file_opens_as_a_drawn_board() {
             "canvas-board-open.png",
             "canvas-tree-focused.png",
             "card-editor-open.png",
+            "card-overflow-menu.png",
+            "card-bold.png",
         ],
     );
     // D292: the edit reached disk. No JSON parser is a dependency of this crate, so node `a`'s
     // text is read out of the pretty-printed document directly: fields are written id first and
-    // text last for a text node, and the rewritten text holds no quote or escape to trip on.
+    // text last for a text node, and the rewritten text holds no quote or escape to trip on. The
+    // `**` proves the panel's Bold reached the card editor; the trailing `!` proves the editor
+    // kept focus across the overflow-menu clicks.
     let saved = std::fs::read_to_string(out.join("saved-Board.canvas"))
         .expect("the harness must copy out the saved Board.canvas (D292)");
     let node_a = saved
@@ -3302,7 +3309,7 @@ fn canvas_file_opens_as_a_drawn_board() {
         .next()
         .expect("node a's text value");
     assert_eq!(
-        written, "Rewritten card",
+        written, "**Rewritten card**!",
         "the card edit must reach the saved board's node a: {saved:?}"
     );
     assert!(
