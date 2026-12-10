@@ -1021,6 +1021,14 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # a 320 px panel where the click hit H6 instead.
     "canvas.card_overflow": (719, 283),  # the panel's `»` overflow toggle
     "canvas.card_bold": (600, 235),  # Bold row in the panel's overflow menu (measured)
+    # Interactive faces (canvas-face): FaceProof.canvas cards. Anchors measured from the first
+    # canvas-face run's face-board-open.png glyph bands (task band y 277-288, wiki band
+    # 299-308, Welcome word x 380-431; tree rows pitched 30px from the Café row):
+    "canvas.face.text": (420, 261),  # bold line of the `face` card (measured band centre)
+    "canvas.face.checkbox": (357, 282),  # task checkbox glyph centre (glyph x 352-363)
+    "canvas.face.wiki": (405, 303),  # [[Welcome]] word centre
+    "canvas.face.tall": (481, 417),  # centre of the tall (30-line) card (scroll proven)
+    "tree.face": (70, 336),  # FaceProof.canvas row in the tree
     "menurow.vault.switch.after_two": (413, 237),  # Switch vault… below two recent rows (D262)
     "sidebar.tab.outline": (1036, 116),  # sidebar tab row, note view (D260)
     "sidebar.tab.backlinks": (1062, 116),  # sidebar tab row, note view (D260)
@@ -2212,6 +2220,24 @@ SCENARIOS: dict[str, list[str]] = {
         "key:ctrl+s=card-saved",
         "waitlog:canvas   saved Board.canvas|20=card-saved-on-disk",
     ],
+    # Interactive rendered faces: a board whose markdown card's links and task checkbox act
+    # from the face itself (no editor opens), a tall card scrolling inside its border, and a
+    # fenced rg-chart card. The seed is written here like canvas-file's; the Rust suite asserts
+    # the checkbox flip reached disk, the typed `zzz` went nowhere, and the tall/block card
+    # texts are byte-identical. Anchors measured from the first run (see ANCHORS).
+    "canvas-face": [
+        "wait:2=face-board-open",
+        "click:@canvas.face.text=face-pressed",
+        "type:zzz=face-typed",
+        "wheel:@canvas.face.tall,3=face-tall-scrolled",
+        "click:@canvas.face.checkbox=face-checkbox",
+        "click:@canvas.face.wiki=face-wiki",
+        "wait:1=face-wiki-opened",
+        "click:@tree.face=face-board-reopened",
+        "wait:1=face-board-back",
+        "key:ctrl+s=face-saved",
+        "waitlog:canvas   saved FaceProof.canvas|20=face-saved-on-disk",
+    ],
     # Bases view (item 13): a table of every note with its frontmatter properties.
     "bases": [
         "key:ctrl+alt+shift+b=bases-view",
@@ -2958,6 +2984,30 @@ def run_capture_locked(args) -> dict:
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
                 )
+            if args.scenario == "canvas-face":
+                # Interactive faces: one markdown card (heading, bold, a task, a wiki-link
+                # and a web link), one tall card (30 lines in a 90 px card, for scroll-inside),
+                # one rg-chart fence card. The saved copy is asserted in the Rust suite.
+                tall_text = "\\n".join(f"tall line {n:02d}" for n in range(1, 31))
+                (work_vault / "FaceProof.canvas").write_text(
+                    '{\n'
+                    '  "nodes": [\n'
+                    '    {"id":"face","type":"text","text":"# Face card\\nSome **bold** text here\\n- [ ] task one\\nSee [[Welcome]] now\\nVisit https://example.com","x":80,"y":80,"width":280,"height":130},\n'
+                    '    {"id":"tall","type":"text","text":"' + tall_text + '","x":80,"y":240,"width":280,"height":90},\n'
+                    '    {"id":"block","type":"text","text":"```rg-chart\\ntype: bar\\ntitle: Face chart\\nlabels: [A, B]\\nseries:\\n  - name: S\\n    values: [3, 5]\\n```","x":420,"y":80,"width":300,"height":180}\n'
+                    '  ],\n'
+                    '  "edges": []\n'
+                    '}\n',
+                    encoding="utf-8",
+                )
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[tab]]\npath = "FaceProof.canvas"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
             if args.scenario in ("pdf-form", "pdf-tools", "pdf-edit", "pdf-edit-all",
                                  "pdf-outline-click", "print-pdf", "callouts", "image-editor",
                                  "ocr", "attachment-edit"):
@@ -3548,12 +3598,14 @@ def run_capture_locked(args) -> dict:
                                     f"the {args.scenario} edit was not saved into {rel}")
                             (out / f"saved-{pathlib.Path(rel).name}").write_text(
                                 saved, encoding="utf-8")
-                        if args.scenario == "canvas-file":
-                            # Canvas C2 (D292 pattern): keep the Board.canvas the app actually
+                        if args.scenario in ("canvas-file", "canvas-face"):
+                            # Canvas C2 (D292 pattern): keep the board the app actually
                             # wrote, like formatting/properties above; the Rust suite asserts
-                            # node a's text is "Rewritten card" in this copy.
-                            saved = (work_vault / "Board.canvas").read_text(encoding="utf-8")
-                            (out / "saved-Board.canvas").write_text(saved, encoding="utf-8")
+                            # node a's text is "Rewritten card" (canvas-file) / the checkbox
+                            # flip and untouched tall+block texts (canvas-face) in this copy.
+                            board_name = "Board.canvas" if args.scenario == "canvas-file" else "FaceProof.canvas"
+                            saved = (work_vault / board_name).read_text(encoding="utf-8")
+                            (out / f"saved-{board_name}").write_text(saved, encoding="utf-8")
                     finally:
                         teardown_started = time.perf_counter()
                         if process.poll() is None:

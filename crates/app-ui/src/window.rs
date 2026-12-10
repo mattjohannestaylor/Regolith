@@ -32,7 +32,7 @@ use regolith_markdown_app_model::{
     theme_to_toml, validate_theme,
 };
 use regolith_markdown_blocks::DEFAULT_BLOCK_TIMEOUT;
-use regolith_markdown_editor_engine::{EditorEvent, EditorState};
+use regolith_markdown_editor_engine::{EditorEvent, EditorState, PresentationHit};
 use regolith_markdown_editor_ui::{EditorPalette, syntax_style};
 use regolith_markdown_index::{SearchOptions, parse_query};
 use regolith_markdown_syntax::scan;
@@ -43,9 +43,9 @@ use crate::applog::{
     AppLog, default_log_dir, describe_key, install_panic_hook, user_settings_path,
 };
 use crate::blockviews::{
-    BlockColors, BlockViews, CardAction, CardState, TOC_KIND, column_widths, drawn_blocks_in,
-    header_cells, join_cells, picture_box, saved_views_from, toggle_task_bytes, with_default_fill,
-    with_ink,
+    BlockColors, BlockViews, CardAction, CardState, QueuedBlockAction, TOC_KIND, column_widths,
+    drawn_blocks_in, header_cells, join_cells, picture_box, saved_views_from, toggle_task_bytes,
+    with_default_fill, with_ink,
 };
 use crate::catalog::english_catalog;
 use crate::clock::SystemClock;
@@ -833,7 +833,7 @@ struct RootView {
     /// the tick wakes the asking editors when a drawing or its height lands.
     block_hosts: Rc<RefCell<HashMap<String, Vec<BlockHost>>>>,
     /// The clicks the block cards queued, performed in `render`.
-    block_actions: Rc<RefCell<Vec<CardAction>>>,
+    block_actions: Rc<RefCell<Vec<QueuedBlockAction>>>,
     /// The graph view, when it is open (REQ-GRPH-1 to 8). It replaces the note in the middle of the window.
     graph: Option<GraphView>,
     /// The command registry; the local-graph command is registered in it (REQ-GRPH-2, REQ-CMD-1).
@@ -1654,19 +1654,7 @@ impl RootView {
                     EditorEvent::RedoRequested => this.host_undo_redo(&source, true, cx),
                     EditorEvent::OpenWikiLink(target) => this.follow_wiki_link(target.as_ref(), cx),
                     EditorEvent::Rendered(fact) => this.log.event("editor", fact.as_ref()),
-                    EditorEvent::OpenLink(url) => {
-                        // D184: this offline app never hands a web address to a browser or mail client.
-                        // Every other link is a path to a Markdown file: inside this vault it opens normally,
-                        // outside it opens read-only (D172).
-                        let url: &str = url.as_ref();
-                        if url.starts_with("http://") || url.starts_with("https://") {
-                            this.status = "External links are disabled in offline mode".to_string();
-                            this.log.event("link", "blocked an external URL (offline)");
-                            cx.notify();
-                        } else {
-                            this.follow_file_link(url, cx);
-                        }
-                    }
+                    EditorEvent::OpenLink(url) => this.follow_link_url(url.as_ref(), cx),
                     _ => {}
                 }
             },
@@ -2168,7 +2156,22 @@ impl RootView {
             Err(_) => return,
         };
         match action {
-            ContextAction::Jump => self.jump_to(target.offset, window, cx),
+            // The outline right-click Jump lands in the same dormant editor as the
+            // outline rows on a canvas tab: refused the same way (the Open* arms below
+            // navigate for real and are unaffected).
+            ContextAction::Jump => {
+                if outline_jump_refused_on_canvas(self.tab().view == TabView::Canvas) {
+                    self.log.event(
+                        "outline",
+                        "jump refused on a canvas tab: no note editor to jump in",
+                    );
+                    self.status =
+                        "The outline has no note to jump in on a canvas board".to_string();
+                    cx.notify();
+                    return;
+                }
+                self.jump_to(target.offset, window, cx)
+            }
             ContextAction::OpenNoteTab => {
                 self.new_tab(window, cx);
                 self.open_note(&path, cx);
@@ -2854,12 +2857,22 @@ impl RootView {
 
     /// Perform the clicks the block cards queued: open a row's note, jump to a heading, toggle a task.
     /// On a canvas tab a jump is refused instead (see `block_action_refused_on_canvas`): it
-    /// would land in the dormant tab editor. Open and Toggle act on the row's own note, so
-    /// they run as they do from a note; no action originates from a face (its card twin has
-    /// no row handlers).
+    /// would land in the dormant tab editor. A face-origin jump is refused on any surface
+    /// (see `face_block_action_refused`); a face has no document to jump in, and its
+    /// provider never draws a `[TOC]`. Open and Toggle act on the row's own note, so they
+    /// run as they do from a note — from a face as from the shared card.
     fn perform_block_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let queued: Vec<CardAction> = self.block_actions.borrow_mut().drain(..).collect();
-        for action in queued {
+        let queued: Vec<QueuedBlockAction> = self.block_actions.borrow_mut().drain(..).collect();
+        for queued_action in queued {
+            let action = queued_action.action;
+            if face_block_action_refused(block_action_kind(&action), queued_action.from_face) {
+                self.log.event(
+                    "block",
+                    "jump refused from a card face: no note editor to jump in",
+                );
+                self.status = "A block jump has no note to land in on a canvas board".to_string();
+                continue;
+            }
             if block_action_refused_on_canvas(
                 block_action_kind(&action),
                 self.tab().view == TabView::Canvas,
@@ -3404,14 +3417,18 @@ impl RootView {
                 log: self.log.clone(),
                 root: root.clone(),
                 interactive: true,
+                from_face: false,
             });
             let height = req.height;
             self.block_views
                 .borrow_mut()
                 .insert(req_id.clone(), (AnyView::from(entity.clone()), height));
-            // The display-only twin a canvas face draws instead of the shared card (never
-            // for a `[TOC]`, whose face provider refuses before asking). Created with the
-            // shared card so a face asking later for the same deduped card finds its view.
+            // The twin a canvas face draws instead of the shared card (never for a `[TOC]`,
+            // whose face provider refuses before asking). Created with the shared card so a
+            // face asking later for the same deduped card finds its view. Interactive since
+            // the interactive-face slice (presentation mode de-occludes the editor's block
+            // overlay, so the face wrapper sees block presses and lets them bubble here);
+            // its queued actions are tagged `from_face` for the perform-time ruling.
             if req.kind != TOC_KIND {
                 let face_entity = cx.new(|_| BlockCard {
                     id: SharedString::from(req_id.clone()),
@@ -3421,7 +3438,8 @@ impl RootView {
                     ink,
                     log: self.log.clone(),
                     root,
-                    interactive: false,
+                    interactive: true,
+                    from_face: true,
                 });
                 self.face_block_views
                     .borrow_mut()
@@ -6858,13 +6876,42 @@ impl RootView {
         self.with_session(|s| s.close_view(view, Some(UnsavedChoice::Save)));
     }
 
+    /// The note policy for a clicked web/file link (D184/D172), shared by the tab
+    /// editors' `OpenLink` subscription and a canvas face press: this offline app never
+    /// hands a web address to a browser or mail client; every other link is a path to a
+    /// Markdown file — inside this vault it opens normally, outside it read-only.
+    fn follow_link_url(&mut self, url: &str, cx: &mut Context<Self>) {
+        if url.starts_with("http://") || url.starts_with("https://") {
+            self.status = "External links are disabled in offline mode".to_string();
+            self.log.event("link", "blocked an external URL (offline)");
+            cx.notify();
+        } else {
+            self.follow_file_link(url, cx);
+        }
+    }
+
     fn follow_wiki_link(&mut self, target: &str, cx: &mut Context<Self>) {
-        let from = self
-            .open_ref()
-            .map(|o| o.path.clone())
-            .or_else(|| self.files.first().cloned());
+        // Vault-wide by name (owner ruling, interactive faces): the source is the open
+        // note, else the board's own file — never the first vault file, whose folder
+        // distance must not decide where a card's link lands. With neither (an unsaved
+        // board and no note open), a bare name matches only when exactly one vault file
+        // carries it.
+        let from = link_resolution_base(
+            self.open_ref().map(|o| &o.path),
+            self.canvas.as_ref().and_then(|state| state.path.as_ref()),
+        );
         let Some(from) = from else {
-            return;
+            return match vault_wide_name_match(&self.files, target) {
+                Some(path) => self.open_note(&path, cx),
+                None => {
+                    self.status = self.msgf("status.unresolved_link", &[("target", target)]);
+                    self.log.event(
+                        "link",
+                        &format!("no unique vault file named {target} for a wiki-link"),
+                    );
+                    cx.notify();
+                }
+            };
         };
         let resolved = self.with_session(|s| s.resolve_link(&from, target));
         match resolved {
@@ -6876,11 +6923,18 @@ impl RootView {
     /// Follow an ordinary link to a Markdown file (D172). A file inside this vault opens as a normal note;
     /// one outside it opens as a read-only linked note. Nothing is written in either case.
     fn follow_file_link(&mut self, target: &str, cx: &mut Context<Self>) {
-        let from = self
-            .open_ref()
-            .map(|o| o.path.clone())
-            .or_else(|| self.files.first().cloned());
+        // Same base ruling as `follow_wiki_link`: the open note, else the board file,
+        // never the first vault file. A relative file link with no base at all (an
+        // unsaved board) is unresolved rather than anchored to an arbitrary note.
+        let from = link_resolution_base(
+            self.open_ref().map(|o| &o.path),
+            self.canvas.as_ref().and_then(|state| state.path.as_ref()),
+        );
         let Some(from) = from else {
+            self.status = self.msgf("status.unresolved_link", &[("target", target)]);
+            self.log
+                .event("link", &format!("no source file to resolve {target} from"));
+            cx.notify();
             return;
         };
         let absolute_from = self.vault_root.join(from.as_str());

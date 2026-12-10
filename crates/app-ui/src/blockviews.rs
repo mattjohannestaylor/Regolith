@@ -522,6 +522,17 @@ pub enum CardAction {
     Jump(usize),
 }
 
+/// One queued [`CardAction`] plus where it originated: the shared card queues
+/// `from_face: false`, a canvas face's card twin queues `true`. Origin rides beside the
+/// action rather than inside it because the same deduped card drawing serves every host
+/// and only the click knows which surface it came from; the window refuses a face-origin
+/// `Jump` at perform time (a face has no document to jump in).
+#[derive(Clone, Debug, PartialEq)]
+pub struct QueuedBlockAction {
+    pub action: CardAction,
+    pub from_face: bool,
+}
+
 /// One row of a card.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CardRow {
@@ -793,7 +804,7 @@ pub struct BlockViews {
     queue: Vec<CardRequest>,
     cards: HashMap<String, Card>,
     outline: Vec<TocEntry>,
-    actions: Rc<RefCell<Vec<CardAction>>>,
+    actions: Rc<RefCell<Vec<QueuedBlockAction>>>,
     /// Rows a query block shows when it gives no `limit` (REQ-QRY-7). Set from the settings by `configure`.
     query_limit: usize,
     /// The index rows queries read, copied from the session's index (REQ-QRY-12); none until the window supplies them.
@@ -1017,7 +1028,7 @@ impl BlockViews {
     }
 
     /// The queue of clicks, shared with the window, which performs them.
-    pub fn actions(&self) -> Rc<RefCell<Vec<CardAction>>> {
+    pub fn actions(&self) -> Rc<RefCell<Vec<QueuedBlockAction>>> {
         Rc::clone(&self.actions)
     }
 

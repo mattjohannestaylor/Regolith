@@ -32,6 +32,7 @@ const SCENARIOS: &[&str] = &[
     "bases",
     "callouts",
     "canvas",
+    "canvas-face",
     "canvas-file",
     "conflict",
     "context-actions",
@@ -3315,6 +3316,71 @@ fn canvas_file_opens_as_a_drawn_board() {
     assert!(
         !saved.contains("\"First card\""),
         "the seeded card text must not survive the rewrite: {saved:?}"
+    );
+}
+
+/// Interactive rendered faces: the markdown card's task checkbox flips through the face
+/// (one board undo step, no editor opens), its [[Welcome]] link follows vault-wide to the
+/// note, typing after a face press goes nowhere (no caret), the tall card scrolls inside
+/// its border, and the rg-chart card draws. The harness copies the saved FaceProof.canvas
+/// out (D292 pattern): the `face` node must show `- [x] task one` and no `zzz`, and the
+/// `tall`/`block` node texts must be byte-identical to the seed — a face writes nothing
+/// but the one flipped checkbox character (P2). Anchors are TODO-MEASURE estimates in
+/// `scripts/x11_capture.py`; fix them from this run's screenshots before trusting a miss.
+#[test]
+fn canvas_face_is_interactive() {
+    let _turn = take_turn();
+    let out = out_dir().with_file_name("x11-screenshots-canvas-face");
+    run_scenario(
+        "canvas-face",
+        &[
+            "canvas   card face updated face",
+            "canvas   card face checkbox toggled face",
+            "canvas   card face followed wiki-link Welcome",
+            "canvas   saved FaceProof.canvas",
+        ],
+        &[
+            "face-board-open.png",
+            "face-pressed.png",
+            "face-typed.png",
+            "face-tall-scrolled.png",
+            "face-checkbox.png",
+            "face-wiki.png",
+            "face-wiki-opened.png",
+            "face-board-reopened.png",
+            "face-board-back.png",
+            "face-saved.png",
+        ],
+    );
+    let saved = std::fs::read_to_string(out.join("saved-FaceProof.canvas"))
+        .expect("the harness must copy out the saved FaceProof.canvas (D292)");
+    // The one write a face may make: the checkbox flip, as one board undo step.
+    assert!(
+        saved.contains("- [x] task one"),
+        "the face checkbox toggle must reach disk flipped: {saved:?}"
+    );
+    assert!(
+        !saved.contains("- [ ] task one"),
+        "the untoggled checkbox must not survive: {saved:?}"
+    );
+    // A face press takes no caret: the typed probe went nowhere.
+    assert!(
+        !saved.contains("zzz"),
+        "typed text after a face press must not be inserted anywhere: {saved:?}"
+    );
+    // Everything else round-trips byte-identical: the tall card's 30 lines and the
+    // rg-chart fence are exactly as seeded (JSON escapes included).
+    assert!(
+        saved.contains("tall line 01") && saved.contains("tall line 30"),
+        "the tall card text must be unchanged by scrolling: {saved:?}"
+    );
+    assert!(
+        saved.contains("```rg-chart\\ntype: bar"),
+        "the block card's fence must be unchanged (no parse-and-reserialize): {saved:?}"
+    );
+    assert!(
+        saved.contains("[[Welcome]]") && saved.contains("https://example.com"),
+        "following/blocking links must not rewrite the card text: {saved:?}"
     );
 }
 

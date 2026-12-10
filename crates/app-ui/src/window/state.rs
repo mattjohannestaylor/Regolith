@@ -518,19 +518,22 @@ pub(super) struct BlockCard {
     /// The "refreshing" mark, from the message catalog (REQ-SET-4).
     pub(super) refreshing_label: String,
     /// The queue of clicks, performed by the window (REQ-QRY-10, REQ-TASK-6, REQ-TOC-1).
-    pub(super) actions: Rc<RefCell<Vec<CardAction>>>,
+    pub(super) actions: Rc<RefCell<Vec<QueuedBlockAction>>>,
     /// The window's text color, `0xRRGGBB`: a card's text is drawn in it whatever the text style around it says.
     pub(super) ink: u32,
     /// Logs each queued row click, so a capture can show that a query row or task checkbox was reached (item 26).
     pub(super) log: std::sync::Arc<crate::applog::AppLog>,
     /// Wakes the window when a row is clicked, so the queued action is performed on the very next frame (item 26).
     pub(super) root: WeakEntity<RootView>,
-    /// Whether row clicks queue actions. Canvas faces get a display-only twin of the shared
-    /// card with this off: its rows draw but carry no click handler, so no block action can
-    /// originate from a face in this slice (the editor's block overlay occludes the face's
-    /// capture wrapper over the block area, so sharing the interactive card would let face
-    /// clicks queue actions while still blocking the card's own gestures).
+    /// Whether row clicks queue actions. The shared card always has this on; the canvas-face
+    /// twin has it on too since the face slice: the editor's presentation mode stops its
+    /// block overlays occluding, so a press over a face block reaches the face wrapper
+    /// capture handler, which lets block presses bubble to these row handlers (plain-text
+    /// and link presses it consumes itself). Queued actions carry `from_face` (below).
     pub(super) interactive: bool,
+    /// Whether this card is the twin a canvas face draws. Its queued actions are tagged
+    /// `from_face` at perform time, so a face-origin `Jump` is refused on any surface.
+    pub(super) from_face: bool,
 }
 
 /// Which kind of editor asked a block card for a drawing, recorded by its block provider at
@@ -590,10 +593,73 @@ pub(super) fn block_action_kind(action: &CardAction) -> BlockActionKind {
 /// dormant note editor (invisible, and focusing it steals the keyboard). `Open` navigates to
 /// the row's own note (its jump half re-checks that the note really opened, in
 /// `open_target`), and `Toggle` edits the task's own note by path through the session; neither
-/// touches the dormant editor. No action can originate from a face in this slice: a face's
-/// display-only card twin carries no row handlers at all.
+/// touches the dormant editor.
 pub(super) fn block_action_refused_on_canvas(kind: BlockActionKind, on_canvas_tab: bool) -> bool {
     on_canvas_tab && kind == BlockActionKind::Jump
+}
+
+/// Whether a face-origin action is refused at perform time, on any surface. Only `Jump`:
+/// a card face has no document of its own to jump in ([TOC] is never even drawn in a face,
+/// so this is the backstop, not the gate). `Open` and `Toggle` from a face proceed under
+/// the same perform-time guards as from a note (the canvas-tab ruling above, and
+/// `open_target`'s opened-note re-check): both act on the row's own note by path.
+pub(super) fn face_block_action_refused(kind: BlockActionKind, from_face: bool) -> bool {
+    from_face && kind == BlockActionKind::Jump
+}
+
+/// Whether a sidebar-outline jump is refused: on a canvas tab the outline is built from
+/// the dormant tab editor's text, so jumping would focus and scroll an invisible editor —
+/// the same defect class as the `block_action_refused_on_canvas` Jump arm.
+pub(super) fn outline_jump_refused_on_canvas(on_canvas_tab: bool) -> bool {
+    on_canvas_tab
+}
+
+/// Whether a face task-checkbox press may write the card text. In Reading mode it may not:
+/// the ruling matches a read-only note editor, whose checkbox branch refuses the toggle —
+/// a face press there is an ordinary card press instead. Links still follow in Reading
+/// mode, again as in a read-only note.
+pub(super) fn face_checkbox_may_write(reading_mode: bool) -> bool {
+    !reading_mode
+}
+
+/// The source path a wiki/file link resolves from: the open note when there is one (note
+/// semantics, unchanged), else the board's own `.canvas` path — resolution is vault-wide
+/// by name either way, and the source only breaks ties by folder distance. `None` only
+/// for an unsaved board with no note open, where the caller falls back to a vault-wide
+/// name match. The first vault file is never used as a source: which file happened to
+/// sort first must not decide where a card's link lands.
+pub(super) fn link_resolution_base(
+    open_path: Option<&VaultPath>,
+    canvas_path: Option<&VaultPath>,
+) -> Option<VaultPath> {
+    open_path.or(canvas_path).cloned()
+}
+
+/// The one vault file a bare wiki target names, by file name or stem (with or without
+/// `.md`), or by trailing path when the target carries folders. `None` when no file — or
+/// more than one — matches: an ambiguous bare name is unresolved, never guessed. Pure
+/// model read over the window's file list; the vault's own resolver (with its alias and
+/// folder-page rules) runs whenever a source path exists.
+pub(super) fn vault_wide_name_match(files: &[VaultPath], target: &str) -> Option<VaultPath> {
+    let wanted = target.trim().trim_start_matches('/');
+    let wanted = wanted.strip_suffix(".md").unwrap_or(wanted);
+    let mut found: Option<VaultPath> = None;
+    for file in files {
+        let path = file.as_str();
+        let stem_path = path.strip_suffix(".md").unwrap_or(path);
+        let hit = stem_path.eq_ignore_ascii_case(wanted)
+            || stem_path
+                .rsplit('/')
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case(wanted));
+        if hit {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(file.clone());
+        }
+    }
+    found
 }
 
 /// The accessibility role of a card (REQ-BLK-13, REQ-QRY-14), from the role word `BlockOutput::role`
@@ -707,12 +773,15 @@ impl Render for BlockCard {
                 let mut checkbox = div().child(mark);
                 if self.interactive {
                     let queue = Rc::clone(&self.actions);
-                    let action = action.clone();
+                    let queued = QueuedBlockAction {
+                        action: action.clone(),
+                        from_face: self.from_face,
+                    };
                     let log = self.log.clone();
                     let root = self.root.clone();
                     checkbox = checkbox.on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         log.event("block", "task checkbox clicked");
-                        queue.borrow_mut().push(action.clone());
+                        queue.borrow_mut().push(queued.clone());
                         if let Some(root) = root.upgrade() {
                             root.update(cx, |_, cx| cx.notify());
                         }
@@ -744,12 +813,15 @@ impl Render for BlockCard {
                 && let Some(action) = &row.open
             {
                 let queue = Rc::clone(&self.actions);
-                let action = action.clone();
+                let queued = QueuedBlockAction {
+                    action: action.clone(),
+                    from_face: self.from_face,
+                };
                 let log = self.log.clone();
                 let root = self.root.clone();
                 text = text.on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     log.event("block", "query row clicked");
-                    queue.borrow_mut().push(action.clone());
+                    queue.borrow_mut().push(queued.clone());
                     if let Some(root) = root.upgrade() {
                         root.update(cx, |_, cx| cx.notify());
                     }
@@ -2621,5 +2693,85 @@ mod tests {
             tab.face_editors().is_empty(),
             "no face built yet: a restyle has nothing to push"
         );
+    }
+
+    /// Interactive faces (req_canvas_5): the pure routing rulings — which source a link
+    /// resolves from once the first-vault-file fallback is gone, when a bare name is
+    /// vault-wide unique, which face-origin block actions are refused, the Reading-mode
+    /// checkbox gate, and the sidebar-outline refusal on a canvas tab. NOT RUN in the
+    /// interactive-face session (no cargo there); the main session runs them.
+    #[test]
+    fn req_canvas_5_1_link_base_is_the_open_note_else_the_board_else_none() {
+        let note = VaultPath::new("notes/Home.md").unwrap();
+        let board = VaultPath::new("boards/Main.canvas").unwrap();
+        assert_eq!(
+            link_resolution_base(Some(&note), Some(&board)).as_ref(),
+            Some(&note),
+            "a note's own links resolve from the note, as before"
+        );
+        assert_eq!(
+            link_resolution_base(None, Some(&board)).as_ref(),
+            Some(&board),
+            "a canvas tab's links resolve from the board file, vault-wide by name"
+        );
+        assert_eq!(
+            link_resolution_base(None, None),
+            None,
+            "an unsaved board with no note open has no source path (never the first file)"
+        );
+    }
+
+    #[test]
+    fn req_canvas_5_2_vault_wide_name_match_needs_exactly_one_file() {
+        let files = vec![
+            VaultPath::new("Welcome.md").unwrap(),
+            VaultPath::new("notes/Welcome.md").unwrap(),
+            VaultPath::new("notes/Other.md").unwrap(),
+        ];
+        assert_eq!(
+            vault_wide_name_match(&files, "Other")
+                .as_ref()
+                .map(|p| p.as_str()),
+            Some("notes/Other.md"),
+            "a unique stem matches anywhere in the vault"
+        );
+        assert_eq!(
+            vault_wide_name_match(&files, "notes/Other.md")
+                .as_ref()
+                .map(|p| p.as_str()),
+            Some("notes/Other.md"),
+            "a path with folders and .md matches the full path"
+        );
+        assert_eq!(
+            vault_wide_name_match(&files, "Welcome"),
+            None,
+            "two files with one stem are ambiguous, not guessed"
+        );
+        assert_eq!(
+            vault_wide_name_match(&files, "Missing"),
+            None,
+            "no match is unresolved"
+        );
+    }
+
+    #[test]
+    fn req_canvas_5_3_face_actions_and_gates_follow_their_rulings() {
+        // Face-origin block actions: only Jump is refused; Open/Toggle proceed.
+        assert!(face_block_action_refused(BlockActionKind::Jump, true));
+        assert!(!face_block_action_refused(BlockActionKind::Open, true));
+        assert!(!face_block_action_refused(BlockActionKind::Toggle, true));
+        assert!(!face_block_action_refused(BlockActionKind::Jump, false));
+        // The canvas-tab Jump refusal is unchanged for shared-card actions.
+        assert!(block_action_refused_on_canvas(BlockActionKind::Jump, true));
+        assert!(!block_action_refused_on_canvas(
+            BlockActionKind::Jump,
+            false
+        ));
+        // Reading mode refuses the face checkbox write; Live allows it.
+        assert!(!face_checkbox_may_write(true));
+        assert!(face_checkbox_may_write(false));
+        // The sidebar outline does not jump on a canvas tab.
+        assert!(outline_jump_refused_on_canvas(true));
+        assert!(!outline_jump_refused_on_canvas(false));
     }
 }

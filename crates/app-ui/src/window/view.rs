@@ -331,6 +331,22 @@ impl Render for RootView {
                             act(move |this, window, cx| {
                                 this.log
                                     .event("click", &format!("outline jump to {offset}"));
+                                // On a canvas tab this outline was built from the dormant
+                                // tab editor: jumping would focus/scroll that invisible
+                                // editor. Refuse it like a block Jump on a canvas tab.
+                                if outline_jump_refused_on_canvas(
+                                    this.tab().view == TabView::Canvas,
+                                ) {
+                                    this.log.event(
+                                        "outline",
+                                        "jump refused on a canvas tab: no note editor to jump in",
+                                    );
+                                    this.status =
+                                        "The outline has no note to jump in on a canvas board"
+                                            .to_string();
+                                    cx.notify();
+                                    return;
+                                }
                                 this.jump_to(offset, window, cx);
                             }),
                             cx,

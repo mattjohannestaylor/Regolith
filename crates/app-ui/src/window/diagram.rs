@@ -1352,6 +1352,82 @@ impl RootView {
         cx.notify();
     }
 
+    /// One left press inside a card face, routed by what it landed on. The face wrapper's
+    /// capture handler calls this instead of `canvas_card_press` because the capture stop
+    /// that keeps the face editor from taking caret/focus also suppresses the editor's own
+    /// bubble mouse-down — the path a note uses to emit `OpenWikiLink`/`OpenLink` — so no
+    /// editor event ever fires for a face press. The presentation-only editor reports the
+    /// hit from its painted geometry (`presentation_hit_at`, the same precedence its own
+    /// mouse-down uses), and this routes it:
+    ///
+    /// - task checkbox (single click): the flipped card text writes through
+    ///   `set_card_text` as one board undo step — unless Reading mode, where a read-only
+    ///   note editor refuses its checkbox too, so the press is an ordinary card press.
+    /// - link (single click, no shift/control, as in a note): followed through the note
+    ///   paths (`follow_wiki_link` / `follow_link_url`), which commit any open card
+    ///   editor first via `leave_active_tab`. The press is consumed, as a note's link
+    ///   press places no caret.
+    /// - block overlay: not consumed here. The press bubbles to the face twin's row
+    ///   handlers (queuing an origin-tagged action) and then, last, to the card's own
+    ///   bubble press as the backstop — a press over a block is never a dead zone.
+    /// - anything else, and every double-click: `canvas_card_press` (select / drag /
+    ///   double-click-to-edit), exactly as a press on the raw label always behaved.
+    ///
+    /// Deviations from note semantics, recorded: a double-click on a link opens the card
+    /// editor instead of selecting the word (the face's established double-click
+    /// gesture); a shift/control press is a plain card press (a face has no selection to
+    /// extend); a checkbox toggle does not select the card.
+    pub(super) fn canvas_face_press(
+        &mut self,
+        press_id: &str,
+        editor: &Entity<EditorState>,
+        ev: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use regolith_markdown_editor_core::EditorMode;
+        if ev.click_count != 1 || ev.modifiers.shift || ev.modifiers.control {
+            self.canvas_card_press(press_id, ev, true, true, window, cx);
+            return;
+        }
+        let hit = editor.read(cx).presentation_hit_at(ev.position);
+        match hit {
+            Some(PresentationHit::Checkbox(text)) => {
+                if !face_checkbox_may_write(self.editor_mode == EditorMode::Reading) {
+                    self.canvas_card_press(press_id, ev, true, true, window, cx);
+                    return;
+                }
+                cx.stop_propagation();
+                let changed = self
+                    .canvas
+                    .as_mut()
+                    .is_some_and(|state| state.set_card_text(press_id, &text));
+                if changed {
+                    self.log
+                        .event("canvas", &format!("card face checkbox toggled {press_id}"));
+                    self.canvas_changed(cx);
+                } else {
+                    cx.notify();
+                }
+            }
+            Some(PresentationHit::WikiLink(target)) => {
+                cx.stop_propagation();
+                self.log
+                    .event("canvas", &format!("card face followed wiki-link {target}"));
+                self.follow_wiki_link(&target, cx);
+            }
+            Some(PresentationHit::UrlLink(url)) => {
+                cx.stop_propagation();
+                self.log
+                    .event("canvas", &format!("card face followed link {url}"));
+                self.follow_link_url(&url, cx);
+            }
+            // Let it bubble: twin row handlers first, the card press last (backstop).
+            Some(PresentationHit::Block) => {}
+            None => self.canvas_card_press(press_id, ev, true, true, window, cx),
+        }
+    }
+
     /// Spike: keep one read-only rendered face per non-empty text card in step with its node.
     /// A missing face is built from the floating editor's setup half (`canvas_open_card_editor`)
     /// minus the focus and the subscription, with a display-only block provider (below), and
@@ -1412,10 +1488,11 @@ impl RootView {
                     // empty-card prompt to show. No focus call either — the face must never
                     // become the keyboard target; its wrapper stops its presses in capture.
                     let editor = cx.new(|cx| EditorState::new(window, cx));
-                    // Display-only block provider, as in a note but through the face twins:
-                    // a fenced block draws through the same queue and cards, yet the view it
-                    // gets back carries no row handlers, so rendering is all a face can do
-                    // with a block in this slice. A `[TOC]` is refused outright: `BlockViews`
+                    // Block provider as in a note, but through the face twins: a fenced
+                    // block draws through the same queue and cards, and its row clicks
+                    // queue origin-tagged actions (`from_face`) the window performs under
+                    // the canvas-tab guards — the wrapper lets block presses bubble to
+                    // the twin (see `canvas_face_press`). A `[TOC]` is refused outright: `BlockViews`
                     // holds one outline, the active tab editor's (`refresh_outline`), so a
                     // face would show another document's headings — and its rows would jump
                     // that dormant editor. The raw line shows instead.
@@ -1447,6 +1524,12 @@ impl RootView {
                         ed.set_host_history(false);
                         ed.set_normalize_math_on_edit(false);
                         ed.set_read_only(true, cx);
+                        // Presentation-only (engine flag, default off — tab and floating
+                        // editors never set it): no caret/focus/selection by any path, the
+                        // block overlays stop occluding so presses over blocks reach the
+                        // wrapper below, and no I-beam/multiline-input a11y node. The
+                        // wrapper routes presses from `presentation_hit_at` instead.
+                        ed.set_presentation_only(true, cx);
                         ed.set_markdown_style(style.clone(), cx);
                         ed.set_text(text.clone(), cx);
                         let _ = ed.take_edits();
@@ -1773,6 +1856,7 @@ impl RootView {
                 None
             };
             let face_press_id = press_id.clone();
+            let face_editor = face.as_ref().map(|(editor, _)| editor.clone());
             // The element id is the node's draw index, not its document id: the inventory gate
             // reads this family (`canvas-card`) and the press carries the document id below.
             let mut card = div()
@@ -1810,23 +1894,37 @@ impl RootView {
                 // interior): long text scrolls inside the card instead of painting over it.
                 // Its capture handler stops a press before it can reach the face editor —
                 // GPUI dispatch runs capture first and a stop there skips the whole bubble
-                // phase, auto-focus included — and runs the card press itself, since that press
-                // would otherwise never reach the card handler above. Non-left presses are
-                // stopped inert: a right-click must not focus the face either.
+                // phase, auto-focus included — and routes the press itself
+                // (`canvas_face_press`: card press, link follow, checkbox toggle; block
+                // presses alone bubble through, now that presentation mode de-occludes the
+                // editor's block overlays). Non-left presses are stopped inert: a
+                // right-click must not focus the face either.
                 card.child(
                     div()
                         .id(("canvas-card-face", index))
                         .capture_any_mouse_down(cx.listener(
                             move |this, ev: &MouseDownEvent, window, cx| {
                                 if ev.button == MouseButton::Left {
-                                    this.canvas_card_press(
-                                        &face_press_id,
-                                        ev,
-                                        true,
-                                        true,
-                                        window,
-                                        cx,
-                                    );
+                                    // A face exists whenever this handler is drawn, so the
+                                    // editor clone is present; the fallback is the plain
+                                    // card press the wrapper ran before interactive faces.
+                                    match &face_editor {
+                                        Some(editor) => this.canvas_face_press(
+                                            &face_press_id,
+                                            editor,
+                                            ev,
+                                            window,
+                                            cx,
+                                        ),
+                                        None => this.canvas_card_press(
+                                            &face_press_id,
+                                            ev,
+                                            true,
+                                            true,
+                                            window,
+                                            cx,
+                                        ),
+                                    }
                                 } else {
                                     cx.stop_propagation();
                                 }

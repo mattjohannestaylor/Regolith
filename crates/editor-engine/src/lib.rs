@@ -40,6 +40,7 @@ pub mod syntax;
 use std::ops::Range;
 use std::sync::Arc;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, AvailableSpace, BorderStyle, Bounds, ClipboardItem, Context, Corners, CursorStyle, Edges,
     Element, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
@@ -568,6 +569,24 @@ pub enum EditorEvent {
     RedoRequested,
 }
 
+/// What a press inside a presentation-only editor landed on, reported by
+/// [`EditorState::presentation_hit_at`] so the host can route it (follow a link, toggle a
+/// task checkbox through its own document, or let the press bubble to a block card).
+#[derive(Clone, Debug, PartialEq)]
+pub enum PresentationHit {
+    /// A task checkbox: the one-byte flip applied to the whole document text, computed with
+    /// the same `toggle_task_checkbox` a normal editor click uses. The host writes it (or
+    /// refuses it in a read-only mode, like the editor's own checkbox branch).
+    Checkbox(String),
+    /// A `[[wiki-link]]` / block reference: the page title to open.
+    WikiLink(String),
+    /// A web/file link or file chip: the target to follow under the host's link policy.
+    UrlLink(String),
+    /// A fenced-block or embed overlay: the press belongs to the hosted view (its row
+    /// handlers, if any), not to the text layer.
+    Block,
+}
+
 /// A table column's text alignment, for the host-driven alignment toolbar
 /// ([`EditorState::caret_table_align`] / [`EditorState::set_caret_table_align`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -788,6 +807,16 @@ pub struct EditorState {
     /// When true the user cannot change the text (reading mode, D91). Set through
     /// [`EditorState::set_read_only`]. Programmatic loads (`set_text`) are still accepted.
     read_only: bool,
+    /// Presentation-only (rendered canvas card faces): the editor draws and measures but is
+    /// never an interaction target. Set through [`EditorState::set_presentation_only`];
+    /// default `false`, and every behaviour it changes is behind this flag, so tab and
+    /// floating-card editors are untouched while it is off.
+    presentation_only: bool,
+    /// Window-space rects of the block/embed overlays painted last render, for
+    /// [`EditorState::presentation_hit_at`]. Recorded in `block_overlays`/`embed_overlays`
+    /// (one frame stale, like `checkbox_rects`).
+    block_overlay_rects: std::cell::RefCell<Vec<Bounds<Pixels>>>,
+    embed_overlay_rects: std::cell::RefCell<Vec<Bounds<Pixels>>>,
     /// Whether typing and paste rewrite words-attached `$$` forms around the edit (upstream behaviour). A host that
     /// must not change bytes it did not type turns this off (`set_normalize_math_on_edit`).
     normalize_math_on_edit: bool,
@@ -1230,6 +1259,9 @@ impl EditorState {
             prop_hover_row: None,
             folded_headings: std::collections::HashSet::new(),
             read_only: false,
+            presentation_only: false,
+            block_overlay_rects: std::cell::RefCell::new(Vec::new()),
+            embed_overlay_rects: std::cell::RefCell::new(Vec::new()),
             normalize_math_on_edit: true,
             pending_edits: Vec::new(),
             host_history: false,
@@ -1417,6 +1449,24 @@ impl EditorState {
     pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
         self.read_only = read_only;
         cx.notify();
+    }
+
+    /// Make this editor presentation-only (a rendered canvas card face) or restore it to a
+    /// normal editor. While on: block/embed overlays do not occlude (`HitboxBehavior::Normal`,
+    /// so a press over a block still reaches ancestors and a host capture handler sees it),
+    /// the root takes no focus (`track_focus` omitted, [`EditorState::focus`] refuses, the
+    /// key context is dropped so no editor action can dispatch), every mouse handler
+    /// refuses, the root cursor is not the I-beam, and the a11y role is `Paragraph` instead
+    /// of `MultilineTextInput`. The host routes presses itself from
+    /// [`EditorState::presentation_hit_at`]. Default off; nothing changes while it is off.
+    pub fn set_presentation_only(&mut self, presentation_only: bool, cx: &mut Context<Self>) {
+        self.presentation_only = presentation_only;
+        cx.notify();
+    }
+
+    /// Whether this editor is presentation-only (see [`EditorState::set_presentation_only`]).
+    pub fn is_presentation_only(&self) -> bool {
+        self.presentation_only
     }
 
     /// The callout fold states the host has set, as (callout key, collapsed) pairs, sorted by key (D92). Callouts
@@ -1987,6 +2037,8 @@ impl EditorState {
     /// Regolith patch (D68): the host's block views, each positioned in the gap its fence reserved
     /// (from the last paint's line tops). The caret's own block shows its source instead.
     fn block_overlays(&self, window: &Window) -> Vec<gpui::Div> {
+        // Last render's rects start empty here, so a provider-less render leaves none.
+        self.block_overlay_rects.borrow_mut().clear();
         let Some(provider) = &self.block_view else {
             return Vec::new();
         };
@@ -2008,6 +2060,12 @@ impl EditorState {
             let Some(top) = self.line_tops.get(range.start) else {
                 continue;
             };
+            if let Some(bounds) = self.last_bounds {
+                self.block_overlay_rects.borrow_mut().push(Bounds::new(
+                    point(bounds.origin.x, bounds.origin.y + *top),
+                    size(bounds.size.width, height),
+                ));
+            }
             out.push(
                 div()
                     .absolute()
@@ -2015,7 +2073,12 @@ impl EditorState {
                     .left(px(0.))
                     .w_full()
                     .h(height)
-                    .occlude()
+                    // Presentation-only: do not occlude. `BlockMouse` would hide this
+                    // overlay's ancestors (the face's capture wrapper, the card) from hit
+                    // testing, deadening presses over the block; a normal hitbox lets the
+                    // ancestor capture handler and the hosted view's own row handlers see
+                    // the press. Off presentation the occlude is exactly as before.
+                    .when(!self.presentation_only, |div| div.occlude())
                     .child(view),
             );
         }
@@ -2028,6 +2091,8 @@ impl EditorState {
     /// of the editor's `relative` root, so they scroll with the content; the
     /// caret's own line shows raw source instead (its gap wasn't reserved).
     fn embed_overlays(&self, window: &Window) -> Vec<gpui::Div> {
+        // Last render's rects start empty here, so a provider-less render leaves none.
+        self.embed_overlay_rects.borrow_mut().clear();
         let Some(provider) = &self.embed_view else {
             return Vec::new();
         };
@@ -2050,6 +2115,12 @@ impl EditorState {
             else {
                 continue;
             };
+            if let Some(bounds) = self.last_bounds {
+                self.embed_overlay_rects.borrow_mut().push(Bounds::new(
+                    point(bounds.origin.x, bounds.origin.y + *top),
+                    size(bounds.size.width, height),
+                ));
+            }
             out.push(
                 div()
                     .absolute()
@@ -2058,8 +2129,9 @@ impl EditorState {
                     .w_full()
                     .h(height)
                     // Clicks/wheel belong to the embed (it may scroll its own
-                    // content), not the text layer underneath.
-                    .occlude()
+                    // content), not the text layer underneath. Presentation-only drops
+                    // the occlude for the same reason as `block_overlays`.
+                    .when(!self.presentation_only, |div| div.occlude())
                     .child(view),
             );
         }
@@ -2359,6 +2431,10 @@ impl EditorState {
     /// Focus the editor so it receives keyboard input. (`set_cursor` only moves
     /// the caret; call this to enter edit mode, e.g. on a click into rendered text.)
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        // Presentation-only: a face must never become the keyboard target, by any path.
+        if self.presentation_only {
+            return;
+        }
         self.focus_handle.focus(window, cx);
     }
 
@@ -3671,6 +3747,11 @@ impl EditorState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Presentation-only: never place a caret, start a selection or report a link from
+        // a press — the host routes presses from `presentation_hit_at` instead.
+        if self.presentation_only {
+            return;
+        }
         // A press on an image's corner grip starts a resize drag — this takes
         // precedence over placing the caret on the image row (which the press
         // would otherwise do). The image keeps its bounds; the drag previews a new
@@ -4071,6 +4152,10 @@ impl EditorState {
     }
 
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        // Presentation-only: nothing was ever selected or dragged (see `on_mouse_down`).
+        if self.presentation_only {
+            return;
+        }
         // End a gutter block drag: splice the block at the drop boundary.
         if let Some((bs, be, t)) = self.line_drag.take() {
             self.apply_line_drag(bs, be, t, cx);
@@ -4107,6 +4192,12 @@ impl EditorState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Presentation-only: no hover bookkeeping, no selection extension (the host
+        // routes presses from `presentation_hit_at`; board drag tracking is a bubble
+        // handler on an ancestor and must keep receiving moves).
+        if self.presentation_only {
+            return;
+        }
         // Link under the pointer → `HoverLink` on change (a host shows a preview
         // card there). Painted boxes from the last frame, like the hand cursor.
         let over_link = self
@@ -4338,6 +4429,10 @@ impl EditorState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Presentation-only: no focus, no menus (see `on_mouse_down`).
+        if self.presentation_only {
+            return;
+        }
         // Right-click on an inline image: Word-style object menu (Delete) — the
         // row renders as a picture, there's no text under the pointer to edit.
         // Only for real `![](src)` rows: mermaid/math rasters share the widget
@@ -5346,6 +5441,80 @@ impl EditorState {
         cx.emit(EditorEvent::Changed);
     }
 
+    /// What a press at `position` (window space) landed on in this presentation-only
+    /// editor, in the same precedence `on_mouse_down` uses for its own clicks: task
+    /// checkbox, block/embed overlay, file chip, property pill, then the link under the
+    /// pointer (from the last paint's geometry). `None` off a presentation-only editor or
+    /// on plain text. Read-only: it changes nothing and emits nothing; the host decides
+    /// what the hit does (and whether a checkbox flip may write).
+    pub fn presentation_hit_at(&self, position: Point<Pixels>) -> Option<PresentationHit> {
+        if !self.presentation_only {
+            return None;
+        }
+        if let Some(row) = self.checkbox_at(position) {
+            let range = self.line_starts()[row]..self.line_end(row);
+            if let Some(new_line) =
+                markdown_syntax::toggle_task_checkbox(&self.content[range.clone()])
+            {
+                let text =
+                    self.content[..range.start].to_owned() + &new_line + &self.content[range.end..];
+                return Some(PresentationHit::Checkbox(text));
+            }
+        }
+        if self
+            .block_overlay_rects
+            .borrow()
+            .iter()
+            .any(|b| b.contains(&position))
+            || self
+                .embed_overlay_rects
+                .borrow()
+                .iter()
+                .any(|b| b.contains(&position))
+        {
+            return Some(PresentationHit::Block);
+        }
+        if let Some((src, wiki)) = self.chip_at(position) {
+            return Some(if wiki {
+                PresentationHit::WikiLink(src.to_string())
+            } else {
+                PresentationHit::UrlLink(src.to_string())
+            });
+        }
+        if let Some((_, hit)) = self
+            .prop_pill_rects
+            .iter()
+            .find(|(b, _)| b.contains(&position))
+        {
+            return Some(match hit {
+                crate::syntax::LinkHit::Page(t) => PresentationHit::WikiLink(t.clone()),
+                crate::syntax::LinkHit::BlockRef(id) => {
+                    PresentationHit::WikiLink(format!("#^{id}"))
+                }
+                crate::syntax::LinkHit::Url(u) => PresentationHit::UrlLink(u.clone()),
+            });
+        }
+        if self.markdown_style.is_some() {
+            let offset = self.index_for_mouse_position(position);
+            let (row, _) = self.row_col(offset);
+            let start = self.line_starts()[row];
+            let line = &self.content[start..self.line_end(row)];
+            match markdown_syntax::link_at(line, offset - start) {
+                Some(markdown_syntax::LinkHit::Page(title)) => {
+                    return Some(PresentationHit::WikiLink(title));
+                }
+                Some(markdown_syntax::LinkHit::BlockRef(id)) => {
+                    return Some(PresentationHit::WikiLink(format!("#^{id}")));
+                }
+                Some(markdown_syntax::LinkHit::Url(url)) => {
+                    return Some(PresentationHit::UrlLink(url));
+                }
+                None => {}
+            }
+        }
+        None
+    }
+
     fn checkbox_at(&self, position: Point<Pixels>) -> Option<usize> {
         let pad = px(4.);
         self.checkbox_rects.iter().find_map(|&(line, rect)| {
@@ -5855,12 +6024,20 @@ impl EventEmitter<EditorEvent> for EditorState {}
 impl Render for EditorState {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let a11y_source = self.a11y_source();
+        // Presentation-only editors take no focus, so there is no handle to track; cloned
+        // for the conditional below (off presentation this is exactly the old chain).
+        let focus_handle = self.focus_handle.clone();
         div()
             .relative()
             // The node a screen reader finds: a multi-line text input with the text runs below it (Regolith patch
             // `regolith-a11y`). The id is per editor, so several editors in one window do not share a node.
+            // Presentation-only: a paragraph, not an input — nothing here can be typed into.
             .id(("regolith-editor", cx.entity_id()))
-            .role(gpui::Role::MultilineTextInput)
+            .role(if self.presentation_only {
+                gpui::Role::Paragraph
+            } else {
+                gpui::Role::MultilineTextInput
+            })
             .a11y_synthetic_children(move |builder| {
                 if let Some(provider) = a11y_source {
                     a11y::push_text(builder, &provider());
@@ -5871,14 +6048,25 @@ impl Render for EditorState {
             // keybindings (arrows, typing, …) would capture keys before they reach it. Drop the
             // key context for the duration so raw keys flow to the math editor's on_key_down.
             .key_context(
-                if self.editing_block.is_some() || self.editing_inline.is_some() {
+                // Presentation-only drops the context entirely: no editor action can
+                // dispatch to a face, whatever has keyboard focus elsewhere.
+                if self.presentation_only
+                    || self.editing_block.is_some()
+                    || self.editing_inline.is_some()
+                {
                     ""
                 } else {
                     CONTEXT
                 },
             )
-            .track_focus(&self.focus_handle)
-            .cursor(CursorStyle::IBeam)
+            .when(!self.presentation_only, |div| {
+                div.track_focus(&focus_handle)
+            })
+            // Presentation-only sets no cursor, so the card's own pointer cursor shows
+            // instead of the text I-beam.
+            .when(!self.presentation_only, |div| {
+                div.cursor(CursorStyle::IBeam)
+            })
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::left))
