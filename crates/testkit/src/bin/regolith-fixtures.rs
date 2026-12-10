@@ -130,6 +130,18 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         i += 1;
     }
+    if command == "generate" {
+        for name in &which {
+            if !matches!(
+                name.as_str(),
+                "f1" | "f2" | "f3" | "f4" | "f5" | "f6" | "f7" | "vault" | "all"
+            ) {
+                return Err(format!(
+                    "unknown fixture {name:?} (want f1 f2 f3 f4 f5 f6 f7 vault or all)"
+                ));
+            }
+        }
+    }
     match command {
         "list" => {
             println!(

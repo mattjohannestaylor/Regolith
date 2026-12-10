@@ -284,3 +284,17 @@ fn req_cli_9_no_command_ever_writes_to_a_note() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn req_cli_10_a_symlinked_folder_outside_the_vault_is_not_walked() {
+    let outside = vault_with(&[("secret.md", b"# Outside\n")]);
+    let dir = vault_with(&[("inside.md", b"# Inside\n")]);
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("linked")).expect("symlink");
+    let out = run_args(&args(&["roundtrip-check", &p(&dir)]));
+    assert_eq!(
+        (out.exit, out.stdout.as_str()),
+        (0, "checked 1 notes\n"),
+        "the vault's own walk does not recurse through a linked folder"
+    );
+}

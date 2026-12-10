@@ -490,7 +490,10 @@ struct ActiveRun {
 
 impl ActiveRun {
     fn mark(dir: &Path) -> io::Result<Self> {
-        let marker = dir.join(".active");
+        // One marker per writer: two runs sharing a folder (a `REGOLITH_RUN` block run by two
+        // shells at once) must not overwrite each other's marker, or the first to finish would
+        // drop the protection the second still needs.
+        let marker = dir.join(format!(".active-{}", std::process::id()));
         fs::write(&marker, std::process::id().to_string())?;
         Ok(Self { marker })
     }
@@ -550,13 +553,21 @@ fn prune_old_runs(base: &Path, keep: usize) -> io::Result<Vec<String>> {
     for run in doomed {
         let folder = base.join(&run);
         if folder.is_dir() {
-            let marker = folder.join(".active");
-            if marker.is_file() {
-                if !stale_active_marker(&marker) {
-                    continue;
+            let mut markers = Vec::new();
+            if let Ok(entries) = fs::read_dir(&folder) {
+                for entry in entries.flatten() {
+                    if entry.file_name().to_string_lossy().starts_with(".active") {
+                        markers.push(entry.path());
+                    }
                 }
-                // The writer is gone; the marker is what kept this folder alive.
-                let _ = fs::remove_file(&marker);
+            }
+            // Any marker naming a live writer (or one that cannot be read) keeps the folder.
+            if markers.iter().any(|m| !stale_active_marker(m)) {
+                continue;
+            }
+            // Every writer is gone; the markers are what kept this folder alive.
+            for marker in &markers {
+                let _ = fs::remove_file(marker);
             }
             fs::remove_dir_all(&folder)?;
         }

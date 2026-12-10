@@ -136,6 +136,14 @@ impl TabMessages {
     pub fn forget(&mut self, tab: u64) {
         self.by_tab.remove(&tab);
     }
+
+    /// Forget every tab. A new tab list starts its ids at 1 again, so without this the first
+    /// tabs of the next vault would inherit the messages of the tabs that had those ids before.
+    pub fn reset(&mut self) {
+        self.by_tab.clear();
+        self.last_seen.clear();
+        self.last_tab = None;
+    }
 }
 
 #[cfg(test)]
@@ -187,5 +195,19 @@ mod tests {
         assert_eq!(m.message(1), "Opened a.pdf");
         m.forget(1);
         assert_eq!(m.message(1), "");
+    }
+
+    #[test]
+    fn d261_a_reset_tab_list_does_not_inherit_the_previous_lists_messages() {
+        let mut m = TabMessages::default();
+        m.observe(1, "Saved old.md");
+        m.observe(2, "Saved old.md");
+        m.observe(2, "Opened old2.md");
+        m.reset();
+        // A new list reuses id 2; the status it opens with is explained by tab 1 of the new
+        // list, so nothing from the old list may show through.
+        m.observe(1, "Ready");
+        assert_eq!(m.observe(2, "Ready"), Observed::ClearedOnSwitch);
+        assert_eq!(m.message(2), "");
     }
 }

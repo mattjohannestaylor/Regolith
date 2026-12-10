@@ -71,7 +71,9 @@ pub(crate) fn validate(theme: &Theme) -> Vec<ThemeProblem> {
         }
     }
     let ascending_n = |v: &[f32], steps: usize| {
-        v.len() == steps && v.iter().all(|x| *x > 0.0) && v.windows(2).all(|w| w[0] < w[1])
+        v.len() == steps
+            && v.iter().all(|x| x.is_finite() && *x > 0.0)
+            && v.windows(2).all(|w| w[0] < w[1])
     };
     if !ascending_n(&theme.type_scale, 5) {
         out.push(ThemeProblem::BadScale("type_scale".to_string()));
@@ -349,6 +351,20 @@ mod tests {
     fn the_builtin_themes_are_valid() {
         for t in builtin() {
             assert_eq!(validate(&t), vec![], "{}", t.id);
+        }
+    }
+
+    #[test]
+    fn a_non_finite_scale_step_is_a_bad_scale() {
+        for bad in [f32::INFINITY, f32::NAN] {
+            let mut t = builtin().into_iter().next().expect("the shipped theme");
+            t.type_scale[4] = bad;
+            assert!(
+                validate(&t)
+                    .iter()
+                    .any(|p| matches!(p, ThemeProblem::BadScale(name) if name.as_str() == "type_scale")),
+                "type_scale ending in {bad} must not validate"
+            );
         }
     }
 }

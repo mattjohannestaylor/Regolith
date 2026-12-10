@@ -7,7 +7,9 @@
 //! theme until it is cleared. Every other key in the file, known or not, is kept as it was; a file
 //! that does not parse is never overwritten.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use regolith_markdown_app_model::{
     Rgba, SettingsDoc, Theme, ThemeMode, Value, parse_settings, theme_from_toml, validate_theme,
@@ -60,9 +62,56 @@ impl Default for ScaleSettings {
     }
 }
 
+/// The existing settings text at `path`: empty when the file is missing, an error when it is there
+/// but unreadable (including invalid UTF-8). A writer must never treat an unreadable file as empty:
+/// doing so would replace the whole file with one key (the safe writers below always refused).
+fn read_existing_settings(path: &Path) -> Result<String, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Write `text` to `path` through a unique temporary file in the same folder, flushed to disk
+/// before the rename and (where the platform allows it) the folder synced after it, so a crash
+/// cannot leave a half-written file at `path`. The temporary name carries the process id and a
+/// counter: two writers (or two threads of one writer) never share a temporary file.
+fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+    if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("toml.tmp-{}-{n}", std::process::id()));
+    let written = (|| -> Result<(), String> {
+        let mut file =
+            std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        file.write_all(text.as_bytes())
+            .map_err(|e| format!("{}: {e}", tmp.display()))?;
+        file.sync_all()
+            .map_err(|e| format!("{}: {e}", tmp.display()))?;
+        drop(file);
+        std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return written;
+    }
+    // Best effort: make the rename itself survive a crash. Some filesystems cannot sync a folder.
+    #[cfg(unix)]
+    if let Some(dir) = path.parent()
+        && let Ok(dir_file) = std::fs::File::open(dir)
+    {
+        let _ = dir_file.sync_all();
+    }
+    written
+}
+
 fn scale_value(doc: &dyn SettingsDoc, key: &str) -> Option<f32> {
     match doc.get(key) {
-        Some(Value::Float(v)) => Some((v as f32).clamp(MIN_SCALE, MAX_SCALE)),
+        Some(Value::Float(v)) if v.is_finite() => Some((v as f32).clamp(MIN_SCALE, MAX_SCALE)),
+        Some(Value::Int(v)) => Some((v as f32).clamp(MIN_SCALE, MAX_SCALE)),
         _ => None,
     }
 }
@@ -93,17 +142,20 @@ pub fn scales() -> ScaleSettings {
 /// Writes one scale factor, clamped to the contract's range, preserving every other setting.
 pub fn set_scale(key: &str, value: f32) -> Result<(), String> {
     let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let existing = read_existing_settings(&path)?;
     let text = settings_with_scale(&existing, key, value)?;
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
+    write_atomic(&path, &text)
 }
 
 /// `key` set to a clamped `value` in `existing`, with comments and unknown keys kept (SET-5).
 pub fn settings_with_scale(existing: &str, key: &str, value: f32) -> Result<String, String> {
     let mut doc = parse_settings(existing).map_err(|e| format!("{e:?}"))?;
-    doc.set(key, Value::Float(value.clamp(MIN_SCALE, MAX_SCALE) as f64));
+    let value = if value.is_finite() {
+        value.clamp(MIN_SCALE, MAX_SCALE)
+    } else {
+        DEFAULT_SCALE
+    };
+    doc.set(key, Value::Float(value as f64));
     Ok(doc.to_toml())
 }
 /// The settings key that holds the recycle-bin retention period in seconds (item 8).
@@ -206,14 +258,9 @@ fn settings_with_history_value(text: &str, key: &str, value: Value) -> Result<St
 /// Write one history key into the user's settings file, preserving every other setting.
 pub fn set_history_value(key: &str, value: Value) -> Result<(), String> {
     let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let existing = read_existing_settings(&path)?;
     let text = settings_with_history_value(&existing, key, value)?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
+    write_atomic(&path, &text)
 }
 
 /// The Version history settings from the user's settings file.
@@ -322,14 +369,12 @@ pub fn ocr_settings() -> OcrSettings {
 /// Write the OCR settings, preserving every other setting.
 pub fn set_ocr_settings(enabled: bool, detection: &str, recognition: &str) -> Result<(), String> {
     let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let existing = read_existing_settings(&path)?;
     let mut doc = parse_settings(&existing).map_err(|e| format!("{e:?}"))?;
     doc.set(OCR_ENABLED_KEY, Value::Bool(enabled));
     doc.set(OCR_DETECTION_KEY, Value::Str(detection.to_string()));
     doc.set(OCR_RECOGNITION_KEY, Value::Str(recognition.to_string()));
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, doc.to_toml()).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
+    write_atomic(&path, &doc.to_toml())
 }
 
 /// The saved autosave delay, clamped to a useful range. A missing or invalid key uses the default.
@@ -353,12 +398,10 @@ pub fn autosave_ms() -> u64 {
 pub fn set_autosave_ms(ms: u64) -> Result<(), String> {
     let ms = ms.clamp(250, 60_000);
     let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let existing = read_existing_settings(&path)?;
     let mut doc = parse_settings(&existing).map_err(|e| format!("{e:?}"))?;
     doc.set(AUTOSAVE_KEY, Value::Int(ms as i64));
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, doc.to_toml()).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
+    write_atomic(&path, &doc.to_toml())
 }
 
 /// The save-mode toggles in the top row (2026-12-10). Autosave is on by default and waits the
@@ -430,14 +473,9 @@ pub fn settings_with_save_mode(
 /// Writes both save-mode keys in one atomic rename, preserving every other setting (2026-12-10).
 pub fn set_save_mode(autosave: bool, instant: bool) -> Result<(), String> {
     let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let existing = read_existing_settings(&path)?;
     let text = settings_with_save_mode(&existing, autosave, instant)?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
+    write_atomic(&path, &text)
 }
 
 /// The note-text font in a settings file's text: the stored family, or `""` for CommitMono (D253).
@@ -469,14 +507,9 @@ pub fn prose_font() -> String {
 /// Writes the note-text font, preserving every other setting (D253).
 pub fn set_prose_font(family: &str) -> Result<(), String> {
     let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let existing = read_existing_settings(&path)?;
     let text = settings_with_prose_font(&existing, family)?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
+    write_atomic(&path, &text)
 }
 
 /// The recycle-bin retention period, clamped to between one hour and one year (item 8).
@@ -500,12 +533,10 @@ pub fn trash_ttl_secs() -> i64 {
 pub fn set_trash_ttl_secs(secs: i64) -> Result<(), String> {
     let secs = secs.clamp(3600, 365 * 24 * 3600);
     let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let existing = read_existing_settings(&path)?;
     let mut doc = parse_settings(&existing).map_err(|e| format!("{e:?}"))?;
     doc.set(TRASH_TTL_KEY, Value::Int(secs));
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, doc.to_toml()).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
+    write_atomic(&path, &doc.to_toml())
 }
 
 /// Whether the window starts dark. D213 makes the app dark only, so this is always true; the
@@ -550,19 +581,10 @@ pub fn settings_with_theme_mode(existing: &str, mode: ThemeMode) -> Result<Strin
 
 /// Writes `mode` into the settings file at `path`, atomically (REQ-SET-2).
 pub fn save_theme_mode_at(path: &Path, mode: ThemeMode) -> Result<(), String> {
-    let existing = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(format!("{}: {e}", path.display())),
-    };
+    let existing = read_existing_settings(path)?;
     let text = settings_with_theme_mode(&existing, mode)
         .map_err(|e| format!("{} does not parse: {e}", path.display()))?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    write_atomic(path, &text)
 }
 
 /// Saves the mode in the user's settings file.
@@ -598,19 +620,10 @@ pub fn saved_theme_at(path: &Path) -> Option<String> {
 /// file is written to a temporary name and renamed, so a crash cannot leave half a file. An existing file that cannot
 /// be read, or does not parse, is left alone and the reason is returned.
 pub fn save_theme_choice_at(path: &Path, dark: bool) -> Result<(), String> {
-    let existing = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(format!("{}: {e}", path.display())),
-    };
+    let existing = read_existing_settings(path)?;
     let text = settings_with_theme(&existing, dark)
         .map_err(|e| format!("{} does not parse: {e}", path.display()))?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    write_atomic(path, &text)
 }
 
 /// The saved theme in the user's settings file.
@@ -655,19 +668,10 @@ pub fn settings_with_high_contrast(existing: &str, high: bool) -> Result<String,
 /// Saves the high-contrast request in the user's settings file, atomically.
 pub fn save_high_contrast(high: bool) -> Result<(), String> {
     let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
-    let existing = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(format!("{}: {e}", path.display())),
-    };
+    let existing = read_existing_settings(&path)?;
     let text = settings_with_high_contrast(&existing, high)
         .map_err(|e| format!("{} does not parse: {e}", path.display()))?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
+    write_atomic(&path, &text)
 }
 
 /// The settings key that records the file a theme was loaded from (D150). The saved copy of the theme itself
@@ -697,19 +701,17 @@ pub fn settings_with_theme_file(existing: &str, path: Option<&str>) -> Result<St
 
 /// Writes the chosen theme file into the settings file at `path`, atomically.
 pub fn save_theme_file_at(settings: &Path, file: Option<&Path>) -> Result<(), String> {
-    let existing = match std::fs::read_to_string(settings) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(format!("{}: {e}", settings.display())),
+    let existing = read_existing_settings(settings)?;
+    let file_text = match file {
+        Some(p) => Some(
+            p.to_str()
+                .ok_or_else(|| format!("{} is not valid UTF-8 text", p.display()))?,
+        ),
+        None => None,
     };
-    let text = settings_with_theme_file(&existing, file.and_then(|p| p.to_str()))
+    let text = settings_with_theme_file(&existing, file_text)
         .map_err(|e| format!("{} does not parse: {e}", settings.display()))?;
-    if let Some(dir) = settings.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    let tmp = settings.with_extension("toml.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, settings).map_err(|e| format!("{}: {e}", settings.display()))
+    write_atomic(settings, &text)
 }
 
 /// Records the loaded theme file in the user's settings.
@@ -740,12 +742,7 @@ pub fn custom_theme_path() -> Option<PathBuf> {
 /// Write a theme as its private copy beside `settings`, atomically. Returns the path written.
 pub fn save_custom_theme_at(settings: &Path, text: &str) -> Result<PathBuf, String> {
     let path = custom_theme_path_at(settings);
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+    write_atomic(&path, text)?;
     Ok(path)
 }
 
@@ -794,6 +791,10 @@ pub fn load_custom_theme() -> Result<Option<Theme>, String> {
 /// else. The alpha form is needed to edit the translucent `selection` token of a theme (D150).
 pub fn parse_hex_color(text: &str) -> Option<Rgba> {
     let hex = text.strip_prefix('#')?;
+    // Slicing by byte below would panic on a multi-byte character (#éé is four bytes).
+    if !hex.is_ascii() {
+        return None;
+    }
     let expand = |h: &str| -> Option<u8> { u8::from_str_radix(h, 16).ok() };
     let (r, g, b, a) = match hex.len() {
         3 | 4 => (
@@ -864,19 +865,10 @@ pub fn settings_with_accent(existing: &str, accent: Option<Rgba>) -> Result<Stri
 /// Writes the accent choice in the user's settings file, atomically.
 pub fn save_accent(accent: Option<Rgba>) -> Result<(), String> {
     let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
-    let existing = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(format!("{}: {e}", path.display())),
-    };
+    let existing = read_existing_settings(&path)?;
     let text = settings_with_accent(&existing, accent)
         .map_err(|e| format!("{} does not parse: {e}", path.display()))?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
+    write_atomic(&path, &text)
 }
 
 #[cfg(test)]
@@ -985,6 +977,12 @@ mod tests {
         // A wrong type is the default for that key and does not drag the other one.
         let mistyped = scale_in("[appearance]\ntext_scale = \"big\"\nui_scale = 1.1\n");
         assert_eq!(mistyped, ScaleSettings { text: 1.0, ui: 1.1 });
+        // An integer is a usable number for a Float setting (the contract's own check accepts it).
+        let integer = scale_in("[appearance]\ntext_scale = 2\nui_scale = 1\n");
+        assert_eq!(integer, ScaleSettings { text: 2.0, ui: 1.0 });
+        // A non-finite value is the default, never a NaN the layout then multiplies by.
+        let non_finite = scale_in("[appearance]\ntext_scale = NaN\nui_scale = inf\n");
+        assert_eq!(non_finite, ScaleSettings::default());
     }
 
     #[test]
@@ -1027,6 +1025,11 @@ mod tests {
         assert_eq!(theme_setting(&cleared).as_deref(), Some("auto"));
         assert_eq!(parse_hex_color("red"), None);
         assert_eq!(parse_hex_color("#12345"), None);
+        assert_eq!(
+            parse_hex_color("#éé"),
+            None,
+            "multi-byte text must not panic"
+        );
     }
 
     #[test]
@@ -1082,6 +1085,19 @@ mod tests {
         std::fs::write(&path, "not toml = = =").unwrap();
         assert!(save_theme_mode_at(&path, ThemeMode::Dark).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "not toml = = =");
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_settings_file_is_an_error_not_an_empty_one() {
+        let path =
+            std::env::temp_dir().join(format!("regolith-theme-utf8-{}.toml", std::process::id()));
+        std::fs::write(&path, [0xff, 0xfe]).unwrap();
+        assert!(read_existing_settings(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), vec![0xff, 0xfe]);
+        std::fs::remove_file(&path).unwrap();
+        write_atomic(&path, "x = 1\n").expect("write");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "x = 1\n");
         std::fs::remove_file(&path).unwrap();
     }
 }

@@ -5211,6 +5211,7 @@ impl RootView {
         // picker because the window's editor accessors need a tab; it is never drawn, focused or
         // saved, and the picker's root wires no editor or tab command.
         self.tabs = TabList::new();
+        self.tab_messages.reset();
         self.add_tab(window, cx);
         // The picker draws no tree, so rebuild the tree model here: its empty rebuild is the logged
         // proof that none of the closed vault's rows are left (D188 audit).
@@ -5329,6 +5330,7 @@ impl RootView {
         self.window_id = Some(opened.window);
         self.vault_root = root;
         self.tabs = TabList::new();
+        self.tab_messages.reset();
         self.other = None;
         self.closed_views.clear();
         self.pdf = None;

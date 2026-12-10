@@ -139,7 +139,10 @@ fn walk(root: &Path) -> Vec<(String, u64, i128)> {
             if path_is_ignored(&rel, &[]) {
                 continue;
             }
-            let Ok(meta) = std::fs::metadata(entry.path()) else {
+            // symlink_metadata, like the vault's own walk: a link to a directory is a file entry
+            // here, never a folder to recurse into (which would walk out of the vault, and a
+            // link cycle would walk for ever).
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
                 continue;
             };
             if meta.is_dir() {

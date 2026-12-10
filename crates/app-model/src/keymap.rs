@@ -123,10 +123,10 @@ pub(crate) fn create(
             .collect(),
         overrides: BTreeMap::new(),
     };
+    // Overrides for unknown commands are kept (contract): they have no effect while the command
+    // does not exist, and writing them back preserves a hotkeys file from another version.
     for (id, chord) in overrides {
-        if km.commands.contains_key(id) {
-            km.overrides.insert(id.clone(), chord.clone());
-        }
+        km.overrides.insert(id.clone(), chord.clone());
     }
     Box::new(km)
 }
@@ -292,5 +292,16 @@ mod tests {
         for bad in ["", "Ctrl+", "Ctrl+A+B", "Ctrl+Foo", "+", "Ctrl+Ctrl"] {
             assert!(parse_chord(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn an_override_for_an_unknown_command_is_kept_but_never_resolves() {
+        let chord = parse_chord("Ctrl+K").expect("ok");
+        let km = create(&[], &[("future.command".to_string(), Some(chord.clone()))]);
+        assert_eq!(km.resolve(&chord), None);
+        assert_eq!(
+            km.overrides(),
+            vec![("future.command".to_string(), Some(chord))]
+        );
     }
 }

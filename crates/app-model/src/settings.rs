@@ -79,6 +79,9 @@ fn problem(spec: &SettingSpec, value: &Value) -> Option<String> {
             ));
         }
     };
+    if !number.is_finite() {
+        return Some(format!("{number} is not a finite number"));
+    }
     if let Some(min) = spec.min
         && number < min
     {

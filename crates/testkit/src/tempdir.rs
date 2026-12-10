@@ -6,7 +6,7 @@
 //! modification times and content, so any write at all changes it.
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::hash::fnv1a64;
@@ -31,17 +31,63 @@ pub struct TempDir {
 impl TempDir {
     /// Create a fresh directory whose name contains `label`.
     pub fn new(label: &str) -> io::Result<TempDir> {
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let path = scratch_root().join(format!(
-            "regolith-{label}-{}-{n}-{nanos}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&path)?;
-        Ok(TempDir { path })
+        // The label becomes part of one path component: anything that could split or climb out
+        // of it (a `/` or `\` in `../../x`) is flattened to `_`.
+        let label: String = label
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let base = scratch_root();
+        std::fs::create_dir_all(&base)?;
+        // create_dir, not create_dir_all: a name that already exists (a crashed run whose pid
+        // was reused) is retried with the next counter, never silently shared with its owner.
+        for _ in 0..100 {
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let path = base.join(format!(
+                "regolith-{label}-{}-{n}-{nanos}",
+                std::process::id()
+            ));
+            match std::fs::create_dir(&path) {
+                Ok(()) => return Ok(TempDir { path }),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "could not create a unique temp directory",
+        ))
+    }
+
+    /// `relative` joined inside this directory. Absolute paths and `..` components are refused:
+    /// a fixture path must never write (or read) outside its own temp directory, where Drop
+    /// would not clean it up.
+    fn join_relative(&self, relative: &str) -> io::Result<PathBuf> {
+        let rel = Path::new(relative);
+        let escapes = rel.as_os_str().is_empty()
+            || rel.components().any(|part| {
+                matches!(
+                    part,
+                    Component::ParentDir | Component::RootDir | Component::Prefix(_)
+                )
+            });
+        if escapes {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("temp path {relative:?} must stay inside the temp directory"),
+            ));
+        }
+        Ok(self.path.join(rel))
     }
 
     /// The directory.
@@ -60,7 +106,7 @@ impl TempDir {
     /// writing by this process. This cost one gate run
     /// (`req_off_1_a_failed_clone_into_an_existing_empty_directory_leaves_it_empty`).
     pub fn write(&self, relative: &str, bytes: &[u8]) -> io::Result<PathBuf> {
-        let full = self.path.join(relative);
+        let full = self.join_relative(relative)?;
         if let Some(parent) = full.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -78,7 +124,7 @@ impl TempDir {
 
     /// Read a file at a relative path.
     pub fn read(&self, relative: &str) -> io::Result<Vec<u8>> {
-        std::fs::read(self.path.join(relative))
+        std::fs::read(self.join_relative(relative)?)
     }
 
     /// Relative paths of every file and folder, sorted, with `/` separators.
@@ -182,6 +228,21 @@ mod tests {
             assert!(path.exists());
         }
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_label_cannot_escape_the_temp_dir_and_writes_stay_inside_it() {
+        let dir = TempDir::new("../../escape").expect("create");
+        assert_eq!(dir.path().parent(), Some(scratch_root().as_path()));
+        assert!(dir.write("../escape.txt", b"x").is_err());
+        assert!(dir.read("../escape.txt").is_err());
+        assert!(
+            !dir.path()
+                .parent()
+                .expect("temp dir")
+                .join("escape.txt")
+                .exists()
+        );
     }
 
     #[test]

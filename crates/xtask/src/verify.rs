@@ -319,9 +319,16 @@ fn find_tool(name: &str, env_key: &str) -> Option<PathBuf> {
 /// scratch convention from AGENTS.md rule 12, so a container run needs no extra flag. A machine
 /// without it reports BLOCKED instead of three unexplained failures.
 fn find_pdfium(root: &Path, options: &Options) -> Option<PathBuf> {
+    // An explicit choice wins outright: a `--pdfium` (or `REGOLITH_PDFIUM`) naming a missing
+    // file is a blocked preflight, not a silent fall-through to some other library on disk.
+    if let Some(path) = &options.pdfium {
+        return path.is_file().then(|| path.clone());
+    }
+    if let Some(value) = std::env::var_os("REGOLITH_PDFIUM").filter(|v| !v.is_empty()) {
+        let path = PathBuf::from(value);
+        return path.is_file().then_some(path);
+    }
     let candidates = [
-        options.pdfium.clone(),
-        std::env::var_os("REGOLITH_PDFIUM").map(PathBuf::from),
         Some(root.join("libpdfium.so")),
         Some(root.join("target/debug/libpdfium.so")),
         Some(root.join("../tmp/lib/libpdfium.so")),
@@ -596,24 +603,31 @@ pub fn run(args: &[String]) -> ExitCode {
             .find(|line| line.starts_with("passed:"))
             .map(str::to_string);
     }
-    if options.release && !options.list {
-        let pending = harness.summary_line.as_deref().and_then(pending_stubs);
-        match pending {
-            Some(0) => harness.verdict(
+    if options.release {
+        if options.list {
+            harness.skip(
                 "no pending stubs",
-                true,
-                "a release cannot ship while an acceptance clause is unverified",
-            ),
-            Some(count) => harness.verdict(
-                "no pending stubs",
-                false,
-                &format!("{count} acceptance stub(s) remain; a release gate fails on them"),
-            ),
-            None => harness.verdict(
-                "no pending stubs",
-                false,
-                "test_summary.py printed no pending-stub count",
-            ),
+                "planned verdict: pass only if test_summary.py reports 0 pending stubs",
+            );
+        } else {
+            let pending = harness.summary_line.as_deref().and_then(pending_stubs);
+            match pending {
+                Some(0) => harness.verdict(
+                    "no pending stubs",
+                    true,
+                    "a release cannot ship while an acceptance clause is unverified",
+                ),
+                Some(count) => harness.verdict(
+                    "no pending stubs",
+                    false,
+                    &format!("{count} acceptance stub(s) remain; a release gate fails on them"),
+                ),
+                None => harness.verdict(
+                    "no pending stubs",
+                    false,
+                    "test_summary.py printed no pending-stub count",
+                ),
+            }
         }
     }
     harness.run_step("architecture", py("scripts/check_arch.py"), &[], false);
@@ -808,7 +822,13 @@ pub fn run(args: &[String]) -> ExitCode {
             report.push_str(&format!("| | note | | | {} |\n", step.note));
         }
     }
-    let _ = fs::write(&report_path, report);
+    let report_written = fs::write(&report_path, report);
+    if let Err(error) = &report_written {
+        eprintln!(
+            "xtask verify: cannot write {}: {error}",
+            report_path.display()
+        );
+    }
 
     let mut json = String::from("{\n");
     json.push_str(&format!("  \"run\": \"{}\",\n", json_escape(&run)));
@@ -841,11 +861,17 @@ pub fn run(args: &[String]) -> ExitCode {
         json.push('\n');
     }
     json.push_str("  ]\n}\n");
-    let _ = fs::write(&json_path, json);
+    let json_written = fs::write(&json_path, json);
+    if let Err(error) = &json_written {
+        eprintln!(
+            "xtask verify: cannot write {}: {error}",
+            json_path.display()
+        );
+    }
     println!("report: {}", report_path.display());
     println!("json:   {}", json_path.display());
 
-    if failed {
+    if failed || report_written.is_err() || json_written.is_err() {
         ExitCode::from(1)
     } else {
         ExitCode::from(0)
@@ -868,5 +894,30 @@ mod tests {
         );
         assert_eq!(pending_stubs("passed: 10"), None);
         assert_eq!(pending_stubs("passummary"), None);
+    }
+
+    #[test]
+    fn an_explicit_pdfium_path_wins_and_a_missing_one_is_not_a_fallback() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf();
+        let options = |pdfium: PathBuf| Options {
+            headless: false,
+            wayland: true,
+            list: false,
+            release: false,
+            pdfium: Some(pdfium),
+        };
+        let existing = root.join("Cargo.toml");
+        assert_eq!(
+            find_pdfium(&root, &options(existing.clone())),
+            Some(existing)
+        );
+        assert_eq!(
+            find_pdfium(
+                &root,
+                &options(PathBuf::from("/nonexistent/regolith-libpdfium.so"))
+            ),
+            None,
+            "a missing explicit --pdfium blocks the preflight instead of using another library"
+        );
     }
 }

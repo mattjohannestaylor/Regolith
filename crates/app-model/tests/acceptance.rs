@@ -923,6 +923,13 @@ fn req_set_4_dates_numbers_and_plurals_follow_the_english_locale() {
     assert_eq!(EN_US.decimal(1234.5678, 2), "1,234.57");
     assert_eq!(EN_US.decimal(-1234.5, 1), "-1,234.5");
     assert_eq!(EN_US.decimal(7.0, 0), "7");
+    assert_eq!(
+        EN_US.decimal(1e20, 2),
+        "100,000,000,000,000,000,000.00",
+        "a whole part past i64 is grouped, not read as 0"
+    );
+    assert_eq!(EN_US.decimal(f64::INFINITY, 2), "inf");
+    assert_eq!(EN_US.decimal(f64::NAN, 2), "NaN");
     // Plurals.
     assert_eq!(EN_US.plural(1), PluralCategory::One);
     for n in [0, 2, 5, 100] {

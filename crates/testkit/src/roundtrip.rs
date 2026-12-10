@@ -227,6 +227,19 @@ pub const EXTRA_FILES: &[ExtraFile] = &[
 
 /// The `fixtures/` directory of this repository.
 pub fn fixtures_dir() -> PathBuf {
+    // Discover the tree at run time, like `cargo xtask` does: `CARGO_MANIFEST_DIR` is baked in
+    // when the binary is built, so a binary copied out of its build tree looks for fixtures
+    // under the build machine's path. The baked path stays as the fallback outside any tree.
+    if let Ok(cwd) = std::env::current_dir() {
+        for dir in cwd.ancestors() {
+            let manifest = dir.join("Cargo.toml");
+            if let Ok(text) = std::fs::read_to_string(&manifest)
+                && text.lines().any(|line| line.trim() == "[workspace]")
+            {
+                return dir.join("fixtures");
+            }
+        }
+    }
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")

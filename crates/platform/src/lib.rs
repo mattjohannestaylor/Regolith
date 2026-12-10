@@ -543,7 +543,12 @@ mod tests {
     #[test]
     fn req_off_1_windows_drive_relative_and_root_relative_paths_need_anchoring() {
         assert!(!path_is_local(Path::new(r"C:relative")));
+        assert!(!path_is_local(Path::new(r"C:foo\bar")));
         assert!(!path_is_local(Path::new(r"\root-relative")));
+        assert!(!path_is_local(Path::new("/root-relative")));
+        assert!(!path_is_local(Path::new(r"\\?\C:foo")));
+        assert!(!path_is_local(Path::new("//?/C:foo")));
+        assert!(!path_is_local(Path::new(r"\\server\share\repo")));
         assert!(path_is_local(Path::new("relative/repo")));
     }
 }

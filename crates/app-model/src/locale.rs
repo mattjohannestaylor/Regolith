@@ -136,25 +136,27 @@ impl Locale {
 
     /// A whole number with thousands separators: `1,234,567`.
     pub fn number(&self, value: i64) -> String {
-        let digits = value.unsigned_abs().to_string();
-        let mut out = String::new();
-        for (i, c) in digits.chars().enumerate() {
-            if i > 0 && (digits.len() - i).is_multiple_of(3) {
-                out.push(',');
-            }
-            out.push(c);
+        let grouped = group_digits(&value.unsigned_abs().to_string());
+        if value < 0 {
+            format!("-{grouped}")
+        } else {
+            grouped
         }
-        if value < 0 { format!("-{out}") } else { out }
     }
 
     /// A number with a fixed count of decimals: `1,234.57`.
     pub fn decimal(&self, value: f64, decimals: usize) -> String {
+        if !value.is_finite() {
+            return value.to_string();
+        }
         let text = format!("{:.*}", decimals, value.abs());
         let (whole, fraction) = match text.split_once('.') {
             Some((w, f)) => (w.to_string(), Some(f.to_string())),
             None => (text, None),
         };
-        let grouped = self.number(whole.parse::<i64>().unwrap_or(0));
+        // Group the digits as written: parsing into an i64 silently turned every whole part of
+        // 2^63 or more (and every non-finite value) into 0.
+        let grouped = group_digits(&whole);
         let sign = if value < 0.0 && text_has_nonzero(&grouped, fraction.as_deref()) {
             "-"
         } else {
@@ -174,6 +176,18 @@ impl Locale {
             PluralCategory::Other
         }
     }
+}
+
+/// Digits with a comma between thousands: `1234567` becomes `1,234,567`.
+fn group_digits(digits: &str) -> String {
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 fn text_has_nonzero(whole: &str, fraction: Option<&str>) -> bool {
