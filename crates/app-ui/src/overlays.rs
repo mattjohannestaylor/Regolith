@@ -24,6 +24,8 @@ pub enum OverlayRow {
         label: String,
         shortcut: Option<String>,
     },
+    /// A vault file offered by an "Open…" picker (MENU-2 item 1).
+    File { path: String },
 }
 
 impl OverlayRow {
@@ -33,6 +35,7 @@ impl OverlayRow {
             OverlayRow::Search { snippet, .. } => snippet,
             OverlayRow::Switch { path } => path,
             OverlayRow::Command { label, .. } => label,
+            OverlayRow::File { path } => path,
         }
     }
 
@@ -43,6 +46,22 @@ impl OverlayRow {
             _ => None,
         }
     }
+}
+
+/// The vault files an "Open…" picker lists (MENU-2 item 1, owner option A1): those whose extension
+/// is `extension` (no dot, case-insensitive), whose path contains `query` when that is not empty,
+/// sorted by path. The tree already holds this list; this only filters it.
+pub fn files_with_extension(files: &[String], extension: &str, query: &str) -> Vec<String> {
+    let needle = format!(".{}", extension.to_ascii_lowercase());
+    let query = query.trim().to_ascii_lowercase();
+    let mut out: Vec<String> = files
+        .iter()
+        .filter(|path| path.to_ascii_lowercase().ends_with(&needle))
+        .filter(|path| query.is_empty() || path.to_ascii_lowercase().contains(&query))
+        .cloned()
+        .collect();
+    out.sort();
+    out
 }
 
 /// The first snippet of each hit, in result order (REQ-SRCH-6). Hits with no snippet still get a row,
@@ -197,5 +216,35 @@ mod tests {
         assert_eq!(fuzzy_positions("Meeting notes", "mtn"), vec![0, 3, 5]);
         assert!(fuzzy_positions("Welcome", "xyz").is_empty());
         assert!(fuzzy_positions("Welcome", "").is_empty());
+    }
+
+    /// MENU-2 item 1: the picker lists only its own extension, filters by a case-insensitive
+    /// substring, and sorts by path. A `.pdf.bak` is not a PDF.
+    #[test]
+    fn a_file_picker_lists_one_kind_by_name() {
+        let files: Vec<String> = [
+            "b.PDF",
+            "a.pdf",
+            "notes/c.pdf",
+            "img.png",
+            "a.DRAWIO",
+            "x.pdf.bak",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            files_with_extension(&files, "pdf", ""),
+            vec!["a.pdf", "b.PDF", "notes/c.pdf"]
+        );
+        assert_eq!(
+            files_with_extension(&files, "pdf", "NOTES"),
+            vec!["notes/c.pdf"]
+        );
+        assert_eq!(
+            files_with_extension(&files, "drawio", ""),
+            vec!["a.DRAWIO"]
+        );
+        assert!(files_with_extension(&files, "excalidraw", "").is_empty());
     }
 }

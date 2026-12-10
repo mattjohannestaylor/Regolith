@@ -2889,6 +2889,11 @@ fn view_function_menus_open_every_group_and_run_their_rows() {
         logs.contains("click ignored disabled"),
         "a row whose surface is not open must grey and ignore its click: {logs:?}"
     );
+    // MENU-2 item 1: the filtered in-vault picker opened and chose the PDF.
+    assert!(
+        logs.contains("opened Files(\"pdf\")"),
+        "the PDF picker did not open: {logs:?}"
+    );
 }
 
 /// GUI audit: every View row that opens a panel or a tab. Each row logs its own click id and its

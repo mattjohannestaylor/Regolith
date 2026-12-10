@@ -735,13 +735,19 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "tab.new": (427, 122),  # the + icon button after the first tab (D255)
     "tab.close": (493, 122),  # the new Untitled tab's close icon on a note (D257)
     "menurow.view.pdf": (264, 70),  # the PDF parent row opens its submenu beside itself
-    "menurow.view.pdf.find": (440, 74),  # first PDF leaf, 4 px below the parent row's top
-    "menurow.view.pdf.page_next": (440, 126),  # 26 px rows
-    "menurow.view.pdf.zoom_in": (440, 152),  # 26 px rows
-    "menurow.view.pdf.close": (440, 360),  # 26 px rows
+    # MENU-2 item 1 put the "Open PDF…" picker at the top of the submenu, so every leaf below it
+    # moved down by one 26 px row.
+    "menurow.view.pdf.open": (440, 74),  # the filtered in-vault picker
+    "menurow.view.pdf.find": (440, 100),  # 26 px rows
+    "menurow.view.pdf.page_next": (440, 152),  # 26 px rows
+    "menurow.view.pdf.zoom_in": (440, 178),  # 26 px rows
+    "menurow.view.pdf.close": (440, 386),  # 26 px rows
     "menurow.view.mermaid_open": (440, 100),  # the Mermaid submenu's first leaf
-    "menurow.view.excalidraw_open": (440, 126),  # the Excalidraw submenu's first leaf
-    "menurow.view.drawio_open": (440, 152),  # the Draw.io submenu's first leaf
+    # MENU-2 item 1: the in-vault picker is the first leaf, and the editor row moved down one row.
+    "menurow.view.excalidraw_pick": (440, 126),  # "Open Excalidraw drawing…"
+    "menurow.view.excalidraw_editor": (440, 152),  # the "new drawing" row
+    "menurow.view.drawio_pick": (440, 152),  # "Open Draw.io drawing…"
+    "menurow.view.drawio_editor": (440, 178),  # the "new drawing" row
     "menurow.view.graph_open": (440, 178),  # the Graph submenu's first leaf
     "menurow.view.graph_local": (440, 204),  # 26 px rows
     "menurow.view.graph_filters": (440, 230),  # 26 px rows
@@ -1247,6 +1253,13 @@ SCENARIOS: dict[str, list[str]] = {
     # Canvas rows have no toolbar click of their own. A menu closes after a leaf, so each row reopens
     # View and its parent.
     "view-function-menus": [
+        # MENU-2 item 1: the filtered in-vault PDF picker, opened, filtered and chosen.
+        "click:@menu.view=view-fn-pdf-pick-open",
+        "click:@menurow.view.pdf=view-fn-pdf-pick-parent",
+        "click:@menurow.view.pdf.open=fn-pdf-open",
+        "type:pages=fn-pdf-open-typed",
+        "key:Return=fn-pdf-open-chosen",
+        "wait:1=fn-pdf-open-done",
         "click:@menu.view=view-fn-pdf-open",
         "click:@menurow.view.pdf=view-fn-pdf-parent",
         "wait:1=view-fn-pdf-parent-shot",
@@ -1315,11 +1328,19 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:2=mermaid-menu-open",
         "click:@menu.view=view-menu-excalidraw",
         "click:@menurow.view.excalidraw=view-excalidraw-parent",
-        "click:@menurow.view.excalidraw_open=view-excalidraw",
+        "click:@menurow.view.excalidraw_pick=view-excalidraw-pick",
+        "key:Escape=view-excalidraw-pick-closed",
+        "click:@menu.view=view-menu-excalidraw-editor",
+        "click:@menurow.view.excalidraw=view-excalidraw-parent-editor",
+        "click:@menurow.view.excalidraw_editor=view-excalidraw",
         "wait:2=excalidraw-menu-open",
         "click:@menu.view=view-menu-drawio",
         "click:@menurow.view.drawio=view-drawio-parent",
-        "click:@menurow.view.drawio_open=view-drawio",
+        "click:@menurow.view.drawio_pick=view-drawio-pick",
+        "key:Escape=view-drawio-pick-closed",
+        "click:@menu.view=view-menu-drawio-editor",
+        "click:@menurow.view.drawio=view-drawio-parent-editor",
+        "click:@menurow.view.drawio_editor=view-drawio",
         "wait:2=drawio-menu-open",
     ],
     # GUI audit: the Note rows that change the vault. The copied vault is throwaway: move the open

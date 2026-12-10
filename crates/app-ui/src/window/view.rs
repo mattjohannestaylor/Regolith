@@ -32,6 +32,7 @@ impl Render for RootView {
                 }
                 Deferred::OpenForeignNote { path } => self.open_foreign_note(path, window, cx),
                 Deferred::Command(id) => self.run_palette_command(&id, window, cx),
+                Deferred::OpenFile(path) => self.click_file(path.as_str(), window, cx),
             }
         }
         let p = self.palette;

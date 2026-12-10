@@ -57,7 +57,9 @@ use crate::graphnav::{self, ClickAction, Viewport};
 use crate::graphview;
 use crate::icons::{icon, is_glyph_only};
 use crate::outline::{Outline, build_outline, outline_rows, toggle_collapsed};
-use crate::overlays::{OverlayRow, command_rows, move_selection, search_rows, switch_rows};
+use crate::overlays::{
+    OverlayRow, command_rows, files_with_extension, move_selection, search_rows, switch_rows,
+};
 use crate::panes::{self, Panes};
 use crate::pdfannotations;
 use crate::pdfview::{PAGE_GAP, PdfFailure, PdfView, dark_invert};
@@ -3793,6 +3795,7 @@ impl RootView {
             OverlayKind::Switch => "overlay.switch_placeholder",
             OverlayKind::Palette => "overlay.palette_placeholder",
             OverlayKind::Slash => "overlay.slash_placeholder",
+            OverlayKind::Files(_) => "overlay.files_placeholder",
         })
     }
 
@@ -3864,6 +3867,13 @@ impl RootView {
                     command_rows(&self.registry.palette(&query, &ctx, keymap.as_ref()))
                 }
             }
+            OverlayKind::Files(extension) => {
+                let files: Vec<String> = self.files.iter().map(|p| p.as_str().to_string()).collect();
+                files_with_extension(&files, extension, &query)
+                    .into_iter()
+                    .map(|path| OverlayRow::File { path })
+                    .collect()
+            }
         };
         if let Some(state) = self.overlay.as_mut() {
             state.rows = rows;
@@ -3922,6 +3932,11 @@ impl RootView {
                 }
             }
             OverlayRow::Command { id, .. } => self.deferred.push(Deferred::Command(id)),
+            OverlayRow::File { path } => {
+                if let Ok(path) = VaultPath::new(&path) {
+                    self.deferred.push(Deferred::OpenFile(path));
+                }
+            }
         }
         self.overlay = None;
     }
@@ -4089,6 +4104,10 @@ impl RootView {
                     None,
                     shortcut.as_deref().map(crate::shortcuts::display_key),
                 ),
+                OverlayRow::File { path } => {
+                    let (title, folder) = crate::overlays::title_and_folder(path);
+                    (title, (!folder.is_empty()).then_some(folder), None)
+                }
             };
             let marked = crate::overlays::fuzzy_positions(&primary, &query);
             let mut title = div()

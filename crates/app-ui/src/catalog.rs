@@ -91,6 +91,11 @@ const MESSAGES: &[(&str, &str)] = &[
     ("menu.pdf_rotate_page", "Rotate page"),
     ("menu.pdf_save_copy", "Save an edited copy"),
     ("menu.pdf_close", "Close the PDF"),
+    // MENU-2 item 1: the filtered in-vault pickers and their placeholder.
+    ("menu.pdf_open", "Open PDF…"),
+    ("menu.excalidraw_open", "Open Excalidraw drawing…"),
+    ("menu.drawio_open", "Open Draw.io drawing…"),
+    ("overlay.files_placeholder", "Filter by name…"),
     ("menu.mermaid_export_svg", "Export SVG"),
     ("menu.mermaid_export_png", "Export PNG"),
     ("menu.mermaid_close", "Close the diagram"),

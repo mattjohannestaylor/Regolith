@@ -28,6 +28,11 @@ macro_rules! insert_rows {
 /// key binding; the ids of the moved rows (`menu.graph`, `menu.canvas`, `diagram.menu_*`) are kept
 /// so the palette, the log lines and the existing tests survive the move.
 static VIEW_PDF: &[MenuRow] = &[
+    // MENU-2 item 1 (owner, A1 + B3): a filtered list of the PDFs already in the vault. Files
+    // outside the vault stay out; the tree is the way in for those.
+    ("menu.pdf_open", |t, w, c| {
+        t.open_overlay(OverlayKind::Files("pdf"), w, c)
+    }),
     ("menu.find_pdf", |t, w, c| t.pdf_toggle_find(w, c)),
     ("menu.pdf_page_prev", |t, _, c| t.pdf_page_step(false, c)),
     ("menu.pdf_page_next", |t, _, c| t.pdf_page_step(true, c)),
@@ -61,6 +66,9 @@ static VIEW_MERMAID: &[MenuRow] = &[
 ];
 
 static VIEW_EXCALIDRAW: &[MenuRow] = &[
+    ("menu.excalidraw_open", |t, w, c| {
+        t.open_overlay(OverlayKind::Files("excalidraw"), w, c)
+    }),
     ("diagram.menu_excalidraw", |t, w, c| {
         t.open_diagram_tab(
             DiagramDoc::Excalidraw,
@@ -85,6 +93,9 @@ static VIEW_EXCALIDRAW: &[MenuRow] = &[
 ];
 
 static VIEW_DRAWIO: &[MenuRow] = &[
+    ("menu.drawio_open", |t, w, c| {
+        t.open_overlay(OverlayKind::Files("drawio"), w, c)
+    }),
     ("diagram.menu_drawio", |t, w, c| {
         t.open_diagram_tab(DiagramDoc::Drawio, EXAMPLE_DRAWIO.to_string(), None, w, c)
     }),

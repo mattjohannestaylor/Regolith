@@ -767,6 +767,9 @@ pub(super) enum OverlayKind {
     Switch,
     Palette,
     Slash,
+    /// A filtered list of the vault's files of one kind (MENU-2 item 1): `.pdf`, then
+    /// `.excalidraw`/`.drawio`. The extension carries no dot and is matched case-insensitively.
+    Files(&'static str),
 }
 
 /// A text box and the list under it. The box is an [`Entity<TextBox>`] so typing and input methods
@@ -786,6 +789,8 @@ pub(super) enum Deferred {
         path: PathBuf,
     },
     Command(String),
+    /// A file chosen in an "Open…" picker (MENU-2 item 1), opened through the tree's own dispatch.
+    OpenFile(VaultPath),
 }
 
 pub(super) struct OtherPane {
