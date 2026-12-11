@@ -6,7 +6,7 @@ use regolith_markdown_editor_core::open_editor;
 use regolith_markdown_index::{
     IndexError, IndexOptions, IndexSource, SearchOptions, SourceFile, open_index, parse_query,
 };
-use regolith_markdown_vault_core::path_is_ignored;
+use regolith_markdown_vault_core::{path_is_ignored, validate_vault_root};
 
 use crate::contract::{Command, Invocation, Output, UsageError};
 
@@ -208,19 +208,22 @@ pub(crate) fn run(inv: &Invocation) -> Output {
             exit: 0,
         },
         Command::Reindex { vault } => {
-            if let Err(o) = check_vault(vault) {
+            // The one CLI command that writes into the vault gates locality like the app
+            // (Shell D4, owner option B): a non-local root is refused before any cache
+            // write, REQ-OFF-1. The read-only commands below keep accepting any path the
+            // terminal user names.
+            let root = match validate_vault_root(vault) {
+                Ok(root) => root,
+                Err(e) => return fail(format!("{}: {e}", vault.display()), 3),
+            };
+            if let Err(o) = check_vault(&root) {
                 return o;
             }
             let options = IndexOptions {
-                cache_dir: Some(vault.join(".regolith").join("cache")),
+                cache_dir: Some(root.join(".regolith").join("cache")),
             };
-            let result = open_index(
-                Box::new(FsSource {
-                    root: vault.clone(),
-                }),
-                &options,
-            )
-            .and_then(|mut index| index.rebuild().map(|_| index.file_count()));
+            let result = open_index(Box::new(FsSource { root }), &options)
+                .and_then(|mut index| index.rebuild().map(|_| index.file_count()));
             match result {
                 Ok(n) => Output {
                     stdout: if json {

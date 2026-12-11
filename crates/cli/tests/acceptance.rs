@@ -298,3 +298,28 @@ fn req_cli_10_a_symlinked_folder_outside_the_vault_is_not_walked() {
         "the vault's own walk does not recurse through a linked folder"
     );
 }
+
+#[test]
+fn req_cli_11_reindex_refuses_a_nonlocal_vault_but_a_readonly_command_does_not() {
+    // Shell D4 (owner option B): `reindex` is the one CLI command that writes into the
+    // vault, so it refuses a non-local root (REQ-OFF-1) before any cache write; the
+    // read-only commands keep accepting any path the terminal user names.
+    let network = r"\\server\share\vault";
+    let out = run_args(&args(&["reindex", network]));
+    assert_eq!(out.exit, 3);
+    assert!(out.stdout.is_empty(), "nothing was indexed: {}", out.stdout);
+    assert!(
+        out.stderr.contains("local"),
+        "the refusal names locality, not a missing folder: {}",
+        out.stderr
+    );
+    // The same spelling under a read-only command gets only the ordinary folder check:
+    // no locality refusal, so a deliberately mounted vault stays readable headlessly.
+    let lint = run_args(&args(&["lint", network]));
+    assert_eq!(lint.exit, 3);
+    assert!(
+        lint.stderr.contains("is not a folder") && !lint.stderr.contains("local"),
+        "lint sees no such folder here, but it is not locality-gated: {}",
+        lint.stderr
+    );
+}
