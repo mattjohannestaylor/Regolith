@@ -10,7 +10,7 @@ use std::sync::Arc;
 use regolith_markdown_syntax::{
     Alignment, Attrs, BLOCK_KINDS, ByteRange, Fold, LinkFragment, LinkKind, Node, NodeId, NodeKind,
     ParseOptions, PropertyValue, SyntaxSnapshot, YAML_MAX_BYTES, Yaml, block_kind, block_source,
-    find_blocks, line_start, parse, parse_yaml, scan,
+    find_blocks, headings_of_snapshot, line_start, parse, parse_yaml, scan,
 };
 use regolith_markdown_testkit::rng::DEFAULT_SEED;
 use regolith_markdown_testkit::roundtrip::{EditOp, generate_script, load_corpus};
@@ -964,6 +964,31 @@ fn req_md_17_a_heading_plain_text_is_rendered_while_its_text_stays_raw() {
         assert_eq!(s.headings.len(), 1, "{source:?}");
         assert_eq!(s.headings[0].text, *raw, "{source:?} raw identity");
         assert_eq!(s.headings[0].plain, *plain, "{source:?} display text");
+    }
+}
+
+#[test]
+fn req_md_18_snapshot_headings_match_the_scan() {
+    // Md 9b: headings read from the editor tier's snapshot are exactly the scanner's headings
+    // (level, raw identity text, rendered plain text and range), so the window can outline a
+    // note from the snapshot it already holds instead of scanning it again on every edit.
+    let cases: &[&str] = &[
+        "# **Bold** and `code` plans\n",
+        "## Two ##\n",
+        "Setext **bold** title\n=====\n",
+        "## See [the guide](other.md) now\n",
+        "## ![alt words](x.png) shot\n",
+        "## [[Target|Shown]] ![[img.png|300]] here\n",
+        "# One\n## Two ##\nSetext\n=====\n\npara\n",
+        "no headings here\n",
+    ];
+    for source in cases {
+        let snapshot = tree(source);
+        assert_eq!(
+            headings_of_snapshot(source, snapshot.as_ref()),
+            scan(source).headings,
+            "{source:?}"
+        );
     }
 }
 

@@ -24,6 +24,7 @@
 use std::ops::Range;
 
 use regolith_markdown_editor_core::{Applied, Change, Newline, Origin, Selection, Transaction};
+use regolith_markdown_syntax::HeadingRef;
 
 /// One edit of the view's text, as zorite queues it: `range` of the text just before this edit becomes the string.
 pub type EditorEdit = (Range<usize>, String);
@@ -129,6 +130,21 @@ impl CrMap {
             anchor: self.to_session(anchor),
             head: self.to_session(head),
         }
+    }
+}
+
+/// Rewrite each heading's `range` from session offsets into the view's offsets through `map`
+/// (Md 9b): headings read from the session editor's snapshot describe the session text, but the
+/// outline and `[TOC]` consumers compare them against the view editor's text, caret and length,
+/// so a CRLF document's ranges must lose one byte per preceding `\r\n`. An identity map (LF)
+/// leaves every range untouched. Heading ranges exclude the line break, so neither end can
+/// split a `\r\n` pair.
+pub fn heading_ranges_to_editor(headings: &mut [HeadingRef], map: &CrMap) {
+    if map.is_identity() {
+        return;
+    }
+    for heading in headings {
+        heading.range = map.to_editor(heading.range.start)..map.to_editor(heading.range.end);
     }
 }
 

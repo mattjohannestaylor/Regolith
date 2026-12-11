@@ -822,6 +822,62 @@ fn req_toc_2_the_outline_displays_rendered_heading_text() {
 }
 
 #[test]
+fn req_toc_3_the_outline_headings_come_from_the_session_snapshot() {
+    // Md 9b: the window outlines a note from its session editor's maintained snapshot
+    // instead of scanning the text again, so the snapshot headings — and the outline built
+    // from them — are exactly the scan's for the editor's current text.
+    use regolith_markdown_syntax::headings_of_snapshot;
+
+    let note = "# **Bold** plans\nSee [the guide](other.md) later\n## `code` &amp; more\n";
+    let (_state, _vault, mut ws, id) = d260_session(&[("notes/a.md", note)]);
+    let session = ws.session_mut(id).expect("session");
+    let doc = session
+        .open_document(&VaultPath::new("notes/a.md").expect("path"))
+        .expect("open the note");
+    let editor = session.editor(doc).expect("the session editor");
+    let text = editor.text();
+    let syntax = editor.syntax();
+    assert_eq!(text, note);
+    let headings = headings_of_snapshot(&text, &*syntax);
+    assert_eq!(headings, scan(&text).headings);
+    assert_eq!(
+        build_outline(&headings, text.len()),
+        build_outline(&scan(&text).headings, text.len())
+    );
+
+    // A CRLF note: the snapshot ranges are session offsets, so the window rewrites them into
+    // editor offsets through the tab's CrMap before the outline/TOC consumers see them (Md 9b).
+    use regolith_markdown_app_ui::sync::{CrMap, editor_text, heading_ranges_to_editor};
+    let crlf = "# A\r\ntext\r\n## B\r\n";
+    let (_state, _vault, mut ws, id) = d260_session(&[("notes/a.md", crlf)]);
+    let session = ws.session_mut(id).expect("session");
+    let doc = session
+        .open_document(&VaultPath::new("notes/a.md").expect("path"))
+        .expect("open the note");
+    let editor = session.editor(doc).expect("the session editor");
+    let text = editor.text();
+    let syntax = editor.syntax();
+    assert_eq!(text, crlf);
+    let mut headings = headings_of_snapshot(&text, &*syntax);
+    assert_eq!(headings, scan(&text).headings, "session coordinates");
+    let map = CrMap::from_session_text(&text);
+    heading_ranges_to_editor(&mut headings, &map);
+    let view = editor_text(&text);
+    let scanned = scan(&view).headings;
+    assert_eq!(headings, scanned, "editor coordinates after the rewrite");
+    assert_eq!(
+        build_outline(&headings, view.len()),
+        build_outline(&scanned, view.len())
+    );
+    for h in &headings {
+        assert_eq!(
+            &view[h.range.clone()],
+            if h.level == 1 { "# A" } else { "## B" }
+        );
+    }
+}
+
+#[test]
 fn req_toc_1_the_current_section_follows_the_caret() {
     let o = build_outline(&scan(OUTLINE_NOTE).headings, OUTLINE_NOTE.len());
     let at = |needle: &str| OUTLINE_NOTE.find(needle).expect("in the note");

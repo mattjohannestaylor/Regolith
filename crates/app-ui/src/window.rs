@@ -35,7 +35,7 @@ use regolith_markdown_blocks::DEFAULT_BLOCK_TIMEOUT;
 use regolith_markdown_editor_engine::{EditorEvent, EditorState, PresentationHit};
 use regolith_markdown_editor_ui::{EditorPalette, syntax_style};
 use regolith_markdown_index::{SearchOptions, parse_query};
-use regolith_markdown_syntax::scan;
+use regolith_markdown_syntax::{HeadingRef, headings_of_snapshot, scan};
 use regolith_markdown_vault_core::{FileKind, RenamePlan, Resolution, VaultPath};
 use regolith_markdown_vcs::VcsError;
 
@@ -2908,13 +2908,43 @@ impl RootView {
         .detach();
     }
 
+    /// The headings of `doc` from the session editor's maintained syntax snapshot (Md 9b), when
+    /// this window has a session and the session has an editor for `doc`: the snapshot the editor
+    /// already keeps for its current text, so no fresh `scan` parse is needed. `None` in the
+    /// picker, loose-file and no-vault states, whose callers fall back to scanning the window
+    /// editor's text. The snapshot's ranges are session offsets; when `doc` is the active tab's
+    /// document they are rewritten into the window editor's offsets through the tab's `CrMap`
+    /// (the map is rebuilt on every applied edit, before any caller here runs), because every
+    /// consumer — outline caret and length, `[TOC]` jump — works in editor coordinates.
+    fn snapshot_headings(&self, doc: DocumentId) -> Option<Vec<HeadingRef>> {
+        let mut headings = self
+            .with_session(|s| {
+                let editor = s.editor(doc)?;
+                let text = editor.text();
+                let syntax = editor.syntax();
+                Some(headings_of_snapshot(&text, &*syntax))
+            })
+            .flatten()?;
+        if let Some(open) = self.tab().open.as_ref().filter(|o| o.doc == doc) {
+            sync::heading_ranges_to_editor(&mut headings, &open.map);
+        }
+        Some(headings)
+    }
+
     /// Write the note once the keyboard has rested for [`AUTOSAVE_MS`]. Each edit starts a new wait and makes
     /// the earlier one do nothing; a note that was only opened is never written (nothing changed it).
     /// Give the block views the open note's headings, for a `[TOC]` (REQ-TOC-1).
     fn refresh_outline(&self, cx: &mut Context<Self>) {
-        let text = self.editor().read(cx).text().to_string();
-        let entries: Vec<TocEntry> = scan(&text)
-            .headings
+        let headings = self
+            .tab()
+            .open
+            .as_ref()
+            .and_then(|o| self.snapshot_headings(o.doc))
+            .unwrap_or_else(|| {
+                let text = self.editor().read(cx).text().to_string();
+                scan(&text).headings
+            });
+        let entries: Vec<TocEntry> = headings
             .iter()
             .map(|h| TocEntry {
                 level: h.level,

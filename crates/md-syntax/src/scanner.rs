@@ -7,8 +7,8 @@
 
 use crate::contract::{
     Attrs, BlockIdRef, ByteRange, CalloutRef, FrontmatterScan, HeadingRef, LinkFragment, LinkKind,
-    LinkRef, Node, NodeId, NodeKind, NoteScan, ParseOptions, Property, PropertyValue, TagRef,
-    WikiTarget,
+    LinkRef, Node, NodeId, NodeKind, NoteScan, ParseOptions, Property, PropertyValue,
+    SyntaxSnapshot, TagRef, WikiTarget,
 };
 use crate::tree::build_nodes;
 use crate::util::{is_ws, percent_decode};
@@ -16,6 +16,7 @@ use crate::util::{is_ws, percent_decode};
 /// Scan one note.
 pub(crate) fn scan_note(text: &str) -> NoteScan {
     let nodes = build_nodes(text, &ParseOptions::default());
+    let node_by_id = |id: NodeId| nodes.get(id.0 as usize);
     let mut scan = NoteScan::default();
     let mut frontmatter_tags: Vec<TagRef> = Vec::new();
     for n in &nodes {
@@ -31,7 +32,7 @@ pub(crate) fn scan_note(text: &str) -> NoteScan {
                     scan.headings.push(HeadingRef {
                         level,
                         text: text[n.content_range.clone()].trim().to_string(),
-                        plain: plain_heading_text(text, &nodes, n),
+                        plain: plain_heading_text(text, n, &node_by_id),
                         range: n.range.clone(),
                     });
                 }
@@ -92,19 +93,52 @@ pub(crate) fn scan_note(text: &str) -> NoteScan {
     scan
 }
 
+/// The headings of an already-parsed snapshot (Md 9b): the same [`HeadingRef`]s the scanner
+/// builds in [`scan_note`], read from the editor tier's tree instead of a fresh parse, so a
+/// caller that already holds a snapshot (the window, on every edit) need not parse the note
+/// again. `text` is the text the snapshot describes; node ids are indexes into it.
+pub fn headings_of_snapshot(text: &str, snapshot: &dyn SyntaxSnapshot) -> Vec<HeadingRef> {
+    let node_by_id = |id: NodeId| Some(snapshot.node(id));
+    let mut headings = Vec::new();
+    for k in 0..snapshot.node_count() {
+        let n = snapshot.node(NodeId(k as u32));
+        if n.kind != NodeKind::Heading {
+            continue;
+        }
+        if let Attrs::Heading { level, .. } = n.attrs {
+            headings.push(HeadingRef {
+                level,
+                text: text[n.content_range.clone()].trim().to_string(),
+                plain: plain_heading_text(text, n, &node_by_id),
+                range: n.range.clone(),
+            });
+        }
+    }
+    headings
+}
+
 /// The rendered display text of a heading (Md 2): inline markers dropped, link/code/image/
 /// wikilink text kept, escapes and entities decoded, comments and HTML tags dropped.
 /// Display only — the heading's identity stays the raw [`HeadingRef::text`].
-fn plain_heading_text(text: &str, nodes: &[Node], heading: &Node) -> String {
+fn plain_heading_text<'n>(
+    text: &str,
+    heading: &Node,
+    node: &(dyn Fn(NodeId) -> Option<&'n Node> + 'n),
+) -> String {
     let mut out = String::new();
     for child in &heading.children {
-        plain_node_text(text, nodes, *child, &mut out);
+        plain_node_text(text, node, *child, &mut out);
     }
     out.trim().to_string()
 }
 
-fn plain_node_text(text: &str, nodes: &[Node], id: NodeId, out: &mut String) {
-    let Some(n) = nodes.get(id.0 as usize) else {
+fn plain_node_text<'n>(
+    text: &str,
+    node: &(dyn Fn(NodeId) -> Option<&'n Node> + 'n),
+    id: NodeId,
+    out: &mut String,
+) {
+    let Some(n) = node(id) else {
         return;
     };
     match n.kind {
@@ -120,7 +154,7 @@ fn plain_node_text(text: &str, nodes: &[Node], id: NodeId, out: &mut String) {
         NodeKind::Image => {
             if !n.children.is_empty() {
                 for child in &n.children {
-                    plain_node_text(text, nodes, *child, out);
+                    plain_node_text(text, node, *child, out);
                 }
             } else if let Attrs::Image { alt, .. } = &n.attrs {
                 out.push_str(text[alt.clone()].trim());
@@ -147,7 +181,7 @@ fn plain_node_text(text: &str, nodes: &[Node], id: NodeId, out: &mut String) {
         // their children's text; anything else recurses the same way.
         _ => {
             for child in &n.children {
-                plain_node_text(text, nodes, *child, out);
+                plain_node_text(text, node, *child, out);
             }
         }
     }

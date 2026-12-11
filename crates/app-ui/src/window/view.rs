@@ -91,7 +91,10 @@ impl Render for RootView {
         let outline_key = self.tab().open.as_ref().map(|o| (o.doc, o.version));
         if self.outline_cache.as_ref().map(|(key, _)| *key) != Some(outline_key) {
             let text = self.editor().read(cx).text().to_string();
-            let outline = build_outline(&scan(&text).headings, text.len());
+            let headings = outline_key
+                .and_then(|(doc, _)| self.snapshot_headings(doc))
+                .unwrap_or_else(|| scan(&text).headings);
+            let outline = build_outline(&headings, text.len());
             self.outline_cache = Some((outline_key, outline));
         }
         let outline_rows = {

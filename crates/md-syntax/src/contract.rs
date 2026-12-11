@@ -493,6 +493,14 @@ pub fn scan(text: &str) -> NoteScan {
     crate::scanner::scan_note(text)
 }
 
+/// The headings of a snapshot already parsed by the editor tier (Md 9b): the same
+/// [`HeadingRef`]s [`scan`] reports for `text`, read from `snapshot` instead of a fresh parse,
+/// so a caller that already holds a snapshot need not parse the note again. `text` is the text
+/// the snapshot describes.
+pub fn headings_of_snapshot(text: &str, snapshot: &dyn SyntaxSnapshot) -> Vec<HeadingRef> {
+    crate::scanner::headings_of_snapshot(text, snapshot)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
