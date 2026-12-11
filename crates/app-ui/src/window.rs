@@ -59,7 +59,8 @@ use crate::graphview;
 use crate::icons::{icon, is_glyph_only};
 use crate::outline::{Outline, build_outline, outline_rows, toggle_collapsed};
 use crate::overlays::{
-    OverlayRow, command_rows, files_with_extension, move_selection, search_rows, switch_rows,
+    OverlayRow, all_files, command_rows, files_with_extension, move_selection, search_rows,
+    switch_rows,
 };
 use crate::panes::{self, Panes};
 use crate::pdfannotations;
@@ -727,6 +728,22 @@ struct RootView {
     /// render — the first place a `&Window` is in hand — returns focus to the root, so
     /// board keyboard work (space-drag, canvas undo chords) resumes deterministically.
     canvas_refocus_root: bool,
+    /// The Canvas command's creation prompt (C4): its name box and last refusal, while open.
+    /// No canvas tab is open whenever this is `Some` — the command focuses an existing board
+    /// instead of asking — so the prompt sits over whatever tab is active.
+    canvas_create: Option<CanvasCreateState>,
+    /// Cancelling the creation prompt hands keyboard focus back on the next frame (the
+    /// `canvas_refocus_root` shape, but to the active note's editor: the prompt sat over a note,
+    /// and the box's unmount would otherwise drop focus nowhere).
+    canvas_create_refocus: bool,
+    /// A press on a tree file row that may become a drag onto the board (C4): path, ghost name
+    /// and press point captured at the press, on the window so a virtualized row unmounting
+    /// mid-drag cannot strand it. `None` except between a file-row press and its release.
+    tree_drag: Option<TreeCanvasDrag>,
+    /// The click to swallow when a past-threshold tree drag finishes: the file whose release
+    /// click (over its own row again, after a drag out and back) must not also open it. Cleared
+    /// by the next tree press, so a later genuine click always opens.
+    tree_drag_suppress_click: Option<String>,
     image_editor: Option<ImageEditorState>,
     ocr: OcrState,
     /// The read-only note opened through an ordinary file link (D172). The session of the current vault is
@@ -1766,8 +1783,9 @@ impl RootView {
         }
         self.save(cx);
         if self.is_dirty() {
-            // A board with no file cannot be written until C4 creates one, so it must not trap the
-            // window: its tab can be left, and the board goes when the tab does (ticket §17 C2).
+            // A board with no file cannot be written, so it must not trap the window: its tab
+            // can be left, and the board goes when the tab does. Since C4 no product path builds
+            // such a board (the command creates the file first); this is the defensive arm.
             if self.tab().view == TabView::Canvas
                 && self
                     .canvas
@@ -2606,6 +2624,10 @@ impl RootView {
             canvas_space_held: false,
             canvas_space_last_down: None,
             canvas_refocus_root: false,
+            canvas_create: None,
+            canvas_create_refocus: false,
+            tree_drag: None,
+            tree_drag_suppress_click: None,
             image_editor: None,
             foreign_note: None,
             diagram: None,
@@ -4213,7 +4235,8 @@ impl RootView {
     /// Returns whether the board may be left: `true` when it is clean, has no file, or was written.
     fn save_canvas_state(&mut self, state: &mut CanvasTab, cx: &mut Context<Self>) -> bool {
         let Some(path) = state.path.clone() else {
-            // The Canvas command's board has no file; creating one is C4 (ticket §6, §17).
+            // No product path builds a pathless board since C4 (the command creates the file
+            // first); this refusal is the defensive arm for a directly-constructed board.
             self.log
                 .event("canvas", "not written: the board has no file yet");
             self.status = "This board has no file yet, so it is not saved".to_string();
@@ -4706,7 +4729,7 @@ impl RootView {
             OverlayKind::Switch => "overlay.switch_placeholder",
             OverlayKind::Palette => "overlay.palette_placeholder",
             OverlayKind::Slash => "overlay.slash_placeholder",
-            OverlayKind::Files(_) => "overlay.files_placeholder",
+            OverlayKind::Files(_) | OverlayKind::AllFiles => "overlay.files_placeholder",
         })
     }
 
@@ -4786,6 +4809,17 @@ impl RootView {
                     .map(|path| OverlayRow::File { path })
                     .collect()
             }
+            // C4: the same rows from every vault file. The kind rides on the overlay state, and
+            // `activate_overlay_row` reads it back to choose the deferred outcome, so the two
+            // pickers share this list code and differ only in the filter and the outcome.
+            OverlayKind::AllFiles => {
+                let files: Vec<String> =
+                    self.files.iter().map(|p| p.as_str().to_string()).collect();
+                all_files(&files, &query)
+                    .into_iter()
+                    .map(|path| OverlayRow::File { path })
+                    .collect()
+            }
         };
         if let Some(state) = self.overlay.as_mut() {
             state.rows = rows;
@@ -4846,7 +4880,19 @@ impl RootView {
             OverlayRow::Command { id, .. } => self.deferred.push(Deferred::Command(id)),
             OverlayRow::File { path } => {
                 if let Ok(path) = VaultPath::new(&path) {
-                    self.deferred.push(Deferred::OpenFile(path));
+                    // C4: the same row opens the file or cards it, by which picker offered it
+                    // (read before the overlay is cleared below). The three single-extension
+                    // pickers keep their `OpenFile` outcome byte-identically; only the
+                    // all-files card picker queues `AddCanvasFile`.
+                    if self
+                        .overlay
+                        .as_ref()
+                        .is_some_and(|overlay| overlay.kind == OverlayKind::AllFiles)
+                    {
+                        self.deferred.push(Deferred::AddCanvasFile(path));
+                    } else {
+                        self.deferred.push(Deferred::OpenFile(path));
+                    }
                 }
             }
         }
@@ -8293,8 +8339,13 @@ mod command_registry_tests {
             "menu.graph_list",
             "menu.graph_close",
             "menu.canvas_add",
+            // C4: the split add-file row and the zoom rows guard the canvas surface like the rest.
+            "menu.canvas_add_file",
             "menu.canvas_link",
             "menu.canvas_delete",
+            "menu.canvas_zoom_in",
+            "menu.canvas_zoom_out",
+            "menu.canvas_zoom_fit",
             "menu.canvas_close",
         ] {
             assert!(rows.contains(&id), "{id} is not a menu row");

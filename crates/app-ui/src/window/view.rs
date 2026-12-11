@@ -13,6 +13,37 @@ impl Render for RootView {
             self.canvas_refocus_root = false;
             self.focus.focus(window, cx);
         }
+        // C4: cancelling the creation prompt hands focus back to the tab it sat over (its note
+        // editor, or the root on a non-note tab) on the first frame that can focus.
+        if self.canvas_create_refocus {
+            self.canvas_create_refocus = false;
+            if matches!(self.tab().view, TabView::Note | TabView::Loose) {
+                let editor = self.editor();
+                editor.update(cx, |ed, cx| ed.focus(window, cx));
+            } else {
+                self.focus.focus(window, cx);
+            }
+        }
+        // C4 (D307 belt): a just-opened creation prompt whose box did not keep the focus it was
+        // given in the click that opened it (the menu-row unmount race) is refocused once here,
+        // the first post-open frame. A box already focused is left alone.
+        if self
+            .canvas_create
+            .as_ref()
+            .is_some_and(|state| state.focus_pending)
+        {
+            let input = self
+                .canvas_create
+                .as_mut()
+                .map(|state| {
+                    state.focus_pending = false;
+                    state.input.clone()
+                })
+                .expect("checked above");
+            if !input.read(cx).is_focused(window, cx) {
+                input.update(cx, |b, cx| b.focus(window, cx));
+            }
+        }
         // D251: with no vault (or during Switch vault) the window is the picker, nothing else.
         if self.picker_active() {
             return self.picker_root(window, cx);
@@ -39,6 +70,10 @@ impl Render for RootView {
                 Deferred::OpenForeignNote { path } => self.open_foreign_note(path, window, cx),
                 Deferred::Command(id) => self.run_palette_command(&id, window, cx),
                 Deferred::OpenFile(path) => self.click_file(path.as_str(), window, cx),
+                // C4: a picked file card (centre placement) and the just-created board
+                // (file-backed open), drained here beside `OpenFile` where the window is.
+                Deferred::AddCanvasFile(path) => self.canvas_add_file_card_chosen(&path, cx),
+                Deferred::OpenCreatedCanvas(path) => self.open_canvas_file(&path, window, cx),
             }
         }
         let p = self.palette;
@@ -199,12 +234,19 @@ impl Render for RootView {
                         // The spacer is the disclosure's 22 px, so a file's name starts under a
                         // folder's name at the same depth instead of 6 px to its left.
                         RowKind::File => {
+                            // C4 (ticket §7): a file row is also a drag source onto the canvas
+                            // board. The press records the pending drag (path and basename
+                            // captured here, so a virtualized row unmounting mid-drag strands
+                            // nothing) and the click stays the row's own below the 8 px
+                            // threshold — `tree_file_clicked` sorts the two out at release.
+                            // Folder rows above get no press: they never arm a drag.
+                            let drag_path = path.clone();
+                            let drag_name = row.name.clone();
                             line.child(div().w(px(22. * self.metrics.ui_scale))).child(
                                 self.clickable(
                                     ("tree-file", i),
                                     act(move |this, window, cx| {
-                                        this.log.event("click", &format!("file {path}"));
-                                        this.click_file(&path, window, cx);
+                                        this.tree_file_clicked(&path, window, cx);
                                     }),
                                     cx,
                                 )
@@ -212,6 +254,17 @@ impl Render for RootView {
                                 .aria_label(row.name.clone())
                                 .aria_level(row.depth + 1)
                                 .aria_selected(selected_file)
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, ev: &MouseDownEvent, _window, _cx| {
+                                        this.tree_press(&drag_path, &drag_name, ev)
+                                    }),
+                                )
+                                .on_mouse_move(cx.listener(
+                                    |this, ev: &MouseMoveEvent, _window, cx| {
+                                        this.tree_drag_move(window_point(ev.position), cx)
+                                    },
+                                ))
                                 .flex_1()
                                 .min_w(px(0.))
                                 .overflow_hidden()
@@ -466,6 +519,8 @@ impl Render for RootView {
                 .child(tab_bar)
                 .children(self.conflict_bar(cx))
                 .children(self.rename_bar())
+                // C4: the creation prompt bar, the rename bar's mount and error-slot shape.
+                .children(self.canvas_create_bar())
                 .child(page);
             // D254 (VIS-5): long unbreakable content (a graph list row, a wide image, a long path)
             // must not widen the centre column; without a zero minimum it grew and pushed the right
@@ -488,18 +543,27 @@ impl Render for RootView {
             .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _window, _cx| {
                 this.note_press(ev);
             }))
+            // C4: motion while a tree press is pending (the row's own move covers the first
+            // pixels; this root move covers the crossing into the centre pane, where the
+            // press element is no longer under the pointer). A no-op with no press pending,
+            // and it never stops propagation, so board gestures are untouched.
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _window, cx| {
+                this.tree_drag_move(window_point(ev.position), cx)
+            }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseUpEvent, window, cx| {
                     this.input_at.set(Some(Instant::now()));
-                    this.finish_tab_drag(ev, window, cx)
+                    this.finish_tab_drag(ev, window, cx);
+                    this.finish_tree_drag(window_point(ev.position), cx)
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseUpEvent, window, cx| {
                     this.input_at.set(Some(Instant::now()));
-                    this.finish_tab_drag(ev, window, cx)
+                    this.finish_tab_drag(ev, window, cx);
+                    this.finish_tree_drag(window_point(ev.position), cx)
                 }),
             )
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
@@ -642,6 +706,18 @@ impl Render for RootView {
                         }
                         _ => {}
                     }
+                }
+                // Esc during a tree drag cancels it (C4): nothing is placed, the status says
+                // where to drop instead, and the release that follows cannot open the file.
+                // The creation prompt owns Esc first while it is open (its box cancels there),
+                // so this stands down until the prompt is gone.
+                if k.key.as_str() == "escape"
+                    && !(m.control || m.platform || m.alt)
+                    && this.canvas_create.is_none()
+                    && this.tree_drag.is_some()
+                {
+                    this.cancel_tree_drag(cx);
+                    cx.notify();
                 }
                 // Esc during a canvas resize ends it keeping the previewed size (D12: Esc
                 // commits, never reverts) — the same finish the mouse-up runs, log line and
@@ -911,6 +987,9 @@ impl Render for RootView {
             // Last, so they paint above the panes (A2 menus, A3 context menu).
             .children(self.context_menu_overlay(window, cx))
             .children(self.overlay_layer(window, cx))
+            // C4: the armed tree-drag layer (move/up capture plus the ghost label), above the
+            // panes and the overlay, below only the Settings modal that always paints last.
+            .children(self.canvas_tree_drag_layer(cx))
             .children(self.history_ask_card(cx))
             .children(self.pdf_tool_dropdown(cx))
             // SET-6: the Settings popup is the last surface, so nothing can paint over its card.

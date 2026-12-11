@@ -171,6 +171,13 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "diagram-rename": ("mermaid-export-rename", "rename node A"),
     "diagram-node": ("mermaid-controls", "selected node A"),
     "canvas-add": ("canvas", "canvas   added card "),
+    # Canvas C4: the Add file card button and the zoom group, clicked by canvas-create. The
+    # add-file marker is the placed card's own line (the button opens the picker; the scenario
+    # then chooses Welcome.md there), and each zoom button logs the board's zoom line.
+    "canvas-add-file": ("canvas-create", "canvas   card added "),
+    "canvas-zoom-out": ("canvas-create", "canvas   zoom "),
+    "canvas-zoom-in": ("canvas-create", "canvas   zoom "),
+    "canvas-zoom-fit": ("canvas-create", "canvas   zoom "),
     "canvas-card-close": ("canvas-file", "canvas   card text updated "),
     "canvas-link": ("canvas", "canvas   link started"),
     "canvas-delete": ("canvas", "canvas   deleted card "),

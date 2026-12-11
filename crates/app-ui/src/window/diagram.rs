@@ -26,8 +26,15 @@ struct CanvasEdgeLine {
 }
 
 impl RootView {
-    /// Open the canvas as a first-class tab (item 12). With no board open this is the unsaved board
-    /// the Canvas command has always opened; creating a `.canvas` file is C4 (ticket §6, §17).
+    /// Open-or-focus the canvas (item 12, ticket §6/§11, C4 owner rulings 1/2/10). A canvas tab
+    /// already open — in this pane, which is all `focus_existing_tab` searches, as before — is
+    /// focused, pathless restored board included, and never replaced by the prompt. With no
+    /// canvas tab open the command asks for a name (prefilled "Canvas", [`Self::canvas_open_create_prompt`]):
+    /// Enter validates, writes the `.canvas` atomically at the vault root and opens it
+    /// file-backed and clean; Esc cancels with no file and no tab. With no vault open there is
+    /// nowhere to create the file, so the command refuses with a status reason and creates no
+    /// pathless board (the pre-C4 fallback is gone from the command path; the model keeps the
+    /// capability for direct construction in tests — see `req_canvas_2_an_unsaved_board_refuses_to_save`).
     pub(super) fn open_canvas_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tab().view == TabView::Canvas {
             return;
@@ -35,29 +42,212 @@ impl RootView {
         if self.focus_existing_tab(TabView::Canvas, window, cx) {
             return;
         }
-        self.stash_active_tab();
-        let editor = self.new_tab_editor(window, cx);
-        self.tabs.open(NoteTab {
-            open: None,
-            editor,
-            scroll: ScrollHandle::new(),
-            pdf: None,
-            graph: None,
-            history: None,
-            trash: None,
-            attachment: None,
-            diagram: None,
-            canvas: None,
-            panel: None,
-            foreign: None,
-            loose: None,
-            view: TabView::Canvas,
-            collapsed: BTreeSet::new(),
+        if self.vault_root.as_os_str().is_empty() || self.session_id.is_none() {
+            self.log
+                .event("canvas", "creation refused: no vault is open");
+            self.status = self.msg("canvas.create_no_vault");
+            cx.notify();
+            return;
+        }
+        self.canvas_open_create_prompt(window, cx);
+    }
+
+    /// Open the creation prompt (C4, ruling 1): a one-line text box prefilled "Canvas", following
+    /// the sidebar property box's discipline exactly (`sidebar.rs` `start_property_edit` — create,
+    /// `set_text`, subscribe Submit/Cancel, focus, store), with the D307 lessons applied: focus
+    /// before the edit state is stored, and `focus_pending` so the next render refocuses the box
+    /// if the press that opened it (a menu click, whose row unmounts on the same frame) dropped
+    /// focus elsewhere. Re-pressing the command while the prompt is open only refocuses it.
+    /// The bar itself is drawn at the top of the centre column (`canvas_create_bar`, mounted
+    /// beside the rename bar): visible over any tab, anchored where the rename bar's error slot
+    /// already taught the eye to look, with no board open to anchor a popover on.
+    pub(super) fn canvas_open_create_prompt(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(state) = self.canvas_create.as_mut() {
+            state.focus_pending = true;
+            let input = state.input.clone();
+            input.update(cx, |b, cx| b.focus(window, cx));
+            cx.notify();
+            return;
+        }
+        let placeholder = self.msg("canvas.new_prompt");
+        let input = cx.new(|cx| TextBox::new(placeholder, window, cx));
+        input.update(cx, |b, cx| b.set_text("Canvas", cx));
+        cx.subscribe(
+            &input,
+            |this: &mut RootView, _source, event: &TextBoxEvent, cx| match event {
+                TextBoxEvent::Submit => this.canvas_submit_create_prompt(cx),
+                TextBoxEvent::Cancel => this.canvas_cancel_create_prompt(cx),
+                TextBoxEvent::Changed => {
+                    // Typing after a refusal clears the error slot, as the rename bar does.
+                    if let Some(state) = this.canvas_create.as_mut()
+                        && state.error.is_some()
+                    {
+                        state.error = None;
+                        cx.notify();
+                    }
+                }
+                _ => {}
+            },
+        )
+        .detach();
+        self.log.event("canvas", "create prompt opened");
+        input.update(cx, |b, cx| b.focus(window, cx));
+        self.canvas_create = Some(CanvasCreateState {
+            input,
+            error: None,
+            focus_pending: true,
         });
-        self.canvas = Some(CanvasTab::new(None, CanvasDoc::default()));
-        self.log.event("canvas", "opened the canvas");
-        self.focus.focus(window, cx);
+        // A commit elsewhere may have armed the root refocus; the box just focused must keep it.
+        self.canvas_refocus_root = false;
         cx.notify();
+    }
+
+    /// Refuse the creation prompt's Enter (C4, ruling 2): the reason goes in the prompt's error
+    /// slot, the prompt stays open with its text untouched, and the log line names the refusal.
+    /// Nothing is written.
+    pub(super) fn canvas_create_refuse(
+        &mut self,
+        message: String,
+        log_line: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(state) = self.canvas_create.as_mut() {
+            state.error = Some(message);
+        }
+        self.log.event("canvas", log_line);
+        cx.notify();
+    }
+
+    /// Enter in the creation prompt (C4, rulings 1/2/7): validate against the vault file list,
+    /// then write the empty board atomically at the vault root and queue the file-backed tab to
+    /// open on the next frame (the deferred hop, for the window `open_canvas_file` needs). A
+    /// refusal — invalid name, collision, or a lost atomic-create race — keeps the prompt open
+    /// with the reason in its error slot and writes nothing; no file is ever overwritten.
+    pub(super) fn canvas_submit_create_prompt(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.canvas_create.as_ref() else {
+            return;
+        };
+        let raw = state.input.read(cx).text(cx);
+        let existing: Vec<String> = self.files.iter().map(|p| p.as_str().to_string()).collect();
+        let candidate = match new_canvas_name(&raw, &existing) {
+            Ok(candidate) => candidate,
+            Err(CanvasNewNameError::Empty) => {
+                let message = self.msg("canvas.new_empty");
+                self.canvas_create_refuse(message, "creation refused: empty name", cx);
+                return;
+            }
+            Err(CanvasNewNameError::Invalid) => {
+                let message = self.msg("canvas.new_invalid");
+                let log_line = format!("creation refused {raw}: invalid name");
+                self.canvas_create_refuse(message, &log_line, cx);
+                return;
+            }
+            Err(CanvasNewNameError::AlreadyExists(name)) => {
+                let message = self.msgf("canvas.new_exists", &[("name", &name)]);
+                let log_line = format!("creation refused {name}: already exists");
+                self.canvas_create_refuse(message, &log_line, cx);
+                return;
+            }
+        };
+        let Ok(path) = VaultPath::new(&candidate) else {
+            let message = self.msg("canvas.new_invalid");
+            let log_line = format!("creation refused {candidate}: invalid name");
+            self.canvas_create_refuse(message, &log_line, cx);
+            return;
+        };
+        let text = CanvasDoc::default().to_json_string();
+        match create_canvas_file_atomic(&self.vault_root, &path, &text) {
+            Ok(()) => {}
+            Err(CanvasCreateError::AlreadyExists) => {
+                // The backstop: the file appeared after the prompt's list check (or the list was
+                // stale). Same inline refusal, prompt stays open, bytes untouched.
+                let message = self.msgf("canvas.new_exists", &[("name", &candidate)]);
+                let log_line = format!("creation refused {candidate}: already exists");
+                self.canvas_create_refuse(message, &log_line, cx);
+                return;
+            }
+            Err(CanvasCreateError::Io(reason)) => {
+                let message = self.msgf(
+                    "canvas.new_failed",
+                    &[("name", &candidate), ("reason", &reason)],
+                );
+                let log_line = format!("creation failed {candidate}: {reason}");
+                self.canvas_create_refuse(message, &log_line, cx);
+                return;
+            }
+        }
+        self.canvas_create = None;
+        self.log.event("canvas", &format!("created {candidate}"));
+        // The tree learns from the same fresh walk every other creation uses: `refresh_files`
+        // lists the vault through the session, whose `list()` walks the disk, so the new board
+        // is a tree row on the very next frame (and the watcher, which also polls, agrees).
+        self.refresh_files();
+        self.deferred.push(Deferred::OpenCreatedCanvas(path));
+        cx.notify();
+    }
+
+    /// Esc in the creation prompt (C4, ruling 1): no file was written, no tab opens, and focus
+    /// returns to the tab the prompt sat over on the next frame.
+    pub(super) fn canvas_cancel_create_prompt(&mut self, cx: &mut Context<Self>) {
+        if self.canvas_create.take().is_some() {
+            self.canvas_create_refocus = true;
+            self.log.event("canvas", "creation cancelled");
+            cx.notify();
+        }
+    }
+
+    /// The creation prompt bar (C4): the rename bar's mount and error slot, at the top of the
+    /// centre column — the name label and box, then the hint, or the last refusal in the error
+    /// colour while the prompt stays open. Mounted beside `rename_bar` in `view.rs`.
+    pub(super) fn canvas_create_bar(&self) -> Option<gpui::Stateful<Div>> {
+        let state = self.canvas_create.as_ref()?;
+        let p = self.palette;
+        let (hint, error) = match &state.error {
+            Some(error) => (error.clone(), true),
+            None => (self.msg("canvas.new_hint"), false),
+        };
+        Some(
+            div()
+                .id("canvas-create-bar")
+                .flex()
+                .flex_col()
+                .px(self.metrics.space(2))
+                .py(self.metrics.space(1))
+                .border_b_1()
+                .border_color(rgb(p.border))
+                .bg(rgb(p.surface))
+                .text_color(rgb(p.text))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(self.msg("canvas.new_prompt"))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .h(px(28. * self.metrics.ui_scale))
+                                .flex()
+                                .items_center()
+                                .px(px(8.))
+                                .border_1()
+                                .border_color(rgb(p.border_subtle))
+                                .bg(rgb(p.background))
+                                .child(state.input.clone()),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_color(rgb(if error { p.error } else { p.muted }))
+                        .child(hint),
+                ),
+        )
     }
 
     /// Open a `.canvas` board from the vault as a canvas tab (ticket §6, §17 C1). A board already
@@ -1149,6 +1339,231 @@ impl RootView {
         self.canvas_changed(cx);
     }
 
+    /// Add-file-card entry (C4, ticket §7): a toolbar button and a Canvas-submenu row. Guarded
+    /// like `canvas_add_card`, commits any open card editor / edge popover first (so the picker
+    /// opens over the board as the user last saw it, and the drain's commit is then a no-op),
+    /// and opens the all-files picker (`OverlayKind::AllFiles`). The commits arm the root
+    /// refocus, which would steal focus from the picker's box on the next frame (the D307 race),
+    /// so it is cleared after the overlay focuses its input — the edge popover's own discipline.
+    pub(super) fn canvas_add_file_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.surface_ready(TabView::Canvas, "add file card") {
+            return;
+        }
+        self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
+        self.open_overlay(OverlayKind::AllFiles, window, cx);
+        self.canvas_refocus_root = false;
+    }
+
+    /// A file chosen in the Add-file-card picker (C4), drained beside `OpenFile` where the
+    /// window is available. Commit-first (the insert helper does it), then the card lands
+    /// centred on the visible board (ruling 4) as one undo step, and the save is armed through
+    /// `canvas_changed`. Duplicates and the open board itself are allowed — the picker offered
+    /// them and the model dedupes nothing.
+    ///
+    /// Unresolved at drain (the file vanished between the picker's refresh and this frame):
+    /// placed anyway. The picker's list was the vault's files when it refreshed, the drain runs
+    /// on the next frame, and the model holds any path string — a card pointing at a gone file
+    /// is the broken-card state C6 renders with its reason, where silently dropping the user's
+    /// pick would read as the button doing nothing. Recorded in the C4 report.
+    pub(super) fn canvas_add_file_card_chosen(&mut self, path: &VaultPath, cx: &mut Context<Self>) {
+        if !self.surface_ready(TabView::Canvas, "add file card") {
+            return;
+        }
+        let Some((x, y)) = self
+            .canvas
+            .as_ref()
+            .map(|state| state.new_file_centre_top_left())
+        else {
+            return;
+        };
+        self.canvas_insert_file_card(path.as_str(), x, y, cx);
+    }
+
+    /// Place a file card at a board top-left: commit-first (an open card editor's text and an
+    /// open edge popover's label land as their own undo steps before the structural add, the
+    /// D307 paths every other add uses), one undo step for the card itself, `canvas   card added
+    /// {id} {path}`, and the save armed. Shared by the picker drain (centre) and the tree-drag
+    /// drop (the pointer). The caller has already guarded its surface.
+    fn canvas_insert_file_card(&mut self, path: &str, x: i64, y: i64, cx: &mut Context<Self>) {
+        self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
+        let Some(state) = self.canvas.as_mut() else {
+            return;
+        };
+        let id = state.add_file_card(path, x, y);
+        self.log.event("canvas", &format!("card added {id} {path}"));
+        self.canvas_changed(cx);
+    }
+
+    /// A press on a tree file row (C4, ruling 6): record the pending drag — path, basename and
+    /// press point captured now, so a virtualized row unmounting mid-drag strands nothing — and
+    /// clear the stale click suppression from any earlier drag. Below the 8 px threshold the
+    /// press stays a click and the row's own click opens the file; past it, the drag layer
+    /// takes the pointer (see `canvas_tree_drag_layer`). Folder rows never call this.
+    pub(super) fn tree_press(&mut self, path: &str, name: &str, ev: &MouseDownEvent) {
+        self.tree_drag_suppress_click = None;
+        let start = window_point(ev.position);
+        self.tree_drag = Some(TreeCanvasDrag::new(path, name, start));
+    }
+
+    /// Pointer motion while a tree press is pending: track the pointer and latch the arm past
+    /// the threshold (the tab tear-off rule). Runs from the tree row, from the root (the press
+    /// started in the sidebar, so early motion is over the sidebar and its own rows), and from
+    /// the drag layer once armed. Notifies only while a drag is pending and moving.
+    pub(super) fn tree_drag_move(&mut self, pointer: (f32, f32), cx: &mut Context<Self>) {
+        let Some(drag) = self.tree_drag.as_mut() else {
+            return;
+        };
+        if drag.pointer == pointer {
+            return;
+        }
+        drag.pointer = pointer;
+        let past = tree_drag_past_threshold(drag.start, pointer);
+        drag.armed |= past;
+        cx.notify();
+    }
+
+    /// The tree file row's click (C4, ruling 6): a press that became a drag never opens its
+    /// file — suppressed by the latched arm, and by the finish that already ran (GPUI fires
+    /// the click in the mouse-up's bubble phase, after the layer's and root's up handlers).
+    /// A plain click clears the pending press and opens through the tree's own dispatch,
+    /// logging the tree click's own line first, as the row always has.
+    pub(super) fn tree_file_clicked(
+        &mut self,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tree_drag_suppress_click.as_deref() == Some(path) {
+            self.tree_drag_suppress_click = None;
+            self.tree_drag = None;
+            cx.notify();
+            return;
+        }
+        if self
+            .tree_drag
+            .as_ref()
+            .is_some_and(|drag| drag.path == path && drag.armed)
+        {
+            self.tree_drag = None;
+            self.tree_drag_suppress_click = Some(path.to_string());
+            cx.notify();
+            return;
+        }
+        self.tree_drag = None;
+        self.log.event("click", &format!("file {path}"));
+        self.click_file(path, window, cx);
+    }
+
+    /// The left release of a tree press (C4, ruling 6), from the drag layer and from the root:
+    /// take the pending drag once, so the second finisher is a no-op. Below the threshold there
+    /// is nothing to finish — the release is the row's click, which opens the file. Past it the
+    /// release is a drop: on the active canvas board the card's top-left is the drop point
+    /// (`CanvasTab::drop_point`, overlap allowed, the new card topmost); anywhere else — the
+    /// toolbar, the tree, another tab, an unmeasured surface — it cancels with the status reason
+    /// and no card. Either way the release click on the row is suppressed for this file.
+    /// The threshold is re-read at the release point, so a drag whose moves were coalesced
+    /// (one jump from row to board) still drops where it lands.
+    pub(super) fn finish_tree_drag(&mut self, up: (f32, f32), cx: &mut Context<Self>) {
+        let Some(drag) = self.tree_drag.take() else {
+            return;
+        };
+        let past = drag.armed || tree_drag_past_threshold(drag.start, up);
+        if !past {
+            return;
+        }
+        self.tree_drag_suppress_click = Some(drag.path.clone());
+        let drop = if self.tab().view == TabView::Canvas {
+            self.canvas
+                .as_ref()
+                .and_then(|state| state.drop_point(up.0, up.1))
+        } else {
+            None
+        };
+        if let Some((x, y)) = drop {
+            self.canvas_insert_file_card(&drag.path, x, y, cx);
+            return;
+        }
+        self.canvas_tree_drag_cancelled("outside a canvas board", cx);
+    }
+
+    /// Cancel a tree drag without placing anything (Esc, and the outside-board drop's tail):
+    /// the status reason names the remedy, the log names the cause, and the pending press is
+    /// gone. The release that follows an Esc is still suppressed for this file, so putting the
+    /// button down on the row and pressing Esc cannot open it by accident.
+    pub(super) fn cancel_tree_drag(&mut self, cx: &mut Context<Self>) {
+        let Some(drag) = self.tree_drag.take() else {
+            return;
+        };
+        self.tree_drag_suppress_click = Some(drag.path);
+        self.canvas_tree_drag_cancelled("escape", cx);
+    }
+
+    /// The cancelled tree drag's refusal: status text and log line, nothing placed.
+    fn canvas_tree_drag_cancelled(&mut self, why: &str, cx: &mut Context<Self>) {
+        self.status = self.msg("canvas.drag_cancelled");
+        self.log.event("canvas", &format!("drag cancelled {why}"));
+        cx.notify();
+    }
+
+    /// The tree-drag layer (C4, ruling 6): drawn above everything but the Settings modal only
+    /// while a tree drag is armed, in the divider drag layer's shape — a full-window occluding
+    /// div that owns move/up tracking outside the press element. That occlusion is the pointer
+    /// discipline while dragging: the board under it receives no hover, pan or card-drag moves
+    /// (and the board's own move handler also stands down while armed), so the gestures cannot
+    /// fight. The ghost is a label with the dragged file's basename, following the pointer at
+    /// (+12, +12) — no GPUI drag-and-drop exists in this app to reuse (audit §3.1). Its id
+    /// follows the divider layer's `pane-drag-layer` precedent: move/up handlers only, so the
+    /// control inventory (which reads click/press ids) does not count it as a clickable.
+    pub(super) fn canvas_tree_drag_layer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let drag = self.tree_drag.as_ref()?;
+        if !drag.armed {
+            return None;
+        }
+        let p = self.palette;
+        let (x, y) = drag.pointer;
+        Some(
+            div()
+                .id("canvas-tree-drag-layer")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .occlude()
+                .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _window, cx| {
+                    this.tree_drag_move(window_point(ev.position), cx);
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, ev: &MouseUpEvent, _window, cx| {
+                        this.finish_tree_drag(window_point(ev.position), cx);
+                    }),
+                )
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|this, ev: &MouseUpEvent, _window, cx| {
+                        this.finish_tree_drag(window_point(ev.position), cx);
+                    }),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(x + 12.0))
+                        .top(px(y + 12.0))
+                        .px(px(8.))
+                        .py(px(4.))
+                        .border_1()
+                        .border_color(rgb(p.border_strong))
+                        .bg(rgb(p.surface))
+                        .text_size(TypeRole::Caption.size(&self.metrics))
+                        .text_color(rgb(p.text))
+                        .child(drag.name.clone()),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// Delete whatever is selected — the node (and every edge touching it, item 12) or the
     /// edge (C3) — for the toolbar button and the menu row. The choice is recorded: one Delete
     /// action for both, because the selection is one enum; the button's label follows the
@@ -1337,9 +1752,8 @@ impl RootView {
         cx.notify();
     }
 
-    /// The active board's zoom as a percentage, for the readout the toolbar-alignment
-    /// slice draws (the PDF readout's source shape). 100 % with no board open.
-    #[allow(dead_code)] // the zoom readout lands with that slice; the log line uses `view.percent`
+    /// The active board's zoom as a percentage, for the toolbar readout (C4 alignment, the PDF
+    /// readout's source shape). 100 % with no board open.
     pub(super) fn canvas_zoom_percent(&self) -> f32 {
         self.canvas
             .as_ref()
@@ -1776,8 +2190,9 @@ impl RootView {
 
     /// One press on a canvas card: commit another card's open editor, select this card, then
     /// either arm its SE-handle resize (an already-selected card's handle press, slice 3, which
-    /// beats both branches below), arm its drag, or — on a text card's double-click — open the
-    /// floating editor. Shared
+    /// beats both branches below), arm its drag, open the floating editor on a text card's
+    /// double-click, or open a file card's file on its double-click (C4, through `click_file`).
+    /// Shared
     /// by the card's own bubble handler and a face's capture handler (spike): a press the face
     /// capture stops never reaches the bubble phase, so the capture handler runs this itself.
     /// The `stop_propagation` first line is the board guard both paths relied on (a double-click
@@ -1793,6 +2208,11 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         cx.stop_propagation();
+        // An armed tree drag owns the pointer (its occluding layer normally keeps this press
+        // from arriving at all): a card press must not select, drag or open under it (C4).
+        if self.tree_drag.as_ref().is_some_and(|drag| drag.armed) {
+            return;
+        }
         // Space+left-drag pans even from a card (D4): it is not a select, a drag start or a
         // double-click, and it never commits an open editor (suppressed while one is open).
         if self.canvas_space_pan_press(ev, window, cx) {
@@ -1821,6 +2241,7 @@ impl RootView {
             self.canvas_commit_edge_popover(cx);
         }
         let mut open_editor = false;
+        let mut open_file: Option<String> = None;
         if let Some(state) = self.canvas.as_mut() {
             // The SE resize handle (slice 3), tested before the selection moves: it answers
             // only for the already-selected card, so the selecting press itself can never
@@ -1840,12 +2261,32 @@ impl RootView {
                 // it and open the editor instead (§2.5).
                 state.drag = None;
                 open_editor = true;
+            } else if ev.click_count == 2
+                && let Some(CanvasNode::File(card)) =
+                    state.doc.nodes.iter().find(|node| node.id() == press_id)
+            {
+                // C4 (ticket §7, ruling 8): a file card's double-click opens its file through
+                // the tree's own `click_file` dispatch below — the SE handle above keeps its
+                // priority, and the armed drag from the first click clears, exactly as the
+                // text editor branch does. A link or group double-click is not a file card and
+                // falls through to the drag arm it has always taken.
+                state.drag = None;
+                open_file = Some(card.file.clone());
             } else if drag_ok {
                 state.begin_drag(press_id, pointer);
             }
         }
         if open_editor {
             self.canvas_open_card_editor(press_id, window, cx);
+        }
+        if let Some(path) = open_file {
+            // The dispatch the tree uses, with the tree click's own log line: another card's
+            // editor and the edge popover already committed at the top of this press, and
+            // `click_file`'s own routes commit again through `leave_active_tab` where they
+            // switch tabs. An unresolved file does whatever `click_file` does today (a canvas
+            // or diagram logs and opens nothing; anything else opens its error tab).
+            self.log.event("click", &format!("file {path}"));
+            self.click_file(&path, window, cx);
         }
         cx.notify();
     }
@@ -2217,6 +2658,12 @@ impl RootView {
             .overflow_hidden()
             .bg(rgb(p.background))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _window, cx| {
+                // An armed tree drag owns the pointer until its release (the occluding drag
+                // layer normally intercepts these moves first): no pan, drag, link preview or
+                // hover may move under it (C4).
+                if this.tree_drag.as_ref().is_some_and(|drag| drag.armed) {
+                    return;
+                }
                 let pointer = window_point(ev.position);
                 if let Some(state) = this.canvas.as_mut() {
                     // A pan in progress owns the move (middle or space segment); a card
@@ -2621,8 +3068,9 @@ impl RootView {
                     true,
                     true,
                 ),
-                // Every framed kind drags and resizes now (D6, slice 3); only text opens the
-                // floating editor on a double-click. Unknown nodes never reach here.
+                // Every framed kind drags and resizes now (D6, slice 3); text opens the floating
+                // editor on a double-click and a file card opens its file (C4, in
+                // `canvas_card_press`, which re-reads the node kind). Unknown nodes never reach here.
                 CanvasNode::File(card) => (
                     card.file
                         .rsplit('/')
@@ -3218,6 +3666,12 @@ impl RootView {
                     .py(px(6.))
                     .border_b_1()
                     .border_color(rgb(p.border))
+                    // C4 (ticket §7, ruling 3): the aligned toolbar — Add text card, Add file
+                    // card, Connect, Delete, then the zoom group (−, live %, +, fit). The
+                    // pre-C4 button ids (`canvas-add`, `canvas-link`, `canvas-delete`) are kept
+                    // so the harness anchors and inventory entries that name them survive; only
+                    // their labels change. The zoom buttons run the same methods `ctrl+=`/
+                    // `ctrl+-`/`ctrl+0` run, editor-suppression included.
                     .child(self.button(
                         "canvas-add",
                         Content::Label(self.msg("canvas.add_card")),
@@ -3225,6 +3679,15 @@ impl RootView {
                         Size::Md,
                         ButtonState::default(),
                         act(|this, _window, cx| this.canvas_add_card(cx)),
+                        cx,
+                    ))
+                    .child(self.button(
+                        "canvas-add-file",
+                        Content::Label(self.msg("canvas.add_file_card")),
+                        Variant::Secondary,
+                        Size::Md,
+                        ButtonState::default(),
+                        act(|this, window, cx| this.canvas_add_file_card(window, cx)),
                         cx,
                     ))
                     .child(self.button(
@@ -3254,6 +3717,48 @@ impl RootView {
                         Size::Md,
                         ButtonState::disabled(selected.is_none()),
                         act(|this, _window, cx| this.canvas_delete_card(cx)),
+                        cx,
+                    ))
+                    .child(self.button(
+                        "canvas-zoom-out",
+                        Content::Label(self.msg("canvas.zoom_minus")),
+                        Variant::Secondary,
+                        Size::Md,
+                        ButtonState::default().tip(self.msg("canvas.zoom_out")),
+                        act(|this, _window, cx| this.canvas_zoom_out(cx)),
+                        cx,
+                    ))
+                    .child(
+                        // The live zoom readout (C4): not a control — no press handler, so the
+                        // inventory does not count it — reading `canvas_zoom_percent` each frame.
+                        div()
+                            .id("canvas-zoom-readout")
+                            .h(px(26. * self.metrics.ui_scale))
+                            .px(px(6. * self.metrics.ui_scale))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .text_size(TypeRole::Row.size(&self.metrics))
+                            .text_color(rgb(p.text))
+                            .whitespace_nowrap()
+                            .child(format!("{:.0}%", self.canvas_zoom_percent())),
+                    )
+                    .child(self.button(
+                        "canvas-zoom-in",
+                        Content::Label(self.msg("canvas.zoom_plus")),
+                        Variant::Secondary,
+                        Size::Md,
+                        ButtonState::default().tip(self.msg("canvas.zoom_in")),
+                        act(|this, _window, cx| this.canvas_zoom_in(cx)),
+                        cx,
+                    ))
+                    .child(self.button(
+                        "canvas-zoom-fit",
+                        Content::Label(self.msg("canvas.zoom_fit")),
+                        Variant::Secondary,
+                        Size::Md,
+                        ButtonState::default(),
+                        act(|this, _window, cx| this.canvas_zoom_fit(cx)),
                         cx,
                     )),
             )

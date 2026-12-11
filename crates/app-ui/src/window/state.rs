@@ -7,7 +7,7 @@
 use super::*;
 
 use regolith_markdown_diagram_view::canvas::{
-    CanvasDoc, CanvasEdge, CanvasNode, CanvasRect, EdgeEnd, NodeFrame, Side, TextNode,
+    CanvasDoc, CanvasEdge, CanvasNode, CanvasRect, EdgeEnd, FileNode, NodeFrame, Side, TextNode,
 };
 
 /// A starter scene so the Excalidraw tab has something to draw before the user opens a file (D161, D165).
@@ -914,6 +914,22 @@ pub(super) struct RenameState {
     pub(super) error: Option<String>,
 }
 
+/// The Canvas command's name prompt (C4, ticket §6): a one-line text box prefilled "Canvas", held
+/// on the window while it is open (the sidebar property box's shape, `sidebar.rs`), with the refusal
+/// for the last Enter held in `error` so the prompt stays open and shows it inline (the rename bar's
+/// error slot). `focus_pending` asks the next render to refocus the box once: the press that opened
+/// it (a menu click) unmounts its row on the same frame, and the D307 lesson is that a floating
+/// text box must keep the focus it was given before it was stored. Focus first, store second, in
+/// `canvas_open_create_prompt`; this flag is the belt for the menu path.
+pub(super) struct CanvasCreateState {
+    /// The one-line name box.
+    pub(super) input: Entity<crate::textbox::TextBox>,
+    /// Why the last Enter was refused, already resolved through the catalog.
+    pub(super) error: Option<String>,
+    /// Refocus the box on the next render if it did not keep focus.
+    pub(super) focus_pending: bool,
+}
+
 /// Which text-box overlay is open (D121).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum OverlayKind {
@@ -924,6 +940,10 @@ pub(super) enum OverlayKind {
     /// A filtered list of the vault's files of one kind (MENU-2 item 1): `.pdf`, then
     /// `.excalidraw`/`.drawio`. The extension carries no dot and is matched case-insensitively.
     Files(&'static str),
+    /// Every vault file, with no extension filter (C4, ticket §7): the Add-file-card picker. The
+    /// model holds any vault-relative path and the tree's dispatch opens every kind, so the card
+    /// picker refuses none of them; the three single-extension callers above are unchanged.
+    AllFiles,
 }
 
 /// A text box and the list under it. The box is an [`Entity<TextBox>`] so typing and input methods
@@ -945,6 +965,15 @@ pub(super) enum Deferred {
     Command(String),
     /// A file chosen in an "Open…" picker (MENU-2 item 1), opened through the tree's own dispatch.
     OpenFile(VaultPath),
+    /// A file chosen in the Add-file-card picker (C4), placed on the active board on the next
+    /// frame: the deferred hop exists for the same reason `OpenFile` does (the overlay row's
+    /// activation has no `Window`, and placing needs the board's measured centre, which only the
+    /// render-side drain can be trusted to read after the overlay closes).
+    AddCanvasFile(VaultPath),
+    /// The board the creation prompt just wrote atomically (C4), opened file-backed on the next
+    /// frame, where the window is available: the prompt's Submit needs no window to validate and
+    /// write, but opening the tab does.
+    OpenCreatedCanvas(VaultPath),
 }
 
 pub(super) struct OtherPane {
@@ -1218,6 +1247,179 @@ pub(super) fn is_canvas_path(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".canvas")
 }
 
+/// Why the creation prompt refused a name (C4, ticket §6): the window resolves each variant
+/// through the catalog (`canvas.new_*`) into the prompt's error slot, keeping the prompt open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum CanvasNewNameError {
+    /// Nothing (or only whitespace) was typed.
+    Empty,
+    /// The name is not one usable file name at the vault root: it carries a path separator or a
+    /// control character, is a dot name (`.`/`..`/leading dot), or `VaultPath::new` refuses the
+    /// candidate it makes.
+    Invalid,
+    /// A vault file already has this name, comparing case-insensitively. Carries the candidate,
+    /// so the refusal can name it.
+    AlreadyExists(String),
+}
+
+/// The `.canvas` file name the creation prompt creates from what was typed (C4, owner ruling 2):
+/// `Ok(candidate)` to create at the vault root, or the refusal to show inline. Pure, so the table
+/// of cases is unit-tested without a window.
+///
+/// Rules: trim; empty after trimming refuses. A name is one file name at the root, so any `/` or
+/// `\` refuses (a subfolder board is a rename later, not a creation choice), as does a control
+/// character. A leading dot refuses — `.`, `..`, `.hidden` and a bare `.canvas` (an empty stem)
+/// alike: `VaultPath::new` accepts `.hidden`, but the vault ignores dot components, so a board
+/// named that way would be created and never appear in the tree. The candidate is then validated
+/// by `VaultPath::new` itself (the rename bar's check, `window.rs` `step_rename`), which refuses
+/// empty components and `.`/`..` components. `.canvas` is appended when the typed name does not
+/// already end with it (case-insensitively) and never doubled when it does. Collision is checked
+/// against `existing` (every vault-relative file path) case-insensitively — on a case-sensitive
+/// filesystem `Canvas.canvas` and `canvas.canvas` could coexist, but two boards differing only
+/// by case would confuse the tree and any case-insensitive filesystem the vault moves to; the
+/// atomic create in [`create_canvas_file_atomic`] is the backstop for a file the list missed.
+pub(super) fn new_canvas_name(
+    input: &str,
+    existing: &[String],
+) -> Result<String, CanvasNewNameError> {
+    let name = input.trim();
+    if name.is_empty() {
+        return Err(CanvasNewNameError::Empty);
+    }
+    if name.starts_with('.')
+        || name.contains('/')
+        || name.contains('\\')
+        || name.chars().any(|c| c.is_control())
+    {
+        return Err(CanvasNewNameError::Invalid);
+    }
+    let candidate = if name.to_ascii_lowercase().ends_with(".canvas") {
+        name.to_string()
+    } else {
+        format!("{name}.canvas")
+    };
+    if VaultPath::new(&candidate).is_err() {
+        return Err(CanvasNewNameError::Invalid);
+    }
+    if existing
+        .iter()
+        .any(|path| path.eq_ignore_ascii_case(&candidate))
+    {
+        return Err(CanvasNewNameError::AlreadyExists(candidate));
+    }
+    Ok(candidate)
+}
+
+/// Why the atomic create refused (C4, owner ruling 2/7): the prompt shows `AlreadyExists` as the
+/// inline collision refusal; `Io` carries the OS reason for the failed message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum CanvasCreateError {
+    /// The file is there: never overwritten, never truncated.
+    AlreadyExists,
+    /// The write itself failed, as text.
+    Io(String),
+}
+
+/// Create the new board's file, and only create it (C4, owner ruling 7): the smallest honest home
+/// for the write, chosen from the audit's candidates (§1.4). The session save cannot create a
+/// file — `Session::open_document` reads an existing file and `Session::save` writes by document
+/// id (`crates/workspace/src/contract.rs`), so a brand-new path fails every save — and the vault's
+/// create-only `save_inner` (`expected: None` refuses an existing file and writes atomically) is
+/// `pub(crate)` to vault-core, unreachable from here without a trait change in two crates. This
+/// direct write in the window is the diagram save's own precedent (`diagram.rs` scene save) made
+/// create-only and synced: the bytes go to a unique temporary file in the same folder (the
+/// D291 synced-write discipline of `themepref::write_atomic`/`foldstore`: write, `sync_all`,
+/// rename, sync the folder), and the temp is then hard-linked to the target, which fails rather
+/// than replaces when the target appeared since the prompt's collision check. The temp is removed
+/// either way, so no half board and no leftover temp survive a refusal. `path` is caller-validated
+/// (`new_canvas_name` ran `VaultPath::new`); the file appears in the tree because the caller
+/// refreshes the vault list, whose `list()` walks the disk fresh.
+///
+/// P2: this writes a document the window built (`CanvasDoc::default()`), never a parsed note
+/// re-serialised; no note is read here at all.
+pub(super) fn create_canvas_file_atomic(
+    vault_root: &std::path::Path,
+    path: &VaultPath,
+    text: &str,
+) -> Result<(), CanvasCreateError> {
+    use std::io::Write;
+    if vault_root.as_os_str().is_empty() {
+        return Err(CanvasCreateError::Io("no vault is open".to_string()));
+    }
+    let target = vault_root.join(path.as_str());
+    if target.symlink_metadata().is_ok() {
+        return Err(CanvasCreateError::AlreadyExists);
+    }
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let file_name = target
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let temp = vault_root.join(format!(".{file_name}.tmp-{}-{n}", std::process::id()));
+    let written = (|| -> Result<(), CanvasCreateError> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .map_err(|e| CanvasCreateError::Io(format!("{}: {e}", temp.display())))?;
+        file.write_all(text.as_bytes())
+            .map_err(|e| CanvasCreateError::Io(format!("{}: {e}", temp.display())))?;
+        file.sync_all()
+            .map_err(|e| CanvasCreateError::Io(format!("{}: {e}", temp.display())))?;
+        drop(file);
+        std::fs::hard_link(&temp, &target).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                CanvasCreateError::AlreadyExists
+            } else {
+                CanvasCreateError::Io(format!("{}: {e}", target.display()))
+            }
+        })
+    })();
+    let _ = std::fs::remove_file(&temp);
+    written?;
+    // Best effort, like `themepref::write_atomic`: make the creation itself survive a crash.
+    #[cfg(unix)]
+    if let Ok(dir_file) = std::fs::File::open(vault_root) {
+        let _ = dir_file.sync_all();
+    }
+    Ok(())
+}
+
+/// Where a new file card's top-left goes so the card is centred on the visible board (C4, owner
+/// ruling 4): the measured client centre through [`CanvasViewport::to_board`], less half the
+/// default frame. Pure. An unmeasured client (no paint yet, so no centre exists) falls back to
+/// (60, 60), the first grid slot the text-card add has always used — a card there is on the board
+/// at the identity view and the user can drag it, where a centre computed from a zero size would
+/// put it at a negative board point nobody can see. The caller passes the sizes the board surface
+/// last measured (`CanvasTab::client`).
+pub(super) fn canvas_centre_top_left(
+    client_w: f32,
+    client_h: f32,
+    view: CanvasViewport,
+) -> (i64, i64) {
+    if client_w <= 1.0 || client_h <= 1.0 || !client_w.is_finite() || !client_h.is_finite() {
+        return (60, 60);
+    }
+    let (centre_x, centre_y) = view.to_board(client_w / 2.0, client_h / 2.0);
+    let frame_w = CANVAS_CARD_WIDTH as f32;
+    let frame_h = CANVAS_CARD_HEIGHT as f32;
+    (
+        (centre_x - frame_w / 2.0).round() as i64,
+        (centre_y - frame_h / 2.0).round() as i64,
+    )
+}
+
+/// A drop point in board pixels as a card's top-left (C4, owner ruling 6): the pointer's board
+/// point, rounded to the integers the document stores. Pure; non-finite input (never produced by
+/// a real pointer) reads as the fallback slot rather than a NaN cast.
+pub(super) fn canvas_drop_top_left(board_x: f32, board_y: f32) -> (i64, i64) {
+    if !board_x.is_finite() || !board_y.is_finite() {
+        return (60, 60);
+    }
+    (board_x.round() as i64, board_y.round() as i64)
+}
+
 /// The floating editor open on one text card (ticket §7 Q3): the card's document id, its editor
 /// and its scroll handle. The editor is built on open and its text is committed to the card on
 /// close (see `CanvasTab::set_card_text`); until then the document still holds the old text.
@@ -1337,7 +1539,10 @@ pub(super) fn face_wanted_ids(doc: &CanvasDoc) -> Vec<String> {
 /// `editing` and the measured `client` cell are skipped rather than printed.
 #[derive(Clone, Default)]
 pub(super) struct CanvasTab {
-    /// The file the board was read from; `None` for the unsaved board the Canvas command opens.
+    /// The file the board was read from; `None` only for a board constructed directly in tests.
+    /// Since C4 the Canvas command creates a `.canvas` file and opens it file-backed, so no
+    /// product path builds a pathless board any more (the model keeps the capability, and the
+    /// `req_canvas_2` unsaved-board test pins it as a direct-construction unit test).
     pub(super) path: Option<VaultPath>,
     /// The board's nodes (array order is z-order) and edges, as the file holds them.
     pub(super) doc: CanvasDoc,
@@ -1459,8 +1664,8 @@ pub(super) const CANVAS_UNDO_LIMIT: usize = 50;
 /// overwrite a board changed on disk has one answer, and a test can pin it without a window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum CanvasSavePlan {
-    /// The board has no file: the Canvas command's unsaved board is never written, and creating a
-    /// file for it is C4 (ticket §6, §17).
+    /// The board has no file: never written. Since C4 the command creates the file first, so this
+    /// is the defensive arm for a directly-constructed board (tests), not a product state.
     NoFile,
     /// Nothing to write: the board is already what the file holds.
     Clean,
@@ -1855,6 +2060,52 @@ pub(super) struct CanvasPan {
     pub(super) moved: bool,
     /// Whether space+left-drag began this gesture (as opposed to middle-drag).
     pub(super) space: bool,
+}
+
+/// How far a tree-row press must move before it is a drag onto the board, not a click that
+/// opens the file (C4, owner ruling 6): the tab tear-off's 8 px axis threshold
+/// (`tabs::should_tear_off`), so a plain click still opens exactly as before.
+pub(super) const TREE_DRAG_THRESHOLD_PX: f32 = 8.0;
+
+/// Whether the pointer moved past [`TREE_DRAG_THRESHOLD_PX`] from `start` on either axis — the
+/// tear-off rule (`tabs.rs`): the bigger axis decides, so a mostly-horizontal drag onto the
+/// board arms on its horizontal movement alone. Pure.
+pub(super) fn tree_drag_past_threshold(start: (f32, f32), pointer: (f32, f32)) -> bool {
+    (pointer.0 - start.0).abs() > TREE_DRAG_THRESHOLD_PX
+        || (pointer.1 - start.1).abs() > TREE_DRAG_THRESHOLD_PX
+}
+
+/// A drag that began as a press on a tree file row (C4, owner ruling 6): the vault-relative path
+/// and the row's basename (the ghost label's text), captured at the press. Capturing both at arm
+/// time is the virtualized-row mitigation: the row element may unmount when the tree scrolls or
+/// the frame rebuilds mid-drag, but the drag lives on the window, and neither the drop nor the
+/// ghost reads the row again. `armed` latches: once past the threshold the press is a drag even
+/// if the pointer comes back within it, so the click that follows a release over the row can be
+/// suppressed instead of opening the file under the dropped card. Folder rows never create one.
+#[derive(Clone, Debug)]
+pub(super) struct TreeCanvasDrag {
+    /// The vault-relative path of the dragged file.
+    pub(super) path: String,
+    /// The file's basename, for the pointer-following ghost label.
+    pub(super) name: String,
+    /// Where the press went down, in window pixels.
+    pub(super) start: (f32, f32),
+    /// Where the pointer was last seen, in window pixels (the ghost's anchor).
+    pub(super) pointer: (f32, f32),
+    /// Whether the press has moved past [`TREE_DRAG_THRESHOLD_PX`].
+    pub(super) armed: bool,
+}
+
+impl TreeCanvasDrag {
+    pub(super) fn new(path: &str, name: &str, start: (f32, f32)) -> TreeCanvasDrag {
+        TreeCanvasDrag {
+            path: path.to_string(),
+            name: name.to_string(),
+            start,
+            pointer: start,
+            armed: false,
+        }
+    }
 }
 
 /// What the Connect button did, so the caller logs the same line the old board did.
@@ -2294,6 +2545,28 @@ impl CanvasTab {
             .push(CanvasNode::Text(TextNode::new(frame, CANVAS_NEW_CARD_TEXT)));
         self.selected = Some(CanvasSelection::Node(id));
         number
+    }
+
+    /// Add a file card for `file` (a vault-relative path) with its top-left at (`x`, `y`) in
+    /// board pixels and the default frame the text add uses (C4, owner ruling 4). The id comes
+    /// from the same `card-N` counter as text cards (`free_card_number`), so the two adds share
+    /// one monotonic sequence and one log shape. One undo step; the new card is selected and, as
+    /// a later node in array order, topmost where it overlaps — overlap is allowed (ruling 6).
+    /// Duplicates are allowed: nothing dedupes by path, and the open board itself may be named.
+    /// Returns the new node's id.
+    pub(super) fn add_file_card(&mut self, file: &str, x: i64, y: i64) -> String {
+        self.push_undo();
+        let (number, id) = self.free_card_number(self.next_id + 1);
+        self.next_id = number;
+        let frame = NodeFrame::new(
+            id.clone(),
+            CanvasRect::new(x, y, CANVAS_CARD_WIDTH, CANVAS_CARD_HEIGHT),
+        );
+        self.doc
+            .nodes
+            .push(CanvasNode::File(FileNode::new(frame, file)));
+        self.selected = Some(CanvasSelection::Node(id.clone()));
+        id
     }
 
     /// Delete the selected node and every edge that touches it (item 12). Returns the deleted id.
@@ -2924,11 +3197,42 @@ impl CanvasTab {
 
     /// A window point in board pixels: subtract the board surface's measured origin,
     /// then undo the view. (Zoom-at-pointer keeps the screen point instead — `zoom_at`
-    /// needs it — so this stays a test/helper conversion for now.)
-    #[allow(dead_code)]
+    /// needs it.)
     pub(super) fn board_point(&self, window_x: f32, window_y: f32) -> (f32, f32) {
         let (origin_x, origin_y, _, _) = self.client.get();
         self.view.to_board(window_x - origin_x, window_y - origin_y)
+    }
+
+    /// The top-left a new file card gets when the picker adds it (C4, ruling 4): the centre of
+    /// the visible board from the measured client cell, through the current view — see
+    /// [`canvas_centre_top_left`] for the unmeasured fallback.
+    pub(super) fn new_file_centre_top_left(&self) -> (i64, i64) {
+        let (_, _, client_w, client_h) = self.client.get();
+        canvas_centre_top_left(client_w, client_h, self.view)
+    }
+
+    /// Where a tree-drag release at a window point would place its card (C4, ruling 6): the
+    /// point made board-local against the measured surface, refused (`None`) when the surface
+    /// has not been measured or the point is outside it — the toolbar above the board, the tree
+    /// to its left and the status bar below are all outside, and a drop there cancels. Inside,
+    /// the card's top-left is the drop point itself ([`canvas_drop_top_left`]).
+    pub(super) fn drop_point(&self, window_x: f32, window_y: f32) -> Option<(i64, i64)> {
+        let (origin_x, origin_y, client_w, client_h) = self.client.get();
+        if client_w <= 1.0
+            || client_h <= 1.0
+            || !client_w.is_finite()
+            || !client_h.is_finite()
+            || !window_x.is_finite()
+            || !window_y.is_finite()
+        {
+            return None;
+        }
+        let local = (window_x - origin_x, window_y - origin_y);
+        if local.0 < 0.0 || local.1 < 0.0 || local.0 >= client_w || local.1 >= client_h {
+            return None;
+        }
+        let (board_x, board_y) = self.board_point(window_x, window_y);
+        Some(canvas_drop_top_left(board_x, board_y))
     }
 }
 
@@ -3552,8 +3856,11 @@ mod tests {
         assert_eq!(tab.save_plan(on_disk(&tab)), CanvasSavePlan::Clean);
     }
 
-    /// C2 (Q10, ticket §6): the Canvas command's board has no file, so Save never invents one. It is
-    /// refused with a reason and stays in memory until C4 creates a board file on request.
+    /// C2 (Q10, ticket §6): a board with no file is never written. Since C4 the Canvas command
+    /// creates the `.canvas` file first and opens it file-backed, so no product path constructs
+    /// a pathless board any more (`CanvasTab::new(None, …)` appears only in these tests); the
+    /// model keeps the capability and this test pins its refusal as a direct-construction unit
+    /// test, unchanged.
     #[test]
     fn req_canvas_2_an_unsaved_board_refuses_to_save() {
         let mut tab = CanvasTab::new(None, CanvasDoc::default());
@@ -5179,5 +5486,264 @@ mod tests {
             "a node does not link to itself"
         );
         assert_eq!(tab.doc.edges.len(), 2);
+    }
+
+    /// C4 (owner ruling 2): the creation prompt's name rules — suffix appended when missing,
+    /// never doubled when typed, one file name at the vault root, and a case-insensitive
+    /// collision refusal against the vault file list.
+    #[test]
+    fn req_canvas_6_29_a_new_canvas_name_is_validated_at_the_vault_root() {
+        let existing = vec![
+            "Welcome.md".to_string(),
+            "Canvas.canvas".to_string(),
+            "boards/Plan.canvas".to_string(),
+        ];
+        let free: Vec<String> = Vec::new();
+        // Appended when missing, typed case preserved, never doubled.
+        assert_eq!(
+            new_canvas_name("My board", &free),
+            Ok("My board.canvas".to_string())
+        );
+        assert_eq!(
+            new_canvas_name("  My board  ", &free),
+            Ok("My board.canvas".to_string()),
+            "the name is trimmed"
+        );
+        assert_eq!(
+            new_canvas_name("My board.canvas", &free),
+            Ok("My board.canvas".to_string()),
+            "a typed suffix is not doubled"
+        );
+        assert_eq!(
+            new_canvas_name("My board.CANVAS", &free),
+            Ok("My board.CANVAS".to_string()),
+            "the suffix test is case-insensitive and the typed case is kept"
+        );
+        // Empty and whitespace refuse.
+        assert_eq!(new_canvas_name("", &free), Err(CanvasNewNameError::Empty));
+        assert_eq!(
+            new_canvas_name("   ", &free),
+            Err(CanvasNewNameError::Empty)
+        );
+        // Separators, traversal and dot names refuse: creation is at the root, one file name.
+        for bad in [
+            "a/b", "a\\b", "..", "../x", ".", ".hidden", ".canvas", "x\ty",
+        ] {
+            assert_eq!(
+                new_canvas_name(bad, &free),
+                Err(CanvasNewNameError::Invalid),
+                "{bad:?} is not one usable file name"
+            );
+        }
+        // Collision is case-insensitive against the vault list, and names the candidate.
+        assert_eq!(
+            new_canvas_name("Canvas", &existing),
+            Err(CanvasNewNameError::AlreadyExists(
+                "Canvas.canvas".to_string()
+            ))
+        );
+        assert_eq!(
+            new_canvas_name("canvas.CANVAS", &existing),
+            Err(CanvasNewNameError::AlreadyExists(
+                "canvas.CANVAS".to_string()
+            )),
+            "a differently-cased spelling of an existing board still collides"
+        );
+        // A merely similar name is free, and a board in a subfolder does not block the root name.
+        assert_eq!(
+            new_canvas_name("Canvas 2", &existing),
+            Ok("Canvas 2.canvas".to_string())
+        );
+        assert_eq!(
+            new_canvas_name("Plan", &existing),
+            Ok("Plan.canvas".to_string()),
+            "boards/Plan.canvas at the root is a different path"
+        );
+    }
+
+    /// C4 (owner ruling 4): a picked file card lands centred on the visible board — the client
+    /// centre through the view, less half the default frame — at identity and at pan/zoom, and
+    /// at the fallback slot before the surface is measured.
+    #[test]
+    fn req_canvas_6_30_a_picked_file_card_is_centred_on_the_visible_board() {
+        // Identity view, 756x565 surface: centre (378, 282.5) less half of 150x70.
+        assert_eq!(
+            canvas_centre_top_left(756.0, 565.0, CanvasViewport::default()),
+            (303, 248)
+        );
+        // Pan (10, 20) at 2x, 800x600 surface: screen centre (400, 300) is board
+        // ((400-10)/2, (300-20)/2) = (195, 140); less half the frame is (120, 105).
+        let view = CanvasViewport {
+            pan_x: 10.0,
+            pan_y: 20.0,
+            scale: 2.0,
+        };
+        assert_eq!(canvas_centre_top_left(800.0, 600.0, view), (120, 105));
+        // Unmeasured: the first grid slot, never a negative nowhere.
+        assert_eq!(
+            canvas_centre_top_left(0.0, 0.0, CanvasViewport::default()),
+            (60, 60)
+        );
+        assert_eq!(
+            canvas_centre_top_left(f32::NAN, 600.0, CanvasViewport::default()),
+            (60, 60)
+        );
+        // Through the tab: the measured client cell and its view are the inputs.
+        let tab = CanvasTab::new(None, CanvasDoc::default());
+        tab.client.set((262.0, 129.0, 756.0, 565.0));
+        assert_eq!(tab.new_file_centre_top_left(), (303, 248));
+    }
+
+    /// C4 (owner ruling 6): a tree-drag drop converts through the measured surface and the
+    /// current view at pan/zoom, and refuses points outside the surface (toolbar, tree, status
+    /// bar) or before it is measured.
+    #[test]
+    fn req_canvas_6_31_a_tree_drop_lands_at_the_pointer_in_board_pixels() {
+        let mut tab = CanvasTab::new(None, CanvasDoc::default());
+        tab.client.set((262.0, 129.0, 756.0, 565.0));
+        // Pan (58, 77.5) at 1x (the fitted canvas-file view): window (600, 400) is local
+        // (338, 271), board (280, 193.5) -> top-left (280, 194).
+        tab.view = CanvasViewport {
+            pan_x: 58.0,
+            pan_y: 77.5,
+            scale: 1.0,
+        };
+        assert_eq!(tab.drop_point(600.0, 400.0), Some((280, 194)));
+        // At 2x about the same surface the screen distance halves in board pixels: local
+        // (338, 271) with pan (10, 20) is board (164, 125.5) -> (164, 126).
+        tab.view = CanvasViewport {
+            pan_x: 10.0,
+            pan_y: 20.0,
+            scale: 2.0,
+        };
+        assert_eq!(tab.drop_point(600.0, 400.0), Some((164, 126)));
+        assert_eq!(canvas_drop_top_left(164.4, 125.6), (164, 126));
+        // Outside the surface on every side refuses, as does an unmeasured one.
+        assert_eq!(
+            tab.drop_point(600.0, 128.0),
+            None,
+            "the toolbar above the board"
+        );
+        assert_eq!(tab.drop_point(261.0, 400.0), None, "the tree to its left");
+        assert_eq!(tab.drop_point(1018.0, 400.0), None, "past the right edge");
+        assert_eq!(tab.drop_point(600.0, 694.0), None, "the status bar below");
+        let unmeasured = CanvasTab::new(None, CanvasDoc::default());
+        assert_eq!(unmeasured.drop_point(600.0, 400.0), None);
+    }
+
+    /// C4 (owner rulings 4-6): a file card shares the text cards' `card-N` counter, takes the
+    /// default frame at the given top-left, duplicates and the board itself are allowed, and the
+    /// add is one undo step that selects the new card.
+    #[test]
+    fn req_canvas_6_32_a_file_card_shares_the_id_counter_and_one_undo_step() {
+        let mut tab = CanvasTab::new(None, CanvasDoc::default());
+        assert_eq!(tab.add_card(), 1, "the text add takes card-1");
+        let file_id = tab.add_file_card("notes/Plan.md", 303, 248);
+        assert_eq!(file_id, "card-2", "the file add continues the same counter");
+        let CanvasNode::File(card) = &tab.doc.nodes[1] else {
+            panic!("the second node is the file card: {:?}", tab.doc.nodes[1]);
+        };
+        assert_eq!(card.file, "notes/Plan.md");
+        assert_eq!(card.subpath, None);
+        assert_eq!(
+            tab.doc.nodes[1].rect(),
+            Some(CanvasRect {
+                x: 303,
+                y: 248,
+                width: CANVAS_CARD_WIDTH,
+                height: CANVAS_CARD_HEIGHT,
+            })
+        );
+        assert_eq!(
+            tab.selected,
+            Some(CanvasSelection::Node("card-2".to_string())),
+            "the new file card is selected"
+        );
+        // The same file again, and the board's own path, are both allowed (no dedupe).
+        tab.add_file_card("notes/Plan.md", 10, 10);
+        tab.add_file_card("boards/Plan.canvas", 20, 20);
+        assert_eq!(tab.doc.nodes.len(), 4);
+        // One undo step per add: undoing removes only the last card.
+        assert!(tab.undo());
+        assert_eq!(tab.doc.nodes.len(), 3);
+        assert!(tab.doc.nodes.iter().all(|node| node.id() != "card-4"));
+    }
+
+    /// C4 (owner ruling 7): the creation write is create-only — it writes the board once, synced,
+    /// and a second create at the same path refuses without touching the bytes or leaving its
+    /// temporary file behind. (The prompt's list check is `req_canvas_6_29`; this is the backstop
+    /// for a file that appears between the check and the write.)
+    #[test]
+    fn req_canvas_6_33_creating_a_canvas_file_never_overwrites() {
+        use regolith_markdown_testkit::tempdir::TempDir;
+        let dir = TempDir::new("canvas_create").expect("a scratch vault root");
+        let root = dir.path().to_path_buf();
+        let path = VaultPath::new("Canvas.canvas").expect("a vault path");
+        let text = CanvasDoc::default().to_json_string();
+        create_canvas_file_atomic(&root, &path, &text).expect("the first create writes the board");
+        assert_eq!(
+            std::fs::read_to_string(root.join("Canvas.canvas")).expect("the created board reads"),
+            text,
+            "the file holds exactly the empty board"
+        );
+        let other = CanvasDoc::parse(
+            r#"{"nodes":[{"id":"a","type":"text","text":"keep me","x":0,"y":0,"width":10,"height":10}]}"#,
+        )
+        .expect("the other board reads");
+        assert_eq!(
+            create_canvas_file_atomic(&root, &path, &other.to_json_string()),
+            Err(CanvasCreateError::AlreadyExists),
+            "a second create at the same path refuses"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("Canvas.canvas")).expect("the board still reads"),
+            text,
+            "the refused create left the first board's bytes untouched"
+        );
+        let entries: Vec<String> = std::fs::read_dir(&root)
+            .expect("the vault root lists")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            entries,
+            vec!["Canvas.canvas".to_string()],
+            "no temporary file survives either create: {entries:?}"
+        );
+    }
+
+    /// C4 (owner ruling 6): a tree press arms a drag only past the 8 px axis threshold (the tab
+    /// tear-off rule), the arm latches, and the path and ghost name are captured at the press —
+    /// the row may unmount mid-drag, the drag on the window does not read it again.
+    #[test]
+    fn req_canvas_6_34_a_tree_press_arms_a_drag_past_eight_pixels() {
+        assert!(
+            !tree_drag_past_threshold((100.0, 100.0), (108.0, 100.0)),
+            "8 px is a click"
+        );
+        assert!(tree_drag_past_threshold((100.0, 100.0), (109.0, 100.0)));
+        assert!(
+            tree_drag_past_threshold((100.0, 100.0), (100.0, 91.0)),
+            "either axis arms"
+        );
+        assert!(!tree_drag_past_threshold((100.0, 100.0), (104.0, 104.0)));
+        let mut drag = TreeCanvasDrag::new("notes/Plan.md", "Plan.md", (100.0, 100.0));
+        assert_eq!(drag.path, "notes/Plan.md");
+        assert_eq!(drag.name, "Plan.md", "the ghost shows the basename");
+        assert!(
+            !drag.armed,
+            "a press alone is not a drag: the click still opens the file"
+        );
+        drag.pointer = (105.0, 100.0);
+        drag.armed |= tree_drag_past_threshold(drag.start, drag.pointer);
+        assert!(!drag.armed);
+        drag.pointer = (120.0, 100.0);
+        drag.armed |= tree_drag_past_threshold(drag.start, drag.pointer);
+        assert!(drag.armed, "past the threshold the press is a drag");
+        drag.pointer = (100.0, 100.0);
+        assert!(
+            drag.armed,
+            "coming back inside the threshold does not disarm it"
+        );
     }
 }

@@ -771,8 +771,15 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.graph_filter_tag": (315, 200),  # 26 px rows
     "menurow.view.canvas_open": (440, 178),  # the Canvas submenu's first leaf
     "menurow.view.canvas_add": (440, 204),  # 26 px rows
-    "menurow.view.canvas_link": (440, 230),  # 26 px rows
-    "menurow.view.canvas_delete": (440, 256),  # 26 px rows
+    # Canvas C4: "Add file card…" joins the submenu second, pushing every leaf below it down
+    # one 26 px row; the zoom rows (reserved catalog keys) follow Delete. TODO-MEASURE: derived
+    # from the proven 26 px pitch above; measure from fn-canvas-add-file.png before trusting.
+    "menurow.view.canvas_add_file": (440, 230),  # 26 px rows
+    "menurow.view.canvas_link": (440, 256),  # 26 px rows (was 230 before C4)
+    "menurow.view.canvas_delete": (440, 282),  # 26 px rows (was 256 before C4)
+    "menurow.view.canvas_zoom_in": (440, 308),  # 26 px rows
+    "menurow.view.canvas_zoom_out": (440, 334),  # 26 px rows
+    "menurow.view.canvas_zoom_fit": (440, 360),  # 26 px rows
     "menurow.view.split_right": (264, 322),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "tab.other_pane": (330, 117),  # tab strip under the toolbar on a note (D257)
     "tab.tear_off.from": (330, 122),  # tab strip under the toolbar on a note (D257)
@@ -960,17 +967,26 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "img.text.white": (461, 205),  # text tool options row (D255)
     "img.text.yellow": (564, 205),  # text tool options row (D255)
     "img.replace": (399, 168),  # image editor toolbar, three rows of Md buttons (D255)
-    "canvas.add_card": (314, 108),  # canvas toolbar (D255)
+    # Canvas C4 toolbar alignment (TODO-MEASURE): "Add text card" widens the first button
+    # rightward from the same left edge, so the proven (314,108) stays inside it; "Add file
+    # card" joins second, pushing Connect and Delete right by its width plus the wider labels
+    # (~152 px and ~156 px by the old pitch), and the zoom group follows Delete. Derived from
+    # the D255 centres; measure each from the canvas-create toolbar screenshot before trusting.
+    "canvas.add_card": (314, 108),  # canvas toolbar (D255), wider label in C4
+    "canvas.add_file_card": (445, 108),  # second toolbar button (C4), measured span 400-514
+    "canvas.zoom_out": (730, 108),  # zoom group minus button, measured (button spans 717-744)
+    "canvas.zoom_in": (818, 108),  # zoom group plus button, measured (805-832)
+    "canvas.zoom_fit": (863, 108),  # zoom group Fit button, measured (843-884)
     # Pan/zoom slice 1: the `canvas` scenario opens an EMPTY board, whose fit is the
     # identity (scale 1, pan 0), so these anchors and canvas.board.empty are predicted
     # UNCHANGED (proven by the D304 XTEST run); the toolbar anchors never move.
     "canvas.move_card.from": (396, 227),  # canvas card, board 66 px higher (D257)
     "canvas.move_card.to": (600, 334),  # canvas card, board 66 px higher (D257)
     "canvas.select.first": (396, 227),  # canvas card, board 66 px higher (D257)
-    "canvas.link.start": (388, 108),  # canvas toolbar (D255)
+    "canvas.link.start": (540, 108),  # canvas toolbar Connect button, measured span 525-595
     "canvas.select.second": (605, 225),  # canvas card, board 66 px higher (D257)
-    "canvas.link.finish": (388, 108),  # canvas toolbar (D255)
-    "canvas.delete": (474, 108),  # canvas toolbar (D255)
+    "canvas.link.finish": (540, 108),  # canvas toolbar Connect button, measured span 525-595
+    "canvas.delete": (630, 108),  # canvas toolbar Delete button, measured span 606-706
     "diagram.mermaid.add_node": (646, 105),  # Mermaid toolbar under the 32 px top row (D255/D257)
     "diagram.mermaid.source.edit": (325, 139),  # Mermaid toolbar under the 32 px top row (D255/D257)
     "diagram.mermaid.source.apply": (950, 677),  # Apply source, at the bottom of the Mermaid pane (D260)
@@ -1106,6 +1122,19 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "canvas.edge_from_end": (549, 366),
     "canvas.edge_to_end": (635, 366),
     "canvas.edge_done": (748, 394),
+    # Canvas C4 (canvas-create): TODO-MEASURE derivations from proven geometry. The board
+    # surface is the canvas-file one (origin (262,129), size 756x565); the created board is
+    # empty, so its view is the identity (scale 1, pan 0) and board points are surface-local.
+    # The tree drag starts on Welcome.md's row, measured (70,455) in created-board-open.png
+    # (the derivation from the note-view row (70,444) +2x30 landed at 504, below the last row).
+    # The drop (600,400) is board-local
+    # (338,271), clear of the picker card at board centre (303,248,150x70; centre on screen
+    # (640,411)) but overlapping it, and the dragged card's own centre is (675,435) -- the
+    # double-click that must open Welcome.md through click_file. Measure all three from the
+    # canvas-create screenshots (created-board-open, file-card-added, welcome-opened).
+    "tree.drag_welcome": (70, 455),  # Welcome.md tree row after two creations, measured
+    "canvas.drop_create": (600, 400),  # TODO-MEASURE: board drop, picker-card overlap allowed
+    "canvas.file_card_centre": (675, 435),  # TODO-MEASURE: dragged card's centre (double-click)
     "menurow.vault.switch.after_two": (413, 237),  # Switch vault… below two recent rows (D262)
     "sidebar.tab.outline": (1036, 116),  # sidebar tab row, note view (D260)
     "sidebar.tab.backlinks": (1062, 116),  # sidebar tab row, note view (D260)
@@ -1407,6 +1436,10 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@menurow.view.canvas=view-fn-canvas-parent",
         "click:@menurow.view.canvas_open=fn-canvas-open",
         "wait:1=fn-canvas-open-done",
+        # C4: the menu's Canvas row asks for a name when no board is open; Enter creates
+        # Canvas.canvas (the fn-canvas-open-done shot is the prompt — measure from it).
+        "key:Return=fn-canvas-created",
+        "wait:1=fn-canvas-created-done",
         "click:@menu.view=view-fn-canvas-add-open",
         "click:@menurow.view.canvas=view-fn-canvas-add-parent",
         "click:@menurow.view.canvas_add=fn-canvas-add",
@@ -1419,6 +1452,27 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@menurow.view.canvas=view-fn-canvas-delete-parent",
         "click:@menurow.view.canvas_delete=fn-canvas-delete",
         "wait:1=fn-canvas-delete-done",
+        # C4 (ticket §11): the Add file card row opens the all-files picker (Esc closes it,
+        # nothing placed), and the three zoom rows run the toolbar zoom methods. Anchors are
+        # TODO-MEASURE derivations from the 26 px submenu pitch (see ANCHORS).
+        "click:@menu.view=view-fn-canvas-add-file-open",
+        "click:@menurow.view.canvas=view-fn-canvas-add-file-parent",
+        "click:@menurow.view.canvas_add_file=fn-canvas-add-file",
+        "wait:1=fn-canvas-add-file-picker",
+        "key:Escape=fn-canvas-add-file-closed",
+        "wait:1=fn-canvas-add-file-done",
+        "click:@menu.view=view-fn-canvas-zoom-in-open",
+        "click:@menurow.view.canvas=view-fn-canvas-zoom-in-parent",
+        "click:@menurow.view.canvas_zoom_in=fn-canvas-zoom-in",
+        "wait:1=fn-canvas-zoom-in-done",
+        "click:@menu.view=view-fn-canvas-zoom-out-open",
+        "click:@menurow.view.canvas=view-fn-canvas-zoom-out-parent",
+        "click:@menurow.view.canvas_zoom_out=fn-canvas-zoom-out",
+        "wait:1=fn-canvas-zoom-out-done",
+        "click:@menu.view=view-fn-canvas-zoom-fit-open",
+        "click:@menurow.view.canvas=view-fn-canvas-zoom-fit-parent",
+        "click:@menurow.view.canvas_zoom_fit=fn-canvas-zoom-fit",
+        "wait:1=fn-canvas-zoom-fit-done",
         # MENU-2 item 6: on the canvas tab the PDF Close row is greyed, so the click must be
         # ignored and leave the canvas open. The Rust test asserts the "click ignored disabled" line.
         "click:@menu.view=view-fn-pdf-disabled-open",
@@ -1439,6 +1493,9 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@menu.view=view-menu-canvas",
         "click:@menurow.view.canvas=view-canvas-parent",
         "click:@menurow.view.canvas_open=view-canvas",
+        # C4: no board is open, so the row asks for a name; Enter creates Canvas.canvas.
+        # (The view-canvas shot above is the prompt; measure its box from it.)
+        "key:Return=view-canvas-created",
         "wait:1=canvas-menu-open",
         "click:@menu.view=view-menu-mermaid",
         "click:@menurow.view.mermaid=view-mermaid-parent",
@@ -2242,8 +2299,13 @@ SCENARIOS: dict[str, list[str]] = {
         "waitlog:replaced attachments/swatch.png|20=replaced",
     ],
     # Canvas whiteboard (item 12): add cards, drag one, link two and delete one.
+    # C4: the command now asks for a name first (prefilled "Canvas"); Enter creates
+    # Canvas.canvas at the vault root and opens it. Every step after the creation is the
+    # pre-C4 scenario unchanged — the board anchors are the empty board's, as they were.
     "canvas": [
         "key:ctrl+alt+shift+c=canvas-open",
+        "wait:1=create-prompt",
+        "key:Return=canvas-created",
         "wait:1=canvas-empty",
         "click:@canvas.add_card=add-card",
         "click:@canvas.add_card=add-card-2",
@@ -2269,6 +2331,46 @@ SCENARIOS: dict[str, list[str]] = {
         # SURF-9 (D260): a double-click on empty board space adds a card.
         "doubleclick:@canvas.board.empty=board-double-click",
         "wait:1=card-added-by-double-click",
+    ],
+    # Canvas C4 (creation and the picker): one sequential scenario, because each proof builds
+    # on the last — the collision refusal needs a created board, the picker and tree-drag cards
+    # land on the corrected board, and the double-click opens from the dragged card. Splitting
+    # it would re-create boards per scenario and re-derive the same tree rows. Steps: prompt
+    # creates Canvas.canvas; close it, prompt again, Enter refuses (collision, prompt stays —
+    # the create-collision-shown shot), select-all + corrected name creates "Created
+    # board.canvas"; the toolbar zoom group runs; Add file card picks Welcome.md from the
+    # all-files list (centre placement); a tree-row drag drops a second Welcome.md card at the
+    # pointer (overlap allowed); Save writes both to disk; double-clicking the dragged file
+    # card opens Welcome.md through click_file. Anchors are TODO-MEASURE (see ANCHORS).
+    "canvas-create": [
+        "key:ctrl+alt+shift+c=create-open",
+        "wait:1=create-prompt",
+        "key:Return=create-canvas",
+        "wait:1=canvas-created-board",
+        "key:ctrl+w=create-close-first",
+        "wait:1=create-closed",
+        "key:ctrl+alt+shift+c=create-reopen",
+        "wait:1=create-prompt-again",
+        "key:Return=create-collision",
+        "wait:1=create-collision-shown",
+        "key:ctrl+a=create-select-all",
+        "type:Created board=create-corrected-name",
+        "key:Return=create-corrected",
+        "wait:1=created-board-open",
+        "click:@canvas.zoom_in=zoom-in-button",
+        "click:@canvas.zoom_out=zoom-out-button",
+        "click:@canvas.zoom_fit=zoom-fit-button",
+        "click:@canvas.add_file_card=add-file-card-button",
+        "wait:1=add-file-picker",
+        "type:Welcome=add-file-filter",
+        "key:Return=add-file-chosen",
+        "wait:1=file-card-added",
+        "drag:@tree.drag_welcome>@canvas.drop_create=tree-drag-drop",
+        "wait:1=tree-card-added",
+        "key:ctrl+s=created-saved",
+        "waitlog:canvas   saved Created board.canvas|20=created-saved-on-disk",
+        "doubleclick:@canvas.file_card_centre=file-card-opened",
+        "wait:1=welcome-opened",
     ],
     # Canvas C1 (D288): a `.canvas` file restored from the layout opens as a board and draws its
     # cards and edge. Read-only in this phase, so the evidence is the open line and the picture.
@@ -3841,6 +3943,14 @@ def run_capture_locked(args) -> dict:
                                     f"the {args.scenario} edit was not saved into {rel}")
                             (out / f"saved-{pathlib.Path(rel).name}").write_text(
                                 saved, encoding="utf-8")
+                        if args.scenario == "canvas-create":
+                            # Canvas C4: keep BOTH boards the prompt created. Canvas.canvas is
+                            # the empty board the atomic create wrote (closed untouched, so its
+                            # bytes are the create's own); Created board.canvas carries the
+                            # picker and dragged file cards the Rust suite reads back.
+                            for board in ("Canvas.canvas", "Created board.canvas"):
+                                saved = (work_vault / board).read_text(encoding="utf-8")
+                                (out / f"saved-{board}").write_text(saved, encoding="utf-8")
                         if args.scenario in ("canvas-file", "canvas-face", "canvas-wheel", "canvas-viewport", "canvas-edges"):
                             # Canvas C2 (D292 pattern): keep the board the app actually
                             # wrote, like formatting/properties above; the Rust suite asserts

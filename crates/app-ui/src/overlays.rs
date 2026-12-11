@@ -53,10 +53,27 @@ impl OverlayRow {
 /// sorted by path. The tree already holds this list; this only filters it.
 pub fn files_with_extension(files: &[String], extension: &str, query: &str) -> Vec<String> {
     let needle = format!(".{}", extension.to_ascii_lowercase());
+    files_matching(files, query, |path| {
+        path.to_ascii_lowercase().ends_with(&needle)
+    })
+}
+
+/// Every vault file a file-card picker lists (C4, ticket §7, owner ruling 5): no extension
+/// filter at all — the document model holds any vault-relative path and the tree's dispatch
+/// opens every kind — whose path contains `query` when that is not empty, sorted by path. The
+/// same query rule as [`files_with_extension`], so the two pickers type alike; only the
+/// extension predicate differs, and the single-extension callers are untouched.
+pub fn all_files(files: &[String], query: &str) -> Vec<String> {
+    files_matching(files, query, |_| true)
+}
+
+/// The shared picker filter: `keep` decides the kind, `query` a case-insensitive substring of
+/// the path, and the result is sorted by path, as both pickers have always listed.
+fn files_matching(files: &[String], query: &str, keep: impl Fn(&str) -> bool) -> Vec<String> {
     let query = query.trim().to_ascii_lowercase();
     let mut out: Vec<String> = files
         .iter()
-        .filter(|path| path.to_ascii_lowercase().ends_with(&needle))
+        .filter(|path| keep(path))
         .filter(|path| query.is_empty() || path.to_ascii_lowercase().contains(&query))
         .cloned()
         .collect();
@@ -243,5 +260,43 @@ mod tests {
         );
         assert_eq!(files_with_extension(&files, "drawio", ""), vec!["a.DRAWIO"]);
         assert!(files_with_extension(&files, "excalidraw", "").is_empty());
+    }
+
+    /// C4 (ticket §7, owner ruling 5): the file-card picker lists every vault file — notes,
+    /// boards, images and anything else, duplicates in the vault list included — filtered only
+    /// by the typed substring, sorted. The single-extension picker above is unchanged.
+    #[test]
+    fn a_card_picker_lists_every_vault_file_by_name() {
+        let files: Vec<String> = [
+            "img.png",
+            "notes/welcome.md",
+            "Board.canvas",
+            "x.pdf.bak",
+            "docs/a.pdf",
+            "notes/welcome.md", // a duplicate the vault list may hold twice: kept, not deduped
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            all_files(&files, ""),
+            vec![
+                "Board.canvas",
+                "docs/a.pdf",
+                "img.png",
+                "notes/welcome.md",
+                "notes/welcome.md",
+                "x.pdf.bak",
+            ]
+        );
+        assert_eq!(
+            all_files(&files, "WELCOME"),
+            vec!["notes/welcome.md", "notes/welcome.md"],
+            "the query is case-insensitive, as the other picker's is"
+        );
+        assert_eq!(all_files(&files, "canvas"), vec!["Board.canvas"]);
+        assert!(all_files(&files, "no-such-file").is_empty());
+        // The extension picker still refuses every other kind.
+        assert_eq!(files_with_extension(&files, "pdf", ""), vec!["docs/a.pdf"]);
     }
 }

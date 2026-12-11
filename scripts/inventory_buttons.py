@@ -85,8 +85,15 @@ MENU_CLICKS = {
     "menu.graph_filter_name": ("graph-menu", "menu-graph-filter-name"),
     "menu.graph_filter_tag": ("graph-menu", "menu-graph-filter-tag"),
     "menu.canvas_add": ("view-function-menus", "fn-canvas-add"),
+    # Canvas C4: the split add-file row and the zoom rows, clicked in view-function-menus
+    # (the add-file row's picker is Esc-closed there; canvas-create clicks the toolbar
+    # button's own picker through to a placed card).
+    "menu.canvas_add_file": ("view-function-menus", "fn-canvas-add-file"),
     "menu.canvas_link": ("view-function-menus", "fn-canvas-link"),
     "menu.canvas_delete": ("view-function-menus", "fn-canvas-delete"),
+    "menu.canvas_zoom_in": ("view-function-menus", "fn-canvas-zoom-in"),
+    "menu.canvas_zoom_out": ("view-function-menus", "fn-canvas-zoom-out"),
+    "menu.canvas_zoom_fit": ("view-function-menus", "fn-canvas-zoom-fit"),
     "menu.graph": ("menu-rows-final", "view-graph"),
     "menu.split_right": ("split", "split-right"),
     "menu.split_down": ("menu-rows-final", "view-split-down"),

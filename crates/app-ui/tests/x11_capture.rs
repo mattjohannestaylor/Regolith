@@ -32,6 +32,7 @@ const SCENARIOS: &[&str] = &[
     "bases",
     "callouts",
     "canvas",
+    "canvas-create",
     "canvas-edges",
     "canvas-face",
     "canvas-file",
@@ -987,7 +988,9 @@ fn canvas_cards_move_and_link_with_arrows() {
         .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
         .collect();
     for marker in [
-        "canvas   opened the canvas",
+        // C4: the command asks for a name first and creates the file; the board then opens.
+        "canvas   created Canvas.canvas",
+        "canvas   opened the board Canvas.canvas",
         "canvas   added card 1",
         "canvas   card moved",
         "canvas   link started",
@@ -2929,6 +2932,11 @@ fn view_function_menus_open_every_group_and_run_their_rows() {
             "menu item menu.canvas_add",
             "menu item menu.canvas_link",
             "menu item menu.canvas_delete",
+            // C4: the split add-file row (picker opened, then Esc) and the zoom rows.
+            "menu item menu.canvas_add_file",
+            "menu item menu.canvas_zoom_in",
+            "menu item menu.canvas_zoom_out",
+            "menu item menu.canvas_zoom_fit",
         ],
         &["view-fn-pdf-parent-shot.png", "fn-canvas-add.png"],
     );
@@ -2973,7 +2981,8 @@ fn view_menu_rest_rows_open_every_surface() {
             "opened a Tasks tab",
             "menu item menu.canvas_menu",
             "menu item menu.canvas",
-            "opened the canvas",
+            // C4: the row asks for a name; the scenario's Enter creates and opens the board.
+            "created Canvas.canvas",
             "menu item menu.mermaid_menu",
             "menu item diagram.menu_mermaid",
             "opened the Mermaid editor",
@@ -3665,6 +3674,97 @@ fn canvas_edge_label_colour_sides_and_delete() {
     assert!(
         saved.contains("\"id\": \"e3\"") && saved.contains("\"toNode\": \"u\""),
         "the edge to the unknown node must survive: {saved:?}"
+    );
+}
+
+/// Canvas C4 (creation and the picker): the Canvas command asks for a name and creates the
+/// board atomically at the vault root; a colliding name is refused inline (prompt stays) and a
+/// corrected name creates; the toolbar zoom group runs; Add file card places Welcome.md at the
+/// visible centre, a tree-row drag drops a second Welcome.md at the pointer (overlap allowed),
+/// and double-clicking the dragged file card opens Welcome.md through `click_file`. The harness
+/// copies both created boards out (D292 pattern): Canvas.canvas must be the empty board the
+/// create wrote, and Created board.canvas must carry both file cards at the derived board
+/// rects. Anchors are TODO-MEASURE derivations in `scripts/x11_capture.py`; fix them from this
+/// run's screenshots (create-prompt, created-board-open, file-card-added) before trusting a miss.
+#[test]
+fn canvas_creation_prompt_picker_drag_and_file_open() {
+    let _turn = take_turn();
+    let out = out_dir().with_file_name("x11-screenshots-canvas-create");
+    run_scenario(
+        "canvas-create",
+        &[
+            "canvas   created Canvas.canvas",
+            "canvas   opened the board Canvas.canvas",
+            "canvas   creation refused Canvas.canvas: already exists",
+            "canvas   created Created board.canvas",
+            "canvas   opened the board Created board.canvas",
+            "canvas   zoom ",
+            "canvas   card added card-1 Welcome.md",
+            "canvas   card added card-2 Welcome.md",
+            "canvas   saved Created board.canvas",
+            "click    file Welcome.md",
+        ],
+        &[
+            "create-prompt.png",
+            "create-collision-shown.png",
+            "created-board-open.png",
+            "file-card-added.png",
+            "welcome-opened.png",
+        ],
+    );
+    // The first create wrote exactly the empty board, and the refusal never touched it.
+    let first = std::fs::read_to_string(out.join("saved-Canvas.canvas"))
+        .expect("the harness must copy out the created Canvas.canvas (C4)");
+    assert!(
+        first.contains("\"nodes\": []") && first.contains("\"edges\": []"),
+        "the atomic create wrote the empty board and the collision refusal left it: {first:?}"
+    );
+    // Disk: the spacing-tolerant field scan the canvas-viewport test uses, over both file
+    // cards. card-1 is the picker's (visible centre of a 756x565 surface at the identity
+    // view, less half the 150x70 default frame); card-2 is the tree drop at board-local
+    // (338, 271) — the pointer (600, 400) less the surface origin (262, 129).
+    let saved = std::fs::read_to_string(out.join("saved-Created board.canvas"))
+        .expect("the harness must copy out the saved Created board.canvas (C4)");
+    let field = |id: &str, key: &str| -> i64 {
+        let at = saved
+            .find(&format!("\"id\":\"{id}\""))
+            .or_else(|| saved.find(&format!("\"id\": \"{id}\"")))
+            .unwrap_or_else(|| panic!("node {id} must be in the saved Created board.canvas"));
+        let segment = &saved[at..];
+        let segment = &segment[..segment[1..]
+            .find("\"id\":")
+            .map_or(segment.len(), |e| e + 1)];
+        let needle = format!("\"{key}\":");
+        let at = segment
+            .find(&needle)
+            .unwrap_or_else(|| panic!("node {id} must carry a {key} field"));
+        let rest = segment[at + needle.len()..].trim_start();
+        let negative = rest.starts_with('-');
+        let digits: String = rest
+            .trim_start_matches('-')
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        let magnitude: i64 = digits.parse().expect("a numeric field value");
+        if negative { -magnitude } else { magnitude }
+    };
+    for (id, x, y) in [("card-1", 303, 248), ("card-2", 338, 271)] {
+        assert_eq!(
+            (field(id, "x"), field(id, "y")),
+            (x, y),
+            "file card {id} must land at its derived board point: {saved:?}"
+        );
+        assert_eq!(
+            (field(id, "width"), field(id, "height")),
+            (150, 70),
+            "file card {id} takes the default frame: {saved:?}"
+        );
+    }
+    assert_eq!(
+        saved.matches("\"file\": \"Welcome.md\"").count()
+            + saved.matches("\"file\":\"Welcome.md\"").count(),
+        2,
+        "both cards point at Welcome.md (duplicates allowed): {saved:?}"
     );
 }
 

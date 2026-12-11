@@ -130,8 +130,19 @@ static VIEW_DRAWIO: &[MenuRow] = &[
 static VIEW_CANVAS: &[MenuRow] = &[
     ("menu.canvas", |t, w, c| t.open_canvas_tab(w, c)),
     ("menu.canvas_add", |t, _, c| t.canvas_add_card(c)),
+    // C4 (ticket §11, ruling 9): the split add-file row and the zoom rows from the reserved
+    // catalog keys. Every leaf below the opener joins `menu_leaf_surface`'s canvas guard, and
+    // every handler re-guards with `surface_ready` (the zoom methods already do), so the
+    // palette — which registers these rows as commands from this same table — refuses on any
+    // other surface exactly as the greyed row does. Export PNG stays C6: no row here.
+    ("menu.canvas_add_file", |t, w, c| {
+        t.canvas_add_file_card(w, c)
+    }),
     ("menu.canvas_link", |t, _, c| t.canvas_link(c)),
     ("menu.canvas_delete", |t, _, c| t.canvas_delete_card(c)),
+    ("menu.canvas_zoom_in", |t, _, c| t.canvas_zoom_in(c)),
+    ("menu.canvas_zoom_out", |t, _, c| t.canvas_zoom_out(c)),
+    ("menu.canvas_zoom_fit", |t, _, c| t.canvas_zoom_fit(c)),
     ("menu.canvas_close", |t, w, c| t.canvas_close_tab(w, c)),
 ];
 
@@ -504,9 +515,14 @@ impl RootView {
             | "menu.graph_map"
             | "menu.graph_list"
             | "menu.graph_close" => Some(TabView::Graph),
-            "menu.canvas_add" | "menu.canvas_link" | "menu.canvas_delete" | "menu.canvas_close" => {
-                Some(TabView::Canvas)
-            }
+            "menu.canvas_add"
+            | "menu.canvas_add_file"
+            | "menu.canvas_link"
+            | "menu.canvas_delete"
+            | "menu.canvas_zoom_in"
+            | "menu.canvas_zoom_out"
+            | "menu.canvas_zoom_fit"
+            | "menu.canvas_close" => Some(TabView::Canvas),
             _ => None,
         }
     }
@@ -946,6 +962,13 @@ impl RootView {
             // MENU-2: a flyout sits outside the dropdown's own occlude box, so it needs its own; a
             // click on a row was also reaching the PDF toolbar or the editor behind it.
             .occlude()
+            // D234: an occluding layer logs its presses too (window.rs `note_press`); without
+            // this a submenu-leaf press never acks and the harness resends it onto whatever
+            // surface the leaf opened (measured 2026-12-11: the resend stole the creation
+            // prompt's focus in the canvas menu scenarios).
+            .capture_any_mouse_down(
+                cx.listener(|this, ev: &MouseDownEvent, _, _| this.note_press(ev)),
+            )
             .border_1()
             .border_color(rgb(p.border_strong))
             .bg(rgb(p.surface));
