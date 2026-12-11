@@ -81,7 +81,37 @@ fn remote_name(remote: &str) -> Result<&str, VcsError> {
             "a remote must be a name or URL, not a Git command-line option",
         ));
     }
+    // Any `<helper>::` spelling (`ext::cmd` included) makes git run a transport helper program;
+    // that is command execution accepted as a "remote name", forbidden everywhere else in this
+    // crate. A plain `:` (scp-style) or `://` URL has no `::` and is unaffected.
+    if remote.contains("::") {
+        return Err(offline_refusal(
+            "remote name",
+            "a remote name may not use Git's helper-transport (`::`) spelling",
+        ));
+    }
     Ok(remote)
+}
+
+/// A commit id accepted at the vcs entry points: exactly 40 (SHA-1) or 64 (SHA-256) lowercase
+/// hex, as the `CommitId` contract already promises. Anything else — a short id, `HEAD`, a rev
+/// expression, or a leading-dash option-injection spelling — is refused before it can reach a
+/// rev spec or argv position. The constructor itself is unchanged (internal constructions are
+/// git output and are always full hex).
+fn validated_commit_id(commit: &CommitId) -> Result<&str, VcsError> {
+    let text = commit.0.as_str();
+    let valid = (text.len() == 40 || text.len() == 64)
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if valid {
+        Ok(text)
+    } else {
+        Err(offline_refusal(
+            "commit id",
+            "a commit id must be 40 or 64 lowercase hex characters",
+        ))
+    }
 }
 
 fn sanitize_device(device: &str) -> String {
@@ -1142,15 +1172,24 @@ impl Vcs for Repo {
         }
         // Snapshots a checkpoint was made from.
         let trailers = self.git().run(&["log", "--branches", "--format=%B"])?;
-        let referenced: HashSet<String> = trailers
-            .text()
+        let trailers_text = trailers.text();
+        let referenced: HashSet<String> = trailers_text
             .lines()
             .filter_map(|l| l.strip_prefix("Regolith-Snapshot:"))
             .map(|s| s.trim().to_string())
             .collect();
         // A snapshot that thinning rewrites gets a new commit id but keeps its tree, so a checkpoint's
         // trailer must also find it by tree, or the second thinning would drop what the first kept.
-        let mut referenced_trees: HashSet<String> = HashSet::new();
+        // New checkpoints carry that tree in their own message (`Regolith-Snapshot-Tree:`), which
+        // survives the referenced commit object being pruned — protection *detection* after
+        // pruning, not reachability (a trailer cannot keep objects alive for `git gc`). Older
+        // checkpoints have only the commit trailer, resolved below for as long as it resolves.
+        let mut referenced_trees: HashSet<String> = trailers_text
+            .lines()
+            .filter_map(|l| l.strip_prefix("Regolith-Snapshot-Tree:"))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
         for id in &referenced {
             let spec = format!("{id}^{{tree}}");
             if let Ok(out) = self.git().run(&["rev-parse", "--verify", "--quiet", &spec]) {
@@ -1370,13 +1409,27 @@ impl Vcs for Repo {
                 }
             }
         };
-        let body = format!("{subject}\n\nRegolith-Snapshot: {snapshot_id}\n");
+        let body = format!(
+            "{subject}\n\nRegolith-Snapshot: {snapshot_id}\nRegolith-Snapshot-Tree: {tree}\n"
+        );
         let env = if self.user_ident_missing() {
             self.ident_env()
         } else {
             Vec::new()
         };
         let commit = self.commit_tree(&tree, head.as_deref(), &body, &env)?;
+        // The guard the session checks (against cached info) belongs here too, against fresh
+        // state: an external `git checkout <oid>` after open leaves `info()` stale, and
+        // `update-ref HEAD` at the same oid would happily advance a detached HEAD and leave
+        // the branch behind. Refreshing immediately before the update shrinks that window to
+        // the update itself. An unborn HEAD (no branch, no head) is valid and still proceeds;
+        // the compare-and-swap below still expects the `head` read at the start.
+        self.refresh_info()?;
+        if self.info.branch.is_none() && self.info.head.is_some() {
+            return Err(VcsError::Git(
+                "HEAD is detached; there is no branch to checkpoint onto".to_string(),
+            ));
+        }
         self.update_ref("HEAD", &commit, head.as_deref())?;
         // Bring the index in line with what was committed; the working tree is not touched. A
         // whole-tree version uses `read-tree`, which also works with an unborn HEAD where
@@ -1531,6 +1584,7 @@ impl Vcs for Repo {
     }
 
     fn file_at(&self, commit: &CommitId, path: &VaultPath) -> Result<Option<Vec<u8>>, VcsError> {
+        validated_commit_id(commit)?;
         if self.rev(&format!("{}^{{commit}}", commit.0))?.is_none() {
             return Err(VcsError::Git(format!("unknown commit {}", commit.0)));
         }
@@ -1551,6 +1605,10 @@ impl Vcs for Repo {
         from: Option<&CommitId>,
         to: &CommitId,
     ) -> Result<Vec<VaultPath>, VcsError> {
+        if let Some(from) = from {
+            validated_commit_id(from)?;
+        }
+        validated_commit_id(to)?;
         // `--root` compares a root commit with the empty tree, so the oldest version still lists
         // what it added. A pair is the ordinary case and never includes the commit id line.
         let out = match from {
@@ -1589,6 +1647,8 @@ impl Vcs for Repo {
         commit: &CommitId,
         path: &VaultPath,
     ) -> Result<Vec<u8>, VcsError> {
+        // Refused before the restore snapshot, so an invalid id has no side effects at all.
+        validated_commit_id(commit)?;
         self.snapshot(&SnapshotRequest {
             trigger: SnapshotTrigger::BeforeBulk("restore".to_string()),
             changed_paths: None,
@@ -1647,9 +1707,14 @@ impl Vcs for Repo {
                                 return Err(failure(&out, "merge"));
                             }
                             // Keep our version in the working tree: no conflict markers in a note.
+                            // A failed checkout must surface as an error, never as a clean merge
+                            // report: the conflict paths stay queryable via `conflicts()`.
                             for p in &conflicts {
                                 let rp = self.repo_path(p);
-                                let _ = self.git().run(&["checkout", "--ours", "--", &rp])?;
+                                let out = self.git().run(&["checkout", "--ours", "--", &rp])?;
+                                if !out.ok {
+                                    return Err(failure(&out, "checkout --ours"));
+                                }
                             }
                             report.integration = Integration::Merge;
                             report.conflicts = conflicts;
@@ -1662,7 +1727,13 @@ impl Vcs for Repo {
                         let out = self.git().run(&["rebase", "-q", up])?;
                         if !out.ok {
                             let conflicts = self.conflict_paths()?;
-                            let _ = self.git().run(&["rebase", "--abort"])?;
+                            // An abort that did not happen leaves the rebase in progress, so it
+                            // surfaces as an error rather than a diverged report (as above, the
+                            // state and its conflicts stay queryable afterwards).
+                            let aborted = self.git().run(&["rebase", "--abort"])?;
+                            if !aborted.ok {
+                                return Err(failure(&aborted, "rebase --abort"));
+                            }
                             report.diverged = true;
                             report.conflicts = conflicts;
                             self.refresh_info()?;

@@ -1462,12 +1462,14 @@ impl RootView {
             });
         }
         // D268 §9: thinning once per session, on the first tick rather than at vault open, so the
-        // first frame is not delayed. It is itself limited to once a day per vault on disk.
+        // first frame is not delayed. It is itself limited to once a day per vault on disk. The
+        // reading is epoch ms, not the timers' monotonic `now_ms()`: the session stores and
+        // compares it as Unix seconds (see `epoch_ms` in `window/state.rs`).
         if !self.history_maintained {
             self.history_maintained = true;
             let started = Instant::now();
             self.with_session(|s| {
-                let _ = s.run_history_maintenance(now_ms());
+                let _ = s.run_history_maintenance(epoch_ms());
             });
             let elapsed = started.elapsed();
             if elapsed >= Duration::from_millis(50) {
@@ -7636,7 +7638,7 @@ fn handle_vault_launch(
             }
         }
     }
-    let outcome = ws.borrow_mut().handle_launch(&request);
+    let outcome = ws.borrow_mut().handle_launch(&request, &history_options());
     match outcome {
         Ok(o) if o.focused_existing => {
             let handle = windows.borrow().get(&o.window).copied();

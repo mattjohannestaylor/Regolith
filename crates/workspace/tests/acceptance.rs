@@ -338,25 +338,31 @@ fn req_win_4_handle_launch_focuses_or_opens_a_window_without_a_second_session() 
     let canonical = std::fs::canonicalize(dir.path()).expect("canonical path");
     let first = open(&mut e, &dir);
     let focus =
-        e.ws.handle_launch(&LaunchRequest {
-            vault: Some(canonical.clone()),
-            new_window: false,
-            note: None,
-            loose: false,
-            files: Vec::new(),
-        })
+        e.ws.handle_launch(
+            &LaunchRequest {
+                vault: Some(canonical.clone()),
+                new_window: false,
+                note: None,
+                loose: false,
+                files: Vec::new(),
+            },
+            &HistoryOptions::default(),
+        )
         .expect("launch");
     assert!(focus.focused_existing && !focus.created_session);
     assert_eq!((focus.session, focus.window), (first.session, first.window));
     assert_eq!(e.ws.stats().windows, 1);
     let another =
-        e.ws.handle_launch(&LaunchRequest {
-            vault: Some(canonical),
-            new_window: true,
-            note: None,
-            loose: false,
-            files: Vec::new(),
-        })
+        e.ws.handle_launch(
+            &LaunchRequest {
+                vault: Some(canonical),
+                new_window: true,
+                note: None,
+                loose: false,
+                files: Vec::new(),
+            },
+            &HistoryOptions::default(),
+        )
         .expect("launch");
     assert!(!another.focused_existing && !another.created_session);
     assert_eq!(another.session, first.session);
@@ -374,16 +380,127 @@ fn req_win_4_a_launch_for_a_closed_vault_opens_it() {
     let dir = vault_with(&[("a.md", "alpha\n")]);
     let canonical = std::fs::canonicalize(dir.path()).expect("canonical path");
     let out =
-        e.ws.handle_launch(&LaunchRequest {
-            vault: Some(canonical),
-            new_window: false,
-            note: None,
-            loose: false,
-            files: Vec::new(),
-        })
+        e.ws.handle_launch(
+            &LaunchRequest {
+                vault: Some(canonical),
+                new_window: false,
+                note: None,
+                loose: false,
+                files: Vec::new(),
+            },
+            &HistoryOptions::default(),
+        )
         .expect("launch");
     assert!(out.created_session && !out.focused_existing);
     assert_eq!(e.ws.stats().sessions, 1);
+}
+
+#[test]
+fn req_win_4_a_second_launch_creates_a_session_with_the_global_history_preferences() {
+    let mut e = env();
+    let dir = git_vault(&[("a.md", "alpha\n")]);
+    let canonical = std::fs::canonicalize(dir.path()).expect("canonical path");
+    // The global preference is "Don't use git": compiled-in defaults (enabled, Create) would
+    // adopt this vault's repository, so a session created by the launch must not.
+    let refused = HistoryOptions {
+        repository: RepositoryChoice::None,
+        ..HistoryOptions::default()
+    };
+    let out =
+        e.ws.handle_launch(
+            &LaunchRequest {
+                vault: Some(canonical),
+                new_window: false,
+                note: None,
+                loose: false,
+                files: Vec::new(),
+            },
+            &refused,
+        )
+        .expect("launch");
+    assert!(out.created_session && !out.focused_existing);
+    let s = sess(&mut *e.ws, out.session);
+    assert!(!s.has_vcs(), "a refused repository is not adopted");
+    assert_eq!(
+        s.history_state(),
+        regolith_markdown_workspace::HistoryState::Off
+    );
+    let refusal = s.pin_version(None).expect_err("no service can pin");
+    assert!(
+        format!("{refusal:?}").contains("Version history is not running for this vault"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn req_win_4_a_second_launch_applies_the_global_history_preferences_to_an_existing_session() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n")]);
+    let canonical = std::fs::canonicalize(dir.path()).expect("canonical path");
+    // Defaults open the bare vault with history on but no repository yet: it would ask.
+    let first = open(&mut e, &dir);
+    {
+        let s = sess(&mut *e.ws, first.session);
+        assert_eq!(
+            s.history_state(),
+            regolith_markdown_workspace::HistoryState::NeedsAsk
+        );
+    }
+    // Focusing the existing window applies the global "off" preference to its session.
+    let off = HistoryOptions {
+        enabled: false,
+        ..HistoryOptions::default()
+    };
+    let focus =
+        e.ws.handle_launch(
+            &LaunchRequest {
+                vault: Some(canonical.clone()),
+                new_window: false,
+                note: None,
+                loose: false,
+                files: Vec::new(),
+            },
+            &off,
+        )
+        .expect("launch");
+    assert!(focus.focused_existing && !focus.created_session);
+    {
+        let s = sess(&mut *e.ws, first.session);
+        assert_eq!(
+            s.history_state(),
+            regolith_markdown_workspace::HistoryState::Off
+        );
+        let refusal = s.pin_version(None).expect_err("history is off");
+        assert!(
+            format!("{refusal:?}").contains("Version history is off for this vault"),
+            "{refusal:?}"
+        );
+    }
+    // A new window on the same session applies the preferences the other way: the global
+    // "on / Create here" turns history on (the Settings-handler semantics).
+    let another =
+        e.ws.handle_launch(
+            &LaunchRequest {
+                vault: Some(canonical),
+                new_window: true,
+                note: None,
+                loose: false,
+                files: Vec::new(),
+            },
+            &HistoryOptions::default(),
+        )
+        .expect("launch");
+    assert!(!another.focused_existing && !another.created_session);
+    assert_eq!(e.ws.stats().windows, 2);
+    let s = sess(&mut *e.ws, first.session);
+    assert_eq!(
+        s.history_state(),
+        regolith_markdown_workspace::HistoryState::On
+    );
+    assert!(
+        s.has_vcs(),
+        "the repository was created under the new window"
+    );
 }
 
 #[test]
@@ -394,13 +511,16 @@ fn req_win_12_a_loose_file_creates_no_session_and_no_folder() {
     let before_digest = tree_digest(dir.path()).expect("digest");
     let before_sessions = e.ws.sessions().len();
     let before_recent = e.ws.recent_vaults().len();
-    let refused = e.ws.handle_launch(&LaunchRequest {
-        vault: None,
-        new_window: false,
-        note: None,
-        loose: true,
-        files: vec![loose],
-    });
+    let refused = e.ws.handle_launch(
+        &LaunchRequest {
+            vault: None,
+            new_window: false,
+            note: None,
+            loose: true,
+            files: vec![loose],
+        },
+        &HistoryOptions::default(),
+    );
     assert!(
         matches!(refused, Err(WorkspaceError::InvalidSetting(_))),
         "a loose file must be refused by the workspace: {refused:?}"
@@ -1756,13 +1876,16 @@ fn req_vault_recent_1_every_open_path_touches_recent() {
         canonical(&b),
         "open_vault_in_window touches recent"
     );
-    e.ws.handle_launch(&LaunchRequest {
-        vault: Some(canonical(&c)),
-        new_window: false,
-        note: None,
-        loose: false,
-        files: Vec::new(),
-    })
+    e.ws.handle_launch(
+        &LaunchRequest {
+            vault: Some(canonical(&c)),
+            new_window: false,
+            note: None,
+            loose: false,
+            files: Vec::new(),
+        },
+        &HistoryOptions::default(),
+    )
     .expect("a launch request");
     assert_eq!(
         e.ws.recent_vaults()[0],
@@ -2711,6 +2834,90 @@ fn req_git_5_a_version_skips_staged_work_and_an_unchanged_tree() {
     assert_eq!(git(dir.path(), &["rev-parse", "HEAD"]), made.0);
 }
 
+/// D4: a pin refused for staged work names the staged cause, not the note — while the notice
+/// the timer paths rely on is still emitted exactly as before.
+#[test]
+fn req_git_5_pin_reports_the_staged_cause_instead_of_blaming_the_note() {
+    let mut e = env();
+    let dir = git_vault(&[("a.md", "one\n"), ("b.md", "two\n")]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    dir.write("a.md", b"staged\n").expect("write");
+    git(dir.path(), &["add", "a.md"]);
+    dir.write("b.md", b"edited\n").expect("write");
+
+    let refusal = s.pin_version(None).expect_err("the index is not clean");
+    let text = format!("{refusal:?}");
+    assert!(
+        text.contains("staged"),
+        "the refusal names the cause: {text}"
+    );
+    assert!(
+        !text.contains("no change since the last version"),
+        "the refusal must not blame the note: {text}"
+    );
+    assert!(
+        events(&*s).iter().any(
+            |event| matches!(event, SessionEvent::HistoryNotice(text) if text.contains("staged"))
+        ),
+        "the existing notice still stands"
+    );
+}
+
+/// D4: turning history on over a repository whose first version is refused (here: staged
+/// work in the adopted repository) does not announce "Version history is on." over the
+/// refusal notice in the same batch. History itself is on; the first version is not made.
+#[test]
+fn req_git_1_enabling_history_does_not_mask_a_refused_first_version() {
+    let mut e = env();
+    let dir = git_vault(&[("a.md", "one\n")]);
+    let head = git(dir.path(), &["rev-parse", "HEAD"]);
+    let options = SessionOptions {
+        history: HistoryOptions {
+            enabled: false,
+            ..HistoryOptions::default()
+        },
+        ..SessionOptions::default()
+    };
+    let w =
+        e.ws.open_vault(dir.path(), &options)
+            .expect("open with history off");
+    dir.write("a.md", b"staged\n").expect("write");
+    git(dir.path(), &["add", "a.md"]);
+    let s = sess(&mut *e.ws, w.session);
+    assert!(!s.has_vcs(), "history off: no service yet");
+
+    s.enable_history().expect("history itself turns on");
+    assert!(s.has_vcs(), "the adopted repository is in use");
+    assert_eq!(
+        s.history_state(),
+        regolith_markdown_workspace::HistoryState::On
+    );
+    assert_eq!(
+        git(dir.path(), &["rev-parse", "HEAD"]),
+        head,
+        "the refused first version made no commit"
+    );
+    let all_events = events(&*s);
+    let notices: Vec<String> = all_events
+        .iter()
+        .filter_map(|event| match event {
+            SessionEvent::HistoryNotice(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        notices.iter().any(|text| text.contains("staged")),
+        "the refusal notice stands: {notices:?}"
+    );
+    assert!(
+        !notices
+            .iter()
+            .any(|text| text.as_str() == "Version history is on."),
+        "no success announcement masks the refusal: {notices:?}"
+    );
+}
+
 // ---- a save takes a version with it --------------------------------------------------------------
 
 /// A manual save plus `sync_history(true)` leaves one version, and that version holds the file the
@@ -3286,6 +3493,64 @@ fn req_daily_3_a_new_daily_note_is_prefilled_from_the_template() {
     assert!(
         dir.read("Daily/2026-10-15.md").is_err(),
         "and nothing is written for it (REQ-DAILY-3)"
+    );
+}
+
+/// D9-unsaved-new: a dated note buffer created from its template, whose path another
+/// device/app creates before the first edit, goes through the ordinary merge flow against
+/// the template base instead of a hard already-exists error stranding the buffer. The two
+/// sides edit different regions here, so the three-way merge is clean and the save lands.
+#[test]
+fn req_daily_3_an_external_creation_of_a_new_daily_note_merges_instead_of_stranding_the_buffer() {
+    let mut e = env();
+    let dir = vault_with(&[("Templates/daily.md", "# {{title}}\nYear {{date:YYYY}}\n")]);
+    let options = SessionOptions {
+        daily: DailySettings {
+            folder: "Daily".to_string(),
+            format: "YYYY-MM-DD".to_string(),
+        },
+        daily_template: Some(vp("Templates/daily.md")),
+        ..SessionOptions::default()
+    };
+    let w = open_with(&mut e, &dir, &options);
+    let note = sess(&mut *e.ws, w.session)
+        .open_daily_note(w.window, None)
+        .expect("open");
+    assert_eq!(note.path, vp("Daily/2026-10-15.md"));
+    // Another device creates today's note from the same template, plus its own line.
+    dir.write(
+        "Daily/2026-10-15.md",
+        b"# 2026-10-15\nYear 2026\n- from another device\n",
+    )
+    .expect("external creation");
+
+    // The user edits their own buffer at the top; the first edit saves, through the merge.
+    let s = sess(&mut *e.ws, w.session);
+    insert(s, note.view, 0, "- mine\n");
+    let merged = "- mine\n# 2026-10-15\nYear 2026\n- from another device\n";
+    assert_eq!(
+        dir.read("Daily/2026-10-15.md").expect("the merged file"),
+        merged.as_bytes(),
+        "both sides survive the clean merge"
+    );
+    assert_eq!(
+        text_of(&*s, note.view),
+        merged,
+        "the buffer shows the merge"
+    );
+    let info = s.document(note.doc).expect("doc");
+    assert!(!info.unsaved_new, "the note is saved now, not stranded new");
+    assert!(!info.dirty);
+    assert!(
+        s.conflict(note.doc).is_none(),
+        "a clean merge is no conflict"
+    );
+    assert!(
+        events(&*s).iter().any(|event| matches!(
+            event,
+            SessionEvent::DocumentMerged(doc) if *doc == note.doc
+        )),
+        "the merge is announced like an ordinary one"
     );
 }
 
@@ -3888,13 +4153,16 @@ fn req_off_1_workspace_refuses_non_local_roots_on_every_open_path() {
         Err(WorkspaceError::InvalidSetting(_)) => {}
         other => panic!("open_vault_in_window must refuse a network root: {other:?}"),
     }
-    match e.ws.handle_launch(&LaunchRequest {
-        vault: Some(bad.to_path_buf()),
-        new_window: false,
-        note: None,
-        loose: false,
-        files: Vec::new(),
-    }) {
+    match e.ws.handle_launch(
+        &LaunchRequest {
+            vault: Some(bad.to_path_buf()),
+            new_window: false,
+            note: None,
+            loose: false,
+            files: Vec::new(),
+        },
+        &HistoryOptions::default(),
+    ) {
         Err(WorkspaceError::InvalidSetting(_)) => {}
         other => panic!("handle_launch must refuse a network root: {other:?}"),
     }
@@ -3946,13 +4214,16 @@ fn req_off_1_launch_without_a_root_refuses_a_non_local_recent_vault() {
         device: "test".to_string(),
     };
     let mut ws = new_workspace(options).expect("workspace");
-    match ws.handle_launch(&LaunchRequest {
-        vault: None,
-        new_window: false,
-        note: None,
-        loose: false,
-        files: Vec::new(),
-    }) {
+    match ws.handle_launch(
+        &LaunchRequest {
+            vault: None,
+            new_window: false,
+            note: None,
+            loose: false,
+            files: Vec::new(),
+        },
+        &HistoryOptions::default(),
+    ) {
         Err(WorkspaceError::InvalidSetting(_)) => {}
         other => panic!("a non-local recent root must be refused: {other:?}"),
     }

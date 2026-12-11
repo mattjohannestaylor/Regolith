@@ -340,8 +340,15 @@ pub trait Workspace {
     ) -> Result<ViewId, WorkspaceError>;
 
     /// Handle a request from a second launch (REQ-WIN-4): open the vault if needed, then focus its
-    /// window or open one.
-    fn handle_launch(&mut self, request: &LaunchRequest) -> Result<LaunchOutcome, WorkspaceError>;
+    /// window or open one. `history` is the caller's global Version history preference (settings):
+    /// a session created here is opened with it rather than with compiled-in defaults, and an
+    /// existing session has it applied, so a second launch can never enable git against an
+    /// explicit "off" or "Don't use git" choice.
+    fn handle_launch(
+        &mut self,
+        request: &LaunchRequest,
+        history: &HistoryOptions,
+    ) -> Result<LaunchOutcome, WorkspaceError>;
 
     /// The open sessions.
     fn sessions(&self) -> Vec<SessionId>;
@@ -624,6 +631,9 @@ pub trait Session {
     fn decline_history(&mut self) -> Result<(), WorkspaceError>;
 
     /// Thin old saves and, when any were dropped, hand the object store to `git gc --auto` (D268).
+    /// `now_ms` is epoch milliseconds (wall clock): it is compared in seconds against the
+    /// persisted last-thinning time and against snapshot commit times, unlike the monotonic
+    /// readings the focus and snapshot timers take.
     fn run_history_maintenance(&mut self, now_ms: u64) -> Result<(), WorkspaceError>;
 
     // -- documents and views --

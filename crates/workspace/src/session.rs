@@ -26,10 +26,6 @@ use crate::merge::merge;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
-/// D268 §9: the only compaction invocation Regolith makes. `--auto` respects git's thresholds and
-/// its default two-week grace; `--prune=now` must never be added.
-const GC_ARGS: [&str; 3] = ["gc", "--auto", "--quiet"];
-
 fn next_id() -> u64 {
     NEXT_ID.fetch_add(1, Ordering::Relaxed)
 }
@@ -144,6 +140,28 @@ struct ViewEntry {
     window: WindowId,
     selections: Vec<Selection>,
     scroll: f32,
+}
+
+/// Why a version attempt made nothing: the distinct causes `make_version` used to collapse into
+/// `Ok(None)`. Idle and save-synced versions keep the quiet `Ok(None)`-plus-notice treatment;
+/// a user-requested pin and the first version at enable-time use the cause instead (D4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VersionSkipped {
+    /// No git service to write to (history off, refused, or no repository).
+    NoService,
+    /// Work staged outside the application (notice already emitted).
+    StagedIndex,
+    /// HEAD detached with commits (notice already emitted).
+    DetachedHead,
+    /// A git merge has unresolved conflicts (notice already emitted).
+    MergeConflicts,
+    /// Nothing new to commit: the ordinary quiet case, with no notice.
+    NothingNew,
+}
+
+enum VersionAttempt {
+    Made(CommitId),
+    Skipped(VersionSkipped),
 }
 
 pub(crate) struct SessionImpl {
@@ -681,16 +699,26 @@ impl SessionImpl {
             return Ok(SaveResult::Unchanged);
         }
         let expected = if unsaved_new { None } else { expected };
-        match self
-            .vault
-            .save(&path, &bytes, expected.as_ref())
-            .map_err(WorkspaceError::Vault)?
-        {
-            SaveOutcome::Saved(fp) => {
+        match self.vault.save(&path, &bytes, expected.as_ref()) {
+            Ok(SaveOutcome::Saved(fp)) => {
                 self.finish_save(id, fp);
                 Ok(SaveResult::Saved)
             }
-            SaveOutcome::Conflict { on_disk } => self.merge_and_save(id, &path, on_disk),
+            Ok(SaveOutcome::Conflict { on_disk }) => self.merge_and_save(id, &path, on_disk),
+            // An unsaved-new buffer (a dated note filled from its template) whose path another
+            // device or app has since created: not a hard error stranding the edits, but the
+            // ordinary conflict flow against the template base — a clean three-way merge
+            // applies, anything else becomes the conflict view. The file that appeared is read
+            // for its fingerprint, which the merge then saves against.
+            Err(VaultError::AlreadyExists(existing)) if unsaved_new && existing == path => {
+                let on_disk = self
+                    .vault
+                    .read(&path)
+                    .map_err(WorkspaceError::Vault)?
+                    .fingerprint;
+                self.merge_and_save(id, &path, on_disk)
+            }
+            Err(error) => Err(WorkspaceError::Vault(error)),
         }
     }
 
@@ -875,6 +903,19 @@ impl SessionImpl {
         trigger: VersionTrigger,
         message: Option<&str>,
     ) -> Result<Option<CommitId>, WorkspaceError> {
+        // The timer and save-sync callers keep the historical shape: a skipped attempt is
+        // `None`, and the refusals that matter to the user already became notices inside.
+        match self.make_version_detailed(trigger, message)? {
+            VersionAttempt::Made(commit) => Ok(Some(commit)),
+            VersionAttempt::Skipped(_) => Ok(None),
+        }
+    }
+
+    fn make_version_detailed(
+        &mut self,
+        trigger: VersionTrigger,
+        message: Option<&str>,
+    ) -> Result<VersionAttempt, WorkspaceError> {
         // Application state must never enter the user's version history, including in a repository
         // the user already had. Exclusion is best-effort, as everywhere else.
         let _ = self.ensure_excluded(&[
@@ -889,7 +930,7 @@ impl SessionImpl {
             VcsError,
         > = {
             let Some(vcs) = self.vcs.as_mut() else {
-                return Ok(None);
+                return Ok(VersionAttempt::Skipped(VersionSkipped::NoService));
             };
             (|| {
                 let clean = vcs.index_is_clean()?;
@@ -918,14 +959,14 @@ impl SessionImpl {
                      them and the next version will include the notes."
                     .to_string(),
             ));
-            return Ok(None);
+            return Ok(VersionAttempt::Skipped(VersionSkipped::StagedIndex));
         }
         if detached {
             self.emit(SessionEvent::HistoryNotice(
                 "A version was skipped: git HEAD is detached. Check out a branch to keep a version."
                     .to_string(),
             ));
-            return Ok(None);
+            return Ok(VersionAttempt::Skipped(VersionSkipped::DetachedHead));
         }
         let status = status.unwrap_or_default();
         if status
@@ -935,20 +976,24 @@ impl SessionImpl {
             self.emit(SessionEvent::HistoryNotice(
                 "A version was skipped: a git merge has unresolved conflicts.".to_string(),
             ));
-            return Ok(None);
+            return Ok(VersionAttempt::Skipped(VersionSkipped::MergeConflicts));
         }
         if status.is_empty() {
-            return Ok(None);
+            return Ok(VersionAttempt::Skipped(VersionSkipped::NothingNew));
         }
         let changed = status.len();
         let made = match self.vcs.as_mut() {
             Some(vcs) => vcs.checkpoint(message, None),
-            None => return Ok(None),
+            None => {
+                return Ok(VersionAttempt::Skipped(VersionSkipped::NoService));
+            }
         };
         let commit = match made {
             Ok(commit) => commit,
             // The tree can become empty between the status and the commit; that is a quiet skip.
-            Err(VcsError::Git(reason)) if reason == "nothing to commit" => return Ok(None),
+            Err(VcsError::Git(reason)) if reason == "nothing to commit" => {
+                return Ok(VersionAttempt::Skipped(VersionSkipped::NothingNew));
+            }
             Err(error) => return Err(self.vcs_error(error)),
         };
         // `checkpoint` took a save of the whole tree, so nothing is pending any more and the timers
@@ -958,7 +1003,7 @@ impl SessionImpl {
         self.version_since = None;
         self.version_acked = self.change_serial;
         self.emit(SessionEvent::VersionCreated { trigger, changed });
-        Ok(Some(commit))
+        Ok(VersionAttempt::Made(commit))
     }
 }
 
@@ -1067,27 +1112,49 @@ impl Session for SessionImpl {
     }
 
     fn pin_version(&mut self, message: Option<&str>) -> Result<CommitId, WorkspaceError> {
-        // D269: `make_version` returns `None` both when the tree already equals HEAD and when there
-        // is no service to write to. Only the first is "no change since the last version"; a vault
-        // with history off has no last version, so say what is actually wrong instead of blaming
-        // the note. The no-service case is checked before the commit for that reason.
-        if self.vcs.is_none() {
-            let text = if self.options.history.enabled {
-                // Enabled but there is no repository: the ask is unanswered, the user declined, or
-                // the repository could not be opened. The History pane names which (D186).
-                "Version history is not running for this vault, so there is no version to pin. \
-                 The History pane explains why."
-            } else {
-                "Version history is off for this vault, so there is no version to pin. Turn it on \
-                 in Settings, under Version history."
-            };
-            return Err(WorkspaceError::Vcs(VcsError::Git(text.to_string())));
-        }
-        match self.make_version(VersionTrigger::Pinned, message)? {
-            Some(id) => Ok(id),
-            None => Err(WorkspaceError::Vcs(VcsError::Git(
-                "there is nothing to pin: no change since the last version".to_string(),
-            ))),
+        // D269 + D4: report the true cause of a skipped version instead of mapping every skip
+        // to "no change since the last version" (false for staged, detached and conflicted
+        // vaults, and for a vault with no service at all). The notices `make_version` already
+        // emitted still stand for the timer paths; here the refusal itself is the error.
+        match self.make_version_detailed(VersionTrigger::Pinned, message)? {
+            VersionAttempt::Made(id) => Ok(id),
+            VersionAttempt::Skipped(VersionSkipped::NoService) => {
+                let text = if self.options.history.enabled {
+                    // Enabled but there is no repository: the ask is unanswered, the user
+                    // declined, or the repository could not be opened. The History pane names
+                    // which (D186).
+                    "Version history is not running for this vault, so there is no version to pin. \
+                     The History pane explains why."
+                } else {
+                    "Version history is off for this vault, so there is no version to pin. Turn it \
+                     on in Settings, under Version history."
+                };
+                Err(WorkspaceError::Vcs(VcsError::Git(text.to_string())))
+            }
+            VersionAttempt::Skipped(VersionSkipped::StagedIndex) => {
+                Err(WorkspaceError::Vcs(VcsError::Git(
+                    "there is nothing to pin: this vault has changes staged in git. Commit or \
+                     unstage them and the next version will include the notes."
+                        .to_string(),
+                )))
+            }
+            VersionAttempt::Skipped(VersionSkipped::DetachedHead) => {
+                Err(WorkspaceError::Vcs(VcsError::Git(
+                    "there is nothing to pin: git HEAD is detached. Check out a branch to keep a \
+                     version."
+                        .to_string(),
+                )))
+            }
+            VersionAttempt::Skipped(VersionSkipped::MergeConflicts) => {
+                Err(WorkspaceError::Vcs(VcsError::Git(
+                    "there is nothing to pin: a git merge has unresolved conflicts.".to_string(),
+                )))
+            }
+            VersionAttempt::Skipped(VersionSkipped::NothingNew) => {
+                Err(WorkspaceError::Vcs(VcsError::Git(
+                    "there is nothing to pin: no change since the last version".to_string(),
+                )))
+            }
         }
     }
 
@@ -1150,6 +1217,7 @@ impl Session for SessionImpl {
             ));
             return Ok(());
         }
+        let mut first_version_refused = false;
         if self.vcs.is_none() {
             match regolith_markdown_vcs::init(&self.root, &self.vcs_options) {
                 Ok(vcs) => {
@@ -1171,10 +1239,24 @@ impl Session for SessionImpl {
                 "**/.regolith/history.toml",
             ]);
             // One version so the branch exists and the vault's files are tracked from the start.
-            if let Err(e) =
-                self.make_version(VersionTrigger::Pinned, Some("Version — vault created"))
+            // A refusal here (staged, detached, or conflicted — or the existing repository the
+            // init adopted is in one of those states) has already been announced as a notice,
+            // and a hard failure was already published as a VCS event by the error path; the
+            // success announcement below must not mask either in the same batch (D4). The
+            // quiet nothing-new case (an empty vault) still announces: history did turn on.
+            // A hard failure is also reported through note_failure (QC-1).
+            match self
+                .make_version_detailed(VersionTrigger::Pinned, Some("Version — vault created"))
             {
-                self.note_failure("initial version", &e);
+                Ok(VersionAttempt::Made(_))
+                | Ok(VersionAttempt::Skipped(VersionSkipped::NothingNew)) => {}
+                Ok(VersionAttempt::Skipped(_)) => {
+                    first_version_refused = true;
+                }
+                Err(error) => {
+                    self.note_failure("initial version", &error);
+                    first_version_refused = true;
+                }
             }
         }
         self.history_asked = true;
@@ -1182,9 +1264,11 @@ impl Session for SessionImpl {
         if let Err(e) = write_history_flags(&self.root, true, false) {
             self.note_failure("history flags write", &e);
         }
-        self.emit(SessionEvent::HistoryNotice(
-            "Version history is on.".to_string(),
-        ));
+        if !first_version_refused {
+            self.emit(SessionEvent::HistoryNotice(
+                "Version history is on.".to_string(),
+            ));
+        }
         Ok(())
     }
 
@@ -1251,32 +1335,17 @@ impl Session for SessionImpl {
             match binary {
                 Some(binary) => {
                     let gc_started = std::time::Instant::now();
-                    // Fenced like the vcs runner, as a subset of its fence (D294): no
+                    // Fenced by the vcs runner itself (N6): `maintenance_gc_command` builds
+                    // this spawn through the runner construction, so the inherited-environment
+                    // fence (every named `GIT_*` removal plus the dynamic `GIT_TRACE2*` sweep)
+                    // and the hooks/protocol `-c` settings have their one source in `vcs`. No
                     // repository hooks (a `pre-auto-gc` hook is code from the vault's
-                    // `.git/hooks`) and no inherited environment can redirect this gc
-                    // to another repository. Widening to the runner's full fence list
-                    // is an open follow-up (see PROGRESS.md).
-                    let hooks_path = if cfg!(windows) { "NUL" } else { "/dev/null" };
-                    let spawned = std::process::Command::new(binary)
-                        .arg("-c")
-                        .arg(format!("core.hooksPath={hooks_path}"))
-                        .args(GC_ARGS)
-                        .env_remove("GIT_DIR")
-                        .env_remove("GIT_WORK_TREE")
-                        .env_remove("GIT_COMMON_DIR")
-                        .env_remove("GIT_INDEX_FILE")
-                        .env_remove("GIT_OBJECT_DIRECTORY")
-                        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
-                        .env_remove("GIT_NAMESPACE")
-                        .env_remove("GIT_PREFIX")
-                        .env_remove("GIT_CONFIG")
-                        .env_remove("GIT_CONFIG_PARAMETERS")
-                        .env_remove("GIT_CONFIG_COUNT")
-                        .current_dir(&self.root)
-                        .stdin(std::process::Stdio::null())
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .spawn();
+                    // `.git/hooks`) and no inherited environment can redirect this gc to
+                    // another repository.
+                    let spawned =
+                        regolith_markdown_vcs::maintenance_gc_command(&binary, &self.root)
+                            .map_err(|error| format!("{error:?}"))
+                            .and_then(|mut cmd| cmd.spawn().map_err(|e| e.to_string()));
                     let ms = gc_started.elapsed().as_millis() as u64;
                     match spawned {
                         Ok(mut child) => {
@@ -1287,7 +1356,7 @@ impl Session for SessionImpl {
                             });
                             (true, ms, None)
                         }
-                        Err(error) => (false, ms, Some(error.to_string())),
+                        Err(error) => (false, ms, Some(error)),
                     }
                 }
                 None => (false, 0, Some("the git binary is missing".to_string())),
@@ -2447,9 +2516,28 @@ mod tests {
     }
 
     /// D268 §9: compaction uses git's own thresholds and grace, never an immediate prune.
+    /// The command is built by `vcs` (N6), so this pins the actual spawn's arguments rather
+    /// than a local copy of them.
     #[test]
     fn gc_uses_auto_and_never_prunes_now() {
-        assert_eq!(GC_ARGS, ["gc", "--auto", "--quiet"]);
-        assert!(!GC_ARGS.iter().any(|arg| arg.contains("prune")));
+        let cmd = regolith_markdown_vcs::maintenance_gc_command(
+            std::path::Path::new("git"),
+            std::path::Path::new("repo"),
+        )
+        .expect("the maintenance command builds");
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        for expected in ["gc", "--auto", "--quiet"] {
+            assert!(
+                args.iter().any(|arg| arg == expected),
+                "{expected} in {args:?}"
+            );
+        }
+        assert!(
+            !args.iter().any(|arg| arg.contains("prune")),
+            "never an immediate prune: {args:?}"
+        );
     }
 }

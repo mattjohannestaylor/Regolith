@@ -229,6 +229,14 @@ impl<'a> Git<'a> {
     }
 
     fn command(&self, args: &[&str], mode: RunMode) -> Command {
+        self.command_inner(args, mode, false)
+    }
+
+    /// The runner construction, with one deliberate variation: `allow_auto_gc` omits the
+    /// `gc.auto=0` setting, which exists to stop ordinary commands triggering a collection on
+    /// their own. The detached maintenance `gc --auto` is itself that collection, so the
+    /// setting would make it a no-op; every other part of the fence is shared (N6).
+    fn command_inner(&self, args: &[&str], mode: RunMode, allow_auto_gc: bool) -> Command {
         let mut cmd = Command::new(self.binary);
         cmd.current_dir(self.cwd)
             .stdout(Stdio::piped())
@@ -282,7 +290,7 @@ impl<'a> Git<'a> {
         // Command-scope configuration overrides repository, worktree and global configuration. `/dev/null`
         // is Git's documented way to disable every hook; Windows' null device is `NUL`.
         let hooks_path = if cfg!(windows) { "NUL" } else { "/dev/null" };
-        for setting in [
+        let mut settings: Vec<String> = vec![
             format!("core.hooksPath={hooks_path}"),
             "core.fsmonitor=false".to_string(),
             "commit.gpgSign=false".to_string(),
@@ -290,11 +298,16 @@ impl<'a> Git<'a> {
             "log.showSignature=false".to_string(),
             "merge.verifySignatures=false".to_string(),
             "maintenance.auto=false".to_string(),
-            "gc.auto=0".to_string(),
+        ];
+        if !allow_auto_gc {
+            settings.push("gc.auto=0".to_string());
+        }
+        settings.extend([
             "submodule.recurse=false".to_string(),
             "fetch.recurseSubmodules=false".to_string(),
             "push.recurseSubmodules=false".to_string(),
-        ] {
+        ]);
+        for setting in settings {
             cmd.arg("-c").arg(setting);
         }
         match mode {
@@ -518,6 +531,24 @@ pub(crate) fn clone_local(
     )
 }
 
+/// Build the detached maintenance compaction command (`git gc --auto --quiet`, D268 §9) through
+/// the same runner construction as every other local invocation: the inherited-environment
+/// fence (including the dynamic `GIT_TRACE2*` sweep and explicitly zeroed Trace2 targets), the
+/// hooks/signing/submodule `-c` settings, and the local mode's transport bans all come from
+/// [`Git::command_inner`], so there is one fence list to maintain (N6). The only setting not
+/// reused is `gc.auto=0` (see there). `--prune=now` is never added: `--auto` honours git's
+/// thresholds and default grace. The caller spawns the command detached and reaps it.
+pub(crate) fn maintenance_gc_command(binary: &Path, root: &Path) -> Result<Command, VcsError> {
+    ensure_local_path(binary, "Git binary")?;
+    ensure_local_path(root, "repository root")?;
+    let mut cmd =
+        Git::local(binary, root).command_inner(&["gc", "--auto", "--quiet"], RunMode::Local, true);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    Ok(cmd)
+}
+
 /// What to tell a user whose machine has no `git`.
 pub(crate) fn missing_hint() -> String {
     "The git program was not found. Install git (https://git-scm.com/downloads) to sync with a remote; \
@@ -737,6 +768,62 @@ mod tests {
             env(&intentional, "GIT_INDEX_FILE"),
             Some(std::ffi::OsStr::new("snapshot.index")),
             "Regolith's own temporary index is applied after inherited variables are removed"
+        );
+    }
+
+    #[test]
+    fn req_off_1_the_maintenance_gc_command_reuses_the_runner_fence() {
+        let cmd = maintenance_gc_command(Path::new("git"), Path::new("repo"))
+            .expect("the maintenance command builds");
+        for key in [
+            "GIT_DIR",
+            "GIT_EXEC_PATH",
+            "GIT_TRACE_CURL",
+            "GIT_CONFIG_COUNT",
+        ] {
+            assert!(removed(&cmd, key), "inherited {key} must be removed");
+        }
+        assert_eq!(
+            final_env(&cmd, "GIT_TRACE2"),
+            Some(std::ffi::OsStr::new("0")),
+            "Trace2 targets are explicitly disabled, as on every runner command"
+        );
+        assert_eq!(
+            env(&cmd, "GIT_NO_LAZY_FETCH"),
+            Some(std::ffi::OsStr::new("1")),
+            "the local mode's transport bans apply"
+        );
+        assert!(
+            cmd.get_args()
+                .any(|arg| arg == std::ffi::OsStr::new("protocol.allow=never"))
+        );
+        assert!(cmd.get_args().any(|arg| {
+            arg == std::ffi::OsStr::new(if cfg!(windows) {
+                "core.hooksPath=NUL"
+            } else {
+                "core.hooksPath=/dev/null"
+            })
+        }));
+        // The one setting deliberately not reused: gc.auto=0 would make this explicit
+        // `gc --auto` a no-op.
+        assert!(
+            !cmd.get_args()
+                .any(|arg| arg == std::ffi::OsStr::new("gc.auto=0")),
+            "the maintenance gc must be allowed to collect"
+        );
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        for expected in ["gc", "--auto", "--quiet"] {
+            assert!(
+                args.iter().any(|arg| arg == expected),
+                "{expected} in {args:?}"
+            );
+        }
+        assert!(
+            !args.iter().any(|arg| arg.contains("prune")),
+            "never an immediate prune: {args:?}"
         );
     }
 

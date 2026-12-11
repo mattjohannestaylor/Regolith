@@ -387,6 +387,17 @@ pub fn init(vault_root: &Path, options: &VcsOptions) -> Result<Box<dyn Vcs>, Vcs
     crate::repo::init(vault_root, options)
 }
 
+/// Build the detached maintenance compaction command (`git gc --auto --quiet`, D268 §9) fenced
+/// exactly like the local runner (REQ-OFF-1, N6): the same inherited-environment removals and
+/// `-c` settings, from the one list in the runner. The caller spawns it detached (never waited
+/// on for the collection itself) and reaps the child; `--prune=now` is never used.
+pub fn maintenance_gc_command(
+    binary: &Path,
+    root: &Path,
+) -> Result<std::process::Command, VcsError> {
+    crate::git::maintenance_gc_command(binary, root)
+}
+
 /// Clone an existing local repository path into `destination` with the `git` binary. URLs and
 /// scp-style remotes are refused; remote operations are limited to explicit `fetch` and `push`
 /// (REQ-OFF-1, D185).

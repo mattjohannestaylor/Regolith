@@ -240,6 +240,94 @@ fn req_vlt_3_saving_writes_through_a_symlink() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn req_vlt_3_an_intermediate_symlink_cannot_escape_the_vault_for_reads_or_writes() {
+    let (dir, mut vault) = vault_with(&[("a.md", "alpha\n")]);
+    let outside = TempDir::new("outside-vault").expect("temp dir");
+    std::fs::write(outside.path().join("secret.md"), b"outside\n").expect("write outside");
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("linkdir")).expect("symlink");
+    // A planted linked folder: reading through it is refused...
+    assert!(
+        matches!(
+            vault.read(&vp("linkdir/secret.md")),
+            Err(VaultError::InvalidPath(_))
+        ),
+        "a read through an intermediate link out of the vault is refused"
+    );
+    // ...writing a new file through it is refused and creates nothing outside...
+    assert!(
+        matches!(
+            vault.save(&vp("linkdir/new.md"), b"new\n", None),
+            Err(VaultError::InvalidPath(_))
+        ),
+        "a create through an intermediate link out of the vault is refused"
+    );
+    assert!(!outside.path().join("new.md").exists());
+    // ...and overwriting an existing outside file through it is refused too.
+    assert!(
+        matches!(
+            vault.save(&vp("linkdir/secret.md"), b"overwritten\n", None),
+            Err(VaultError::InvalidPath(_))
+        ),
+        "an overwrite through an intermediate link out of the vault is refused"
+    );
+    assert_eq!(
+        std::fs::read(outside.path().join("secret.md")).expect("read outside"),
+        b"outside\n",
+        "the outside file was not touched"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn req_vlt_3_a_final_component_symlink_still_writes_through_to_its_target() {
+    let (dir, mut vault) = vault_with(&[("a.md", "alpha\n")]);
+    let outside = TempDir::new("outside-target").expect("temp dir");
+    std::fs::write(outside.path().join("target.md"), b"old\n").expect("write outside");
+    std::os::unix::fs::symlink(outside.path().join("target.md"), dir.path().join("link.md"))
+        .expect("symlink");
+    // The link is the final component, so the deliberate write-through behaviour stands even
+    // when the target lives outside the vault.
+    let note = vault.read(&vp("link.md")).expect("read through the link");
+    vault
+        .save(&vp("link.md"), b"new\n", Some(&note.fingerprint))
+        .expect("save");
+    assert!(
+        std::fs::symlink_metadata(dir.path().join("link.md"))
+            .expect("metadata")
+            .file_type()
+            .is_symlink(),
+        "the link is still a link"
+    );
+    assert_eq!(
+        std::fs::read(outside.path().join("target.md")).expect("read outside"),
+        b"new\n",
+        "the target was written"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn req_vlt_7_a_rename_into_a_linked_folder_is_refused() {
+    let (dir, mut vault) = vault_with(&[("a.md", "alpha\n")]);
+    let outside = TempDir::new("outside-rename").expect("temp dir");
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("linkdir")).expect("symlink");
+    let plan = vault
+        .plan_rename(&vp("a.md"), &vp("linkdir/moved.md"))
+        .expect("plan");
+    assert!(
+        matches!(vault.apply_rename(&plan), Err(VaultError::InvalidPath(_))),
+        "applying a rename through an intermediate link out of the vault is refused"
+    );
+    assert!(!outside.path().join("moved.md").exists());
+    assert_eq!(
+        dir.read("a.md").expect("read"),
+        b"alpha\n",
+        "the source was not moved"
+    );
+}
+
 // ---- REQ-VLT-4: watching ----------------------------------------------------------------------------
 
 #[test]

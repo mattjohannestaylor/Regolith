@@ -835,6 +835,45 @@ fn req_off_1_remote_names_cannot_inject_git_options() {
 }
 
 #[test]
+fn req_off_1_remote_names_cannot_use_a_helper_transport() {
+    let dir = repo_with(&[("n.md", "base\n")]);
+    let mut v = open(dir.path());
+    let before = visible_state(dir.path());
+    // Any `<helper>::` spelling makes git execute a transport helper program; `ext::` is the
+    // documented case and the fence covers the whole spelling class.
+    for remote in [
+        "ext::cmd-that-must-not-run",
+        "custom-helper::cmd-that-must-not-run",
+    ] {
+        refusal(
+            expect_refusal(
+                v.sync(&SyncOptions {
+                    remote: remote.to_string(),
+                    strategy: SyncStrategy::FastForwardOnly,
+                    push: false,
+                }),
+                "sync with a helper-transport remote",
+            ),
+            "remote",
+        );
+        refusal(
+            expect_refusal(v.push_snapshots(remote), "snapshot push to a helper remote"),
+            "remote",
+        );
+    }
+    assert_eq!(visible_state(dir.path()), before, "refusal changes nothing");
+    // A plain remote name passes the fence and reaches git (which then reports the missing
+    // remote itself, an ordinary Git error rather than the policy refusal).
+    match v.push_snapshots("origin") {
+        Err(VcsError::OfflinePolicyRefusal(_)) => {
+            panic!("a plain remote name must pass the fence")
+        }
+        Err(_) => {}
+        Ok(()) => panic!("pushing to a remote that does not exist must fail in git"),
+    }
+}
+
+#[test]
 fn req_off_1_explicit_snapshot_push_rechecks_the_repository_policy() {
     let dir = repo_with(&[("n.md", "base\n")]);
     let mut v = open(dir.path());

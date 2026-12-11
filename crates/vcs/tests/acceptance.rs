@@ -743,6 +743,107 @@ fn req_git_4_thinning_honours_max_drops() {
     assert_eq!(chain.last().and_then(|s| s.parent.clone()), None);
 }
 
+/// D7: a checkpoint's message carries the snapshot's tree (`Regolith-Snapshot-Tree:`) beside
+/// the snapshot commit trailer, so thinning still recognizes a protected save after the
+/// referenced commit object can no longer be resolved (pruned). The wrapper makes exactly the
+/// thinning lookup (`rev-parse --verify --quiet <id>^{tree}`) fail, as a pruned object would;
+/// every other rev-parse (the checkpoint's own `-q` lookup included) still runs. Without the
+/// tree trailer, the protected save below — whose commit id is not the referenced one, only
+/// its tree matches — would be dropped as an ordinary second save in its daily bucket.
+#[cfg(unix)]
+#[test]
+fn req_git_4_the_snapshot_tree_trailer_protects_after_the_referenced_commit_is_unresolvable() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = repo_with(&[("n.md", "start\n")]);
+    let wrapper_dir = TempDir::new("tree-trailer-wrapper").expect("temp dir");
+    let wrapper = wrapper_dir.path().join("git-wrapper");
+    let real = String::from_utf8(
+        Command::new("sh")
+            .arg("-c")
+            .arg("command -v git")
+            .output()
+            .expect("a shell to find git")
+            .stdout,
+    )
+    .expect("UTF-8 path")
+    .trim()
+    .to_string();
+    let script = format!(
+        "#!/bin/sh\n\
+         REAL='{real}'\n\
+         expect=\n\
+         cmd=\n\
+         quiet=\n\
+         tree=\n\
+         for arg in \"$@\"; do\n\
+           if [ -n \"$expect\" ]; then expect=; continue; fi\n\
+           if [ -z \"$cmd\" ]; then\n\
+             if [ \"$arg\" = \"-c\" ]; then expect=1; else cmd=\"$arg\"; fi\n\
+             continue\n\
+           fi\n\
+           if [ \"$arg\" = \"--quiet\" ]; then quiet=1; fi\n\
+           case \"$arg\" in *'^{{tree}}'*) tree=1;; esac\n\
+         done\n\
+         if [ \"$cmd\" = \"rev-parse\" ] && [ -n \"$quiet\" ] && [ -n \"$tree\" ]; then exit 1; fi\n\
+         exec \"$REAL\" \"$@\"\n",
+    );
+    std::fs::write(&wrapper, script).expect("write the wrapper");
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))
+        .expect("make the wrapper executable");
+    let options = VcsOptions {
+        device: "laptop".to_string(),
+        git_binary: Some(wrapper),
+    };
+    let mut v = match detect(dir.path(), &options) {
+        Ok(Some(v)) => v,
+        Ok(None) => panic!("the folder is a repository"),
+        Err(e) => panic!("detect: {e:?}"),
+    };
+
+    let now: i64 = 1_800_000_000;
+    let day_start = ((now - 45 * 86_400) / 86_400) * 86_400;
+    let mut protected_time = 0;
+    for i in 0..6 {
+        let t = day_start + 12 * 3600 + i * 1800;
+        dir.write("n.md", format!("zone-c {}\n", i + 1).as_bytes())
+            .expect("write");
+        v.snapshot(&request(SnapshotTrigger::Idle, None, Some(t)))
+            .expect("snapshot");
+        if i == 2 {
+            // The checkpoint's own snapshot holds this same tree, and its message records
+            // both trailers; this save is protected by tree, not by commit id.
+            protected_time = t;
+            v.checkpoint(Some("keep this one"), None)
+                .expect("checkpoint");
+        }
+    }
+    let body = git(dir.path(), &["log", "-1", "--format=%B"]);
+    assert!(
+        body.contains("Regolith-Snapshot-Tree: "),
+        "the checkpoint records the snapshot tree: {body}"
+    );
+
+    let report = v
+        .thin_snapshots(now, &RetentionPolicy::default())
+        .expect("thin");
+    assert!(
+        report.dropped > 0,
+        "thinning really dropped unprotected saves"
+    );
+    let chain = v.snapshots().expect("snapshots");
+    let kept_protected = chain
+        .iter()
+        .find(|s| s.time == protected_time)
+        .expect("the snapshot-tree trailer still protects the save");
+    assert_eq!(
+        v.file_at(&kept_protected.commit, &vp("n.md"))
+            .expect("file")
+            .as_deref(),
+        Some(&b"zone-c 3\n"[..])
+    );
+}
+
 // ---- REQ-GIT-5: checkpoints ------------------------------------------------------------------------------------
 
 #[test]
@@ -1472,4 +1573,127 @@ fn req_git_5_a_version_does_not_overwrite_a_moved_branch() {
         "the failed version left the working tree alone"
     );
     assert!(flag.exists(), "the wrapper did move the branch");
+}
+
+/// D3: an external `git checkout <oid>` after open detaches HEAD at the *same* commit the
+/// compare-and-swap expects, so the CAS alone would happily advance the detached HEAD and
+/// leave the branch behind. `checkpoint` refreshes the detached state immediately before
+/// `update_ref` and refuses; the branch and the working tree are left alone.
+#[test]
+fn req_git_5_a_checkpoint_refuses_a_detached_head_at_the_same_commit() {
+    let dir = repo_with(&[("n.md", "base\n")]);
+    let mut v = open(dir.path());
+    let oid = git(dir.path(), &["rev-parse", "HEAD"]);
+    let branch = git(dir.path(), &["rev-parse", "--abbrev-ref", "HEAD"]);
+    assert_eq!(branch, "main");
+    git(dir.path(), &["checkout", "-q", &oid]);
+    assert!(
+        !git_raw(dir.path(), &["symbolic-ref", "-q", "HEAD"])
+            .status
+            .success(),
+        "HEAD really is detached now"
+    );
+    dir.write("n.md", b"next\n").expect("write");
+
+    let result = v.checkpoint(Some("must not land on a detached HEAD"), None);
+    assert!(
+        matches!(result, Err(VcsError::Git(ref message)) if message.contains("detached")),
+        "the detached HEAD must refuse the version: {result:?}"
+    );
+    assert_eq!(
+        git(dir.path(), &["rev-parse", "HEAD"]),
+        oid,
+        "the detached HEAD did not advance"
+    );
+    assert_eq!(
+        git(dir.path(), &["rev-parse", &branch]),
+        oid,
+        "the branch was left where it was, not left behind by a detached commit"
+    );
+    assert_eq!(
+        git(dir.path(), &["status", "--porcelain", "--", "n.md"]),
+        "M n.md",
+        "the failed version left the working tree alone"
+    );
+}
+
+/// D9: commit ids are accepted at `file_at` / `changed_between` / `restore_content` only as
+/// 40 or 64 lowercase hex. Short ids, rev expressions, uppercase, wrong lengths and
+/// leading-dash option spellings are refused before git sees them; a full-length hex id
+/// still works (and an unknown one is still git's "unknown commit", a different refusal).
+#[test]
+fn req_git_6_commit_ids_must_be_full_lowercase_hex_at_the_entry_points() {
+    let dir = repo_with(&[("n.md", "base\n")]);
+    let mut v = open(dir.path());
+    let head = CommitId(git(dir.path(), &["rev-parse", "HEAD"]));
+    assert_eq!(head.0.len(), 40);
+
+    for bad in [
+        "ab".to_string(),
+        "HEAD".to_string(),
+        head.0[..39].to_string(),
+        format!("{}0", head.0),
+        "A".repeat(40),
+        format!("-{}", &head.0[..39]),
+        "--help".to_string(),
+        format!("{}:n.md", head.0),
+    ] {
+        let bad_id = CommitId(bad.clone());
+        assert!(
+            matches!(
+                v.file_at(&bad_id, &vp("n.md")),
+                Err(VcsError::OfflinePolicyRefusal(_))
+            ),
+            "file_at must refuse {bad:?}"
+        );
+        assert!(
+            matches!(
+                v.changed_between(None, &bad_id),
+                Err(VcsError::OfflinePolicyRefusal(_))
+            ),
+            "changed_between must refuse {bad:?} as the target"
+        );
+        assert!(
+            matches!(
+                v.changed_between(Some(&bad_id), &head),
+                Err(VcsError::OfflinePolicyRefusal(_))
+            ),
+            "changed_between must refuse {bad:?} as the source"
+        );
+        assert!(
+            matches!(
+                v.restore_content(&bad_id, &vp("n.md")),
+                Err(VcsError::OfflinePolicyRefusal(_))
+            ),
+            "restore_content must refuse {bad:?}"
+        );
+    }
+
+    // A valid full hex id still resolves, lists changes, and restores.
+    assert_eq!(
+        v.file_at(&head, &vp("n.md"))
+            .expect("file at head")
+            .as_deref(),
+        Some(&b"base\n"[..])
+    );
+    assert_eq!(
+        v.changed_between(None, &head).expect("root changes"),
+        vec![vp("n.md")]
+    );
+    assert_eq!(
+        v.restore_content(&head, &vp("n.md")).expect("restore"),
+        b"base\n"
+    );
+    // Full hex that simply is not a commit here is git's unknown-commit refusal, not the fence.
+    let unknown = CommitId("0".repeat(40));
+    assert!(
+        matches!(v.file_at(&unknown, &vp("n.md")), Err(VcsError::Git(_))),
+        "an unknown full hex id reaches git and fails there"
+    );
+    // 64 hex (the SHA-256 object format) is accepted by the fence too: likewise unknown here.
+    let unknown256 = CommitId("0".repeat(64));
+    assert!(
+        matches!(v.file_at(&unknown256, &vp("n.md")), Err(VcsError::Git(_))),
+        "a 64-hex id is accepted by the fence"
+    );
 }

@@ -854,6 +854,17 @@ pub(super) fn now_ms() -> u64 {
     START.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
+/// Milliseconds since the Unix epoch (the wall clock). Only the history-maintenance call uses
+/// this: the session compares its argument in epoch seconds against the persisted
+/// `last_thinned_secs` and against snapshot commit times, so a monotonic reading there would
+/// poison the once-a-day gate and make every snapshot's age hugely negative. The difference-based
+/// timers must keep the monotonic [`now_ms`] above.
+pub(super) fn epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
 /// A window's place and size, for the layout file (REQ-WIN-6).
 pub(super) fn geometry_of(window: &Window) -> Geometry {
     let (b, maximized) = match window.window_bounds() {

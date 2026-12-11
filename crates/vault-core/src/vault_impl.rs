@@ -96,6 +96,63 @@ impl VaultImpl {
         full
     }
 
+    /// Intermediate-component containment (REQ-VLT-3): every component of `path` except the
+    /// final one must resolve inside the vault root. The walk and the index already refuse to
+    /// descend a symlinked folder; this extends the same rule to direct reads and writes, so
+    /// `linkdir/note.md` with `linkdir` pointing outside cannot read, overwrite, or create
+    /// files there. The final component is deliberately exempt: a file symlink as the last
+    /// component may point anywhere and is written/read through (tested behaviour).
+    ///
+    /// The check canonicalizes the longest *existing* ancestor of the parent folder and
+    /// compares it with the canonical root; the lexical remainder below it contains no links
+    /// (missing components are plain names, and `VaultPath` admits no `..`), so creation under
+    /// it stays inside. An intermediate link that cannot be canonicalized at all (dangling) is
+    /// refused rather than skipped past. The residual check-then-use race (an ancestor swapped
+    /// for a link after this check) is the same one the listing already accepts.
+    pub(crate) fn ensure_intermediate_contained(&self, path: &VaultPath) -> Result<(), VaultError> {
+        let canonical_root = self.fs.canonicalize(&self.root).map_err(io_err)?;
+        let mut chain: Vec<PathBuf> = Vec::new();
+        let mut current = match path.parent() {
+            Some(parent) => self.abs(&parent),
+            None => self.root.clone(),
+        };
+        loop {
+            let at_root = current == self.root;
+            chain.push(current.clone());
+            if at_root {
+                break;
+            }
+            match current.parent() {
+                Some(parent) => current = parent.to_path_buf(),
+                None => break,
+            }
+        }
+        for ancestor in &chain {
+            if self.fs.metadata(ancestor).is_err() {
+                continue;
+            }
+            return match self.fs.canonicalize(ancestor) {
+                Ok(canonical)
+                    if canonical == canonical_root || canonical.starts_with(&canonical_root) =>
+                {
+                    Ok(())
+                }
+                Ok(_) => Err(VaultError::InvalidPath(format!(
+                    "{} escapes the vault through an intermediate link",
+                    path.as_str()
+                ))),
+                Err(_) => Err(VaultError::InvalidPath(format!(
+                    "{} has an intermediate link that cannot be resolved inside the vault",
+                    path.as_str()
+                ))),
+            };
+        }
+        Err(io_err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "the vault root does not exist",
+        )))
+    }
+
     fn ignored(&self, path: &str) -> bool {
         default_ignored(path)
             || user_ignored(&self.options.ignore_globs, path)
@@ -198,6 +255,7 @@ impl VaultImpl {
 
     /// The real file behind a path (following symlinks) and its metadata.
     fn target_of(&self, path: &VaultPath) -> Result<(PathBuf, FileMeta), VaultError> {
+        self.ensure_intermediate_contained(path)?;
         let abs = self.abs(path);
         let canonical = match self.fs.canonicalize(&abs) {
             Ok(c) => c,
@@ -375,6 +433,9 @@ impl VaultImpl {
         bytes: &[u8],
         expected: Option<&Fingerprint>,
     ) -> Result<SaveOutcome, VaultError> {
+        // Before any parent creation below: a linked intermediate must not let a new file be
+        // created outside the vault, and an escaped existing file must not be overwritten.
+        self.ensure_intermediate_contained(path)?;
         let abs = self.abs(path);
         let (target, mode) = match expected {
             Some(expected) => {

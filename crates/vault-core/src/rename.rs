@@ -356,6 +356,11 @@ struct Pending {
 }
 
 pub(crate) fn apply(vault: &mut VaultImpl, plan: &RenamePlan) -> Result<RenameReport, VaultError> {
+    // Before any edit is written or the move is made: neither end may pass through a linked
+    // intermediate folder out of the vault (the final component itself may be a link, and
+    // renaming it moves the link, not its target).
+    vault.ensure_intermediate_contained(&plan.from)?;
+    vault.ensure_intermediate_contained(&plan.to)?;
     let from_abs = vault.abs(&plan.from);
     let to_abs = vault.abs(&plan.to);
     if vault.fs().metadata(&from_abs).is_err() {

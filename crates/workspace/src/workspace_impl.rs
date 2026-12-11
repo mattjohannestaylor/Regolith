@@ -210,7 +210,13 @@ impl WorkspaceImpl {
             .find(|(_, s)| s.root() == canonical.as_path())
             .map(|(id, _)| *id);
         let (sid, created) = match existing {
-            Some(id) => (id, false),
+            Some(id) => {
+                // Joining an open vault adopts the caller's global history preferences, as the
+                // Settings handler does (`set_history_options`): without this, a re-open with
+                // history off / "Don't use git" would keep a git service the user refused.
+                self.apply_launch_history(id, &options.history);
+                (id, false)
+            }
             None => {
                 let id = SessionId(self.next_session);
                 self.next_session += 1;
@@ -240,6 +246,18 @@ impl WorkspaceImpl {
             window: wid,
             created_session: created,
         })
+    }
+
+    /// Apply the caller's global Version history preferences to a session that is already open
+    /// (Settings-handler semantics: `set_history_options`). An off→on application can create a
+    /// repository through `enable_history`; such a failure is already published as a session
+    /// event by the session's error path, and it must not block opening or focusing the vault —
+    /// a primary open likewise opens the vault when git cannot be used (D186) — so the launch
+    /// proceeds either way and the result is not propagated from here.
+    fn apply_launch_history(&mut self, sid: SessionId, history: &HistoryOptions) {
+        if let Some(session) = self.sessions.get_mut(&sid) {
+            let _ = session.set_history_options(*history);
+        }
     }
 
     fn session_of_view(&self, view: ViewId) -> Option<SessionId> {
@@ -380,7 +398,11 @@ impl Workspace for WorkspaceImpl {
             .move_view(view, window)
     }
 
-    fn handle_launch(&mut self, request: &LaunchRequest) -> Result<LaunchOutcome, WorkspaceError> {
+    fn handle_launch(
+        &mut self,
+        request: &LaunchRequest,
+        history: &HistoryOptions,
+    ) -> Result<LaunchOutcome, WorkspaceError> {
         // D279 / REQ-WIN-12: a loose file has no vault. Creating one would make a session, a watcher,
         // an index and a `.regolith` folder for it, so the workspace refuses and the window opens
         // the tab itself before it ever reaches here.
@@ -412,6 +434,7 @@ impl Workspace for WorkspaceImpl {
                     .ok_or_else(|| {
                         WorkspaceError::Unknown("the vault has no window".to_string())
                     })?;
+                self.apply_launch_history(sid, history);
                 Ok(LaunchOutcome {
                     session: sid,
                     window,
@@ -421,6 +444,7 @@ impl Workspace for WorkspaceImpl {
             }
             Some(sid) => {
                 let window = self.new_window(sid)?;
+                self.apply_launch_history(sid, history);
                 Ok(LaunchOutcome {
                     session: sid,
                     window,
@@ -429,7 +453,14 @@ impl Workspace for WorkspaceImpl {
                 })
             }
             None => {
-                let opened = self.open_in(&canonical, &SessionOptions::default(), None)?;
+                // Created with the caller's global history preferences at open (not the
+                // compiled-in defaults): a second launch into the running process must not
+                // enable git against an explicit off / "Don't use git" choice.
+                let options = SessionOptions {
+                    history: *history,
+                    ..SessionOptions::default()
+                };
+                let opened = self.open_in(&canonical, &options, None)?;
                 Ok(LaunchOutcome {
                     session: opened.session,
                     window: opened.window,
