@@ -3659,6 +3659,7 @@ fn canvas_face_is_interactive() {
         &[
             "canvas   card face updated face",
             "canvas   card face checkbox toggled face",
+            "link     opened externally example.com",
             "canvas   card face followed wiki-link Welcome",
             "canvas   saved FaceProof.canvas",
         ],
@@ -3668,6 +3669,8 @@ fn canvas_face_is_interactive() {
             "face-typed.png",
             "face-tall-scrolled.png",
             "face-checkbox.png",
+            "face-web.png",
+            "face-web-opened.png",
             "face-wiki.png",
             "face-wiki-opened.png",
             "face-board-reopened.png",

@@ -70,8 +70,8 @@ after the last change whatever Settings says. The two switches are mutually excl
 off nothing is written on a timer — leaving a tab or closing the window still writes a dirty note,
 as it always did. Renaming is available from the Note menu and from
 the Outline's right-click menu, and from `F2` (function keys are not captured reliably on every
-window system). Local file links open normally; web and email links are disabled in offline mode
-and never launch a browser or mail client (D184).
+window system). Local file links open normally; web and email links you click open in your
+browser or mail app (D336) — Regolith itself still connects to nothing.
 
 Vault locations are local-only. Open/New Vault, command-line launch, recent-vault restore and
 second-launch handoff refuse UNC shares, mapped network drives and Windows reparse points before

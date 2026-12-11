@@ -345,7 +345,9 @@ impl RootView {
     }
 
     /// The left button came up on a page. A click that selected nothing follows an internal link to its page.
-    /// External links are reported but never handed to a browser or mail client (D184).
+    /// External links go through the same allowlist classification as note links (D336):
+    /// only an allowlisted address reaches the OS opener, through the window's one gated
+    /// helper; everything else a PDF `/URI` annotation carries is refused, never opened.
     pub(super) fn pdf_mouse_up(
         &mut self,
         page: usize,
@@ -370,10 +372,15 @@ impl RootView {
                     pane.view.scroll_by(delta);
                 }
             }
-            Some(PageLink::External { url, .. }) => {
-                self.status = format!("External link disabled in offline mode: {url}");
-                self.log.event("pdf", "blocked an external link (offline)");
-            }
+            Some(PageLink::External { url, .. }) => match crate::crossvault::link_action(&url) {
+                crate::crossvault::LinkAction::External => {
+                    self.open_external_url(&url, cx);
+                }
+                _ => {
+                    self.status = format!("Link not opened: unsupported address: {url}");
+                    self.log.event("pdf", "refused an unsupported link address");
+                }
+            },
             None => {}
         }
         cx.notify();

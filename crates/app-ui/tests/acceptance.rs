@@ -3896,16 +3896,76 @@ fn window_source() -> String {
 }
 
 #[test]
-fn req_off_1_the_window_never_hands_a_url_to_an_external_application() {
+fn req_off_1_the_window_hands_only_allowlisted_urls_to_the_os_opener() {
+    // D336 amends D184's URL-handler extension (the zero-connections core stands): a
+    // user-clicked, allowlisted address may be handed to the OS opener, but only through
+    // the one gated helper, and the window still spawns no opener of its own.
     let source = window_source();
+    assert_eq!(
+        source.matches("cx.open_url").count(),
+        1,
+        "the OS opener call must exist exactly once in the window module"
+    );
+    let helper = fn_body(&source, "open_external_url");
     assert!(
-        !source.contains("cx.open_url"),
-        "D184 forbids delegating note or PDF links to a browser/mail client"
+        helper.contains("cx.open_url"),
+        "the single opener call lives in open_external_url"
+    );
+    assert!(
+        helper.contains("REGOLITH_NO_OPEN_URL"),
+        "the opener helper carries the harness-suppression guard"
+    );
+    assert!(
+        source.contains("link_action"),
+        "every external surface classifies through crossvault::link_action before opening"
     );
     assert!(
         !source.contains("xdg-open"),
         "the offline window must not spawn a URL opener"
     );
+    assert!(
+        !source.contains("Command::new"),
+        "the window must not spawn an opener process"
+    );
+}
+
+#[test]
+fn req_lnk_8_only_allowlisted_schemes_open_externally() {
+    use regolith_markdown_app_ui::crossvault::{LinkAction, LinkRefusal, link_action};
+    for url in [
+        "http://example.com/page",
+        "https://example.com/page?x=1",
+        "HTTPS://Example.COM/Page",
+        "mailto:someone@example.com",
+        "MAILTO:someone@example.com",
+    ] {
+        assert_eq!(link_action(url), LinkAction::External, "{url}");
+    }
+    for url in ["file:///tmp/Note.md", "../other/Friend.md", "My Note.md"] {
+        assert_eq!(link_action(url), LinkAction::FileLink, "{url}");
+    }
+    for (url, refusal) in [
+        ("javascript:alert(1)", LinkRefusal::UnsupportedScheme),
+        ("data:text/html,hi", LinkRefusal::UnsupportedScheme),
+        ("smb://server/share", LinkRefusal::UnsupportedScheme),
+        ("//evil.example/path", LinkRefusal::SchemeRelative),
+        ("java\tscript:alert(1)", LinkRefusal::Malformed),
+    ] {
+        assert_eq!(link_action(url), LinkAction::Refused(refusal), "{url:?}");
+    }
+    // Smuggled schemes never reach the opener, whatever arm they land on.
+    assert_ne!(link_action(" https://example.com"), LinkAction::External);
+    assert_ne!(link_action("\thttps://example.com"), LinkAction::External);
+}
+
+#[test]
+fn req_lnk_8_the_log_line_never_carries_credentials_or_query() {
+    use regolith_markdown_app_ui::crossvault::url_host_for_log;
+    assert_eq!(
+        url_host_for_log("https://user:secret@example.com:8443/p?q=secret#frag"),
+        "example.com"
+    );
+    assert_eq!(url_host_for_log("mailto:someone@example.com"), "(address)");
 }
 
 #[test]

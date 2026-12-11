@@ -328,6 +328,8 @@ def run_capture(args) -> dict:
             # Keep settings, the recent list and the index in the scratch dir too: this harness must
             # not write into the developer's real state folder (D137).
             env["XDG_STATE_HOME"] = str(scratch_dir / "state")
+            # D336: a clicked web/mail link asks the OS opener; in the harness it must only log.
+            env["REGOLITH_NO_OPEN_URL"] = "1"
             env.pop("WAYLAND_DISPLAY", None)
             process = subprocess.Popen(
                 [str(app), str(work_vault), "--log-dir", str(app_log)],

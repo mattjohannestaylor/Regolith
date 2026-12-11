@@ -64,6 +64,126 @@ pub fn resolve_file_link(from_note: &Path, target: &str) -> Option<PathBuf> {
         .filter(|path| path.is_file())
 }
 
+/// What a clicked link target does (D336, amending D184's URL-handler extension): the pure
+/// policy every external-capable surface delegates to (note links, card faces, PDF `/URI`
+/// links, canvas link cards), so the allowlist is decided in one headless place and the
+/// window only performs the outcome. Regolith itself still makes no network connection:
+/// [`LinkAction::External`] hands the address to the OS opener and whatever follows happens
+/// in the user's browser or mail client, outside this app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkAction {
+    /// Allowlisted external scheme (`http`/`https`/`mailto`, case-insensitive) — hand to the
+    /// OS opener through the window's single gated helper.
+    External,
+    /// A local file target (`file:` URL or a plain path) — resolve and open exactly as
+    /// before; [`resolve_file_link`] keeps refusing web addresses and remote authorities.
+    FileLink,
+    /// Scheme-bearing but not allowlisted, scheme-relative, or control-smuggled — refuse;
+    /// the address is never handed to an opener or to file resolution.
+    Refused(LinkRefusal),
+}
+
+/// Why [`link_action`] refused an address. Carried for tests and status wording; never logged
+/// with the address itself (link targets are attacker-authorable).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkRefusal {
+    /// A scheme other than the allowlist or `file:` (`javascript:`, `data:`, `smb:`, …).
+    UnsupportedScheme,
+    /// A scheme-relative `//host` address, which inherits whatever scheme a loader defaults to.
+    SchemeRelative,
+    /// A control character anywhere in the address: openers strip them, so a smuggled scheme
+    /// must never reach a prefix check or file resolution as a path.
+    Malformed,
+}
+
+/// The allowlist itself: no whitespace or control anywhere, and an `http://`, `https://`, or
+/// `mailto:` scheme (case-insensitive). This mirrors `is_safe_external_url` in the editor
+/// engine's syntax module (the same tested predicate, including its smuggling defence); it
+/// lives here because this module compiles without the window feature, where the engine is
+/// absent, and link classification must be testable in the default build.
+fn is_allowlisted_external_url(url: &str) -> bool {
+    !url.chars().any(|c| c.is_whitespace() || c.is_control())
+        && ["http://", "https://", "mailto:"].iter().any(|scheme| {
+            url.as_bytes()
+                .get(..scheme.len())
+                .is_some_and(|got| got.eq_ignore_ascii_case(scheme.as_bytes()))
+        })
+}
+
+/// Whether `url` begins with a syntactically valid scheme (`alpha *( alnum / "+" / "-" / "." )`)
+/// followed by `:`, looking only at the head before the first `/`, `?`, or `#`. A one-letter
+/// head followed by a path separator is a Windows drive (`C:/…`), not a scheme.
+fn has_scheme(url: &str) -> bool {
+    let Some(colon) = url.find(':') else {
+        return false;
+    };
+    // A `/`, `?`, or `#` before the colon means the colon sits inside a path, query, or
+    // fragment — there is no scheme head to read.
+    if url[..colon].contains(['/', '?', '#']) {
+        return false;
+    }
+    let head = &url[..colon];
+    let mut chars = head.chars();
+    let first_ok = chars.next().is_some_and(|c| c.is_ascii_alphabetic());
+    let rest_ok = chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    if !(first_ok && rest_ok) {
+        return false;
+    }
+    // `C:/…` and `C:\…` are drive paths a file link may carry, not the `c:` scheme.
+    !(head.len() == 1 && matches!(url.as_bytes().get(colon + 1), Some(b'/') | Some(b'\\')))
+}
+
+/// Classify a clicked link target (D336). Order is the security property: the allowlist
+/// first (so smuggled whitespace/controls can never pass it), then control-bearing text
+/// (never a path), then scheme-relative addresses, then `file:` and plain paths as file
+/// links, then every other scheme-bearing address as refused. Whitespace-smuggled text
+/// (`" https://…"`) lands on FileLink, where [`resolve_file_link`] refuses it as a web
+/// address — either way it can never reach the OS opener.
+pub fn link_action(url: &str) -> LinkAction {
+    if is_allowlisted_external_url(url) {
+        return LinkAction::External;
+    }
+    if url.chars().any(|c| c.is_control()) {
+        return LinkAction::Refused(LinkRefusal::Malformed);
+    }
+    if url.trim_start().starts_with("//") {
+        return LinkAction::Refused(LinkRefusal::SchemeRelative);
+    }
+    let lower_head = url.trim_start().to_ascii_lowercase();
+    if lower_head.starts_with("file:") {
+        return LinkAction::FileLink;
+    }
+    if has_scheme(url.trim_start()) {
+        return LinkAction::Refused(LinkRefusal::UnsupportedScheme);
+    }
+    LinkAction::FileLink
+}
+
+/// The host an external open may log (D336): scheme and authority minus userinfo, port,
+/// query, and fragment — never credentials or query values (the D185 redaction rule for
+/// remote URLs). A `mailto:` or host-less address logs as `(address)`.
+pub fn url_host_for_log(url: &str) -> String {
+    let Some((_, after)) = url.split_once("://") else {
+        return "(address)".to_string();
+    };
+    let authority = after.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    let host = if let Some(rest) = host.strip_prefix('[') {
+        // IPv6 literal: keep the bracketed host, drop any `:port` after the bracket.
+        match rest.find(']') {
+            Some(end) => &host[..end + 2],
+            None => host,
+        }
+    } else {
+        host.split(':').next().unwrap_or_default()
+    };
+    if host.is_empty() {
+        "(address)".to_string()
+    } else {
+        host.to_string()
+    }
+}
+
 /// Convert the part after `file:` to a local path. A non-local authority is a remote host, not a
 /// relative path. `localhost` and the standard empty authority are local; the old `file://C:\...`
 /// spelling remains accepted on Windows for compatibility (D186).
@@ -230,5 +350,59 @@ mod tests {
         assert_eq!(resolve_file_link(&from, "missing.md"), None);
         assert_eq!(resolve_file_link(&from, ""), None);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn only_allowlisted_schemes_open_externally() {
+        for url in [
+            "http://example.com/page",
+            "https://example.com/page?x=1",
+            "HTTPS://Example.COM/Page",
+            "Http://example.com",
+            "mailto:someone@example.com",
+            "MAILTO:someone@example.com",
+        ] {
+            assert_eq!(link_action(url), LinkAction::External, "{url}");
+        }
+        for url in [
+            "file:///tmp/Note.md",
+            "FILE:///tmp/Note.md",
+            "../other/Friend.md",
+            "Friend.md",
+            "My Note.md",
+            "C:/notes/Friend.md",
+        ] {
+            assert_eq!(link_action(url), LinkAction::FileLink, "{url}");
+        }
+        for (url, refusal) in [
+            ("javascript:alert(1)", LinkRefusal::UnsupportedScheme),
+            ("data:text/html,hi", LinkRefusal::UnsupportedScheme),
+            ("smb://server/share", LinkRefusal::UnsupportedScheme),
+            ("ms-msdt:foo", LinkRefusal::UnsupportedScheme),
+            ("//evil.example/path", LinkRefusal::SchemeRelative),
+            ("java\tscript:alert(1)", LinkRefusal::Malformed),
+            ("https://example.com/\u{0001}", LinkRefusal::Malformed),
+        ] {
+            assert_eq!(link_action(url), LinkAction::Refused(refusal), "{url:?}");
+        }
+        // Whitespace-smuggled schemes never open externally (they trim to a file
+        // resolution that refuses web addresses, which is still never the opener).
+        assert_ne!(link_action(" https://example.com"), LinkAction::External);
+        assert_ne!(link_action("\thttps://example.com"), LinkAction::External);
+    }
+
+    #[test]
+    fn the_log_host_never_carries_credentials_or_query() {
+        assert_eq!(
+            url_host_for_log("https://user:secret@example.com:8443/p?q=secret#frag"),
+            "example.com"
+        );
+        assert_eq!(url_host_for_log("https://example.com"), "example.com");
+        assert_eq!(
+            url_host_for_log("https://[2001:db8::1]:8443/p"),
+            "[2001:db8::1]"
+        );
+        assert_eq!(url_host_for_log("mailto:someone@example.com"), "(address)");
+        assert_eq!(url_host_for_log("https://"), "(address)");
     }
 }

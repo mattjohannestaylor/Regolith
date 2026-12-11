@@ -39,7 +39,8 @@ copy** then writes the filled document to a real new PDF.
 PDF viewing and editing require the PDFium library. If it is not available the tab says plainly
 that the app is broken and why; it does not silently switch to a less capable renderer. Passwords
 and failed documents show an explanatory message rather than a blank page. Internal PDF links jump
-within the document; external web and email links are disabled in offline mode (D184).
+within the document; a clicked web or email link opens in your browser or mail app (D336) —
+Regolith itself still connects to nothing.
 
 ## Attachments
 Clicking a non-markdown file in the file tree opens it in its own attachment tab. Images (PNG,

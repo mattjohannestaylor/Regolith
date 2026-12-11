@@ -3196,6 +3196,28 @@ impl RootView {
         cx.notify();
     }
 
+    /// Hand an allowlisted external address to the OS opener (D336, amending D184's
+    /// URL-handler extension): the one gated call site every external surface funnels
+    /// through (note links, card faces, PDF links, canvas link cards — each already
+    /// classified by `crossvault::link_action`). Regolith makes no connection itself; the
+    /// browser or mail client owns whatever follows. The log carries the host only, never
+    /// credentials or query, and fires whether or not the guard below suppresses the
+    /// hand-off — that suppression is the harness seam (`REGOLITH_NO_OPEN_URL`, honouring
+    /// `REGOLITH_NO_REVEAL` beside it so already-configured harness environments are safe),
+    /// mirroring `open_attachment_externally`'s guard.
+    fn open_external_url(&mut self, url: &str, cx: &mut Context<Self>) {
+        self.log.event(
+            "link",
+            &format!("opened externally {}", crossvault::url_host_for_log(url)),
+        );
+        if std::env::var_os("REGOLITH_NO_OPEN_URL").is_none()
+            && std::env::var_os("REGOLITH_NO_REVEAL").is_none()
+        {
+            cx.open_url(url);
+        }
+        cx.notify();
+    }
+
     fn attachment_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let Some(att) = self.attachment.as_ref() else {
@@ -7207,17 +7229,22 @@ impl RootView {
         self.with_session(|s| s.close_view(view, Some(UnsavedChoice::Save)));
     }
 
-    /// The note policy for a clicked web/file link (D184/D172), shared by the tab
-    /// editors' `OpenLink` subscription and a canvas face press: this offline app never
-    /// hands a web address to a browser or mail client; every other link is a path to a
-    /// Markdown file — inside this vault it opens normally, outside it read-only.
+    /// The note policy for a clicked web/file link (D336/D172), shared by the tab
+    /// editors' `OpenLink` subscription and a canvas face press: `crossvault::link_action`
+    /// classifies the target — an allowlisted web or mail address goes to the OS opener
+    /// through `open_external_url` (Regolith itself still connects to nothing), a local
+    /// file path opens normally (inside this vault, or read-only outside it), and anything
+    /// else is refused in the status line without its address reaching any log.
     fn follow_link_url(&mut self, url: &str, cx: &mut Context<Self>) {
-        if url.starts_with("http://") || url.starts_with("https://") {
-            self.status = "External links are disabled in offline mode".to_string();
-            self.log.event("link", "blocked an external URL (offline)");
-            cx.notify();
-        } else {
-            self.follow_file_link(url, cx);
+        match crossvault::link_action(url) {
+            crossvault::LinkAction::External => self.open_external_url(url, cx),
+            crossvault::LinkAction::FileLink => self.follow_file_link(url, cx),
+            crossvault::LinkAction::Refused(_) => {
+                self.status = format!("Link not opened: unsupported address: {url}");
+                self.log
+                    .event("link", "refused an unsupported link address");
+                cx.notify();
+            }
         }
     }
 

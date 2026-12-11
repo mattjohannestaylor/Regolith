@@ -538,6 +538,8 @@ def app_environment(sway_env: dict, display: str, state_dir: pathlib.Path, pdfiu
     # VAULT-5: "Reveal in file manager" asks the desktop portal to show a folder. There is no
     # desktop here, so the app only logs the request.
     env["REGOLITH_NO_REVEAL"] = "1"
+    # D336: a clicked web/mail link asks the OS opener; in the harness it must only log.
+    env["REGOLITH_NO_OPEN_URL"] = "1"
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("WAYLAND_SOCKET", None)
     if pdfium:
@@ -1117,6 +1119,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "canvas.face.text": (398, 338),  # bold line of the `face` card at the fitted pan
     "canvas.face.checkbox": (335, 359),  # task checkbox glyph centre at the fitted pan
     "canvas.face.wiki": (383, 380),  # [[Welcome]] word centre at the fitted pan
+    "canvas.face.web": (445, 403),  # https://example.com word centre, one line below the wiki (D336, measured)
     "canvas.face.tall": (460, 490),  # centre of the tall (30-line) card at the fitted pan
     "tree.face": (70, 336),  # FaceProof.canvas row in the tree
     # Canvas C3 (canvas-edges): TODO-MEASURE derivations from the proven canvas-file fitted
@@ -2538,6 +2541,8 @@ SCENARIOS: dict[str, list[str]] = {
         "type:zzz=face-typed",
         "wheel:@canvas.face.tall,3=face-tall-scrolled",
         "click:@canvas.face.checkbox=face-checkbox",
+        "click:@canvas.face.web=face-web",
+        "waitlog:opened externally example.com|20=face-web-opened",
         "click:@canvas.face.wiki=face-wiki",
         "wait:1=face-wiki-opened",
         "click:@tree.face=face-board-reopened",
