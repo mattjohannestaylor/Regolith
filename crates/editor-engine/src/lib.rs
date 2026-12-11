@@ -5962,9 +5962,8 @@ impl EntityInputHandler for EditorState {
         };
         if let Some(base_text) = cancel_base_text {
             self.content_gen += 1;
-            self.content = self.content[0..range.start].to_owned()
-                + &base_text
-                + &self.content[range.end..];
+            self.content =
+                self.content[0..range.start].to_owned() + &base_text + &self.content[range.end..];
             self.selected_range = range.start..range.start + base_text.len();
             self.selection_reversed = false;
             self.marked_range = None;
@@ -8107,7 +8106,10 @@ mod tests {
                 assert_eq!(e.content, "abcかなdef");
                 assert_eq!(e.marked_range, Some(3..9));
                 assert_eq!(e.composition_base, Some(3..6));
-                assert!(e.pending_edits.is_empty(), "the preedit is not a host edit yet");
+                assert!(
+                    e.pending_edits.is_empty(),
+                    "the preedit is not a host edit yet"
+                );
                 e.unmark_text(window, cx);
                 assert_eq!(e.content, "abcかなdef", "unmark does not splice the text");
                 assert_eq!(e.marked_range, None);
@@ -8149,8 +8151,15 @@ mod tests {
                 assert!(e.pending_edits.is_empty());
                 let marked_utf16 = e.range_to_utf16(&(3..9));
                 e.replace_text_in_range(Some(marked_utf16), "", window, cx);
-                assert_eq!(e.content, "abcXYZdef", "the cancelled composition restores the base text");
-                assert_eq!(e.selected_range, 3..6, "the composed-over selection stands again");
+                assert_eq!(
+                    e.content, "abcXYZdef",
+                    "the cancelled composition restores the base text"
+                );
+                assert_eq!(
+                    e.selected_range,
+                    3..6,
+                    "the composed-over selection stands again"
+                );
                 assert_eq!(e.marked_range, None);
                 assert_eq!(e.composition_base, None);
                 assert!(
@@ -8201,7 +8210,11 @@ mod tests {
                 assert_eq!(e.text(), "abcde", "the edits still apply");
                 assert!(e.pending_edits.is_empty(), "nothing is queued");
                 assert!(!e.has_pending_edits());
-                assert_eq!(e.undo_stack.len(), 1, "built-in undo snapshots are unaffected");
+                assert_eq!(
+                    e.undo_stack.len(),
+                    1,
+                    "built-in undo snapshots are unaffected"
+                );
                 e.undo(&super::Undo, window, cx);
                 assert_eq!(e.text(), "abc");
             })

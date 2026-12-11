@@ -165,8 +165,8 @@ impl RootView {
                 for chunk in r.rgba.as_chunks::<4>().0 {
                     // Rec. 601 luma, the same weights the PNG decoder uses for grayscale conversion.
                     values.push(
-                        ((chunk[0] as u32 * 77 + chunk[1] as u32 * 150 + chunk[2] as u32 * 29) / 256)
-                            as u8,
+                        ((chunk[0] as u32 * 77 + chunk[1] as u32 * 150 + chunk[2] as u32 * 29)
+                            / 256) as u8,
                     );
                 }
                 regolith_markdown_extract::OcrImage {
@@ -198,7 +198,8 @@ impl RootView {
                             .event("ocr", &format!("cannot decode {}", path.as_str()));
                     }
                     OcrOutcome::RecognizeFailed(reason) => {
-                        this.log.event("ocr", &format!("recognize failed: {reason}"));
+                        this.log
+                            .event("ocr", &format!("recognize failed: {reason}"));
                         this.ocr.status = reason;
                     }
                     OcrOutcome::Done(text) => {

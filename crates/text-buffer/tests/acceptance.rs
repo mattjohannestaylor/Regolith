@@ -452,7 +452,10 @@ fn req_buf_4_history_is_capped_and_the_saved_state_stays_tracked() {
             .expect("apply");
     }
     assert_eq!(whole_text(&*b), "x".repeat(260));
-    assert!(b.is_dirty(), "260 steps in, the saved text is 250 undos away");
+    assert!(
+        b.is_dirty(),
+        "260 steps in, the saved text is 250 undos away"
+    );
     for _ in 0..250 {
         b.undo().expect("undo");
     }

@@ -199,7 +199,9 @@ impl Harness {
         let mut log_error: Option<String> = None;
         let code = match spawn_with_env(&cmd, &combined) {
             Ok((mut child, output)) => {
-                if let Err(error) = copy_lines(BufReader::new(output), &mut file, &mut std::io::stdout()) {
+                if let Err(error) =
+                    copy_lines(BufReader::new(output), &mut file, &mut std::io::stdout())
+                {
                     log_error = Some(format!("cannot write {}: {error}", log_path.display()));
                 }
                 wait_code(&mut child)

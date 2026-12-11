@@ -729,7 +729,10 @@ mod tests {
         // A file written by an older version carries the byte-range key on the tab: it still
         // reads, the key changes nothing, and rewriting drops it.
         let legacy = text.replace("scroll = 0.5\n", "scroll = 0.5\nfolds = \"4-9;20-31\"\n");
-        assert!(legacy.contains("folds = \"4-9;20-31\""), "the legacy key is present");
+        assert!(
+            legacy.contains("folds = \"4-9;20-31\""),
+            "the legacy key is present"
+        );
         let read = from_toml(&legacy).unwrap();
         assert_eq!(read, layout, "the legacy key is ignored");
         assert_eq!(to_toml(&read), text, "rewriting drops the legacy key");

@@ -317,7 +317,10 @@ mod panic_path_tests {
         // Hold the lock as a writer mid-write would: the panic path must skip
         // its line at once, never block on the same non-reentrant Mutex (D7).
         let guard = log.file.lock().expect("the writer's lock");
-        assert!(!log.try_event("PANIC", "held"), "a contended lock skips the line");
+        assert!(
+            !log.try_event("PANIC", "held"),
+            "a contended lock skips the line"
+        );
         drop(guard);
         assert!(log.try_event("PANIC", "free"), "a free lock takes the line");
         let text = fs::read_to_string(log.path()).expect("readable");

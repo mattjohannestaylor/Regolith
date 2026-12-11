@@ -554,7 +554,11 @@ mod tests {
         let re = Regex::new("a*").expect("valid");
         re.set_fuel(MATCH_STEPS);
         let out = re.find_all(&line);
-        assert_eq!(out.len(), 1, "one match, truncated where the budget ran out");
+        assert_eq!(
+            out.len(),
+            1,
+            "one match, truncated where the budget ran out"
+        );
         assert_eq!(out[0].start, 0);
         assert!(
             out[0].end > 0 && out[0].end < line.len(),
@@ -590,7 +594,10 @@ mod tests {
         re.set_fuel(MATCH_STEPS);
         let out = re.find_all(&long);
         assert!(
-            out.len() <= 1 && out.first().is_none_or(|r| r.start == 0 && r.end < long.len()),
+            out.len() <= 1
+                && out
+                    .first()
+                    .is_none_or(|r| r.start == 0 && r.end < long.len()),
             "one truncated match at most: {out:?}"
         );
     }

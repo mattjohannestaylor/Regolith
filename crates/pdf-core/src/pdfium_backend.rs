@@ -717,10 +717,7 @@ mod tests {
         // The current folder is not a candidate (a library dropped in the launch directory must not
         // be loaded); the last candidate is the executable's `../lib` folder.
         assert_eq!(names.len(), 5, "{names:?}");
-        assert!(
-            names.iter().all(|n| !n.starts_with("./")),
-            "{names:?}"
-        );
+        assert!(names.iter().all(|n| !n.starts_with("./")), "{names:?}");
         assert!(
             names
                 .last()

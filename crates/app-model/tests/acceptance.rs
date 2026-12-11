@@ -359,7 +359,9 @@ fn req_cmd_5_overrides_survive_a_round_trip_through_hotkeys_toml() {
     // A binding written twice is a bad file, not the last copy silently winning
     // over the first (audit D3, the opposite shadow from settings).
     assert!(matches!(
-        overrides_from_toml("[bindings]\n\"format.bold\" = \"Ctrl+B\"\n\"format.bold\" = \"Ctrl+Shift+B\"\n"),
+        overrides_from_toml(
+            "[bindings]\n\"format.bold\" = \"Ctrl+B\"\n\"format.bold\" = \"Ctrl+Shift+B\"\n"
+        ),
         Err(KeymapError::BadFile(_))
     ));
 }

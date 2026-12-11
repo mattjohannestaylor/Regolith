@@ -239,10 +239,7 @@ fn run_logged(cmd: &[String]) -> ExitCode {
     // itself did (audit D6): the log is the evidence, and the header/create paths
     // above already fail the same way. The child has been reaped either way.
     if let Err(error) = copy_result.and(trailer) {
-        eprintln!(
-            "xtask: cannot write {}: {error}",
-            log_path.display()
-        );
+        eprintln!("xtask: cannot write {}: {error}", log_path.display());
         return ExitCode::from(1);
     }
     eprintln!("log written to: {}", log_path.display());
