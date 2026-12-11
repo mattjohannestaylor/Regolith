@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 pub mod contract;
+mod extract_wire;
 mod instance;
 mod layout;
 mod merge;

@@ -8,9 +8,18 @@ use std::path::Path;
 
 use crate::contract::{ExtractError, OcrEngine, OcrImage};
 
+/// The pinned engine versions, kept beside the manifest pins (`crates/extract/Cargo.toml`):
+/// `ocrs` and its `rten` runtime. Part of `name()`, so bumping a pin redoes cached work
+/// instead of serving results the old engine produced.
+const OCRS_VERSION: &str = "0.13.1";
+const RTEN_VERSION: &str = "0.26.0";
+
 /// The `ocrs` engine with its detection and recognition models loaded.
 pub struct OcrsEngine {
     engine: ocrs::OcrEngine,
+    /// A digest of both model files' bytes, folded into `name()`: replacing the models at
+    /// the same paths changes the name, and with it every cache key.
+    models: String,
 }
 
 // The engine is shared between worker threads (`OcrEngine: Send + Sync`). This line fails to compile if the
@@ -31,7 +40,23 @@ impl OcrsEngine {
             ..Default::default()
         })
         .map_err(|e| ExtractError::Engine(format!("the ocrs engine did not start: {e}")))?;
-        Ok(OcrsEngine { engine })
+        // The models were just read to load them; digest them again so `name()` carries
+        // their content identity, not just their paths in the caller's settings.
+        let det = std::fs::read(detection).map_err(|e| {
+            ExtractError::Io(format!(
+                "the detection model at {} could not be read: {e}",
+                detection.display()
+            ))
+        })?;
+        let rec = std::fs::read(recognition).map_err(|e| {
+            ExtractError::Io(format!(
+                "the recognition model at {} could not be read: {e}",
+                recognition.display()
+            ))
+        })?;
+        let mut models = crate::queue::digest(&[&det, &rec]);
+        models.truncate(16);
+        Ok(OcrsEngine { engine, models })
     }
 }
 
@@ -53,7 +78,9 @@ fn load_model(path: &Path, what: &str) -> Result<rten::Model, ExtractError> {
 
 impl OcrEngine for OcrsEngine {
     fn name(&self) -> String {
-        "ocrs".to_string()
+        // Versioned, with a model digest: this string is part of every cache key, so an
+        // engine upgrade or a model swap at the same paths redoes the work (Media-8 §5).
+        format!("ocrs/{OCRS_VERSION}+rten/{RTEN_VERSION}+m{}", self.models)
     }
 
     fn languages(&self) -> Vec<String> {

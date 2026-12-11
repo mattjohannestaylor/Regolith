@@ -13,6 +13,8 @@ regolith-markdown-editor-core = { path = "../editor-core" }
 regolith-markdown-index = { path = "../index" }
 regolith-markdown-vcs = { path = "../vcs" }
 regolith-markdown-media = { path = "../media" }
+regolith-markdown-extract = { path = "../extract" }
+regolith-markdown-pdf-core = { path = "../pdf-core", features = ["pdfium"] }
 regolith-markdown-platform = { path = "../platform" }
 # D186: bounded AF_UNIX client connects for the local handoff. MIT OR Apache-2.0; no INET domain is used.
 socket2 = "0.6.5"

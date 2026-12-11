@@ -57,6 +57,10 @@ pub trait OcrEngine: Send + Sync {
 
 /// Reads PDFs (a backend; `pdf-core` provides the real one in the application).
 pub trait PdfReader: Send + Sync {
+    /// A short stable name for the backend (for example `pdfium`). Part of the cache key, so
+    /// changing backend re-runs the work, as with the OCR engine's name.
+    fn name(&self) -> String;
+
     /// The text layer, one string per page. A scanned page gives an empty string.
     fn text_layer(&self, pdf: &[u8]) -> Result<Vec<String>, ExtractError>;
 
@@ -66,7 +70,9 @@ pub trait PdfReader: Send + Sync {
 
 /// Decodes image files (a backend; `media` provides the real one in the application).
 pub trait ImageDecoder: Send + Sync {
-    /// Decode PNG, JPEG or WebP bytes to grayscale.
+    /// Decode PNG, JPEG or JPEG XL bytes to grayscale. Every other raster format (WebP, GIF, BMP,
+    /// AVIF) and SVG is `Unsupported` per file: the `media` crate has no raster decoder for them
+    /// (Media-8 decision 6).
     fn decode(&self, bytes: &[u8]) -> Result<OcrImage, ExtractError>;
 }
 
@@ -201,8 +207,9 @@ pub struct Progress {
     pub paused: bool,
 }
 
-/// The extraction queue and cache.
-pub trait Extractor {
+/// The extraction queue and cache. `Send` so an owner can hold one behind a mutex inside a
+/// `Send + Sync` source: the methods take `&mut self`, so interior mutability is the owner's.
+pub trait Extractor: Send {
     /// Add a job. Enqueuing a path that already waits only raises its priority. Returns at once.
     fn enqueue(&mut self, path: &VaultPath, kind: SourceKind, priority: Priority) -> JobId;
 

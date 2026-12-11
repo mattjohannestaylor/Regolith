@@ -6166,8 +6166,10 @@ name = "regolith-markdown-workspace"
 version = "0.4.2"
 dependencies = [
  "regolith-markdown-editor-core",
+ "regolith-markdown-extract",
  "regolith-markdown-index",
  "regolith-markdown-media",
+ "regolith-markdown-pdf-core",
  "regolith-markdown-platform",
  "regolith-markdown-testkit",
  "regolith-markdown-vault-core",

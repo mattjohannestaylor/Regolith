@@ -77,8 +77,13 @@ fn fnv(bytes: &[u8], basis: u64) -> u64 {
     h
 }
 
+/// The cache entry format version, part of every cache key. Bump it when the entry format
+/// changes, so old files are orphaned rather than misread; they are derived data, and the
+/// index reconcile refreshes its own copy when the key changes.
+pub(crate) const CACHE_FORMAT: &str = "extract-v1";
+
 /// A 128-bit content digest, as hex.
-fn digest(parts: &[&[u8]]) -> String {
+pub(crate) fn digest(parts: &[&[u8]]) -> String {
     let (mut a, mut b) = (0xcbf2_9ce4_8422_2325u64, 0x84222325_cbf29ce4u64);
     for p in parts {
         a = fnv(p, a);
@@ -137,8 +142,16 @@ fn engine_key(
 ) -> String {
     let langs = options.languages.join(",");
     let engine = backends.ocr.name();
+    let pdf = backends.pdf.name();
     let flags = format!("{kind:?}:{}:{}", ocr_active(options), options.render_dpi);
-    digest(&[bytes, engine.as_bytes(), langs.as_bytes(), flags.as_bytes()])
+    digest(&[
+        bytes,
+        CACHE_FORMAT.as_bytes(),
+        engine.as_bytes(),
+        pdf.as_bytes(),
+        langs.as_bytes(),
+        flags.as_bytes(),
+    ])
 }
 
 /// Run one job against a snapshot. Reads and recognizes; writes only the cache file, and only through an atomic
@@ -408,11 +421,101 @@ impl Extractor for Queue {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use crate::contract::{FileSource, ImageDecoder, OcrEngine, OcrImage, PdfReader};
+
     use super::*;
 
     #[test]
     fn digests_depend_on_every_part() {
         assert_ne!(digest(&[b"a", b"bc"]), digest(&[b"ab", b"c"]));
         assert_eq!(digest(&[b"x"]), digest(&[b"x"]));
+    }
+
+    struct FakeOcr(&'static str);
+
+    impl OcrEngine for FakeOcr {
+        fn name(&self) -> String {
+            self.0.to_string()
+        }
+        fn languages(&self) -> Vec<String> {
+            vec!["en".to_string()]
+        }
+        fn recognize(
+            &self,
+            _image: &OcrImage,
+            _languages: &[String],
+        ) -> Result<String, ExtractError> {
+            Ok(String::new())
+        }
+    }
+
+    struct FakePdf(&'static str);
+
+    impl PdfReader for FakePdf {
+        fn name(&self) -> String {
+            self.0.to_string()
+        }
+        fn text_layer(&self, _pdf: &[u8]) -> Result<Vec<String>, ExtractError> {
+            Ok(Vec::new())
+        }
+        fn render_page(
+            &self,
+            _pdf: &[u8],
+            _page: usize,
+            _dpi: u32,
+        ) -> Result<OcrImage, ExtractError> {
+            Err(ExtractError::Unsupported("unused".to_string()))
+        }
+    }
+
+    struct FakeImages;
+
+    impl ImageDecoder for FakeImages {
+        fn decode(&self, _bytes: &[u8]) -> Result<OcrImage, ExtractError> {
+            Err(ExtractError::Unsupported("unused".to_string()))
+        }
+    }
+
+    struct FakeFiles;
+
+    impl FileSource for FakeFiles {
+        fn read(&self, _path: &VaultPath) -> Result<Vec<u8>, ExtractError> {
+            Err(ExtractError::Io("unused".to_string()))
+        }
+    }
+
+    fn fake_backends(pdf_name: &'static str) -> Backends {
+        Backends {
+            ocr: Arc::new(FakeOcr("fake-ocr")),
+            pdf: Arc::new(FakePdf(pdf_name)),
+            images: Arc::new(FakeImages),
+            files: Arc::new(FakeFiles),
+        }
+    }
+
+    #[test]
+    fn cache_keys_carry_the_format_and_pdf_backend_segments() {
+        let options = ExtractOptions::default();
+        let backends = fake_backends("fake-pdfium");
+        let key = engine_key(&options, &backends, b"bytes", SourceKind::Pdf);
+        // Default options: OCR inactive, no languages, 200 dpi. The format segment is part of
+        // the digest, so a format bump orphans old entries instead of misreading them.
+        let expected = digest(&[
+            b"bytes",
+            CACHE_FORMAT.as_bytes(),
+            b"fake-ocr",
+            b"fake-pdfium",
+            b"",
+            b"Pdf:false:200",
+        ]);
+        assert_eq!(key, expected);
+        let other = fake_backends("other-pdf");
+        assert_ne!(
+            engine_key(&options, &other, b"bytes", SourceKind::Pdf),
+            key,
+            "a different PDF backend is a different key"
+        );
     }
 }

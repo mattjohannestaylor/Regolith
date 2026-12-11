@@ -2,13 +2,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use regolith_markdown_editor_core::{
     Applied, Change, Editor, EditorMode, OpenError, Origin, Selection, Transaction, new_editor,
     open_editor,
 };
+use regolith_markdown_extract::{Extractor, JobOutcome, Priority};
 use regolith_markdown_index::{
     Change as IndexChange, Index, IndexError, IndexOptions, IndexSource, SourceFile, open_index,
 };
@@ -34,6 +35,10 @@ fn next_id() -> u64 {
 pub struct FsSource {
     pub root: PathBuf,
     pub globs: Vec<String>,
+    /// The extraction queue for PDFs and images, run synchronously on the index thread
+    /// (Media-8). `None` extracts nothing. Behind a mutex because `IndexSource` methods
+    /// take `&self` while the queue takes `&mut self`.
+    pub extractor: Option<Mutex<Box<dyn Extractor>>>,
 }
 
 impl IndexSource for FsSource {
@@ -123,6 +128,46 @@ impl IndexSource for FsSource {
 
     fn read(&self, path: &str) -> Result<Vec<u8>, IndexError> {
         std::fs::read(self.root.join(path)).map_err(|e| IndexError::Source(e.to_string()))
+    }
+
+    /// Extracted text for the index, from the queue: enqueue this file and run its job
+    /// now, on the calling thread, cache first (Media-8). The extractor lock is held
+    /// while the job runs, so no backend may call back into the session or this source
+    /// (see `extract_wire`). Every outcome other than a finished job — unsupported file,
+    /// damaged PDF, missing models or library, a skipped job — is `Ok(None)`, never
+    /// `Err`: the index propagates errors out of `reconcile`, and one bad attachment
+    /// must not brick vault open (REQ-OCR-4).
+    fn extracted_text(&self, path: &str) -> Result<Option<String>, IndexError> {
+        let Some(extractor) = &self.extractor else {
+            return Ok(None);
+        };
+        let Some(kind) = crate::extract_wire::source_kind(path) else {
+            return Ok(None);
+        };
+        let Ok(vault_path) = VaultPath::new(path) else {
+            return Ok(None);
+        };
+        // A poisoned lock means a job panicked outside the queue's own catch; recover
+        // the queue rather than disabling extraction for the rest of the session.
+        let mut extractor = match extractor.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        extractor.enqueue(&vault_path, kind, Priority::Background);
+        // By construction the queue held nothing else, so this is one iteration; the
+        // loop guards that invariant rather than assuming it.
+        loop {
+            let Some(event) = extractor.run_next() else {
+                return Ok(None);
+            };
+            if event.path != vault_path {
+                continue;
+            }
+            return Ok(match event.outcome {
+                JobOutcome::Done(_) => extractor.text(&vault_path),
+                JobOutcome::Skipped(_) | JobOutcome::Failed(_) | JobOutcome::Cancelled => None,
+            });
+        }
     }
 }
 
@@ -308,10 +353,20 @@ impl SessionImpl {
             }
             format!("{h:016x}")
         };
+        // The extract queue reads PDFs and images for the index (Media-8), with its
+        // cache inside the vault beside the thumbnails; the session's ignore rules
+        // already keep that tree out of the walk, so cache writes cannot re-enter it.
+        let extractor = crate::extract_wire::build_extractor(
+            &root,
+            &root.join(".regolith/cache/extract"),
+            &options.extract,
+        )
+        .map(Mutex::new);
         let mut index = open_index(
             Box::new(FsSource {
                 root: root.clone(),
                 globs: options.vault.ignore_globs.clone(),
+                extractor,
             }),
             &IndexOptions {
                 cache_dir: Some(state_dir.join("index").join(key)),
@@ -2478,6 +2533,7 @@ mod tests {
         let source = FsSource {
             root: base.clone(),
             globs: Vec::new(),
+            extractor: None,
         };
         let files = source.files().expect("walk the fixture vault");
         let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();

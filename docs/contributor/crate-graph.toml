@@ -52,7 +52,7 @@ depends_on = []
 
 [crate.workspace]
 license = "GPL-3.0-or-later"
-depends_on = ["vault-core", "editor-core", "index", "vcs", "media", "platform"]
+depends_on = ["vault-core", "editor-core", "index", "vcs", "media", "platform", "extract", "pdf-core"]
 
 [crate.media]
 license = "GPL-3.0-or-later"

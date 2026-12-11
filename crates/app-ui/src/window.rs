@@ -101,8 +101,8 @@ use regolith_markdown_pdf_core::{
 use regolith_markdown_tasks::IndexedTask;
 use regolith_markdown_workspace::CalloutFold;
 use regolith_markdown_workspace::{
-    ConflictChoice, DocumentId, EventSeq, Geometry, HistoryOptions, LaunchRequest, OpenedWindow,
-    PrimaryInstance, RepositoryChoice, SaveResult, Session, SessionEvent, SessionId,
+    ConflictChoice, DocumentId, EventSeq, ExtractSettings, Geometry, HistoryOptions, LaunchRequest,
+    OpenedWindow, PrimaryInstance, RepositoryChoice, SaveResult, Session, SessionEvent, SessionId,
     SessionOptions, SplitDirection, TabLayout, UnsavedChoice, VaultLayout, VersionTrigger, ViewId,
     WindowId, WindowLayout, Workspace, WorkspaceError, WorkspaceOptions, new_workspace,
 };
@@ -7498,10 +7498,27 @@ fn history_options() -> HistoryOptions {
     }
 }
 
+/// The extraction options from `settings.toml` (Media-8): OCR on only when the user enabled
+/// it, with the one language the shipped models claim; there is no language choice yet.
+fn extract_settings() -> ExtractSettings {
+    let settings = crate::themepref::ocr_settings();
+    ExtractSettings {
+        ocr_enabled: settings.enabled,
+        languages: if settings.enabled {
+            vec!["en".to_string()]
+        } else {
+            Vec::new()
+        },
+        detection_model: settings.detection,
+        recognition_model: settings.recognition,
+    }
+}
+
 /// The session options every vault is opened with, read from `settings.toml` (D268).
 fn session_options() -> SessionOptions {
     SessionOptions {
         history: history_options(),
+        extract: extract_settings(),
         ..SessionOptions::default()
     }
 }

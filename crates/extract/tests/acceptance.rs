@@ -57,6 +57,9 @@ fn pages(pdf: &[u8]) -> Result<Vec<&[u8]>, ExtractError> {
 }
 
 impl PdfReader for FakePdf {
+    fn name(&self) -> String {
+        "fake-pdf".to_string()
+    }
     fn text_layer(&self, pdf: &[u8]) -> Result<Vec<String>, ExtractError> {
         Ok(pages(pdf)?
             .into_iter()
@@ -549,6 +552,35 @@ fn req_ocr_2_harness_reads_fixture_text_when_models_are_given() {
     println!("OCR fixture read: {text:?}");
     let recall = regolith_markdown_extract::word_recall("REGOLITH OCR TEST", &text);
     assert!(recall >= 0.66, "word recall {recall:.2} on {text:?}");
+}
+
+#[test]
+fn req_ocr_2_ocrs_engine_name_carries_version_and_model_digest() {
+    // Same NOT RUN rule as the harness test above: without the models there is no engine to name.
+    let Some((det, rec)) = ocr_models() else {
+        println!("REQ-OCR-2 engine-name check skipped: no OCR models installed");
+        return;
+    };
+    let first = regolith_markdown_extract::OcrsEngine::load(
+        std::path::Path::new(&det),
+        std::path::Path::new(&rec),
+    )
+    .expect("the models load");
+    let name = regolith_markdown_extract::OcrEngine::name(&first);
+    assert!(
+        name.contains("ocrs/0.13.1+rten/0.26.0+m"),
+        "the name carries the pinned engine versions and a model digest: {name}"
+    );
+    let second = regolith_markdown_extract::OcrsEngine::load(
+        std::path::Path::new(&det),
+        std::path::Path::new(&rec),
+    )
+    .expect("the models load again");
+    assert_eq!(
+        regolith_markdown_extract::OcrEngine::name(&second),
+        name,
+        "the same model files give the same name"
+    );
 }
 
 // ---- REQ-OCR-3: configurable concurrency (0.2.26) ---------------------------------------------------

@@ -120,6 +120,9 @@ pub struct SessionOptions {
     /// Version history and its two timers (D268). A vault is in git only when this is on and
     /// `<vault>/.git` exists; a repository above the vault is never adopted.
     pub history: HistoryOptions,
+    /// Text extraction for search (Media-8): a snapshot taken at vault open, feeding the
+    /// session's extract queue. OCR stays off until the user opts in (REQ-OCR-3).
+    pub extract: ExtractSettings,
     /// How long all windows of the vault must be unfocused before the blur save fires, in
     /// milliseconds (REQ-WIN-9). Default 500 `[A]`.
     pub blur_debounce_ms: u64,
@@ -161,6 +164,34 @@ impl Default for HistoryOptions {
     }
 }
 
+/// Extraction settings (Media-8), mirroring the window's OCR settings: whether OCR runs at
+/// all, the languages to recognize, and the two `ocrs` model files. There is no language
+/// choice in the product yet, so `languages` holds the one language the engines claim when
+/// OCR is enabled; empty means the loaded engine's own list is used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtractSettings {
+    /// OCR runs only when enabled, both models load, and a language is chosen (REQ-OCR-3).
+    /// A PDF's own text layer is read either way.
+    pub ocr_enabled: bool,
+    /// Languages to recognize, as BCP-47 primary tags. Empty means the loaded engine's list.
+    pub languages: Vec<String>,
+    /// The detection model file, when configured.
+    pub detection_model: Option<PathBuf>,
+    /// The recognition model file, when configured.
+    pub recognition_model: Option<PathBuf>,
+}
+
+impl Default for ExtractSettings {
+    fn default() -> Self {
+        ExtractSettings {
+            ocr_enabled: false,
+            languages: vec!["en".to_string()],
+            detection_model: None,
+            recognition_model: None,
+        }
+    }
+}
+
 /// D268 §7's repository choice: create a repository inside the vault, or do not use git.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RepositoryChoice {
@@ -185,6 +216,7 @@ impl Default for SessionOptions {
             daily_template: None,
             template_folder: DEFAULT_TEMPLATE_FOLDER.to_string(),
             history: HistoryOptions::default(),
+            extract: ExtractSettings::default(),
             blur_debounce_ms: 500,
         }
     }

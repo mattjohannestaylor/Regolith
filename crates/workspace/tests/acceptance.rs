@@ -15,7 +15,7 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -25,7 +25,7 @@ use std::os::unix::net::{UnixListener as TestListener, UnixStream as TestStream}
 use uds_windows::{UnixListener as TestListener, UnixStream as TestStream};
 
 use regolith_markdown_editor_core::{OpenError, Origin, Selection, Transaction};
-use regolith_markdown_index::{SearchOptions, parse_query};
+use regolith_markdown_index::{Field, IndexOptions, SearchOptions, open_index, parse_query};
 use regolith_markdown_testkit::tempdir::{TempDir, scratch_root, tree_digest};
 use regolith_markdown_vault_core::{
     CivilDate, CivilDateTime, DailySettings, DayDirection, VaultError, VaultPath,
@@ -4384,4 +4384,313 @@ fn req_git_1_repository_choice_none_never_uses_or_creates_a_repository() {
     let s3 = sess(&mut *e2.ws, w3.session);
     s3.enable_history().expect("no repository is created");
     assert!(!bare.path().join(".git").exists());
+}
+
+// ---- REQ-OCR (Media-8): extracted text through the production FsSource --------------------------
+
+use regolith_markdown_extract::{
+    Backends, ExtractError, ExtractOptions, FileSource, ImageDecoder, OcrEngine, OcrImage,
+    PdfReader, new_extractor,
+};
+use regolith_markdown_workspace::{ExtractSettings, FsSource};
+
+/// A fake OCR engine: the image's bytes are the text it "recognizes", and it counts its calls.
+struct FakeOcr {
+    calls: Arc<AtomicUsize>,
+}
+
+impl OcrEngine for FakeOcr {
+    fn name(&self) -> String {
+        "fake-ocr".to_string()
+    }
+    fn languages(&self) -> Vec<String> {
+        vec!["en".to_string()]
+    }
+    fn recognize(&self, image: &OcrImage, _languages: &[String]) -> Result<String, ExtractError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(String::from_utf8_lossy(&image.gray).to_string())
+    }
+}
+
+/// A fake PDF reader: a PDF is `PDF:` followed by pages separated by `|`, and a page starting
+/// with `SCAN:` has no text layer and renders to an image holding the rest as its text.
+struct FakePdf;
+
+fn fake_pages(pdf: &[u8]) -> Result<Vec<&[u8]>, ExtractError> {
+    match pdf.strip_prefix(b"PDF:") {
+        Some(body) => Ok(body.split(|b| *b == b'|').collect()),
+        None => Err(ExtractError::Unsupported("not a PDF".to_string())),
+    }
+}
+
+impl PdfReader for FakePdf {
+    fn name(&self) -> String {
+        "fake-pdf".to_string()
+    }
+    fn text_layer(&self, pdf: &[u8]) -> Result<Vec<String>, ExtractError> {
+        Ok(fake_pages(pdf)?
+            .into_iter()
+            .map(|p| {
+                if p.starts_with(b"SCAN:") {
+                    String::new()
+                } else {
+                    String::from_utf8_lossy(p).to_string()
+                }
+            })
+            .collect())
+    }
+    fn render_page(&self, pdf: &[u8], page: usize, _dpi: u32) -> Result<OcrImage, ExtractError> {
+        let all = fake_pages(pdf)?;
+        let text = all
+            .get(page)
+            .and_then(|p| p.strip_prefix(b"SCAN:"))
+            .ok_or_else(|| ExtractError::Unsupported("no such scanned page".to_string()))?;
+        Ok(OcrImage {
+            width: text.len() as u32,
+            height: 1,
+            gray: text.to_vec(),
+        })
+    }
+}
+
+/// A fake image decoder: the file's bytes are the image, and `BROKEN` is damaged.
+struct FakeImages;
+
+impl ImageDecoder for FakeImages {
+    fn decode(&self, bytes: &[u8]) -> Result<OcrImage, ExtractError> {
+        if bytes == b"BROKEN" {
+            return Err(ExtractError::Unsupported("damaged image".to_string()));
+        }
+        Ok(OcrImage {
+            width: bytes.len() as u32,
+            height: 1,
+            gray: bytes.to_vec(),
+        })
+    }
+}
+
+/// Reads vault files from disk, like the production root file source.
+struct DiskFiles {
+    root: PathBuf,
+}
+
+impl FileSource for DiskFiles {
+    fn read(
+        &self,
+        path: &regolith_markdown_vault_core::VaultPath,
+    ) -> Result<Vec<u8>, ExtractError> {
+        std::fs::read(self.root.join(path.as_str())).map_err(|e| ExtractError::Io(e.to_string()))
+    }
+}
+
+/// A production `FsSource` over `root` carrying a fake-backed queue, with the fake engine's
+/// call count. The queue is the real one; only its backends are fake.
+fn fake_source(root: PathBuf, options: ExtractOptions) -> (FsSource, Arc<AtomicUsize>) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let backends = Backends {
+        ocr: Arc::new(FakeOcr {
+            calls: calls.clone(),
+        }),
+        pdf: Arc::new(FakePdf),
+        images: Arc::new(FakeImages),
+        files: Arc::new(DiskFiles { root: root.clone() }),
+    };
+    let extractor = new_extractor(options, backends).expect("extractor");
+    (
+        FsSource {
+            root,
+            globs: Vec::new(),
+            extractor: Some(Mutex::new(extractor)),
+        },
+        calls,
+    )
+}
+
+fn fake_index(source: FsSource) -> Box<dyn regolith_markdown_index::Index> {
+    open_index(Box::new(source), &IndexOptions { cache_dir: None }).expect("open the index")
+}
+
+/// The paths a search for `term` hits in the extracted field.
+fn extracted_hits(index: &dyn regolith_markdown_index::Index, term: &str) -> Vec<String> {
+    index
+        .search(&parse_query(term), &SearchOptions::default())
+        .expect("search")
+        .into_iter()
+        .filter(|h| h.fields.contains(&Field::Extracted))
+        .map(|h| h.path)
+        .collect()
+}
+
+#[test]
+fn req_ocr_1_extracted_text_from_a_pdf_is_found_by_search() {
+    let dir = vault_with(&[("paper.pdf", "PDF:a quixotic entanglement study")]);
+    let (source, _calls) = fake_source(dir.path().to_path_buf(), ExtractOptions::default());
+    let mut index = fake_index(source);
+    index.reconcile().expect("reconcile");
+    assert_eq!(extracted_hits(&*index, "quixotic"), ["paper.pdf"]);
+}
+
+#[test]
+fn req_ocr_3_ocr_off_by_default_indexes_pdf_text_layer_but_not_images() {
+    let dir = vault_with(&[
+        ("paper.pdf", "PDF:the quixotic layer"),
+        ("scan.png", "the zeppelin words"),
+    ]);
+    let (source, calls) = fake_source(dir.path().to_path_buf(), ExtractOptions::default());
+    let mut index = fake_index(source);
+    index.reconcile().expect("reconcile");
+    assert_eq!(extracted_hits(&*index, "quixotic"), ["paper.pdf"]);
+    assert!(
+        extracted_hits(&*index, "zeppelin").is_empty(),
+        "an image needs OCR, and OCR is off"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "the engine never ran");
+}
+
+#[test]
+fn req_ocr_3_ocr_enabled_indexes_image_text() {
+    let options = ExtractOptions {
+        ocr_enabled: true,
+        languages: vec!["en".to_string()],
+        ..ExtractOptions::default()
+    };
+    let dir = vault_with(&[("scan.png", "the zeppelin words")]);
+    let (source, calls) = fake_source(dir.path().to_path_buf(), options);
+    let mut index = fake_index(source);
+    index.reconcile().expect("reconcile");
+    assert_eq!(extracted_hits(&*index, "zeppelin"), ["scan.png"]);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn req_ocr_4_damaged_pdf_does_not_fail_reconcile_or_open() {
+    let dir = vault_with(&[
+        ("bad.pdf", "this is not a pdf at all"),
+        ("good.pdf", "PDF:the salvageable quixotic page"),
+        ("note.md", "# Note\n\nordinary searchable prose\n"),
+    ]);
+    // Through the production source: reconcile carries on past the damaged PDF.
+    let (source, _calls) = fake_source(dir.path().to_path_buf(), ExtractOptions::default());
+    let mut index = fake_index(source);
+    index
+        .reconcile()
+        .expect("a damaged PDF does not fail reconcile");
+    assert_eq!(extracted_hits(&*index, "quixotic"), ["good.pdf"]);
+    // Through a whole session: vault open carries on too. The real adapters fail the same
+    // per-file way, and `extracted_text` never errors, whether or not PDFium is present.
+    let mut e = env();
+    let opened = open(&mut e, &dir);
+    let hits = sess(&mut *e.ws, opened.session)
+        .index()
+        .search(&parse_query("searchable"), &SearchOptions::default())
+        .expect("search");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].path, "note.md");
+}
+
+#[test]
+fn req_ocr_1_changed_pdf_is_reindexed_with_new_extracted_text() {
+    let dir = vault_with(&[("paper.pdf", "PDF:the old quixotic draft")]);
+    let (source, _calls) = fake_source(dir.path().to_path_buf(), ExtractOptions::default());
+    let mut index = fake_index(source);
+    index.reconcile().expect("first reconcile");
+    assert_eq!(extracted_hits(&*index, "quixotic"), ["paper.pdf"]);
+    dir.write(
+        "paper.pdf",
+        b"PDF:the brand new zeppelin draft, longer than before",
+    )
+    .expect("rewrite the pdf");
+    index.reconcile().expect("second reconcile");
+    assert_eq!(extracted_hits(&*index, "zeppelin"), ["paper.pdf"]);
+    assert!(
+        extracted_hits(&*index, "quixotic").is_empty(),
+        "the old text is gone"
+    );
+}
+
+#[test]
+fn req_ocr_1_extracted_text_is_served_from_cache_without_engine_calls_on_reopen() {
+    let dir = vault_with(&[("scan.png", "the cacheable zeppelin words")]);
+    let cache = TempDir::new("extract-cache").expect("temp dir");
+    let options = ExtractOptions {
+        ocr_enabled: true,
+        languages: vec!["en".to_string()],
+        cache_dir: Some(cache.path().to_path_buf()),
+        ..ExtractOptions::default()
+    };
+    let (source, calls) = fake_source(dir.path().to_path_buf(), options.clone());
+    let mut index = fake_index(source);
+    index.reconcile().expect("first reconcile");
+    assert_eq!(extracted_hits(&*index, "zeppelin"), ["scan.png"]);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "the first index ran the engine once"
+    );
+    // A fresh source and queue over the same cache directory (a reopen): the cached text
+    // is served and the new engine is never called.
+    let (source, calls) = fake_source(dir.path().to_path_buf(), options);
+    let mut index = fake_index(source);
+    index.reconcile().expect("reconcile after reopen");
+    assert_eq!(extracted_hits(&*index, "zeppelin"), ["scan.png"]);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "served from the cache, no engine call"
+    );
+}
+
+#[test]
+fn req_ocr_3_session_opens_with_ocr_settings_but_no_models() {
+    let dir = vault_with(&[
+        ("note.md", "# Note\n\nordinary searchable prose\n"),
+        ("scan.png", "the zeppelin words"),
+        ("paper.pdf", "not really a pdf"),
+    ]);
+    let options = SessionOptions {
+        extract: ExtractSettings {
+            ocr_enabled: true,
+            languages: vec!["en".to_string()],
+            detection_model: None,
+            recognition_model: None,
+        },
+        ..SessionOptions::default()
+    };
+    let mut e = env();
+    let opened = open_with(&mut e, &dir, &options);
+    let session = sess(&mut *e.ws, opened.session);
+    let hits = session
+        .index()
+        .search(&parse_query("searchable"), &SearchOptions::default())
+        .expect("search");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].path, "note.md");
+    assert!(
+        extracted_hits(session.index(), "zeppelin").is_empty(),
+        "no models, no OCR text"
+    );
+}
+
+#[test]
+fn req_ocr_1_real_pdfium_adapter_reads_a_text_layer() {
+    // The one test that exercises the real PDF reader adapter: it needs the PDFium library,
+    // and without it the adapter reports per-file failures, so this reports NOT RUN.
+    if let Err(reason) = regolith_markdown_pdf_core::PdfiumBackend::new() {
+        println!("REQ-OCR-1 real PDFium adapter skipped: {reason}");
+        return;
+    }
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pdf-corpus/hello_world.pdf");
+    let bytes = std::fs::read(&fixture).expect("read the hello_world fixture");
+    let dir = TempDir::new("vault").expect("temp dir");
+    dir.write("hello_world.pdf", &bytes)
+        .expect("copy the fixture into the vault");
+    let mut e = env();
+    let opened = open(&mut e, &dir);
+    let hits = extracted_hits(sess(&mut *e.ws, opened.session).index(), "goodbye");
+    assert_eq!(
+        hits,
+        ["hello_world.pdf"],
+        "the fixture's text layer is indexed"
+    );
 }

@@ -18,7 +18,10 @@ once, `run_next` runs one job on the calling thread; the application drives it f
   `Skipped(OcrDisabled)`. **A PDF's own text layer is read either way**, because it costs almost nothing.
 - Pages of a PDF are joined with a line feed. Mixed PDFs use the text layer for typed pages and OCR for scanned ones.
 - **The cache is keyed by content hash, and the engine name is part of the key**, so a different engine
-  redoes the work. The cache lives in `cache_dir` (`.regolith/cache/extract`); without one, nothing is written.
+  redoes the work. The key also carries the cache-format version (`extract-v1`), the PDF backend's name
+  and a digest of the OCR model files, so an engine or model upgrade redoes the work instead of serving
+  stale text. The cache lives in `cache_dir` (`.regolith/cache/extract`); without one, nothing is written.
+  Image extraction covers PNG, JPEG and JPEG XL; WebP, GIF, BMP, AVIF and SVG are unsupported per file.
 - **Order**: opened files first, then the rest, in order of enqueueing. Cancelled jobs are reported by
   `run_next` in queue order without doing any work.
 - **Failures are per file** (REQ-OCR-4): a damaged image or PDF, or a missing file, fails alone.
