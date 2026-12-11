@@ -8,7 +8,7 @@ use super::*;
 
 use regolith_markdown_diagram_view::canvas::{
     BackgroundStyle, CanvasDoc, CanvasEdge, CanvasNode, CanvasRect, EdgeEnd, FileNode, GroupNode,
-    NodeFrame, Side, TextNode,
+    LinkNode, NodeFrame, Side, TextNode,
 };
 
 /// A starter scene so the Excalidraw tab has something to draw before the user opens a file (D161, D165).
@@ -943,6 +943,18 @@ pub(super) struct CanvasCreateState {
     pub(super) focus_pending: bool,
 }
 
+/// The Add-link-card prompt (C6 link cards, D337): `CanvasCreateState` field-for-field —
+/// the same one-line box, inline refusal slot, and focus belt — carrying an address to
+/// validate instead of a board name. Held on the window while open.
+pub(super) struct CanvasLinkCreateState {
+    /// The one-line address box.
+    pub(super) input: Entity<crate::textbox::TextBox>,
+    /// Why the last Enter was refused, already resolved through the catalog.
+    pub(super) error: Option<String>,
+    /// Refocus the box on the next render if it did not keep focus.
+    pub(super) focus_pending: bool,
+}
+
 /// Which text-box overlay is open (D121).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum OverlayKind {
@@ -1244,6 +1256,13 @@ pub(super) const CANVAS_CARD_HEIGHT: i64 = 70;
 /// creation is the existing SE-handle gesture.
 pub(super) const CANVAS_GROUP_WIDTH: i64 = 300;
 pub(super) const CANVAS_GROUP_HEIGHT: i64 = 200;
+/// The default size of a link card the board creates, in board pixels (canvas C6 link
+/// cards, D337): the card's label is the address itself, so the 150x70 text/file default
+/// would truncate most URLs; 200x90 (the seeded link fixture's size, inside the spec
+/// example's 300x100) shows a typical address whole. Resizing after creation is the
+/// existing SE-handle gesture.
+pub(super) const CANVAS_LINK_WIDTH: i64 = 200;
+pub(super) const CANVAS_LINK_HEIGHT: i64 = 90;
 /// The least size a resize may commit, in board pixels (D5): deliberately the renderer display
 /// minimums, so a committed size never draws inflated. A degenerate size already in a file is
 /// only clamped when that node is resized (pan/zoom slice 3).
@@ -1353,6 +1372,33 @@ pub(super) fn new_canvas_name(
         return Err(CanvasNewNameError::AlreadyExists(candidate));
     }
     Ok(candidate)
+}
+
+/// Validate a typed link-card address (C6 link cards, D337): trimmed, then accepted only
+/// when `crossvault::link_action` classifies it `External` — the same allowlist activation
+/// uses, so a card can never be created pointing at an address its own double-click would
+/// refuse. The accepted address is stored exactly as trimmed (case preserved, like
+/// `add_file_card`'s path); duplicates are allowed, so no collision check exists here. Pure.
+pub(super) fn new_link_card_url(input: &str) -> Result<String, LinkCardUrlError> {
+    let url = input.trim();
+    if url.is_empty() {
+        return Err(LinkCardUrlError::Empty);
+    }
+    if crate::crossvault::link_action(url) != crate::crossvault::LinkAction::External {
+        return Err(LinkCardUrlError::Invalid);
+    }
+    Ok(url.to_string())
+}
+
+/// Why a typed link address refused (D337): the prompt shows both as its inline refusal,
+/// staying open with the typed text untouched (the create prompt's pattern).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LinkCardUrlError {
+    /// Nothing (or only whitespace) was typed.
+    Empty,
+    /// Not an allowlisted web/mail address — a relative path, a `file:` URL (file cards
+    /// exist for those), a scheme-relative or control-smuggled spelling, or any other scheme.
+    Invalid,
 }
 
 /// Why the atomic create refused (C4, owner ruling 2/7): the prompt shows `AlreadyExists` as the
@@ -2942,6 +2988,27 @@ impl CanvasTab {
         id
     }
 
+    /// Add a link card for `url` (an already-validated address, stored verbatim) with its
+    /// top-left at (`x`, `y`) in board pixels at the link default size
+    /// ([`CANVAS_LINK_WIDTH`] × [`CANVAS_LINK_HEIGHT`], C6 link cards D337). The id comes
+    /// from the same `card-N` counter as every other create. One undo step; the new card
+    /// is selected. Duplicates are allowed: nothing dedupes by address. Returns the new
+    /// node's id.
+    pub(super) fn add_link_card(&mut self, url: &str, x: i64, y: i64) -> String {
+        self.push_undo();
+        let (number, id) = self.free_card_number(self.next_id + 1);
+        self.next_id = number;
+        let frame = NodeFrame::new(
+            id.clone(),
+            CanvasRect::new(x, y, CANVAS_LINK_WIDTH, CANVAS_LINK_HEIGHT),
+        );
+        self.doc
+            .nodes
+            .push(CanvasNode::Link(LinkNode::new(frame, url)));
+        self.selected = Some(CanvasSelection::Node(id.clone()));
+        id
+    }
+
     /// Delete the selected node and every edge that touches it (item 12). Returns the deleted id.
     /// An edge selection is not a node: this answers `None` and leaves it be — the dispatcher
     /// [`Self::delete_selection`] is what toolbar and key deletes call.
@@ -3597,6 +3664,21 @@ impl CanvasTab {
             self.view,
             CANVAS_GROUP_WIDTH,
             CANVAS_GROUP_HEIGHT,
+        )
+    }
+
+    /// The top-left a new link card gets (C6 link cards, D337): the centre of the visible
+    /// board from the measured client cell, through the current view, less half the
+    /// default link frame — [`canvas_centre_top_left_sized`] with [`CANVAS_LINK_WIDTH`] ×
+    /// [`CANVAS_LINK_HEIGHT`], exactly as the group and file-card creates centre.
+    pub(super) fn new_link_centre_top_left(&self) -> (i64, i64) {
+        let (_, _, client_w, client_h) = self.client.get();
+        canvas_centre_top_left_sized(
+            client_w,
+            client_h,
+            self.view,
+            CANVAS_LINK_WIDTH,
+            CANVAS_LINK_HEIGHT,
         )
     }
 
@@ -6865,6 +6947,129 @@ mod tests {
             "the query is a case-insensitive substring, as the other pickers"
         );
         assert!(group_background_files(&files, "paper").is_empty());
+    }
+
+    /// C6 link cards (req_canvas_11, D337): a link card is created centred at the link
+    /// default size, selected, one undo step, continuing the shared `card-N` counter, its
+    /// address stored verbatim.
+    #[test]
+    fn req_canvas_11_1_a_link_card_is_created_centred_at_200x90_selected_and_one_undo_step() {
+        assert_eq!((CANVAS_LINK_WIDTH, CANVAS_LINK_HEIGHT), (200, 90));
+        let mut tab = CanvasTab::new(None, CanvasDoc::default());
+        // Identity view on the measured surface: centre (378, 282.5) less half of 200x90.
+        tab.client.set((262.0, 129.0, 756.0, 565.0));
+        assert_eq!(tab.new_link_centre_top_left(), (278, 238));
+        // Pan (10, 20) at 2x on an 800x600 surface: centre board (195, 140) less (100, 45).
+        tab.client.set((0.0, 0.0, 800.0, 600.0));
+        tab.view = CanvasViewport {
+            pan_x: 10.0,
+            pan_y: 20.0,
+            scale: 2.0,
+        };
+        assert_eq!(tab.new_link_centre_top_left(), (95, 95));
+        let unmeasured = CanvasTab::new(None, CanvasDoc::default());
+        assert_eq!(unmeasured.new_link_centre_top_left(), (60, 60));
+
+        tab.view = CanvasViewport::default();
+        tab.client.set((262.0, 129.0, 756.0, 565.0));
+        assert_eq!(tab.add_card(), 1, "the text add takes card-1");
+        let (x, y) = tab.new_link_centre_top_left();
+        let id = tab.add_link_card("https://example.com/a?b=c", x, y);
+        assert_eq!(id, "card-2", "the link add continues the same counter");
+        let CanvasNode::Link(link) = &tab.doc.nodes[1] else {
+            panic!("the second node is the link: {:?}", tab.doc.nodes[1]);
+        };
+        assert_eq!(link.url, "https://example.com/a?b=c", "stored verbatim");
+        assert_eq!(
+            tab.doc.nodes[1].rect(),
+            Some(CanvasRect::new(278, 238, 200, 90))
+        );
+        assert_eq!(
+            tab.selected,
+            Some(CanvasSelection::Node("card-2".to_string())),
+            "the new link card is selected"
+        );
+        assert!(tab.is_dirty(), "creating a link card dirties the board");
+        assert_eq!(tab.undo.len(), 2, "one step for the card, one for the link");
+        assert!(tab.undo());
+        assert_eq!(tab.doc.nodes.len(), 1, "undoing removes only the link card");
+        assert!(tab.doc.nodes.iter().all(|node| node.id() != "card-2"));
+    }
+
+    /// C6 link cards (req_canvas_11, D337): the typed address is trimmed and only an
+    /// allowlisted web/mail address is stored — the same classification activation uses.
+    #[test]
+    fn req_canvas_11_2_a_link_address_is_trimmed_and_only_allowlisted_schemes_are_stored() {
+        assert_eq!(
+            new_link_card_url("  https://example.com/x  "),
+            Ok("https://example.com/x".to_string()),
+            "trimmed, stored as typed"
+        );
+        assert_eq!(
+            new_link_card_url("HTTPS://Example.COM/X"),
+            Ok("HTTPS://Example.COM/X".to_string()),
+            "case preserved verbatim"
+        );
+        assert_eq!(
+            new_link_card_url("mailto:someone@example.com"),
+            Ok("mailto:someone@example.com".to_string())
+        );
+        for refused in [
+            "",
+            "   ",
+            "javascript:alert(1)",
+            "data:text/html,hi",
+            "//evil.example/path",
+            "file:///tmp/Note.md",
+            "notes/Plan.md",
+            "https://exa mple.com",
+            "java\tscript:alert(1)",
+            "smb://server/share",
+        ] {
+            assert_eq!(
+                new_link_card_url(refused),
+                Err(if refused.trim().is_empty() {
+                    LinkCardUrlError::Empty
+                } else {
+                    LinkCardUrlError::Invalid
+                }),
+                "{refused:?}"
+            );
+        }
+    }
+
+    /// C6 link cards (req_canvas_11, D337): a stored link card round-trips a save — the
+    /// window writer emits the `url` field and the address reads back identical.
+    #[test]
+    fn req_canvas_11_3_a_stored_link_round_trips_through_a_save() {
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"a","type":"text","text":"in","x":150,"y":150,"width":100,"height":80}
+              ]}"#,
+        );
+        let id = tab.add_link_card("https://example.com/ref", 200, 180);
+        assert_eq!(id, "card-1");
+        let written = match tab.save_plan(on_disk(&tab)) {
+            CanvasSavePlan::Write(text) => text,
+            other => panic!("a dirty board plans a write: {other:?}"),
+        };
+        assert!(
+            written.contains("\"type\": \"link\""),
+            "the written board carries a link node: {written:?}"
+        );
+        assert!(
+            written.contains("\"url\": \"https://example.com/ref\""),
+            "and its address verbatim: {written:?}"
+        );
+        let read_back = CanvasDoc::parse(&written).expect("the written board reads");
+        let CanvasNode::Link(link) = &read_back.nodes[1] else {
+            panic!(
+                "the second node reads back as a link: {:?}",
+                read_back.nodes[1]
+            );
+        };
+        assert_eq!(link.url, "https://example.com/ref");
+        assert_eq!(link.frame.id, "card-1");
     }
 
     /// C6 groups, slice 1b (req_canvas_10): a cached PNG's header size (the `repeat` tile's

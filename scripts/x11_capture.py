@@ -1049,10 +1049,13 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "canvas.group_centre": (640, 411),  # centre of the created group at the fitted view (D334)
     "menurow.view.canvas_group_background": (440, 438),  # after Add group (412), +26 (D335)
     "menurow.view.canvas_group_background_clear": (440, 464),  # last leaf, +26 (D335)
+    "menurow.view.canvas_link_card": (440, 490),  # after Clear group background (464), +26 (D337)
+    "canvas.link_card_centre": (640, 411),  # centre of the created link card at the fitted view (D337, measured)
     "canvas.bg_cover_point": (350, 250),  # inside the cover group, off its card (D335, measure)
     # Canvas C5b (D333): anchors inside the fitted miniature in Embed.md, measured from the
     # canvas-embed run's embed-open.png (box ~x285-765, y232-550; file card b centre).
     "canvas.embed_file_card": (666, 315),  # centre of card b (Welcome.md) in the miniature
+    "canvas.embed_link_card": (666, 460),  # centre of link card d in the miniature, derived from card b (D337, measured)
     "canvas.embed_tree_row": (70, 404),  # Embed.md tree row, to return after the card opens Welcome.md
     "canvas.embed_centre": (525, 391),  # centre of the miniature box (wheel-zoom point)
     "canvas.embed_pan_from": (450, 350),  # inside the miniature (drag-pan start)
@@ -2417,6 +2420,33 @@ SCENARIOS: dict[str, list[str]] = {
         "key:ctrl+s=card-saved",
         "waitlog:canvas   saved Board.canvas|20=card-saved-on-disk",
     ],
+    # Canvas C6 link cards (D337): View > Canvas > Add link card... opens the address prompt;
+    # a valid https address creates a centred card, an invalid one is refused with the prompt
+    # staying open (Esc cancels), and a double-click on the card opens its address through
+    # the shared policy (log marker asserted in the Rust suite; saved board asserted on disk).
+    "canvas-link": [
+        "wait:3=link-board-open",
+        "click:@menu.view=link-menu-open",
+        "click:@menurow.view.canvas=link-canvas-parent",
+        "wait:1=link-add-menu-open",
+        "click:@menurow.view.canvas_link_card=link-open-prompt",
+        "wait:1=link-prompt-open",
+        "type:https://example.com=link-typed",
+        "key:Return=link-added",
+        "wait:1=link-card-drawn",
+        "click:@menu.view=link-menu-open-2",
+        "click:@menurow.view.canvas=link-canvas-parent-2",
+        "click:@menurow.view.canvas_link_card=link-open-prompt-2",
+        "wait:1=link-prompt-2-open",
+        "type:javascript:alert(1)=link-typed-bad",
+        "key:Return=link-refused",
+        "wait:1=link-refused-shot",
+        "key:Escape=link-cancelled",
+        "doubleclick:@canvas.link_card_centre=link-opened",
+        "waitlog:opened externally example.com|20=link-open-log",
+        "key:ctrl+s=link-saved",
+        "waitlog:canvas   saved Board.canvas|20=link-saved-on-disk",
+    ],
     # Canvas C6 groups 1b (D335): three seeded groups carry backgrounds (cover / ratio /
     # repeat of bg-photo.png and a generated tile sheet); select the cover group, clear its
     # background from the Canvas menu, then set it again through the picker. The saved copy
@@ -2484,6 +2514,10 @@ SCENARIOS: dict[str, list[str]] = {
         "doubleclick:@canvas.embed_file_card=embed-open-welcome",
         "wait:1=embed-welcome-opened",
         "click:@canvas.embed_tree_row=embed-back-to-note",
+        # D337: a double-click on the miniature's link card opens its address (host-only log).
+        "doubleclick:@canvas.embed_link_card=embed-open-link",
+        "waitlog:opened externally example.com|20=embed-link-open-log",
+        "wait:1=embed-link-opened",
         "wheelctrl:@canvas.embed_centre,3=embed-zoomed",
         "wait:1=embed-zoom-shown",
         "drag:@canvas.embed_pan_from>@canvas.embed_pan_to=embed-panned",
@@ -3468,6 +3502,29 @@ def run_capture_locked(args) -> dict:
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
                 )
+            if args.scenario == "canvas-link":
+                # Canvas C6 link cards (D337): the canvas-file board seed (same bbox, so the
+                # fitted view and centre derivations match canvas-groups). The created card
+                # (200x90 at the visible centre) is asserted in the Rust suite from the saved copy.
+                (work_vault / "Board.canvas").write_text(
+                    '{\n'
+                    '  "nodes": [\n'
+                    '    {"id":"a","type":"text","text":"First card","x":80,"y":80,"width":200,"height":90},\n'
+                    '    {"id":"b","type":"file","file":"Welcome.md","x":360,"y":80,"width":200,"height":120},\n'
+                    '    {"id":"c","type":"text","text":"Second card","x":220,"y":240,"width":220,"height":90}\n'
+                    '  ],\n'
+                    '  "edges": []\n'
+                    '}\n',
+                    encoding="utf-8",
+                )
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[tab]]\npath = "Board.canvas"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
             if args.scenario == "canvas-embed":
                 # Canvas C5a (D332): the canvas-file board seed, plus Embed.md whose third line
                 # embeds it at |480 and whose fifth line embeds a board that does not exist.
@@ -3476,7 +3533,8 @@ def run_capture_locked(args) -> dict:
                     '  "nodes": [\n'
                     '    {"id":"a","type":"text","text":"First card","x":80,"y":80,"width":200,"height":90},\n'
                     '    {"id":"b","type":"file","file":"Welcome.md","x":360,"y":80,"width":200,"height":120},\n'
-                    '    {"id":"c","type":"text","text":"Second card","x":220,"y":240,"width":220,"height":90}\n'
+                    '    {"id":"c","type":"text","text":"Second card","x":220,"y":240,"width":220,"height":90},\n'
+                    '    {"id":"d","type":"link","url":"https://example.com/embed","x":360,"y":240,"width":200,"height":90}\n'
                     '  ],\n'
                     '  "edges": [\n'
                     '    {"id":"e1","fromNode":"a","toNode":"c"}\n'
@@ -4114,7 +4172,7 @@ def run_capture_locked(args) -> dict:
                             for board in ("Canvas.canvas", "Created board.canvas"):
                                 saved = (work_vault / board).read_text(encoding="utf-8")
                                 (out / f"saved-{board}").write_text(saved, encoding="utf-8")
-                        if args.scenario in ("canvas-file", "canvas-face", "canvas-wheel", "canvas-viewport", "canvas-edges", "canvas-groups", "canvas-group-bg"):
+                        if args.scenario in ("canvas-file", "canvas-face", "canvas-wheel", "canvas-viewport", "canvas-edges", "canvas-groups", "canvas-group-bg", "canvas-link"):
                             # Canvas C2 (D292 pattern): keep the board the app actually
                             # wrote, like formatting/properties above; the Rust suite asserts
                             # node a's text is "Rewritten card" (canvas-file) / the checkbox
@@ -4126,7 +4184,8 @@ def run_capture_locked(args) -> dict:
                                           "canvas-viewport": "Board.canvas",
                                           "canvas-edges": "Board.canvas",
                                           "canvas-groups": "Board.canvas",
-                                          "canvas-group-bg": "Board.canvas"}.get(
+                                          "canvas-group-bg": "Board.canvas",
+                                          "canvas-link": "Board.canvas"}.get(
                                               args.scenario, "FaceProof.canvas")
                             saved = (work_vault / board_name).read_text(encoding="utf-8")
                             (out / f"saved-{board_name}").write_text(saved, encoding="utf-8")

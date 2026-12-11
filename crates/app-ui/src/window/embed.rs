@@ -380,12 +380,12 @@ pub(super) fn embed_wheel_view(
 }
 
 /// The card a double-click landed on, in board terms (C5b): its node id, its kind name
-/// (`text`/`file`/`link`/`group`/`unknown`, `CanvasNode::kind_name`) and, for a file card
-/// only, the vault path it points at.
+/// (`text`/`file`/`link`/`group`/`unknown`, `CanvasNode::kind_name`), for a file card the
+/// vault path it points at, and for a link card (D337) the address it carries.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct EmbedHit {
     /// The node's id. Read by the hit-test tests (and carried for the harness's anchors);
-    /// production reads only `file`.
+    /// production reads only `file`/`url` (through the `embed_hit_openable_*` helpers).
     #[allow(dead_code)]
     pub(super) id: String,
     /// The node's kind name, read by the hit-test tests as `id` is.
@@ -393,6 +393,8 @@ pub(super) struct EmbedHit {
     pub(super) kind: &'static str,
     /// The file a file card points at; `None` for every other kind.
     pub(super) file: Option<String>,
+    /// The address a link card points at; `None` for every other kind.
+    pub(super) url: Option<String>,
 }
 
 /// The topmost card under a box-local screen point, through `view` (C5b): the point goes
@@ -423,6 +425,10 @@ pub(super) fn embed_card_at(
                     CanvasNode::File(card) => Some(card.file.clone()),
                     _ => None,
                 },
+                url: match node {
+                    CanvasNode::Link(card) => Some(card.url.clone()),
+                    _ => None,
+                },
             });
         }
     }
@@ -430,10 +436,18 @@ pub(super) fn embed_card_at(
 }
 
 /// Whether a double-clicked card opens its file (ticket §10/Q8): only a file card, and
-/// only with a path to open — a text, link, group or unknown card is inert (no editing
-/// inside the note, and no browser hop for links from here).
+/// only with a path to open — a text, group or unknown card is inert here (no editing
+/// inside the note). Link cards answer through `embed_hit_openable_url` (D337).
 pub(super) fn embed_hit_openable_file(hit: &EmbedHit) -> Option<String> {
     hit.file.clone().filter(|path| !path.is_empty())
+}
+
+/// Whether a double-clicked card opens its address (C6 link cards, D337): only a link
+/// card, and only with an address to hand to the shared link policy. The eventual open
+/// still classifies through `crossvault::link_action`, so a stored non-allowlisted
+/// address from elsewhere is refused there, never opened from the miniature.
+pub(super) fn embed_hit_openable_url(hit: &EmbedHit) -> Option<String> {
+    hit.url.clone().filter(|url| !url.is_empty())
 }
 
 /// What an embed view draws: a fitted miniature of a parsed board, or a placeholder box
@@ -544,6 +558,10 @@ pub(super) struct CanvasEmbedView {
     /// `render` (the `BlockCard` actions precedent): this entity has no `Window`, and the
     /// open route (`click_file`) needs one.
     pub(super) open_requests: Rc<RefCell<Vec<String>>>,
+    /// Link opens queued by a double-click on a link card (D337), performed by the window
+    /// beside the file opens through `follow_link_url` — a sibling queue, never the file
+    /// one, so an address can never reach `click_file`.
+    pub(super) url_requests: Rc<RefCell<Vec<String>>>,
     /// The window to wake when an open is queued, so it is performed on the very next frame.
     pub(super) root: WeakEntity<RootView>,
     /// Logs the gestures, so a capture can show a pan, a zoom or an opened card was reached.
@@ -711,6 +729,24 @@ impl Render for CanvasEmbedView {
                                         &format!("double-click opens {path}"),
                                     );
                                     this.open_requests.borrow_mut().push(path);
+                                    if let Some(root) = this.root.upgrade() {
+                                        root.update(cx, |_, cx| cx.notify());
+                                    }
+                                } else if let Some(hit) = hit.as_ref()
+                                    && let Some(url) = embed_hit_openable_url(hit)
+                                {
+                                    // D337: the same double-click opens a link card's
+                                    // address. The log carries the host only (credentials
+                                    // and query never persist); the perform classifies
+                                    // again before any hand-off.
+                                    this.log.event(
+                                        "canvas-embed",
+                                        &format!(
+                                            "double-click opens link {}",
+                                            crate::crossvault::url_host_for_log(&url)
+                                        ),
+                                    );
+                                    this.url_requests.borrow_mut().push(url);
                                     if let Some(root) = this.root.upgrade() {
                                         root.update(cx, |_, cx| cx.notify());
                                     }
@@ -1264,6 +1300,19 @@ impl RootView {
         }
     }
 
+    /// Perform the link opens the embed views queued (D337): a double-click on a link
+    /// card inside a miniature pushes the card's address onto `embed_url_requests` and
+    /// wakes this window; the drain runs beside the file opens in `render`. Each address
+    /// goes through `follow_link_url` — the shared D336 policy — so an allowlisted
+    /// address hands off to the OS opener and anything else is refused, exactly as a
+    /// note link or a full-board link card behaves.
+    pub(super) fn perform_embed_url_open_requests(&mut self, cx: &mut Context<Self>) {
+        let queued: Vec<String> = self.embed_url_requests.borrow_mut().drain(..).collect();
+        for url in queued {
+            self.follow_link_url(&url, cx);
+        }
+    }
+
     /// Build the views for the embeds the editors asked for since the last tick (C5a):
     /// resolve each at the current stamps, create its entity once, cache the view and
     /// height the providers read, and wake the asking editors. A stamp change (the file
@@ -1323,6 +1372,7 @@ impl RootView {
             };
             let height = embed_content_height(&content);
             let open_requests = Rc::clone(&self.embed_open_requests);
+            let url_requests = Rc::clone(&self.embed_url_requests);
             let root = cx.weak_entity();
             let log = self.log.clone();
             let entity = cx.new(|_| CanvasEmbedView {
@@ -1336,6 +1386,7 @@ impl RootView {
                 user_view: None,
                 drag: None,
                 open_requests,
+                url_requests,
                 root,
                 log,
             });
@@ -1800,7 +1851,10 @@ mod tests {
     /// its file; a text, link, group or unknown card is inert, as is a file card with no
     /// path to open.
     #[test]
-    fn req_canvas_8_5_only_a_file_card_opens_on_double_click() {
+    fn req_canvas_8_5_only_a_file_or_link_card_opens_on_double_click() {
+        // C5b opened file cards from a miniature; D337 (link cards) extends the same
+        // double-click to link cards, queued for the shared link policy. Text, group and
+        // unknown cards stay inert, and an empty path/address opens nothing.
         let doc = gesture_board();
         let identity = CanvasViewport {
             pan_x: 0.0,
@@ -1812,14 +1866,30 @@ mod tests {
                 .as_ref()
                 .and_then(embed_hit_openable_file)
         };
+        let openable_url = |x: f32, y: f32| {
+            embed_card_at(&doc, identity, x, y)
+                .as_ref()
+                .and_then(embed_hit_openable_url)
+        };
         assert_eq!(openable(270.0, 25.0).as_deref(), Some("notes/b.md"));
         assert_eq!(openable(50.0, 25.0), None, "a text card never opens");
+        assert_eq!(openable(50.0, 125.0), None, "a link card is no file card");
         assert_eq!(
-            openable(50.0, 125.0),
+            openable_url(50.0, 125.0).as_deref(),
+            Some("https://example.test"),
+            "a link card opens its address from here (D337)"
+        );
+        assert_eq!(
+            openable_url(270.0, 25.0),
             None,
-            "a link card opens nothing from here"
+            "a file card carries no address"
         );
         assert_eq!(openable(500.0, 150.0), None, "a group card never opens");
+        assert_eq!(
+            openable_url(500.0, 150.0),
+            None,
+            "a group carries no address"
+        );
         assert_eq!(openable(650.0, 20.0), None, "an unknown card never opens");
         assert_eq!(
             openable(150.0, 75.0),
@@ -1830,11 +1900,23 @@ mod tests {
             id: "x".to_string(),
             kind: "file",
             file: Some(String::new()),
+            url: None,
         };
         assert_eq!(
             embed_hit_openable_file(&pathless),
             None,
             "a file card with an empty path has nothing to open"
+        );
+        let addressless = EmbedHit {
+            id: "y".to_string(),
+            kind: "link",
+            file: None,
+            url: Some(String::new()),
+        };
+        assert_eq!(
+            embed_hit_openable_url(&addressless),
+            None,
+            "a link card with an empty address has nothing to open"
         );
     }
 

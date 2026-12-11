@@ -39,6 +39,7 @@ const SCENARIOS: &[&str] = &[
     "canvas-file",
     "canvas-groups",
     "canvas-group-bg",
+    "canvas-link",
     "canvas-viewport",
     "canvas-wheel",
     "conflict",
@@ -3430,6 +3431,44 @@ fn canvas_group_backgrounds_draw_and_can_be_set_and_cleared() {
     );
 }
 
+/// Canvas C6 link cards (D337): View > Canvas > Add link card... opens the address prompt;
+/// a valid https address creates a centred link card, a `javascript:` address is refused
+/// with the prompt staying open (Esc cancels), and a double-click on the created card
+/// opens its address through the shared policy (host-only log; the harness guard suppresses
+/// the spawn). The saved board carries the link node verbatim — and no refused address.
+#[test]
+fn canvas_link_card_creation_and_open() {
+    let _turn = take_turn();
+    let out = out_dir().with_file_name("x11-screenshots-canvas-link");
+    run_scenario(
+        "canvas-link",
+        &[
+            "menu item menu.canvas_link_card",
+            "canvas   link card added card-",
+            "canvas   link creation refused javascript:alert(1): invalid address",
+            "link     opened externally example.com",
+            "canvas   saved Board.canvas",
+        ],
+        &[
+            "link-board-open.png",
+            "link-prompt-open.png",
+            "link-card-drawn.png",
+            "link-prompt-2-open.png",
+            "link-refused-shot.png",
+        ],
+    );
+    let saved = std::fs::read_to_string(out.join("saved-Board.canvas"))
+        .expect("the harness must copy out the saved Board.canvas (D337)");
+    assert!(
+        saved.contains("\"type\": \"link\"") && saved.contains("\"url\": \"https://example.com\""),
+        "the created link card reached disk verbatim: {saved:?}"
+    );
+    assert!(
+        !saved.contains("javascript"),
+        "the refused address was never stored: {saved:?}"
+    );
+}
+
 /// Canvas C5a (D332) + C5b (D333): the seeded Embed.md embeds Board.canvas at |480 — the note
 /// draws the fitted miniature, the caret on the embed line restores the raw text, and the
 /// missing-board line below it shows its placeholder (there is no app-log marker for an embed
@@ -3445,6 +3484,8 @@ fn canvas_embed_draws_a_miniature_in_the_note() {
         &[
             "canvas-embed double-click opens Welcome.md",
             "click    file Welcome.md",
+            "canvas-embed double-click opens link example.com",
+            "link     opened externally example.com",
             "canvas-embed zoom",
             "canvas-embed panned",
         ],
@@ -3453,6 +3494,7 @@ fn canvas_embed_draws_a_miniature_in_the_note() {
             "embed-raw-on-caret.png",
             "embed-miniature-again.png",
             "embed-welcome-opened.png",
+            "embed-link-opened.png",
             "embed-zoom-shown.png",
             "embed-pan-shown.png",
         ],

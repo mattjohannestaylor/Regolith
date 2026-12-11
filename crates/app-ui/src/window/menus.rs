@@ -160,6 +160,12 @@ static VIEW_CANVAS: &[MenuRow] = &[
     ("menu.canvas_group_background_clear", |t, _, c| {
         t.canvas_clear_group_background(c)
     }),
+    // C6 link cards (D337): Add link card appended after Clear group background, at the
+    // very end for the same no-anchor-shift reason as every row above it. It opens the
+    // address prompt over the board (hence `window`), like Set group background.
+    ("menu.canvas_link_card", |t, w, c| {
+        t.canvas_open_link_prompt(w, c)
+    }),
 ];
 
 /// The Insert submenus: the formatting toolbar's groups, in `FORMAT_BUTTONS` order. Every leaf is a
@@ -536,6 +542,7 @@ impl RootView {
             | "menu.canvas_add_group"
             | "menu.canvas_group_background"
             | "menu.canvas_group_background_clear"
+            | "menu.canvas_link_card"
             | "menu.canvas_link"
             | "menu.canvas_delete"
             | "menu.canvas_zoom_in"

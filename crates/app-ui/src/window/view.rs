@@ -24,6 +24,16 @@ impl Render for RootView {
                 self.focus.focus(window, cx);
             }
         }
+        // C6 link cards (D337): cancelling the link prompt hands focus back the same way.
+        if self.canvas_link_create_refocus {
+            self.canvas_link_create_refocus = false;
+            if matches!(self.tab().view, TabView::Note | TabView::Loose) {
+                let editor = self.editor();
+                editor.update(cx, |ed, cx| ed.focus(window, cx));
+            } else {
+                self.focus.focus(window, cx);
+            }
+        }
         // C4 (D307 belt): a just-opened creation prompt whose box did not keep the focus it was
         // given in the click that opened it (the menu-row unmount race) is refocused once here,
         // the first post-open frame. A box already focused is left alone.
@@ -34,6 +44,25 @@ impl Render for RootView {
         {
             let input = self
                 .canvas_create
+                .as_mut()
+                .map(|state| {
+                    state.focus_pending = false;
+                    state.input.clone()
+                })
+                .expect("checked above");
+            if !input.read(cx).is_focused(window, cx) {
+                input.update(cx, |b, cx| b.focus(window, cx));
+            }
+        }
+        // C6 link cards (D337 belt): the just-opened link prompt's box gets the same
+        // one-frame refocus the creation prompt's box gets (the menu-row unmount race).
+        if self
+            .canvas_link_create
+            .as_ref()
+            .is_some_and(|state| state.focus_pending)
+        {
+            let input = self
+                .canvas_link_create
                 .as_mut()
                 .map(|state| {
                     state.focus_pending = false;
@@ -560,6 +589,8 @@ impl Render for RootView {
                 .children(self.rename_bar())
                 // C4: the creation prompt bar, the rename bar's mount and error-slot shape.
                 .children(self.canvas_create_bar())
+                // C6 link cards (D337): the address prompt bar, same mount and shape.
+                .children(self.canvas_link_create_bar())
                 .child(page);
             // D254 (VIS-5): long unbreakable content (a graph list row, a wide image, a long path)
             // must not widen the centre column; without a zero minimum it grew and pushed the right

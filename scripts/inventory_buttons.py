@@ -94,6 +94,7 @@ MENU_CLICKS = {
     # Canvas C6 groups 1b (D335): set/clear background, clicked by canvas-group-bg.
     "menu.canvas_group_background": ("canvas-group-bg", "bg-set-open"),
     "menu.canvas_group_background_clear": ("canvas-group-bg", "bg-clear-group"),
+    "menu.canvas_link_card": ("canvas-link", "link-open-prompt"),
     "menu.canvas_link": ("view-function-menus", "fn-canvas-link"),
     "menu.canvas_delete": ("view-function-menus", "fn-canvas-delete"),
     "menu.canvas_zoom_in": ("view-function-menus", "fn-canvas-zoom-in"),

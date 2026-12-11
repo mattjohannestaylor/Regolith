@@ -311,6 +311,168 @@ impl RootView {
         )
     }
 
+    /// Open the Add-link-card prompt (C6 link cards, D337): the create-canvas prompt's shape
+    /// (`canvas_open_create_prompt`) carrying an address instead of a board name — an empty
+    /// box (a prefilled `https://` would force select-all on every entry), focus before
+    /// store, re-press refocuses. Guarded on the Canvas surface like every add (the palette
+    /// reaches it without a menu), and commit-first at open so the board behind the bar is
+    /// as last seen; the submit commits again before the add's own undo snapshot.
+    pub(super) fn canvas_open_link_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.surface_ready(TabView::Canvas, "add link card") {
+            return;
+        }
+        if let Some(state) = self.canvas_link_create.as_mut() {
+            state.focus_pending = true;
+            let input = state.input.clone();
+            input.update(cx, |b, cx| b.focus(window, cx));
+            cx.notify();
+            return;
+        }
+        self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
+        let placeholder = self.msg("canvas.link_prompt");
+        let input = cx.new(|cx| TextBox::new(placeholder, window, cx));
+        cx.subscribe(
+            &input,
+            |this: &mut RootView, _source, event: &TextBoxEvent, cx| match event {
+                TextBoxEvent::Submit => this.canvas_submit_link_prompt(cx),
+                TextBoxEvent::Cancel => this.canvas_cancel_link_prompt(cx),
+                TextBoxEvent::Changed => {
+                    // Typing after a refusal clears the error slot, as the creation prompt does.
+                    if let Some(state) = this.canvas_link_create.as_mut()
+                        && state.error.is_some()
+                    {
+                        state.error = None;
+                        cx.notify();
+                    }
+                }
+                _ => {}
+            },
+        )
+        .detach();
+        self.log.event("canvas", "link prompt opened");
+        input.update(cx, |b, cx| b.focus(window, cx));
+        self.canvas_link_create = Some(CanvasLinkCreateState {
+            input,
+            error: None,
+            focus_pending: true,
+        });
+        // A commit elsewhere may have armed the root refocus; the box just focused must keep it.
+        self.canvas_refocus_root = false;
+        cx.notify();
+    }
+
+    /// Refuse the link prompt's Enter (D337): the reason goes in the prompt's error slot,
+    /// the prompt stays open with its text untouched, and the log line names the refusal.
+    /// Nothing is added to the board.
+    pub(super) fn canvas_link_create_refuse(
+        &mut self,
+        message: String,
+        log_line: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(state) = self.canvas_link_create.as_mut() {
+            state.error = Some(message);
+        }
+        self.log.event("canvas", log_line);
+        cx.notify();
+    }
+
+    /// Enter in the link prompt (D337): validate the typed address against the same
+    /// allowlist activation uses (`new_link_card_url`), then add the card at the visible
+    /// centre as one board undo step, commit-first exactly like `canvas_add_group`. A
+    /// refusal keeps the prompt open with the reason in its error slot.
+    pub(super) fn canvas_submit_link_prompt(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.canvas_link_create.as_ref() else {
+            return;
+        };
+        let raw = state.input.read(cx).text(cx);
+        let url = match new_link_card_url(&raw) {
+            Ok(url) => url,
+            Err(LinkCardUrlError::Empty) => {
+                let message = self.msg("canvas.link_empty");
+                self.canvas_link_create_refuse(message, "link creation refused: empty address", cx);
+                return;
+            }
+            Err(LinkCardUrlError::Invalid) => {
+                let message = self.msg("canvas.link_invalid");
+                let log_line = format!("link creation refused {raw}: invalid address");
+                self.canvas_link_create_refuse(message, &log_line, cx);
+                return;
+            }
+        };
+        self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
+        let Some(state) = self.canvas.as_mut() else {
+            return;
+        };
+        let (x, y) = state.new_link_centre_top_left();
+        let id = state.add_link_card(&url, x, y);
+        self.canvas_link_create = None;
+        self.log.event("canvas", &format!("link card added {id}"));
+        self.canvas_changed(cx);
+    }
+
+    /// Esc in the link prompt (D337): no card was added, and focus returns to the tab the
+    /// prompt sat over on the next frame.
+    pub(super) fn canvas_cancel_link_prompt(&mut self, cx: &mut Context<Self>) {
+        if self.canvas_link_create.take().is_some() {
+            self.canvas_link_create_refocus = true;
+            self.log.event("canvas", "link creation cancelled");
+            cx.notify();
+        }
+    }
+
+    /// The link prompt bar (D337): the creation prompt bar's mount and error slot, at the
+    /// top of the centre column — the address label and box, then the hint, or the last
+    /// refusal in the error colour while the prompt stays open.
+    pub(super) fn canvas_link_create_bar(&self) -> Option<gpui::Stateful<Div>> {
+        let state = self.canvas_link_create.as_ref()?;
+        let p = self.palette;
+        let (hint, error) = match &state.error {
+            Some(error) => (error.clone(), true),
+            None => (self.msg("canvas.link_hint"), false),
+        };
+        Some(
+            div()
+                .id("canvas-link-create-bar")
+                .flex()
+                .flex_col()
+                .px(self.metrics.space(2))
+                .py(self.metrics.space(1))
+                .border_b_1()
+                .border_color(rgb(p.border))
+                .bg(rgb(p.surface))
+                .text_color(rgb(p.text))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(self.msg("canvas.link_prompt"))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .h(px(28. * self.metrics.ui_scale))
+                                .flex()
+                                .items_center()
+                                .px(px(8.))
+                                .border_1()
+                                .border_color(rgb(p.border_subtle))
+                                .bg(rgb(p.background))
+                                .child(state.input.clone()),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_color(rgb(if error { p.error } else { p.muted }))
+                        .child(hint),
+                ),
+        )
+    }
+
     /// Open a `.canvas` board from the vault as a canvas tab (ticket §6, §17 C1). A board already
     /// open in another tab is focused instead of stacked, like a diagram (D180 audit). A read or
     /// parse failure logs the reason and opens nothing: a damaged file is never shown as an empty
@@ -2533,6 +2695,7 @@ impl RootView {
         }
         let mut open_editor = false;
         let mut open_file: Option<String> = None;
+        let mut open_url: Option<String> = None;
         if let Some(state) = self.canvas.as_mut() {
             // The SE resize handle (slice 3), tested before the selection moves: it answers
             // only for the already-selected card, so the selecting press itself can never
@@ -2572,10 +2735,21 @@ impl RootView {
                 // C4 (ticket §7, ruling 8): a file card's double-click opens its file through
                 // the tree's own `click_file` dispatch below — the SE handle above keeps its
                 // priority, and the armed drag from the first click clears, exactly as the
-                // text editor branch does. A link double-click is not a file card and falls
-                // through to the drag arm it has always taken.
+                // text editor branch does.
                 state.drag = None;
                 open_file = Some(card.file.clone());
+            } else if ev.click_count == 2
+                && let Some(CanvasNode::Link(card)) =
+                    state.doc.nodes.iter().find(|node| node.id() == press_id)
+            {
+                // C6 link cards (D337, ticket Q5): a link card's double-click opens its
+                // address through the same policy as note and face links
+                // (`follow_link_url`, D336) — the SE handle above keeps its priority and
+                // the armed drag from the first click clears, exactly as the file branch
+                // does. A stored address from elsewhere is classified at click time, so a
+                // refused scheme never reaches the OS opener from here either.
+                state.drag = None;
+                open_url = Some(card.url.clone());
             } else if drag_ok {
                 state.begin_drag(press_id, pointer);
             }
@@ -2591,6 +2765,12 @@ impl RootView {
             // or diagram logs and opens nothing; anything else opens its error tab).
             self.log.event("click", &format!("file {path}"));
             self.click_file(&path, window, cx);
+        }
+        if let Some(url) = open_url {
+            // The shared link policy (D336): another card's editor and the edge popover
+            // already committed at the top of this press, exactly as the face-press route
+            // guarantees for its own `follow_link_url` call.
+            self.follow_link_url(&url, cx);
         }
         cx.notify();
     }

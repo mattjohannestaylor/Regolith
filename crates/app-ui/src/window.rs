@@ -732,6 +732,12 @@ struct RootView {
     /// No canvas tab is open whenever this is `Some` — the command focuses an existing board
     /// instead of asking — so the prompt sits over whatever tab is active.
     canvas_create: Option<CanvasCreateState>,
+    /// The Add-link-card prompt (C6 link cards, D337): its address box and last refusal,
+    /// while open over a canvas tab. The pair below mirrors the creation prompt's focus
+    /// hand-back exactly.
+    canvas_link_create: Option<CanvasLinkCreateState>,
+    /// Cancelling the link prompt hands keyboard focus back on the next frame.
+    canvas_link_create_refocus: bool,
     /// Cancelling the creation prompt hands keyboard focus back on the next frame (the
     /// `canvas_refocus_root` shape, but to the active note's editor: the prompt sat over a note,
     /// and the box's unmount would otherwise drop focus nowhere).
@@ -908,6 +914,10 @@ struct RootView {
     /// paths from file cards, performed in `render` through `click_file` beside the block
     /// actions (`perform_embed_open_requests`, called from `perform_block_actions`).
     embed_open_requests: Rc<RefCell<Vec<String>>>,
+    /// The link opens a miniature's double-click queued (D337, `window/embed.rs`):
+    /// addresses from link cards, performed in `render` through `follow_link_url`
+    /// beside the file opens (`perform_embed_url_open_requests`).
+    embed_url_requests: Rc<RefCell<Vec<String>>>,
     /// The graph view, when it is open (REQ-GRPH-1 to 8). It replaces the note in the middle of the window.
     graph: Option<GraphView>,
     /// The command registry; the local-graph command is registered in it (REQ-GRPH-2, REQ-CMD-1).
@@ -2674,6 +2684,8 @@ impl RootView {
             canvas_refocus_root: false,
             canvas_create: None,
             canvas_create_refocus: false,
+            canvas_link_create: None,
+            canvas_link_create_refocus: false,
             tree_drag: None,
             tree_drag_suppress_click: None,
             image_editor: None,
@@ -2779,6 +2791,7 @@ impl RootView {
             embed_stamp: None,
             embed_relayout: Vec::new(),
             embed_open_requests: Rc::new(RefCell::new(Vec::new())),
+            embed_url_requests: Rc::new(RefCell::new(Vec::new())),
         };
         view.load_prose_font(cx);
         view.add_tab(window, cx);
@@ -3025,6 +3038,8 @@ impl RootView {
         // C5b: the embed miniatures' queued file opens drain here too, in the same
         // render-side perform step, through the tree's `click_file` dispatch.
         self.perform_embed_open_requests(window, cx);
+        // D337: queued link-card opens drain beside them through `follow_link_url`.
+        self.perform_embed_url_open_requests(cx);
         let queued: Vec<QueuedBlockAction> = self.block_actions.borrow_mut().drain(..).collect();
         for queued_action in queued {
             let action = queued_action.action;
@@ -8550,6 +8565,8 @@ mod command_registry_tests {
             // C6 groups, slice 1b: Set/Clear group background guard it the same way.
             "menu.canvas_group_background",
             "menu.canvas_group_background_clear",
+            // C6 link cards (D337): Add link card guards the canvas surface like the adds.
+            "menu.canvas_link_card",
             "menu.canvas_link",
             "menu.canvas_delete",
             "menu.canvas_zoom_in",

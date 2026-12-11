@@ -138,6 +138,8 @@ const MESSAGES: &[(&str, &str)] = &[
         "menu.canvas_group_background_clear",
         "Clear group background",
     ),
+    // C6 link cards (D337): opens the address prompt, hence the ellipsis.
+    ("menu.canvas_link_card", "Add link card\u{2026}"),
     ("menu.canvas_link", "Connect"),
     ("menu.canvas_delete", "Delete card"),
     ("menu.canvas_close", "Close the canvas"),
@@ -488,6 +490,16 @@ const MESSAGES: &[(&str, &str)] = &[
     ),
     ("canvas.new_exists", "{name} already exists in this vault"),
     ("canvas.new_failed", "Could not create {name}: {reason}"),
+    ("canvas.link_prompt", "Link address:"),
+    (
+        "canvas.link_hint",
+        "Enter adds the link card \u{b7} Esc cancels",
+    ),
+    ("canvas.link_empty", "Enter a link address first"),
+    (
+        "canvas.link_invalid",
+        "Enter a web address, starting with https://",
+    ),
     (
         "canvas.create_no_vault",
         "Open a vault first to create a canvas",
