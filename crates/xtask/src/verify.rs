@@ -10,7 +10,10 @@
 //! which separates the stubs from real failures and build errors. Every other step must exit 0.
 //!
 //! `--headless` skips the window layers and reports the run as incomplete; it is for iterating on
-//! the headless crates, not for calling the app validated.
+//! the headless crates, not for calling the app validated. Exit codes (Shell D6, owner option C):
+//! 0 only for a complete validated pass, 1 for a failed or blocked step or an unwritten report,
+//! and 2 for a run that passed everything it ran but is incomplete — the same code usage errors
+//! use, since both mean nothing was validated. `--list` runs nothing and exits 0.
 //!
 //! `--list` prints the steps this checkout would run, with the same flags and preflights, and runs
 //! nothing. `AGENTS.md` points at it instead of copying the list, so the two cannot drift.
@@ -33,7 +36,8 @@ const USAGE: &str =
   --no-wayland      skip the Wayland capture layer
   --list            print the steps this checkout would run and exit (nothing is run)
   --release         a release gate: the tree must be clean and no stub may remain
-  --pdfium PATH     libpdfium.so for the PDF tests (or set REGOLITH_PDFIUM)";
+  --pdfium PATH     libpdfium.so for the PDF tests (or set REGOLITH_PDFIUM)
+  exit codes:       0 complete validated pass, 1 failure, 2 incomplete pass or usage error";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Status {
@@ -901,8 +905,23 @@ pub fn run(args: &[String]) -> ExitCode {
     println!("report: {}", report_path.display());
     println!("json:   {}", json_path.display());
 
-    if failed || report_written.is_err() || json_written.is_err() {
+    gate_exit(
+        failed,
+        complete,
+        report_written.is_ok() && json_written.is_ok(),
+    )
+}
+
+/// The gate's exit code (Shell D6, owner option C): 0 only for a complete validated pass;
+/// 1 for a failed or blocked step or an unwritten report; 2 for a run that passed everything
+/// it ran but is incomplete — the same code usage errors use, since both mean nothing was
+/// validated. In practice incompleteness without a blocked step only comes from the deliberate
+/// `--headless` / `--no-wayland` skips, because a default run's blocked layers already fail.
+fn gate_exit(failed: bool, complete: bool, writes_ok: bool) -> ExitCode {
+    if failed || !writes_ok {
         ExitCode::from(1)
+    } else if !complete {
+        ExitCode::from(2)
     } else {
         ExitCode::from(0)
     }
@@ -924,6 +943,17 @@ mod tests {
         );
         assert_eq!(pending_stubs("passed: 10"), None);
         assert_eq!(pending_stubs("passummary"), None);
+    }
+
+    #[test]
+    fn a_complete_pass_exits_0_an_incomplete_pass_exits_2_and_a_failure_exits_1() {
+        // Shell D6 (owner option C): the three states stay distinguishable by exit code.
+        assert_eq!(gate_exit(false, true, true), ExitCode::from(0));
+        assert_eq!(gate_exit(false, false, true), ExitCode::from(2));
+        assert_eq!(gate_exit(true, true, true), ExitCode::from(1));
+        assert_eq!(gate_exit(true, false, true), ExitCode::from(1));
+        assert_eq!(gate_exit(false, true, false), ExitCode::from(1));
+        assert_eq!(gate_exit(false, false, false), ExitCode::from(1));
     }
 
     #[test]
