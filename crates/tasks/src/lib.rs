@@ -15,3 +15,4 @@ mod parse;
 mod views;
 
 pub use contract::*;
+pub use dates::weekday_named;

@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use regolith_markdown_app_model::{
     Rgba, SettingsDoc, Theme, ThemeMode, Value, parse_settings, theme_from_toml, validate_theme,
 };
+use regolith_markdown_tasks::Weekday;
 
 use crate::applog::user_settings_path;
 
@@ -401,6 +402,34 @@ pub fn extract_cache_max_bytes() -> u64 {
         return regolith_markdown_extract::DEFAULT_CACHE_MAX_BYTES;
     };
     extract_cache_max_bytes_in(&text)
+}
+
+/// The week start for date queries (Md 9a, owner decision 2026-12-11: a user setting,
+/// Monday to start). `week_start = "sunday"` — full names and three-letter forms, any
+/// case; a missing, invalid or non-text value uses Monday.
+pub const WEEK_START_KEY: &str = "week_start";
+
+/// The week start from settings text (the pure half of `week_start`, for tests).
+pub fn week_start_in(text: &str) -> Weekday {
+    let Ok(doc) = parse_settings(text) else {
+        return Weekday::Monday;
+    };
+    match doc.get(WEEK_START_KEY) {
+        Some(Value::Str(s)) => regolith_markdown_tasks::weekday_named(&s.trim().to_lowercase())
+            .unwrap_or(Weekday::Monday),
+        _ => Weekday::Monday,
+    }
+}
+
+/// The saved week start for date queries. A missing or unparsable file uses Monday.
+pub fn week_start() -> Weekday {
+    let Some(path) = user_settings_path() else {
+        return Weekday::Monday;
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Weekday::Monday;
+    };
+    week_start_in(&text)
 }
 
 /// The saved autosave delay, clamped to a useful range. A missing or invalid key uses the default.
@@ -940,6 +969,29 @@ mod tests {
             extract_cache_max_bytes_in("extract.cache_max_mb = -3\n"),
             200 * 1024 * 1024,
             "a negative value is invalid and falls back to the default"
+        );
+    }
+
+    #[test]
+    fn week_start_defaults_to_monday_and_reads_the_setting() {
+        // Md 9a (owner): a user setting (week_start), Monday to start; anything invalid
+        // or missing falls back to Monday.
+        assert_eq!(week_start_in(""), Weekday::Monday);
+        assert_eq!(week_start_in("week_start = \"sunday\"\n"), Weekday::Sunday);
+        assert_eq!(week_start_in("week_start = \"Sun\"\n"), Weekday::Sunday);
+        assert_eq!(
+            week_start_in("week_start = \"SATURDAY\"\n"),
+            Weekday::Saturday
+        );
+        assert_eq!(
+            week_start_in("week_start = \"funday\"\n"),
+            Weekday::Monday,
+            "an unknown weekday name falls back to Monday"
+        );
+        assert_eq!(
+            week_start_in("week_start = 3\n"),
+            Weekday::Monday,
+            "a non-text value falls back to Monday"
         );
     }
 

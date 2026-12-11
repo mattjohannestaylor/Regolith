@@ -61,7 +61,8 @@ pub fn local_utc_offset_secs() -> i32 {
 
 /// The blocks query clock for the instant `now_secs` (seconds since the Unix epoch): the
 /// local date at the local UTC offset, so a query's "today" turns over at local midnight
-/// like the daily-note clock, not at UTC midnight. The week start stays Monday.
+/// like the daily-note clock, not at UTC midnight. The week start is the `week_start`
+/// setting (Md 9a, Monday unless configured).
 ///
 /// `REGOLITH_FAKE_UNIX` keeps its seam: when it pins an instant, that instant at offset
 /// zero is the clock (the same UTC reading [`SystemClock`] returns for a pinned instant),
@@ -73,14 +74,20 @@ pub fn query_clock(now_secs: i64) -> QueryClock {
         now_secs,
         std::env::var("REGOLITH_FAKE_UNIX").ok().as_deref(),
         local_utc_offset_secs(),
+        crate::themepref::week_start(),
     )
 }
 
-fn query_clock_with_offset(now_secs: i64, fake: Option<&str>, offset_secs: i32) -> QueryClock {
+fn query_clock_with_offset(
+    now_secs: i64,
+    fake: Option<&str>,
+    offset_secs: i32,
+    week_start: Weekday,
+) -> QueryClock {
     if let Some(secs) = fake_unix_secs(fake) {
-        return QueryClock::from_unix(secs, 0, Weekday::Monday);
+        return QueryClock::from_unix(secs, 0, week_start);
     }
-    QueryClock::from_unix(now_secs, offset_secs, Weekday::Monday)
+    QueryClock::from_unix(now_secs, offset_secs, week_start)
 }
 
 impl Clock for SystemClock {
@@ -150,23 +157,24 @@ mod tests {
     #[test]
     fn the_query_clock_uses_the_local_offset_apart_from_a_pinned_instant() {
         // 2026-01-01T01:00:00Z: at offset -2h the local date is still 2025-12-31; at +2h it
-        // is 2026-01-01. The week start stays Monday either way.
+        // is 2026-01-01. The passed week start is carried through either way (Md 9a).
         let instant = 1_767_229_200;
-        let west = query_clock_with_offset(instant, None, -2 * 3600);
+        let west = query_clock_with_offset(instant, None, -2 * 3600, Weekday::Monday);
         assert_eq!(
             (west.today.year, west.today.month, west.today.day),
             (2025, 12, 31)
         );
         assert_eq!(west.utc_offset_secs, -2 * 3600);
         assert_eq!(west.week_start, Weekday::Monday);
-        let east = query_clock_with_offset(instant, None, 2 * 3600);
+        let east = query_clock_with_offset(instant, None, 2 * 3600, Weekday::Monday);
         assert_eq!(
             (east.today.year, east.today.month, east.today.day),
             (2026, 1, 1)
         );
         // A pinned instant wins over both the supplied instant and the offset (offset 0,
         // the same UTC reading SystemClock gives a pinned instant).
-        let pinned = query_clock_with_offset(instant, Some("1796385600"), 2 * 3600);
+        let pinned =
+            query_clock_with_offset(instant, Some("1796385600"), 2 * 3600, Weekday::Monday);
         assert_eq!(pinned.now_secs, 1_796_385_600);
         assert_eq!(pinned.utc_offset_secs, 0);
         assert_eq!(
@@ -174,6 +182,9 @@ mod tests {
             (2026, 12, 4)
         );
         assert_eq!(pinned.week_start, Weekday::Monday);
+        // A configured week start (Md 9a) reaches the query clock unchanged, pinned or not.
+        let sunday = query_clock_with_offset(instant, None, 0, Weekday::Sunday);
+        assert_eq!(sunday.week_start, Weekday::Sunday);
     }
 
     #[test]

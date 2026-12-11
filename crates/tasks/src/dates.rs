@@ -166,7 +166,9 @@ pub(crate) fn next(rule: &Recurrence, anchor: Date, completed_on: Date) -> Date 
     }
 }
 
-fn weekday_named(word: &str) -> Option<Weekday> {
+/// A weekday by full or abbreviated English name, case as written by the caller (the
+/// recurrence parser lowercases first). Published for the `week_start` setting (Md 9a).
+pub fn weekday_named(word: &str) -> Option<Weekday> {
     Some(match word {
         "monday" | "mon" => Weekday::Monday,
         "tuesday" | "tue" | "tues" => Weekday::Tuesday,
