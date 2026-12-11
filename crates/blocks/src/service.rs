@@ -3,10 +3,14 @@
 //! A block is drawn off the interface thread: a request returns at once, the work runs on its own
 //! thread, and the finished output is collected by [`RenderService::poll`] from the interface's
 //! own loop. A block that takes longer than the timeout (REQ-BLK-3, default
-//! [`DEFAULT_BLOCK_TIMEOUT`], the setting `blocks.timeout_ms`) is stopped by setting its cancel
-//! flag, and it shows an error instead. The work sees the flag through the `&AtomicBool` it is
-//! given, which is the `cancel` of [`RenderContext`](crate::block::RenderContext). A panic inside
-//! the work becomes an error for that block; it never reaches the interface thread.
+//! [`DEFAULT_BLOCK_TIMEOUT`], the setting `blocks.timeout_ms`) shows an error instead, and its cancel flag is set — but only work that checks the flag
+//! actually stops, so a timed-out job's thread may run on detached (an orphan) until it
+//! finishes, when its result is dropped. At most [`MAX_RENDER_THREADS`] threads run at once,
+//! orphans included; past the cap, `submit` refuses the job with an error report and starts
+//! no thread (Media 4, owner decision 2026-12-11). The work sees the flag through the
+//! `&AtomicBool` it is given, which is the `cancel` of
+//! [`RenderContext`](crate::block::RenderContext). A panic inside the work becomes an error
+//! for that block; it never reaches the interface thread.
 //!
 //! [`BlockRenderer`] puts the cache and the service together for the editor: `want` asks for a
 //! block once, `pump` moves finished outputs into the cache, and `display` says what to draw now:
@@ -16,7 +20,7 @@
 //! Nothing here reads the note, writes a file or opens the network. The work is a closure the
 //! caller builds from owned copies of what it needs, so this module has no knowledge of the kinds.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -68,12 +72,30 @@ pub fn panic_output(kind: &str, source: &str) -> BlockOutput {
     })
 }
 
+/// The most render threads running at once, orphans included (Media 4, owner decision
+/// 2026-12-11). Past the cap, `submit` refuses new work instead of spawning a thread.
+pub const MAX_RENDER_THREADS: usize = 8;
+
+/// The error a block shows when the render thread cap was already reached (Media 4).
+pub fn refused_output(kind: &str, source: &str) -> BlockOutput {
+    BlockOutput::Error(BlockFailure {
+        kind: kind.to_string(),
+        error: BlockError::whole(
+            "drawing was refused because too many blocks are being drawn at once; edit the block to try again",
+        ),
+        source: source.to_string(),
+    })
+}
+
 struct Running {
     key: BlockKey,
     kind: String,
     source: String,
     started: Instant,
     cancel: Arc<AtomicBool>,
+    /// Whether a thread actually started; a job whose thread could not start has no thread
+    /// to orphan when it times out or is cancelled.
+    spawned: bool,
 }
 
 struct Done {
@@ -86,6 +108,10 @@ pub struct RenderService {
     timeout: Duration,
     next: JobId,
     running: HashMap<JobId, Running>,
+    /// Threads still running detached after their job timed out or was cancelled.
+    detached: usize,
+    /// Refused-at-submit reports, delivered by the next `poll`.
+    pending: VecDeque<JobReport>,
     tx: Sender<Done>,
     rx: Receiver<Done>,
 }
@@ -98,6 +124,8 @@ impl RenderService {
             timeout,
             next: 1,
             running: HashMap::new(),
+            detached: 0,
+            pending: VecDeque::new(),
             tx,
             rx,
         }
@@ -119,7 +147,9 @@ impl RenderService {
     }
 
     /// Start `work` on its own thread and return at once. `work` receives the cancel flag; it
-    /// should look at it between steps and stop when it is set.
+    /// should look at it between steps and stop when it is set. When [`MAX_RENDER_THREADS`]
+    /// threads are already running (orphans included), the job is refused instead: no thread
+    /// starts, and the next `poll` reports [`refused_output`].
     pub fn submit(
         &mut self,
         key: BlockKey,
@@ -129,12 +159,21 @@ impl RenderService {
     ) -> JobId {
         let id = self.next;
         self.next += 1;
+        if self.running.len() + self.detached >= MAX_RENDER_THREADS {
+            self.pending.push_back(JobReport {
+                id,
+                key,
+                output: refused_output(kind, source),
+                timed_out: false,
+            });
+            return id;
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancel);
         let tx = self.tx.clone();
         let (kind_owned, source_owned) = (kind.to_string(), source.to_string());
         // If no thread can start, the job is never reported and `poll` times it out.
-        let _ = thread::Builder::new()
+        let spawned = thread::Builder::new()
             .name(format!("block-{id}"))
             .spawn(move || {
                 let output = match catch_unwind(AssertUnwindSafe(|| work(&flag))) {
@@ -143,7 +182,8 @@ impl RenderService {
                 };
                 // The receiver may be gone when the note was closed; that is fine.
                 let _ = tx.send(Done { id, output });
-            });
+            })
+            .is_ok();
         self.running.insert(
             id,
             Running {
@@ -152,6 +192,7 @@ impl RenderService {
                 source: source.to_string(),
                 started: Instant::now(),
                 cancel,
+                spawned,
             },
         );
         id
@@ -160,7 +201,7 @@ impl RenderService {
     /// Jobs that finished or timed out since the last call, in completion order, with timed-out
     /// jobs last. Never blocks. `now` is the reading the timeouts are measured against.
     pub fn poll(&mut self, now: Instant) -> Vec<JobReport> {
-        let mut reports = Vec::new();
+        let mut reports: Vec<JobReport> = self.pending.drain(..).collect();
         while let Ok(done) = self.rx.try_recv() {
             if let Some(r) = self.running.remove(&done.id) {
                 reports.push(JobReport {
@@ -169,6 +210,9 @@ impl RenderService {
                     output: done.output,
                     timed_out: false,
                 });
+            } else {
+                // A detached thread finished; its result is dropped, as documented.
+                self.detached = self.detached.saturating_sub(1);
             }
         }
         let mut overdue: Vec<JobId> = self
@@ -180,6 +224,9 @@ impl RenderService {
         overdue.sort_unstable();
         for id in overdue {
             if let Some(r) = self.running.remove(&id) {
+                if r.spawned {
+                    self.detached += 1;
+                }
                 r.cancel.store(true, Ordering::SeqCst);
                 let output = timeout_output(&r.kind, &r.source, self.timeout);
                 reports.push(JobReport {
@@ -196,8 +243,12 @@ impl RenderService {
     /// Stop a job: its flag is set, and its result, if one comes, is dropped.
     pub fn cancel(&mut self, id: JobId) {
         if let Some(r) = self.running.remove(&id) {
+            if r.spawned {
+                self.detached += 1;
+            }
             r.cancel.store(true, Ordering::SeqCst);
         }
+        self.pending.retain(|report| report.id != id);
     }
 
     /// Jobs still running.

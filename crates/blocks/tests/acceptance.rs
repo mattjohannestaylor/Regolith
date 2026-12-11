@@ -2223,6 +2223,154 @@ fn req_blk_3c_b_a_panic_inside_a_drawing_becomes_an_error_for_that_block_only() 
 }
 
 #[test]
+fn req_blk_3d_renders_are_refused_past_the_thread_cap_and_orphans_hold_a_slot() {
+    // Media 4 (owner decision): at most MAX_RENDER_THREADS threads run at once, orphans
+    // included; past the cap a submit is refused with an error report and no thread starts.
+    use regolith_markdown_blocks::{BlockKey, BlockOutput, MAX_RENDER_THREADS, RenderService};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    fn wait_until(mut f: impl FnMut() -> bool) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !f() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        f()
+    }
+
+    // Fill the cap with drawings waiting for a release.
+    let mut svc = RenderService::new(std::time::Duration::from_secs(30));
+    let release = Arc::new(AtomicBool::new(false));
+    let started = Arc::new(AtomicUsize::new(0));
+    for i in 0..MAX_RENDER_THREADS {
+        let rel = Arc::clone(&release);
+        let st = Arc::clone(&started);
+        let source = format!("s{i}");
+        svc.submit(
+            BlockKey::new("rg-svg", &source, "light", 400),
+            "rg-svg",
+            &source,
+            move |_| {
+                st.fetch_add(1, Ordering::SeqCst);
+                while !rel.load(Ordering::SeqCst) {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+                svg_done()
+            },
+        );
+    }
+    assert!(
+        wait_until(|| started.load(Ordering::SeqCst) == MAX_RENDER_THREADS),
+        "every capped drawing started its thread"
+    );
+    // The next submit is refused: its work never runs and poll reports the refusal at once.
+    let refused_calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::clone(&refused_calls);
+    let refused_id = svc.submit(
+        BlockKey::new("rg-svg", "overflow", "light", 400),
+        "rg-svg",
+        "overflow",
+        move |_| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            svg_done()
+        },
+    );
+    let reports = svc.poll(std::time::Instant::now());
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].id, refused_id);
+    assert!(!reports[0].timed_out, "a refusal is not a timeout");
+    match &reports[0].output {
+        BlockOutput::Error(f) => {
+            assert!(f.error.message.contains("refused"), "{}", f.error.message)
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        refused_calls.load(Ordering::SeqCst),
+        0,
+        "refused work never starts"
+    );
+    release.store(true, Ordering::SeqCst);
+    assert!(wait_until(|| {
+        svc.poll(std::time::Instant::now());
+        svc.in_flight() == 0
+    }));
+
+    // Orphans hold their slots: jobs that time out keep counting until their threads finish.
+    let mut svc = RenderService::new(std::time::Duration::from_millis(50));
+    let release = Arc::new(AtomicBool::new(false));
+    for i in 0..MAX_RENDER_THREADS {
+        let rel = Arc::clone(&release);
+        let source = format!("o{i}");
+        svc.submit(
+            BlockKey::new("rg-svg", &source, "light", 400),
+            "rg-svg",
+            &source,
+            move |_| {
+                while !rel.load(Ordering::SeqCst) {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+                svg_done()
+            },
+        );
+    }
+    let reports = svc.poll(std::time::Instant::now() + std::time::Duration::from_secs(60));
+    assert_eq!(reports.len(), MAX_RENDER_THREADS);
+    assert!(
+        reports.iter().all(|r| r.timed_out),
+        "every capped job timed out"
+    );
+    let refused_calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::clone(&refused_calls);
+    svc.submit(
+        BlockKey::new("rg-svg", "still-full", "light", 400),
+        "rg-svg",
+        "still-full",
+        move |_| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            svg_done()
+        },
+    );
+    let reports = svc.poll(std::time::Instant::now());
+    assert_eq!(
+        reports.len(),
+        1,
+        "orphans still hold every slot, so this is refused"
+    );
+    assert_eq!(refused_calls.load(Ordering::SeqCst), 0);
+    // Once the orphans finish and are collected, submissions are accepted again. Probe with a
+    // fresh drawing until one is accepted and runs to its output: a refused probe reports the
+    // refusal at once, and polling between probes collects the finished orphans.
+    svc.set_timeout(std::time::Duration::from_secs(30));
+    release.store(true, Ordering::SeqCst);
+    let mut accepted = false;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !accepted && std::time::Instant::now() < deadline {
+        let id = svc.submit(
+            BlockKey::new("rg-svg", "again", "light", 400),
+            "rg-svg",
+            "again",
+            |_| svg_done(),
+        );
+        loop {
+            let reports = svc.poll(std::time::Instant::now());
+            if let Some(report) = reports.iter().find(|r| r.id == id) {
+                accepted = matches!(report.output, BlockOutput::Svg { .. });
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        if !accepted {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+    assert!(accepted, "a fresh drawing runs once the orphans finish");
+}
+
+#[test]
 fn req_blk_3e_a_changed_block_keeps_the_old_drawing_marked_refreshing_until_the_new_one_arrives() {
     use regolith_markdown_blocks::{BlockKey, BlockRenderer, Display};
     let mut r = BlockRenderer::new(std::time::Duration::from_secs(30), 8);

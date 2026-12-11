@@ -36,6 +36,7 @@ pub use block::{
 pub use common::BlockError;
 pub use html_layout::{document_of, layout_html};
 pub use service::{
-    BlockRenderer, Display, JobId, JobReport, RenderService, panic_output, timeout_output,
+    BlockRenderer, Display, JobId, JobReport, MAX_RENDER_THREADS, RenderService, panic_output,
+    refused_output, timeout_output,
 };
 pub use toc::{TocEntry, toc_depth, toc_height, toc_key};
