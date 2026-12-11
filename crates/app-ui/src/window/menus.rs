@@ -144,6 +144,12 @@ static VIEW_CANVAS: &[MenuRow] = &[
     ("menu.canvas_zoom_out", |t, _, c| t.canvas_zoom_out(c)),
     ("menu.canvas_zoom_fit", |t, _, c| t.canvas_zoom_fit(c)),
     ("menu.canvas_close", |t, w, c| t.canvas_close_tab(w, c)),
+    // C6 groups (slice 1a, D334): Add group is the LAST leaf, deliberately not with the other
+    // adds — every row above it keeps its proven 26 px-pitch XTEST anchor, and this row's own
+    // anchor is new. No toolbar button in this slice (the XTEST toolbar anchors must not
+    // move); this row, and the palette command the one menu table registers from it, are the
+    // entry points.
+    ("menu.canvas_add_group", |t, _, c| t.canvas_add_group(c)),
 ];
 
 /// The Insert submenus: the formatting toolbar's groups, in `FORMAT_BUTTONS` order. Every leaf is a
@@ -517,6 +523,7 @@ impl RootView {
             | "menu.graph_close" => Some(TabView::Graph),
             "menu.canvas_add"
             | "menu.canvas_add_file"
+            | "menu.canvas_add_group"
             | "menu.canvas_link"
             | "menu.canvas_delete"
             | "menu.canvas_zoom_in"

@@ -1043,6 +1043,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # card a (panel size stays at its 400x200 floor at scale 1.0). Predicted values are
     # in the trailing comments; the tuples stay unchanged until measured.
     "canvas.first_card": (499, 334),  # centre of card a at the fitted pan (was (441, 257) pre-fit)
+    "menurow.view.canvas_add_group": (440, 412),  # Canvas submenu last leaf (C6 groups, D334)
+    "canvas.group_centre": (640, 411),  # centre of the created group at the fitted view (D334)
     # Canvas C5b (D333): anchors inside the fitted miniature in Embed.md, measured from the
     # canvas-embed run's embed-open.png (box ~x285-765, y232-550; file card b centre).
     "canvas.embed_file_card": (666, 315),  # centre of card b (Welcome.md) in the miniature
@@ -2409,6 +2411,31 @@ SCENARIOS: dict[str, list[str]] = {
         "key:ctrl+s=card-saved",
         "waitlog:canvas   saved Board.canvas|20=card-saved-on-disk",
     ],
+    # Canvas C6 groups 1a (D334): View > Canvas > Add group creates a centred group on the
+    # seeded board; a double-click opens its label editor (type, then click empty board to
+    # commit); Connect from card a to the group draws the edge. The saved copy is asserted in
+    # the Rust suite (group label + edge endpoint on disk).
+    "canvas-groups": [
+        "wait:2=grp-board-open",
+        "click:@menu.view=grp-menu-open",
+        "click:@menurow.view.canvas=grp-canvas-parent",
+        "wait:1=grp-add-menu-open",
+        "click:@menurow.view.canvas_add_group=grp-add-group",
+        "wait:1=grp-group-created",
+        "doubleclick:@canvas.group_centre=grp-label-open",
+        "wait:1=grp-label-editor",
+        "key:ctrl+a=grp-label-select-all",
+        "type:Research area=grp-label-typed",
+        "click:@canvas.board.empty=grp-label-commit",
+        "wait:1=grp-label-committed",
+        "click:@canvas.first_card=grp-select-a",
+        "click:@canvas.link.start=grp-link-start",
+        "click:@canvas.group_centre=grp-link-target",
+        "click:@canvas.link.finish=grp-link-finish",
+        "wait:1=grp-edge-to-group",
+        "key:ctrl+s=grp-saved",
+        "waitlog:canvas   saved Board.canvas|20=grp-saved-on-disk",
+    ],
     # Canvas C5a (D332) + C5b (D333): a note embedding a board draws the fitted live miniature;
     # caret on the embed line restores the raw text (engine rule), and a missing board shows its
     # placeholder under it. The seeded Embed.md carries both lines; no clicks, keys only.
@@ -3260,7 +3287,7 @@ def run_capture_locked(args) -> dict:
                     "# Callout demo\n",
                     encoding="utf-8",
                 )
-            if args.scenario in ("canvas-file", "canvas-wheel"):
+            if args.scenario in ("canvas-file", "canvas-wheel", "canvas-groups"):
                 # Canvas C1 (D288): a board is a normal vault file (JSON Canvas 1.0). The saved layout
                 # opens it, which is the same `open_attachment` route the tree takes for a non-note.
                 # (canvas-wheel, slice 2, reuses this seed verbatim: same nodes/edges.)
@@ -4011,7 +4038,7 @@ def run_capture_locked(args) -> dict:
                             for board in ("Canvas.canvas", "Created board.canvas"):
                                 saved = (work_vault / board).read_text(encoding="utf-8")
                                 (out / f"saved-{board}").write_text(saved, encoding="utf-8")
-                        if args.scenario in ("canvas-file", "canvas-face", "canvas-wheel", "canvas-viewport", "canvas-edges"):
+                        if args.scenario in ("canvas-file", "canvas-face", "canvas-wheel", "canvas-viewport", "canvas-edges", "canvas-groups"):
                             # Canvas C2 (D292 pattern): keep the board the app actually
                             # wrote, like formatting/properties above; the Rust suite asserts
                             # node a's text is "Rewritten card" (canvas-file) / the checkbox
@@ -4021,7 +4048,8 @@ def run_capture_locked(args) -> dict:
                             board_name = {"canvas-file": "Board.canvas",
                                           "canvas-wheel": "Board.canvas",
                                           "canvas-viewport": "Board.canvas",
-                                          "canvas-edges": "Board.canvas"}.get(
+                                          "canvas-edges": "Board.canvas",
+                                          "canvas-groups": "Board.canvas"}.get(
                                               args.scenario, "FaceProof.canvas")
                             saved = (work_vault / board_name).read_text(encoding="utf-8")
                             (out / f"saved-{board_name}").write_text(saved, encoding="utf-8")

@@ -37,6 +37,7 @@ const SCENARIOS: &[&str] = &[
     "canvas-embed",
     "canvas-face",
     "canvas-file",
+    "canvas-groups",
     "canvas-viewport",
     "canvas-wheel",
     "conflict",
@@ -3337,6 +3338,56 @@ fn canvas_file_opens_as_a_drawn_board() {
     assert!(
         !saved.contains("\"First card\""),
         "the seeded card text must not survive the rewrite: {saved:?}"
+    );
+}
+
+/// Canvas C6 groups 1a (D334): the Canvas submenu's Add group creates a centred group, a
+/// double-click edits its label (committed by clicking empty board), and Connect draws an
+/// edge from card a onto the group. Log markers prove each act; the saved board copy proves
+/// the label and the edge endpoint reached disk (string-scan, the canvas-file pattern).
+#[test]
+fn canvas_group_creation_label_and_connect() {
+    let _turn = take_turn();
+    let out = out_dir().with_file_name("x11-screenshots-canvas-groups");
+    run_scenario(
+        "canvas-groups",
+        &[
+            "menu item menu.canvas_add_group",
+            "canvas   group added ",
+            "canvas   group label updated ",
+            "canvas   link started",
+            "canvas   arrow added",
+            "canvas   saved Board.canvas",
+        ],
+        &[
+            "grp-board-open.png",
+            "grp-add-menu-open.png",
+            "grp-group-created.png",
+            "grp-label-editor.png",
+            "grp-label-committed.png",
+            "grp-edge-to-group.png",
+        ],
+    );
+    let saved = std::fs::read_to_string(out.join("saved-Board.canvas"))
+        .expect("the harness must copy out the saved Board.canvas (D334)");
+    assert!(
+        saved.contains("\"label\": \"Research area\""),
+        "the group label must reach disk: {saved:?}"
+    );
+    // The group node's id (written id-first, the canvas-file scan pattern), then an edge
+    // endpoint naming it.
+    let group_at = saved
+        .find("\"type\": \"group\"")
+        .expect("the saved board must carry the created group");
+    let id_at = saved[..group_at]
+        .rfind("\"id\": \"")
+        .expect("the group node carries an id")
+        + "\"id\": \"".len();
+    let group_id = saved[id_at..].split('"').next().expect("group id value");
+    assert!(
+        saved.contains(&format!("\"fromNode\": \"{group_id}\""))
+            || saved.contains(&format!("\"toNode\": \"{group_id}\"")),
+        "an edge endpoint must name the group {group_id}: {saved:?}"
     );
 }
 

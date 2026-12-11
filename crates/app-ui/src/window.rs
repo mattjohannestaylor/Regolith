@@ -8468,6 +8468,8 @@ mod command_registry_tests {
             "menu.canvas_add",
             // C4: the split add-file row and the zoom rows guard the canvas surface like the rest.
             "menu.canvas_add_file",
+            // C6 groups (slice 1a): Add group guards the canvas surface like the other adds.
+            "menu.canvas_add_group",
             "menu.canvas_link",
             "menu.canvas_delete",
             "menu.canvas_zoom_in",

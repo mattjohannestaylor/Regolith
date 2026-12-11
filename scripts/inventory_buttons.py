@@ -89,6 +89,8 @@ MENU_CLICKS = {
     # (the add-file row's picker is Esc-closed there; canvas-create clicks the toolbar
     # button's own picker through to a placed card).
     "menu.canvas_add_file": ("view-function-menus", "fn-canvas-add-file"),
+    # Canvas C6 groups 1a (D334): Add group is the submenu's last leaf, clicked by canvas-groups.
+    "menu.canvas_add_group": ("canvas-groups", "grp-add-group"),
     "menu.canvas_link": ("view-function-menus", "fn-canvas-link"),
     "menu.canvas_delete": ("view-function-menus", "fn-canvas-delete"),
     "menu.canvas_zoom_in": ("view-function-menus", "fn-canvas-zoom-in"),

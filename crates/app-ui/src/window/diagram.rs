@@ -1339,6 +1339,31 @@ impl RootView {
         self.canvas_changed(cx);
     }
 
+    /// Add a group centred on the visible board (C6 groups, slice 1a): the Canvas submenu row
+    /// `menu.canvas_add_group` and, through the one menu table, the same-named palette command.
+    /// No toolbar button in this slice — the proven XTEST toolbar anchors must not move; a
+    /// button can come later with re-measured anchors. Guarded and commit-first exactly like
+    /// `canvas_add_card` (an open card or group-label editor and an open edge popover commit
+    /// as their own undo steps before the add's snapshot), one undo step for the group itself,
+    /// selected on creation, and saved through `canvas_changed` like every other add. Where
+    /// it lands is [`CanvasTab::new_group_centre_top_left`]: the visible centre through the
+    /// current view at the default 300x200, geometrically nested in whatever group already
+    /// contains that centre.
+    pub(super) fn canvas_add_group(&mut self, cx: &mut Context<Self>) {
+        if !self.surface_ready(TabView::Canvas, "add group") {
+            return;
+        }
+        self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
+        let Some(state) = self.canvas.as_mut() else {
+            return;
+        };
+        let (x, y) = state.new_group_centre_top_left();
+        let id = state.add_group(x, y);
+        self.log.event("canvas", &format!("group added {id}"));
+        self.canvas_changed(cx);
+    }
+
     /// Add-file-card entry (C4, ticket §7): a toolbar button and a Canvas-submenu row. Guarded
     /// like `canvas_add_card`, commits any open card editor / edge popover first (so the picker
     /// opens over the board as the user last saw it, and the drain's commit is then a no-op),
@@ -1760,10 +1785,13 @@ impl RootView {
             .map_or(100.0, |state| state.view.percent())
     }
 
-    /// Open the floating text editor on card `id` (ticket §7 Q3, §17 C2's editor half). Only
-    /// `text` nodes open one; a file, link, group or unknown card's double-click stays a no-op in
-    /// this slice. Opening another card commits the one already open first; opening the card
-    /// already being edited only refocuses its editor.
+    /// Open the floating text editor on card `id` (ticket §7 Q3, §17 C2's editor half). `text`
+    /// nodes open one for their Markdown; `group` nodes open the same editor for their
+    /// one-line label (C6 groups, slice 1a — the label loads as the editor's text and commits
+    /// through `CanvasTab::set_group_label` on close, flattened and trimmed there, with the
+    /// formatting bar hidden for it in the pane). A file, link or unknown card's double-click
+    /// stays a no-op here. Opening another card commits the one already open first; opening
+    /// the card already being edited only refocuses its editor.
     pub(super) fn canvas_open_card_editor(
         &mut self,
         id: &str,
@@ -1771,7 +1799,8 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         use regolith_markdown_editor_core::EditorMode;
-        // The node's text as the board holds it now. A card that is gone, or is not a text card,
+        // The node's text as the board holds it now: a text card's Markdown, or a group's
+        // label (empty when the group carries none). A card that is gone, or is neither,
         // has nothing to edit here.
         let Some(text) = self.canvas.as_ref().and_then(|state| {
             state
@@ -1781,6 +1810,7 @@ impl RootView {
                 .find(|node| node.id() == id)
                 .and_then(|node| match node {
                     CanvasNode::Text(card) => Some(card.text.clone()),
+                    CanvasNode::Group(group) => Some(group.label.clone().unwrap_or_default()),
                     _ => None,
                 })
         }) else {
@@ -1876,6 +1906,13 @@ impl RootView {
     /// text, and it writes through the model (`CanvasTab::set_card_text`) only — never through a
     /// session, which a card has none of. Takes no `window`: callers that have one refocus the
     /// root themselves, since leaving a tab or saving has no window to refocus with.
+    ///
+    /// A group label rides the same editor and the same close (C6 groups, slice 1a): the
+    /// commit branches on the node's kind to `CanvasTab::set_group_label` — still one board
+    /// undo step, empty text clearing the label — and logs `group label …` instead. Done,
+    /// a press outside the panel and every commit-first caller (add, link, undo/redo, save,
+    /// leaving the tab) all come through here, so the label has exactly the card text's
+    /// commit rules; Esc stays the editor's own (its menus), as D297 settled for cards.
     pub(super) fn canvas_close_card_editor(&mut self, cx: &mut Context<Self>) {
         let Some(state) = self.canvas.as_mut() else {
             return;
@@ -1887,16 +1924,44 @@ impl RootView {
         // without it, where focus lands when the editor unmounts is a race.
         self.canvas_refocus_root = true;
         let text = edit.editor.read(cx).text().to_string();
-        let changed = state.set_card_text(&edit.id, &text);
+        let is_group = matches!(
+            state.doc.nodes.iter().find(|node| node.id() == edit.id),
+            Some(CanvasNode::Group(_))
+        );
+        let changed = if is_group {
+            state.set_group_label(&edit.id, &text)
+        } else {
+            state.set_card_text(&edit.id, &text)
+        };
         // The borrow of `self.canvas` ends above; the log and the save arming below need `self`.
         if changed {
-            self.log
-                .event("canvas", &format!("card text updated {}", edit.id));
+            self.log.event(
+                "canvas",
+                &format!(
+                    "{}updated {}",
+                    if is_group {
+                        "group label "
+                    } else {
+                        "card text "
+                    },
+                    edit.id
+                ),
+            );
             // Dirty by derivation plus autosave arming, exactly like a structural change (§2.2).
             self.canvas_changed(cx);
         } else {
-            self.log
-                .event("canvas", &format!("card text unchanged {}", edit.id));
+            self.log.event(
+                "canvas",
+                &format!(
+                    "{}unchanged {}",
+                    if is_group {
+                        "group label "
+                    } else {
+                        "card text "
+                    },
+                    edit.id
+                ),
+            );
             cx.notify();
         }
     }
@@ -2196,7 +2261,8 @@ impl RootView {
     /// One press on a canvas card: commit another card's open editor, select this card, then
     /// either arm its SE-handle resize (an already-selected card's handle press, slice 3, which
     /// beats both branches below), arm its drag, open the floating editor on a text card's
-    /// double-click, or open a file card's file on its double-click (C4, through `click_file`).
+    /// double-click or on a group's double-click for its label (C6 groups, slice 1a), or open
+    /// a file card's file on its double-click (C4, through `click_file`).
     /// Shared
     /// by the card's own bubble handler and a face's capture handler (spike): a press the face
     /// capture stops never reaches the bubble phase, so the capture handler runs this itself.
@@ -2224,6 +2290,34 @@ impl RootView {
             return;
         }
         let pointer = window_point(ev.position);
+        // C6 groups (slice 1a): a press delivered to a group resolves to the topmost-drawn
+        // group containing the point — paint order in the pane's groups pass is document
+        // order, and `CanvasTab::topmost_group_at` is that order stated as the hit rule, so
+        // a click inside nested groups selects (and drags, links from, or labels) the group
+        // the eye sees on top, whichever sibling GPUI delivered the press to. Only a group
+        // press resolves: a card inside a group paints above every group and keeps its own
+        // press. Before the surface is measured there is no trustworthy board point, so the
+        // delivered group stands. Everything below reads the resolved id.
+        let resolved_press_id: String = match self.canvas.as_ref() {
+            Some(state)
+                if matches!(
+                    state.doc.nodes.iter().find(|node| node.id() == press_id),
+                    Some(CanvasNode::Group(_))
+                ) =>
+            {
+                let (_, _, client_w, client_h) = state.client.get();
+                if client_w <= 1.0 || client_h <= 1.0 {
+                    press_id.to_string()
+                } else {
+                    let (board_x, board_y) = state.board_point(pointer.0, pointer.1);
+                    state
+                        .topmost_group_at(board_x, board_y)
+                        .unwrap_or_else(|| press_id.to_string())
+                }
+            }
+            _ => press_id.to_string(),
+        };
+        let press_id = resolved_press_id.as_str();
         // A press on another card while one is being edited is outside its panel, so it commits
         // that editor first (§2.2); the panel itself occludes the card being edited, so this
         // press cannot land there.
@@ -2267,14 +2361,27 @@ impl RootView {
                 state.drag = None;
                 open_editor = true;
             } else if ev.click_count == 2
+                && matches!(
+                    state.doc.nodes.iter().find(|node| node.id() == press_id),
+                    Some(CanvasNode::Group(_))
+                )
+            {
+                // C6 groups (slice 1a): a group's double-click opens the same floating
+                // editor on its label (the resolved topmost group, above) — the SE handle
+                // above keeps its priority, and the armed drag from the first click clears,
+                // exactly as the text editor branch does. `canvas_open_card_editor` loads
+                // the label and its close commits through `set_group_label`.
+                state.drag = None;
+                open_editor = true;
+            } else if ev.click_count == 2
                 && let Some(CanvasNode::File(card)) =
                     state.doc.nodes.iter().find(|node| node.id() == press_id)
             {
                 // C4 (ticket §7, ruling 8): a file card's double-click opens its file through
                 // the tree's own `click_file` dispatch below — the SE handle above keeps its
                 // priority, and the armed drag from the first click clears, exactly as the
-                // text editor branch does. A link or group double-click is not a file card and
-                // falls through to the drag arm it has always taken.
+                // text editor branch does. A link double-click is not a file card and falls
+                // through to the drag arm it has always taken.
                 state.drag = None;
                 open_file = Some(card.file.clone());
             } else if drag_ok {
@@ -2615,6 +2722,15 @@ impl RootView {
                     rect.height.max(18) as f32,
                 ))
             });
+        // C6 groups (slice 1a): a group label edit reuses this panel but hides the formatting
+        // bar below — a plain one-line label has nothing to format, and the bar's transforms
+        // target Markdown text.
+        let editing_is_group_label = state.editing.as_ref().is_some_and(|edit| {
+            matches!(
+                nodes.iter().find(|node| node.id() == edit.id),
+                Some(CanvasNode::Group(_))
+            )
+        });
         // The board's pan and zoom (pan/zoom slice 1): every board coordinate below goes
         // through this one transform — `screen = board * scale + pan` — replacing the
         // 1:1 shift hack that used to lift negative-coordinate boards into view. A
@@ -3435,9 +3551,11 @@ impl RootView {
                     // first slice-4 screenshot they plus their separators and the toggle draw
                     // ~360 px — wider than a 320 px panel, which spilled the toggle outside
                     // the panel border where it could not be clicked.
+                    // Hidden for a group label edit (`is_group_label`, C6 slice 1a): the
+                    // own-width room below still sizes the bar when it shows for a text card.
                     .children(self.formatting_bar_for(
                         &editor,
-                        true,
+                        !editing_is_group_label,
                         (panel_w - 16.0 - 40.0).max(0.0),
                         cx,
                     ))

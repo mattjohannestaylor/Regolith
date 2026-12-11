@@ -128,6 +128,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("menu.graph_close", "Close the graph"),
     ("menu.canvas_add", "Add text card"),
     ("menu.canvas_add_file", "Add file card\u{2026}"),
+    ("menu.canvas_add_group", "Add group"),
     ("menu.canvas_link", "Connect"),
     ("menu.canvas_delete", "Delete card"),
     ("menu.canvas_close", "Close the canvas"),

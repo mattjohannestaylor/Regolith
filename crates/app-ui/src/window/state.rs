@@ -7,7 +7,8 @@
 use super::*;
 
 use regolith_markdown_diagram_view::canvas::{
-    CanvasDoc, CanvasEdge, CanvasNode, CanvasRect, EdgeEnd, FileNode, NodeFrame, Side, TextNode,
+    CanvasDoc, CanvasEdge, CanvasNode, CanvasRect, EdgeEnd, FileNode, GroupNode, NodeFrame, Side,
+    TextNode,
 };
 
 /// A starter scene so the Excalidraw tab has something to draw before the user opens a file (D161, D165).
@@ -1219,6 +1220,12 @@ pub(super) struct ImageEditorState {
 /// The default size of a card the board creates, in board pixels.
 pub(super) const CANVAS_CARD_WIDTH: i64 = 150;
 pub(super) const CANVAS_CARD_HEIGHT: i64 = 70;
+/// The default size of a group the board creates, in board pixels (canvas C6 groups, slice 1a):
+/// large enough to hold cards around its centred creation point, small enough to stay a
+/// container rather than a second board. Settled with the create command; resizing after
+/// creation is the existing SE-handle gesture.
+pub(super) const CANVAS_GROUP_WIDTH: i64 = 300;
+pub(super) const CANVAS_GROUP_HEIGHT: i64 = 200;
 /// The least size a resize may commit, in board pixels (D5): deliberately the renderer display
 /// minimums, so a committed size never draws inflated. A degenerate size already in a file is
 /// only clamped when that node is resized (pan/zoom slice 3).
@@ -1410,15 +1417,33 @@ pub(super) fn canvas_centre_top_left(
     client_h: f32,
     view: CanvasViewport,
 ) -> (i64, i64) {
+    canvas_centre_top_left_sized(
+        client_w,
+        client_h,
+        view,
+        CANVAS_CARD_WIDTH,
+        CANVAS_CARD_HEIGHT,
+    )
+}
+
+/// [`canvas_centre_top_left`] for a frame of the caller's size (C6 groups, slice 1a): the
+/// group create centres its 300x200 frame on the visible board exactly as the file-card
+/// create centres the default card frame, through the same view and the same unmeasured
+/// fallback slot. Pure.
+pub(super) fn canvas_centre_top_left_sized(
+    client_w: f32,
+    client_h: f32,
+    view: CanvasViewport,
+    frame_w: i64,
+    frame_h: i64,
+) -> (i64, i64) {
     if client_w <= 1.0 || client_h <= 1.0 || !client_w.is_finite() || !client_h.is_finite() {
         return (60, 60);
     }
     let (centre_x, centre_y) = view.to_board(client_w / 2.0, client_h / 2.0);
-    let frame_w = CANVAS_CARD_WIDTH as f32;
-    let frame_h = CANVAS_CARD_HEIGHT as f32;
     (
-        (centre_x - frame_w / 2.0).round() as i64,
-        (centre_y - frame_h / 2.0).round() as i64,
+        (centre_x - frame_w as f32 / 2.0).round() as i64,
+        (centre_y - frame_h as f32 / 2.0).round() as i64,
     )
 }
 
@@ -2472,6 +2497,39 @@ impl CanvasTab {
         true
     }
 
+    /// Write a group's label (C6 groups, slice 1a): the one writer of group labels, with
+    /// `set_card_text`'s discipline — one board undo step for a real change, none (and
+    /// `false`) when the id is absent, is not a group node, or the label is unchanged. The
+    /// label the floating editor hands back is flattened to one line and trimmed, and an
+    /// empty result clears the field (`None`, the key leaves the file) rather than writing
+    /// `""` — an absent label draws the pane's `Group` fallback, an empty one would draw
+    /// blank. The unchanged compare is on the trimmed spellings, so opening the editor and
+    /// pressing Done without typing never takes a step, whatever padding the file carried.
+    /// Only `label` is written: `background`, `backgroundStyle` and every unknown field on
+    /// the group ride through untouched (P2).
+    pub(super) fn set_group_label(&mut self, id: &str, label: &str) -> bool {
+        let flat = crate::oneline::one_line(label);
+        let label = flat.trim();
+        let unchanged = match self.doc.nodes.iter().find(|node| node.id() == id) {
+            Some(CanvasNode::Group(node)) => node.label.as_deref().unwrap_or("").trim() == label,
+            _ => return false,
+        };
+        if unchanged {
+            return false;
+        }
+        self.push_undo();
+        let Some(CanvasNode::Group(node)) = self.doc.nodes.iter_mut().find(|node| node.id() == id)
+        else {
+            return false;
+        };
+        node.label = if label.is_empty() {
+            None
+        } else {
+            Some(label.to_string())
+        };
+        true
+    }
+
     /// Write an edge's label (C3): the one writer of edge labels, with `set_card_text`'s
     /// discipline — one board undo step for a real change, none (and `false`) when the edge is
     /// absent or the label is unchanged. The label is flattened to one line on the way in, and
@@ -2639,6 +2697,30 @@ impl CanvasTab {
         self.doc
             .nodes
             .push(CanvasNode::File(FileNode::new(frame, file)));
+        self.selected = Some(CanvasSelection::Node(id.clone()));
+        id
+    }
+
+    /// Add a group with its top-left at (`x`, `y`) in board pixels at the default group size
+    /// ([`CANVAS_GROUP_WIDTH`] × [`CANVAS_GROUP_HEIGHT`], C6 groups slice 1a). The id comes from
+    /// the same `card-N` counter as the card adds (`free_card_number`), so every create shares
+    /// one monotonic sequence. One undo step; the new group is selected. Nesting needs nothing
+    /// stored: the group is appended last, so it paints above every earlier group in the
+    /// pane's groups pass and behind every card, and it is nested exactly when its rectangle
+    /// sits inside another group's — JSON Canvas keeps containment geometric, with no parent
+    /// field to write. The group starts unlabelled and with no background, the spec's absent
+    /// forms. Returns the new node's id.
+    pub(super) fn add_group(&mut self, x: i64, y: i64) -> String {
+        self.push_undo();
+        let (number, id) = self.free_card_number(self.next_id + 1);
+        self.next_id = number;
+        let frame = NodeFrame::new(
+            id.clone(),
+            CanvasRect::new(x, y, CANVAS_GROUP_WIDTH, CANVAS_GROUP_HEIGHT),
+        );
+        self.doc
+            .nodes
+            .push(CanvasNode::Group(GroupNode::new(frame)));
         self.selected = Some(CanvasSelection::Node(id.clone()));
         id
     }
@@ -3283,6 +3365,44 @@ impl CanvasTab {
     pub(super) fn new_file_centre_top_left(&self) -> (i64, i64) {
         let (_, _, client_w, client_h) = self.client.get();
         canvas_centre_top_left(client_w, client_h, self.view)
+    }
+
+    /// The top-left a new group gets (C6 groups, slice 1a): the centre of the visible board
+    /// from the measured client cell, through the current view, less half the default group
+    /// frame — [`canvas_centre_top_left_sized`] with [`CANVAS_GROUP_WIDTH`] ×
+    /// [`CANVAS_GROUP_HEIGHT`]. A centre inside an existing group therefore creates the new
+    /// group geometrically nested inside it, with nothing extra to store.
+    pub(super) fn new_group_centre_top_left(&self) -> (i64, i64) {
+        let (_, _, client_w, client_h) = self.client.get();
+        canvas_centre_top_left_sized(
+            client_w,
+            client_h,
+            self.view,
+            CANVAS_GROUP_WIDTH,
+            CANVAS_GROUP_HEIGHT,
+        )
+    }
+
+    /// The topmost-drawn group containing the board point (`board_x`, `board_y`), if any (C6
+    /// groups, slice 1a): the last group in document order whose rect holds the point. Paint
+    /// order inside the pane's groups pass is document order, so the last containing group is
+    /// the one drawn on top — the hit rule is that same order, never size or nesting depth.
+    /// Containment is half-open, left/top inclusive and right/bottom exclusive, the one rule
+    /// `screen_rect_contains` and the group-drag carry already use. Cards are not answered
+    /// here: they paint above every group, so a press on a card inside a group is that card's
+    /// press, handled by the pane before this rule is consulted for a group press.
+    pub(super) fn topmost_group_at(&self, board_x: f32, board_y: f32) -> Option<String> {
+        self.doc.nodes.iter().rev().find_map(|node| match node {
+            CanvasNode::Group(group) => {
+                let frame = &group.frame;
+                let inside = board_x >= frame.x as f32
+                    && board_x < frame.x as f32 + frame.width as f32
+                    && board_y >= frame.y as f32
+                    && board_y < frame.y as f32 + frame.height as f32;
+                inside.then(|| frame.id.clone())
+            }
+            _ => None,
+        })
     }
 
     /// Where a tree-drag release at a window point would place its card (C4, ruling 6): the
@@ -5819,5 +5939,459 @@ mod tests {
             drag.armed,
             "coming back inside the threshold does not disarm it"
         );
+    }
+
+    /// C6 groups, slice 1a (req_canvas_9): creation placement — a new group is centred on
+    /// the visible board at the settled default 300x200 through the current view (identity,
+    /// pan/zoom, and the unmeasured fallback slot), shares the `card-N` counter, is selected,
+    /// starts unlabelled with no background, and is one undo step.
+    #[test]
+    fn req_canvas_9_1_a_group_is_created_centred_at_the_default_size_and_selected() {
+        assert_eq!((CANVAS_GROUP_WIDTH, CANVAS_GROUP_HEIGHT), (300, 200));
+        let mut tab = CanvasTab::new(None, CanvasDoc::default());
+        tab.client.set((262.0, 129.0, 756.0, 565.0));
+        // Identity view: centre (378, 282.5) less half of 300x200 is (228, 183).
+        assert_eq!(tab.new_group_centre_top_left(), (228, 183));
+        // Pan (10, 20) at 2x on an 800x600 surface: centre board (195, 140) less (150, 100).
+        tab.client.set((0.0, 0.0, 800.0, 600.0));
+        tab.view = CanvasViewport {
+            pan_x: 10.0,
+            pan_y: 20.0,
+            scale: 2.0,
+        };
+        assert_eq!(tab.new_group_centre_top_left(), (45, 40));
+        // Unmeasured: the first grid slot, never a negative nowhere.
+        let unmeasured = CanvasTab::new(None, CanvasDoc::default());
+        assert_eq!(unmeasured.new_group_centre_top_left(), (60, 60));
+
+        tab.view = CanvasViewport::default();
+        tab.client.set((262.0, 129.0, 756.0, 565.0));
+        assert_eq!(tab.add_card(), 1, "the text add takes card-1");
+        let (x, y) = tab.new_group_centre_top_left();
+        let id = tab.add_group(x, y);
+        assert_eq!(id, "card-2", "the group add continues the same counter");
+        let CanvasNode::Group(group) = &tab.doc.nodes[1] else {
+            panic!("the second node is the group: {:?}", tab.doc.nodes[1]);
+        };
+        assert_eq!(group.label, None, "a new group is unlabelled");
+        assert_eq!(group.background, None, "a new group has no background");
+        assert_eq!(group.background_style, None);
+        assert_eq!(
+            tab.doc.nodes[1].rect(),
+            Some(CanvasRect::new(228, 183, 300, 200))
+        );
+        assert_eq!(
+            tab.selected,
+            Some(CanvasSelection::Node("card-2".to_string())),
+            "the new group is selected"
+        );
+        assert!(
+            tab.is_dirty(),
+            "creating a group dirties the board like every add"
+        );
+        assert_eq!(
+            tab.undo.len(),
+            2,
+            "one step for the card, one for the group"
+        );
+        assert!(tab.undo());
+        assert_eq!(
+            tab.doc.nodes.len(),
+            1,
+            "undoing the create removes only the group"
+        );
+        assert!(tab.doc.nodes.iter().all(|node| node.id() != "card-2"));
+    }
+
+    /// C6 groups, slice 1a (req_canvas_9): a label write is one undo step (flattened to one
+    /// trimmed line), an unchanged write and writes to a non-group or missing node take no
+    /// step, empty text clears the label to the absent form, and the group's background
+    /// fields are never touched by a label write.
+    #[test]
+    fn req_canvas_9_2_a_group_label_write_is_one_undo_step_and_empty_clears_it() {
+        use regolith_markdown_diagram_view::canvas::BackgroundStyle;
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"g","type":"group","label":"Old","background":"img/paper.png","backgroundStyle":"cover","x":0,"y":0,"width":300,"height":200},
+                {"id":"a","type":"text","text":"one","x":10,"y":10,"width":100,"height":80}
+              ]}"#,
+        );
+        assert!(
+            tab.set_group_label("g", "  New\nlabel  "),
+            "a real change writes"
+        );
+        let CanvasNode::Group(group) = &tab.doc.nodes[0] else {
+            panic!("a group node: {:?}", tab.doc.nodes[0]);
+        };
+        assert_eq!(
+            group.label.as_deref(),
+            Some("New label"),
+            "flattened to one trimmed line"
+        );
+        assert_eq!(tab.undo.len(), 1, "exactly one step");
+        assert!(
+            !tab.set_group_label("g", "New label"),
+            "the same label again writes nothing"
+        );
+        assert!(
+            !tab.set_group_label("a", "not a group"),
+            "a text card's text is not a group label"
+        );
+        assert!(
+            !tab.set_group_label("gone", "x"),
+            "a missing node writes nothing"
+        );
+        assert_eq!(tab.undo.len(), 1, "and no refused write takes a step");
+
+        assert!(
+            tab.set_group_label("g", "   "),
+            "blank text is a real change"
+        );
+        let CanvasNode::Group(group) = &tab.doc.nodes[0] else {
+            panic!("a group node: {:?}", tab.doc.nodes[0]);
+        };
+        assert_eq!(group.label, None, "empty commits as no label, never \"\"");
+        assert_eq!(group.background.as_deref(), Some("img/paper.png"));
+        assert_eq!(group.background_style, Some(BackgroundStyle::Cover));
+        assert_eq!(tab.undo.len(), 2);
+        assert!(
+            !tab.set_group_label("g", ""),
+            "already unlabelled: empty again writes nothing"
+        );
+        assert_eq!(tab.undo.len(), 2);
+
+        assert!(tab.undo());
+        let CanvasNode::Group(group) = &tab.doc.nodes[0] else {
+            panic!("a group node: {:?}", tab.doc.nodes[0]);
+        };
+        assert_eq!(
+            group.label.as_deref(),
+            Some("New label"),
+            "undo restores the label"
+        );
+        assert!(tab.undo());
+        let CanvasNode::Group(group) = &tab.doc.nodes[0] else {
+            panic!("a group node: {:?}", tab.doc.nodes[0]);
+        };
+        assert_eq!(
+            group.label.as_deref(),
+            Some("Old"),
+            "and then the label before it"
+        );
+    }
+
+    /// C6 groups, slice 1a (req_canvas_9): nested-group hit selection — the topmost-drawn
+    /// containing group wins, where paint order is document order in the groups pass (the
+    /// last containing group in the file, never the smallest or the deepest), with the
+    /// half-open containment the carry and the screen hit tests already use. A point on a
+    /// card with no group in it answers no group: cards paint above groups and keep their
+    /// own presses.
+    #[test]
+    fn req_canvas_9_3_a_press_inside_nested_groups_selects_the_topmost_drawn_group() {
+        let tab = board(
+            r#"{"nodes":[
+                {"id":"outer","type":"group","label":"outer","x":0,"y":0,"width":400,"height":300},
+                {"id":"inner","type":"group","label":"inner","x":50,"y":50,"width":300,"height":200},
+                {"id":"innermost","type":"group","label":"innermost","x":100,"y":100,"width":100,"height":80},
+                {"id":"c","type":"text","text":"loose","x":500,"y":0,"width":100,"height":80}
+              ]}"#,
+        );
+        let at = |tab: &CanvasTab, x: f32, y: f32| tab.topmost_group_at(x, y);
+        assert_eq!(at(&tab, 120.0, 120.0).as_deref(), Some("innermost"));
+        assert_eq!(at(&tab, 75.0, 75.0).as_deref(), Some("inner"));
+        assert_eq!(at(&tab, 25.0, 25.0).as_deref(), Some("outer"));
+        assert_eq!(
+            at(&tab, 0.0, 0.0).as_deref(),
+            Some("outer"),
+            "left/top edges are inclusive"
+        );
+        assert_eq!(
+            at(&tab, 400.0, 150.0),
+            None,
+            "the outer right edge is exclusive"
+        );
+        assert_eq!(
+            at(&tab, 150.0, 250.0).as_deref(),
+            Some("outer"),
+            "the inner bottom edge is exclusive, the outer still holds the point"
+        );
+        assert_eq!(
+            at(&tab, 200.0, 120.0).as_deref(),
+            Some("inner"),
+            "the innermost right edge is exclusive"
+        );
+        assert_eq!(at(&tab, 520.0, 20.0), None, "a loose card is not a group");
+
+        // Reversed document order: the group drawn last (on top) wins even though it is the
+        // outer one — the rule is paint order, not nesting depth.
+        let reversed = board(
+            r#"{"nodes":[
+                {"id":"innermost","type":"group","label":"innermost","x":100,"y":100,"width":100,"height":80},
+                {"id":"inner","type":"group","label":"inner","x":50,"y":50,"width":300,"height":200},
+                {"id":"outer","type":"group","label":"outer","x":0,"y":0,"width":400,"height":300}
+              ]}"#,
+        );
+        assert_eq!(at(&reversed, 120.0, 120.0).as_deref(), Some("outer"));
+    }
+
+    /// C6 groups, slice 1a (req_canvas_9): dragging a group carries the nested groups and
+    /// cards whose centres it contains — carried groups keep every stored field but their
+    /// position — as one undo step; resizing the group afterwards rewrites only the group's
+    /// own size, leaving a nested group's whole stored node untouched (P2).
+    #[test]
+    fn req_canvas_9_4_a_group_drag_carries_nested_groups_and_preserves_their_fields() {
+        use regolith_markdown_diagram_view::canvas::BackgroundStyle;
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"g","type":"group","label":"Outer","background":"img/outer.png","backgroundStyle":"ratio","x-keep":{"pinned":true},"x":100,"y":100,"width":400,"height":300},
+                {"id":"ng","type":"group","label":"Inner","background":"img/inner.png","backgroundStyle":"cover","x":150,"y":150,"width":200,"height":160},
+                {"id":"deep","type":"text","text":"deep","x":180,"y":180,"width":80,"height":60},
+                {"id":"shallow","type":"text","text":"shallow","x":420,"y":360,"width":80,"height":60},
+                {"id":"out","type":"text","text":"out","x":600,"y":100,"width":80,"height":60}
+              ]}"#,
+        );
+        tab.begin_drag("g", (0.0, 0.0));
+        assert!(
+            tab.drag_to((50.0, 30.0)),
+            "the outer group moves by (+50,+30)"
+        );
+        assert!(tab.finish_drag());
+        for (id, x, y) in [
+            ("g", 150, 130),
+            ("ng", 200, 180),
+            ("deep", 230, 210),
+            ("shallow", 470, 390),
+            ("out", 600, 100),
+        ] {
+            let rect = tab.rect_of(id).expect("a framed node");
+            assert_eq!((rect.x, rect.y), (x, y), "node {id} after the outer drag");
+        }
+        assert_eq!(tab.undo.len(), 1, "the whole carry is one step");
+        let CanvasNode::Group(inner) = &tab.doc.nodes[1] else {
+            panic!("the inner group: {:?}", tab.doc.nodes[1]);
+        };
+        assert_eq!(inner.label.as_deref(), Some("Inner"));
+        assert_eq!(inner.background.as_deref(), Some("img/inner.png"));
+        assert_eq!(inner.background_style, Some(BackgroundStyle::Cover));
+        let CanvasNode::Group(outer) = &tab.doc.nodes[0] else {
+            panic!("the outer group: {:?}", tab.doc.nodes[0]);
+        };
+        assert_eq!(outer.background.as_deref(), Some("img/outer.png"));
+        assert_eq!(outer.background_style, Some(BackgroundStyle::Ratio));
+        assert!(
+            outer.frame.extra.contains_key("x-keep"),
+            "an unknown field on the dragged group rides through untouched"
+        );
+        assert!(tab.undo());
+        assert_eq!(
+            tab.rect_of("ng").expect("a frame").x,
+            150,
+            "undo restores the carry"
+        );
+
+        // Resizing the outer group afterwards touches only its own size (P2): the nested
+        // group's stored node is byte-for-byte the node it was.
+        let inner_before = tab.doc.nodes[1].clone();
+        tab.begin_resize("g", (0.0, 0.0));
+        assert!(tab.resize_to((100.0, 50.0)));
+        assert!(tab.finish_resize());
+        let rect = tab.rect_of("g").expect("a frame");
+        assert_eq!((rect.width, rect.height), (500, 350));
+        assert_eq!(
+            tab.doc.nodes[1], inner_before,
+            "the nested group is untouched"
+        );
+        assert_eq!(
+            tab.rect_of("deep").expect("a frame"),
+            CanvasRect::new(180, 180, 80, 60),
+            "a contained card neither moves nor resizes"
+        );
+    }
+
+    /// C6 groups, slice 1a (req_canvas_9): Connect accepts a group at either end — and
+    /// group-to-group, and group-to-contained-card — writing the facing sides like any
+    /// card pair (the card-to-group half is pinned by `req_canvas_6_28`), with endpoints
+    /// resolving to the group's side midpoint through the one shared endpoint rule and the
+    /// link preview leaving the group from its facing side. The card-to-card refusals are
+    /// unchanged for groups: a self-link and a directed duplicate add nothing.
+    #[test]
+    fn req_canvas_9_5_connect_accepts_a_group_at_either_end() {
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"g","type":"group","label":"G","x":0,"y":300,"width":200,"height":200},
+                {"id":"a","type":"text","text":"one","x":0,"y":0,"width":100,"height":100},
+                {"id":"g2","type":"group","label":"G2","x":400,"y":300,"width":200,"height":100},
+                {"id":"c","type":"text","text":"in","x":20,"y":320,"width":80,"height":60}
+              ]}"#,
+        );
+        // The preview leaves the pending group from its facing side: centre (100,400),
+        // pointer at board (250,400) faces right, so the segment starts at (200,400).
+        tab.link_from = Some("g".to_string());
+        tab.link_pointer = Some((250.0, 400.0));
+        assert_eq!(
+            tab.link_preview_segment(),
+            Some((200.0, 400.0, 250.0, 400.0)),
+            "the preview starts on the group's right midpoint"
+        );
+        tab.link_from = None;
+        tab.link_pointer = None;
+
+        // Group -> card: g's centre (100,400) to a's (50,50) faces up/down.
+        tab.selected = Some(CanvasSelection::Node("g".to_string()));
+        assert_eq!(tab.link(), CanvasLink::Started);
+        tab.selected = Some(CanvasSelection::Node("a".to_string()));
+        assert_eq!(tab.link(), CanvasLink::Added);
+        let edge = &tab.doc.edges[0];
+        assert_eq!((edge.from_node.as_str(), edge.to_node.as_str()), ("g", "a"));
+        assert_eq!(edge.from_side, Some(Side::Top));
+        assert_eq!(edge.to_side, Some(Side::Bottom));
+        assert_eq!(
+            tab.edge_endpoint_board("g", Some(&Side::Top)),
+            Some((100.0, 300.0))
+        );
+        assert_eq!(
+            tab.edge_endpoint_board("a", Some(&Side::Bottom)),
+            Some((50.0, 100.0))
+        );
+        assert_eq!(
+            canvas_edge_endpoint(&tab.doc, "g", Some(&Side::Right)),
+            Some((200.0, 400.0)),
+            "the shared endpoint rule ends on the group's side midpoint"
+        );
+
+        // Group -> group: centres (100,400) to (500,350) face right/left.
+        tab.selected = Some(CanvasSelection::Node("g".to_string()));
+        assert_eq!(tab.link(), CanvasLink::Started);
+        tab.selected = Some(CanvasSelection::Node("g2".to_string()));
+        assert_eq!(tab.link(), CanvasLink::Added);
+        let edge = &tab.doc.edges[1];
+        assert_eq!(
+            (edge.from_node.as_str(), edge.to_node.as_str()),
+            ("g", "g2")
+        );
+        assert_eq!(edge.from_side, Some(Side::Right));
+        assert_eq!(edge.to_side, Some(Side::Left));
+        assert_eq!(
+            tab.edge_endpoint_board("g2", Some(&Side::Left)),
+            Some((400.0, 350.0))
+        );
+
+        // Group -> a card geometrically contained in it is an ordinary edge.
+        tab.selected = Some(CanvasSelection::Node("g".to_string()));
+        assert_eq!(tab.link(), CanvasLink::Started);
+        tab.selected = Some(CanvasSelection::Node("c".to_string()));
+        assert_eq!(tab.link(), CanvasLink::Added);
+        let edge = &tab.doc.edges[2];
+        assert_eq!((edge.from_node.as_str(), edge.to_node.as_str()), ("g", "c"));
+        assert_eq!(edge.from_side, Some(Side::Top));
+        assert_eq!(edge.to_side, Some(Side::Bottom));
+
+        // The refusals groups inherit unchanged: directed duplicate and self-link.
+        tab.selected = Some(CanvasSelection::Node("g".to_string()));
+        assert_eq!(tab.link(), CanvasLink::Started);
+        tab.selected = Some(CanvasSelection::Node("a".to_string()));
+        assert_eq!(tab.link(), CanvasLink::Ignored, "already joined that way");
+        tab.selected = Some(CanvasSelection::Node("g".to_string()));
+        assert_eq!(tab.link(), CanvasLink::Started);
+        assert_eq!(
+            tab.link(),
+            CanvasLink::Ignored,
+            "a group does not link to itself"
+        );
+        assert_eq!(tab.doc.edges.len(), 3);
+    }
+
+    /// C6 groups, slice 1a (req_canvas_9): preservation through a save — a group's label,
+    /// background and backgroundStyle (and an unknown field on the group) round-trip the
+    /// save plan untouched across a move, a re-label, and a label cleared to the absent
+    /// form. Background lines are parsed back, not pattern-matched in the pretty text.
+    #[test]
+    fn req_canvas_9_6_a_group_round_trips_its_label_background_and_style_through_a_save() {
+        use regolith_markdown_diagram_view::canvas::BackgroundStyle;
+        fn group_fields(
+            doc: &CanvasDoc,
+        ) -> (
+            Option<String>,
+            Option<String>,
+            Option<regolith_markdown_diagram_view::canvas::BackgroundStyle>,
+        ) {
+            let CanvasNode::Group(group) = &doc.nodes[0] else {
+                panic!("the first node is the group: {:?}", doc.nodes[0]);
+            };
+            (
+                group.label.clone(),
+                group.background.clone(),
+                group.background_style.clone(),
+            )
+        }
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"g","type":"group","label":"Ideas","background":"img/paper.png","backgroundStyle":"cover","x-keep":{"pinned":true},"x":100,"y":100,"width":400,"height":300},
+                {"id":"a","type":"text","text":"in","x":150,"y":150,"width":100,"height":80}
+              ]}"#,
+        );
+        // A move dirties the board, so the save plan writes it: the written board reads
+        // back as this document, group fields and unknown field intact.
+        tab.begin_drag("g", (0.0, 0.0));
+        assert!(tab.drag_to((10.0, 10.0)));
+        assert!(tab.finish_drag());
+        let written = match tab.save_plan(on_disk(&tab)) {
+            CanvasSavePlan::Write(text) => text,
+            other => panic!("a moved board is written: {other:?}"),
+        };
+        assert!(
+            written.contains("\"backgroundStyle\""),
+            "the key is written: {written}"
+        );
+        let read_back = CanvasDoc::parse(&written).expect("what a save writes is readable");
+        assert_eq!(read_back, tab.doc, "the round trip keeps the whole board");
+        assert_eq!(
+            group_fields(&read_back),
+            (
+                Some("Ideas".to_string()),
+                Some("img/paper.png".to_string()),
+                Some(BackgroundStyle::Cover),
+            )
+        );
+        let CanvasNode::Group(group) = &read_back.nodes[0] else {
+            panic!("the group: {:?}", read_back.nodes[0]);
+        };
+        assert!(group.frame.extra.contains_key("x-keep"));
+
+        // A re-label rewrites only the label: background and style ride through.
+        assert!(tab.set_group_label("g", "Plans"));
+        let written = match tab.save_plan(on_disk(&tab)) {
+            CanvasSavePlan::Write(text) => text,
+            other => panic!("a relabelled board is written: {other:?}"),
+        };
+        let read_back = CanvasDoc::parse(&written).expect("readable");
+        assert_eq!(
+            group_fields(&read_back),
+            (
+                Some("Plans".to_string()),
+                Some("img/paper.png".to_string()),
+                Some(BackgroundStyle::Cover),
+            )
+        );
+
+        // Clearing the label drops the key, never writes an empty one; the rest stays.
+        assert!(tab.set_group_label("g", ""));
+        let written = match tab.save_plan(on_disk(&tab)) {
+            CanvasSavePlan::Write(text) => text,
+            other => panic!("a cleared board is written: {other:?}"),
+        };
+        let read_back = CanvasDoc::parse(&written).expect("readable");
+        assert_eq!(
+            group_fields(&read_back),
+            (
+                None,
+                Some("img/paper.png".to_string()),
+                Some(BackgroundStyle::Cover),
+            )
+        );
+        let CanvasNode::Group(group) = &read_back.nodes[0] else {
+            panic!("the group: {:?}", read_back.nodes[0]);
+        };
+        assert!(group.frame.extra.contains_key("x-keep"));
     }
 }
