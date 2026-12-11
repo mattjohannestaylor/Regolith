@@ -7,7 +7,7 @@
 use super::*;
 
 use regolith_markdown_diagram_view::canvas::{
-    CanvasDoc, CanvasEdge, CanvasNode, CanvasRect, NodeFrame, TextNode,
+    CanvasDoc, CanvasEdge, CanvasNode, CanvasRect, EdgeEnd, NodeFrame, Side, TextNode,
 };
 
 /// A starter scene so the Excalidraw tab has something to draw before the user opens a file (D161, D165).
@@ -1187,6 +1187,20 @@ pub(super) const CANVAS_MIN_HEIGHT: i64 = 18;
 /// The resize handle's edge, in window pixels (pan/zoom slice 3): fixed on screen, not scaled,
 /// so it stays grabbable at the least zoom and does not balloon at the most.
 pub(super) const CANVAS_RESIZE_HANDLE_PX: f32 = 14.0;
+/// How close, in window pixels, a press or the pointer must come to an edge's segment for it to
+/// be the edge under them (C3): fixed on screen like the resize handle, tested in board-local
+/// screen pixels after the view transform (which is where a window pixel is a window pixel).
+pub(super) const CANVAS_EDGE_HIT_PX: f32 = 6.0;
+/// An arrowhead's length in board pixels (C3, D8): the diagram surface's 8 px head
+/// (`diagramtab::arrowhead` at its call site) as a board measure, so at 100 % the head is
+/// exactly that precedent's size and it scales with zoom like the stroke does.
+pub(super) const CANVAS_EDGE_ARROW_BOARD_PX: f32 = 8.0;
+/// The edge popover's size in window pixels (C3): chrome, not board content, so it does not
+/// scale with zoom (D9's panel rule). The pane draws at this size and
+/// [`CanvasTab::edge_popover_rect`] / [`canvas_popover_origin`] use the same numbers.
+pub(super) const CANVAS_EDGE_POPOVER_W: f32 = 284.0;
+/// See [`CANVAS_EDGE_POPOVER_W`].
+pub(super) const CANVAS_EDGE_POPOVER_H: f32 = 176.0;
 /// The text a new text card starts with.
 pub(super) const CANVAS_NEW_CARD_TEXT: &str = "New card";
 
@@ -1216,6 +1230,52 @@ pub(super) struct CanvasCardEdit {
     pub(super) editor: Entity<EditorState>,
     /// The scroll handle of the editor's scroll wrapper in the floating panel.
     pub(super) scroll: ScrollHandle,
+}
+
+/// What a board selection names (C3): a node or an edge, never both — one enum so Delete, the
+/// toolbar enablement and undo have a single answer, instead of two fields that could disagree.
+/// Carried in [`CanvasSnapshot`] like the node selection before it, so undoing an edge delete
+/// restores the edge *and* its selection, exactly as undoing a card delete does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum CanvasSelection {
+    /// The selected node's id.
+    Node(String),
+    /// The selected edge's id.
+    Edge(String),
+}
+
+impl CanvasSelection {
+    /// The selected node's id, when the selection is a node.
+    pub(super) fn node_id(&self) -> Option<&str> {
+        match self {
+            CanvasSelection::Node(id) => Some(id),
+            CanvasSelection::Edge(_) => None,
+        }
+    }
+
+    /// The selected edge's id, when the selection is an edge.
+    pub(super) fn edge_id(&self) -> Option<&str> {
+        match self {
+            CanvasSelection::Node(_) => None,
+            CanvasSelection::Edge(id) => Some(id),
+        }
+    }
+}
+
+/// The floating edge popover open on one edge (C3): the edge's document id and its two one-line
+/// boxes — the label (committed on Enter/outside press, cancelled on Esc, the sidebar property
+/// box's discipline) and the hex colour (applied on its Apply button or Enter). The document
+/// holds neither text until a commit writes it through `set_edge_label` / `set_edge_colour`
+/// (P2: the box never serializes itself). It travels with the tab through the stash/restore
+/// swap like `editing`, and `restore` clears it so an undo cannot resurrect a stale popover.
+#[derive(Clone)]
+pub(super) struct CanvasEdgeEdit {
+    /// The document id of the edge being edited.
+    pub(super) id: String,
+    /// The one-line label box.
+    pub(super) label_input: Entity<crate::textbox::TextBox>,
+    /// The one-line hex colour box.
+    pub(super) hex_input: Entity<crate::textbox::TextBox>,
 }
 
 /// One text card's rendered face (spike, canvas rendered-face slice 1): a read-only editor built
@@ -1284,10 +1344,16 @@ pub(super) struct CanvasTab {
     /// The highest card number handed out, so a new card's id and its log line stay monotonic even
     /// after a card is deleted.
     pub(super) next_id: u64,
-    /// The selected node's id, if any.
-    pub(super) selected: Option<String>,
+    /// The selected node or edge, if any (C3: one enum, see [`CanvasSelection`]).
+    pub(super) selected: Option<CanvasSelection>,
+    /// The edge the pointer is over, if any (C3 hover): view state only, like `view` — it never
+    /// enters `doc` or a snapshot, so hovering cannot dirty the board.
+    pub(super) hovered_edge: Option<String>,
     /// The first node of a pending link, set by the Link button.
     pub(super) link_from: Option<String>,
+    /// Where the pointer is, in board-local screen pixels, while a link is pending (C3 link
+    /// preview): the preview segment's far end. View state only, like `hovered_edge`.
+    pub(super) link_pointer: Option<(f32, f32)>,
     /// The node being dragged and where the drag began.
     pub(super) drag: Option<CanvasDrag>,
     /// A resize in progress (pan/zoom slice 3): the node whose SE handle is held and the
@@ -1328,6 +1394,9 @@ pub(super) struct CanvasTab {
     /// The floating card editor currently open, if any. It travels with the tab through the
     /// stash/restore swap, and `restore` clears it so an undo cannot resurrect a stale editor.
     pub(super) editing: Option<CanvasCardEdit>,
+    /// The floating edge popover currently open, if any (C3). Like `editing` it travels with
+    /// the tab through the stash/restore swap, and `restore` clears it.
+    pub(super) edge_edit: Option<CanvasEdgeEdit>,
     /// The rendered faces of the board's text cards, by node id (spike). One read-only editor
     /// per non-empty text card, created and resynced lazily by the pane; travels with the tab
     /// through the stash/restore swap like `editing`.
@@ -1353,7 +1422,9 @@ impl std::fmt::Debug for CanvasTab {
             .field("doc", &self.doc)
             .field("next_id", &self.next_id)
             .field("selected", &self.selected)
+            .field("hovered_edge", &self.hovered_edge)
             .field("link_from", &self.link_from)
+            .field("link_pointer", &self.link_pointer)
             .field("drag", &self.drag)
             .field("resize", &self.resize)
             .field("pan_gesture", &self.pan_gesture)
@@ -1375,8 +1446,8 @@ impl std::fmt::Debug for CanvasTab {
 pub(super) struct CanvasSnapshot {
     /// The board as it stood before the change.
     pub(super) doc: CanvasDoc,
-    /// The node that was selected then, restored with the document.
-    pub(super) selected: Option<String>,
+    /// The node or edge that was selected then, restored with the document.
+    pub(super) selected: Option<CanvasSelection>,
 }
 
 /// How many structural changes one board remembers (Q9). A snapshot is the whole document, so the
@@ -1614,6 +1685,122 @@ pub(super) fn screen_rect_contains(rect: (f32, f32, f32, f32), x: f32, y: f32) -
     x >= rect.0 && x < rect.0 + rect.2 && y >= rect.1 && y < rect.1 + rect.3
 }
 
+/// A rect's centre in board pixels.
+pub(super) fn rect_centre(rect: &CanvasRect) -> (f32, f32) {
+    (
+        rect.x as f32 + rect.width as f32 / 2.0,
+        rect.y as f32 + rect.height as f32 / 2.0,
+    )
+}
+
+/// The side a rect at `from` should face toward `to` (C3 connect sides): the dominant
+/// axis of the centre delta decides — horizontal on a tie (`|dx| >= |dy|`) — and its sign the
+/// side (`dx > 0` faces right, `dy > 0` faces down). Equal points face nothing: `None`, and the
+/// caller then writes no sides, as a degenerate link has no facing.
+pub(super) fn facing_side(from: (f32, f32), to: (f32, f32)) -> Option<Side> {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    if dx == 0.0 && dy == 0.0 {
+        return None;
+    }
+    if dx.abs() >= dy.abs() {
+        Some(if dx > 0.0 { Side::Right } else { Side::Left })
+    } else {
+        Some(if dy > 0.0 { Side::Bottom } else { Side::Top })
+    }
+}
+
+/// The facing sides for an edge from `from_rect` to `to_rect` (C3): each end's side faces the
+/// other rect's centre, by [`facing_side`]'s rule — kind-blind, so a group target works exactly
+/// like a card. Equal centres write no sides at all.
+pub(super) fn facing_sides(
+    from_rect: &CanvasRect,
+    to_rect: &CanvasRect,
+) -> (Option<Side>, Option<Side>) {
+    let from_side = facing_side(rect_centre(from_rect), rect_centre(to_rect));
+    // facing_side only ever returns the four spec sides, so the Other arm is unreachable; it
+    // is folded into Bottom rather than inventing a fifth case.
+    let to_side = from_side.as_ref().map(|side| match side {
+        Side::Right => Side::Left,
+        Side::Left => Side::Right,
+        Side::Bottom => Side::Top,
+        Side::Top | Side::Other(_) => Side::Bottom,
+    });
+    (from_side, to_side)
+}
+
+/// Where an edge meets a rect (C3): the midpoint of the named side, or the centre for `None`
+/// and for any side this build does not know — the painter's long-standing endpoint rule,
+/// stated once in board pixels for the painter, the hit test and the link preview alike.
+pub(super) fn rect_side_point(rect: &CanvasRect, side: Option<&Side>) -> (f32, f32) {
+    let (x, y) = (rect.x as f32, rect.y as f32);
+    let (w, h) = (rect.width as f32, rect.height as f32);
+    match side {
+        Some(Side::Top) => (x + w / 2.0, y),
+        Some(Side::Right) => (x + w, y + h / 2.0),
+        Some(Side::Bottom) => (x + w / 2.0, y + h),
+        Some(Side::Left) => (x, y + h / 2.0),
+        _ => (x + w / 2.0, y + h / 2.0),
+    }
+}
+
+/// The distance from `(x, y)` to the segment `(x1, y1)..(x2, y2)` (C3 edge hit test): the
+/// perpendicular distance inside the segment, the nearer endpoint's distance beyond either
+/// end, and a point's distance to the single point of a zero-length segment.
+pub(super) fn distance_to_segment(x: f32, y: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
+    let (dx, dy) = (x2 - x1, y2 - y1);
+    let len_sq = dx * dx + dy * dy;
+    if len_sq == 0.0 {
+        return ((x - x1) * (x - x1) + (y - y1) * (y - y1)).sqrt();
+    }
+    let t = (((x - x1) * dx + (y - y1) * dy) / len_sq).clamp(0.0, 1.0);
+    let (px, py) = (x1 + t * dx, y1 + t * dy);
+    ((x - px) * (x - px) + (y - py) * (y - py)).sqrt()
+}
+
+/// An edge colour spec's RGB (C3): `None` is the caller's fallback (the palette accent at the
+/// paint site); a preset `"1"`..`"6"` is one of the six palette tokens the caller passes in
+/// `presets`, chosen by role at the paint site — 1 error, 2 warning, 3 success, 4 info,
+/// 5 link, 6 accent — so no colour literal lives in the window code (D255); any other string
+/// is read as a hex colour by the settings parser (`themepref::parse_hex_color`, alpha
+/// dropped: an edge stroke is opaque), and a string that is neither a preset nor a hex colour
+/// falls back rather than vanishing. The palette values arrive as arguments because this module
+/// stays headless-testable without a theme.
+pub(super) fn canvas_edge_rgb(spec: Option<&str>, fallback: u32, presets: [u32; 6]) -> u32 {
+    let Some(spec) = spec else {
+        return fallback;
+    };
+    match spec {
+        "1" => presets[0],
+        "2" => presets[1],
+        "3" => presets[2],
+        "4" => presets[3],
+        "5" => presets[4],
+        "6" => presets[5],
+        other => crate::themepref::parse_hex_color(other).map_or(fallback, |c| {
+            (u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b)
+        }),
+    }
+}
+
+/// Where the edge popover's top-left goes for a midpoint at board-local screen `(mid_x, mid_y)`
+/// (C3): centred on the midpoint, then clamped on-surface with a 12 px margin — the card
+/// panel's clamp discipline, stated for a panel that must never spill off the board it floats
+/// over. An unmeasured client (zero size, first frame) clamps to the margin corner.
+pub(super) fn canvas_popover_origin(
+    mid_x: f32,
+    mid_y: f32,
+    client_w: f32,
+    client_h: f32,
+) -> (f32, f32) {
+    let margin = 12.0;
+    let max_x = (client_w - CANVAS_EDGE_POPOVER_W - margin).max(margin);
+    let max_y = (client_h - CANVAS_EDGE_POPOVER_H - margin).max(margin);
+    (
+        (mid_x - CANVAS_EDGE_POPOVER_W / 2.0).clamp(margin, max_x),
+        (mid_y - CANVAS_EDGE_POPOVER_H / 2.0).clamp(margin, max_y),
+    )
+}
+
 /// The node being dragged: the pointer's position and the node's frame position when the press began.
 #[derive(Clone, Debug)]
 pub(super) struct CanvasDrag {
@@ -1714,6 +1901,18 @@ impl CanvasTab {
         !self.redo.is_empty()
     }
 
+    /// The selected node's id, when a node is selected (C3): the one answer for every
+    /// node-only reader (the resize handle, drag arming, linking) — an edge selection reads
+    /// as no node selected, so none of them can mistake an edge for its endpoint.
+    pub(super) fn selected_node(&self) -> Option<&str> {
+        self.selected.as_ref().and_then(CanvasSelection::node_id)
+    }
+
+    /// The selected edge's id, when an edge is selected (C3).
+    pub(super) fn selected_edge(&self) -> Option<&str> {
+        self.selected.as_ref().and_then(CanvasSelection::edge_id)
+    }
+
     /// The board and its selection, for the history.
     fn snapshot(&self) -> CanvasSnapshot {
         CanvasSnapshot {
@@ -1738,10 +1937,13 @@ impl CanvasTab {
         self.doc = snapshot.doc;
         self.selected = snapshot.selected;
         self.link_from = None;
+        self.link_pointer = None;
+        self.hovered_edge = None;
         self.drag = None;
         self.resize = None;
         self.pan_gesture = None;
         self.editing = None;
+        self.edge_edit = None;
     }
 
     /// Undo one structural change; `false` when the history is empty.
@@ -1804,6 +2006,125 @@ impl CanvasTab {
             .and_then(CanvasNode::rect)
     }
 
+    /// The rect an edge endpoint reads for node `id` (C3): the node's real frame, or — for an
+    /// unknown node, whose raw value is the only frame it has — the rounded `x`/`y`/`width`/
+    /// `height` numbers the placeholder card draws from (the pane's unknown math), so an edge
+    /// to an unknown node has somewhere to end instead of being dropped. The node itself is
+    /// never touched: this only reads its raw numbers.
+    pub(super) fn node_rect_for_edge(&self, id: &str) -> Option<CanvasRect> {
+        let node = self.doc.nodes.iter().find(|node| node.id() == id)?;
+        if let Some(rect) = node.rect() {
+            return Some(rect);
+        }
+        let CanvasNode::Unknown(value) = node else {
+            return None;
+        };
+        let number = |key: &str, fallback: i64| {
+            value
+                .get(key)
+                .and_then(|v| v.as_f64())
+                .map(|v| v.round() as i64)
+                .unwrap_or(fallback)
+        };
+        Some(CanvasRect::new(
+            number("x", 0),
+            number("y", 0),
+            number("width", CANVAS_CARD_WIDTH),
+            number("height", CANVAS_CARD_HEIGHT),
+        ))
+    }
+
+    /// Where an edge ends at node `node_id` on `side`, in board pixels (C3): the side's
+    /// midpoint by [`rect_side_point`] for a framed node; an unknown node's raw numbers give
+    /// its fallback rect and the side is ignored (its centre) — a side spelling aimed at a
+    /// frame this build does not interpret has nothing to aim at. `None` when the node is not
+    /// on the board at all, which is also what drops a dangling edge from the drawing.
+    pub(super) fn edge_endpoint_board(
+        &self,
+        node_id: &str,
+        side: Option<&Side>,
+    ) -> Option<(f32, f32)> {
+        let node = self.doc.nodes.iter().find(|node| node.id() == node_id)?;
+        let rect = self.node_rect_for_edge(node_id)?;
+        if matches!(node, CanvasNode::Unknown(_)) {
+            return Some(rect_centre(&rect));
+        }
+        Some(rect_side_point(&rect, side))
+    }
+
+    /// The edge under a window point, if any (C3 hit test): the last edge (topmost in paint
+    /// order) whose segment comes within [`CANVAS_EDGE_HIT_PX`] window pixels of the point.
+    /// The point is made board-local against the measured surface origin first, like
+    /// `resize_handle_hit`; before the surface is measured there is no hit. Endpoints go
+    /// through the view, so the test is in screen pixels at every zoom.
+    pub(super) fn edge_at(&self, window_pointer: (f32, f32)) -> Option<String> {
+        let (origin_x, origin_y, client_w, client_h) = self.client.get();
+        if client_w <= 1.0 || client_h <= 1.0 {
+            return None;
+        }
+        let local = (window_pointer.0 - origin_x, window_pointer.1 - origin_y);
+        let mut hit: Option<String> = None;
+        for edge in &self.doc.edges {
+            let (Some(from), Some(to)) = (
+                self.edge_endpoint_board(&edge.from_node, edge.from_side.as_ref()),
+                self.edge_endpoint_board(&edge.to_node, edge.to_side.as_ref()),
+            ) else {
+                continue;
+            };
+            let (from, to) = (
+                self.view.to_screen(from.0, from.1),
+                self.view.to_screen(to.0, to.1),
+            );
+            if distance_to_segment(local.0, local.1, from.0, from.1, to.0, to.1)
+                <= CANVAS_EDGE_HIT_PX
+            {
+                hit = Some(edge.id.clone());
+            }
+        }
+        hit
+    }
+
+    /// An edge's midpoint in board-local screen pixels (C3): where its label sits and where
+    /// its popover anchors. `None` when either endpoint node is gone.
+    pub(super) fn edge_midpoint_screen(&self, edge_id: &str) -> Option<(f32, f32)> {
+        let edge = self.doc.edges.iter().find(|edge| edge.id == edge_id)?;
+        let from = self.edge_endpoint_board(&edge.from_node, edge.from_side.as_ref())?;
+        let to = self.edge_endpoint_board(&edge.to_node, edge.to_side.as_ref())?;
+        let (from, to) = (
+            self.view.to_screen(from.0, from.1),
+            self.view.to_screen(to.0, to.1),
+        );
+        Some(((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0))
+    }
+
+    /// The open edge popover's screen rect (board-local pixels): its midpoint clamped
+    /// on-surface by [`canvas_popover_origin`] at the popover's fixed size — the same numbers
+    /// the pane draws. The wheel guard (D3) reads it: a wheel over the popover must not zoom
+    /// or pan the board under it.
+    pub(super) fn edge_popover_rect(&self) -> Option<(f32, f32, f32, f32)> {
+        let edit = self.edge_edit.as_ref()?;
+        let mid = self.edge_midpoint_screen(&edit.id)?;
+        let (_, _, client_w, client_h) = self.client.get();
+        let (x, y) = canvas_popover_origin(mid.0, mid.1, client_w, client_h);
+        Some((x, y, CANVAS_EDGE_POPOVER_W, CANVAS_EDGE_POPOVER_H))
+    }
+
+    /// The link preview segment in board-local screen pixels (C3): from the pending source's
+    /// endpoint to the tracked pointer. The source end previews the side [`link`] would write
+    /// for a target whose centre sat where the pointer is — the same facing rule, so the
+    /// rubber band leaves the card from the side the finished edge will use. `None` with no
+    /// pending link, no tracked pointer, or a source with no frame.
+    pub(super) fn link_preview_segment(&self) -> Option<(f32, f32, f32, f32)> {
+        let from_id = self.link_from.as_ref()?;
+        let pointer = self.link_pointer?;
+        let rect = self.rect_of(from_id)?;
+        let centre = rect_centre(&rect);
+        let pointer_board = self.view.to_board(pointer.0, pointer.1);
+        let start_board = rect_side_point(&rect, facing_side(centre, pointer_board).as_ref());
+        let (start_x, start_y) = self.view.to_screen(start_board.0, start_board.1);
+        Some((start_x, start_y, pointer.0, pointer.1))
+    }
+
     /// Write an edited card's text back into its node (ticket §7 Q3): the one writer of node
     /// text, so a card edit is exactly one board undo step (owner decision, §2.2 of the C2
     /// plan). `false`, with no undo step and no change, when the id is absent, is not a text
@@ -1823,6 +2144,83 @@ impl CanvasTab {
             return false;
         };
         node.text = text.to_string();
+        true
+    }
+
+    /// Write an edge's label (C3): the one writer of edge labels, with `set_card_text`'s
+    /// discipline — one board undo step for a real change, none (and `false`) when the edge is
+    /// absent or the label is unchanged. The label is flattened to one line on the way in, and
+    /// an empty label clears the field (`None`, the key leaves the file) rather than writing
+    /// `""` — an absent label and an empty one draw identically, and the absent form is what
+    /// every other tool writes for no label.
+    pub(super) fn set_edge_label(&mut self, id: &str, label: &str) -> bool {
+        let label = crate::oneline::one_line(label);
+        let unchanged = match self.doc.edges.iter().find(|edge| edge.id == id) {
+            Some(edge) => edge.label.as_deref().unwrap_or("") == label,
+            None => return false,
+        };
+        if unchanged {
+            return false;
+        }
+        self.push_undo();
+        let Some(edge) = self.doc.edges.iter_mut().find(|edge| edge.id == id) else {
+            return false;
+        };
+        edge.label = if label.is_empty() { None } else { Some(label) };
+        true
+    }
+
+    /// Write an edge's colour spec (C3): `None` clears it back to the default (accent stroke);
+    /// `Some` stores the spec exactly as given — a preset `"1"`..`"6"` from a swatch, or a hex
+    /// string the caller validated with `parse_hex_color` first. One undo step for a real
+    /// change, none for an absent edge or an unchanged spec, like [`Self::set_edge_label`].
+    pub(super) fn set_edge_colour(&mut self, id: &str, colour: Option<&str>) -> bool {
+        let unchanged = match self.doc.edges.iter().find(|edge| edge.id == id) {
+            Some(edge) => edge.color.as_deref() == colour,
+            None => return false,
+        };
+        if unchanged {
+            return false;
+        }
+        self.push_undo();
+        let Some(edge) = self.doc.edges.iter_mut().find(|edge| edge.id == id) else {
+            return false;
+        };
+        edge.color = colour.map(ToString::to_string);
+        true
+    }
+
+    /// Write one end's shape (C3): `at_start` chooses `fromEnd` over `toEnd`; `arrow` stores an
+    /// explicit `arrow`, otherwise an explicit `none` (the key is written even though `none` is
+    /// the start's default — an explicit choice the file can show, and the same bytes a toggle
+    /// off produces everywhere). One undo step for a real change, none otherwise, like
+    /// [`Self::set_edge_label`]. An end the file spelled with a value this build does not know
+    /// (`EdgeEnd::Other`) reads as no arrowhead, so toggling it on writes `arrow` over it.
+    pub(super) fn set_edge_end(&mut self, id: &str, at_start: bool, arrow: bool) -> bool {
+        let wanted = if arrow { EdgeEnd::Arrow } else { EdgeEnd::None };
+        let unchanged = match self.doc.edges.iter().find(|edge| edge.id == id) {
+            Some(edge) => {
+                let current = if at_start {
+                    edge.from_end.as_ref()
+                } else {
+                    edge.to_end.as_ref()
+                };
+                current == Some(&wanted)
+            }
+            None => return false,
+        };
+        if unchanged {
+            return false;
+        }
+        self.push_undo();
+        let Some(edge) = self.doc.edges.iter_mut().find(|edge| edge.id == id) else {
+            return false;
+        };
+        if at_start {
+            edge.from_end = Some(wanted);
+        } else {
+            edge.to_end = Some(wanted);
+        }
         true
     }
 
@@ -1894,19 +2292,23 @@ impl CanvasTab {
         self.doc
             .nodes
             .push(CanvasNode::Text(TextNode::new(frame, CANVAS_NEW_CARD_TEXT)));
-        self.selected = Some(id);
+        self.selected = Some(CanvasSelection::Node(id));
         number
     }
 
     /// Delete the selected node and every edge that touches it (item 12). Returns the deleted id.
+    /// An edge selection is not a node: this answers `None` and leaves it be — the dispatcher
+    /// [`Self::delete_selection`] is what toolbar and key deletes call.
     pub(super) fn delete_selected(&mut self) -> Option<String> {
-        let id = self.selected.take()?;
+        let Some(CanvasSelection::Node(id)) = self.selected.clone() else {
+            return None;
+        };
         if !self.doc.nodes.iter().any(|node| node.id() == id.as_str()) {
             // The selection named no node: nothing to delete, so nothing to remember either.
+            self.selected = None;
             return Some(id);
         }
         // The snapshot is taken with the card still selected, so undoing the delete selects it again.
-        self.selected = Some(id.clone());
         self.push_undo();
         self.selected = None;
         self.doc.nodes.retain(|node| node.id() != id.as_str());
@@ -1915,21 +2317,77 @@ impl CanvasTab {
             .retain(|edge| edge.from_node != id && edge.to_node != id);
         if self.link_from.as_deref() == Some(id.as_str()) {
             self.link_from = None;
+            self.link_pointer = None;
         }
+        self.drop_edge_transients();
         Some(id)
     }
 
+    /// Delete the selected edge (C3). The mirror of [`Self::delete_selected`]: the snapshot is
+    /// taken with the edge still selected, so undoing the delete brings back the edge *and* its
+    /// selection. A node selection answers `None` untouched; a selection naming no edge clears
+    /// and answers the id with nothing remembered, like the node case.
+    pub(super) fn delete_selected_edge(&mut self) -> Option<String> {
+        let Some(CanvasSelection::Edge(id)) = self.selected.clone() else {
+            return None;
+        };
+        if !self.doc.edges.iter().any(|edge| edge.id == id.as_str()) {
+            self.selected = None;
+            return Some(id);
+        }
+        self.push_undo();
+        self.selected = None;
+        self.doc.edges.retain(|edge| edge.id != id.as_str());
+        self.drop_edge_transients();
+        Some(id)
+    }
+
+    /// Delete whichever the selection names (C3): the Delete key's and the toolbar button's one
+    /// entry point, answering what it took so the caller logs the right line. One undo step.
+    pub(super) fn delete_selection(&mut self) -> Option<CanvasSelection> {
+        match self.selected.clone()? {
+            CanvasSelection::Node(_) => self.delete_selected().map(CanvasSelection::Node),
+            CanvasSelection::Edge(_) => self.delete_selected_edge().map(CanvasSelection::Edge),
+        }
+    }
+
+    /// Drop the hover and the popover when the edge they name no longer exists (C3): a delete
+    /// (of the edge, or of a node it touched) must not leave either pointing at a gone edge.
+    fn drop_edge_transients(&mut self) {
+        if self
+            .hovered_edge
+            .as_ref()
+            .is_some_and(|id| !self.doc.edges.iter().any(|edge| &edge.id == id))
+        {
+            self.hovered_edge = None;
+        }
+        if self
+            .edge_edit
+            .as_ref()
+            .is_some_and(|edit| !self.doc.edges.iter().any(|edge| edge.id == edit.id))
+        {
+            self.edge_edit = None;
+        }
+    }
+
     /// The Link button: remember the selected node, or join it to the next selected one (item 12).
+    /// A completed edge carries the facing sides its two rects imply (C3, [`facing_sides`]):
+    /// derived geometrically at completion, kind-blind, so a group target gets sides exactly
+    /// like a card; equal centres (or a node with no frame) write no sides. Self-links and
+    /// already-joined directed pairs are refused as before, and a completion with no node
+    /// selected still cancels the pending link.
     pub(super) fn link(&mut self) -> CanvasLink {
         let Some(from) = self.link_from.take() else {
-            self.link_from = self.selected.clone();
+            self.link_from = self.selected_node().map(ToString::to_string);
+            self.link_pointer = None;
             return if self.link_from.is_some() {
                 CanvasLink::Started
             } else {
                 CanvasLink::Ignored
             };
         };
-        let Some(to) = self.selected.clone() else {
+        self.link_pointer = None;
+        let Some(to) = self.selected_node().map(ToString::to_string) else {
             return CanvasLink::Ignored;
         };
         if from == to
@@ -1950,10 +2408,15 @@ impl CanvasTab {
         {
             number += 1;
         }
+        let (from_side, to_side) = match (self.rect_of(&from), self.rect_of(&to)) {
+            (Some(from_rect), Some(to_rect)) => facing_sides(&from_rect, &to_rect),
+            _ => (None, None),
+        };
         self.push_undo();
-        self.doc
-            .edges
-            .push(CanvasEdge::new(format!("edge-{number}"), from, to));
+        let mut edge = CanvasEdge::new(format!("edge-{number}"), from, to);
+        edge.from_side = from_side;
+        edge.to_side = to_side;
+        self.doc.edges.push(edge);
         CanvasLink::Added
     }
 
@@ -2182,7 +2645,7 @@ impl CanvasTab {
     /// point made local against the measured surface origin; before the surface is measured
     /// there is no handle to hit.
     pub(super) fn resize_handle_hit(&self, id: &str, pointer: (f32, f32)) -> bool {
-        if self.selected.as_deref() != Some(id)
+        if self.selected_node() != Some(id)
             || self.link_from.is_some()
             || self
                 .editing
@@ -2951,7 +3414,7 @@ mod tests {
         assert_eq!(ids.len(), total, "every node id is unique: {ids:?}");
 
         // Deleting a node removes it and the edges that touch it.
-        first.selected = Some("a".to_string());
+        first.selected = Some(CanvasSelection::Node("a".to_string()));
         assert_eq!(first.delete_selected().as_deref(), Some("a"));
         assert!(first.doc.nodes.iter().all(|node| node.id() != "a"));
         assert!(
@@ -3151,7 +3614,7 @@ mod tests {
             }"#,
         );
         let before = tab.doc.clone();
-        tab.selected = Some("a".to_string());
+        tab.selected = Some(CanvasSelection::Node("a".to_string()));
         assert_eq!(tab.delete_selected().as_deref(), Some("a"));
         assert!(tab.doc.edges.is_empty(), "the delete took the edge with it");
 
@@ -3160,8 +3623,8 @@ mod tests {
         assert_eq!(tab.doc.edges.len(), 1);
         assert_eq!(tab.doc.edges[0].label.as_deref(), Some("because"));
         assert_eq!(
-            tab.selected.as_deref(),
-            Some("a"),
+            tab.selected,
+            Some(CanvasSelection::Node("a".to_string())),
             "the undone card is selected again"
         );
 
@@ -4382,7 +4845,7 @@ mod tests {
             !tab.resize_handle_hit("a", (593.0, 370.0)),
             "the selecting press can never resize: unselected, no handle"
         );
-        tab.selected = Some("a".to_string());
+        tab.selected = Some(CanvasSelection::Node("a".to_string()));
         assert!(
             tab.resize_handle_hit("a", (593.0, 370.0)),
             "inside the square"
@@ -4406,5 +4869,315 @@ mod tests {
             !tab.resize_handle_hit("a", (593.0, 370.0)),
             "no measured surface, no handle"
         );
+    }
+
+    /// C3 (req_canvas_6): an edge colour spec maps None to the caller's fallback, presets
+    /// "1".."6" to the six palette tokens in order, any other spelling through the hex parser,
+    /// and anything unparseable back to the fallback (an unknown spec paints as the default,
+    /// never as nothing). Sentinel token values stand in for the palette here.
+    #[test]
+    fn req_canvas_6_22_an_edge_colour_spec_maps_to_the_palette_or_fallback() {
+        let presets = [11, 22, 33, 44, 55, 66];
+        assert_eq!(
+            canvas_edge_rgb(None, 99, presets),
+            99,
+            "no spec: the fallback"
+        );
+        for (index, spec) in ["1", "2", "3", "4", "5", "6"].into_iter().enumerate() {
+            assert_eq!(
+                canvas_edge_rgb(Some(spec), 99, presets),
+                presets[index],
+                "preset {spec} is token {index}"
+            );
+        }
+        assert_eq!(
+            canvas_edge_rgb(Some("#ff0000"), 99, presets),
+            0xff0000,
+            "a hex spec reads as its RGB"
+        );
+        assert_eq!(
+            canvas_edge_rgb(Some("#abc"), 99, presets),
+            0xaabbcc,
+            "a short hex spec expands like the settings parser"
+        );
+        for bad in ["red", "#12", "7", "", "0"] {
+            assert_eq!(
+                canvas_edge_rgb(Some(bad), 99, presets),
+                99,
+                "{bad:?} is neither a preset nor a hex colour: the fallback"
+            );
+        }
+    }
+
+    /// C3 (req_canvas_6): facing sides follow the dominant axis of the centre delta, ties
+    /// going horizontal, and equal centres face nothing.
+    #[test]
+    fn req_canvas_6_23_facing_sides_follow_the_dominant_centre_delta() {
+        let from = CanvasRect::new(0, 0, 100, 100); // centre (50, 50)
+        let cases = [
+            // (target rect, from_side, to_side)
+            (CanvasRect::new(300, 25, 100, 100), Side::Right, Side::Left), // right, slight down
+            (CanvasRect::new(-300, 25, 100, 100), Side::Left, Side::Right), // left, slight down
+            (CanvasRect::new(25, 300, 100, 100), Side::Bottom, Side::Top), // below, slight right
+            (CanvasRect::new(25, -300, 100, 100), Side::Top, Side::Bottom), // above, slight right
+            (CanvasRect::new(60, 300, 100, 100), Side::Bottom, Side::Top), // diagonal, vertical wins
+            (CanvasRect::new(300, 60, 100, 100), Side::Right, Side::Left), // diagonal, horizontal wins
+            (CanvasRect::new(100, 100, 100, 100), Side::Right, Side::Left), // exact tie: horizontal
+        ];
+        for (to, from_side, to_side) in cases {
+            assert_eq!(
+                facing_sides(&from, &to),
+                (Some(from_side.clone()), Some(to_side.clone())),
+                "target at ({}, {}): {from_side:?} -> {to_side:?}",
+                to.x,
+                to.y
+            );
+        }
+        assert_eq!(
+            facing_sides(&from, &from),
+            (None, None),
+            "equal centres face nothing and write no sides"
+        );
+        assert_eq!(facing_side((5.0, 5.0), (5.0, 5.0)), None);
+    }
+
+    /// C3 (req_canvas_6): an edge label write is one undo step when it changes the label, and
+    /// no step (and no dirt) when it does not; an empty label clears the field.
+    #[test]
+    fn req_canvas_6_24_an_edge_label_write_is_one_undo_step_only_when_it_changes() {
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"a","type":"text","text":"one","x":0,"y":0,"width":100,"height":80},
+                {"id":"b","type":"text","text":"two","x":200,"y":0,"width":100,"height":80}
+              ],
+              "edges":[{"id":"e","fromNode":"a","toNode":"b","label":"old"}]}"#,
+        );
+        assert!(tab.set_edge_label("e", "new"), "a real change writes");
+        assert_eq!(tab.doc.edges[0].label.as_deref(), Some("new"));
+        assert_eq!(tab.undo.len(), 1, "exactly one step");
+        assert!(
+            !tab.set_edge_label("e", "new"),
+            "the same label again writes nothing"
+        );
+        assert_eq!(tab.undo.len(), 1, "and takes no second step");
+        assert!(
+            !tab.set_edge_label("gone", "x"),
+            "a missing edge writes nothing"
+        );
+        assert_eq!(tab.undo.len(), 1);
+        assert!(
+            tab.set_edge_label("e", "two\nlines"),
+            "flattened, then written"
+        );
+        assert_eq!(
+            tab.doc.edges[0].label.as_deref(),
+            Some("two lines"),
+            "a label is one line: the break became a space"
+        );
+        assert!(tab.set_edge_label("e", ""), "clearing the label writes");
+        assert_eq!(
+            tab.doc.edges[0].label, None,
+            "an empty label is the absent field, not an empty string"
+        );
+        assert!(tab.undo());
+        assert_eq!(tab.doc.edges[0].label.as_deref(), Some("two lines"));
+        assert!(tab.undo());
+        assert_eq!(tab.doc.edges[0].label.as_deref(), Some("new"));
+        assert!(tab.undo());
+        assert_eq!(tab.doc.edges[0].label.as_deref(), Some("old"));
+    }
+
+    /// C3 (req_canvas_6): deleting the selected edge is one undo step, and undo brings back
+    /// the edge *and* its selection — the node delete's restore, for the other variant.
+    #[test]
+    fn req_canvas_6_25_deleting_the_selected_edge_is_one_step_and_undo_restores_it_selected() {
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"a","type":"text","text":"one","x":0,"y":0,"width":100,"height":80},
+                {"id":"b","type":"text","text":"two","x":200,"y":0,"width":100,"height":80}
+              ],
+              "edges":[{"id":"e","fromNode":"a","toNode":"b","label":"because"}]}"#,
+        );
+        let before = tab.doc.clone();
+        tab.selected = Some(CanvasSelection::Edge("e".to_string()));
+        assert_eq!(tab.delete_selected_edge().as_deref(), Some("e"));
+        assert!(tab.doc.edges.is_empty(), "the edge went");
+        assert_eq!(tab.selected, None, "its selection went with it");
+        assert_eq!(tab.undo.len(), 1, "one step, like every structural change");
+
+        assert!(tab.undo());
+        assert_eq!(tab.doc, before, "the edge is back whole, label included");
+        assert_eq!(
+            tab.selected,
+            Some(CanvasSelection::Edge("e".to_string())),
+            "and selected again, as if the delete had never happened"
+        );
+        assert!(tab.redo());
+        assert!(tab.doc.edges.is_empty(), "redo deletes it again");
+        assert_eq!(tab.selected, None);
+    }
+
+    /// C3 (req_canvas_6): the selection enum round-trips through snapshots for both variants —
+    /// a node delete restores a node selection, an edge delete (through the dispatcher) an
+    /// edge selection, through the same history.
+    #[test]
+    fn req_canvas_6_26_both_selection_variants_survive_the_history() {
+        let source = r#"{"nodes":[
+                {"id":"a","type":"text","text":"one","x":0,"y":0,"width":100,"height":80},
+                {"id":"b","type":"text","text":"two","x":200,"y":0,"width":100,"height":80}
+              ],
+              "edges":[{"id":"e","fromNode":"a","toNode":"b"}]}"#;
+        let mut tab = board(source);
+        tab.selected = Some(CanvasSelection::Node("a".to_string()));
+        assert_eq!(
+            tab.delete_selection(),
+            Some(CanvasSelection::Node("a".to_string())),
+            "the dispatcher takes the node variant"
+        );
+        assert!(tab.undo());
+        assert_eq!(
+            tab.selected,
+            Some(CanvasSelection::Node("a".to_string())),
+            "the node selection round-trips"
+        );
+
+        let mut tab = board(source);
+        tab.selected = Some(CanvasSelection::Edge("e".to_string()));
+        assert_eq!(
+            tab.selected_node(),
+            None,
+            "an edge selection is no node selection (the resize handle and link stay off)"
+        );
+        assert_eq!(tab.selected_edge(), Some("e"));
+        assert_eq!(
+            tab.delete_selection(),
+            Some(CanvasSelection::Edge("e".to_string())),
+            "the dispatcher takes the edge variant"
+        );
+        assert!(tab.doc.edges.is_empty());
+        assert!(tab.undo());
+        assert_eq!(
+            tab.selected,
+            Some(CanvasSelection::Edge("e".to_string())),
+            "the edge selection round-trips"
+        );
+    }
+
+    /// C3 (req_canvas_6): the segment distance behind the edge hit test — on the segment,
+    /// off it inside the ends, beyond either end, a degenerate segment — and the board-level
+    /// threshold at exactly [`CANVAS_EDGE_HIT_PX`], measured like the resize handle.
+    #[test]
+    fn req_canvas_6_27_the_edge_hit_test_uses_segment_distance_at_the_threshold() {
+        assert_eq!(
+            distance_to_segment(5.0, 0.0, 0.0, 0.0, 10.0, 0.0),
+            0.0,
+            "on the segment"
+        );
+        assert_eq!(
+            distance_to_segment(5.0, 3.0, 0.0, 0.0, 10.0, 0.0),
+            3.0,
+            "off it, between the ends"
+        );
+        assert_eq!(
+            distance_to_segment(15.0, 0.0, 0.0, 0.0, 10.0, 0.0),
+            5.0,
+            "beyond the far end: the endpoint's distance"
+        );
+        assert_eq!(
+            distance_to_segment(-3.0, 4.0, 0.0, 0.0, 10.0, 0.0),
+            5.0,
+            "beyond the near end: the 3-4-5 endpoint distance"
+        );
+        assert_eq!(
+            distance_to_segment(3.0, 4.0, 0.0, 0.0, 0.0, 0.0),
+            5.0,
+            "a zero-length segment is its single point"
+        );
+
+        // Board level: a (0,0,200x90) -> b (400,0,200x90), centres (100,45)..(500,45), at the
+        // identity view over a surface at the window origin.
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"a","type":"text","text":"one","x":0,"y":0,"width":200,"height":90},
+                {"id":"b","type":"text","text":"two","x":400,"y":0,"width":200,"height":90}
+              ],
+              "edges":[{"id":"e","fromNode":"a","toNode":"b"}]}"#,
+        );
+        tab.client.set((0.0, 0.0, 800.0, 600.0));
+        tab.view = CanvasViewport {
+            pan_x: 0.0,
+            pan_y: 0.0,
+            scale: 1.0,
+        };
+        assert_eq!(
+            tab.edge_at((300.0, 45.0 + CANVAS_EDGE_HIT_PX)),
+            Some("e".to_string()),
+            "exactly at the threshold hits"
+        );
+        assert_eq!(
+            tab.edge_at((300.0, 45.0 + CANVAS_EDGE_HIT_PX + 1.0)),
+            None,
+            "one pixel past it misses"
+        );
+        tab.client.set((0.0, 0.0, 0.0, 0.0));
+        assert_eq!(
+            tab.edge_at((300.0, 45.0)),
+            None,
+            "no measured surface, no hit"
+        );
+    }
+
+    /// C3 (req_canvas_6): a completed link writes the facing sides — for a file target and
+    /// for a group alike — while self-links and directed duplicates stay refused.
+    #[test]
+    fn req_canvas_6_28_a_completed_link_writes_the_facing_sides() {
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"a","type":"text","text":"one","x":0,"y":0,"width":100,"height":100},
+                {"id":"b","type":"file","file":"Welcome.md","x":300,"y":0,"width":100,"height":100},
+                {"id":"g","type":"group","label":"G","x":0,"y":300,"width":200,"height":200}
+              ]}"#,
+        );
+        // a's centre (50,50) -> b's (350,50): right faces left.
+        tab.selected = Some(CanvasSelection::Node("a".to_string()));
+        assert_eq!(tab.link(), CanvasLink::Started);
+        tab.selected = Some(CanvasSelection::Node("b".to_string()));
+        assert_eq!(tab.link(), CanvasLink::Added);
+        let edge = &tab.doc.edges[0];
+        assert_eq!((edge.from_node.as_str(), edge.to_node.as_str()), ("a", "b"));
+        assert_eq!(
+            edge.from_side,
+            Some(Side::Right),
+            "the source's facing side is written"
+        );
+        assert_eq!(
+            edge.to_side,
+            Some(Side::Left),
+            "the target's is its opposite"
+        );
+
+        // a (50,50) -> g's centre (100,400): below faces above, groups included.
+        tab.selected = Some(CanvasSelection::Node("a".to_string()));
+        assert_eq!(tab.link(), CanvasLink::Started);
+        tab.selected = Some(CanvasSelection::Node("g".to_string()));
+        assert_eq!(tab.link(), CanvasLink::Added);
+        let edge = &tab.doc.edges[1];
+        assert_eq!((edge.from_node.as_str(), edge.to_node.as_str()), ("a", "g"));
+        assert_eq!(edge.from_side, Some(Side::Bottom));
+        assert_eq!(edge.to_side, Some(Side::Top));
+
+        // The refusals are unchanged: a directed duplicate and a self-link add nothing.
+        tab.selected = Some(CanvasSelection::Node("a".to_string()));
+        assert_eq!(tab.link(), CanvasLink::Started);
+        tab.selected = Some(CanvasSelection::Node("b".to_string()));
+        assert_eq!(tab.link(), CanvasLink::Ignored, "already joined that way");
+        tab.selected = Some(CanvasSelection::Node("a".to_string()));
+        assert_eq!(tab.link(), CanvasLink::Started);
+        assert_eq!(
+            tab.link(),
+            CanvasLink::Ignored,
+            "a node does not link to itself"
+        );
+        assert_eq!(tab.doc.edges.len(), 2);
     }
 }

@@ -691,8 +691,9 @@ impl Render for RootView {
                 this.log.event("action", "SaveNote");
                 // An open card editor commits first (§2.6): its text is not in the board document
                 // yet, so the dirty check would otherwise strand it and save nothing. A no-op
-                // off a canvas tab.
+                // off a canvas tab. An open edge popover's label commits the same way (C3).
                 this.canvas_close_card_editor(cx);
+                this.canvas_commit_edge_popover(cx);
                 // A clean note is not written again: the same bytes would only touch its modification time (REQ-ED-3).
                 if this.is_dirty() {
                     this.save(cx);
@@ -710,6 +711,14 @@ impl Render for RootView {
             )
             .on_action(
                 cx.listener(|this, _: &CanvasRedo, _window, cx| this.canvas_undo_redo(true, cx)),
+            )
+            // The Delete key (C3), bound contextless before the editor's keys beside canvas
+            // undo: `canvas_delete_key` guards itself (canvas surface, no card editor or edge
+            // popover open, root focused), so Delete elsewhere keeps deleting text.
+            .on_action(
+                cx.listener(|this, _: &CanvasDelete, window, cx| {
+                    this.canvas_delete_key(window, cx)
+                }),
             )
             // Keyboard zoom (D10): `ctrl+=`/`ctrl+-`/`ctrl+0`, bound contextless before the
             // editor's keys like canvas undo above. Each method guards itself

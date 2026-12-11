@@ -156,6 +156,7 @@ actions!(
         OpenDrawio,
         CanvasUndo,
         CanvasRedo,
+        CanvasDelete,
         CanvasZoomIn,
         CanvasZoomOut,
         CanvasZoomFit
@@ -1756,8 +1757,10 @@ impl RootView {
     fn leave_active_tab(&mut self, cx: &mut Context<Self>) -> bool {
         // An open card editor's text is not in the board document until it closes, so it is
         // committed before the dirty check (§2.6): the save below then writes it, and no editor
-        // is stashed uncommitted into an inactive tab. A no-op off a canvas tab.
+        // is stashed uncommitted into an inactive tab. A no-op off a canvas tab. An open edge
+        // popover's label commits the same way (C3).
         self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
         if !self.is_dirty() {
             return true;
         }
@@ -4176,8 +4179,10 @@ impl RootView {
     fn save_canvas(&mut self, cx: &mut Context<Self>) {
         // Commit an open card editor first (§2.6): its text is not in the document yet, and a
         // save that stranded it in the editor would write the card's old text. This also covers
-        // the window-close path, which reaches the showing board through here.
+        // the window-close path, which reaches the showing board through here. An open edge
+        // popover's label commits the same way (C3).
         self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
         let Some(mut state) = self.canvas.take() else {
             self.log
                 .event("canvas", "nothing to save: no board is open");
@@ -7870,6 +7875,14 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
                 KeyBinding::new("ctrl-shift-z", CanvasRedo, None),
                 KeyBinding::new("cmd-shift-z", CanvasRedo, None),
             ]);
+            // The canvas Delete key (C3): deletes the selected node or edge. The key name is
+            // CONFIRMED from the vendored GPUI Linux platform (`gpui-pre-linux-0.3.9`
+            // `linux/platform.rs`, `Keysym::Delete => "delete"` — the one table both the X11
+            // and Wayland backends read). Bound here, contextless before the editor's keys
+            // like undo above; the handler guards itself (canvas surface, no editor or popover
+            // open, root focused), and a focused editor's own Delete still wins by context.
+            // Backspace is not bound: it is the editor's text key.
+            cx.bind_keys([KeyBinding::new("delete", CanvasDelete, None)]);
             // A board's zoom (D10): `ctrl+=`/`ctrl+-` step ×1.25 about the client centre,
             // `ctrl+0` fits. Registered with undo above for the same reason — contextless,
             // before the editor's keys — and guarded inside its methods the same way

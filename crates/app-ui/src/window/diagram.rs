@@ -5,7 +5,25 @@
 
 use super::*;
 
-use regolith_markdown_diagram_view::canvas::{CanvasDoc, CanvasNode, CanvasRect, Side};
+use regolith_markdown_diagram_view::canvas::{CanvasDoc, CanvasNode, CanvasRect, EdgeEnd};
+
+/// One edge as the pane paints it (C3): what the projection keeps of the document edge —
+/// resolved colour, label and both ends' shapes, with endpoints already in board-local
+/// screen pixels and the selection/hover answers folded in (the id itself is consumed
+/// during projection, matching both). The old projection kept bare coordinates and dropped
+/// exactly the fields this slice exists to draw.
+struct CanvasEdgeLine {
+    x1: f32,
+    y1: f32,
+    x2: f32,
+    y2: f32,
+    colour: u32,
+    label: String,
+    from_arrow: bool,
+    to_arrow: bool,
+    selected: bool,
+    hovered: bool,
+}
 
 impl RootView {
     /// Open the canvas as a first-class tab (item 12). With no board open this is the unsaved board
@@ -1120,7 +1138,9 @@ impl RootView {
         }
         // An open card editor holds uncommitted text: write it into its node first, so the new
         // card's snapshot (and any undo) starts from the board as the user last saw it (§2.6).
+        // An open edge popover's label commits the same way (C3).
         self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
         let Some(state) = self.canvas.as_mut() else {
             return;
         };
@@ -1129,21 +1149,63 @@ impl RootView {
         self.canvas_changed(cx);
     }
 
-    /// Delete the selected node and every edge that touches it (item 12).
+    /// Delete whatever is selected — the node (and every edge touching it, item 12) or the
+    /// edge (C3) — for the toolbar button and the menu row. The choice is recorded: one Delete
+    /// action for both, because the selection is one enum; the button's label follows the
+    /// variant (see the toolbar paint).
     pub(super) fn canvas_delete_card(&mut self, cx: &mut Context<Self>) {
         if !self.surface_ready(TabView::Canvas, "delete card") {
             return;
         }
         // Commit an open card editor first (see `canvas_add_card`): deleting the very node being
         // edited then works naturally — its text is written, then the node and its edges go.
+        // An open edge popover commits the same way (C3): its label lands as its own undo step,
+        // then the selection it named is deleted.
         self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
+        self.canvas_delete_selection_now(cx);
+    }
+
+    /// The Delete key on the canvas (C3): bound contextless before the editor's keys like
+    /// canvas undo, so it reaches here only where no editor owns the key; the guards below are
+    /// the second lock. It runs only on the canvas surface, with no card editor and no edge
+    /// popover open (both own Delete as text), and only when the root itself is focused — the
+    /// `canvas_space_pan_allowed` family — so Delete in any text box still deletes text.
+    /// Backspace is deliberately not bound: it is the editor's text key everywhere.
+    pub(super) fn canvas_delete_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab().view != TabView::Canvas {
+            return;
+        }
+        let Some(state) = self.canvas.as_ref() else {
+            return;
+        };
+        if state.editing.is_some() || state.edge_edit.is_some() {
+            return;
+        }
+        if !self.focus.is_focused(window) {
+            return;
+        }
+        self.canvas_delete_selection_now(cx);
+    }
+
+    /// Delete the current selection, whatever variant it is, and log it by kind. The shared
+    /// tail of the toolbar/menu delete (which commits editors first) and the Delete key
+    /// (which refuses while one is open).
+    fn canvas_delete_selection_now(&mut self, cx: &mut Context<Self>) {
         let Some(state) = self.canvas.as_mut() else {
             return;
         };
-        let Some(id) = state.delete_selected() else {
+        let Some(deleted) = state.delete_selection() else {
             return;
         };
-        self.log.event("canvas", &format!("deleted card {id}"));
+        match deleted {
+            CanvasSelection::Node(id) => {
+                self.log.event("canvas", &format!("deleted card {id}"));
+            }
+            CanvasSelection::Edge(id) => {
+                self.log.event("canvas", &format!("edge deleted {id}"));
+            }
+        }
         self.canvas_changed(cx);
     }
 
@@ -1153,8 +1215,10 @@ impl RootView {
             return;
         }
         // Commit an open card editor first (see `canvas_add_card`), so a link never starts from a
-        // board whose visible card text is still only in the editor.
+        // board whose visible card text is still only in the editor. An open edge popover's
+        // label commits the same way (C3).
         self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
         let Some(state) = self.canvas.as_mut() else {
             return;
         };
@@ -1182,7 +1246,9 @@ impl RootView {
         // Commit first (§2.4): the commit takes its own snapshot, so the undo below steps back
         // over the text edit itself instead of stranding the editor over a restored document.
         // `CanvasTab::restore` also clears `editing`, so no editor can outlive its document.
+        // An open edge popover commits the same way (C3; restore clears it too).
         self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
         let Some(state) = self.canvas.as_mut() else {
             return;
         };
@@ -1212,7 +1278,9 @@ impl RootView {
     /// editor is not closed or committed first: zoom writes no document, and the panel
     /// re-anchors from its card's live rect each frame. While a card editor is open the
     /// chords are suppressed outright — they stay the editor's own business (it binds no
-    /// zoom chord, so its `ctrl+=` does what it did before this binding existed).
+    /// zoom chord, so its `ctrl+=` does what it did before this binding existed). An open
+    /// edge popover suppresses them the same way (C3): its text boxes are editors too, and
+    /// this guard is the one place that must learn about the second popover field.
     fn canvas_zoom_by(&mut self, factor: f32, cx: &mut Context<Self>) {
         if !self.surface_ready(TabView::Canvas, "zoom canvas") {
             return;
@@ -1220,7 +1288,7 @@ impl RootView {
         if self
             .canvas
             .as_ref()
-            .is_some_and(|state| state.editing.is_some())
+            .is_some_and(|state| state.editing.is_some() || state.edge_edit.is_some())
         {
             return;
         }
@@ -1254,7 +1322,7 @@ impl RootView {
         if self
             .canvas
             .as_ref()
-            .is_some_and(|state| state.editing.is_some())
+            .is_some_and(|state| state.editing.is_some() || state.edge_edit.is_some())
         {
             return;
         }
@@ -1312,10 +1380,14 @@ impl RootView {
             .map(|edit| edit.editor.clone());
         if let Some(editor) = already_editing {
             editor.update(cx, |ed, cx| ed.focus(window, cx));
+            self.canvas_refocus_root = false;
             return;
         }
         // Another card is being edited: its text goes into its node before this one opens.
+        // An open edge popover's label commits the same way (C3): the two floating editors
+        // never coexist.
         self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
         // Build the editor directly, not through `new_tab_editor`: that subscribes
         // `EditorEvent::Changed` to the session (`push_editor_edits`, outline, autosave), all
         // three wrong for a card, whose text reaches the board only when the editor closes
@@ -1374,6 +1446,9 @@ impl RootView {
                 scroll: ScrollHandle::new(),
             });
         }
+        // The commits above set `canvas_refocus_root`; clear it so the next render does not
+        // steal focus from the editor just focused (C3, the popover-open race).
+        self.canvas_refocus_root = false;
         cx.notify();
     }
 
@@ -1407,6 +1482,238 @@ impl RootView {
         }
     }
 
+    /// Open the floating edge popover on edge `id` (C3): a one-line label box at the edge's
+    /// midpoint, with colour and end controls beside it (the paint is in `canvas_pane`). The
+    /// sidebar property box's discipline (sidebar.rs `start_property_edit`): Enter submits,
+    /// Esc cancels, the box takes focus, and nothing reaches the document until a commit
+    /// writes through `CanvasTab::set_edge_label`. Opening it selects the edge; opening it
+    /// while another popover is open commits that one first, and a card editor open is
+    /// committed defensively (the board press that opens a popover already closed it).
+    pub(super) fn canvas_open_edge_popover(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((label, colour)) = self.canvas.as_ref().and_then(|state| {
+            state
+                .doc
+                .edges
+                .iter()
+                .find(|edge| edge.id == id)
+                .map(|edge| {
+                    (
+                        edge.label.clone().unwrap_or_default(),
+                        edge.color.clone().unwrap_or_default(),
+                    )
+                })
+        }) else {
+            return;
+        };
+        let already = self
+            .canvas
+            .as_ref()
+            .and_then(|state| state.edge_edit.as_ref())
+            .filter(|edit| edit.id == id)
+            .map(|edit| edit.label_input.clone());
+        if let Some(input) = already {
+            input.update(cx, |b, cx| b.focus(window, cx));
+            return;
+        }
+        self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
+        let label_input = cx.new(|cx| TextBox::new("Edge label", window, cx));
+        label_input.update(cx, |b, cx| b.set_text(&label, cx));
+        cx.subscribe(
+            &label_input,
+            |this: &mut RootView, _source, event: &TextBoxEvent, cx| match event {
+                TextBoxEvent::Submit => this.canvas_commit_edge_popover(cx),
+                TextBoxEvent::Cancel => this.canvas_cancel_edge_popover(cx),
+                _ => {}
+            },
+        )
+        .detach();
+        let hex_input = cx.new(|cx| TextBox::new("Edge colour", window, cx));
+        hex_input.update(cx, |b, cx| b.set_text(&colour, cx));
+        cx.subscribe(
+            &hex_input,
+            |this: &mut RootView, _source, event: &TextBoxEvent, cx| {
+                if matches!(event, TextBoxEvent::Submit) {
+                    this.canvas_apply_edge_hex(cx);
+                }
+            },
+        )
+        .detach();
+        // The label box takes focus on open (the sidebar precedent: focus before the
+        // edit state is stored, as `start_property_edit` and the card editor do);
+        // closing returns focus to the root through `canvas_refocus_root`, like the
+        // card editor. The commits just above set that flag, though: clear it after
+        // storing, or the next render would hand focus to the root and steal it
+        // straight back from the box just focused.
+        label_input.update(cx, |b, cx| b.focus(window, cx));
+        if let Some(state) = self.canvas.as_mut() {
+            state.selected = Some(CanvasSelection::Edge(id.to_string()));
+            state.edge_edit = Some(CanvasEdgeEdit {
+                id: id.to_string(),
+                label_input: label_input.clone(),
+                hex_input,
+            });
+        }
+        self.canvas_refocus_root = false;
+        self.log.event("canvas", &format!("edge editing {id}"));
+        cx.notify();
+    }
+
+    /// Close the edge popover writing its label into its edge: one board undo step when the
+    /// label changed, none when it did not (`set_edge_label`'s discipline, logged like the
+    /// card editor's). Every commit-first path (board press, card press, another editor
+    /// opening, toolbar actions, save, leaving the tab) comes through here. A no-op with no
+    /// popover open.
+    pub(super) fn canvas_commit_edge_popover(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.canvas.as_mut() else {
+            return;
+        };
+        let Some(edit) = state.edge_edit.take() else {
+            return;
+        };
+        self.canvas_refocus_root = true;
+        let text = edit.label_input.read(cx).text(cx);
+        let changed = state.set_edge_label(&edit.id, &text);
+        if changed {
+            self.log
+                .event("canvas", &format!("edge label updated {}", edit.id));
+            self.canvas_changed(cx);
+        } else {
+            self.log
+                .event("canvas", &format!("edge label unchanged {}", edit.id));
+            cx.notify();
+        }
+    }
+
+    /// Close the edge popover discarding its label text (C3, Esc): the document is untouched
+    /// and no undo step is taken — the sidebar box's Cancel, where Done/Enter commit.
+    pub(super) fn canvas_cancel_edge_popover(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.canvas.as_mut() else {
+            return;
+        };
+        let Some(edit) = state.edge_edit.take() else {
+            return;
+        };
+        self.canvas_refocus_root = true;
+        self.log
+            .event("canvas", &format!("edge label cancelled {}", edit.id));
+        cx.notify();
+    }
+
+    /// Apply the popover's hex box (C3): a spelling `parse_hex_color` accepts is stored
+    /// exactly as typed (trimmed) as the edge's colour spec, one undo step; anything else
+    /// changes nothing and logs the refusal — a mistyped colour must not silently become the
+    /// default stroke.
+    pub(super) fn canvas_apply_edge_hex(&mut self, cx: &mut Context<Self>) {
+        let Some((id, text)) = self.canvas.as_ref().and_then(|state| {
+            state
+                .edge_edit
+                .as_ref()
+                .map(|edit| (edit.id.clone(), edit.hex_input.read(cx).text(cx)))
+        }) else {
+            return;
+        };
+        let spec = text.trim();
+        if crate::themepref::parse_hex_color(spec).is_none() {
+            self.log
+                .event("canvas", &format!("edge colour rejected {id} {spec}"));
+            cx.notify();
+            return;
+        }
+        let Some(state) = self.canvas.as_mut() else {
+            return;
+        };
+        if state.set_edge_colour(&id, Some(spec)) {
+            self.log
+                .event("canvas", &format!("edge colour set {id} {spec}"));
+            self.canvas_changed(cx);
+        } else {
+            self.log
+                .event("canvas", &format!("edge colour unchanged {id} {spec}"));
+            cx.notify();
+        }
+    }
+
+    /// A colour swatch in the popover (C3): `None` is Default (no spec, the accent stroke),
+    /// `Some("1")`..`Some("6")` a preset. Commits immediately, one undo step; the popover
+    /// stays open so the person can keep shaping the same edge.
+    pub(super) fn canvas_set_edge_colour_choice(
+        &mut self,
+        spec: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self
+            .canvas
+            .as_ref()
+            .and_then(|state| state.edge_edit.as_ref().map(|edit| edit.id.clone()))
+        else {
+            return;
+        };
+        let shown = spec.unwrap_or("default");
+        let Some(state) = self.canvas.as_mut() else {
+            return;
+        };
+        if state.set_edge_colour(&id, spec) {
+            self.log
+                .event("canvas", &format!("edge colour set {id} {shown}"));
+            self.canvas_changed(cx);
+        } else {
+            self.log
+                .event("canvas", &format!("edge colour unchanged {id} {shown}"));
+            cx.notify();
+        }
+    }
+
+    /// An end toggle in the popover (C3): flip `fromEnd` (`at_start`) or `toEnd` between
+    /// arrow and none, reading the current shape through the spec defaults (`from_shape` /
+    /// `to_shape`), so a new edge's implicit arrow toggles off first. Commits immediately,
+    /// one undo step; the popover stays open.
+    pub(super) fn canvas_toggle_edge_end(&mut self, at_start: bool, cx: &mut Context<Self>) {
+        let Some((id, arrow)) = self.canvas.as_ref().and_then(|state| {
+            state
+                .doc
+                .edges
+                .iter()
+                .find(|edge| {
+                    state
+                        .edge_edit
+                        .as_ref()
+                        .is_some_and(|edit| edit.id == edge.id)
+                })
+                .map(|edge| {
+                    let current = if at_start {
+                        edge.from_shape() == &EdgeEnd::Arrow
+                    } else {
+                        edge.to_shape() == &EdgeEnd::Arrow
+                    };
+                    (edge.id.clone(), !current)
+                })
+        }) else {
+            return;
+        };
+        let Some(state) = self.canvas.as_mut() else {
+            return;
+        };
+        if state.set_edge_end(&id, at_start, arrow) {
+            self.log.event(
+                "canvas",
+                &format!(
+                    "edge end {} {} {id}",
+                    if at_start { "from" } else { "to" },
+                    if arrow { "arrow" } else { "none" }
+                ),
+            );
+            self.canvas_changed(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
     /// Whether a space keydown landed within the auto-repeat grace (300 ms — several
     /// repeat periods; measured flicker at integration, D305). The press consults this
     /// beside the held record so a repeat pair escaping GPUI's filter cannot flicker
@@ -1434,6 +1741,7 @@ impl RootView {
             return false;
         };
         if state.editing.is_some()
+            || state.edge_edit.is_some()
             || self.rename.is_some()
             || self.settings_open
             || self.tab().view != TabView::Canvas
@@ -1503,6 +1811,15 @@ impl RootView {
         if editing_other {
             self.canvas_close_card_editor(cx);
         }
+        // A press on any card is outside the edge popover too (C3): its label commits first,
+        // exactly as another card's editor does, then this press selects as usual.
+        if self
+            .canvas
+            .as_ref()
+            .is_some_and(|state| state.edge_edit.is_some())
+        {
+            self.canvas_commit_edge_popover(cx);
+        }
         let mut open_editor = false;
         if let Some(state) = self.canvas.as_mut() {
             // The SE resize handle (slice 3), tested before the selection moves: it answers
@@ -1512,7 +1829,7 @@ impl RootView {
             // occludes its own card anyway) — `resize_handle_hit` carries those guards. An
             // open editor on ANOTHER card was committed above, as for every press.
             let resize_press = state.resize_handle_hit(press_id, pointer);
-            state.selected = Some(press_id.to_string());
+            state.selected = Some(CanvasSelection::Node(press_id.to_string()));
             if resize_press {
                 // As the double-click branch below: a stale unmoved drag never survives a
                 // press that means something else.
@@ -1571,6 +1888,15 @@ impl RootView {
         // press belongs to the board, not to what the face painted under it.
         if self.canvas_space_pan_press(ev, window, cx) {
             return;
+        }
+        // A face press is a card press for popover purposes (C3): an open edge popover's label
+        // commits first, as `canvas_card_press` does for its own presses.
+        if self
+            .canvas
+            .as_ref()
+            .is_some_and(|state| state.edge_edit.is_some())
+        {
+            self.canvas_commit_edge_popover(cx);
         }
         // The SE resize handle is painted over the face's corner (slice 3), and this capture
         // handler runs before the card's bubble press — GPUI dispatch is capture (back-to-
@@ -1807,6 +2133,8 @@ impl RootView {
         let nodes = state.doc.nodes.clone();
         let edges = state.doc.edges.clone();
         let selected = state.selected.clone();
+        let selected_edge = state.selected_edge().map(ToString::to_string);
+        let hovered_edge = state.hovered_edge.clone();
         let link_from = state.link_from.clone();
         let linking = link_from.is_some();
         // The floating editor's panel, with its card's frame: re-derived every frame from the
@@ -1833,37 +2161,54 @@ impl RootView {
         // restored or fitted view already accounts for negative boards (D1/D2); the
         // identity view is only what the very first, unmeasured frame draws.
         let view = state.view;
-        // An edge ends where its node's side says, or at the node's centre when no side is named.
-        let endpoint = |node_id: &str, side: Option<&Side>| -> Option<(f32, f32)> {
-            let rect = nodes
-                .iter()
-                .find(|node| node.id() == node_id)
-                .and_then(CanvasNode::rect)?;
-            let (x, y) = (rect.x as f32, rect.y as f32);
-            let (w, h) = (rect.width as f32, rect.height as f32);
-            let (board_x, board_y) = match side {
-                Some(Side::Top) => (x + w / 2.0, y),
-                Some(Side::Right) => (x + w, y + h / 2.0),
-                Some(Side::Bottom) => (x + w / 2.0, y + h),
-                Some(Side::Left) => (x, y + h / 2.0),
-                _ => (x + w / 2.0, y + h / 2.0),
-            };
-            Some(view.to_screen(board_x, board_y))
-        };
-        let lines: Vec<(f32, f32, f32, f32)> = edges
+        // The edges to draw, kept whole (C3): endpoints in board pixels from the state's one
+        // endpoint rule (`edge_endpoint_board` — a named side's midpoint, the centre for
+        // none/unknown sides, an unknown node's raw-frame centre), then through the view.
+        // Colour resolves here from the palette tokens (presets 1 error, 2 warning,
+        // 3 success, 4 info, 5 link, 6 accent; no spec is the accent); a selected or hovered
+        // edge paints in the accent whatever its own colour (thicker, in the paint below).
+        // An edge whose endpoint node is gone entirely is dropped, as before; one to an
+        // unknown node now ends at that node's placeholder centre instead of vanishing.
+        let presets = [p.error, p.warning, p.success, p.info, p.link, p.accent];
+        let edge_lines: Vec<CanvasEdgeLine> = edges
             .iter()
             .filter_map(|edge| {
-                let (x1, y1) = endpoint(&edge.from_node, edge.from_side.as_ref())?;
-                let (x2, y2) = endpoint(&edge.to_node, edge.to_side.as_ref())?;
-                Some((x1, y1, x2, y2))
+                let (bx1, by1) =
+                    state.edge_endpoint_board(&edge.from_node, edge.from_side.as_ref())?;
+                let (bx2, by2) = state.edge_endpoint_board(&edge.to_node, edge.to_side.as_ref())?;
+                let (x1, y1) = view.to_screen(bx1, by1);
+                let (x2, y2) = view.to_screen(bx2, by2);
+                let is_selected =
+                    selected.as_ref().and_then(CanvasSelection::edge_id) == Some(edge.id.as_str());
+                let is_hovered = hovered_edge.as_deref() == Some(edge.id.as_str());
+                let colour = if is_selected || is_hovered {
+                    p.accent
+                } else {
+                    canvas_edge_rgb(edge.color.as_deref(), p.accent, presets)
+                };
+                Some(CanvasEdgeLine {
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    colour,
+                    label: crate::oneline::one_line(edge.label.as_deref().unwrap_or("")),
+                    from_arrow: edge.from_shape() == &EdgeEnd::Arrow,
+                    to_arrow: edge.to_shape() == &EdgeEnd::Arrow,
+                    selected: is_selected,
+                    hovered: is_hovered,
+                })
             })
             .collect();
+        // The link preview segment (C3 gap #12), if a link is pending and the pointer tracked.
+        let link_preview = state.link_preview_segment();
         // The wheel guard's rects for this frame (D3): the faced cards and the open
         // panel, in board-local screen pixels. GPUI's own scroll listeners do not stop
         // propagation, so a wheel over a face reaches this board's handler too — the
         // ruling in `canvas_wheel_action` is what keeps the board still there.
         let faced_rects = state.faced_card_rects();
         let panel_rect = state.editing_panel_rect();
+        let edge_popover_rect = state.edge_popover_rect();
         let mut board = div()
             .id("canvas-board")
             .relative()
@@ -1879,6 +2224,42 @@ impl RootView {
                     // each are exclusive, see `canvas_space_pan_press`). A resize owns the
                     // move over a drag likewise: the handle press armed it instead of a drag.
                     if state.pan_to(pointer) || state.resize_to(pointer) || state.drag_to(pointer) {
+                        cx.notify();
+                        return;
+                    }
+                    // While a link is pending the move tracks the pointer for the preview
+                    // segment (C3), in board-local screen pixels like the hit tests' point.
+                    if state.link_from.is_some() {
+                        let (origin_x, origin_y, _, _) = state.client.get();
+                        let local = (pointer.0 - origin_x, pointer.1 - origin_y);
+                        if state.link_pointer != Some(local) {
+                            state.link_pointer = Some(local);
+                            cx.notify();
+                        }
+                        return;
+                    }
+                    // Otherwise the move is hover (C3): the edge under the pointer, if any,
+                    // repaints lit — the graph hover's shape. Pan/resize/drag/link above
+                    // already claimed every other move, so hover never fights a gesture.
+                    let hit = state.edge_at(pointer);
+                    if state.hovered_edge != hit {
+                        state.hovered_edge = hit;
+                        cx.notify();
+                    }
+                }
+            }))
+            // Leaving the board clears the hover (and the link preview's far end) with it:
+            // neither may outlive the pointer that placed it (C3).
+            .on_mouse_exit(cx.listener(|this, _: &gpui::MouseExitEvent, _window, cx| {
+                if let Some(state) = this.canvas.as_mut() {
+                    let mut changed = false;
+                    if state.hovered_edge.take().is_some() {
+                        changed = true;
+                    }
+                    if state.link_from.is_some() && state.link_pointer.take().is_some() {
+                        changed = true;
+                    }
+                    if changed {
                         cx.notify();
                     }
                 }
@@ -1972,8 +2353,10 @@ impl RootView {
                     let over_face = faced_rects
                         .iter()
                         .any(|rect| screen_rect_contains(*rect, local.0, local.1));
-                    let over_panel =
-                        panel_rect.is_some_and(|rect| screen_rect_contains(rect, local.0, local.1));
+                    let over_panel = panel_rect
+                        .is_some_and(|rect| screen_rect_contains(rect, local.0, local.1))
+                        || edge_popover_rect
+                            .is_some_and(|rect| screen_rect_contains(rect, local.0, local.1));
                     let delta = ev.delta.pixel_delta(px(16.));
                     let action = canvas_wheel_action(
                         ev.modifiers.control || ev.modifiers.platform,
@@ -2007,6 +2390,9 @@ impl RootView {
                 }),
             )
             // SURF-9 (D260): a double-click on the board adds a card (a card's own press stops here first).
+            // C3: this handler is also where a press that missed every card lands, so it is
+            // where an edge under the press is selected (single) or opened (double) — cards
+            // keep their priority by stopping propagation in their own handler first.
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, window, cx| {
@@ -2016,7 +2402,7 @@ impl RootView {
                         return;
                     }
                     // A press outside the open card editor's panel commits and closes it (§2.2);
-                    // the press that closes it does not also add a card.
+                    // the press that closes it does not also add a card or select an edge.
                     let was_editing = this
                         .canvas
                         .as_ref()
@@ -2024,10 +2410,67 @@ impl RootView {
                     if was_editing {
                         this.canvas_close_card_editor(cx);
                         this.focus.focus(window, cx);
+                        return;
                     }
-                    if ev.click_count == 2 && !was_editing {
+                    // A press elsewhere commits an open edge popover's label first (C3), then
+                    // this same press acts — the card-press commit-first pattern.
+                    if this
+                        .canvas
+                        .as_ref()
+                        .is_some_and(|state| state.edge_edit.is_some())
+                    {
+                        this.canvas_commit_edge_popover(cx);
+                    }
+                    // Edge hit, suppressed while a link is pending: the pending link's card
+                    // presses keep their meaning, and the preview owns the pointer meanwhile.
+                    let hit = this.canvas.as_ref().and_then(|state| {
+                        if state.link_from.is_some() {
+                            None
+                        } else {
+                            state.edge_at(window_point(ev.position))
+                        }
+                    });
+                    if ev.click_count == 2 {
+                        if let Some(edge_id) = hit {
+                            // Stop the board guard first, as every card press does
+                            // (`canvas_card_press`): without it the press bubbles on after
+                            // the popover took focus and the label box never keeps it
+                            // (measured 2026-12-11: typing lands nowhere).
+                            cx.stop_propagation();
+                            if let Some(state) = this.canvas.as_mut() {
+                                state.selected = Some(CanvasSelection::Edge(edge_id.clone()));
+                            }
+                            this.canvas_open_edge_popover(&edge_id, window, cx);
+                            return;
+                        }
                         this.log.event("canvas", "double-click on the board");
                         this.canvas_add_card(cx);
+                        return;
+                    }
+                    match hit {
+                        Some(edge_id) => {
+                            if let Some(state) = this.canvas.as_mut() {
+                                state.selected = Some(CanvasSelection::Edge(edge_id.clone()));
+                            }
+                            this.log
+                                .event("canvas", &format!("edge selected {edge_id}"));
+                            cx.notify();
+                        }
+                        None => {
+                            // A press hitting neither card nor edge clears an *edge*
+                            // selection only; a node selection survives an empty-board press
+                            // exactly as it always has.
+                            if this.canvas.as_mut().is_some_and(|state| {
+                                let was_edge =
+                                    matches!(&state.selected, Some(CanvasSelection::Edge(_)));
+                                if was_edge {
+                                    state.selected = None;
+                                }
+                                was_edge
+                            }) {
+                                cx.notify();
+                            }
+                        }
                     }
                 }),
             );
@@ -2105,30 +2548,14 @@ impl RootView {
                     .child(self.msg("canvas.empty_hint")),
             );
         }
-        // Edges first, so cards paint above their ends.
-        if !lines.is_empty() {
-            board = board.child(
-                canvas(
-                    |_bounds, _window, _cx| (),
-                    move |bounds, _state, window, _cx| {
-                        for (x1, y1, x2, y2) in lines.clone() {
-                            // Stroke in board units (D8): 2 board px at every zoom, so
-                            // 100 % keeps today's px(2.) exactly.
-                            let mut path = PathBuilder::stroke(px(2.0 * view.scale_or_one()));
-                            path.move_to(point(bounds.origin.x + px(x1), bounds.origin.y + px(y1)));
-                            path.line_to(point(bounds.origin.x + px(x2), bounds.origin.y + px(y2)));
-                            if let Ok(path) = path.build() {
-                                window.paint_path(path, rgb(p.accent));
-                            }
-                        }
-                    },
-                )
-                .absolute()
-                .size_full(),
-            );
-        }
-        // Array order is z-order: the first node is the bottom-most, which puts a group behind the
-        // cards it holds without a second pass.
+        // C3 z-order: group fills first, then the edge layer, then the non-group cards —
+        // file order preserved within each pass. A group is a labelled rectangle behind its
+        // cards (ticket §8), so no group fill may hide an edge or an endpoint again; cards
+        // still paint above every edge end. (This changes one old behaviour deliberately: a
+        // group after a card in the file used to paint *over* that card; behind-all is the
+        // ticket reading, recorded in the C3 report.)
+        let mut group_cards: Vec<AnyElement> = Vec::new();
+        let mut other_cards: Vec<AnyElement> = Vec::new();
         for (index, node) in nodes.iter().enumerate() {
             if let CanvasNode::Unknown(value) = node {
                 let number = |key: &str, fallback: i64| {
@@ -2158,7 +2585,7 @@ impl RootView {
                 let (left, top) = view.to_screen(rect.x as f32, rect.y as f32);
                 let (width, height) =
                     view.size(rect.width.max(60) as f32, rect.height.max(30) as f32);
-                board = board.child(
+                other_cards.push(
                     div()
                         .absolute()
                         .left(px(left))
@@ -2172,7 +2599,8 @@ impl RootView {
                         .text_size(TypeRole::Caption.size(&self.metrics) * view.scale_or_one())
                         .text_color(rgb(p.muted))
                         .overflow_hidden()
-                        .child(label),
+                        .child(label)
+                        .into_any_element(),
                 );
                 continue;
             }
@@ -2180,7 +2608,7 @@ impl RootView {
                 continue;
             };
             let id = node.id().to_string();
-            let chosen = selected.as_deref() == Some(id.as_str());
+            let chosen = selected.as_ref().and_then(CanvasSelection::node_id) == Some(id.as_str());
             let source = link_from.as_deref() == Some(id.as_str());
             let (label, is_group, drag_ok, is_text) = match node {
                 CanvasNode::Text(card) => (
@@ -2367,6 +2795,143 @@ impl RootView {
                         .on_mouse_down(MouseButton::Left, |_, _, _| {}),
                 );
             }
+            if is_group {
+                group_cards.push(card.into_any_element());
+            } else {
+                other_cards.push(card.into_any_element());
+            }
+        }
+        for group in group_cards {
+            board = board.child(group);
+        }
+        // The edge layer (C3): above the group fills, below the cards. Strokes are board
+        // units (D8): 2 board px normally, 3 hovered, 4 selected — at 100 % the normal
+        // stroke is today's px(2.) exactly. Arrowheads (both ends, gated on the spec shapes
+        // with their defaults) are `diagramtab::arrowhead` at 8 board px, tips at the
+        // endpoints: a sided endpoint sits on its card's border, so the head falls outside
+        // the card and stays visible over the layer beneath; no shortening, recorded.
+        // Labels paint in the same closure at the segment midpoint — GPUI text from a paint
+        // closure is `window.text_system().shape_line` + `ShapedLine::paint` (the editor
+        // element's own precedent), centred by measuring the shaped width, on a board-
+        // coloured pad so the line does not strike through the glyphs. The link preview
+        // (gap #12) is one more segment in the accent, from the pending source's facing
+        // side to the tracked pointer.
+        if !edge_lines.is_empty() || link_preview.is_some() {
+            let label_size = TypeRole::Caption.size(&self.metrics) * view.scale_or_one();
+            let board_bg = p.background;
+            let accent = p.accent;
+            board = board.child(
+                canvas(
+                    |_bounds, _window, _cx| (),
+                    move |bounds, _state, window, cx| {
+                        let scale = view.scale_or_one();
+                        let at = |x: f32, y: f32| {
+                            point(bounds.origin.x + px(x), bounds.origin.y + px(y))
+                        };
+                        for line in &edge_lines {
+                            let width = if line.selected {
+                                4.0
+                            } else if line.hovered {
+                                3.0
+                            } else {
+                                2.0
+                            };
+                            let mut path = PathBuilder::stroke(px(width * scale));
+                            path.move_to(at(line.x1, line.y1));
+                            path.line_to(at(line.x2, line.y2));
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, rgb(line.colour));
+                            }
+                            let head_size = CANVAS_EDGE_ARROW_BOARD_PX * scale;
+                            if line.to_arrow
+                                && let Some(tri) = crate::diagramtab::arrowhead(
+                                    (line.x1, line.y1),
+                                    (line.x2, line.y2),
+                                    head_size,
+                                )
+                            {
+                                let mut head = PathBuilder::fill();
+                                head.move_to(at(tri[0].0, tri[0].1));
+                                head.line_to(at(tri[1].0, tri[1].1));
+                                head.line_to(at(tri[2].0, tri[2].1));
+                                head.close();
+                                if let Ok(head) = head.build() {
+                                    window.paint_path(head, rgb(line.colour));
+                                }
+                            }
+                            if line.from_arrow
+                                && let Some(tri) = crate::diagramtab::arrowhead(
+                                    (line.x2, line.y2),
+                                    (line.x1, line.y1),
+                                    head_size,
+                                )
+                            {
+                                let mut head = PathBuilder::fill();
+                                head.move_to(at(tri[0].0, tri[0].1));
+                                head.line_to(at(tri[1].0, tri[1].1));
+                                head.line_to(at(tri[2].0, tri[2].1));
+                                head.close();
+                                if let Ok(head) = head.build() {
+                                    window.paint_path(head, rgb(line.colour));
+                                }
+                            }
+                            if !line.label.is_empty() {
+                                let font = window.text_style().font();
+                                let run = gpui::TextRun {
+                                    len: line.label.len(),
+                                    font,
+                                    color: rgb(line.colour).into(),
+                                    background_color: None,
+                                    underline: None,
+                                    strikethrough: None,
+                                };
+                                let shaped = window.text_system().shape_line(
+                                    line.label.clone().into(),
+                                    label_size,
+                                    &[run],
+                                    None,
+                                );
+                                let mid = ((line.x1 + line.x2) / 2.0, (line.y1 + line.y2) / 2.0);
+                                let pad_w = shaped.width() + px(8.0);
+                                let pad_h = label_size + px(4.0);
+                                window.paint_quad(gpui::fill(
+                                    Bounds::new(
+                                        point(
+                                            bounds.origin.x + px(mid.0) - pad_w * 0.5,
+                                            bounds.origin.y + px(mid.1) - pad_h * 0.5,
+                                        ),
+                                        size(pad_w, pad_h),
+                                    ),
+                                    rgb(board_bg),
+                                ));
+                                let _ = shaped.paint(
+                                    point(
+                                        bounds.origin.x + px(mid.0) - shaped.width() * 0.5,
+                                        bounds.origin.y + px(mid.1) - label_size * 0.5,
+                                    ),
+                                    label_size * 1.25,
+                                    gpui::TextAlign::Left,
+                                    None,
+                                    window,
+                                    cx,
+                                );
+                            }
+                        }
+                        if let Some((x1, y1, x2, y2)) = link_preview {
+                            let mut path = PathBuilder::stroke(px(2.0 * scale));
+                            path.move_to(at(x1, y1));
+                            path.line_to(at(x2, y2));
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, rgb(accent));
+                            }
+                        }
+                    },
+                )
+                .absolute()
+                .size_full(),
+            );
+        }
+        for card in other_cards {
             board = board.child(card);
         }
         // The floating card editor (§2.5): a panel anchored on its card's current rect
@@ -2463,6 +3028,183 @@ impl RootView {
                     ),
             );
         }
+        // The floating edge popover (C3): a one-line label box over the edge's midpoint,
+        // clamped on-surface like the card panel, with the colour swatches (Default + presets
+        // 1–6 as palette fills), a hex box with its Apply button, the two end toggles and
+        // Done. Label commits on Enter/Done/outside press; Esc cancels; colour and ends commit
+        // immediately, one undo step each, and the popover stays open for them. Chrome like
+        // the card panel: it occludes the board, and a press inside never reaches it.
+        if let Some(edit) = state.edge_edit.as_ref()
+            && let Some(mid) = state.edge_midpoint_screen(&edit.id)
+        {
+            let doc_edge = edges.iter().find(|edge| edge.id == edit.id);
+            let current_spec = doc_edge.and_then(|edge| edge.color.clone());
+            let from_arrow_now = doc_edge.is_some_and(|edge| edge.from_shape() == &EdgeEnd::Arrow);
+            let to_arrow_now = doc_edge.is_some_and(|edge| edge.to_shape() == &EdgeEnd::Arrow);
+            let (_, _, client_w, client_h) = state.client.get();
+            let (origin_x, origin_y) = canvas_popover_origin(mid.0, mid.1, client_w, client_h);
+            let fills = [
+                p.surface, p.error, p.warning, p.success, p.info, p.link, p.accent,
+            ];
+            let mut swatches = div().flex().flex_row().items_center().gap(px(6.));
+            for (index, fill) in fills.iter().enumerate() {
+                let spec: Option<String> = if index == 0 {
+                    None
+                } else {
+                    Some(index.to_string())
+                };
+                let is_current = match &spec {
+                    None => current_spec.is_none(),
+                    Some(s) => current_spec.as_deref() == Some(s.as_str()),
+                };
+                let click_spec = spec.clone();
+                let aria = if index == 0 {
+                    self.msg("canvas.edge_colour_default")
+                } else {
+                    index.to_string()
+                };
+                swatches = swatches.child(
+                    div()
+                        .id(("canvas-edge-colour", index))
+                        .flex_none()
+                        .w(px(22.))
+                        .h(px(22.))
+                        .rounded(self.metrics.radius())
+                        .border_2()
+                        .border_color(rgb(if is_current {
+                            p.accent
+                        } else {
+                            p.border_strong
+                        }))
+                        .bg(rgb(*fill))
+                        .cursor_pointer()
+                        .aria_label(aria)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
+                                this.canvas_set_edge_colour_choice(click_spec.as_deref(), cx);
+                            }),
+                        ),
+                );
+            }
+            board =
+                board.child(
+                    div()
+                        .id("canvas-edge-popover")
+                        .occlude()
+                        .capture_any_mouse_down(
+                            cx.listener(|this, ev: &MouseDownEvent, _, _| this.note_press(ev)),
+                        )
+                        .absolute()
+                        .left(px(origin_x))
+                        .top(px(origin_y))
+                        .w(px(CANVAS_EDGE_POPOVER_W))
+                        .h(px(CANVAS_EDGE_POPOVER_H))
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .p(px(8.))
+                        .border_1()
+                        .border_color(rgb(p.border_strong))
+                        .bg(rgb(p.surface))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            div()
+                                .flex_none()
+                                .h(px(28.))
+                                .flex()
+                                .items_center()
+                                .px(px(8.))
+                                .border_1()
+                                .border_color(rgb(p.border_subtle))
+                                .bg(rgb(p.background))
+                                .child(edit.label_input.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(TypeRole::Caption.size(&self.metrics))
+                                        .text_color(rgb(p.muted))
+                                        .child(self.msg("canvas.edge_colour")),
+                                )
+                                .child(swatches),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .h(px(28.))
+                                        .flex()
+                                        .items_center()
+                                        .px(px(8.))
+                                        .border_1()
+                                        .border_color(rgb(p.border_subtle))
+                                        .bg(rgb(p.background))
+                                        .child(edit.hex_input.clone()),
+                                )
+                                .child(self.button(
+                                    "canvas-edge-hex-apply",
+                                    Content::Label(self.msg("canvas.edge_hex_apply")),
+                                    Variant::Secondary,
+                                    Size::Sm,
+                                    ButtonState::default(),
+                                    act(|this, _window, cx| this.canvas_apply_edge_hex(cx)),
+                                    cx,
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(self.button(
+                                    "canvas-edge-from-end",
+                                    Content::Label(self.msg("canvas.edge_from_arrow")),
+                                    Variant::Toggle,
+                                    Size::Sm,
+                                    ButtonState::on(from_arrow_now),
+                                    act(|this, _window, cx| this.canvas_toggle_edge_end(true, cx)),
+                                    cx,
+                                ))
+                                .child(self.button(
+                                    "canvas-edge-to-end",
+                                    Content::Label(self.msg("canvas.edge_to_arrow")),
+                                    Variant::Toggle,
+                                    Size::Sm,
+                                    ButtonState::on(to_arrow_now),
+                                    act(|this, _window, cx| this.canvas_toggle_edge_end(false, cx)),
+                                    cx,
+                                )),
+                        )
+                        .child(div().flex_none().flex().flex_row().justify_end().child(
+                            self.button(
+                                "canvas-edge-done",
+                                Content::Label(self.msg("canvas.done")),
+                                Variant::Secondary,
+                                Size::Sm,
+                                ButtonState::default(),
+                                act(|this, _window, cx| this.canvas_commit_edge_popover(cx)),
+                                cx,
+                            ),
+                        )),
+                );
+        }
         div()
             .flex()
             .flex_col()
@@ -2500,7 +3242,14 @@ impl RootView {
                     ))
                     .child(self.button(
                         "canvas-delete",
-                        Content::Label(self.msg("canvas.delete_card")),
+                        // The label follows the selection variant (C3): the one Delete button
+                        // deletes a node or an edge, and says which — the menu row keeps its
+                        // long-standing "Delete card" (it dispatches the same way).
+                        Content::Label(self.msg(if selected_edge.is_some() {
+                            "canvas.delete_edge"
+                        } else {
+                            "canvas.delete_card"
+                        })),
                         Variant::Danger,
                         Size::Md,
                         ButtonState::disabled(selected.is_none()),

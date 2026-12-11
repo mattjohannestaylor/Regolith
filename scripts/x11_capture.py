@@ -1088,6 +1088,24 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "canvas.face.wiki": (383, 380),  # [[Welcome]] word centre at the fitted pan
     "canvas.face.tall": (460, 490),  # centre of the tall (30-line) card at the fitted pan
     "tree.face": (70, 336),  # FaceProof.canvas row in the tree
+    # Canvas C3 (canvas-edges): TODO-MEASURE derivations from the proven canvas-file fitted
+    # geometry (surface origin (262,129), size 756x565, fit pan (58,77.5) at scale 1.0; the
+    # seed's bbox is the same 80,80..560,330, so the fit is the same). The created a->b edge
+    # carries derived sides (a's right midpoint board (280,125), b's left (360,140)), so its
+    # midpoint is board (320,132.5) -> window (640,339); e1 (a->c centres) midpoints at
+    # board (255,205) -> (575,412), outside every card. The popover (284x176) centres on the
+    # created edge's midpoint: board-local top-left (236,122) -> window (498,251); control
+    # anchors derive from its rows (8 px padding, 6 px gaps: label 259..287, swatches
+    # 293..315 starting after the Colour caption, hex 321..349, ends 355..377, Done
+    # 383..405 right-aligned). Main session measures each from the named screenshots.
+    "canvas.edge_new_mid": (640, 339),
+    "canvas.edge_e1_mid": (575, 412),
+    "canvas.edge_colour_2": (621, 304),
+    "canvas.edge_hex_box": (609, 335),
+    "canvas.edge_hex_apply": (746, 335),
+    "canvas.edge_from_end": (549, 366),
+    "canvas.edge_to_end": (635, 366),
+    "canvas.edge_done": (748, 394),
     "menurow.vault.switch.after_two": (413, 237),  # Switch vault… below two recent rows (D262)
     "sidebar.tab.outline": (1036, 116),  # sidebar tab row, note view (D260)
     "sidebar.tab.backlinks": (1062, 116),  # sidebar tab row, note view (D260)
@@ -2338,6 +2356,47 @@ SCENARIOS: dict[str, list[str]] = {
         "key:ctrl+s=face-saved",
         "waitlog:canvas   saved FaceProof.canvas|20=face-saved-on-disk",
     ],
+    # Canvas C3 edges: connect a->b (derived sides on disk), select the new edge at its
+    # midpoint, double-click it open, type its label, set preset 2 then a hex colour, toggle
+    # both ends, Done commits the label; then select the seeded e1 at its midpoint and take
+    # it out with the Delete key. The saved copy is asserted in the Rust suite (the surviving
+    # edge's label/colour/sides/ends, e1's absence, the unknown node and its edge preserved).
+    # Anchors are TODO-MEASURE derivations (see ANCHORS).
+    "canvas-edges": [
+        "wait:2=edges-board-open",
+        # The fit refits once the pane's settled size lands (D304 transient client), which
+        # shifts the board ~52 px; idle waits alone do not settle it (measured 2026-12-11:
+        # the transient geometry survives 5 s of waits and flips during the first pointer
+        # step), so a harmless empty-board click settles the fit before any anchor click.
+        "click:@canvas.board.empty=edges-empty-warmup",
+        "wait:1=edges-board-settled",
+        "click:@canvas.first_card=link-source-selected",
+        "click:@canvas.link.start=link-start",
+        "click:@canvas.wheel_filecard=link-target-selected",
+        "click:@canvas.link.finish=link-finish",
+        "wait:1=edge-created",
+        "click:@canvas.edge_new_mid=edge-selected",
+        # Space the select click and the double-click past GPUI's double-click window:
+        # closer together, the popover opens on the double-click's first press and its
+        # second press lands inside the fresh popover (measured 2026-12-11: focus ends
+        # up in the hex box, so the label typing goes there).
+        "wait:1=edge-selected-settled",
+        "doubleclick:@canvas.edge_new_mid=edge-popover-open",
+        "wait:1=popover-open",
+        "key:ctrl+a=label-select-all",
+        "type:Via edge=label-typed",
+        "click:@canvas.edge_colour_2=colour-preset",
+        "click:@canvas.edge_hex_box=hex-box-clicked",
+        "type:#12ab34=hex-typed",
+        "click:@canvas.edge_hex_apply=hex-applied",
+        "click:@canvas.edge_to_end=to-end-toggled",
+        "click:@canvas.edge_from_end=from-end-toggled",
+        "click:@canvas.edge_done=edge-done",
+        "click:@canvas.edge_e1_mid=edge-e1-selected",
+        "key:Delete=edge-deleted",
+        "key:ctrl+s=edges-saved",
+        "waitlog:canvas   saved Board.canvas|20=edges-saved-on-disk",
+    ],
     # Bases view (item 13): a table of every note with its frontmatter properties.
     "bases": [
         "key:ctrl+alt+shift+b=bases-view",
@@ -2898,6 +2957,13 @@ def run_capture_locked(args) -> dict:
             settings = state_dir / "regolith" / "settings.toml"
             settings.parent.mkdir(parents=True)
             settings.write_text('[appearance]\ntheme = "light"\n', encoding="utf-8")
+            if args.scenario == "canvas-edges":
+                # Autosave off for this scenario only: its commit-first save closes the
+                # open edge popover, and popover steps (screenshot + settle between
+                # clicks) cannot reliably beat the 2 s re-arm window (measured
+                # 2026-12-11). The scenario's explicit ctrl+s still saves and asserts.
+                with settings.open("a", encoding="utf-8") as fh:
+                    fh.write("[editor]\nautosave = false\n")
             recent = recent_lines(args.scenario, scratch_dir, work_vault)
             if recent is not None:
                 (settings.parent / "recent.txt").write_text(
@@ -3125,6 +3191,34 @@ def run_capture_locked(args) -> dict:
                     '  ],\n'
                     '  "edges": [\n'
                     '    {"id":"e1","fromNode":"a","toNode":"c"}\n'
+                    '  ]\n'
+                    '}\n',
+                    encoding="utf-8",
+                )
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[tab]]\npath = "Board.canvas"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
+            if args.scenario == "canvas-edges":
+                # Canvas C3: the canvas-file seed (same bbox, so the same fitted view and
+                # derivations) plus an unknown node `u` inside that bbox and its edge e3,
+                # which must draw from the raw frame and round-trip untouched. e1 (a->c,
+                # centre endpoints) is the edge the scenario deletes with the Delete key.
+                (work_vault / "Board.canvas").write_text(
+                    '{\n'
+                    '  "nodes": [\n'
+                    '    {"id":"a","type":"text","text":"First card","x":80,"y":80,"width":200,"height":90},\n'
+                    '    {"id":"b","type":"file","file":"Welcome.md","x":360,"y":80,"width":200,"height":120},\n'
+                    '    {"id":"c","type":"text","text":"Second card","x":220,"y":240,"width":220,"height":90},\n'
+                    '    {"id":"u","type":"future-thing","x":380,"y":240,"width":160,"height":90,"note":"kept raw"}\n'
+                    '  ],\n'
+                    '  "edges": [\n'
+                    '    {"id":"e1","fromNode":"a","toNode":"c"},\n'
+                    '    {"id":"e3","fromNode":"c","toNode":"u"}\n'
                     '  ]\n'
                     '}\n',
                     encoding="utf-8",
@@ -3747,7 +3841,7 @@ def run_capture_locked(args) -> dict:
                                     f"the {args.scenario} edit was not saved into {rel}")
                             (out / f"saved-{pathlib.Path(rel).name}").write_text(
                                 saved, encoding="utf-8")
-                        if args.scenario in ("canvas-file", "canvas-face", "canvas-wheel", "canvas-viewport"):
+                        if args.scenario in ("canvas-file", "canvas-face", "canvas-wheel", "canvas-viewport", "canvas-edges"):
                             # Canvas C2 (D292 pattern): keep the board the app actually
                             # wrote, like formatting/properties above; the Rust suite asserts
                             # node a's text is "Rewritten card" (canvas-file) / the checkbox
@@ -3756,7 +3850,8 @@ def run_capture_locked(args) -> dict:
                             # rects at 125 % zoom (canvas-viewport) in this copy.
                             board_name = {"canvas-file": "Board.canvas",
                                           "canvas-wheel": "Board.canvas",
-                                          "canvas-viewport": "Board.canvas"}.get(
+                                          "canvas-viewport": "Board.canvas",
+                                          "canvas-edges": "Board.canvas"}.get(
                                               args.scenario, "FaceProof.canvas")
                             saved = (work_vault / board_name).read_text(encoding="utf-8")
                             (out / f"saved-{board_name}").write_text(saved, encoding="utf-8")

@@ -32,6 +32,7 @@ const SCENARIOS: &[&str] = &[
     "bases",
     "callouts",
     "canvas",
+    "canvas-edges",
     "canvas-face",
     "canvas-file",
     "canvas-viewport",
@@ -2214,6 +2215,14 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
             ],
         ),
         ("canvas-file", &["canvas   card text updated "]),
+        (
+            "canvas-edges",
+            &[
+                "canvas   edge colour set ",
+                "canvas   edge end ",
+                "canvas   edge label ",
+            ],
+        ),
         ("context-actions", &["click    context "]),
         (
             "mermaid-controls",
@@ -3566,6 +3575,96 @@ fn canvas_face_is_interactive() {
     assert!(
         saved.contains("[[Welcome]]") && saved.contains("https://example.com"),
         "following/blocking links must not rewrite the card text: {saved:?}"
+    );
+}
+
+/// Canvas C3 edges: connect two cards (the created edge carries the geometrically derived
+/// sides), click the new edge at its midpoint to select it, double-click it open, type a
+/// label, set preset colour 2 then a hex colour, toggle both ends, Done commits the label;
+/// then select the seeded e1 and delete it with the Delete key. The harness copies the
+/// saved Board.canvas out: the surviving edge must carry label, hex colour, both sides and
+/// both ends on disk, e1 must be gone, and the unknown node with its edge must round-trip.
+/// Anchors are TODO-MEASURE derivations in `scripts/x11_capture.py`; fix them from this
+/// run's screenshots (popover-open for the controls) before trusting a miss.
+#[test]
+fn canvas_edge_label_colour_sides_and_delete() {
+    let _turn = take_turn();
+    let out = out_dir().with_file_name("x11-screenshots-canvas-edges");
+    run_scenario(
+        "canvas-edges",
+        &[
+            "canvas   opened the board Board.canvas",
+            "canvas   link started",
+            "canvas   arrow added",
+            "canvas   edge selected edge-3",
+            "canvas   edge editing edge-3",
+            "canvas   edge colour set edge-3 2",
+            "canvas   edge colour set edge-3 #12ab34",
+            "canvas   edge end to none edge-3",
+            "canvas   edge end from arrow edge-3",
+            "canvas   edge label updated edge-3",
+            "canvas   edge selected e1",
+            "canvas   edge deleted e1",
+            "canvas   saved Board.canvas",
+        ],
+        &[
+            "edges-board-open.png",
+            "edge-created.png",
+            "edge-selected.png",
+            "edge-popover-open.png",
+            "label-typed.png",
+            "colour-preset.png",
+            "hex-applied.png",
+            "to-end-toggled.png",
+            "from-end-toggled.png",
+            "edge-done.png",
+            "edge-e1-selected.png",
+            "edge-deleted.png",
+            "edges-saved-on-disk.png",
+        ],
+    );
+    let saved = std::fs::read_to_string(out.join("saved-Board.canvas"))
+        .expect("the harness must copy out the saved Board.canvas");
+    // The created edge's segment (string scan, the canvas-wheel pattern): from its id to
+    // the next id or the document end, spacing-tolerant for pretty or compact writers.
+    let segment = |id: &str| -> String {
+        let at = saved
+            .find(&format!("\"id\":\"{id}\""))
+            .or_else(|| saved.find(&format!("\"id\": \"{id}\"")))
+            .unwrap_or_else(|| panic!("edge {id} must be in the saved Board.canvas"));
+        let rest = &saved[at..];
+        let end = rest[1..].find("\"id\":").map_or(rest.len(), |e| e + 1);
+        rest[..end].to_string()
+    };
+    let created = segment("edge-3");
+    for needle in [
+        "\"fromNode\": \"a\"",
+        "\"toNode\": \"b\"",
+        "\"fromSide\": \"right\"",
+        "\"toSide\": \"left\"",
+        "\"fromEnd\": \"arrow\"",
+        "\"toEnd\": \"none\"",
+        "\"color\": \"#12ab34\"",
+        "\"label\": \"Via edge\"",
+    ] {
+        assert!(
+            created.contains(needle),
+            "the created edge must carry {needle} on disk: {created:?}"
+        );
+    }
+    assert!(
+        !saved.contains("\"id\": \"e1\"") && !saved.contains("\"id\":\"e1\""),
+        "the Delete key took e1 out of the saved board: {saved:?}"
+    );
+    // The unknown node and the edge into it round-trip untouched.
+    let unknown = segment("u");
+    assert!(
+        unknown.contains("future-thing") && unknown.contains("kept raw"),
+        "the unknown node must survive the save raw: {unknown:?}"
+    );
+    assert!(
+        saved.contains("\"id\": \"e3\"") && saved.contains("\"toNode\": \"u\""),
+        "the edge to the unknown node must survive: {saved:?}"
     );
 }
 
