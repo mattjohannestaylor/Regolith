@@ -51,6 +51,32 @@ fn req_dgm_10_the_backend_has_a_stable_name_for_the_cache_key() {
 }
 
 #[test]
+fn req_dgm_12_an_oversized_source_is_refused_before_layout() {
+    let backend = MermaidBackend;
+    // Past the byte cap, on a single line, so only the size can refuse it.
+    let by_bytes = "x".repeat(1_000_001);
+    let err = backend
+        .render_mermaid(&by_bytes, &theme(false))
+        .expect_err("a source past the byte cap is refused, not laid out");
+    assert_eq!(err.kind, ErrorKind::Unsupported);
+    assert!(
+        err.message.contains("too large") && err.message.contains("1000000"),
+        "{err:?}"
+    );
+
+    // Past the line cap but under the byte cap, so only the line count can refuse it.
+    let by_lines = "x\n".repeat(100_001);
+    let err = backend
+        .render_mermaid(&by_lines, &theme(false))
+        .expect_err("a source past the line cap is refused, not laid out");
+    assert_eq!(err.kind, ErrorKind::Unsupported);
+    assert!(
+        err.message.contains("too large") && err.message.contains("100000"),
+        "{err:?}"
+    );
+}
+
+#[test]
 fn req_dgm_11_math_is_reported_unsupported_until_a_backend_exists() {
     let err = MermaidBackend
         .render_math("x^2", false, &theme(false))

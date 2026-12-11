@@ -10,8 +10,10 @@
 //! top-level fields. Writing re-emits all of them untouched.
 //!
 //! Reading never panics. Damaged JSON, a top level that is not an object, `nodes` or `edges` that
-//! is not an array, and a known node or edge whose required field is missing or of the wrong type
-//! are refused with a reason; the caller decides whether that means a read-only view. A node whose
+//! is not an array, a known node or edge whose required field is missing or of the wrong type, and
+//! two nodes (or two edges) carrying the same id are refused with a reason; the caller decides
+//! whether that means a read-only view. An edge whose ends name no node in the board is *not*
+//! refused: consumers look its ends up by id and skip it when there is no such node. A node whose
 //! `type` is absent, not a string, or not one of the four known types is *not* refused: it becomes
 //! [`CanvasNode::Unknown`] and is written back as it came in.
 //!
@@ -25,6 +27,8 @@
 //!
 //! A `text` node's Markdown stays inline in its `text` field (ticket §5, Q3): moving it into a file
 //! would turn an Obsidian text card into a file card on the next save.
+
+use std::collections::HashSet;
 
 use serde_json::{Map, Value};
 
@@ -527,10 +531,12 @@ impl CanvasDoc {
     /// Read a `.canvas` file.
     ///
     /// Returns a reason as a `String` when the text cannot be read without losing something: it is
-    /// not JSON, the top level is not an object, `nodes` or `edges` is not an array, or a known
-    /// node or edge has a required field that is missing or of the wrong type. The caller decides
-    /// what that means for the surface (a read-only view with the reason); the document never
-    /// guesses and never rewrites.
+    /// not JSON, the top level is not an object, `nodes` or `edges` is not an array, a known
+    /// node or edge has a required field that is missing or of the wrong type, or two nodes or two
+    /// edges carry the same id (consumers address both by id, so a duplicate would be edited
+    /// through its first match and written back ambiguous). An edge naming a node that is not in
+    /// the board is tolerated, not refused. The caller decides what that means for the surface (a
+    /// read-only view with the reason); the document never guesses and never rewrites.
     ///
     /// A UTF-8 byte-order mark is tolerated, since a text file may carry one and it is not content.
     /// A node whose `type` is unknown becomes [`CanvasNode::Unknown`] instead of an error.
@@ -563,6 +569,35 @@ impl CanvasDoc {
             }
             Some(_) => return Err("`edges` must be an array of edges".to_string()),
         };
+        // Node and edge ids are how consumers address them, so a duplicate would make edits hit
+        // the first match and leave the second unreachable; refuse rather than guess which one a
+        // later write-back means. An unknown node counts only when it carries a string id: one
+        // without an id has nothing to collide with. Edges naming absent nodes are tolerated.
+        {
+            let mut seen: HashSet<&str> = HashSet::new();
+            for (index, node) in nodes.iter().enumerate() {
+                if let Some(id) = node_id(node)
+                    && !seen.insert(id)
+                {
+                    return Err(format!(
+                        "node {index} (id {id:?}): this id is already used by an earlier node, \
+                         and node ids must be unique"
+                    ));
+                }
+            }
+        }
+        {
+            let mut seen: HashSet<&str> = HashSet::new();
+            for (index, edge) in edges.iter().enumerate() {
+                if !seen.insert(edge.id.as_str()) {
+                    return Err(format!(
+                        "edge {index} (id {:?}): this id is already used by an earlier edge, \
+                         and edge ids must be unique",
+                        edge.id
+                    ));
+                }
+            }
+        }
         Ok(CanvasDoc {
             nodes,
             edges,
@@ -620,6 +655,15 @@ fn node_kind(name: &str) -> Option<NodeKind> {
         "link" => Some(NodeKind::Link),
         "group" => Some(NodeKind::Group),
         _ => None,
+    }
+}
+
+/// The id a node carries for the duplicate-id check: a known node's id, or an unknown node's
+/// string `id` when it has one. `None` for an unknown node with no string id, which cannot collide.
+fn node_id(node: &CanvasNode) -> Option<&str> {
+    match node {
+        CanvasNode::Unknown(value) => value.get("id").and_then(Value::as_str),
+        _ => Some(node.id()),
     }
 }
 
@@ -1092,5 +1136,78 @@ mod tests {
         assert!(!written.ends_with('\n'), "the caller owns the bytes");
         assert!(written.starts_with("{\n  "), "two-space indents: {written}");
         assert_eq!(CanvasDoc::parse(&written).unwrap(), doc);
+    }
+
+    #[test]
+    fn duplicate_node_ids_are_refused() {
+        let input = String::from(
+            r#"{"nodes":[
+              {"id":"a","type":"text","x":0,"y":0,"width":10,"height":10,"text":"first"},
+              {"id":"a","type":"text","x":20,"y":0,"width":10,"height":10,"text":"second"}
+            ]}"#,
+        );
+        let original = input.clone();
+        let error = CanvasDoc::parse(&input)
+            .expect_err("two nodes sharing an id cannot be addressed unambiguously");
+        assert!(
+            error.contains("node 1") && error.contains("\"a\"") && error.contains("unique"),
+            "the reason names the node, its id and the rule: {error}"
+        );
+        // Parsing is pure and a refusal produces no document to write, so the content the caller
+        // holds is untouched by a refused read.
+        assert_eq!(input, original);
+
+        // An unknown node carrying the same string id collides with the known node too.
+        let mixed = r#"{"nodes":[
+          {"id":"a","type":"text","x":0,"y":0,"width":10,"height":10,"text":"first"},
+          {"id":"a","type":"web-embed","x":20,"y":0,"width":10,"height":10}
+        ]}"#;
+        let error = CanvasDoc::parse(mixed).expect_err("the shared id is refused either way");
+        assert!(error.contains("unique"), "{error}");
+    }
+
+    #[test]
+    fn duplicate_edge_ids_are_refused() {
+        let input = String::from(
+            r#"{"edges":[
+              {"id":"e","fromNode":"a","toNode":"b"},
+              {"id":"e","fromNode":"b","toNode":"a"}
+            ]}"#,
+        );
+        let original = input.clone();
+        let error = CanvasDoc::parse(&input)
+            .expect_err("two edges sharing an id cannot be addressed unambiguously");
+        assert!(
+            error.contains("edge 1") && error.contains("\"e\"") && error.contains("unique"),
+            "the reason names the edge, its id and the rule: {error}"
+        );
+        assert_eq!(input, original, "a refused parse changes nothing");
+    }
+
+    #[test]
+    fn a_dangling_edge_still_parses() {
+        let doc = CanvasDoc::parse(
+            r#"{"nodes":[{"id":"a","type":"text","x":0,"y":0,"width":10,"height":10,"text":"one"}],
+                "edges":[{"id":"e","fromNode":"a","toNode":"missing"},
+                          {"id":"f","fromNode":"gone","toNode":"also-gone"}]}"#,
+        )
+        .expect("an edge naming no node is skipped by consumers, not refused here");
+        assert_eq!(doc.nodes.len(), 1);
+        assert_eq!(doc.edges.len(), 2, "both dangling edges are kept");
+        assert_eq!(doc.edges[0].to_node, "missing");
+        assert_eq!(
+            CanvasDoc::parse(&doc.to_json_string()).expect("readable"),
+            doc,
+            "the dangling edges survive a write and a re-read"
+        );
+    }
+
+    #[test]
+    fn unknown_nodes_without_an_id_do_not_collide() {
+        let doc = CanvasDoc::parse(
+            r#"{"nodes":[null,3,"x",{"type":"web-embed","x":0,"y":0,"width":10,"height":10}]}"#,
+        )
+        .expect("nodes with no string id have nothing to collide with");
+        assert_eq!(doc.nodes.len(), 4);
     }
 }

@@ -895,7 +895,12 @@ impl BlockViews {
         self.renderer
             .want(key, kind, source, move |cancel: &AtomicBool| {
                 if kind_owned == "mermaid" {
-                    let _ = cancel; // the diagram backend is bounded by its own service timeout
+                    // The cancel flag cannot stop this closure: the blocks timeout reports an
+                    // error card when it expires, but a layout already running keeps its worker
+                    // thread until it finishes. What bounds that work is the source-size caps in
+                    // `MermaidBackend::render_mermaid`, checked before layout starts; the timeout
+                    // bounds only how long the caller waits for the result.
+                    let _ = cancel;
                     return mermaid_output(&source_owned, &diagram);
                 }
                 #[cfg(feature = "window")]

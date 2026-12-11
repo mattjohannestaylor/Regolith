@@ -7,8 +7,7 @@
 //! 1. the file named by the environment variable `REGOLITH_PDFIUM`;
 //! 2. the folder the program is in;
 //! 3. the `../lib` folder beside the program (a package that keeps libraries there);
-//! 4. the current folder;
-//! 5. the system's library folders.
+//! 4. the system's library folders.
 //!
 //! When none of them works, [`PdfiumBackend::new`] says why. PDFium is required (D159): the program tells the
 //! person that it is broken for PDFs and does not silently use a backend with fewer features.
@@ -57,7 +56,9 @@ fn library_candidates() -> Vec<PathBuf> {
 
 /// Where PDFium is looked for, in order (REL-4): the `REGOLITH_PDFIUM` path, the folders the rpm and deb packages
 /// install it in (`/usr/lib/regolith`, `/usr/lib64/regolith`), the executable's folder and `../lib` beside it (the
-/// AppImage and the tarball), then the current folder. The system's own search comes after all of them.
+/// AppImage and the tarball). The current folder is deliberately not a candidate: loading a library the
+/// launch directory happens to hold would run whatever that folder contains. The system's own search comes
+/// after all of them.
 fn library_candidates_from(
     env: Option<PathBuf>,
     exe_dir: Option<&std::path::Path>,
@@ -77,7 +78,6 @@ fn library_candidates_from(
             &dir.join("../lib"),
         ));
     }
-    out.push(Pdfium::pdfium_platform_library_name_at_path("./"));
     out
 }
 
@@ -143,6 +143,23 @@ fn damaged(error: PdfiumError) -> PdfError {
     PdfError::Damaged(error.to_string())
 }
 
+/// Bad input can panic the renderer; that is an error to show, not a crash. Run `f`; if it panics on a
+/// damaged file, answer `Damaged` instead of taking the app down (the hayro backend's shape).
+fn guarded<T>(what: &str, f: impl FnOnce() -> Result<T, PdfError>) -> Result<T, PdfError> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| {
+        Err(PdfError::Damaged(format!(
+            "the renderer failed while {what}"
+        )))
+    })
+}
+
+/// Run `f` for the bare-`Vec` entry points (`outline`, `links`), whose contract has no error channel:
+/// on a panic, answer empty (the shape the hayro backend gives for the outline and links it does not
+/// support) rather than unwinding through the caller.
+fn guarded_vec<T>(f: impl FnOnce() -> Vec<T>) -> Vec<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_default()
+}
+
 /// A contract rectangle (top-left origin) as a PDFium rectangle (bottom-left origin), in points.
 fn to_pdf_rect(rect: RectF, page_height: f32) -> PdfRect {
     PdfRect::new(
@@ -202,15 +219,18 @@ impl PdfBackend for PdfiumBackend {
 
     fn open(&self, bytes: &[u8], password: Option<&str>) -> Result<Box<dyn PdfDocument>, PdfError> {
         let pdfium = library()?;
-        let document = pdfium
-            .load_pdf_from_byte_vec(bytes.to_vec(), password)
-            .map_err(|error| map_error(&error, password.is_some()))?;
-        let count = document.pages().len();
-        let mut sizes = Vec::with_capacity(usize::try_from(count).unwrap_or(0));
-        for index in 0..count {
-            let rect = document.pages().page_size(index).map_err(damaged)?;
-            sizes.push((rect.width().value, rect.height().value));
-        }
+        let (document, sizes) = guarded("opening the file", || {
+            let document = pdfium
+                .load_pdf_from_byte_vec(bytes.to_vec(), password)
+                .map_err(|error| map_error(&error, password.is_some()))?;
+            let count = document.pages().len();
+            let mut sizes = Vec::with_capacity(usize::try_from(count).unwrap_or(0));
+            for index in 0..count {
+                let rect = document.pages().page_size(index).map_err(damaged)?;
+                sizes.push((rect.width().value, rect.height().value));
+            }
+            Ok((document, sizes))
+        })?;
         Ok(Box::new(PdfiumDocument { document, sizes }))
     }
 }
@@ -326,16 +346,18 @@ impl PdfDocument for PdfiumDocument {
         }
         let target_width = (scaled_width.round() as i32).max(1);
         let target_height = (scaled_height.round() as i32).max(1);
-        let page = self.document.pages().get(index).map_err(damaged)?;
-        let config = PdfRenderConfig::new()
-            .set_target_size(target_width, target_height)
-            .set_clear_color(PdfColor::WHITE)
-            .render_form_data(true);
-        let bitmap = page.render_with_config(&config).map_err(damaged)?;
-        Ok(PageImage {
-            width: u32::try_from(bitmap.width()).unwrap_or(0),
-            height: u32::try_from(bitmap.height()).unwrap_or(0),
-            rgba: bitmap.as_rgba_bytes(),
+        guarded("drawing the page", || {
+            let page = self.document.pages().get(index).map_err(damaged)?;
+            let config = PdfRenderConfig::new()
+                .set_target_size(target_width, target_height)
+                .set_clear_color(PdfColor::WHITE)
+                .render_form_data(true);
+            let bitmap = page.render_with_config(&config).map_err(damaged)?;
+            Ok(PageImage {
+                width: u32::try_from(bitmap.width()).unwrap_or(0),
+                height: u32::try_from(bitmap.height()).unwrap_or(0),
+                rgba: bitmap.as_rgba_bytes(),
+            })
         })
     }
 
@@ -343,20 +365,22 @@ impl PdfDocument for PdfiumDocument {
         let (index, _, height) = self
             .locate(page)
             .ok_or_else(|| PdfError::Damaged(format!("page {page} does not exist")))?;
-        let page = self.document.pages().get(index).map_err(damaged)?;
-        let text = page.text().map_err(damaged)?;
-        let mut runs = Vec::new();
-        for segment in text.segments().iter() {
-            let content = segment.text();
-            if content.trim().is_empty() {
-                continue;
+        guarded("reading the text layer", || {
+            let page = self.document.pages().get(index).map_err(damaged)?;
+            let text = page.text().map_err(damaged)?;
+            let mut runs = Vec::new();
+            for segment in text.segments().iter() {
+                let content = segment.text();
+                if content.trim().is_empty() {
+                    continue;
+                }
+                runs.push(TextRun {
+                    text: content,
+                    rect: to_rect(segment.bounds(), height),
+                });
             }
-            runs.push(TextRun {
-                text: content,
-                rect: to_rect(segment.bounds(), height),
-            });
-        }
-        Ok(runs)
+            Ok(runs)
+        })
     }
 
     /// Item 17: rotate a page by a quarter turn. PDFium keeps the change in its document; the page size is read
@@ -625,50 +649,54 @@ impl PdfDocument for PdfiumDocument {
     }
 
     fn outline(&self) -> Vec<OutlineItem> {
-        let mut out = Vec::new();
-        let mut remaining = MAX_OUTLINE_ITEMS;
-        walk_outline(
-            self.document.bookmarks().root(),
-            0,
-            &mut out,
-            &mut remaining,
-        );
-        out
+        guarded_vec(|| {
+            let mut out = Vec::new();
+            let mut remaining = MAX_OUTLINE_ITEMS;
+            walk_outline(
+                self.document.bookmarks().root(),
+                0,
+                &mut out,
+                &mut remaining,
+            );
+            out
+        })
     }
 
     fn links(&self, page: u32) -> Vec<PageLink> {
-        let mut out = Vec::new();
-        let Some((index, _, height)) = self.locate(page) else {
-            return out;
-        };
-        let Ok(page) = self.document.pages().get(index) else {
-            return out;
-        };
-        for link in page.links().iter() {
-            let Ok(rect) = link.rect() else {
-                continue;
+        guarded_vec(|| {
+            let mut out = Vec::new();
+            let Some((index, _, height)) = self.locate(page) else {
+                return out;
             };
-            let rect = to_rect(rect, height);
-            let internal = link
-                .destination()
-                .and_then(|destination| destination.page_index().ok())
-                .or_else(|| {
-                    let action = link.action()?;
-                    let local = action.as_local_destination_action()?;
-                    local.destination().ok()?.page_index().ok()
-                });
-            if let Some(target) = internal.and_then(|index| u32::try_from(index).ok()) {
-                out.push(PageLink::Internal { rect, page: target });
-                continue;
+            let Ok(page) = self.document.pages().get(index) else {
+                return out;
+            };
+            for link in page.links().iter() {
+                let Ok(rect) = link.rect() else {
+                    continue;
+                };
+                let rect = to_rect(rect, height);
+                let internal = link
+                    .destination()
+                    .and_then(|destination| destination.page_index().ok())
+                    .or_else(|| {
+                        let action = link.action()?;
+                        let local = action.as_local_destination_action()?;
+                        local.destination().ok()?.page_index().ok()
+                    });
+                if let Some(target) = internal.and_then(|index| u32::try_from(index).ok()) {
+                    out.push(PageLink::Internal { rect, page: target });
+                    continue;
+                }
+                if let Some(action) = link.action()
+                    && let Some(uri) = action.as_uri_action()
+                    && let Ok(url) = uri.uri()
+                {
+                    out.push(PageLink::External { rect, url });
+                }
             }
-            if let Some(action) = link.action()
-                && let Some(uri) = action.as_uri_action()
-                && let Ok(url) = uri.uri()
-            {
-                out.push(PageLink::External { rect, url });
-            }
-        }
-        out
+            out
+        })
     }
 }
 
@@ -686,8 +714,17 @@ mod tests {
         assert!(names[1].starts_with("/usr/lib/regolith/"), "{names:?}");
         assert!(names[2].starts_with("/usr/lib64/regolith/"), "{names:?}");
         assert!(names[3].starts_with("/app/bin"), "{names:?}");
+        // The current folder is not a candidate (a library dropped in the launch directory must not
+        // be loaded); the last candidate is the executable's `../lib` folder.
+        assert_eq!(names.len(), 5, "{names:?}");
         assert!(
-            names.last().is_some_and(|n| n.starts_with("./")),
+            names.iter().all(|n| !n.starts_with("./")),
+            "{names:?}"
+        );
+        assert!(
+            names
+                .last()
+                .is_some_and(|n| n.starts_with("/app/bin") && n.contains("..")),
             "{names:?}"
         );
         // Without the variable the package folders come first.

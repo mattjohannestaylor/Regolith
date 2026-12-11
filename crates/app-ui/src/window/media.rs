@@ -5,6 +5,19 @@
 
 use super::*;
 
+/// What the background OCR work came back with, in the order it can fail. The failure messages are
+/// the errors formatted as the inline code formatted them (`{e:?}`).
+enum OcrOutcome {
+    /// The recognized text.
+    Done(String),
+    /// The models did not load.
+    LoadFailed(String),
+    /// The image file could not be read or decoded.
+    DecodeFailed,
+    /// Recognition failed.
+    RecognizeFailed(String),
+}
+
 impl RootView {
     /// Open a tab that shows one read-only note reached through an ordinary file link (D172). There is no
     /// vault registry or vault browser: the link is a path on disk, like any other Markdown link.
@@ -96,8 +109,10 @@ impl RootView {
 
     /// Run OCR on a vault image with the real `ocrs` engine (item 19). The two model files are supplied by the
     /// user (settings or `REGOLITH_OCR_DET`/`REGOLITH_OCR_REC`); without them the tab says where to put them.
-    /// The queue in `extract` handles batch jobs; this is the single opened file, run in place so the result can
-    /// be shown immediately.
+    /// The queue in `extract` handles batch jobs; this is the single opened file. The OCR tab is opened and
+    /// the `ocr run ...` line is logged here, before anything can fail; loading the models, decoding the
+    /// image and recognizing the text run on the background executor, and the result is applied (the same
+    /// status, log lines and tab contents as before) when that finishes, so the window stays responsive.
     pub(super) fn run_ocr(
         &mut self,
         path: &VaultPath,
@@ -136,55 +151,71 @@ impl RootView {
             cx.notify();
             return;
         };
-        let engine = match regolith_markdown_extract::OcrsEngine::load(&det, &rec) {
-            Ok(e) => e,
-            Err(e) => {
-                self.ocr.status = format!("{e:?}");
-                self.log.event("ocr", &format!("load failed: {e:?}"));
-                cx.notify();
-                return;
-            }
-        };
-        let bytes = std::fs::read(self.vault_root.join(path.as_str()));
-        let gray = bytes.ok().and_then(|b| decode_png(&b).ok()).map(|r| {
-            let mut values = Vec::with_capacity(r.width as usize * r.height as usize);
-            for chunk in r.rgba.as_chunks::<4>().0 {
-                // Rec. 601 luma, the same weights the PNG decoder uses for grayscale conversion.
-                values.push(
-                    ((chunk[0] as u32 * 77 + chunk[1] as u32 * 150 + chunk[2] as u32 * 29) / 256)
-                        as u8,
-                );
-            }
-            regolith_markdown_extract::OcrImage {
-                width: r.width,
-                height: r.height,
-                gray: values,
+        let disk = self.vault_root.join(path.as_str());
+        let path = path.clone();
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            let engine = match regolith_markdown_extract::OcrsEngine::load(&det, &rec) {
+                Ok(e) => e,
+                Err(e) => return OcrOutcome::LoadFailed(format!("{e:?}")),
+            };
+            let bytes = std::fs::read(&disk);
+            let gray = bytes.ok().and_then(|b| decode_png(&b).ok()).map(|r| {
+                let mut values = Vec::with_capacity(r.width as usize * r.height as usize);
+                for chunk in r.rgba.as_chunks::<4>().0 {
+                    // Rec. 601 luma, the same weights the PNG decoder uses for grayscale conversion.
+                    values.push(
+                        ((chunk[0] as u32 * 77 + chunk[1] as u32 * 150 + chunk[2] as u32 * 29) / 256)
+                            as u8,
+                    );
+                }
+                regolith_markdown_extract::OcrImage {
+                    width: r.width,
+                    height: r.height,
+                    gray: values,
+                }
+            });
+            let Some(image) = gray else {
+                return OcrOutcome::DecodeFailed;
+            };
+            use regolith_markdown_extract::OcrEngine;
+            match engine.recognize(&image, &["en".to_string()]) {
+                Ok(text) => OcrOutcome::Done(text),
+                Err(e) => OcrOutcome::RecognizeFailed(format!("{e:?}")),
             }
         });
-        let Some(image) = gray else {
-            self.ocr.status = self.msg("ocr.decode_failed");
-            self.log
-                .event("ocr", &format!("cannot decode {}", path.as_str()));
-            cx.notify();
-            return;
-        };
-        use regolith_markdown_extract::OcrEngine;
-        match engine.recognize(&image, &["en".to_string()]) {
-            Ok(text) => {
-                self.log.event(
-                    "ocr",
-                    &format!("read {} characters from {}", text.len(), path.as_str()),
-                );
-                self.ocr.text = text.clone();
-                self.ocr.status = self.msg("ocr.done");
-                self.ocr.path = Some(path.clone());
-            }
-            Err(e) => {
-                self.log.event("ocr", &format!("recognize failed: {e:?}"));
-                self.ocr.status = format!("{e:?}");
-            }
-        }
-        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let outcome = task.await;
+            this.update(cx, |this, cx| {
+                match outcome {
+                    OcrOutcome::LoadFailed(reason) => {
+                        this.log.event("ocr", &format!("load failed: {reason}"));
+                        this.ocr.status = reason;
+                    }
+                    OcrOutcome::DecodeFailed => {
+                        this.ocr.status = this.msg("ocr.decode_failed");
+                        this.log
+                            .event("ocr", &format!("cannot decode {}", path.as_str()));
+                    }
+                    OcrOutcome::RecognizeFailed(reason) => {
+                        this.log.event("ocr", &format!("recognize failed: {reason}"));
+                        this.ocr.status = reason;
+                    }
+                    OcrOutcome::Done(text) => {
+                        this.log.event(
+                            "ocr",
+                            &format!("read {} characters from {}", text.len(), path.as_str()),
+                        );
+                        this.ocr.text = text;
+                        this.ocr.status = this.msg("ocr.done");
+                        this.ocr.path = Some(path);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The OCR tab: the text of the last image and the model status (item 19).

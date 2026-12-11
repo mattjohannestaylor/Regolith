@@ -11,6 +11,48 @@ use crate::contract::{ErrorKind, RenderError, Rendered, Renderer, Theme};
 /// The backend's name and the version of the library, part of the cache key.
 const BACKEND_NAME: &str = "mermaid-rs-renderer 0.3";
 
+/// The largest Mermaid source, in bytes, sent to layout. Far above any real diagram (a flowchart of
+/// ten thousand nodes is a few hundred kilobytes at most), and in the house style of the other
+/// generous caps — the PDF outline's 100 000 items, the HTML layout's 50 000 operations: a source
+/// past this is refused with a legible error before it can spend unbounded time or memory in layout,
+/// which no caller timeout can reclaim once the renderer is running.
+const MAX_SOURCE_BYTES: usize = 1_000_000;
+
+/// The most lines a Mermaid source may have before layout. A diagram's declarations are made
+/// line by line, so this bounds the nodes and edges layout can be asked to place at roughly the
+/// PDF outline cap's order, whatever the byte size (many empty or one-word lines declare nothing
+/// each, but 100 000 lines is still far above a real diagram).
+const MAX_SOURCE_LINES: usize = 100_000;
+
+/// The refusal for a source past the caps above: checked before the renderer is called, so layout
+/// never starts on work it cannot finish. `Unsupported`, as the PDF backends answer a page too
+/// large to render: the backend will not draw a source this size.
+fn source_too_large(source: &str) -> Option<RenderError> {
+    if source.len() > MAX_SOURCE_BYTES {
+        return Some(RenderError {
+            kind: ErrorKind::Unsupported,
+            message: format!(
+                "the diagram source is too large to draw: {} bytes (the limit is {MAX_SOURCE_BYTES})",
+                source.len()
+            ),
+            line: None,
+            column: None,
+        });
+    }
+    let lines = source.lines().count();
+    if lines > MAX_SOURCE_LINES {
+        return Some(RenderError {
+            kind: ErrorKind::Unsupported,
+            message: format!(
+                "the diagram source is too large to draw: {lines} lines (the limit is {MAX_SOURCE_LINES})"
+            ),
+            line: None,
+            column: None,
+        });
+    }
+    None
+}
+
 /// Renders Mermaid with `mermaid-rs-renderer`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MermaidBackend;
@@ -85,6 +127,11 @@ impl Renderer for MermaidBackend {
     }
 
     fn render_mermaid(&self, source: &str, theme: &Theme) -> Result<Rendered, RenderError> {
+        // The caps bound the source before any layout work starts; a caller-side timeout cannot
+        // stop a layout already running, so this size check is what bounds the work.
+        if let Some(error) = source_too_large(source) {
+            return Err(error);
+        }
         let options = RenderOptions {
             theme: mermaid_theme(theme),
             ..Default::default()
