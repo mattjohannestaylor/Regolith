@@ -770,6 +770,7 @@ pub(crate) fn acquire(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use regolith_markdown_testkit::tempdir::scratch_root;
 
     #[test]
     fn requests_survive_the_wire_format() {
@@ -899,8 +900,7 @@ mod tests {
 
     #[test]
     fn req_win_4_malformed_lock_is_not_replaced() {
-        let dir =
-            std::env::temp_dir().join(format!("regolith-instance-garbage-{}", std::process::id()));
+        let dir = scratch_root().join(format!("regolith-instance-garbage-{}", std::process::id()));
         create_private_dir(&dir).expect("scratch dir");
         let options = InstanceOptions {
             runtime_dir: dir.clone(),
@@ -1022,8 +1022,10 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         fn scratch(name: &str) -> PathBuf {
-            let dir = std::env::temp_dir()
-                .join(format!("regolith-instance-{name}-{}", std::process::id()));
+            use regolith_markdown_testkit::tempdir::scratch_root;
+
+            let dir =
+                scratch_root().join(format!("regolith-instance-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             dir
         }

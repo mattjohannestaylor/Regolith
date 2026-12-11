@@ -127,6 +127,18 @@ pub fn capture_surfaces_at(
     capture_inner(vault_root, out_dir, &[], width, height, false, true)
 }
 
+/// Where the capture scratch copy goes: `$REGOLITH_TMP` when set and non-empty (rule 12, as in
+/// `regolith-markdown-testkit::tempdir::scratch_root`), otherwise the system temp directory.
+/// This is feature-gated library code, so it cannot use the testkit dev-dependency and carries
+/// the small copy itself.
+#[cfg(feature = "screenshots")]
+fn scratch_root() -> std::path::PathBuf {
+    match std::env::var_os("REGOLITH_TMP") {
+        Some(dir) if !dir.is_empty() => std::path::PathBuf::from(dir),
+        _ => std::env::temp_dir(),
+    }
+}
+
 #[cfg(feature = "screenshots")]
 fn capture_inner(
     vault_root: &std::path::Path,
@@ -156,7 +168,7 @@ fn capture_inner(
     std::fs::create_dir_all(out_dir)
         .map_err(|e| format!("cannot create {}: {e}", out_dir.display()))?;
 
-    let scratch = std::env::temp_dir().join(format!("regolith-screenshots-{}", std::process::id()));
+    let scratch = scratch_root().join(format!("regolith-screenshots-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(&scratch)
         .map_err(|e| format!("cannot create {}: {e}", scratch.display()))?;

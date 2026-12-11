@@ -74,9 +74,10 @@ pub fn annotation_rects(annotation: &Annotation) -> Vec<RectF> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use regolith_markdown_testkit::tempdir::scratch_root;
 
     fn dir(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!(
+        let path = scratch_root().join(format!(
             "regolith-annotations-{name}-{}",
             std::process::id()
         ));

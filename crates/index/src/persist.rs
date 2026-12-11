@@ -168,11 +168,11 @@ pub(crate) fn load(dir: &Path) -> Result<Option<Stored>, IndexError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use regolith_markdown_testkit::tempdir::scratch_root;
 
     #[test]
     fn a_saved_cache_loads_back_and_garbage_is_corrupt() {
-        let dir =
-            std::env::temp_dir().join(format!("regolith-index-persist-{}", std::process::id()));
+        let dir = scratch_root().join(format!("regolith-index-persist-{}", std::process::id()));
         let stored = Stored {
             docs: vec![StoredDoc {
                 path: "a.md".to_string(),

@@ -165,6 +165,7 @@ impl FileSystem for StdFileSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use regolith_markdown_testkit::tempdir::scratch_root;
     use std::time::Duration;
 
     fn busy() -> io::Error {
@@ -228,8 +229,7 @@ mod tests {
 
     #[test]
     fn the_real_rename_replaces_an_existing_file() {
-        let dir =
-            std::env::temp_dir().join(format!("regolith-stdfs-rename-{}", std::process::id()));
+        let dir = scratch_root().join(format!("regolith-stdfs-rename-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("scratch dir");
         let (from, to) = (dir.join("new"), dir.join("old"));
         std::fs::write(&from, b"new").expect("write");

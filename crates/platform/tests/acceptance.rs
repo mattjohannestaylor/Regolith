@@ -13,6 +13,16 @@ use regolith_markdown_platform::{
     create_private_directory, path_is_local, reapply_and_verify_private_directory,
 };
 
+/// Where scratch directories go: `$REGOLITH_TMP` when set and non-empty (rule 12, as in
+/// `regolith-markdown-testkit`), otherwise the system temp directory. This crate has no testkit
+/// dev-dependency, so the small copy lives here, as it does in `xtask`'s tests.
+fn scratch_root() -> PathBuf {
+    match std::env::var_os("REGOLITH_TMP") {
+        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
+        _ => std::env::temp_dir(),
+    }
+}
+
 struct Scratch(PathBuf);
 
 impl Scratch {
@@ -21,7 +31,9 @@ impl Scratch {
             .duration_since(UNIX_EPOCH)
             .expect("system clock")
             .as_nanos();
-        let path = std::env::temp_dir().join(format!(
+        let base = scratch_root();
+        std::fs::create_dir_all(&base).expect("scratch root");
+        let path = base.join(format!(
             "regolith-platform-{label}-{}-{nonce}",
             std::process::id()
         ));

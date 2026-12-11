@@ -80,6 +80,7 @@ pub(crate) fn strip_verbatim(path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use regolith_markdown_testkit::tempdir::scratch_root;
 
     #[test]
     fn a_drive_path_loses_its_verbatim_prefix() {
@@ -132,7 +133,8 @@ mod tests {
 
     #[test]
     fn on_this_system_a_canonical_path_is_absolute_and_has_no_verbatim_prefix() {
-        let dir = std::env::temp_dir();
+        let dir = scratch_root();
+        std::fs::create_dir_all(&dir).expect("create the temporary directory");
         let canonical = canonical_path(&dir).expect("the temporary directory exists");
         assert!(canonical.is_absolute());
         assert!(!canonical.to_string_lossy().starts_with(r"\\?\"));

@@ -874,6 +874,7 @@ pub fn save_accent(accent: Option<Rgba>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use regolith_markdown_testkit::tempdir::scratch_root;
 
     #[test]
     fn history_settings_default_and_round_trip() {
@@ -1080,8 +1081,9 @@ mod tests {
 
     #[test]
     fn a_damaged_settings_file_is_not_overwritten() {
-        let path =
-            std::env::temp_dir().join(format!("regolith-theme-bad-{}.toml", std::process::id()));
+        let base = scratch_root();
+        std::fs::create_dir_all(&base).unwrap();
+        let path = base.join(format!("regolith-theme-bad-{}.toml", std::process::id()));
         std::fs::write(&path, "not toml = = =").unwrap();
         assert!(save_theme_mode_at(&path, ThemeMode::Dark).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "not toml = = =");
@@ -1090,8 +1092,9 @@ mod tests {
 
     #[test]
     fn an_unreadable_settings_file_is_an_error_not_an_empty_one() {
-        let path =
-            std::env::temp_dir().join(format!("regolith-theme-utf8-{}.toml", std::process::id()));
+        let base = scratch_root();
+        std::fs::create_dir_all(&base).unwrap();
+        let path = base.join(format!("regolith-theme-utf8-{}.toml", std::process::id()));
         std::fs::write(&path, [0xff, 0xfe]).unwrap();
         assert!(read_existing_settings(&path).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), vec![0xff, 0xfe]);

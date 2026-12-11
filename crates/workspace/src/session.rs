@@ -1157,7 +1157,9 @@ impl Session for SessionImpl {
                     self.vcs_disabled_reason = None;
                 }
                 Err(error) => {
-                    let _ = write_history_flags(&self.root, true, false);
+                    if let Err(e) = write_history_flags(&self.root, true, false) {
+                        self.note_failure("history flags write", &e);
+                    }
                     self.history_asked = true;
                     return Err(self.vcs_error(error));
                 }
@@ -1169,11 +1171,17 @@ impl Session for SessionImpl {
                 "**/.regolith/history.toml",
             ]);
             // One version so the branch exists and the vault's files are tracked from the start.
-            let _ = self.make_version(VersionTrigger::Pinned, Some("Version — vault created"));
+            if let Err(e) =
+                self.make_version(VersionTrigger::Pinned, Some("Version — vault created"))
+            {
+                self.note_failure("initial version", &e);
+            }
         }
         self.history_asked = true;
         self.history_declined = false;
-        let _ = write_history_flags(&self.root, true, false);
+        if let Err(e) = write_history_flags(&self.root, true, false) {
+            self.note_failure("history flags write", &e);
+        }
         self.emit(SessionEvent::HistoryNotice(
             "Version history is on.".to_string(),
         ));
@@ -1203,7 +1211,9 @@ impl Session for SessionImpl {
     fn decline_history(&mut self) -> Result<(), WorkspaceError> {
         self.history_asked = true;
         self.history_declined = true;
-        let _ = write_history_flags(&self.root, true, true);
+        if let Err(e) = write_history_flags(&self.root, true, true) {
+            self.note_failure("history flags write", &e);
+        }
         self.emit(SessionEvent::HistoryNotice(
             "Version history stays off. Turn it on from Settings whenever you want.".to_string(),
         ));
@@ -2380,12 +2390,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn fs_source_skips_dangling_and_directory_symlinks() {
+        use regolith_markdown_testkit::tempdir::scratch_root;
         use std::os::unix::fs::symlink;
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let base = std::env::temp_dir().join(format!(
+        let base = scratch_root().join(format!(
             "regolith-fs-source-test-{}-{nanos}",
             std::process::id()
         ));

@@ -31,7 +31,7 @@ use regolith_markdown_app_ui::{
 };
 use regolith_markdown_editor_core::EditorMode;
 use regolith_markdown_graph::{Edge, EdgeKind, GraphData, Node, NodeKind, Point, Positions};
-use regolith_markdown_testkit::tempdir::TempDir;
+use regolith_markdown_testkit::tempdir::{TempDir, scratch_root};
 use regolith_markdown_workspace::SavedViewFile;
 
 // ---- REQ-CMD-2: toolbar, bubble, slash menu ---------------------------------------------------------
@@ -1824,7 +1824,7 @@ fn req_cmd_6_b_nothing_to_print_is_an_error_and_the_portal_says_it_is_not_wired(
 #[test]
 fn req_cmd_6_c_a_file_sink_writes_a_named_pdf() {
     use regolith_markdown_app_ui::printing::{FileSink, PrintSink};
-    let dir = std::env::temp_dir().join(format!("regolith-print-test-{}", std::process::id()));
+    let dir = scratch_root().join(format!("regolith-print-test-{}", std::process::id()));
     let sink = FileSink { dir: dir.clone() };
     let path = sink
         .deliver(b"%PDF-1.4\n%%EOF\n", "My note: part 1")

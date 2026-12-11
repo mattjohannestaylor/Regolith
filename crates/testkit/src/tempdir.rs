@@ -14,8 +14,9 @@ use crate::hash::fnv1a64;
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Where scratch directories go: `$REGOLITH_TMP` when set and non-empty (the harness scripts'
-/// `REGOLITH_TMP`, rule 12), otherwise the system temp directory.
-fn scratch_root() -> PathBuf {
+/// `REGOLITH_TMP`, rule 12), otherwise the system temp directory. Public so test sites that need
+/// a plain path rather than a whole [`TempDir`] honour the same root.
+pub fn scratch_root() -> PathBuf {
     match std::env::var_os("REGOLITH_TMP") {
         Some(dir) if !dir.is_empty() => PathBuf::from(dir),
         _ => std::env::temp_dir(),

@@ -127,10 +127,11 @@ fn normalize(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use regolith_markdown_testkit::tempdir::scratch_root;
 
     fn fixture(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
         let root =
-            std::env::temp_dir().join(format!("regolith-file-links-{name}-{}", std::process::id()));
+            scratch_root().join(format!("regolith-file-links-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("current")).unwrap();
         std::fs::create_dir_all(root.join("other")).unwrap();

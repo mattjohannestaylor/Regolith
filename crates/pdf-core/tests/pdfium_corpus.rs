@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use regolith_markdown_pdf_core::{PdfBackend, PdfiumBackend};
+use regolith_markdown_testkit::tempdir::scratch_root;
 
 fn corpus() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pdf-corpus")
@@ -336,7 +337,7 @@ fn req_pdf_1_pdfium_render_matches_the_reference_renderer_on_a_representative_se
         return;
     }
     let dir = corpus();
-    let scratch = std::env::temp_dir().join(format!("regolith-pdf-ref-{}", std::process::id()));
+    let scratch = scratch_root().join(format!("regolith-pdf-ref-{}", std::process::id()));
     fs::create_dir_all(&scratch).expect("scratch folder");
     let mut failures: Vec<String> = Vec::new();
     for name in REFERENCE_SET {

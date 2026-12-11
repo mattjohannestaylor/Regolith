@@ -15,7 +15,7 @@ use std::process::Command;
 use std::time::SystemTime;
 
 use regolith_markdown_testkit::hash::fnv1a64;
-use regolith_markdown_testkit::tempdir::TempDir;
+use regolith_markdown_testkit::tempdir::{TempDir, scratch_root};
 use regolith_markdown_vault_core::VaultPath;
 use regolith_markdown_vcs::{
     CommitId, FileState, HistoryKind, Integration, RepoWarning, RetentionPolicy, SnapshotRequest,
@@ -26,7 +26,9 @@ use regolith_markdown_vcs::{
 // ---- helpers: real repositories made with the real git ------------------------------------------------
 
 fn empty_config() -> PathBuf {
-    let path = std::env::temp_dir().join("regolith-empty-gitconfig");
+    let base = scratch_root();
+    let _ = std::fs::create_dir_all(&base);
+    let path = base.join("regolith-empty-gitconfig");
     let _ = std::fs::write(&path, b"");
     path
 }

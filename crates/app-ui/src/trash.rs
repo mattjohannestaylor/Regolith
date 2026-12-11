@@ -214,10 +214,10 @@ pub fn purge_expired(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use regolith_markdown_testkit::tempdir::scratch_root;
 
     fn root(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("regolith-trash-test-{name}-{}", std::process::id()));
+        let dir = scratch_root().join(format!("regolith-trash-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

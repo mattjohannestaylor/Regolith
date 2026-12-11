@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use regolith_markdown_testkit::tempdir::TempDir;
+use regolith_markdown_testkit::tempdir::{TempDir, scratch_root};
 use regolith_markdown_vault_core::VaultPath;
 use regolith_markdown_vcs::{
     CommitId, FileState, HistoryKind, SnapshotRequest, SnapshotTrigger, SyncOptions, SyncStrategy,
@@ -15,7 +15,9 @@ use regolith_markdown_vcs::{
 };
 
 fn empty_config() -> PathBuf {
-    let path = std::env::temp_dir().join("regolith-offline-empty-gitconfig");
+    let base = scratch_root();
+    let _ = std::fs::create_dir_all(&base);
+    let path = base.join("regolith-offline-empty-gitconfig");
     let _ = std::fs::write(&path, b"");
     path
 }

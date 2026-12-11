@@ -26,7 +26,7 @@ use uds_windows::{UnixListener as TestListener, UnixStream as TestStream};
 
 use regolith_markdown_editor_core::{OpenError, Origin, Selection, Transaction};
 use regolith_markdown_index::{SearchOptions, parse_query};
-use regolith_markdown_testkit::tempdir::{TempDir, tree_digest};
+use regolith_markdown_testkit::tempdir::{TempDir, scratch_root, tree_digest};
 use regolith_markdown_vault_core::{
     CivilDate, CivilDateTime, DailySettings, DayDirection, VaultError, VaultPath,
 };
@@ -220,7 +220,9 @@ fn req_vlt_10_pump_paths_applies_external_changes_without_a_full_scan() {
 }
 
 fn empty_config() -> PathBuf {
-    let path = std::env::temp_dir().join("regolith-empty-gitconfig");
+    let base = scratch_root();
+    let _ = std::fs::create_dir_all(&base);
+    let path = base.join("regolith-empty-gitconfig");
     let _ = std::fs::write(&path, b"");
     path
 }

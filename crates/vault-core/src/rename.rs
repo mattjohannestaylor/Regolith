@@ -427,8 +427,18 @@ pub(crate) fn apply(vault: &mut VaultImpl, plan: &RenamePlan) -> Result<RenameRe
         if let Err(e) = vault.fs().rename(&from_abs, &to_abs) {
             failure = Some(io_err(e));
         } else {
+            // The rename has landed, so the file is on disk at its new path; syncing the folders
+            // only makes the rename itself durable. A failure there is warned about, not reported
+            // as a failed rename (as in `write_atomic`, F11): nothing here moves the file back.
             for dir in [from_abs.parent(), to_abs.parent()].into_iter().flatten() {
-                let _ = vault.fs().sync_dir(dir);
+                if let Err(e) = vault.fs().sync_dir(dir) {
+                    eprintln!(
+                        "regolith: warning: renamed {} to {} but syncing its folder {} failed ({e}); the file is on disk",
+                        from_abs.display(),
+                        to_abs.display(),
+                        dir.display()
+                    );
+                }
             }
         }
     }

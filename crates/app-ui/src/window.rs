@@ -8104,6 +8104,7 @@ pub use capture::{
 #[cfg(test)]
 mod vault_management_tests {
     use super::*;
+    use regolith_markdown_testkit::tempdir::scratch_root;
 
     #[test]
     fn d254_control_borders_meet_three_to_one_and_tokens_are_ordered() {
@@ -8156,7 +8157,7 @@ mod vault_management_tests {
 
     #[test]
     fn req_win_23_new_vault_creates_state_and_a_starter_note_without_overwriting() {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = scratch_root().join(format!(
             "regolith-new-vault-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -8189,7 +8190,9 @@ mod vault_management_tests {
     #[cfg(windows)]
     #[test]
     fn req_off_1_create_vault_accepts_a_verbatim_local_root() {
-        let dir = std::env::temp_dir().join(format!(
+        let base = scratch_root();
+        std::fs::create_dir_all(&base).expect("scratch root");
+        let dir = base.join(format!(
             "regolith-new-vault-verbatim-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

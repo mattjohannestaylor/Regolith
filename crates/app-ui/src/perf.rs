@@ -318,6 +318,7 @@ impl Drop for ActionTimer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use regolith_markdown_testkit::tempdir::scratch_root;
 
     #[test]
     fn frame_numbers_and_the_summary_report_the_budget() {
@@ -403,12 +404,7 @@ mod tests {
 
     #[test]
     fn every_action_timer_writes_one_record() {
-        let base = std::path::Path::new("/workspace/tmp");
-        let dir = if base.is_dir() {
-            base.join(format!("regolith-perf-{}", std::process::id()))
-        } else {
-            std::env::temp_dir().join(format!("regolith-perf-{}", std::process::id()))
-        };
+        let dir = scratch_root().join(format!("regolith-perf-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let log = Arc::new(AppLog::open(&dir).expect("a log"));
