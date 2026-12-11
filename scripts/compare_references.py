@@ -15,13 +15,16 @@ Output, one line per reference: `OK <name> <pixels>`, `DIFFERENT <name> <pixels>
 `REFERENCES FAILED: <n> problem(s)`. Exit 0 only when every reference matches.
 
 The references are regenerated with `python3 scripts/x11_capture.py --update-references`, which needs a
-CHANGELOG line naming the change that moved them.
+CHANGELOG line naming the change that moved them. `vault-picker` additionally masks the three
+recent-vault path lines before comparing (MASK_BANDS below, D317): they render the random
+scratch path, whose prefix is not part of the surface being compared.
 """
 
 import argparse
 import pathlib
 import subprocess
 import sys
+import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 REFERENCE_DIR = ROOT / "fixtures" / "visual-reference" / "x11"
@@ -38,6 +41,16 @@ REFERENCES = {
     "sidebar-backlinks": ("reference-sidebar", "backlinks.png"),
 }
 
+# Pixel rows (y0, y1 inclusive) blanked on both images before comparing: the vault-picker's
+# recent-vault path lines render the random scratch path, so a scratch-root change (D317:
+# system temp instead of /workspace/tmp) shifted 5,734 glyph pixels past the 0.5 % limit while
+# the surface stayed identical. Measured on that capture: the three path lines occupy
+# y352-364, y392-404 and y432-444; the bands pad them by 2 px. Vault names, dates and layout
+# above and below the lines are still compared.
+MASK_BANDS = {
+    "vault-picker": [(350, 366), (390, 406), (430, 446)],
+}
+
 
 def image_size(path: pathlib.Path) -> tuple[int, int]:
     out = subprocess.run(
@@ -46,9 +59,28 @@ def image_size(path: pathlib.Path) -> tuple[int, int]:
     return int(out[0]), int(out[1])
 
 
-def differing_pixels(reference: pathlib.Path, capture: pathlib.Path, diff: pathlib.Path) -> int:
+def _masked_copy(source: pathlib.Path, bands: list[tuple[int, int]], out: pathlib.Path) -> pathlib.Path:
+    """A copy of `source` with the given pixel rows painted black, for MASK_BANDS comparisons."""
+    draws: list[str] = []
+    for y0, y1 in bands:
+        draws += ["-fill", "black", "-draw", f"rectangle 0,{y0} 100000,{y1}"]
+    subprocess.run(["magick", str(source), *draws, str(out)], check=True)
+    return out
+
+
+def differing_pixels(reference: pathlib.Path, capture: pathlib.Path, diff: pathlib.Path,
+                     bands: list[tuple[int, int]] | None = None) -> int:
     """How many pixels differ by more than `FUZZ` in any colour channel. `compare` also writes the difference
-    image for a person to look at; it exits 1 when the images differ, which is not an error."""
+    image for a person to look at; it exits 1 when the images differ, which is not an error. With `bands`
+    (MASK_BANDS), both images are masked first, so the written difference image is of the masked pair."""
+    if bands:
+        with tempfile.TemporaryDirectory(prefix="compare-references-") as td:
+            root = pathlib.Path(td)
+            return differing_pixels(
+                _masked_copy(reference, bands, root / "reference.png"),
+                _masked_copy(capture, bands, root / "capture.png"),
+                diff,
+            )
     shown = subprocess.run(
         ["compare", "-fuzz", FUZZ, str(reference), str(capture), str(diff)],
         capture_output=True,
@@ -82,7 +114,7 @@ def check(captures: pathlib.Path, references: pathlib.Path, table=None) -> list[
         w, h = image_size(reference)
         limit = int(w * h * LIMIT_SHARE)
         diff = capture.with_suffix(".diff.png")
-        pixels = differing_pixels(reference, capture, diff)
+        pixels = differing_pixels(reference, capture, diff, MASK_BANDS.get(name))
         if pixels > limit:
             lines.append(f"DIFFERENT {name} {pixels} > {limit}")
         else:

@@ -31,7 +31,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 # Scratch files stay in the shared temporary folder, never /tmp (AGENTS.md rule 12).
-TMP_ROOT = pathlib.Path(os.environ.get("REGOLITH_TMP", "/workspace/tmp"))
+TMP_ROOT = pathlib.Path(os.environ.get("REGOLITH_TMP") or tempfile.gettempdir())
 LOCAL_SWAY = pathlib.Path.home() / ".local" / "share" / "regolith-sway" / "usr" / "bin" / "sway"
 OUTPUT = "HEADLESS-1"
 RESOLUTION = "1280x720"

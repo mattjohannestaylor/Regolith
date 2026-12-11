@@ -9,8 +9,11 @@ events on all device groups, so `xdotool` clicks and keys reach the actual windo
 
 Run sway with Xwayland **enabled** (unlike `wayland_capture.py`, which disables it), launch
 the app with `DISPLAY` set and `WAYLAND_DISPLAY` removed so GPUI picks its X11 backend, and
-capture the sway output with grim. Scratch files live in `/workspace/tmp`, never `/tmp`
-(AGENTS.md rule 12). Nothing is installed system-wide and the repository's vault is copied.
+capture the sway output with grim. Scratch files live under the system temp directory (or
+`$REGOLITH_TMP`): the harness vaults are deleted after each scenario, and the app's synced
+writes must not stall on the shared-folder filesystem (D317, owner decision superseding
+AGENTS.md rule 12 for harness scratch; inspectable outputs still go to `Logs/` via `--out`).
+Nothing is installed system-wide and the repository's vault is copied.
 
 Prerequisites: the locally unpacked sway (`scripts/install_headless_sway.sh`), grim,
 xdotool, and ImageMagick's `identify` (optional). Override the tools with SWAY_BIN,
@@ -48,7 +51,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import wayland_capture as wayland
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-TMP_ROOT = pathlib.Path(os.environ.get("REGOLITH_TMP", "/workspace/tmp"))
+TMP_ROOT = pathlib.Path(os.environ.get("REGOLITH_TMP") or tempfile.gettempdir())
 OUTPUT = "HEADLESS-1"
 SIZE = "1280 720"
 # Every scenario starts on the same note. The source vault's layout file is mutable test state,

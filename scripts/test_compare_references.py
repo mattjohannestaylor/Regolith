@@ -4,7 +4,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
-import unittest
+import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import compare_references as c  # noqa: E402
@@ -49,6 +49,25 @@ class CompareReferencesTests(unittest.TestCase):
         solid(self.refs / "shot.png", "#102030")
         solid(self.caps / "x11-screenshots-s" / "a.png", "#112131")
         self.assertEqual(c.check(self.caps, self.refs, self.table), ["OK shot 0"])
+
+    def test_masked_bands_do_not_count_but_the_rest_still_does(self):
+        # D317: the vault-picker's path lines are masked (they render the random scratch path);
+        # a change inside the bands passes, the same change outside them still fails.
+        solid(self.refs / "shot.png", "#102030")
+        capture = self.caps / "x11-screenshots-s" / "a.png"
+
+        def painted(y: int) -> None:
+            subprocess.run(
+                ["magick", "-size", "100x100", "xc:#102030", "(", "-size", "100x50", "xc:white", ")",
+                 "-geometry", f"+0+{y}", "-composite", str(capture)],
+                check=True,
+            )
+
+        with unittest.mock.patch.dict(c.MASK_BANDS, {"shot": [(0, 49)]}):
+            painted(0)
+            self.assertEqual(c.check(self.caps, self.refs, self.table), ["OK shot 0"])
+            painted(50)
+            self.assertEqual(c.check(self.caps, self.refs, self.table), ["DIFFERENT shot 5000 > 50"])
 
     def test_a_missing_reference_fails(self):
         solid(self.caps / "x11-screenshots-s" / "a.png", "#102030")
