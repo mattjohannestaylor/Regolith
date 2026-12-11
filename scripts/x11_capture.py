@@ -2402,6 +2402,18 @@ SCENARIOS: dict[str, list[str]] = {
         "key:ctrl+s=card-saved",
         "waitlog:canvas   saved Board.canvas|20=card-saved-on-disk",
     ],
+    # Canvas C5a (D332): a note embedding a board draws the fitted live miniature (read-only);
+    # caret on the embed line restores the raw text (engine rule), and a missing board shows its
+    # placeholder under it. The seeded Embed.md carries both lines; no clicks, keys only.
+    "canvas-embed": [
+        "wait:2=embed-open",
+        "key:Down=embed-caret-down-1",
+        "key:Down=embed-caret-on-embed",
+        "wait:1=embed-raw-on-caret",
+        "key:Up=embed-caret-up-1",
+        "key:Up=embed-caret-up-2",
+        "wait:1=embed-miniature-again",
+    ],
     # Pan/zoom slice 2 (D3/D4/D10): gestures move the camera only — the board document must
     # reach disk byte-for-byte the seed (the Rust suite asserts node rects). The plain wheel
     # over faced card a and over the open editor panel must not zoom (no `canvas   zoom`
@@ -3333,6 +3345,34 @@ def run_capture_locked(args) -> dict:
                 layout.write_text(
                     '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "Board.canvas"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
+            if args.scenario == "canvas-embed":
+                # Canvas C5a (D332): the canvas-file board seed, plus Embed.md whose third line
+                # embeds it at |480 and whose fifth line embeds a board that does not exist.
+                (work_vault / "Board.canvas").write_text(
+                    '{\n'
+                    '  "nodes": [\n'
+                    '    {"id":"a","type":"text","text":"First card","x":80,"y":80,"width":200,"height":90},\n'
+                    '    {"id":"b","type":"file","file":"Welcome.md","x":360,"y":80,"width":200,"height":120},\n'
+                    '    {"id":"c","type":"text","text":"Second card","x":220,"y":240,"width":220,"height":90}\n'
+                    '  ],\n'
+                    '  "edges": [\n'
+                    '    {"id":"e1","fromNode":"a","toNode":"c"}\n'
+                    '  ]\n'
+                    '}\n',
+                    encoding="utf-8",
+                )
+                (work_vault / "Embed.md").write_text(
+                    "# Embed proof\n\n![[Board.canvas|480]]\n\n![[Missing.canvas]]\n\nAfter embeds.\n",
+                    encoding="utf-8",
+                )
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[tab]]\npath = "Embed.md"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
                 )

@@ -34,6 +34,7 @@ const SCENARIOS: &[&str] = &[
     "canvas",
     "canvas-create",
     "canvas-edges",
+    "canvas-embed",
     "canvas-face",
     "canvas-file",
     "canvas-viewport",
@@ -3336,6 +3337,24 @@ fn canvas_file_opens_as_a_drawn_board() {
     assert!(
         !saved.contains("\"First card\""),
         "the seeded card text must not survive the rewrite: {saved:?}"
+    );
+}
+
+/// Canvas C5a (D332): the seeded Embed.md embeds Board.canvas at |480 — the note draws the
+/// fitted miniature (read-only), the caret on the embed line restores the raw text, and the
+/// missing-board line below it shows its placeholder. There is no app-log marker for an embed
+/// build, so the evidence is the three captures themselves (the pictures are the assert, D138).
+#[test]
+fn canvas_embed_draws_a_miniature_in_the_note() {
+    let _turn = take_turn();
+    run_scenario(
+        "canvas-embed",
+        &[],
+        &[
+            "embed-open.png",
+            "embed-raw-on-caret.png",
+            "embed-miniature-again.png",
+        ],
     );
 }
 

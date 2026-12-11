@@ -1960,6 +1960,100 @@ pub(super) fn rect_side_point(rect: &CanvasRect, side: Option<&Side>) -> (f32, f
     }
 }
 
+/// The frame an edge endpoint reads for one node (C5a extraction): the node's real rect, or —
+/// for an unknown node, whose raw value is the only frame it has — the rounded
+/// `x`/`y`/`width`/`height` numbers the placeholder card draws from. Shared by
+/// the full pane (`CanvasTab::edge_endpoint_board`) and the embed miniature
+/// (`window/embed.rs`), so an edge ends at the same place on both surfaces. The node itself is
+/// never touched: this only reads its raw numbers.
+pub(super) fn canvas_node_frame(node: &CanvasNode) -> Option<CanvasRect> {
+    if let Some(rect) = node.rect() {
+        return Some(rect);
+    }
+    let CanvasNode::Unknown(value) = node else {
+        return None;
+    };
+    let number = |key: &str, fallback: i64| {
+        value
+            .get(key)
+            .and_then(|v| v.as_f64())
+            .map(|v| v.round() as i64)
+            .unwrap_or(fallback)
+    };
+    Some(CanvasRect::new(
+        number("x", 0),
+        number("y", 0),
+        number("width", CANVAS_CARD_WIDTH),
+        number("height", CANVAS_CARD_HEIGHT),
+    ))
+}
+
+/// Where an edge ends at `node_id` on `side` in `doc`, in board pixels (C5a extraction of
+/// [`CanvasTab::edge_endpoint_board`]): the side's midpoint by [`rect_side_point`] for a framed
+/// node; an unknown node's raw-frame centre. `None` when the node is not on the board. The full
+/// pane and the embed miniature share this one endpoint rule.
+pub(super) fn canvas_edge_endpoint(
+    doc: &CanvasDoc,
+    node_id: &str,
+    side: Option<&Side>,
+) -> Option<(f32, f32)> {
+    let node = doc.nodes.iter().find(|node| node.id() == node_id)?;
+    let rect = canvas_node_frame(node)?;
+    if matches!(node, CanvasNode::Unknown(_)) {
+        return Some(rect_centre(&rect));
+    }
+    Some(rect_side_point(&rect, side))
+}
+
+/// The label and group flag the pane draws for a known node (C5a extraction): a text card's
+/// Markdown (or the pane's `(empty card)` for a blank one), a file card's base name, a link
+/// card's URL, a group card's label (or `Group`). An unknown node yields an empty label and
+/// `false` — the pane draws those from [`canvas_unknown_label`] before ever asking here.
+pub(super) fn canvas_node_label(node: &CanvasNode) -> (String, bool) {
+    match node {
+        CanvasNode::Text(card) => (
+            if card.text.trim().is_empty() {
+                "(empty card)".to_string()
+            } else {
+                card.text.clone()
+            },
+            false,
+        ),
+        CanvasNode::File(card) => (
+            card.file
+                .rsplit('/')
+                .next()
+                .unwrap_or(card.file.as_str())
+                .to_string(),
+            false,
+        ),
+        CanvasNode::Link(card) => (card.url.clone(), false),
+        CanvasNode::Group(card) => (
+            card.label.clone().unwrap_or_else(|| "Group".to_string()),
+            true,
+        ),
+        CanvasNode::Unknown(_) => (String::new(), false),
+    }
+}
+
+/// The placeholder label of an unknown node (C5a extraction of the pane's inline wording): its
+/// raw `type` (or `unknown`) and its string `id` when it carries one.
+pub(super) fn canvas_unknown_label(node: &CanvasNode) -> String {
+    let CanvasNode::Unknown(value) = node else {
+        return String::new();
+    };
+    let kind = value
+        .get("type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown");
+    let id = node.id();
+    if id.is_empty() {
+        format!("Unknown {kind} node")
+    } else {
+        format!("Unknown {kind} node {id}")
+    }
+}
+
 /// The distance from `(x, y)` to the segment `(x1, y1)..(x2, y2)` (C3 edge hit test): the
 /// perpendicular distance inside the segment, the nearer endpoint's distance beyond either
 /// end, and a point's distance to the single point of a zero-length segment.
@@ -2269,34 +2363,6 @@ impl CanvasTab {
             .and_then(CanvasNode::rect)
     }
 
-    /// The rect an edge endpoint reads for node `id` (C3): the node's real frame, or — for an
-    /// unknown node, whose raw value is the only frame it has — the rounded `x`/`y`/`width`/
-    /// `height` numbers the placeholder card draws from (the pane's unknown math), so an edge
-    /// to an unknown node has somewhere to end instead of being dropped. The node itself is
-    /// never touched: this only reads its raw numbers.
-    pub(super) fn node_rect_for_edge(&self, id: &str) -> Option<CanvasRect> {
-        let node = self.doc.nodes.iter().find(|node| node.id() == id)?;
-        if let Some(rect) = node.rect() {
-            return Some(rect);
-        }
-        let CanvasNode::Unknown(value) = node else {
-            return None;
-        };
-        let number = |key: &str, fallback: i64| {
-            value
-                .get(key)
-                .and_then(|v| v.as_f64())
-                .map(|v| v.round() as i64)
-                .unwrap_or(fallback)
-        };
-        Some(CanvasRect::new(
-            number("x", 0),
-            number("y", 0),
-            number("width", CANVAS_CARD_WIDTH),
-            number("height", CANVAS_CARD_HEIGHT),
-        ))
-    }
-
     /// Where an edge ends at node `node_id` on `side`, in board pixels (C3): the side's
     /// midpoint by [`rect_side_point`] for a framed node; an unknown node's raw numbers give
     /// its fallback rect and the side is ignored (its centre) — a side spelling aimed at a
@@ -2307,12 +2373,8 @@ impl CanvasTab {
         node_id: &str,
         side: Option<&Side>,
     ) -> Option<(f32, f32)> {
-        let node = self.doc.nodes.iter().find(|node| node.id() == node_id)?;
-        let rect = self.node_rect_for_edge(node_id)?;
-        if matches!(node, CanvasNode::Unknown(_)) {
-            return Some(rect_centre(&rect));
-        }
-        Some(rect_side_point(&rect, side))
+        // The one endpoint rule (`canvas_edge_endpoint`): shared with the embed miniature (C5a).
+        canvas_edge_endpoint(&self.doc, node_id, side)
     }
 
     /// The edge under a window point, if any (C3 hit test): the last edge (topmost in paint

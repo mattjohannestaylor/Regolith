@@ -1842,6 +1842,11 @@ impl RootView {
                 views.get(&id).map(|(v, h)| (v.clone(), px(*h)))
             });
         });
+        // C5a: the board embed provider at depth 1 (the card sits one board deep), so an
+        // embed line typed into a card draws its miniature while the caret is elsewhere,
+        // exactly as in a note. Read-only there as everywhere (C5a); the raw line returns
+        // on caret by the engine's own rule.
+        self.install_canvas_embed_provider(&editor, super::embed::EmbedHost::CardEditor, 1, cx);
         editor.update(cx, |ed, cx| {
             // Load the card's raw Markdown as it stands in the document: there is no session
             // document behind a card, so no `sync::editor_text` conversion applies, and untouched
@@ -2502,6 +2507,20 @@ impl RootView {
                             views.get(&card_id).map(|(v, h)| (v.clone(), px(*h)))
                         });
                     });
+                    // C5a: the board embed provider at depth 1, so a card face showing an
+                    // embed line draws its miniature in the card. Presentation mode drops
+                    // the overlay's occlude and `presentation_hit_at` reports the embed
+                    // rect as `Block`, so a press there stays inert (no card press, no
+                    // link follow) — the miniature is read-only. Miniature cards are plain
+                    // labels (no faces inside a miniature), so this cannot nest past
+                    // depth 1 today; the depth-3 cap in the tick is the backstop
+                    // (`window/embed.rs`).
+                    self.install_canvas_embed_provider(
+                        &editor,
+                        super::embed::EmbedHost::Face(id.clone()),
+                        1,
+                        cx,
+                    );
                     editor.update(cx, |ed, cx| {
                         ed.set_host_history(false);
                         ed.set_normalize_math_on_edit(false);
@@ -3004,30 +3023,13 @@ impl RootView {
         let mut group_cards: Vec<AnyElement> = Vec::new();
         let mut other_cards: Vec<AnyElement> = Vec::new();
         for (index, node) in nodes.iter().enumerate() {
-            if let CanvasNode::Unknown(value) = node {
-                let number = |key: &str, fallback: i64| {
-                    value
-                        .get(key)
-                        .and_then(|v| v.as_f64())
-                        .map(|v| v.round() as i64)
-                        .unwrap_or(fallback)
-                };
-                let rect = CanvasRect::new(
-                    number("x", 0),
-                    number("y", 0),
-                    number("width", CANVAS_CARD_WIDTH),
-                    number("height", CANVAS_CARD_HEIGHT),
-                );
-                let kind = value
-                    .get("type")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("unknown");
-                let id = node.id();
-                let label = if id.is_empty() {
-                    format!("Unknown {kind} node")
-                } else {
-                    format!("Unknown {kind} node {id}")
-                };
+            if let CanvasNode::Unknown(_value) = node {
+                // The one unknown frame and label (`canvas_node_frame`/`canvas_unknown_label`,
+                // C5a): shared with the embed miniature, so both draw the same placeholder.
+                let rect = canvas_node_frame(node).unwrap_or_else(|| {
+                    CanvasRect::new(0, 0, CANVAS_CARD_WIDTH, CANVAS_CARD_HEIGHT)
+                });
+                let label = canvas_unknown_label(node);
                 // A neutral placeholder kept on save: it is never turned into editable data.
                 let (left, top) = view.to_screen(rect.x as f32, rect.y as f32);
                 let (width, height) =
@@ -3057,40 +3059,14 @@ impl RootView {
             let id = node.id().to_string();
             let chosen = selected.as_ref().and_then(CanvasSelection::node_id) == Some(id.as_str());
             let source = link_from.as_deref() == Some(id.as_str());
-            let (label, is_group, drag_ok, is_text) = match node {
-                CanvasNode::Text(card) => (
-                    if card.text.trim().is_empty() {
-                        "(empty card)".to_string()
-                    } else {
-                        card.text.clone()
-                    },
-                    false,
-                    true,
-                    true,
-                ),
-                // Every framed kind drags and resizes now (D6, slice 3); text opens the floating
-                // editor on a double-click and a file card opens its file (C4, in
-                // `canvas_card_press`, which re-reads the node kind). Unknown nodes never reach here.
-                CanvasNode::File(card) => (
-                    card.file
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or(card.file.as_str())
-                        .to_string(),
-                    false,
-                    true,
-                    false,
-                ),
-                CanvasNode::Link(card) => (card.url.clone(), false, true, false),
-                CanvasNode::Group(card) => (
-                    card.label.clone().unwrap_or_else(|| "Group".to_string()),
-                    true,
-                    true,
-                    false,
-                ),
-                // Unknown nodes were drawn above.
-                CanvasNode::Unknown(_) => continue,
-            };
+            // The one label rule (`canvas_node_label`, C5a): shared with the embed miniature.
+            // Every framed kind drags and resizes now (D6, slice 3), so `drag_ok` is true for
+            // every node reaching here; text opens the floating editor on a double-click and a
+            // file card opens its file (C4, in `canvas_card_press`, which re-reads the node
+            // kind). Unknown nodes were drawn above and never reach here.
+            let (label, is_group) = canvas_node_label(node);
+            let drag_ok = true;
+            let is_text = matches!(node, CanvasNode::Text(_));
             let border = if source {
                 0x00aa00
             } else if chosen {

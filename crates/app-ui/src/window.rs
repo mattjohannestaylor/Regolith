@@ -877,6 +877,28 @@ struct RootView {
     block_hosts: Rc<RefCell<HashMap<String, Vec<BlockHost>>>>,
     /// The clicks the block cards queued, performed in `render`.
     block_actions: Rc<RefCell<Vec<QueuedBlockAction>>>,
+    /// The canvas-embed requests the editors' providers recorded (`window/embed.rs`, C5a),
+    /// drained by `tick_canvas_embeds` into views.
+    embed_pending: Rc<RefCell<Vec<embed::CanvasEmbedRequest>>>,
+    /// Views of the canvas embeds, by provider key, with the height each reserves (read by
+    /// the editors' embed providers, as `block_views` is read by theirs).
+    embed_cache: Rc<RefCell<HashMap<embed::EmbedProviderKey, (AnyView, f32)>>>,
+    /// The embed keys a provider has already asked for at the current stamps, so a layout
+    /// that asks twice queues once. Cleared with the caches when a stamp moves.
+    embed_requested: Rc<RefCell<HashSet<embed::EmbedProviderKey>>>,
+    /// The canvas embed view entities, by provider key, to drop when a stamp moves.
+    embed_views: HashMap<embed::EmbedProviderKey, Entity<embed::CanvasEmbedView>>,
+    /// Boards parsed for embeds, by `(vault path, session index version)`: a redrawn frame
+    /// re-reads nothing; a watcher change bumps the version and re-reads once (C5a).
+    embed_board_cache:
+        HashMap<(String, u64), Result<regolith_markdown_diagram_view::canvas::CanvasDoc, String>>,
+    /// The `(files_version, index version)` stamp the embed caches above were built at.
+    embed_stamp: Option<(u64, u64)>,
+    /// Hosts built by the last embed tick, woken once more on the next tick (C5a): the
+    /// engine places embed overlays from the previous paint's line tops, so the frame
+    /// right after a build still shows the pre-build placement (a placeholder overlays
+    /// the miniature beside it) until one more frame runs.
+    embed_relayout: Vec<embed::EmbedHost>,
     /// The graph view, when it is open (REQ-GRPH-1 to 8). It replaces the note in the middle of the window.
     graph: Option<GraphView>,
     /// The command registry; the local-graph command is registered in it (REQ-GRPH-2, REQ-CMD-1).
@@ -1684,6 +1706,11 @@ impl RootView {
                 views.get(&id).map(|(v, h)| (v.clone(), px(*h)))
             });
         });
+        // C5a: the board embed provider, at depth 0 (a tab editor encloses no miniature).
+        // Every tab editor is built here — notes, loose files, canvas and diagram tabs —
+        // so this one install covers them all; card editors and faces install their own
+        // at depth 1 (`window/diagram.rs`, `window/embed.rs`).
+        self.install_canvas_embed_provider(&editor, embed::EmbedHost::Tab, 0, cx);
         cx.subscribe(
             &editor,
             |this: &mut RootView, source, event: &EditorEvent, cx| {
@@ -2731,6 +2758,13 @@ impl RootView {
             face_block_views: face_block_views.clone(),
             block_hosts: block_hosts.clone(),
             block_actions: block_actions.clone(),
+            embed_pending: Rc::new(RefCell::new(Vec::new())),
+            embed_cache: Rc::new(RefCell::new(HashMap::new())),
+            embed_requested: Rc::new(RefCell::new(HashSet::new())),
+            embed_views: HashMap::new(),
+            embed_board_cache: HashMap::new(),
+            embed_stamp: None,
+            embed_relayout: Vec::new(),
         };
         view.load_prose_font(cx);
         view.add_tab(window, cx);
@@ -3502,6 +3536,8 @@ impl RootView {
         self.pump_session(cx);
         self.poll_graph_index(cx);
         self.sync_query_data();
+        // C5a: build the canvas embed views the editors asked for (50 ms loop, as above).
+        self.tick_canvas_embeds(cx);
         let new = self.blocks.borrow_mut().take_new_requests();
         let new_ids: Vec<String> = new.iter().map(|req| req.id.clone()).collect();
         let refreshing_label = lookup(&self.catalog, "blocks.refreshing")
@@ -8157,6 +8193,7 @@ mod capture;
 mod components;
 use components::*;
 mod diagram;
+mod embed;
 mod graph;
 mod history;
 mod loose;
