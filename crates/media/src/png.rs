@@ -8,6 +8,11 @@ fn decode_err(msg: &str) -> MediaError {
     MediaError::Decode(msg.to_string())
 }
 
+/// Largest picture the decoder will unfold, in pixels. A PNG header declares its size before any
+/// data is read, so an unchecked ceiling lets a small file claim gigabytes of memory; 100 MP is
+/// still more than double the largest phone photo (owner decision, media item 1).
+const MAX_PIXELS: u64 = 100_000_000;
+
 struct Bits<'a> {
     data: &'a [u8],
     pos: usize,
@@ -273,6 +278,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Raster, MediaError> {
     let mut palette: Vec<[u8; 3]> = Vec::new();
     let mut trns: Vec<u8> = Vec::new();
     let mut idat: Vec<u8> = Vec::new();
+    let table = crc_table();
     while pos + 8 <= bytes.len() {
         let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
             as usize;
@@ -280,6 +286,16 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Raster, MediaError> {
         let body = bytes
             .get(pos + 8..pos + 8 + len)
             .ok_or_else(|| decode_err("truncated chunk"))?;
+        // Every chunk carries a CRC of its kind+body; a mismatch means the file was damaged or
+        // truncated in transit, and showing the pixels anyway would display wrong values with no
+        // sign anything is wrong (owner decision, media item 1). Checked before dispatch, for
+        // every chunk kind including ones this decoder skips.
+        let stored_crc = bytes
+            .get(pos + 8 + len..pos + 12 + len)
+            .ok_or_else(|| decode_err("truncated chunk"))?;
+        if crc32(&table, &[kind, body]) != u32::from_be_bytes(stored_crc.try_into().unwrap()) {
+            return Err(decode_err("chunk CRC mismatch"));
+        }
         match kind {
             b"IHDR" => {
                 if body.len() < 13 {
@@ -312,7 +328,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Raster, MediaError> {
         pos += 12 + len;
     }
     let (w, h, depth, color, _) = header.ok_or_else(|| decode_err("no IHDR chunk"))?;
-    if w == 0 || h == 0 || u64::from(w) * u64::from(h) > 400_000_000 {
+    if w == 0 || h == 0 || u64::from(w) * u64::from(h) > MAX_PIXELS {
         return Err(decode_err("bad image size"));
     }
     let channels: usize = match color {
@@ -339,6 +355,18 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Raster, MediaError> {
     let raw = inflate(&idat[2..], needed)?;
     if raw.len() < needed {
         return Err(decode_err("not enough image data"));
+    }
+    // The IDAT bytes are one zlib stream: two header bytes, the deflate data the inflater just
+    // consumed, and a trailing Adler-32 of the decompressed bytes. A mismatch means the image
+    // data was damaged even where every chunk CRC still agrees, so refuse it like a bad CRC.
+    let stored_adler = u32::from_be_bytes([
+        idat[idat.len() - 4],
+        idat[idat.len() - 3],
+        idat[idat.len() - 2],
+        idat[idat.len() - 1],
+    ]);
+    if adler32(&raw) != stored_adler {
+        return Err(decode_err("image data checksum mismatch"));
     }
     // Undo the filters row by row.
     let mut rows: Vec<u8> = vec![0; h as usize * stride];
@@ -777,5 +805,77 @@ mod tests {
             [(x * 9) as u8, (y * 9) as u8, 77, (x * y) as u8]
         });
         assert_eq!(decode(&encode(&alpha)).expect("decodes"), alpha);
+    }
+
+    /// Hand-build a one-pixel grayscale PNG around caller-supplied IDAT bytes, with correct chunk
+    /// CRCs, so a test can damage the image data itself rather than a chunk's stored CRC.
+    fn one_pixel_png(idat: &[u8]) -> Vec<u8> {
+        let table = crc_table();
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend_from_slice(&1u32.to_be_bytes());
+        ihdr.extend_from_slice(&1u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 0, 0, 0, 0]);
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        chunk(&mut out, &table, b"IHDR", &ihdr);
+        chunk(&mut out, &table, b"IDAT", idat);
+        chunk(&mut out, &table, b"IEND", &[]);
+        out
+    }
+
+    #[test]
+    fn a_chunk_with_a_bad_crc_is_refused() {
+        let r = Raster::from_fn(3, 2, |x, y| [(x * 40) as u8, (y * 70) as u8, 9, 255]);
+        // Damage the stored CRC of the IHDR (its last CRC byte sits at offset 8+12+13-1 = 32).
+        let mut png = encode(&r);
+        png[32] ^= 0xFF;
+        assert!(matches!(decode(&png), Err(MediaError::Decode(_))));
+        // Damage one IDAT body byte: the chunk CRC no longer agrees with the body.
+        let mut png = encode(&r);
+        let idat_body = png.windows(4).position(|w| w == b"IDAT").expect("an IDAT") + 4;
+        png[idat_body] ^= 0xFF;
+        assert!(matches!(decode(&png), Err(MediaError::Decode(_))));
+        // Damage the stored CRC of the IEND, the last chunk.
+        let mut png = encode(&r);
+        let last = png.len() - 1;
+        png[last] ^= 0xFF;
+        assert!(matches!(decode(&png), Err(MediaError::Decode(_))));
+        // Truncate inside the final chunk's CRC.
+        let mut png = encode(&r);
+        png.pop();
+        assert!(matches!(decode(&png), Err(MediaError::Decode(_))));
+    }
+
+    #[test]
+    fn a_bad_image_checksum_is_refused_even_with_good_chunk_crcs() {
+        // One scanline: filter 0, then a single gray pixel.
+        let scan = [0u8, 128];
+        let mut z: Vec<u8> = vec![0x78, 0x9C];
+        z.extend_from_slice(&deflate(&scan));
+        z.extend_from_slice(&(adler32(&scan) ^ 1).to_be_bytes());
+        assert!(matches!(
+            decode(&one_pixel_png(&z)),
+            Err(MediaError::Decode(_))
+        ));
+        // The same stream with the true Adler-32 decodes to the gray pixel.
+        let mut z: Vec<u8> = vec![0x78, 0x9C];
+        z.extend_from_slice(&deflate(&scan));
+        z.extend_from_slice(&adler32(&scan).to_be_bytes());
+        let px = decode(&one_pixel_png(&z)).expect("decodes");
+        assert_eq!(px.rgba, [128, 128, 128, 255]);
+    }
+
+    #[test]
+    fn a_header_over_the_pixel_ceiling_is_refused() {
+        // 20000x20000 = 400 MP: fits the old ceiling, must refuse at the current one, and the
+        // refusal happens from the header alone, with no image data to unfold.
+        let table = crc_table();
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend_from_slice(&20_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&20_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        chunk(&mut out, &table, b"IHDR", &ihdr);
+        chunk(&mut out, &table, b"IEND", &[]);
+        assert!(matches!(decode(&out), Err(MediaError::Decode(_))));
     }
 }
