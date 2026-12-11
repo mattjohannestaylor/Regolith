@@ -124,9 +124,13 @@ fn valid_name(name: &str) -> bool {
         && !name.ends_with('.')
 }
 
-/// Read a whole file into lines.
+/// Read a whole file into lines. A key written twice under the same table is a parse
+/// error, as TOML requires: settings take the first copy and the keymap the last, so
+/// accepting both would let one file mean two things (audit D3).
 pub(crate) fn parse(text: &str) -> Result<Vec<Line>, String> {
     let mut out = Vec::new();
+    let mut table = String::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for raw in text.lines() {
         let t = raw.trim();
         if t.is_empty() || t.starts_with('#') {
@@ -138,7 +142,8 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Line>, String> {
             if !valid_name(name) {
                 return Err(format!("bad table name in {t:?}"));
             }
-            out.push(Line::Table(name.to_string()));
+            table = name.to_string();
+            out.push(Line::Table(table.clone()));
         } else {
             let (key, rest) = t
                 .split_once('=')
@@ -155,6 +160,10 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Line>, String> {
             let after = after.trim();
             if !after.is_empty() && !after.starts_with('#') {
                 return Err(format!("text after the value in {t:?}"));
+            }
+            let full = full_key(&table, &key);
+            if !seen.insert(full.clone()) {
+                return Err(format!("duplicate key {full:?} in {t:?}"));
             }
             out.push(Line::Entry {
                 key,
@@ -207,5 +216,22 @@ mod tests {
         for bad in ["[[[", "x", "x = ", "x = nope", "[a b]", "x = 1 2"] {
             assert!(parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_duplicate_key_is_an_error_but_the_same_leaf_in_two_tables_is_not() {
+        for dup in [
+            "x = 1\nx = 2\n",
+            "[a]\nx = 1\nx = 2\n",
+            // A table reopened later still holds the first copy of its keys.
+            "[a]\nx = 1\n[b]\ny = 2\n[a]\nx = 3\n",
+            // A dotted top-level key and the table spelling are the same full key.
+            "a.b = 1\n[a]\nb = 2\n",
+        ] {
+            let error = parse(dup).expect_err(dup);
+            assert!(error.contains("duplicate key"), "{dup}: {error}");
+        }
+        parse("x = 1\n[a]\nx = 2\n[b]\nx = 3\n").expect("one leaf per table parses");
+        parse("[a]\nx = 1\n[b]\ny = 2\n[a]\ny = 3\n").expect("distinct keys parse");
     }
 }

@@ -356,6 +356,12 @@ fn req_cmd_5_overrides_survive_a_round_trip_through_hotkeys_toml() {
         overrides_from_toml("[bindings]\n\"format.bold\" = \"Ctrl+\"\n"),
         Err(KeymapError::BadChord(_))
     ));
+    // A binding written twice is a bad file, not the last copy silently winning
+    // over the first (audit D3, the opposite shadow from settings).
+    assert!(matches!(
+        overrides_from_toml("[bindings]\n\"format.bold\" = \"Ctrl+B\"\n\"format.bold\" = \"Ctrl+Shift+B\"\n"),
+        Err(KeymapError::BadFile(_))
+    ));
 }
 
 // ---- REQ-SET-1 and REQ-SET-3: settings -------------------------------------------------------------------------------
@@ -495,6 +501,26 @@ fn req_set_1_values_can_be_set_and_removed_and_a_bad_file_is_an_error() {
         parse_settings("[[["),
         Err(SettingsError::Parse(_))
     ));
+}
+
+#[test]
+fn req_set_1_a_duplicate_key_is_a_parse_error_not_a_silent_shadow() {
+    // TOML forbids a key twice in one table (audit D3): settings read the first
+    // copy, so keeping the second would leave a stale value the user can see but
+    // the app never uses. The error names the key.
+    let dup = "[appearance]\ntheme = \"dark\"\ntheme = \"light\"\n";
+    match parse_settings(dup) {
+        Err(SettingsError::Parse(message)) => {
+            assert!(message.contains("duplicate key"), "{message}");
+            assert!(message.contains("appearance.theme"), "{message}");
+        }
+        Ok(_) => panic!("a duplicate key must not parse"),
+    }
+    // The same leaf under different tables is not a duplicate.
+    assert!(
+        parse_settings("theme = \"dark\"\n[appearance]\ntheme = \"light\"\n").is_ok(),
+        "one leaf per table parses"
+    );
 }
 
 #[test]

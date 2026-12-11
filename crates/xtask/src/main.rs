@@ -21,7 +21,7 @@
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitCode, Stdio};
+use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod verify;
@@ -218,20 +218,33 @@ fn run_logged(cmd: &[String]) -> ExitCode {
     let (mut child, output) = match spawn(cmd) {
         Ok(started) => started,
         Err(e) => {
-            let _ = writeln!(file, "# spawn failed: {e}");
-            let _ = writeln!(file, "# exit:     127");
+            if let Err(error) = writeln!(file, "# spawn failed: {e}")
+                .and_then(|()| writeln!(file, "# exit:     127"))
+            {
+                eprintln!("xtask: cannot write {}: {error}", log_path.display());
+            }
             eprintln!("xtask: cannot run {}: {e}", cmd[0]);
             eprintln!("log written to: {}", log_path.display());
             return ExitCode::from(127);
         }
     };
     // One pipe carries both of the command's streams, so reading it gives the lines in the order the command wrote them.
-    copy_lines(BufReader::new(output), &mut file, &mut io::stdout());
+    let copy_result = copy_lines(BufReader::new(output), &mut file, &mut io::stdout());
     let code = wait_code(&mut child);
 
-    let _ = writeln!(file, "{}", "-".repeat(70));
-    let _ = writeln!(file, "# exit:     {code}");
-    let _ = writeln!(file, "# finished: {}", iso(unix_now()));
+    let trailer = writeln!(file, "{}", "-".repeat(70))
+        .and_then(|()| writeln!(file, "# exit:     {code}"))
+        .and_then(|()| writeln!(file, "# finished: {}", iso(unix_now())));
+    // A log that could not be written in full is a failed run however the command
+    // itself did (audit D6): the log is the evidence, and the header/create paths
+    // above already fail the same way. The child has been reaped either way.
+    if let Err(error) = copy_result.and(trailer) {
+        eprintln!(
+            "xtask: cannot write {}: {error}",
+            log_path.display()
+        );
+        return ExitCode::from(1);
+    }
     eprintln!("log written to: {}", log_path.display());
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
@@ -286,7 +299,7 @@ fn wait_code(child: &mut Child) -> i32 {
     #[cfg(unix)]
     signals::forget_group();
     match status {
-        Ok(status) => status.code().unwrap_or(1),
+        Ok(status) => status.code().unwrap_or_else(|| signal_exit_code(&status)),
         Err(e) => {
             eprintln!("xtask: waiting for the command failed: {e}");
             1
@@ -294,10 +307,35 @@ fn wait_code(child: &mut Child) -> i32 {
     }
 }
 
+/// The code for a child that died by signal, where there is no exit code: the
+/// shell's own `128 + signal`, so the log's `# exit:` line and the verify report
+/// distinguish a SIGKILL/SIGSEGV from an ordinary exit 1 (audit D6). Without a
+/// signal (and off Unix, where this cannot be asked) the fallback stays 1.
+#[cfg(unix)]
+fn signal_exit_code(status: &ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    status.signal().map_or(1, |signal| 128 + signal)
+}
+
+/// The non-Unix fallback: no portable way to ask how a child died.
+#[cfg(not(unix))]
+fn signal_exit_code(_status: &ExitStatus) -> i32 {
+    1
+}
+
 /// Copy the command's output line by line to the log and to `echo`, in the order it arrives. Bytes that are not UTF-8
 /// are shown with replacement characters rather than stopping the copy; a last line with no newline is kept.
-fn copy_lines<R: BufRead, L: Write, E: Write>(mut reader: R, log: &mut L, echo: &mut E) {
+/// A failure to write the log is reported (the first one, after the pipe is drained
+/// so the command is never left blocked on a full one: audit D6); a failure to echo
+/// to the terminal is not, as before. Callers fail the run on the error, as the log
+/// is the evidence the run exists to produce.
+fn copy_lines<R: BufRead, L: Write, E: Write>(
+    mut reader: R,
+    log: &mut L,
+    echo: &mut E,
+) -> io::Result<()> {
     let mut buf = Vec::new();
+    let mut failure: Option<io::Error> = None;
     loop {
         buf.clear();
         match reader.read_until(b'\n', &mut buf) {
@@ -306,8 +344,16 @@ fn copy_lines<R: BufRead, L: Write, E: Write>(mut reader: R, log: &mut L, echo: 
         }
         let text = String::from_utf8_lossy(&buf);
         let line = text.trim_end_matches(['\n', '\r']);
-        let _ = writeln!(log, "{line}");
+        if failure.is_none()
+            && let Err(error) = writeln!(log, "{line}")
+        {
+            failure = Some(error);
+        }
         let _ = writeln!(echo, "{line}");
+    }
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(()),
     }
 }
 
@@ -875,7 +921,7 @@ mod tests {
     #[test]
     fn lines_go_to_the_log_and_the_echo_with_their_endings_normalised() {
         let (mut log, mut echo) = (Vec::new(), Vec::new());
-        copy_lines(&b"one\r\ntwo\nthree"[..], &mut log, &mut echo);
+        copy_lines(&b"one\r\ntwo\nthree"[..], &mut log, &mut echo).expect("both writes work");
         assert_eq!(String::from_utf8(log).expect("utf-8"), "one\ntwo\nthree\n");
         assert_eq!(String::from_utf8(echo).expect("utf-8"), "one\ntwo\nthree\n");
     }
@@ -883,8 +929,57 @@ mod tests {
     #[test]
     fn bytes_that_are_not_utf8_do_not_stop_the_copy() {
         let (mut log, mut echo) = (Vec::new(), Vec::new());
-        copy_lines(&b"a\xffb\nc\n"[..], &mut log, &mut echo);
+        copy_lines(&b"a\xffb\nc\n"[..], &mut log, &mut echo).expect("both writes work");
         assert_eq!(String::from_utf8(log).expect("utf-8"), "a\u{fffd}b\nc\n");
+    }
+
+    /// A writer that refuses everything, standing in for a full disk (audit D6).
+    struct FailingWriter;
+
+    impl Write for FailingWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            Err(io::Error::other("no room"))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_log_write_failure_is_reported_and_the_echo_still_gets_every_line() {
+        let mut echo = Vec::new();
+        let result = copy_lines(&b"one\ntwo\nthree"[..], &mut FailingWriter, &mut echo);
+        assert!(result.is_err(), "the caller must hear that the log failed");
+        assert_eq!(
+            String::from_utf8(echo).expect("utf-8"),
+            "one\ntwo\nthree\n",
+            "the pipe is drained to the echo even when the log fails"
+        );
+    }
+
+    #[test]
+    fn an_echo_write_failure_is_not_the_log_s_failure() {
+        let mut log = Vec::new();
+        copy_lines(&b"one\ntwo\n"[..], &mut log, &mut FailingWriter)
+            .expect("only the log matters to the caller");
+        assert_eq!(String::from_utf8(log).expect("utf-8"), "one\ntwo\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_killed_by_a_signal_reports_128_plus_the_signal() {
+        let cmd = vec![
+            "sh".to_string(),
+            "-c".to_string(),
+            "kill -TERM $$".to_string(),
+        ];
+        let (mut child, _output) = spawn(&cmd).expect("the command starts");
+        assert_eq!(
+            wait_code(&mut child),
+            128 + 15,
+            "SIGTERM is reported as itself, not as a plain exit 1"
+        );
     }
 
     /// A command that writes `pairs` lines to stdout, each followed by a line to stderr.
@@ -909,7 +1004,7 @@ mod tests {
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut log = Vec::new();
-            copy_lines(BufReader::new(output), &mut log, &mut io::sink());
+            copy_lines(BufReader::new(output), &mut log, &mut io::sink()).expect("the log works");
             let _ = sender.send(log);
         });
         let log = receiver

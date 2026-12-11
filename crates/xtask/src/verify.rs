@@ -179,14 +179,29 @@ impl Harness {
             }
         };
         if let Err(error) = write_header(&mut file, &self.root, &cmd, &log_path, now) {
-            eprintln!("xtask: cannot write {}: {error}", log_path.display());
+            // Audit D6: a log that cannot be written fails the step, as a log that
+            // cannot be created above already does, instead of running on blind.
+            self.steps.push(Step {
+                name: name.to_string(),
+                status: Status::Fail,
+                code: None,
+                seconds: 0.0,
+                log: None,
+                note: format!("cannot write {}: {error}", log_path.display()),
+            });
+            return log_path;
         }
         let combined: Vec<(String, String)> =
             self.shared_env.iter().chain(env.iter()).cloned().collect();
         let start = Instant::now();
+        // Audit D6: a failure to write this step's log fails the step below,
+        // however the command itself did; the log is the evidence it ran.
+        let mut log_error: Option<String> = None;
         let code = match spawn_with_env(&cmd, &combined) {
             Ok((mut child, output)) => {
-                copy_lines(BufReader::new(output), &mut file, &mut std::io::stdout());
+                if let Err(error) = copy_lines(BufReader::new(output), &mut file, &mut std::io::stdout()) {
+                    log_error = Some(format!("cannot write {}: {error}", log_path.display()));
+                }
                 wait_code(&mut child)
             }
             Err(error) => {
@@ -195,10 +210,15 @@ impl Harness {
             }
         };
         let seconds = start.elapsed().as_secs_f64();
-        let _ = writeln!(file, "{}", "-".repeat(70));
-        let _ = writeln!(file, "# exit:     {code}");
-        let _ = writeln!(file, "# finished: {}", iso(unix_now()));
-        let status = if informational {
+        let trailer = writeln!(file, "{}", "-".repeat(70))
+            .and_then(|()| writeln!(file, "# exit:     {code}"))
+            .and_then(|()| writeln!(file, "# finished: {}", iso(unix_now())));
+        if let Err(error) = trailer
+            && log_error.is_none()
+        {
+            log_error = Some(format!("cannot write {}: {error}", log_path.display()));
+        }
+        let mut status = if informational {
             if code == 0 || code == 101 {
                 Status::Info
             } else {
@@ -209,11 +229,19 @@ impl Harness {
         } else {
             Status::Fail
         };
-        let note = if informational && code == 101 {
+        let mut note = if informational && code == 101 {
             "exit 101 is expected for the pending stubs; test_summary.py is the gate".to_string()
         } else {
             String::new()
         };
+        if let Some(error) = log_error {
+            status = Status::Fail;
+            if note.is_empty() {
+                note = error;
+            } else {
+                note = format!("{note}; {error}");
+            }
+        }
         self.steps.push(Step {
             name: name.to_string(),
             status,

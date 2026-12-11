@@ -38,22 +38,24 @@ fn main() -> ExitCode {
         println!("Regolith {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
-    // `regolith [FOLDER|FILE...] [--dark] [--log-dir DIR]`. `%F` in the desktop entry passes every
-    // selected file, so positionals are collected rather than only the first (D279).
-    let mut positionals: Vec<PathBuf> = Vec::new();
-    let mut dark = false;
-    let mut log_dir: Option<PathBuf> = None;
-    let mut new_window = false;
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        match arg.as_str() {
-            "--dark" => dark = true,
-            "--new-window" => new_window = true,
-            "--log-dir" => log_dir = rest.next().map(PathBuf::from),
-            other if !other.starts_with("--") => positionals.push(PathBuf::from(other)),
-            _ => {}
+    // `regolith [FOLDER|FILE...] [--dark] [--new-window] [--log-dir DIR]`. `%F` in the desktop entry
+    // passes every selected file, so positionals are collected rather than only the first (D279).
+    // An unknown `--` flag or a `--log-dir` with no path is a usage error, not a silent launch
+    // that differs from what was asked for (audit D4).
+    let parsed = match regolith_markdown_app::parse_launch_args(&args) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("regolith: {error}");
+            eprintln!("usage: regolith [FOLDER|FILE...] [--dark] [--new-window] [--log-dir DIR]");
+            return ExitCode::from(2);
         }
-    }
+    };
+    let regolith_markdown_app::LaunchArgs {
+        positionals,
+        dark,
+        new_window,
+        log_dir,
+    } = parsed;
     // D250: no argument means no root here; the window reopens the newest recent vault or shows the
     // picker. A file argument names its vault and the note to focus. A file with no vault marker is a
     // loose file (D279, REQ-WIN-12): open in the running window, not as a new vault.

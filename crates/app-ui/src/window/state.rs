@@ -156,9 +156,10 @@ pub(super) struct UiMetrics {
     pub(super) ui_scale: f32,
 }
 
-/// The one clamp both scale keys use (SET-5).
+/// The one clamp both scale keys use (SET-5): the same range `themepref` stores,
+/// so the window cannot drift from the settings validation (audit D5).
 pub(super) fn clamp_scale(value: f32) -> f32 {
-    value.clamp(0.5, 3.0)
+    value.clamp(crate::themepref::MIN_SCALE, crate::themepref::MAX_SCALE)
 }
 
 impl UiMetrics {

@@ -15,7 +15,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, TryLockError};
 
 use jiff::Zoned;
 
@@ -195,9 +195,7 @@ impl AppLog {
     /// Append one line: the time, a short kind and the detail. A newline in the detail is written as
     /// `\n` so a line is always one event. Never fails the caller; a write error goes to stderr.
     pub fn event(&self, kind: &str, detail: &str) {
-        let (day, time) = civil_now();
-        let detail = detail.replace('\r', "\\r").replace('\n', "\\n");
-        let line = format!("{day} {time} {kind:<8} {detail}\n");
+        let line = event_line(kind, detail);
         match self.file.lock() {
             Ok(mut file) => {
                 if let Err(e) = file.write_all(line.as_bytes()).and_then(|()| file.flush()) {
@@ -207,13 +205,45 @@ impl AppLog {
             Err(_) => eprintln!("regolith: the log is locked by a failed writer"),
         }
     }
+
+    /// Append one line without ever blocking (the panic hook's path, audit D7):
+    /// returns `false` and skips the line when another writer holds the lock, so a
+    /// panic inside the writer that holds it cannot deadlock on itself before the
+    /// previous hook reports the crash. A poisoned lock is reported like `event`.
+    fn try_event(&self, kind: &str, detail: &str) -> bool {
+        match self.file.try_lock() {
+            Ok(mut file) => {
+                let line = event_line(kind, detail);
+                if let Err(e) = file.write_all(line.as_bytes()).and_then(|()| file.flush()) {
+                    eprintln!("regolith: could not write the log: {e}");
+                }
+                true
+            }
+            Err(TryLockError::WouldBlock) => false,
+            Err(TryLockError::Poisoned(_)) => {
+                eprintln!("regolith: the log is locked by a failed writer");
+                false
+            }
+        }
+    }
+}
+
+/// One log line: the time, a short kind and the detail, with newlines in the detail
+/// written as `\n` so a line is always one event.
+fn event_line(kind: &str, detail: &str) -> String {
+    let (day, time) = civil_now();
+    let detail = detail.replace('\r', "\\r").replace('\n', "\\n");
+    format!("{day} {time} {kind:<8} {detail}\n")
 }
 
 /// Make a panic land in the log (with its place) before the process reports it.
+/// The log write never blocks (audit D7): a panic in the thread holding the log
+/// lock would deadlock on `event`'s blocking lock and the previous hook — the
+/// actual crash report — would never run, so the PANIC line is skipped instead.
 pub fn install_panic_hook(log: Arc<AppLog>) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        log.event("PANIC", &info.to_string());
+        log.try_event("PANIC", &info.to_string());
         previous(info);
     }));
 }
@@ -272,5 +302,25 @@ mod device_name_tests {
         let read = |_: &str| Some("not-used".to_string());
         assert_eq!(device_name_from(true, &read, &env), "DESKTOP-7K2");
         assert_eq!(device_name_from(true, &read, &none), "this device");
+    }
+}
+
+#[cfg(test)]
+mod panic_path_tests {
+    use super::*;
+    use regolith_markdown_testkit::tempdir::TempDir;
+
+    #[test]
+    fn the_panic_path_skips_the_line_instead_of_blocking_on_the_log_lock() {
+        let dir = TempDir::new("applog-panic-lock").expect("temp dir");
+        let log = AppLog::open(dir.path()).expect("opens");
+        // Hold the lock as a writer mid-write would: the panic path must skip
+        // its line at once, never block on the same non-reentrant Mutex (D7).
+        let guard = log.file.lock().expect("the writer's lock");
+        assert!(!log.try_event("PANIC", "held"), "a contended lock skips the line");
+        drop(guard);
+        assert!(log.try_event("PANIC", "free"), "a free lock takes the line");
+        let text = fs::read_to_string(log.path()).expect("readable");
+        assert!(text.contains("free") && !text.contains("held"), "{text}");
     }
 }

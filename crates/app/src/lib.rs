@@ -43,6 +43,44 @@ pub enum LaunchTarget {
     LooseFile(PathBuf),
 }
 
+/// The launcher's parsed arguments: every positional path, plus the known flags.
+/// `--version` is not part of this parse; the binary answers it before calling.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LaunchArgs {
+    /// Every argument that is not a `--` flag, in order (D279: `%F` passes all of them).
+    pub positionals: Vec<PathBuf>,
+    /// `--dark`: still accepted so old launch commands do not break (D213).
+    pub dark: bool,
+    /// `--new-window`.
+    pub new_window: bool,
+    /// `--log-dir DIR`: where this run's log goes when the binary asks.
+    pub log_dir: Option<PathBuf>,
+}
+
+/// Parse the launcher's arguments, rejecting what it does not know (audit D4):
+/// an unknown `--` flag is an error rather than a launch that silently differs
+/// from what was asked for (a typo like `--logdir`), and `--log-dir` with no
+/// following path is an error rather than silently no log folder. This mirrors
+/// the project's other parsers (`cargo xtask verify`, the CLI). The known legacy
+/// flags keep working, and anything not starting with `--` stays a positional.
+pub fn parse_launch_args(args: &[String]) -> Result<LaunchArgs, String> {
+    let mut parsed = LaunchArgs::default();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--dark" => parsed.dark = true,
+            "--new-window" => parsed.new_window = true,
+            "--log-dir" => {
+                let value = rest.next().ok_or("--log-dir needs a path")?;
+                parsed.log_dir = Some(PathBuf::from(value));
+            }
+            other if !other.starts_with("--") => parsed.positionals.push(PathBuf::from(other)),
+            other => return Err(format!("unknown option {other}")),
+        }
+    }
+    Ok(parsed)
+}
+
 /// What a launch argument names (D250): a vault folder, a note inside a marker vault, or a loose
 /// Markdown file. Locality is checked on the argument before any filesystem access (REQ-OFF-1); the
 /// caller still validates a vault root with [`local_vault_root`].
