@@ -4033,8 +4033,10 @@ fn req_vis_4_the_formatting_row_is_one_compact_row_with_hover_labels() {
     // D255/D256: the row is built by `formatting_bar`, each button by `format_button` through the
     // component set's `button`, whose icons are `icon_element`. The four requirements are checked
     // along that chain (the test used to read them all from `formatting_bar`'s own body).
+    // D299 split the row into the `formatting_bar` wrapper (note visibility/room) and
+    // `formatting_bar_for` (the builder both bars share), so the row asserts read the builder.
     let source = window_source();
-    let render = fn_body(&source, "formatting_bar");
+    let render = fn_body(&source, "formatting_bar_for");
     assert!(
         render.contains("format_buttons()"),
         "the drawn row is driven by the tested button model"
