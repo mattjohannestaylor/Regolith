@@ -794,6 +794,11 @@ struct RootView {
     /// The tree rows' thumbnail pictures for this window's vault (REQ-IMG-5): the disk cache and
     /// the in-memory request state, rebuilt at every vault open and emptied at close.
     thumbnails: thumbnail::ThumbnailManager,
+    /// A canvas group's background pictures for this window's vault (C6 groups, slice 1b): the
+    /// same thumbnail store and request model in a manager of its own (own ready/in-flight
+    /// state at a 1024 px bucket), rebuilt at every vault open and emptied at close beside the
+    /// tree's manager.
+    group_backgrounds: group_background::GroupBackgroundManager,
     /// The sidebar's own scroll handle: it lets `render` draw only the rows in the viewport (D188).
     tree_scroll: ScrollHandle,
     /// SET-6: the Settings popup. Each page has its own scroll handle so switching a page keeps
@@ -1442,6 +1447,9 @@ impl RootView {
             // applied, so size+mtime alone never has to spot a same-size edit (preserved mtime).
             for (path, _) in &batch {
                 self.invalidate_thumbnails(path);
+                // C6 groups (slice 1b): the same batch forgets a changed background
+                // picture, so a same-size edit with a preserved mtime still replaces itself.
+                self.invalidate_group_backgrounds(path);
             }
             let elapsed = started.elapsed();
             if elapsed >= Duration::from_millis(2) {
@@ -2721,6 +2729,7 @@ impl RootView {
             link_candidates_version: None,
             tree_rows_cache: None,
             thumbnails: thumbnail::ThumbnailManager::empty(),
+            group_backgrounds: group_background::GroupBackgroundManager::empty(),
             tree_scroll: ScrollHandle::new(),
             settings_open: false,
             settings_page: SettingsPage::default(),
@@ -2796,6 +2805,7 @@ impl RootView {
                 view.session_id = Some(opened.session);
                 view.refresh_files();
                 view.thumbnail_vault_opened();
+                view.group_background_vault_opened();
                 view.event_cursor = view
                     .with_session(|s| {
                         s.events_after(EventSeq::default())
@@ -4828,7 +4838,9 @@ impl RootView {
             OverlayKind::Switch => "overlay.switch_placeholder",
             OverlayKind::Palette => "overlay.palette_placeholder",
             OverlayKind::Slash => "overlay.slash_placeholder",
-            OverlayKind::Files(_) | OverlayKind::AllFiles => "overlay.files_placeholder",
+            OverlayKind::Files(_) | OverlayKind::AllFiles | OverlayKind::GroupBackground => {
+                "overlay.files_placeholder"
+            }
         })
     }
 
@@ -4849,6 +4861,7 @@ impl RootView {
             input,
             rows: Vec::new(),
             selected: 0,
+            group_background_for: None,
         });
         self.refresh_overlay(cx);
         let input = self.overlay.as_ref().expect("opened").input.clone();
@@ -4919,6 +4932,17 @@ impl RootView {
                     .map(|path| OverlayRow::File { path })
                     .collect()
             }
+            // C6 groups, slice 1b: the same rows from the vault's decodable images only
+            // (`group_background_files`); a choice queues `SetGroupBackground` for the group
+            // the overlay state captured, in `activate_overlay_row`.
+            OverlayKind::GroupBackground => {
+                let files: Vec<String> =
+                    self.files.iter().map(|p| p.as_str().to_string()).collect();
+                group_background_files(&files, &query)
+                    .into_iter()
+                    .map(|path| OverlayRow::File { path })
+                    .collect()
+            }
         };
         if let Some(state) = self.overlay.as_mut() {
             state.rows = rows;
@@ -4982,13 +5006,36 @@ impl RootView {
                     // C4: the same row opens the file or cards it, by which picker offered it
                     // (read before the overlay is cleared below). The three single-extension
                     // pickers keep their `OpenFile` outcome byte-identically; only the
-                    // all-files card picker queues `AddCanvasFile`.
+                    // all-files card picker queues `AddCanvasFile`, and the group-background
+                    // picker (slice 1b) queues `SetGroupBackground`.
                     if self
                         .overlay
                         .as_ref()
                         .is_some_and(|overlay| overlay.kind == OverlayKind::AllFiles)
                     {
                         self.deferred.push(Deferred::AddCanvasFile(path));
+                    } else if self
+                        .overlay
+                        .as_ref()
+                        .is_some_and(|overlay| overlay.kind == OverlayKind::GroupBackground)
+                    {
+                        // C6 groups, slice 1b: the background picker cards nothing — it
+                        // queues the captured group and the picked image for the drain. A
+                        // picker with no captured group (unreachable through its command,
+                        // which refuses before opening) chooses nothing and logs why.
+                        match self
+                            .overlay
+                            .as_ref()
+                            .and_then(|overlay| overlay.group_background_for.clone())
+                        {
+                            Some(group) => self
+                                .deferred
+                                .push(Deferred::SetGroupBackground { group, path }),
+                            None => self.log.event(
+                                "canvas",
+                                "group background set refused: no group is selected",
+                            ),
+                        }
                     } else {
                         self.deferred.push(Deferred::OpenFile(path));
                     }
@@ -5830,6 +5877,7 @@ impl RootView {
         self.session_id = None;
         self.vault_root = PathBuf::new();
         self.thumbnail_vault_closed();
+        self.group_background_vault_closed();
         self.files.clear();
         // The tree rows are cached by file-list version. Clearing the list without a bump left the
         // empty window drawing the closed vault's files (found by the empty-state capture).
@@ -5959,6 +6007,7 @@ impl RootView {
         self.window_id = Some(opened.window);
         self.vault_root = root;
         self.thumbnail_vault_opened();
+        self.group_background_vault_opened();
         self.tabs = TabList::new();
         self.tab_messages.reset();
         self.other = None;
@@ -8203,6 +8252,7 @@ use components::*;
 mod diagram;
 mod embed;
 mod graph;
+mod group_background;
 mod history;
 mod loose;
 mod media;
@@ -8470,6 +8520,9 @@ mod command_registry_tests {
             "menu.canvas_add_file",
             // C6 groups (slice 1a): Add group guards the canvas surface like the other adds.
             "menu.canvas_add_group",
+            // C6 groups, slice 1b: Set/Clear group background guard it the same way.
+            "menu.canvas_group_background",
+            "menu.canvas_group_background_clear",
             "menu.canvas_link",
             "menu.canvas_delete",
             "menu.canvas_zoom_in",

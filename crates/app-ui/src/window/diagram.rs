@@ -25,6 +25,67 @@ struct CanvasEdgeLine {
     hovered: bool,
 }
 
+/// The picture elements a group's ready background draws behind its label (C6 groups, slice
+/// 1b): one `img` of the cached PNG (the tree thumbnail's `Image::from_bytes` precedent, one
+/// `Arc<Image>` shared by every element this call makes) fitted per `fit` into the group's
+/// `box_w`×`box_h` screen rectangle. `Cover` fills the box and crops overflow (GPUI's
+/// `ObjectFit::Cover`, centred — the `img` element paints only inside its own bounds, so the
+/// crop is the box); `Ratio` fits the whole picture preserving aspect (`ObjectFit::Contain`,
+/// centred, the group's plain fill showing in the letterbox); `Repeat` has no GPUI element
+/// support, so it tiles: one filled `img` per [`group_background_tiles`] origin in a tile of
+/// the picture's natural size (`png_size` of the cached PNG) times `scale`, the zoom — board
+/// pixels are the format's natural size. An undecodable header or an over-cap grid answers no
+/// elements, and the group keeps its plain fill. Every element is absolute inside the group
+/// card (whose `overflow_hidden` clips a tile crossing its edge) and handler-free, so a press
+/// over the picture still reaches the card's own press.
+fn group_background_elements(
+    bytes: &Arc<Vec<u8>>,
+    fit: GroupBackgroundFit,
+    box_w: f32,
+    box_h: f32,
+    scale: f32,
+) -> Vec<AnyElement> {
+    let picture = Arc::new(Image::from_bytes(ImageFormat::Png, (**bytes).clone()));
+    match fit {
+        GroupBackgroundFit::Cover => vec![
+            img(picture)
+                .absolute()
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .into_any_element(),
+        ],
+        GroupBackgroundFit::Ratio => vec![
+            img(picture)
+                .absolute()
+                .size_full()
+                .object_fit(ObjectFit::Contain)
+                .into_any_element(),
+        ],
+        GroupBackgroundFit::Repeat => {
+            let Some((image_w, image_h)) = png_size(bytes) else {
+                return Vec::new();
+            };
+            let (tile_w, tile_h) = (image_w as f32 * scale, image_h as f32 * scale);
+            let Some(origins) = group_background_tiles(box_w, box_h, tile_w, tile_h) else {
+                return Vec::new();
+            };
+            origins
+                .into_iter()
+                .map(|(x, y)| {
+                    div()
+                        .absolute()
+                        .left(px(x))
+                        .top(px(y))
+                        .w(px(tile_w))
+                        .h(px(tile_h))
+                        .child(img(picture.clone()).size_full().object_fit(ObjectFit::Fill))
+                        .into_any_element()
+                })
+                .collect()
+        }
+    }
+}
+
 impl RootView {
     /// Open-or-focus the canvas (item 12, ticket §6/§11, C4 owner rulings 1/2/10). A canvas tab
     /// already open — in this pane, which is all `focus_existing_tab` searches, as before — is
@@ -1364,6 +1425,137 @@ impl RootView {
         self.canvas_changed(cx);
     }
 
+    /// Set the selected group's background (C6 groups, slice 1b): the Canvas submenu row
+    /// `menu.canvas_group_background` and, through the one menu table, the same-named palette
+    /// command. Guarded and commit-first exactly like `canvas_add_file_card` (an open card
+    /// or group-label editor and an open edge popover commit as their own undo steps before
+    /// the picker opens over the board as last seen), then the image picker
+    /// (`OverlayKind::GroupBackground`, the C4 all-files picker's rows through the decoder
+    /// filter) with the selected group captured on the overlay state — the choice writes to
+    /// that group at `cover` when the deferred drain lands it, one board undo step. With no
+    /// group selected the picker never opens: `group background set refused: no group is
+    /// selected`. Style editing in-app is out of this slice; the set always writes `cover`.
+    pub(super) fn canvas_set_group_background(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.surface_ready(TabView::Canvas, "set group background") {
+            return;
+        }
+        self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
+        let group = self
+            .canvas
+            .as_ref()
+            .and_then(|state| state.selected_group().map(ToString::to_string));
+        let Some(group) = group else {
+            self.log.event(
+                "canvas",
+                "group background set refused: no group is selected",
+            );
+            cx.notify();
+            return;
+        };
+        self.open_overlay(OverlayKind::GroupBackground, window, cx);
+        if let Some(overlay) = self.overlay.as_mut() {
+            overlay.group_background_for = Some(group);
+        }
+        // The commits above arm the root refocus, which would steal focus from the picker's
+        // box on the next frame (the D307 race `canvas_add_file_card` clears the same way).
+        self.canvas_refocus_root = false;
+    }
+
+    /// A background chosen in the Set-group-background picker (C6 groups, slice 1b), drained
+    /// beside `AddCanvasFile` where the window is. Commit-first (the insert helpers' paths
+    /// commit again here, a no-op after the picker's own commits), then the captured group
+    /// gets the picked path at `cover` as one undo step (`CanvasTab::set_group_background`)
+    /// and the save is armed. A group that left the board between the pick and the drain
+    /// refuses with its log line and writes nothing; an unchanged choice (the same picture
+    /// already at `cover`) takes no step.
+    pub(super) fn canvas_set_group_background_chosen(
+        &mut self,
+        group: &str,
+        path: &VaultPath,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.surface_ready(TabView::Canvas, "set group background") {
+            return;
+        }
+        self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
+        let is_group = self.canvas.as_ref().is_some_and(|state| {
+            matches!(
+                state.doc.nodes.iter().find(|node| node.id() == group),
+                Some(CanvasNode::Group(_))
+            )
+        });
+        if !is_group {
+            self.log.event(
+                "canvas",
+                &format!("group background set refused {group}: no such group"),
+            );
+            cx.notify();
+            return;
+        }
+        let changed = self
+            .canvas
+            .as_mut()
+            .is_some_and(|state| state.set_group_background(group, path.as_str()));
+        if changed {
+            self.log.event(
+                "canvas",
+                &format!("group background set {group} {}", path.as_str()),
+            );
+            self.canvas_changed(cx);
+        } else {
+            self.log.event(
+                "canvas",
+                &format!("group background unchanged {group} {}", path.as_str()),
+            );
+            cx.notify();
+        }
+    }
+
+    /// Clear the selected group's background (C6 groups, slice 1b): the Canvas submenu row
+    /// `menu.canvas_group_background_clear` and the same-named palette command. Guarded and
+    /// commit-first like the set, then `CanvasTab::clear_group_background` removes path and
+    /// style as one undo step, saved through `canvas_changed`. With no group selected it
+    /// refuses with `group background clear refused: no group is selected`; on a group that
+    /// already has no background it logs the unchanged line and takes no step.
+    pub(super) fn canvas_clear_group_background(&mut self, cx: &mut Context<Self>) {
+        if !self.surface_ready(TabView::Canvas, "clear group background") {
+            return;
+        }
+        self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
+        let group = self
+            .canvas
+            .as_ref()
+            .and_then(|state| state.selected_group().map(ToString::to_string));
+        let Some(group) = group else {
+            self.log.event(
+                "canvas",
+                "group background clear refused: no group is selected",
+            );
+            cx.notify();
+            return;
+        };
+        let changed = self
+            .canvas
+            .as_mut()
+            .is_some_and(|state| state.clear_group_background(&group));
+        if changed {
+            self.log
+                .event("canvas", &format!("group background cleared {group}"));
+            self.canvas_changed(cx);
+        } else {
+            self.log
+                .event("canvas", &format!("group background unchanged {group}"));
+            cx.notify();
+        }
+    }
+
     /// Add-file-card entry (C4, ticket §7): a toolbar button and a Canvas-submenu row. Guarded
     /// like `canvas_add_card`, commits any open card editor / edge popover first (so the picker
     /// opens over the board as the user last saw it, and the drain's commit is then a no-op),
@@ -2696,6 +2888,38 @@ impl RootView {
         // Spike: build/resync the rendered faces before drawing. This is the window-taking step
         // face creation needs; it runs before the immutable borrow the drawing below reads.
         self.canvas_sync_faces(window, cx);
+        // C6 groups, slice 1b: the ready background pictures the groups pass below draws,
+        // asked for before any element is built — each key is made once while in flight and
+        // failures are not retried until the file changes (the tree thumbnails' discipline,
+        // `window/group_background.rs`), so the node loop only reads what is ready. A group
+        // with no picture here draws exactly its plain fill. Taken before the `state` borrow
+        // below, as the faces sync is, because asking may spawn a decode.
+        let mut group_pictures: HashMap<String, Arc<Vec<u8>>> = HashMap::new();
+        {
+            let sources: Vec<(String, String)> = self
+                .canvas
+                .as_ref()
+                .map(|state| {
+                    state
+                        .doc
+                        .nodes
+                        .iter()
+                        .filter_map(|node| {
+                            let CanvasNode::Group(group) = node else {
+                                return None;
+                            };
+                            let path = group_background_source(group)?;
+                            Some((group.frame.id.clone(), path))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            for (id, path) in sources {
+                if let Some(bytes) = self.group_background_picture(&path, cx) {
+                    group_pictures.insert(id, bytes);
+                }
+            }
+        }
         let state = self.canvas.as_ref().expect("checked above");
         let nodes = state.doc.nodes.clone();
         let edges = state.doc.edges.clone();
@@ -3213,6 +3437,28 @@ impl RootView {
             // reads this family (`canvas-card`) and the press carries the document id below.
             let (left, top) = view.to_screen(rect.x as f32, rect.y as f32);
             let (width, height) = view.size(rect.width.max(24) as f32, rect.height.max(18) as f32);
+            // C6 groups, slice 1b: this group's ready background picture elements, fitted
+            // per its style (`group_background_fit`) into the screen box just computed —
+            // built here, before the card's press closure takes `press_id`, and added to the
+            // card below ahead of its label, so the picture sits behind the label and the
+            // cards the groups pass paints under. No ready picture (not decoded yet, failed,
+            // ineligible) means no elements and exactly today's plain group fill.
+            let background_elements: Vec<AnyElement> = if is_group {
+                let fit = match node {
+                    CanvasNode::Group(group) => {
+                        group_background_fit(group.background_style.as_ref())
+                    }
+                    _ => GroupBackgroundFit::Cover,
+                };
+                group_pictures
+                    .get(&press_id)
+                    .map(|bytes| {
+                        group_background_elements(bytes, fit, width, height, view.scale_or_one())
+                    })
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             let mut card = div()
                 .id(("canvas-card", index))
                 .absolute()
@@ -3249,6 +3495,11 @@ impl RootView {
                         this.canvas_card_press(&press_id, ev, is_text, drag_ok, window, cx);
                     }),
                 );
+            // The background (slice 1b) ahead of the label/face below: absolute elements,
+            // out of the group's flex flow, so the label keeps its top-left place over them.
+            for element in background_elements {
+                card = card.child(element);
+            }
             card = if let Some((editor, scroll)) = face {
                 // The face's scroll wrapper (the floating panel's pattern, bounded to the card
                 // interior): long text scrolls inside the card instead of painting over it.

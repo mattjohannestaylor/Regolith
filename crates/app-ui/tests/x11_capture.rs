@@ -38,6 +38,7 @@ const SCENARIOS: &[&str] = &[
     "canvas-face",
     "canvas-file",
     "canvas-groups",
+    "canvas-group-bg",
     "canvas-viewport",
     "canvas-wheel",
     "conflict",
@@ -3388,6 +3389,44 @@ fn canvas_group_creation_label_and_connect() {
         saved.contains(&format!("\"fromNode\": \"{group_id}\""))
             || saved.contains(&format!("\"toNode\": \"{group_id}\"")),
         "an edge endpoint must name the group {group_id}: {saved:?}"
+    );
+}
+
+/// Canvas C6 groups 1b (D335): the seeded board's three groups draw their backgrounds
+/// (cover / ratio / repeat), the cover group is selected and its background cleared from the
+/// Canvas menu, then set again through the image picker. Log markers prove set/clear/picture
+/// decode; the saved copy proves the final state on disk (g1 re-set at cover, g2's ratio
+/// untouched). Backgrounds inside canvas embeds are a recorded gap (builder report).
+#[test]
+fn canvas_group_backgrounds_draw_and_can_be_set_and_cleared() {
+    let _turn = take_turn();
+    let out = out_dir().with_file_name("x11-screenshots-canvas-group-bg");
+    run_scenario(
+        "canvas-group-bg",
+        &[
+            "menu item menu.canvas_group_background_clear",
+            "canvas   group background cleared g1",
+            "menu item menu.canvas_group_background",
+            "canvas   group background set g1 bg-photo.png",
+            "group-background ready bg-photo.png",
+            "canvas   saved Board.canvas",
+        ],
+        &[
+            "bg-board-open.png",
+            "bg-add-menu-open.png",
+            "bg-cleared.png",
+            "bg-picker-open.png",
+            "bg-set-done.png",
+        ],
+    );
+    let saved = std::fs::read_to_string(out.join("saved-Board.canvas"))
+        .expect("the harness must copy out the saved Board.canvas (D335)");
+    assert!(
+        saved.contains("\"label\": \"Cover group\"")
+            && saved.contains("\"background\": \"bg-photo.png\"")
+            && saved.contains("\"backgroundStyle\": \"cover\"")
+            && saved.contains("\"backgroundStyle\": \"ratio\""),
+        "g1 re-set at cover with g2's ratio untouched: {saved:?}"
     );
 }
 

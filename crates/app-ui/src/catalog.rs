@@ -129,6 +129,15 @@ const MESSAGES: &[(&str, &str)] = &[
     ("menu.canvas_add", "Add text card"),
     ("menu.canvas_add_file", "Add file card\u{2026}"),
     ("menu.canvas_add_group", "Add group"),
+    // C6 groups, slice 1b: Set opens the image picker (the ellipsis is the file picker's).
+    (
+        "menu.canvas_group_background",
+        "Set group background\u{2026}",
+    ),
+    (
+        "menu.canvas_group_background_clear",
+        "Clear group background",
+    ),
     ("menu.canvas_link", "Connect"),
     ("menu.canvas_delete", "Delete card"),
     ("menu.canvas_close", "Close the canvas"),

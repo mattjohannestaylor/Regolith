@@ -91,6 +91,9 @@ MENU_CLICKS = {
     "menu.canvas_add_file": ("view-function-menus", "fn-canvas-add-file"),
     # Canvas C6 groups 1a (D334): Add group is the submenu's last leaf, clicked by canvas-groups.
     "menu.canvas_add_group": ("canvas-groups", "grp-add-group"),
+    # Canvas C6 groups 1b (D335): set/clear background, clicked by canvas-group-bg.
+    "menu.canvas_group_background": ("canvas-group-bg", "bg-set-open"),
+    "menu.canvas_group_background_clear": ("canvas-group-bg", "bg-clear-group"),
     "menu.canvas_link": ("view-function-menus", "fn-canvas-link"),
     "menu.canvas_delete": ("view-function-menus", "fn-canvas-delete"),
     "menu.canvas_zoom_in": ("view-function-menus", "fn-canvas-zoom-in"),

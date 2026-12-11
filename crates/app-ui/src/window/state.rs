@@ -7,8 +7,8 @@
 use super::*;
 
 use regolith_markdown_diagram_view::canvas::{
-    CanvasDoc, CanvasEdge, CanvasNode, CanvasRect, EdgeEnd, FileNode, GroupNode, NodeFrame, Side,
-    TextNode,
+    BackgroundStyle, CanvasDoc, CanvasEdge, CanvasNode, CanvasRect, EdgeEnd, FileNode, GroupNode,
+    NodeFrame, Side, TextNode,
 };
 
 /// A starter scene so the Excalidraw tab has something to draw before the user opens a file (D161, D165).
@@ -957,6 +957,11 @@ pub(super) enum OverlayKind {
     /// model holds any vault-relative path and the tree's dispatch opens every kind, so the card
     /// picker refuses none of them; the three single-extension callers above are unchanged.
     AllFiles,
+    /// The vault's image files, for a group's background (C6 groups, slice 1b): the Add-file-card
+    /// picker's rows through [`group_background_files`]'s decoder filter. The group the choice
+    /// lands on rides on the overlay state (`group_background_for`), because this kind must stay
+    /// `Copy` like every other.
+    GroupBackground,
 }
 
 /// A text box and the list under it. The box is an [`Entity<TextBox>`] so typing and input methods
@@ -966,6 +971,10 @@ pub(super) struct OverlayState {
     pub(super) input: Entity<TextBox>,
     pub(super) rows: Vec<OverlayRow>,
     pub(super) selected: usize,
+    /// The group a `GroupBackground` picker's choice lands on (C6 groups, slice 1b): captured
+    /// when the menu command opens the picker, read when a row is chosen. `None` for every
+    /// other overlay kind, and dead with the overlay on cancel.
+    pub(super) group_background_for: Option<String>,
 }
 
 /// An action from a text box that needs a `Window` to finish (D121).
@@ -983,6 +992,15 @@ pub(super) enum Deferred {
     /// activation has no `Window`, and placing needs the board's measured centre, which only the
     /// render-side drain can be trusted to read after the overlay closes).
     AddCanvasFile(VaultPath),
+    /// An image chosen in the Set-group-background picker (C6 groups, slice 1b): the group it
+    /// was opened for and the picked vault path, written to that group (style `cover`) on the
+    /// next frame, beside `AddCanvasFile` for the same no-`Window` reason.
+    SetGroupBackground {
+        /// The group node id captured when the picker opened.
+        group: String,
+        /// The picked vault-relative image path.
+        path: VaultPath,
+    },
     /// The board the creation prompt just wrote atomically (C4), opened file-backed on the next
     /// frame, where the window is available: the prompt's Submit needs no window to validate and
     /// write, but opening the tab does.
@@ -1251,6 +1269,14 @@ pub(super) const CANVAS_EDGE_POPOVER_W: f32 = 284.0;
 pub(super) const CANVAS_EDGE_POPOVER_H: f32 = 176.0;
 /// The text a new text card starts with.
 pub(super) const CANVAS_NEW_CARD_TEXT: &str = "New card";
+/// The long edge, in pixels, a group background picture is made at through the media thumbnail
+/// store (C6 groups, slice 1b): large enough to fill a board group at high zoom, one bucket so a
+/// changed picture replaces itself under one key (`window/group_background.rs`).
+pub(super) const GROUP_BACKGROUND_MAX_SIDE: u32 = 1024;
+/// The most background tiles one group may draw (C6 groups, slice 1b): a 1 px tile in a large
+/// group at high zoom would otherwise mint thousands of image elements per frame. Past the cap
+/// the group keeps its plain fill; the cap is a guard, not a design number.
+pub(super) const MAX_GROUP_BACKGROUND_TILES: usize = 512;
 
 /// The least zoom a canvas board goes to (D3, owner 2026-12-10).
 pub(super) const CANVAS_ZOOM_MIN: f32 = 0.1;
@@ -2079,6 +2105,127 @@ pub(super) fn canvas_unknown_label(node: &CanvasNode) -> String {
     }
 }
 
+/// How a decoded group background picture is fitted into its group (C6 groups, slice 1b): the
+/// drawing decision `backgroundStyle` resolves to, kept apart from the document's spelling so
+/// the pane's three fits have one pure mapping to test.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GroupBackgroundFit {
+    /// Fill the whole group rectangle, cropping overflow (`cover`).
+    Cover,
+    /// Fit the whole picture inside the rectangle, preserving aspect (`ratio`).
+    Ratio,
+    /// Tile the picture at its natural size (`repeat`).
+    Repeat,
+}
+
+/// Resolve a group's `backgroundStyle` to its fit (C6 groups, slice 1b). The format names no
+/// default for an absent style (ticket §3's group row lists the values only, and `canvas.rs`
+/// carries no default helper for it, unlike the edge ends' spec defaults), so absent settles as
+/// `cover` here; an unrecognised spelling (`BackgroundStyle::Other`) draws as `cover` too — its
+/// bytes stay untouched in the file until a set (writes `cover`) or a clear (removes both)
+/// overwrites them.
+pub(super) fn group_background_fit(style: Option<&BackgroundStyle>) -> GroupBackgroundFit {
+    match style {
+        Some(BackgroundStyle::Ratio) => GroupBackgroundFit::Ratio,
+        Some(BackgroundStyle::Repeat) => GroupBackgroundFit::Repeat,
+        _ => GroupBackgroundFit::Cover,
+    }
+}
+
+/// The vault-relative background path a group draws from (C6 groups, slice 1b): the stored
+/// spelling exactly, when it is one usable vault path — non-blank and [`VaultPath::new`]-valid
+/// (no leading `/`, no `..`/`.`/empty component, no backslash). Anything else (absent, blank,
+/// absolute or escaping the vault) answers `None`: the group draws its plain fill and no picture
+/// is ever requested for a path outside the vault.
+pub(super) fn group_background_source(group: &GroupNode) -> Option<String> {
+    let path = group.background.as_ref()?;
+    if path.trim().is_empty() {
+        return None;
+    }
+    VaultPath::new(path)
+        .ok()
+        .map(|path| path.as_str().to_string())
+}
+
+/// Whether a vault path names a file the media thumbnail store can decode as a group
+/// background (C6 groups, slice 1b): the raster formats `media`'s thumbnail dispatch decodes
+/// (PNG, JPEG, JPEG XL, WebP — `crates/media/src/thumbnail.rs` `decode_thumbnail`), by
+/// extension, case-insensitively. PDF and SVG are out: the store has no decoder for them here,
+/// so they never pass the picker filter and never draw.
+pub(super) fn group_background_eligible(path: &str) -> bool {
+    let Some((_, ext)) = path.rsplit_once('.') else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "png" | "jpg" | "jpeg" | "jxl" | "webp"
+    )
+}
+
+/// The rows the Set-group-background picker lists (C6 groups, slice 1b): the vault's
+/// [`group_background_eligible`] files whose path contains `query` when that is not empty,
+/// sorted by path. The same query rule `overlays::files_matching` gives the other file pickers
+/// (`files_with_extension`, `all_files`); only the extension predicate differs.
+pub(super) fn group_background_files(files: &[String], query: &str) -> Vec<String> {
+    let query = query.trim().to_ascii_lowercase();
+    let mut out: Vec<String> = files
+        .iter()
+        .filter(|path| group_background_eligible(path))
+        .filter(|path| query.is_empty() || path.to_ascii_lowercase().contains(&query))
+        .cloned()
+        .collect();
+    out.sort();
+    out
+}
+
+/// A PNG's pixel size from its header (C6 groups, slice 1b): the width and height `IHDR`
+/// declares, or `None` for anything that is not a PNG with a positive size. The background
+/// pictures the pane draws are the thumbnail store's PNGs, so this is where a `repeat` tile's
+/// natural size comes from without decoding anything on the render path.
+pub(super) fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 24 || &bytes[0..8] != b"\x89PNG\r\n\x1a\n" || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+    let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+    (width > 0 && height > 0).then_some((width, height))
+}
+
+/// The tile origins, in box-local screen pixels, a `repeat` background draws at (C6 groups,
+/// slice 1b): `(0, 0)` stepping by the tile size in both axes while the origin lies inside a
+/// `box_w`×`box_h` box, so a tile starting inside the box draws (and is clipped at its edge) and
+/// one starting on or past the far edge does not. `None` when any measure is not positive and
+/// finite, or when the grid would exceed [`MAX_GROUP_BACKGROUND_TILES`] tiles — the caller then
+/// keeps the group's plain fill.
+pub(super) fn group_background_tiles(
+    box_w: f32,
+    box_h: f32,
+    tile_w: f32,
+    tile_h: f32,
+) -> Option<Vec<(f32, f32)>> {
+    if ![box_w, box_h, tile_w, tile_h]
+        .iter()
+        .all(|value| value.is_finite() && *value > 0.0)
+    {
+        return None;
+    }
+    let count = (box_w / tile_w).ceil() * (box_h / tile_h).ceil();
+    if !count.is_finite() || count > MAX_GROUP_BACKGROUND_TILES as f32 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(count as usize);
+    let mut y = 0.0;
+    while y < box_h {
+        let mut x = 0.0;
+        while x < box_w {
+            out.push((x, y));
+            x += tile_w;
+        }
+        y += tile_h;
+    }
+    Some(out)
+}
+
 /// The distance from `(x, y)` to the segment `(x1, y1)..(x2, y2)` (C3 edge hit test): the
 /// perpendicular distance inside the segment, the nearer endpoint's distance beyond either
 /// end, and a point's distance to the single point of a zero-length segment.
@@ -2293,6 +2440,18 @@ impl CanvasTab {
     /// The selected edge's id, when an edge is selected (C3).
     pub(super) fn selected_edge(&self) -> Option<&str> {
         self.selected.as_ref().and_then(CanvasSelection::edge_id)
+    }
+
+    /// The selected node's id when the selection is a group (C6 groups, slice 1b): the one
+    /// answer the set/clear background commands act on, so a text selection, an edge
+    /// selection and no selection all read as "no group is selected" alike.
+    pub(super) fn selected_group(&self) -> Option<&str> {
+        let id = self.selected_node()?;
+        matches!(
+            self.doc.nodes.iter().find(|node| node.id() == id),
+            Some(CanvasNode::Group(_))
+        )
+        .then_some(id)
     }
 
     /// The board and its selection, for the history.
@@ -2527,6 +2686,64 @@ impl CanvasTab {
         } else {
             Some(label.to_string())
         };
+        true
+    }
+
+    /// Write a group's background (C6 groups, slice 1b): the one writer of group backgrounds,
+    /// with `set_group_label`'s discipline — one board undo step for a real change, none (and
+    /// `false`) when the id is absent, is not a group node, the path is blank, or the group
+    /// already carries this path at `cover`. The picker writes `cover`: style editing in-app
+    /// is a later slice, so a re-set over a file's `ratio`/`repeat` picture is a real change
+    /// (the style half moves) even at the same path. Only `background` and
+    /// `backgroundStyle` are written — the label, the frame and every unknown field on the
+    /// group ride through untouched (P2), and the path is stored exactly as given (the picker
+    /// hands a vault-relative `VaultPath`).
+    pub(super) fn set_group_background(&mut self, id: &str, path: &str) -> bool {
+        if path.trim().is_empty() {
+            return false;
+        }
+        let unchanged = match self.doc.nodes.iter().find(|node| node.id() == id) {
+            Some(CanvasNode::Group(node)) => {
+                node.background.as_deref() == Some(path)
+                    && node.background_style == Some(BackgroundStyle::Cover)
+            }
+            _ => return false,
+        };
+        if unchanged {
+            return false;
+        }
+        self.push_undo();
+        let Some(CanvasNode::Group(node)) = self.doc.nodes.iter_mut().find(|node| node.id() == id)
+        else {
+            return false;
+        };
+        node.background = Some(path.to_string());
+        node.background_style = Some(BackgroundStyle::Cover);
+        true
+    }
+
+    /// Clear a group's background (C6 groups, slice 1b): remove `background` and
+    /// `backgroundStyle` together as one board undo step, leaving the label, the frame and
+    /// every unknown field untouched (P2). `false`, with no step, when the id is absent, is
+    /// not a group node, or neither field is present — a style a file wrote with no picture
+    /// still counts as present, so clearing it is the real change it looks like.
+    pub(super) fn clear_group_background(&mut self, id: &str) -> bool {
+        let unchanged = match self.doc.nodes.iter().find(|node| node.id() == id) {
+            Some(CanvasNode::Group(node)) => {
+                node.background.is_none() && node.background_style.is_none()
+            }
+            _ => return false,
+        };
+        if unchanged {
+            return false;
+        }
+        self.push_undo();
+        let Some(CanvasNode::Group(node)) = self.doc.nodes.iter_mut().find(|node| node.id() == id)
+        else {
+            return false;
+        };
+        node.background = None;
+        node.background_style = None;
         true
     }
 
@@ -6393,5 +6610,321 @@ mod tests {
             panic!("the group: {:?}", read_back.nodes[0]);
         };
         assert!(group.frame.extra.contains_key("x-keep"));
+    }
+
+    /// C6 groups, slice 1b (req_canvas_10): setting a background writes the path at `cover`
+    /// as one undo step, preserving the label and every unknown field (P2), and the save
+    /// round-trips it. An unchanged write (same path already at `cover`), a blank path, and
+    /// writes to a non-group or missing node take no step; re-setting the same path over a
+    /// file's `ratio` is a real change because the style half moves. Undo restores the path
+    /// and style that were there.
+    #[test]
+    fn req_canvas_10_1_a_group_background_write_is_one_undo_step_at_cover_and_preserves_the_rest() {
+        use regolith_markdown_diagram_view::canvas::BackgroundStyle;
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"g","type":"group","label":"Ideas","background":"img/old.png","backgroundStyle":"ratio","x-keep":{"pinned":true},"x":0,"y":0,"width":300,"height":200},
+                {"id":"a","type":"text","text":"one","x":10,"y":10,"width":100,"height":80}
+              ]}"#,
+        );
+        assert!(
+            tab.set_group_background("g", "img/paper.png"),
+            "a real change writes"
+        );
+        let CanvasNode::Group(group) = &tab.doc.nodes[0] else {
+            panic!("a group node: {:?}", tab.doc.nodes[0]);
+        };
+        assert_eq!(group.background.as_deref(), Some("img/paper.png"));
+        assert_eq!(
+            group.background_style,
+            Some(BackgroundStyle::Cover),
+            "the picker writes cover"
+        );
+        assert_eq!(
+            group.label.as_deref(),
+            Some("Ideas"),
+            "the label is untouched"
+        );
+        assert!(
+            group.frame.extra.contains_key("x-keep"),
+            "an unknown field rides through untouched"
+        );
+        assert_eq!(tab.undo.len(), 1, "exactly one step");
+        assert!(tab.is_dirty(), "setting a background dirties the board");
+
+        assert!(
+            !tab.set_group_background("g", "img/paper.png"),
+            "the same path at cover again writes nothing"
+        );
+        assert!(
+            !tab.set_group_background("g", "  "),
+            "a blank path writes nothing"
+        );
+        assert!(
+            !tab.set_group_background("a", "img/x.png"),
+            "a text card has no background"
+        );
+        assert!(
+            !tab.set_group_background("gone", "img/x.png"),
+            "a missing node writes nothing"
+        );
+        assert_eq!(tab.undo.len(), 1, "and no refused write takes a step");
+
+        // The written board round-trips the new background and the unknown field.
+        let written = match tab.save_plan(on_disk(&tab)) {
+            CanvasSavePlan::Write(text) => text,
+            other => panic!("a backgrounded board is written: {other:?}"),
+        };
+        let read_back = CanvasDoc::parse(&written).expect("readable");
+        assert_eq!(read_back, tab.doc, "the round trip keeps the whole board");
+
+        assert!(tab.undo());
+        let CanvasNode::Group(group) = &tab.doc.nodes[0] else {
+            panic!("a group node: {:?}", tab.doc.nodes[0]);
+        };
+        assert_eq!(group.background.as_deref(), Some("img/old.png"));
+        assert_eq!(
+            group.background_style,
+            Some(BackgroundStyle::Ratio),
+            "undo restores the file's own style too"
+        );
+
+        // Same path, style absent in the file: writing `cover` is still a real change.
+        let mut bare = board(
+            r#"{"nodes":[
+                {"id":"g","type":"group","background":"img/paper.png","x":0,"y":0,"width":300,"height":200}
+              ]}"#,
+        );
+        assert!(bare.set_group_background("g", "img/paper.png"));
+        let CanvasNode::Group(group) = &bare.doc.nodes[0] else {
+            panic!("a group node: {:?}", bare.doc.nodes[0]);
+        };
+        assert_eq!(group.background_style, Some(BackgroundStyle::Cover));
+        assert_eq!(bare.undo.len(), 1);
+    }
+
+    /// C6 groups, slice 1b (req_canvas_10): clearing removes path and style together as one
+    /// undo step, preserving the label and unknown fields; an already-clear group, a
+    /// non-group and a missing node take no step, and a style written with no picture still
+    /// counts as present. `selected_group` answers only a group selection — a card, an edge
+    /// and no selection are all "no group".
+    #[test]
+    fn req_canvas_10_2_clearing_a_group_background_is_one_undo_step_and_selected_group_answers() {
+        use regolith_markdown_diagram_view::canvas::BackgroundStyle;
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"g","type":"group","label":"Ideas","background":"img/paper.png","backgroundStyle":"repeat","x-keep":1,"x":0,"y":0,"width":300,"height":200},
+                {"id":"bare","type":"group","backgroundStyle":"ratio","x":400,"y":0,"width":300,"height":200},
+                {"id":"a","type":"text","text":"one","x":10,"y":10,"width":100,"height":80}
+              ],
+              "edges":[{"id":"e","fromNode":"g","toNode":"a"}]}"#,
+        );
+        assert!(tab.clear_group_background("g"), "a real clear writes");
+        let CanvasNode::Group(group) = &tab.doc.nodes[0] else {
+            panic!("a group node: {:?}", tab.doc.nodes[0]);
+        };
+        assert_eq!(group.background, None, "the path leaves");
+        assert_eq!(group.background_style, None, "the style leaves with it");
+        assert_eq!(group.label.as_deref(), Some("Ideas"), "the label stays");
+        assert!(group.frame.extra.contains_key("x-keep"));
+        assert_eq!(tab.undo.len(), 1, "exactly one step");
+
+        assert!(
+            !tab.clear_group_background("g"),
+            "already clear writes nothing"
+        );
+        assert!(
+            tab.clear_group_background("bare"),
+            "a style alone is present, so clearing it writes"
+        );
+        assert!(
+            !tab.clear_group_background("a"),
+            "a text card has no background"
+        );
+        assert!(
+            !tab.clear_group_background("gone"),
+            "a missing node writes nothing"
+        );
+        assert_eq!(tab.undo.len(), 2);
+
+        // Both keys gone from the written board; the label and unknown field ride through.
+        let written = match tab.save_plan(on_disk(&tab)) {
+            CanvasSavePlan::Write(text) => text,
+            other => panic!("a cleared board is written: {other:?}"),
+        };
+        let read_back = CanvasDoc::parse(&written).expect("readable");
+        assert_eq!(read_back, tab.doc);
+        assert!(
+            !written.contains("background"),
+            "neither key is written: {written}"
+        );
+
+        assert!(tab.undo());
+        assert!(tab.undo());
+        let CanvasNode::Group(group) = &tab.doc.nodes[0] else {
+            panic!("a group node: {:?}", tab.doc.nodes[0]);
+        };
+        assert_eq!(group.background.as_deref(), Some("img/paper.png"));
+        assert_eq!(group.background_style, Some(BackgroundStyle::Repeat));
+
+        // The selected-group answer the set/clear commands act on.
+        tab.selected = None;
+        assert_eq!(tab.selected_group(), None, "no selection");
+        tab.selected = Some(CanvasSelection::Node("a".to_string()));
+        assert_eq!(tab.selected_group(), None, "a card is not a group");
+        tab.selected = Some(CanvasSelection::Edge("e".to_string()));
+        assert_eq!(tab.selected_group(), None, "an edge is not a group");
+        tab.selected = Some(CanvasSelection::Node("g".to_string()));
+        assert_eq!(tab.selected_group(), Some("g"), "a group selection answers");
+    }
+
+    /// C6 groups, slice 1b (req_canvas_10): the style-to-fit mapping (absent and unknown both
+    /// settle as `cover`, the settled default), the stored-path resolution (exactly as stored
+    /// when it is a usable vault path, nothing for blank/absolute/escaping paths), and the
+    /// picker's decoder filter (the thumbnail store's raster formats only, query as the other
+    /// pickers apply it).
+    #[test]
+    fn req_canvas_10_3_a_background_style_maps_to_its_fit_and_a_stored_path_resolves_as_stored() {
+        use regolith_markdown_diagram_view::canvas::BackgroundStyle as Style;
+        assert_eq!(
+            group_background_fit(Some(&Style::Cover)),
+            GroupBackgroundFit::Cover
+        );
+        assert_eq!(
+            group_background_fit(Some(&Style::Ratio)),
+            GroupBackgroundFit::Ratio
+        );
+        assert_eq!(
+            group_background_fit(Some(&Style::Repeat)),
+            GroupBackgroundFit::Repeat
+        );
+        assert_eq!(
+            group_background_fit(None),
+            GroupBackgroundFit::Cover,
+            "an absent style settles as cover"
+        );
+        assert_eq!(
+            group_background_fit(Some(&Style::Other("stretch".to_string()))),
+            GroupBackgroundFit::Cover,
+            "an unknown spelling draws as cover and keeps its bytes"
+        );
+
+        let group = |background: Option<&str>| GroupNode {
+            background: background.map(ToString::to_string),
+            ..GroupNode::new(NodeFrame::new("g", CanvasRect::new(0, 0, 10, 10)))
+        };
+        assert_eq!(
+            group_background_source(&group(Some("img/paper.png"))).as_deref(),
+            Some("img/paper.png"),
+            "a vault path resolves exactly as stored"
+        );
+        assert_eq!(
+            group_background_source(&group(Some("paper.JPG"))).as_deref(),
+            Some("paper.JPG")
+        );
+        for refused in [
+            None,
+            Some(""),
+            Some("   "),
+            Some("/etc/passwd.png"),
+            Some("../x.png"),
+            Some("a/../x.png"),
+            Some("a\\x.png"),
+            Some("./x.png"),
+        ] {
+            assert_eq!(
+                group_background_source(&group(refused)),
+                None,
+                "no usable vault path: {refused:?}"
+            );
+        }
+
+        for eligible in ["a.png", "a.PNG", "dir/b.jpg", "b.jpeg", "b.jxl", "b.webp"] {
+            assert!(group_background_eligible(eligible), "{eligible}");
+        }
+        for refused in ["a.pdf", "a.svg", "a.gif", "note.md", "noext", "a.pngx"] {
+            assert!(!group_background_eligible(refused), "{refused}");
+        }
+
+        let files: Vec<String> = ["img/B.png", "notes/a.md", "img/a.jpg", "doc.pdf", "z.webp"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            group_background_files(&files, ""),
+            vec![
+                "img/B.png".to_string(),
+                "img/a.jpg".to_string(),
+                "z.webp".to_string()
+            ],
+            "images only, sorted"
+        );
+        assert_eq!(
+            group_background_files(&files, "IMG/A"),
+            vec!["img/a.jpg".to_string()],
+            "the query is a case-insensitive substring, as the other pickers"
+        );
+        assert!(group_background_files(&files, "paper").is_empty());
+    }
+
+    /// C6 groups, slice 1b (req_canvas_10): a cached PNG's header size (the `repeat` tile's
+    /// natural size) and the tile grid itself — origins inside the box stepping by the tile,
+    /// partial edge tiles included, invalid measures and an over-cap grid refused so the
+    /// group keeps its plain fill.
+    #[test]
+    fn req_canvas_10_4_a_png_header_gives_the_tile_size_and_the_tile_grid_is_bounded() {
+        let mut png = Vec::new();
+        png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&320u32.to_be_bytes());
+        png.extend_from_slice(&200u32.to_be_bytes());
+        assert_eq!(png_size(&png), Some((320, 200)));
+        assert_eq!(png_size(&png[..10]), None, "a truncated header");
+        let mut not_png = png.clone();
+        not_png[0] = 0;
+        assert_eq!(png_size(&not_png), None, "a wrong signature");
+        let mut zero = png.clone();
+        zero[16..20].copy_from_slice(&[0, 0, 0, 0]);
+        assert_eq!(png_size(&zero), None, "a zero width is no picture");
+
+        // A 250x120 box at 100 px tiles: columns at 0/100/200, rows at 0/100; the partial
+        // tiles at the right and bottom edges start inside the box, so they draw.
+        assert_eq!(
+            group_background_tiles(250.0, 120.0, 100.0, 100.0),
+            Some(vec![
+                (0.0, 0.0),
+                (100.0, 0.0),
+                (200.0, 0.0),
+                (0.0, 100.0),
+                (100.0, 100.0),
+                (200.0, 100.0),
+            ])
+        );
+        assert_eq!(
+            group_background_tiles(100.0, 100.0, 100.0, 100.0),
+            Some(vec![(0.0, 0.0)]),
+            "a tile exactly the box is one tile"
+        );
+        for bad in [
+            (0.0, 10.0, 5.0, 5.0),
+            (10.0, 10.0, 0.0, 5.0),
+            (-5.0, 10.0, 5.0, 5.0),
+            (f32::NAN, 10.0, 5.0, 5.0),
+        ] {
+            assert_eq!(
+                group_background_tiles(bad.0, bad.1, bad.2, bad.3),
+                None,
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            group_background_tiles(100.0, 100.0, 1.0, 1.0),
+            None,
+            "10,000 tiles is past the cap: the plain fill draws instead"
+        );
+        let at_cap = group_background_tiles(32.0, 16.0, 1.0, 1.0)
+            .expect("512 tiles is the cap, not past it");
+        assert_eq!(at_cap.len(), MAX_GROUP_BACKGROUND_TILES);
     }
 }

@@ -1045,6 +1045,9 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "canvas.first_card": (499, 334),  # centre of card a at the fitted pan (was (441, 257) pre-fit)
     "menurow.view.canvas_add_group": (440, 412),  # Canvas submenu last leaf (C6 groups, D334)
     "canvas.group_centre": (640, 411),  # centre of the created group at the fitted view (D334)
+    "menurow.view.canvas_group_background": (440, 438),  # after Add group (412), +26 (D335)
+    "menurow.view.canvas_group_background_clear": (440, 464),  # last leaf, +26 (D335)
+    "canvas.bg_cover_point": (350, 250),  # inside the cover group, off its card (D335, measure)
     # Canvas C5b (D333): anchors inside the fitted miniature in Embed.md, measured from the
     # canvas-embed run's embed-open.png (box ~x285-765, y232-550; file card b centre).
     "canvas.embed_file_card": (666, 315),  # centre of card b (Welcome.md) in the miniature
@@ -2411,6 +2414,31 @@ SCENARIOS: dict[str, list[str]] = {
         "key:ctrl+s=card-saved",
         "waitlog:canvas   saved Board.canvas|20=card-saved-on-disk",
     ],
+    # Canvas C6 groups 1b (D335): three seeded groups carry backgrounds (cover / ratio /
+    # repeat of bg-photo.png and a generated tile sheet); select the cover group, clear its
+    # background from the Canvas menu, then set it again through the picker. The saved copy
+    # is asserted in the Rust suite.
+    "canvas-group-bg": [
+        "wait:3=bg-board-open",
+        "click:@canvas.bg_cover_point=bg-select-cover",
+        "wait:1=bg-cover-selected",
+        "click:@menu.view=bg-menu-open",
+        "click:@menurow.view.canvas=bg-canvas-parent",
+        "wait:1=bg-add-menu-open",
+        "click:@menurow.view.canvas_group_background_clear=bg-clear-group",
+        "wait:1=bg-cleared",
+        "click:@canvas.bg_cover_point=bg-reselect-cover",
+        "click:@menu.view=bg-menu-open-2",
+        "click:@menurow.view.canvas=bg-canvas-parent-2",
+        "click:@menurow.view.canvas_group_background=bg-set-open",
+        "wait:2=bg-picker-open",
+        "type:bg-photo=bg-picker-filter",
+        "wait:1=bg-picker-filtered",
+        "key:Return=bg-picker-chosen",
+        "wait:2=bg-set-done",
+        "key:ctrl+s=bg-saved",
+        "waitlog:canvas   saved Board.canvas|20=bg-saved-on-disk",
+    ],
     # Canvas C6 groups 1a (D334): View > Canvas > Add group creates a centred group on the
     # seeded board; a double-click opens its label editor (type, then click empty board to
     # commit); Connect from card a to the group draws the edge. The saved copy is asserted in
@@ -3392,6 +3420,49 @@ def run_capture_locked(args) -> dict:
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
                 )
+            if args.scenario == "canvas-group-bg":
+                # Canvas C6 groups 1b (D335): three backgrounded groups (cover / ratio /
+                # repeat) over a generated 60x40 tile sheet and the phototest fixture, plus
+                # a text card inside the cover group (cards paint above pictures).
+                import struct
+                import zlib
+
+                def _chunk(tag, data):
+                    body = tag + data
+                    return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+                _w, _h = 60, 40
+                _raw = bytearray()
+                for _y in range(_h):
+                    _raw.append(0)
+                    for _x in range(_w):
+                        _raw += bytes((200, 60, 60)) if ((_x // 10) + (_y // 10)) % 2 == 0 else bytes((60, 60, 200))
+                _png = (b"\x89PNG\r\n\x1a\n"
+                        + _chunk(b"IHDR", struct.pack(">IIBBBBB", _w, _h, 8, 2, 0, 0, 0))
+                        + _chunk(b"IDAT", zlib.compress(bytes(_raw)))
+                        + _chunk(b"IEND", b""))
+                (work_vault / "tiles.png").write_bytes(_png)
+                shutil.copyfile(ROOT / "fixtures/ocr-corpus/phototest.png", work_vault / "bg-photo.png")
+                (work_vault / "Board.canvas").write_text(
+                    '{\n'
+                    '  "nodes": [\n'
+                    '    {"id":"g1","type":"group","label":"Cover group","background":"bg-photo.png","backgroundStyle":"cover","x":80,"y":80,"width":300,"height":200},\n'
+                    '    {"id":"g2","type":"group","label":"Fit group","background":"bg-photo.png","backgroundStyle":"ratio","x":420,"y":80,"width":300,"height":200},\n'
+                    '    {"id":"g3","type":"group","label":"Tile group","background":"tiles.png","backgroundStyle":"repeat","x":80,"y":320,"width":300,"height":200},\n'
+                    '    {"id":"a","type":"text","text":"Inside cover","x":110,"y":130,"width":180,"height":90}\n'
+                    '  ],\n'
+                    '  "edges": []\n'
+                    '}\n',
+                    encoding="utf-8",
+                )
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[tab]]\npath = "Board.canvas"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
             if args.scenario == "canvas-embed":
                 # Canvas C5a (D332): the canvas-file board seed, plus Embed.md whose third line
                 # embeds it at |480 and whose fifth line embeds a board that does not exist.
@@ -4038,7 +4109,7 @@ def run_capture_locked(args) -> dict:
                             for board in ("Canvas.canvas", "Created board.canvas"):
                                 saved = (work_vault / board).read_text(encoding="utf-8")
                                 (out / f"saved-{board}").write_text(saved, encoding="utf-8")
-                        if args.scenario in ("canvas-file", "canvas-face", "canvas-wheel", "canvas-viewport", "canvas-edges", "canvas-groups"):
+                        if args.scenario in ("canvas-file", "canvas-face", "canvas-wheel", "canvas-viewport", "canvas-edges", "canvas-groups", "canvas-group-bg"):
                             # Canvas C2 (D292 pattern): keep the board the app actually
                             # wrote, like formatting/properties above; the Rust suite asserts
                             # node a's text is "Rewritten card" (canvas-file) / the checkbox
@@ -4049,7 +4120,8 @@ def run_capture_locked(args) -> dict:
                                           "canvas-wheel": "Board.canvas",
                                           "canvas-viewport": "Board.canvas",
                                           "canvas-edges": "Board.canvas",
-                                          "canvas-groups": "Board.canvas"}.get(
+                                          "canvas-groups": "Board.canvas",
+                                          "canvas-group-bg": "Board.canvas"}.get(
                                               args.scenario, "FaceProof.canvas")
                             saved = (work_vault / board_name).read_text(encoding="utf-8")
                             (out / f"saved-{board_name}").write_text(saved, encoding="utf-8")

@@ -73,6 +73,11 @@ impl Render for RootView {
                 // C4: a picked file card (centre placement) and the just-created board
                 // (file-backed open), drained here beside `OpenFile` where the window is.
                 Deferred::AddCanvasFile(path) => self.canvas_add_file_card_chosen(&path, cx),
+                // C6 groups, slice 1b: a picked group background (cover) beside the picked
+                // file card, drained where the window is for the same reason.
+                Deferred::SetGroupBackground { group, path } => {
+                    self.canvas_set_group_background_chosen(&group, &path, cx)
+                }
                 Deferred::OpenCreatedCanvas(path) => self.open_canvas_file(&path, window, cx),
             }
         }
