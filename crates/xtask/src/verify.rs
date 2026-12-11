@@ -437,6 +437,33 @@ fn json_escape(text: &str) -> String {
     out
 }
 
+/// The environment every gate step inherits (Shell D6, owner option B): the run's log
+/// folder, the PDFium library when the preflight found one, and `CI=1` so a missing golden
+/// fails the gate instead of being created from the image under test (`GoldenStore::new`
+/// auto-creates missing goldens only outside CI). Direct `cargo test` keeps that workflow;
+/// the gate never manufactures a reference. An explicit `REGOLITH_UPDATE_GOLDENS=1` in the
+/// parent environment still rewrites goldens, as before — it is the owner's opt-in.
+fn shared_gate_env(run: &str, dir: &Path, pdfium: Option<&Path>) -> Vec<(String, String)> {
+    let mut env = vec![
+        ("REGOLITH_RUN".to_string(), run.to_string()),
+        (
+            "REGOLITH_LOG_DIR".to_string(),
+            dir.to_string_lossy().into_owned(),
+        ),
+        ("CI".to_string(), "1".to_string()),
+    ];
+    if let Some(path) = pdfium {
+        env.push((
+            "REGOLITH_PDFIUM".to_string(),
+            path.to_string_lossy().into_owned(),
+        ));
+        // The gate found the library, so the compile-time check must pass too; a build that cannot
+        // see it is a real failure here, not a warning that the release can ignore.
+        env.push(("REGOLITH_REQUIRE_PDFIUM".to_string(), "1".to_string()));
+    }
+    env
+}
+
 pub fn run(args: &[String]) -> ExitCode {
     let options = match Options::parse(args) {
         Ok(options) => options,
@@ -503,22 +530,7 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 
     let pdfium = find_pdfium(&root, &options);
-    let mut shared_env = vec![
-        ("REGOLITH_RUN".to_string(), run.clone()),
-        (
-            "REGOLITH_LOG_DIR".to_string(),
-            dir.to_string_lossy().into_owned(),
-        ),
-    ];
-    if let Some(path) = &pdfium {
-        shared_env.push((
-            "REGOLITH_PDFIUM".to_string(),
-            path.to_string_lossy().into_owned(),
-        ));
-        // The gate found the library, so the compile-time check must pass too; a build that cannot
-        // see it is a real failure here, not a warning that the release can ignore.
-        shared_env.push(("REGOLITH_REQUIRE_PDFIUM".to_string(), "1".to_string()));
-    }
+    let shared_env = shared_gate_env(&run, &dir, pdfium.as_deref());
     let mut harness = Harness {
         root: root.clone(),
         dir: dir.clone(),
@@ -954,6 +966,32 @@ mod tests {
         assert_eq!(gate_exit(true, false, true), ExitCode::from(1));
         assert_eq!(gate_exit(false, true, false), ExitCode::from(1));
         assert_eq!(gate_exit(false, false, false), ExitCode::from(1));
+    }
+
+    #[test]
+    fn the_gate_environment_sets_ci_so_a_missing_golden_fails_the_gate() {
+        // Shell D6 (owner option B): every gate step runs with CI=1, so the golden store
+        // refuses to create a missing reference under the gate; the run folder and the
+        // found PDFium library ride along as before.
+        let dir = Path::new("/tmp/logs/run1");
+        let env = shared_gate_env("run1", dir, None);
+        assert!(env.iter().any(|(k, v)| k == "CI" && v == "1"), "{env:?}");
+        assert!(env.iter().any(|(k, v)| k == "REGOLITH_RUN" && v == "run1"));
+        assert!(
+            env.iter()
+                .any(|(k, v)| k == "REGOLITH_LOG_DIR" && v == "/tmp/logs/run1")
+        );
+        assert!(!env.iter().any(|(k, _)| k == "REGOLITH_PDFIUM"));
+        let env = shared_gate_env("run1", dir, Some(Path::new("/lib/libpdfium.so")));
+        assert!(env.iter().any(|(k, v)| k == "CI" && v == "1"));
+        assert!(
+            env.iter()
+                .any(|(k, v)| k == "REGOLITH_PDFIUM" && v == "/lib/libpdfium.so")
+        );
+        assert!(
+            env.iter()
+                .any(|(k, v)| k == "REGOLITH_REQUIRE_PDFIUM" && v == "1")
+        );
     }
 
     #[test]

@@ -8,7 +8,8 @@ rasteriser (`req_draw_1_svg_golden_scene_is_pixel_stable`). The comparison is `t
 
 Nobody generates them by hand. When a test runs and its golden file does not exist (or is not a readable PNG), the
 test writes the image it produced as the new golden and passes, and prints `golden written: <path>`. Look at the new
-file once, then commit it. When the `CI` environment variable is set, a missing golden is a failure instead.
+file once, then commit it. When the `CI` environment variable is set, a missing golden is a failure instead — and
+`cargo xtask verify` sets `CI=1` for its steps, so the gate is strict the same way even on a developer machine.
 
 A golden that exists and differs from what the code now draws is a failure, and it is never overwritten: the test
 writes the actual and diff images to `golden-failures/` (ignored by git) and says how many pixels differ. If the
