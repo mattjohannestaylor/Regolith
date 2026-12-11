@@ -267,6 +267,57 @@ fn req_ocr_1_results_are_cached_by_content_hash_and_a_hit_skips_the_work() {
 }
 
 #[test]
+fn req_ocr_2_extract_cache_is_pruned_to_the_cap_oldest_first() {
+    // Media 2: at construction the cache is evicted oldest-first down to the cap; cap 0 never prunes.
+    let cache = TempDir::new("extract-prune").expect("temp dir");
+    for (i, name) in ["a.txt", "b.txt", "c.txt"].iter().enumerate() {
+        let path = cache.path().join(name);
+        std::fs::write(&path, vec![b'x'; 100]).expect("seed cache entry");
+        let modified = std::time::SystemTime::UNIX_EPOCH
+            + std::time::Duration::from_secs(1_700_000_000 + i as u64 * 100);
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("open entry");
+        file.set_times(std::fs::FileTimes::new().set_modified(modified))
+            .expect("set mtime");
+    }
+    let (b, _calls) = backends(&[], "alpha", false);
+    let capped = ExtractOptions {
+        cache_dir: Some(cache.path().to_path_buf()),
+        cache_max_bytes: 150,
+        ..on()
+    };
+    let _x = new_extractor(capped, b).expect("extractor");
+    assert!(
+        !cache.path().join("a.txt").exists(),
+        "the oldest entry is evicted first"
+    );
+    assert!(
+        !cache.path().join("b.txt").exists(),
+        "eviction continues until within the cap"
+    );
+    assert!(
+        cache.path().join("c.txt").exists(),
+        "the newest entry survives"
+    );
+
+    std::fs::write(cache.path().join("a.txt"), vec![b'x'; 100]).expect("reseed");
+    let (b, _calls) = backends(&[], "alpha", false);
+    let uncapped = ExtractOptions {
+        cache_dir: Some(cache.path().to_path_buf()),
+        cache_max_bytes: 0,
+        ..on()
+    };
+    let _y = new_extractor(uncapped, b).expect("extractor");
+    assert!(
+        cache.path().join("a.txt").exists(),
+        "a zero cap never prunes"
+    );
+    assert!(cache.path().join("c.txt").exists());
+}
+
+#[test]
 fn req_ocr_2_engines_are_interchangeable_and_a_different_engine_redoes_the_work() {
     let cache = TempDir::new("extract-cache").expect("temp dir");
     let options = ExtractOptions {

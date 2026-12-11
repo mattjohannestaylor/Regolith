@@ -95,6 +95,11 @@ pub struct Backends {
     pub files: Arc<dyn FileSource>,
 }
 
+/// The default on-disk extract-cache size cap (Media 2, owner decision 2026-12-11: a user
+/// setting, 200 MB to start). The application exposes it as `extract.cache_max_mb`; `0` in
+/// `ExtractOptions::cache_max_bytes` means unbounded.
+pub const DEFAULT_CACHE_MAX_BYTES: u64 = 200 * 1024 * 1024;
+
 /// Settings (REQ-OCR-3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExtractOptions {
@@ -110,6 +115,10 @@ pub struct ExtractOptions {
     pub cache_dir: Option<PathBuf>,
     /// Resolution for rendering scanned PDF pages. Default 200.
     pub render_dpi: u32,
+    /// Largest total size of the cache files in `cache_dir`, in bytes (Media 2). At
+    /// construction, entries older than the cap allows are evicted oldest-first. `0` means
+    /// unbounded. Default 200 MB (`DEFAULT_CACHE_MAX_BYTES`).
+    pub cache_max_bytes: u64,
 }
 
 impl Default for ExtractOptions {
@@ -120,6 +129,7 @@ impl Default for ExtractOptions {
             concurrency: 1,
             cache_dir: None,
             render_dpi: 200,
+            cache_max_bytes: DEFAULT_CACHE_MAX_BYTES,
         }
     }
 }

@@ -179,6 +179,9 @@ pub struct ExtractSettings {
     pub detection_model: Option<PathBuf>,
     /// The recognition model file, when configured.
     pub recognition_model: Option<PathBuf>,
+    /// Largest total size of the vault's extract cache, in bytes; oldest entries are evicted
+    /// at open over the cap (Media 2). `0` means unbounded.
+    pub cache_max_bytes: u64,
 }
 
 impl Default for ExtractSettings {
@@ -188,6 +191,7 @@ impl Default for ExtractSettings {
             languages: vec!["en".to_string()],
             detection_model: None,
             recognition_model: None,
+            cache_max_bytes: regolith_markdown_extract::DEFAULT_CACHE_MAX_BYTES,
         }
     }
 }

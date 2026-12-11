@@ -5,8 +5,9 @@
 //! (REQ-OCR-3, configurable concurrency) without locks: a worker never touches the queue.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::SystemTime;
 
 use regolith_markdown_vault_core::VaultPath;
 
@@ -51,10 +52,49 @@ struct Finished {
     memory_entry: Option<(String, String)>,
 }
 
+/// Evict oldest cache files until the directory is within `cap` bytes (Media 2). Best-effort:
+/// an unreadable directory or a failed removal is tolerated (a job whose entry vanished simply
+/// recomputes; one that could not be deleted is retried next construction). Runs at queue
+/// construction — once per vault open in production wiring.
+fn prune_cache(dir: &Path, cap: u64) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        files.push((modified, meta.len(), entry.path()));
+    }
+    let mut remaining: u64 = files.iter().map(|f| f.1).sum();
+    if remaining <= cap {
+        return;
+    }
+    files.sort_by_key(|f| f.0);
+    for (_, size, path) in files {
+        if remaining <= cap {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            remaining -= size;
+        }
+    }
+}
+
 pub(crate) fn create(
     options: ExtractOptions,
     backends: Backends,
 ) -> Result<Box<dyn Extractor>, ExtractError> {
+    if options.cache_max_bytes > 0
+        && let Some(dir) = &options.cache_dir
+    {
+        prune_cache(dir, options.cache_max_bytes);
+    }
     Ok(Box::new(Queue {
         options,
         backends,

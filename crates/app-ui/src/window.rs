@@ -7511,6 +7511,7 @@ fn extract_settings() -> ExtractSettings {
         },
         detection_model: settings.detection,
         recognition_model: settings.recognition,
+        cache_max_bytes: crate::themepref::extract_cache_max_bytes(),
     }
 }
 

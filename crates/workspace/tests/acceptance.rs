@@ -4653,6 +4653,7 @@ fn req_ocr_3_session_opens_with_ocr_settings_but_no_models() {
             languages: vec!["en".to_string()],
             detection_model: None,
             recognition_model: None,
+            cache_max_bytes: 0,
         },
         ..SessionOptions::default()
     };
@@ -4692,5 +4693,47 @@ fn req_ocr_1_real_pdfium_adapter_reads_a_text_layer() {
         hits,
         ["hello_world.pdf"],
         "the fixture's text layer is indexed"
+    );
+}
+
+#[test]
+fn req_ocr_2_extract_cache_is_pruned_to_the_cap_at_open() {
+    // Media 2: opening a vault prunes its extract cache to the session cap, oldest first.
+    let dir = vault_with(&[("note.md", "# Note\n\nordinary searchable prose\n")]);
+    let cache_dir = dir.path().join(".regolith/cache/extract");
+    std::fs::create_dir_all(&cache_dir).expect("cache dir");
+    for (i, name) in ["a.txt", "b.txt", "c.txt"].iter().enumerate() {
+        let path = cache_dir.join(name);
+        std::fs::write(&path, vec![b'x'; 100]).expect("seed cache entry");
+        let modified = std::time::SystemTime::UNIX_EPOCH
+            + std::time::Duration::from_secs(1_700_000_000 + i as u64 * 100);
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("open entry");
+        file.set_times(std::fs::FileTimes::new().set_modified(modified))
+            .expect("set mtime");
+    }
+    let options = SessionOptions {
+        extract: ExtractSettings {
+            cache_max_bytes: 150,
+            ..ExtractSettings::default()
+        },
+        ..SessionOptions::default()
+    };
+    let mut e = env();
+    let opened = open_with(&mut e, &dir, &options);
+    let _session = sess(&mut *e.ws, opened.session);
+    assert!(
+        !cache_dir.join("a.txt").exists(),
+        "the oldest entry is evicted at open"
+    );
+    assert!(
+        !cache_dir.join("b.txt").exists(),
+        "eviction continues until within the cap"
+    );
+    assert!(
+        cache_dir.join("c.txt").exists(),
+        "the newest entry survives"
     );
 }

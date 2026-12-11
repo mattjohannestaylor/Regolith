@@ -377,6 +377,32 @@ pub fn set_ocr_settings(enabled: bool, detection: &str, recognition: &str) -> Re
     write_atomic(&path, &doc.to_toml())
 }
 
+/// The extract cache size cap (Media 2, owner decision 2026-12-11: a user setting, 200 MB to
+/// start). `0` means unbounded; a missing, invalid or negative value uses the default cap.
+pub const EXTRACT_CACHE_MAX_MB_KEY: &str = "extract.cache_max_mb";
+
+/// The cap from settings text, in bytes (the pure half of `extract_cache_max_bytes`, for tests).
+pub fn extract_cache_max_bytes_in(text: &str) -> u64 {
+    let Ok(doc) = parse_settings(text) else {
+        return regolith_markdown_extract::DEFAULT_CACHE_MAX_BYTES;
+    };
+    match doc.get(EXTRACT_CACHE_MAX_MB_KEY) {
+        Some(Value::Int(mb)) if (0..=1_000_000).contains(&mb) => (mb as u64) * 1024 * 1024,
+        _ => regolith_markdown_extract::DEFAULT_CACHE_MAX_BYTES,
+    }
+}
+
+/// The saved extract cache cap, in bytes. A missing or unparsable file uses the default.
+pub fn extract_cache_max_bytes() -> u64 {
+    let Some(path) = user_settings_path() else {
+        return regolith_markdown_extract::DEFAULT_CACHE_MAX_BYTES;
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return regolith_markdown_extract::DEFAULT_CACHE_MAX_BYTES;
+    };
+    extract_cache_max_bytes_in(&text)
+}
+
 /// The saved autosave delay, clamped to a useful range. A missing or invalid key uses the default.
 pub fn autosave_ms() -> u64 {
     let Some(path) = user_settings_path() else {
@@ -899,6 +925,22 @@ mod tests {
         );
         assert_eq!(odd.version_idle_minutes, 10);
         assert_eq!(odd.save_coalesce_seconds, 30);
+    }
+
+    #[test]
+    fn extract_cache_cap_defaults_to_200mb_and_reads_the_setting() {
+        // Media 2 (owner): a user setting (extract.cache_max_mb), 200 MB to start; 0 = unbounded.
+        assert_eq!(extract_cache_max_bytes_in(""), 200 * 1024 * 1024);
+        assert_eq!(
+            extract_cache_max_bytes_in("extract.cache_max_mb = 50\n"),
+            50 * 1024 * 1024
+        );
+        assert_eq!(extract_cache_max_bytes_in("extract.cache_max_mb = 0\n"), 0);
+        assert_eq!(
+            extract_cache_max_bytes_in("extract.cache_max_mb = -3\n"),
+            200 * 1024 * 1024,
+            "a negative value is invalid and falls back to the default"
+        );
     }
 
     #[test]

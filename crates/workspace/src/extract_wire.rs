@@ -220,6 +220,7 @@ pub(crate) fn build_extractor(
         concurrency: 1,
         cache_dir: Some(cache_dir.to_path_buf()),
         render_dpi: 200,
+        cache_max_bytes: settings.cache_max_bytes,
     };
     let backends = Backends {
         ocr,
